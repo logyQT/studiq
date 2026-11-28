@@ -151,6 +151,7 @@ describe('SeatService', () => {
         () => Promise.resolve(mock),
         () => 'stripe',
       );
+      mock.from.mockReturnValue(chain(null));
 
       const result = await stripeService.addPool(ctx, input);
 
