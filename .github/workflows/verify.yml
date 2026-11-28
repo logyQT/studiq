@@ -381,6 +381,15 @@ jobs:
         run: bun run knip
       - name: Typecheck
         run: bun run typecheck:all
+      # shell (shellcheck), workflow YAML (actionlint) and migrations (squawk),
+      # changed files only; the tools are pinned in scripts/check-changed-static.ts.
+      # BASE_SHA, not origin/$base: the branch tip moves, and a shallow fetch of
+      # it has no merge base with this run's merge commit (docs/ci.md).
+      - name: Static checks on changed files
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: bun run review:changed -- --ref "$BASE_SHA"
       # Duplication gate. Existing clones are tolerated: a PR compares the
       # working tree against the base branch's tree and fails only on clones
       # that are new, so there is no committed baseline file to maintain. The
@@ -392,14 +401,8 @@ jobs:
       - name: Duplication gate (new clones vs base)
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_REF: ${{ github.base_ref }}
-          MERGE_BASE_REF: ${{ github.event.merge_group.base_ref }}
-        run: |
-          set -euo pipefail
-          base="${BASE_REF:-${MERGE_BASE_REF#refs/heads/}}"
-          git fetch --no-tags --depth=1 origin \
-            "+refs/heads/$base:refs/remotes/origin/$base"
-          bun scripts/dup-baseline.ts --ref "origin/$base"
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: bun scripts/dup-baseline.ts --ref "$BASE_SHA"
 
       # Nightly/dispatch only: the dashboard prints health, size, duplication,
       # complexity and dead code; `--history` adds the last 30 commits' trend,
