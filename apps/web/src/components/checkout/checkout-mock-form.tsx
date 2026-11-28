@@ -64,6 +64,11 @@ export function CheckoutMockForm() {
   // replay the same purchase instead of creating a second payment row.
   const sessionId = searchParams.get('session_id')?.trim() || null;
   const canceled = searchParams.get('canceled') === '1';
+  // A seat-pool checkout is the same form with a plan resolved from the
+  // authenticated licence read and a paid seat count (#1511 §4.1).
+  const isPool = searchParams.get('kind') === 'pool';
+  const parsedQuantity = Number.parseInt(searchParams.get('quantity') ?? '', 10);
+  const quantity = Number.isFinite(parsedQuantity) && parsedQuantity > 0 ? parsedQuantity : 1;
   const { user, isLoading: isAuthLoading } = useAuth();
 
   const [showAllBenefits, setShowAllBenefits] = useState(false);
@@ -78,13 +83,24 @@ export function CheckoutMockForm() {
   const planQuery = useApiQuery<PlanInfo>({
     queryKey: ['subscription-plans', 'detail', planId],
     url: `/api/v1/subscription-plans/${planId}`,
-    enabled: !!planId,
+    enabled: !isPool && !!planId,
   });
-  const plan = planQuery.data;
-  const isOrgPlan = plan?.scope === 'organization';
+  // A licence plan is filtered out of the public detail read (the
+  // `individual` channel), so a pool resolves it from the licence list.
+  const licencePlansQuery = useApiQuery<PlanInfo[]>({
+    queryKey: ['subscription-plans', 'licence', 'checkout', orgId],
+    url: '/api/v1/organization/seats/licence-plans',
+    enabled: isPool && !!user,
+    staleTime: 5 * 60 * 1000,
+  });
+  const plan = isPool
+    ? licencePlansQuery.data?.find((candidate) => candidate.key === planId)
+    : planQuery.data;
+  const isOrgPlan = isPool || plan?.scope === 'organization';
   // A manager buys organization plans on `/manage`, not a personal checkout the
-  // API refuses (ADR-0007). Organization checkout stays available.
-  const managerBlocked = useManagerRedirect('/manage', plan?.scope === 'personal');
+  // API refuses (ADR-0007). A pool is a personal-scope plan bought by the org,
+  // so it is not blocked here.
+  const managerBlocked = useManagerRedirect('/manage', !isPool && plan?.scope === 'personal');
 
   // The target org comes from the self-scoped membership list (RLS: members
   // only) — never from the URL, which is user-editable and goes stale on a
@@ -132,9 +148,14 @@ export function CheckoutMockForm() {
         plan_id: planId,
         user_id: user.id,
         ...(resolvedOrgId ? { org_id: resolvedOrgId } : {}),
+        ...(isPool ? { kind: 'pool', quantity } : {}),
       });
       setIsDone(true);
-      setTimeout(() => router.push('/billing/success?redirect=auto'), 2000);
+      setTimeout(
+        () =>
+          router.push(isPool ? '/manage/seats?purchased=pool' : '/billing/success?redirect=auto'),
+        2000,
+      );
     } catch {
       toast.error(ct('payment_failed'));
     } finally {
@@ -142,10 +163,17 @@ export function CheckoutMockForm() {
     }
   }
 
-  if (!planId || planQuery.isPending) return <FullPageSpinner />;
+  const plansQuery = isPool ? licencePlansQuery : planQuery;
+  const plansPending = isPool
+    ? isAuthLoading || (!!user && licencePlansQuery.isPending)
+    : planQuery.isPending;
 
-  if (planQuery.isError) {
-    const notFound = planQuery.error instanceof ApiError && planQuery.error.status === 404;
+  if (!planId || plansPending) return <FullPageSpinner />;
+
+  if (plansQuery.isError) {
+    const notFound = isPool
+      ? false
+      : planQuery.error instanceof ApiError && planQuery.error.status === 404;
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-4">
         <p className="text-muted-foreground">
@@ -153,7 +181,12 @@ export function CheckoutMockForm() {
         </p>
         <div className="flex items-center gap-2">
           {!notFound && (
-            <Button variant="outline" onClick={() => planQuery.refetch()}>
+            <Button
+              variant="outline"
+              onClick={() => {
+                void (isPool ? licencePlansQuery.refetch() : planQuery.refetch());
+              }}
+            >
               {ct('retry')}
             </Button>
           )}
@@ -163,7 +196,18 @@ export function CheckoutMockForm() {
     );
   }
 
-  if (!plan) return <FullPageSpinner />;
+  if (!plan) {
+    // A loaded licence list without the requested key is a stale/deep link.
+    if (isPool) {
+      return (
+        <div className="min-h-screen flex flex-col items-center justify-center gap-4">
+          <p className="text-muted-foreground">{ct('plan_not_found')}</p>
+          <Button onClick={() => router.push('/pricing')}>{ct('back_to_plans')}</Button>
+        </div>
+      );
+    }
+    return <FullPageSpinner />;
+  }
   if (managerBlocked) return <FullPageSpinner />;
 
   // `requireAuth` on `/checkout` makes this unreachable in practice; fail
@@ -179,6 +223,7 @@ export function CheckoutMockForm() {
     currency: plan.currency,
   });
   const displayPrice = formatter.format(plan.priceMonthly / 100);
+  const totalPrice = formatter.format((plan.priceMonthly * quantity) / 100);
 
   const visibleLimits = SORTED_LIMIT_KEYS.flatMap((key) => {
     const value = plan.limits[key];
@@ -263,12 +308,21 @@ export function CheckoutMockForm() {
             )}
 
             <div className="flex justify-between text-sm">
-              <span className="text-muted-foreground">{plan.name}</span>
+              <span className="text-muted-foreground">
+                {isPool ? `${plan.name} · ${ct('price_per_seat')}` : plan.name}
+              </span>
               <span className="font-medium">
                 {displayPrice}
                 {pt('period_month')}
               </span>
             </div>
+
+            {isPool && (
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">{ct('quantity_label')}</span>
+                <span className="font-medium tabular-nums">{quantity}</span>
+              </div>
+            )}
 
             {visibleFeatures.length > 0 && (
               <>
@@ -329,7 +383,7 @@ export function CheckoutMockForm() {
             <div className="flex justify-between text-sm font-medium">
               <span>{ct('total')}</span>
               <span>
-                {displayPrice}
+                {isPool ? totalPrice : displayPrice}
                 {pt('period_month')}
               </span>
             </div>
@@ -447,7 +501,9 @@ export function CheckoutMockForm() {
                     {isProcessing && <Loader2 className="size-4 mr-2 animate-spin" />}
                     {isProcessing
                       ? ct('processing')
-                      : ct('pay', { amount: `${displayPrice}${pt('period_month')}` })}
+                      : ct('pay', {
+                          amount: `${isPool ? totalPrice : displayPrice}${pt('period_month')}`,
+                        })}
                   </Button>
                 )}
               </form>

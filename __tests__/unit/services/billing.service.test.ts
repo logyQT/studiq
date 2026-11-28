@@ -3,6 +3,7 @@ import {
   CHECKOUT_BUCKET_MS,
   checkoutExpiresAt,
   checkoutIdempotencyKey,
+  poolCheckoutIdempotencyKey,
 } from '@studiq/server/lib/payment/checkout-timing';
 import type { PaymentGateway } from '@studiq/server/lib/payment/payment-gateway';
 import type {
@@ -10,7 +11,7 @@ import type {
   ListedPrice,
   StripeBillingRepository,
 } from '@studiq/server/lib/payment/stripe-repository';
-import { success } from '@studiq/server/lib/service-result';
+import { failure, success } from '@studiq/server/lib/service-result';
 import { asJson } from '#test/helpers/json';
 import { firstCall } from '#test/mocks/recorded';
 import { BillingService, billingService } from '@studiq/server/services/billing.service';
@@ -68,6 +69,18 @@ function listedPrice(overrides: Partial<ListedPrice> = {}): ListedPrice {
   };
 }
 
+/** A licence plan: personal scope, sold only as a seat pool (#1511). */
+function poolPlan(overrides: Partial<CatalogPlan> = {}): CatalogPlan {
+  return plan({
+    key: 'ai_lite',
+    name: 'StudiQ AI Lite',
+    priceMonthly: 1999,
+    sortOrder: 9,
+    salesChannels: ['seat_pool'],
+    ...overrides,
+  });
+}
+
 function createGateway(driver: 'mock' | 'stripe' = 'stripe') {
   return {
     driver,
@@ -97,6 +110,7 @@ function createRepository(
     findPriceById: vi.fn(),
     findListedPrice: vi.fn().mockResolvedValue(success(listedPrice())),
     findActiveSubscription: vi.fn().mockResolvedValue(success(null)),
+    hasSeatPool: vi.fn().mockResolvedValue(success(false)),
     setPendingPlan: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlanIfApplied: vi.fn().mockResolvedValue(success(undefined)),
     ...overrides,
@@ -405,6 +419,133 @@ describe('BillingService.startCheckout', () => {
       success: false,
       error: 'SERVICE_UNAVAILABLE',
     });
+  });
+});
+
+describe('BillingService.startPoolCheckout (#1511)', () => {
+  let gateway: PaymentGateway;
+  let repository: StripeBillingRepository;
+  let service: BillingService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    gateway = createGateway();
+    repository = createRepository({
+      getPlan: vi.fn().mockResolvedValue(success(poolPlan())),
+      findListedPrice: vi
+        .fn()
+        .mockResolvedValue(
+          success(
+            listedPrice({ planKey: 'ai_lite', stripePriceId: 'price_ai_lite', unitAmount: 1999 }),
+          ),
+        ),
+    });
+    service = new BillingService(gateway, repository);
+  });
+
+  it('sends the paid seat count, the pool marker and a quantity-aware key', async () => {
+    const result = await service.startPoolCheckout(managerCtx, 'ai_lite', 3, 'en');
+
+    expect(result).toEqual(success({ url: 'https://checkout.test/cs_1', sessionId: 'cs_1' }));
+    const [input] = firstCall(vi.mocked(gateway.createCheckoutSession));
+    expect(input).toMatchObject({
+      owner: { type: 'org', orgId: 'org-1', userId: 'u-9' },
+      planKey: 'ai_lite',
+      amount: 1999,
+      currency: 'PLN',
+      quantity: 3,
+      purpose: 'seat_pool',
+      priceId: 'price_ai_lite',
+      locale: 'en',
+    });
+    expect(input.idempotencyKey).toMatch(/:pool:3$/);
+  });
+
+  it('refuses a duplicate pool with CONFLICT before any provider call', async () => {
+    vi.mocked(repository.hasSeatPool).mockResolvedValueOnce(success(true));
+
+    const result = await service.startPoolCheckout(managerCtx, 'ai_lite', 3);
+
+    expect(result).toEqual(failure('CONFLICT'));
+    expect(repository.hasSeatPool).toHaveBeenCalledWith('org-1', 'ai_lite', false);
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('requires an active org', async () => {
+    const result = await service.startPoolCheckout(
+      { ...managerCtx, activeOrgId: null },
+      'ai_lite',
+      3,
+    );
+
+    expect(result).toEqual(failure('FORBIDDEN'));
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('requires org.billing.manage in the active org', async () => {
+    vi.mocked(repository.canManageBilling).mockResolvedValueOnce(success(false));
+
+    const result = await service.startPoolCheckout(managerCtx, 'ai_lite', 3);
+
+    expect(result).toEqual(failure('FORBIDDEN'));
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when the mapped pool Price differs from the catalog', async () => {
+    vi.mocked(repository.findListedPrice).mockResolvedValueOnce(
+      success(listedPrice({ planKey: 'ai_lite', unitAmount: 1000 })),
+    );
+
+    const result = await service.startPoolCheckout(managerCtx, 'ai_lite', 3);
+
+    expect(result).toEqual(failure('SERVICE_UNAVAILABLE'));
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('skips the price map and the plan-subscription guard for the mock driver', async () => {
+    gateway = createGateway('mock');
+    service = new BillingService(gateway, repository);
+
+    const result = await service.startPoolCheckout(managerCtx, 'ai_lite', 2);
+
+    expect(result.success).toBe(true);
+    expect(repository.findListedPrice).not.toHaveBeenCalled();
+    expect(repository.findActiveSubscription).not.toHaveBeenCalled();
+    const [input] = firstCall(vi.mocked(gateway.createCheckoutSession));
+    expect(input).toMatchObject({ quantity: 2, purpose: 'seat_pool', priceId: undefined });
+  });
+
+  it('stops a pool checkout when the kill switch is on', async () => {
+    vi.stubEnv('CHECKOUT_KILL_SWITCH', '1');
+
+    try {
+      const result = await service.startPoolCheckout(managerCtx, 'ai_lite', 3);
+
+      expect(result).toEqual(failure('SERVICE_UNAVAILABLE'));
+      expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe('poolCheckoutIdempotencyKey (#1511)', () => {
+  const orgOwner = {
+    type: 'org' as const,
+    orgId: 'org-1',
+    userId: 'u-9',
+    accountType: AccountType.MANAGER,
+  };
+  const start = 1_800_000_000_000;
+
+  it('changes when the paid seat count changes', () => {
+    expect(poolCheckoutIdempotencyKey(orgOwner, 'ai_lite', 'pl', 1, start)).not.toBe(
+      poolCheckoutIdempotencyKey(orgOwner, 'ai_lite', 'pl', 3, start),
+    );
+  });
+
+  it('keeps the plan key unchanged so a plan retry still collapses', () => {
+    expect(checkoutIdempotencyKey(orgOwner, 'hub', 'pl', start)).not.toContain('pool');
   });
 });
 

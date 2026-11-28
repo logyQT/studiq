@@ -760,6 +760,10 @@ UI dashboards: `/manage`, `/edu`, `/app` are **auth-only** — a link is navigat
 - `apiGet`, `apiPost`, `apiPut`, `apiDelete`, `apiUploadFile` — raw fetch wrappers in `apps/web/src/lib/api.ts`
 - Query keys in `apps/web/src/lib/query-keys.ts` — hierarchical `as const` assertions
 
+### Disabled versus hidden controls
+
+A control that is disabled because an action is **not yet** possible stays visible and disabled, with a tooltip that states the reason and when it becomes possible. Hide a control only when the action will **never** be possible for that caller (a permission they lack, a state that cannot change). A disabled button does not fire pointer events, so keep the control focusable (an `aria-disabled` button that ignores clicks) or wrap it in a focusable element inside `TooltipTrigger asChild`, and use the `Tooltip` from `@studiq/ui`.
+
 ---
 
 ## Naming Conventions

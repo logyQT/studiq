@@ -4,11 +4,17 @@ import {
   resolveApplicablePlan,
   resolveCheckoutOwner,
   resolvePlanAssignment,
+  resolvePoolOwner,
+  resolvePurchasablePoolPlan,
 } from '@studiq/server/lib/payment/checkout-rules';
 import {
   type PaymentHistoryWriter,
   paymentHistoryWriter,
 } from '@studiq/server/lib/payment/payment-history.repository';
+import {
+  type SeatPoolPurchaseWriter,
+  seatPoolPurchaseWriter,
+} from '@studiq/server/lib/payment/seat-pool-purchase.repository';
 import type { StripeBillingRepository } from '@studiq/server/lib/payment/stripe-repository';
 import { stripeBillingRepository } from '@studiq/server/lib/payment/stripe-repository';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
@@ -27,6 +33,10 @@ export type MockWebhookEvent = {
   session_id: string;
   plan_id: string;
   org_id?: string;
+  /** A seat-pool purchase instead of a plan purchase (#1511). */
+  kind?: 'pool';
+  /** Paid seats; required for a pool. */
+  quantity?: number;
 };
 
 type MockCheckoutRules = Pick<
@@ -34,6 +44,18 @@ type MockCheckoutRules = Pick<
   'getPlan' | 'canManageBilling' | 'planIsAssignedToOrg'
 >;
 type MockEntitlements = Pick<EntitlementService, 'applyPlan'>;
+
+/** A replayed session id must name the same purchase, or it is a conflict. */
+function isSamePurchase(
+  existing: { userId: string; organizationId: string | null; planKey: string } | null,
+  expected: { userId: string; organizationId: string | null; planKey: string },
+): boolean {
+  return (
+    existing?.userId === expected.userId &&
+    existing.organizationId === expected.organizationId &&
+    existing.planKey === expected.planKey
+  );
+}
 
 /**
  * Completion half of the simulated provider (workstream A).
@@ -51,6 +73,10 @@ type MockEntitlements = Pick<EntitlementService, 'applyPlan'>;
  *    free plan is a lifecycle change (like Stripe's `customer.subscription.deleted`)
  *    and writes no history row.
  *
+ * A `kind: 'pool'` command is the seat-pool branch (#1511): it resolves a
+ * licence plan, records `price × quantity`, then writes the pool and its mirror.
+ * It never calls `applyPlan`: the organization plan does not move for a pool.
+ *
  * Replay is record-first: a session id that already owns a different purchase
  * is rejected with `CONFLICT` before any entitlement is written, so a forged or
  * stale `session_id` cannot re-entitle another owner or another plan. A replay
@@ -65,6 +91,7 @@ export class MockStripeService {
     private readonly rules: MockCheckoutRules = stripeBillingRepository,
     private readonly entitlements: MockEntitlements = entitlementService,
     private readonly payments: PaymentHistoryWriter = paymentHistoryWriter,
+    private readonly pools: SeatPoolPurchaseWriter = seatPoolPurchaseWriter,
   ) {}
 
   async handleWebhook(
@@ -74,6 +101,10 @@ export class MockStripeService {
     userId: string,
   ): Promise<ServiceResult<void>> {
     if (event.type !== 'checkout.session.completed') return success(undefined);
+
+    if (event.kind === 'pool') {
+      return this.handlePoolWebhook(event, accountType, userId);
+    }
 
     const applicable = await resolveApplicablePlan(this.rules, event.plan_id, {
       userId,
@@ -100,8 +131,7 @@ export class MockStripeService {
     if (plan.priceMonthly > 0) {
       // Append-only purchase log for "Historia płatności" (#392), through the
       // same writer the Stripe `invoice.paid` handler uses.
-      const payment = await this.payments.record({
-        provider: 'mock',
+      const payment = await this.recordPurchase({
         userId,
         organizationId,
         planKey: plan.key,
@@ -111,20 +141,6 @@ export class MockStripeService {
         sessionId: event.session_id,
       });
       if (isFailure(payment)) return payment;
-
-      // `duplicate` only proves the key exists, not that it is this purchase.
-      // Refuse before the entitlement write so a stolen/stale session id cannot
-      // re-entitle a different owner or plan.
-      if (payment.data.outcome === 'duplicate') {
-        const existing = payment.data.existing;
-        const samePurchase =
-          existing?.userId === userId &&
-          existing.organizationId === organizationId &&
-          existing.planKey === plan.key;
-        if (!samePurchase) {
-          return failure('CONFLICT');
-        }
-      }
     }
 
     // The only entitlement writer (#662 §6.6). Absolute writes make a genuine
@@ -136,6 +152,87 @@ export class MockStripeService {
       plan.key,
     );
     if (isFailure(entitlement)) return entitlement;
+
+    return success(undefined);
+  }
+
+  /**
+   * The pool completion: paid seats become a pool row and a mirror row, and the
+   * purchase history records `price × quantity`. No entitlement is applied.
+   */
+  private async handlePoolWebhook(
+    event: MockWebhookEvent,
+    accountType: AccountType,
+    userId: string,
+  ): Promise<ServiceResult<void>> {
+    const quantity = event.quantity;
+    if (typeof quantity !== 'number' || !Number.isInteger(quantity) || quantity < 1) {
+      return failure('BAD_REQUEST');
+    }
+
+    const planResult = await resolvePurchasablePoolPlan(this.rules, event.plan_id);
+    if (isFailure(planResult)) return planResult;
+    const plan = planResult.data;
+
+    const ownerResult = await resolvePoolOwner(this.rules, { userId, accountType }, event.org_id);
+    if (isFailure(ownerResult)) return ownerResult;
+    const owner = ownerResult.data;
+    if (owner.type !== 'org') return failure('INTERNAL_SERVER');
+
+    const amount = plan.priceMonthly * quantity;
+    // `payments.amount` is an int4 (minor units); a count that overflows it is
+    // refused here rather than surfacing as an opaque database error.
+    if (!Number.isSafeInteger(amount) || amount > 2_147_483_647) {
+      return failure('BAD_REQUEST');
+    }
+
+    const recorded = await this.recordPurchase({
+      userId,
+      organizationId: owner.orgId,
+      planKey: plan.key,
+      planName: plan.name,
+      amount,
+      currency: plan.currency,
+      sessionId: event.session_id,
+    });
+    if (isFailure(recorded)) return recorded;
+
+    const written = await this.pools.recordPoolPurchase({
+      organizationId: owner.orgId,
+      purchaserUserId: userId,
+      planKey: plan.key,
+      quantity,
+      sessionId: event.session_id,
+      livemode: false,
+    });
+    if (isFailure(written)) return written;
+
+    return success(undefined);
+  }
+
+  /**
+   * Append one purchase row and refuse a session id that already names another
+   * purchase. `duplicate` only proves the key exists, so the stored identity is
+   * compared before any domain write; a genuine replay is a no-op.
+   */
+  private async recordPurchase(input: {
+    userId: string;
+    organizationId: string | null;
+    planKey: string;
+    planName: string;
+    amount: number;
+    currency: string;
+    sessionId: string;
+  }): Promise<ServiceResult<void>> {
+    const payment = await this.payments.record({
+      provider: 'mock',
+      ...input,
+    });
+    if (isFailure(payment)) return payment;
+
+    if (payment.data.outcome === 'duplicate' && !isSamePurchase(payment.data.existing, input)) {
+      return failure('CONFLICT');
+    }
 
     return success(undefined);
   }

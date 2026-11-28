@@ -1,4 +1,5 @@
 import type { RequestContext } from '@studiq/authz';
+import { failure } from '@studiq/server/lib/service-result';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { MAX_SEAT_POOL_TOTAL } from '@studiq/server/models/seat.model';
 import { SeatService } from '@studiq/server/services/seat.service';
@@ -142,6 +143,20 @@ describe('SeatService', () => {
         { entitlement_key: 'ai.chat', entitlement_catalog: { seat_eligible: true } },
       ],
     };
+
+    it('refuses a direct pool write when Stripe bills (#1511)', async () => {
+      // A production manager must buy seats through checkout; a direct write
+      // would create a free pool.
+      const stripeService = new SeatService(
+        () => Promise.resolve(mock),
+        () => 'stripe',
+      );
+
+      const result = await stripeService.addPool(ctx, input);
+
+      expect(result).toEqual(failure('SERVICE_UNAVAILABLE'));
+      expect(mock.from).not.toHaveBeenCalled();
+    });
 
     it('creates a pool when the plan is a valid licence and none exists for it', async () => {
       const plan = chain(licencePlan);

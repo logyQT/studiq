@@ -68,7 +68,10 @@ export class SupabaseBillingReadRepository implements BillingReadRepository {
       .select(
         'stripe_subscription_id, plan_key, entitlement_applied_plan_key, status, current_period_end, cancel_at_period_end, pending_plan_key',
       )
-      .eq('livemode', livemode);
+      .eq('livemode', livemode)
+      // A licence pool row bills its own subscription; it must never satisfy the
+      // organization plan read (#1511 §4.2).
+      .is('licence_pool_id', null);
 
     // The owner is the one the service resolved (org iff the caller holds
     // `org.billing.manage` in the active org); the persona plays no part. The

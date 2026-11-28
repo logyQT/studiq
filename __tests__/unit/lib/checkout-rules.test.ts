@@ -4,7 +4,9 @@ import {
   resolveApplicablePlan,
   resolveCheckoutOwner,
   resolvePlanAssignment,
+  resolvePoolOwner,
   resolvePurchasablePlan,
+  resolvePurchasablePoolPlan,
 } from '@studiq/server/lib/payment/checkout-rules';
 import type { CatalogPlan } from '@studiq/server/lib/payment/stripe-repository';
 import { failure, success } from '@studiq/server/lib/service-result';
@@ -154,6 +156,68 @@ describe('resolvePurchasablePlan', () => {
   it('propagates a catalog read failure', async () => {
     const port = { getPlan: vi.fn().mockResolvedValue(failure('INTERNAL_SERVER')) };
     await expect(resolvePurchasablePlan(port, 'plus', student)).resolves.toEqual(
+      failure('INTERNAL_SERVER'),
+    );
+  });
+});
+
+describe('resolvePurchasablePoolPlan (#1511)', () => {
+  it('accepts an active personal plan sold only as a seat pool', async () => {
+    await expect(resolvePurchasablePoolPlan(planPort(seatPoolPlan), 'ai_lite')).resolves.toEqual(
+      success(seatPoolPlan),
+    );
+  });
+
+  it.each([
+    ['an individual-only plan', personalPlan],
+    ['an organization-scope plan', orgPlan],
+    ['an inactive licence', { ...seatPoolPlan, isActive: false }],
+    ['a free licence', { ...seatPoolPlan, priceMonthly: 0 }],
+    ['an invoice-billed licence', { ...seatPoolPlan, billingMode: 'invoice' }],
+  ])('refuses %s', async (_label, plan) => {
+    await expect(resolvePurchasablePoolPlan(planPort(plan), plan.key)).resolves.toEqual(
+      failure('BAD_REQUEST'),
+    );
+  });
+
+  it('propagates a catalog read failure', async () => {
+    const port = { getPlan: vi.fn().mockResolvedValue(failure('INTERNAL_SERVER')) };
+    await expect(resolvePurchasablePoolPlan(port, 'ai_lite')).resolves.toEqual(
+      failure('INTERNAL_SERVER'),
+    );
+  });
+});
+
+describe('resolvePoolOwner (#1511)', () => {
+  const caller = { userId: 'u-1', accountType: AccountType.MANAGER };
+
+  it('answers FORBIDDEN without an org id, without a database read', async () => {
+    const port = { canManageBilling: vi.fn() };
+    await expect(resolvePoolOwner(port, caller, null)).resolves.toEqual(failure('FORBIDDEN'));
+    expect(port.canManageBilling).not.toHaveBeenCalled();
+  });
+
+  it('requires org.billing.manage in the target org', async () => {
+    const port = { canManageBilling: vi.fn().mockResolvedValue(success(false)) };
+    await expect(resolvePoolOwner(port, caller, 'org-1')).resolves.toEqual(failure('FORBIDDEN'));
+    expect(port.canManageBilling).toHaveBeenCalledWith('org-1', 'u-1');
+  });
+
+  it('returns the organization owner for a billing manager', async () => {
+    const port = { canManageBilling: vi.fn().mockResolvedValue(success(true)) };
+    await expect(resolvePoolOwner(port, caller, 'org-1')).resolves.toEqual(
+      success({
+        type: 'org',
+        orgId: 'org-1',
+        userId: 'u-1',
+        accountType: AccountType.MANAGER,
+      }),
+    );
+  });
+
+  it('propagates a permission read failure', async () => {
+    const port = { canManageBilling: vi.fn().mockResolvedValue(failure('INTERNAL_SERVER')) };
+    await expect(resolvePoolOwner(port, caller, 'org-1')).resolves.toEqual(
       failure('INTERNAL_SERVER'),
     );
   });

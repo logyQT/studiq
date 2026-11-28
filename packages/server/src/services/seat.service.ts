@@ -1,5 +1,8 @@
 import { type RequestContext, SALES_CHANNEL_SEAT_POOL } from '@studiq/authz';
+import { warn as logWarn } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
+import { getPaymentGateway } from '@studiq/server/lib/payment/payment-gateway.factory';
+import type { PaymentDriver } from '@studiq/server/lib/payment/payment-gateway';
 import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -41,7 +44,15 @@ function poolResult(data: { id: string; plan_key: string; total: number; assigne
 }
 
 export class SeatService {
-  constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
+  constructor(
+    private clientFactory: () => Promise<SupabaseClient<Database>>,
+    /**
+     * Resolved lazily: constructing the Stripe gateway at import time would
+     * make `next build` require production provider secrets. A direct pool write
+     * is a development/QA affordance, refused whenever the real provider bills.
+     */
+    private readonly paymentDriver: () => PaymentDriver = () => getPaymentGateway().driver,
+  ) {}
 
   async listPools(
     ctx: RequestContext,
@@ -68,6 +79,17 @@ export class SeatService {
   }
 
   async addPool(ctx: RequestContext, input: CreatePoolInput): Promise<PoolResult> {
+    // A direct write creates a paid pool without a provider charge. That is a
+    // mock/service-role affordance only: with Stripe the manager must buy the
+    // seats through checkout (#1511 §4.1 step 6).
+    if (this.paymentDriver() === 'stripe') {
+      logWarn('billing.pool_direct_write_refused', {
+        planKey: input.planKey,
+        userId: ctx.userId,
+      });
+      return failure('SERVICE_UNAVAILABLE');
+    }
+
     // The licence check is catalog truth in one query (D15/D33): the plan must
     // exist, be active, be `scope='personal'`, be sold on the `seat_pool`
     // channel (#1511), and every entitlement key it carries must be

@@ -62,6 +62,36 @@ describe('MockPaymentGateway', () => {
     expect(port.handleWebhook).not.toHaveBeenCalled();
   });
 
+  it('carries the paid seat count to the mock pool form (#1511)', async () => {
+    const result = await gateway.createCheckoutSession({
+      owner: {
+        type: 'org',
+        orgId: 'org-1',
+        userId: 'u-9',
+        accountType: AccountType.MANAGER,
+      },
+      planKey: 'ai_lite',
+      planName: 'StudiQ AI Lite',
+      amount: 1999,
+      currency: 'PLN',
+      billingCycle: 'monthly',
+      quantity: 3,
+      purpose: 'seat_pool',
+      idempotencyKey: 'checkout-key',
+    });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+
+    const url = new URL(result.data.url);
+    expect(url.pathname).toBe('/checkout');
+    expect(url.searchParams.get('kind')).toBe('pool');
+    expect(url.searchParams.get('plan_id')).toBe('ai_lite');
+    expect(url.searchParams.get('quantity')).toBe('3');
+    expect(url.searchParams.get('org_id')).toBe('org-1');
+    expect(url.searchParams.get('session_id')).toBe(result.data.sessionId);
+  });
+
   it('carries the organization id for an org plan', async () => {
     const result = await gateway.createCheckoutSession({
       owner: {

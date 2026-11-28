@@ -7,6 +7,7 @@ import {
 import {
   type CatalogPlan,
   type ListedPrice,
+  clearSubscriptionPendingPlan,
   readCatalogPlan,
 } from '@studiq/server/lib/payment/stripe-repository';
 import { failure, success, type ServiceResult } from '@studiq/server/lib/service-result';
@@ -86,27 +87,25 @@ export interface SubscriptionMirror {
   cancelAtPeriodEnd: boolean;
   cancelAt: string | null;
   canceledAt: string | null;
+  /** Non-null when this row bills a seat pool (#1511). */
+  licencePoolId: string | null;
+  /** Paid seats: 1 for a plan row, N for a pool row. */
+  quantity: number;
   lastEventCreated: number;
   /** Write-order tiebreaker for same-second events. */
   snapshotGeneration: number;
   livemode: boolean;
 }
 
-export interface SubscriptionUpsert {
-  stripeSubscriptionId: string;
-  billingCustomerId: string;
-  userId: string | null;
-  organizationId: string | null;
-  purchaserUserId: string | null;
-  checkoutSessionId: string | null;
-  planKey: string;
-  priceId: string;
-  status: string;
-  currentPeriodStart: string | null;
-  currentPeriodEnd: string | null;
-  cancelAtPeriodEnd: boolean;
-  cancelAt: string | null;
-  canceledAt: string | null;
+/**
+ * The mirror write omits the row identity and the freshness fields it receives
+ * separately, and adds the event timestamps the CAS needs. Deriving it from
+ * `SubscriptionMirror` keeps the two shapes in one place.
+ */
+export type SubscriptionUpsert = Omit<
+  SubscriptionMirror,
+  'id' | 'lastEventCreated' | 'snapshotGeneration' | 'livemode'
+> & {
   /** Value written to the row (`max(existing, event.created)`). */
   lastEventCreated: number;
   /**
@@ -123,7 +122,7 @@ export interface SubscriptionUpsert {
    */
   expectedGeneration: number;
   livemode: boolean;
-}
+};
 
 /**
  * - `applied`: this snapshot owns the mirror; `generation` is what it wrote.
@@ -141,6 +140,14 @@ export interface SubscriptionSyncResult {
 export interface ActiveSubscriptionRef {
   stripeSubscriptionId: string;
   planKey: string;
+}
+
+/** The product row a pool subscription bills. */
+export interface SeatPoolUpsert {
+  organizationId: string;
+  planKey: string;
+  /** Paid seats; the subscription's line-item quantity. */
+  total: number;
 }
 
 export interface PaymentRowInput {
@@ -175,6 +182,12 @@ export interface StripeWebhookRepository {
   ): Promise<ServiceResult<CustomerRow | null>>;
   ensureCustomer(input: EnsureCustomerInput): Promise<ServiceResult<CustomerRow>>;
   upsertSubscription(input: SubscriptionUpsert): Promise<ServiceResult<SubscriptionSyncResult>>;
+  /**
+   * Write the product truth of a pool: `org_seat_pools.total` is the paid seat
+   * count. An upsert on `(organization_id, plan_key)` keeps a replay identical
+   * and a quantity change in place without touching `assigned`.
+   */
+  upsertSeatPool(input: SeatPoolUpsert): Promise<ServiceResult<{ id: string }>>;
   attachCheckoutSession(
     stripeSubscriptionId: string,
     checkoutSessionId: string,
@@ -249,6 +262,8 @@ function mapSubscription(
     cancelAtPeriodEnd: row.cancel_at_period_end,
     cancelAt: row.cancel_at,
     canceledAt: row.canceled_at,
+    licencePoolId: row.licence_pool_id,
+    quantity: row.quantity,
     lastEventCreated: row.last_event_created,
     snapshotGeneration: row.snapshot_generation,
     livemode: row.livemode,
@@ -475,6 +490,8 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
       cancel_at_period_end: input.cancelAtPeriodEnd,
       cancel_at: input.cancelAt,
       canceled_at: input.canceledAt,
+      licence_pool_id: input.licencePoolId ?? null,
+      quantity: input.quantity,
       last_event_created: input.lastEventCreated,
       snapshot_generation: nextGeneration,
       livemode: input.livemode,
@@ -546,6 +563,30 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
   }
 
   /**
+   * The pool's paid seat count. `assigned` is deliberately absent: the trigger
+   * owns it, and an upsert must never rewrite it.
+   */
+  async upsertSeatPool(input: SeatPoolUpsert): Promise<ServiceResult<{ id: string }>> {
+    const supabase = this.createAdminClient();
+    const { data, error } = await supabase
+      .from('org_seat_pools')
+      .upsert(
+        {
+          organization_id: input.organizationId,
+          plan_key: input.planKey,
+          total: input.total,
+        },
+        { onConflict: 'organization_id,plan_key' },
+      )
+      .select('id')
+      .maybeSingle();
+
+    if (error) return toDbFailure(error);
+    if (!data) return failure('INTERNAL_SERVER');
+    return success({ id: data.id });
+  }
+
+  /**
    * Fill `checkout_session_id` on a row written by another event, without
    * touching freshness-sensitive state. Used when a Checkout completion loses
    * the race to a later subscription event.
@@ -570,15 +611,7 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
     stripeSubscriptionId: string,
     planKey: string,
   ): Promise<ServiceResult<void>> {
-    const supabase = this.createAdminClient();
-    const { error } = await supabase
-      .from('billing_subscriptions')
-      .update({ pending_plan_key: null })
-      .eq('stripe_subscription_id', stripeSubscriptionId)
-      .eq('pending_plan_key', planKey);
-
-    if (error) return toDbFailure(error);
-    return success(undefined);
+    return clearSubscriptionPendingPlan(this.createAdminClient, stripeSubscriptionId, planKey);
   }
 
   async clearPendingPlan(stripeSubscriptionId: string): Promise<ServiceResult<void>> {
@@ -602,6 +635,7 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
       .select('stripe_subscription_id, plan_key')
       .eq('livemode', livemode)
       .in('status', ACTIVE_SUBSCRIPTION_STATUSES)
+      .is('licence_pool_id', null)
       .match(owner.type === 'user' ? { user_id: owner.userId } : { organization_id: owner.orgId })
       .maybeSingle();
 

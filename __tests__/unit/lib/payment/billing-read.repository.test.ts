@@ -63,6 +63,7 @@ describe('SupabaseBillingReadRepository.findSubscription', () => {
     expect(query.eq).toHaveBeenCalledWith('livemode', false);
     expect(query.eq).toHaveBeenCalledWith('organization_id', 'org-1');
     expect(query.eq).not.toHaveBeenCalledWith('user_id', expect.anything());
+    expect(query.is).toHaveBeenCalledWith('licence_pool_id', null);
     expect(query.order).toHaveBeenCalledWith('updated_at', { ascending: false });
   });
 

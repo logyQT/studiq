@@ -667,7 +667,9 @@
     "missing_plan_description": "Wróć do planów i wybierz jeden, aby kontynuować.",
     "checkout_unavailable_title": "Płatność niedostępna",
     "checkout_unavailable_description": "Tego planu nie można kupić z tego konta. Wróć do planów i wybierz inny.",
-    "card_name_placeholder": "Jan Kowalski"
+    "card_name_placeholder": "Jan Kowalski",
+    "quantity_label": "Liczba miejsc",
+    "price_per_seat": "Cena za miejsce"
   },
   "BillingSuccessPage": {
     "title": "Zakup udany!",
@@ -1241,7 +1243,14 @@
     "unassign_failed": "Nie udało się zwolnić miejsca",
     "release_seat": "Zwolnij miejsce",
     "cancel": "Anuluj",
-    "assign": "Przydziel"
+    "assign": "Przydziel",
+    "quantity_label": "Liczba miejsc",
+    "total_label": "Razem:",
+    "buy_seats": "Kup miejsca",
+    "buy_locked": "Ta licencja jest już kupiona. Zmiana liczby miejsc pojawi się później.",
+    "purchase_success": "Miejsca kupione.",
+    "purchase_failed": "Nie udało się rozpocząć zakupu.",
+    "reconcile_failed": "Nie udało się potwierdzić zakupu. Odśwież stronę."
   },
   "ManageMembersPage": {
     "title": "Członkowie",

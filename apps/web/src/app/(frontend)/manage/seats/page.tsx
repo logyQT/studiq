@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
+  Input,
   Select,
   SelectContent,
   SelectItem,
@@ -26,17 +27,21 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from '@studiq/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Loader2, Plus, Trash2, UserCheck } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { useCallback, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { SeatPoolsTable } from '@/components/manage/seat-pools-table';
 import { FOCUS_RING } from '@/components/shared/focus-ring';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
-import { useOrgs } from '@/hooks/use-orgs';
+import { useOrgs, type OrgMembership } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
 import { ApiError, apiDelete, apiGet, apiPost } from '@/lib/api';
 import { formatDate } from '@/lib/datetime';
@@ -75,15 +80,33 @@ interface Assignment {
  * existing `org.seat.manage` routes.
  */
 export default function ManageSeatsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center py-12">
+          <Loader2 className="size-8 animate-spin text-muted-foreground" />
+        </div>
+      }
+    >
+      <ManageSeatsContent />
+    </Suspense>
+  );
+}
+
+function ManageSeatsContent() {
   const t = useTranslations('ManageSeatsPage');
   const locale = useLocale();
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const { activeOrg } = useOrgs();
   const permission = usePermission();
   // The write gate is `org.seat.manage` (ADR-0015 §4.1). `usePermission()` is a
   // provisional `false` until `/me/permissions` resolves, so a roster-only role
   // never sees a control the API would refuse.
   const canManageSeats = permission('org.seat.manage');
+  // Buying seats changes money, so it is `org.billing.manage` only.
+  const canBuySeats = permission('org.billing.manage');
   const {
     data: licencePlans,
     isLoading: licencePlansLoading,
@@ -105,6 +128,9 @@ export default function ManageSeatsPage() {
   const [assigning, setAssigning] = useState(false);
   const [unassigning, setUnassigning] = useState<string | null>(null);
   const [seatsFull, setSeatsFull] = useState(false);
+  const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [buyingPlan, setBuyingPlan] = useState<string | null>(null);
+  const [purchaseError, setPurchaseError] = useState(false);
 
   const loadData = useCallback(() => {
     setLoading(true);
@@ -124,6 +150,49 @@ export default function ManageSeatsPage() {
   }, []);
 
   useOrgScopedLoad(loadData);
+
+  const sessionId = searchParams.get('session_id')?.trim() || null;
+  const purchasedOrgId = searchParams.get('org_id')?.trim() || null;
+  const purchased = searchParams.get('purchased');
+
+  // The provider returns here after a hosted Checkout (`session_id`) and the
+  // mock form returns with `purchased=pool`. Reconcile once, re-read the pools,
+  // drop the authority caches and clear the query so a refresh cannot repeat it.
+  useEffect(() => {
+    if (!sessionId && purchased !== 'pool') return () => {};
+
+    let cancelled = false;
+    const run = async () => {
+      if (sessionId) {
+        try {
+          // The success URL can name a non-active org. Switch first so the
+          // authenticated reconcile sees the org the seats were bought for.
+          if (purchasedOrgId) {
+            await apiPost('/api/v1/me/orgs/switch', { orgId: purchasedOrgId });
+            queryClient.setQueryData<OrgMembership[]>(['orgs'], (previous) =>
+              previous?.map((org) => ({ ...org, isActive: org.id === purchasedOrgId })),
+            );
+            void queryClient.invalidateQueries({ queryKey: ['orgs'] });
+          }
+          await apiPost('/api/v1/billing/reconcile', { sessionId });
+        } catch {
+          if (!cancelled) setPurchaseError(true);
+          return;
+        }
+      }
+
+      if (cancelled) return;
+      toast.success(t('purchase_success'));
+      loadData();
+      invalidateAuthority(queryClient);
+      router.replace('/manage/seats');
+    };
+
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId, purchasedOrgId, purchased, loadData, queryClient, router, t]);
 
   const assignedUserIds = new Set(assignments.map((a) => a.userId));
   const unassignedMembers = members.filter((m) => !assignedUserIds.has(m.id));
@@ -172,6 +241,35 @@ export default function ManageSeatsPage() {
       toast.error(t('unassign_failed'));
     } finally {
       setUnassigning(null);
+    }
+  }
+
+  const poolPlanKeys = new Set(pools.map((pool) => pool.planKey));
+
+  function quantityFor(planKey: string): number {
+    return quantities[planKey] ?? 1;
+  }
+
+  function formatTotal(plan: PlanInfo, quantity: number): string {
+    return new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency: plan.currency,
+    }).format((plan.priceMonthly * quantity) / 100);
+  }
+
+  async function handleBuy(plan: PlanInfo) {
+    if (buyingPlan) return;
+    setBuyingPlan(plan.key);
+    try {
+      const session = await apiPost<{ url: string; sessionId: string }>(
+        '/api/v1/organization/seats/pools/checkout',
+        { planKey: plan.key, quantity: quantityFor(plan.key), locale },
+      );
+      // Hosted Stripe Checkout or the mock form; both are provider-issued URLs.
+      window.location.assign(session.url);
+    } catch {
+      toast.error(t('purchase_failed'));
+      setBuyingPlan(null);
     }
   }
 
@@ -287,6 +385,18 @@ export default function ManageSeatsPage() {
         </Dialog>
       </div>
 
+      {purchaseError ? (
+        <div
+          role="alert"
+          className="flex flex-col items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4"
+        >
+          <p className="text-sm font-medium text-destructive">{t('reconcile_failed')}</p>
+          <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+            {t('licence_tiers_retry')}
+          </Button>
+        </div>
+      ) : null}
+
       {seatsFull ? (
         <p
           role="alert"
@@ -344,6 +454,70 @@ export default function ManageSeatsPage() {
                     </div>
                   ))}
                 </dl>
+
+                {canBuySeats ? (
+                  <div className="mt-4 space-y-3 border-t border-border pt-4">
+                    <div className="flex items-end justify-between gap-3">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor={`seat-quantity-${plan.key}`}
+                          className="text-xs font-medium"
+                        >
+                          {t('quantity_label')}
+                        </label>
+                        <Input
+                          id={`seat-quantity-${plan.key}`}
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          value={quantityFor(plan.key)}
+                          onChange={(event) => {
+                            const next = Number.parseInt(event.target.value, 10);
+                            setQuantities((previous) => ({
+                              ...previous,
+                              [plan.key]: Number.isFinite(next) && next > 0 ? next : 1,
+                            }));
+                          }}
+                          disabled={buyingPlan !== null || poolPlanKeys.has(plan.key)}
+                          className="w-20"
+                        />
+                      </div>
+                      <p className="text-sm">
+                        <span className="text-muted-foreground">{t('total_label')} </span>
+                        <span className="font-medium tabular-nums">
+                          {formatTotal(plan, quantityFor(plan.key))}
+                        </span>
+                      </p>
+                    </div>
+
+                    {poolPlanKeys.has(plan.key) ? (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            type="button"
+                            className="w-full"
+                            aria-disabled="true"
+                            onClick={(event) => event.preventDefault()}
+                          >
+                            {t('buy_seats')}
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>{t('buy_locked')}</TooltipContent>
+                      </Tooltip>
+                    ) : (
+                      <Button
+                        className="w-full"
+                        onClick={() => handleBuy(plan)}
+                        disabled={buyingPlan !== null}
+                      >
+                        {buyingPlan === plan.key && (
+                          <Loader2 className="size-4 mr-2 animate-spin" />
+                        )}
+                        {t('buy_seats')}
+                      </Button>
+                    )}
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>
