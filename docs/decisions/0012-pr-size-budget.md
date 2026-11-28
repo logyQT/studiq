@@ -84,8 +84,10 @@ shell, YAML and SQL checks were only in CodeRabbit.
 
 ## Follow-ups
 
-- Add shellcheck, actionlint and squawk to the `checks` job (changed-file
-  scoped) or to a local `bun run review` command — tracked in #1100.
+- **Landed in #1100.** shellcheck, actionlint and squawk run on a branch's
+  changed shell files, workflows and migrations, from the `checks` job and
+  from `bun run review:changed`. `.squawk.toml` holds the rule set;
+  [docs/ci.md](../ci.md#changed-file-checks) explains both.
 - Collect ~20 recent CodeRabbit findings and encode the recurring deterministic
   ones as `scripts/check-*.ts` rules; do not add semgrep/ast-grep wholesale.
 - Revisit the limit after a few weeks of data: 400 reviewable lines is the
