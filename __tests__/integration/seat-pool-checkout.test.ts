@@ -246,7 +246,7 @@ describe('seat pool checkout (#1511 PR3)', () => {
     );
     expect(seated.status).toBe(201);
 
-    const subscriptionId = `mock_pool_${orgId}_${planKey}`;
+    const subscriptionId = `mock_pool_${checkout.data.sessionId}`;
     const subscription = asJson<Stripe.Subscription>({
       id: subscriptionId,
       object: 'subscription',
@@ -339,6 +339,55 @@ describe('seat pool checkout (#1511 PR3)', () => {
       post('/api/v1/organization/seats/pools/checkout', { planKey, quantity }),
     );
     expect(rebuy.status).toBe(200);
+    const recheckout = await json<{ success: boolean; data: { sessionId: string } }>(rebuy);
+    const repaid = await mockWebhook(
+      post('/api/v1/stripe/webhook', {
+        type: 'checkout.session.completed',
+        kind: 'pool',
+        quantity,
+        session_id: recheckout.data.sessionId,
+        plan_id: planKey,
+        user_id: buyer,
+        org_id: orgId,
+      }),
+    );
+    expect(repaid.status).toBe(200);
+
+    // The re-buy converges on the same pool row: its seats are back, and the
+    // new subscription is the active mirror row while the cancelled one stays
+    // as history (the partial unique index keys on the pool id and the status).
+    const repool = await service
+      .from('org_seat_pools')
+      .select('id, total, assigned')
+      .eq('id', maxPoolId)
+      .single();
+    expect(repool.data).toMatchObject({ id: maxPoolId, total: quantity, assigned: 0 });
+
+    const mirrors = await service
+      .from('billing_subscriptions')
+      .select('stripe_subscription_id, status, quantity')
+      .eq('licence_pool_id', maxPoolId);
+    expect(mirrors.error).toBeNull();
+    expect(mirrors.data).toHaveLength(2);
+    expect(
+      mirrors.data?.find((row) => row.stripe_subscription_id === subscriptionId),
+    ).toMatchObject({ status: 'canceled' });
+    expect(
+      mirrors.data?.find((row) => row.stripe_subscription_id !== subscriptionId),
+    ).toMatchObject({ status: 'active', quantity });
+
+    const reseated = await assignSeat(
+      post('/api/v1/organization/seats/assignments', {
+        userId: cancelMember!.id,
+        poolId: maxPoolId,
+      }),
+    );
+    expect(reseated.status).toBe(201);
+    const rereresolved = await new EntitlementResolver(() =>
+      Promise.resolve(service),
+    ).resolveEntitlements(ctxFor(cancelMember!.id));
+    expect(rereresolved.entitlements).toContain('ai.chat');
+    expect(rereresolved.limits.max_ai_tokens_per_day).toBe(1_000_000);
   });
 
   it('does not let the pool row satisfy the organization plan read', async () => {

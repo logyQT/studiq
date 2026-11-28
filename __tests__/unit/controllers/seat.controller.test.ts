@@ -159,6 +159,15 @@ describe('SeatController', () => {
       },
     };
 
+    // The billing dependency answers success, so a wrong permission shows up
+    // as a 200 that fails the 403 assertion instead of a `TypeError`.
+    beforeEach(() => {
+      mockBilling.startPoolCheckout.mockResolvedValue({
+        success: true,
+        data: { url: 'https://checkout.test/cs_1', sessionId: 'cs_1' },
+      });
+    });
+
     it('starts the pool checkout for a billing manager', async () => {
       mockBilling.startPoolCheckout.mockResolvedValueOnce({
         success: true,

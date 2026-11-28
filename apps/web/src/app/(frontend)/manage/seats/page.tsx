@@ -2,6 +2,8 @@
 
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
 import {
+  Alert,
+  AlertDescription,
   Button,
   Card,
   CardContent,
@@ -401,17 +403,17 @@ function ManageSeatsContent() {
       </div>
 
       {purchaseNotice ? (
-        <div
-          role="alert"
-          className="flex flex-col items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4"
+        <Alert
+          role={purchaseNotice === 'pending' ? 'status' : 'alert'}
+          variant={purchaseNotice === 'pending' ? 'default' : 'destructive'}
         >
-          <p className="text-sm font-medium text-destructive">
-            {purchaseNotice === 'pending' ? t('purchase_pending') : t('reconcile_failed')}
-          </p>
-          <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
-            {t('licence_tiers_retry')}
-          </Button>
-        </div>
+          <AlertDescription>
+            <p>{purchaseNotice === 'pending' ? t('purchase_pending') : t('reconcile_failed')}</p>
+            <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+              {t('licence_tiers_retry')}
+            </Button>
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       {seatsFull ? (

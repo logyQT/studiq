@@ -769,7 +769,8 @@ export class StripeWebhookService {
    *
    * Freshness and fencing are the plan path's: the mirror read before the
    * provider snapshot is the CAS generation, and a replayed event writes the
-   * same absolute values.
+   * same absolute values. The pool moves only after the mirror write reports
+   * `applied`, so an older snapshot can never revoke a pool a newer one owns.
    */
   private async syncSeatPool(input: {
     eventId: string | null;
@@ -847,25 +848,15 @@ export class StripeWebhookService {
     const customer = await this.resolveMirrorCustomer(subscription, input.eventId, owner);
     if (!customer) return { ignored: true };
 
+    // The mirror write is the fence for the pool too. Create the row first (at
+    // zero seats) so the mirror can carry `licence_pool_id`, but never set a
+    // total here: an older snapshot that loses the CAS must not move a pool a
+    // newer one owns.
     let poolId = mirror?.licencePoolId ?? null;
-    if (input.writePool && entitled) {
-      const pool = await this.repository.upsertSeatPool({
-        organizationId: orgId,
-        planKey,
-        total: quantity,
-      });
-      if (isFailure(pool)) throw new Error('seat pool write failed');
-      poolId = pool.data.id;
-    } else if (!entitled && poolId) {
-      const revoked = await this.repository.revokeSeatPool(poolId);
-      if (isFailure(revoked)) throw new Error('seat pool revoke failed');
-    }
     if (!poolId) {
-      logError('billing.pool_unresolved', {
-        eventId: input.eventId,
-        subscriptionId: subscription.id,
-      });
-      return { ignored: true };
+      const ensured = await this.repository.ensureSeatPool({ organizationId: orgId, planKey });
+      if (isFailure(ensured)) throw new Error('seat pool ensure failed');
+      poolId = ensured.data.id;
     }
 
     const written = await this.writeMirror({
@@ -887,6 +878,21 @@ export class StripeWebhookService {
       },
     });
     if (written.outcome === 'settled') return written.result;
+
+    // This snapshot owns the mirror, so it may move the pool. A revoke that ran
+    // before the fence could empty a pool that a newer active snapshot had just
+    // written, leaving the tier locked with no seats.
+    if (!entitled) {
+      const revoked = await this.repository.revokeSeatPool(poolId);
+      if (isFailure(revoked)) throw new Error('seat pool revoke failed');
+    } else if (input.writePool) {
+      const pool = await this.repository.upsertSeatPool({
+        organizationId: orgId,
+        planKey,
+        total: quantity,
+      });
+      if (isFailure(pool)) throw new Error('seat pool write failed');
+    }
 
     return { ignored: false, poolApplied: true };
   }

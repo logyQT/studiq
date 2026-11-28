@@ -8,9 +8,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  * The simulated provider's pool write (#1511 §4.1 step 5).
  *
  * A mock purchase has no Stripe Customer or Subscription, so the mirror needs
- * synthetic provider ids. They are deterministic from the org and tier, so a
- * replayed completion updates the same rows instead of creating a second live
- * pool subscription. `billing_customers` and `billing_subscriptions` are
+ * synthetic provider ids. The customer id is deterministic from the org, and the
+ * subscription id is the checkout session: a replayed completion updates the
+ * same rows, while a fresh purchase is a new provider subscription and leaves a
+ * cancelled row as history. `billing_customers` and `billing_subscriptions` are
  * service-role tables; the mock runs here, never through a user session.
  *
  * `total` is the product truth (paid seats) and is written with the same value
@@ -70,7 +71,7 @@ export class SupabaseSeatPoolPurchaseWriter implements SeatPoolPurchaseWriter {
       .from('billing_subscriptions')
       .upsert(
         {
-          stripe_subscription_id: `mock_pool_${input.organizationId}_${input.planKey}`,
+          stripe_subscription_id: `mock_pool_${input.sessionId}`,
           billing_customer_id: customer.data.id,
           user_id: null,
           organization_id: input.organizationId,

@@ -189,6 +189,13 @@ export interface StripeWebhookRepository {
    */
   upsertSeatPool(input: SeatPoolUpsert): Promise<ServiceResult<{ id: string }>>;
   /**
+   * The pool row id, created at zero seats when it does not exist yet. The
+   * webhook calls this before the mirror write so the mirror can carry
+   * `licence_pool_id`; it deliberately never sets a total, so a snapshot that
+   * loses the mirror CAS cannot move a pool a newer one owns.
+   */
+  ensureSeatPool(input: Omit<SeatPoolUpsert, 'total'>): Promise<ServiceResult<{ id: string }>>;
+  /**
    * End a pool's licence (#1511 PR3): delete every assignment of the pool, then
    * set `total = 0`. That order is the `total >= assigned` CHECK. The pool row
    * itself stays: the mirror references it with `on delete restrict`, and both
@@ -591,6 +598,46 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
     if (error) return toDbFailure(error);
     if (!data) return failure('INTERNAL_SERVER');
     return success({ id: data.id });
+  }
+
+  /**
+   * The pool's row id, without touching `total` or `assigned`. Read first so an
+   * existing pool is never rewritten; the insert only lands when the row is
+   * missing, and a concurrent insert falls through to a second read.
+   */
+  async ensureSeatPool(
+    input: Omit<SeatPoolUpsert, 'total'>,
+  ): Promise<ServiceResult<{ id: string }>> {
+    const supabase = this.createAdminClient();
+    const read = () =>
+      supabase
+        .from('org_seat_pools')
+        .select('id')
+        .eq('organization_id', input.organizationId)
+        .eq('plan_key', input.planKey)
+        .maybeSingle();
+
+    const existing = await read();
+    if (existing.error) return toDbFailure(existing.error);
+    if (existing.data) return success({ id: existing.data.id });
+
+    const inserted = await supabase
+      .from('org_seat_pools')
+      .insert({
+        organization_id: input.organizationId,
+        plan_key: input.planKey,
+        total: 0,
+      })
+      .select('id')
+      .maybeSingle();
+    if (!inserted.error && inserted.data) return success({ id: inserted.data.id });
+    if (inserted.error && inserted.error.code !== '23505') return toDbFailure(inserted.error);
+    if (!inserted.error) return failure('INTERNAL_SERVER');
+
+    const raced = await read();
+    if (raced.error) return toDbFailure(raced.error);
+    if (!raced.data) return failure('INTERNAL_SERVER');
+    return success({ id: raced.data.id });
   }
 
   /**

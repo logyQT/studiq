@@ -272,6 +272,7 @@ function createRepository(): FakeRepository {
     ),
     upsertSubscription: vi.fn().mockResolvedValue(success({ outcome: 'applied', generation: 1 })),
     upsertSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
+    ensureSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
     revokeSeatPool: vi.fn().mockResolvedValue(success(undefined)),
     attachCheckoutSession: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlanIfApplied: vi.fn().mockResolvedValue(success(undefined)),
@@ -1487,6 +1488,40 @@ describe('StripeWebhookService', () => {
         expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
       },
     );
+
+    it('leaves the pool untouched when a cancelled snapshot loses the mirror', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(
+          makeMirror({
+            planKey: 'ai_lite',
+            licencePoolId: 'pool-1',
+            quantity: 3,
+            organizationId: 'org-1',
+            userId: null,
+          }),
+        ),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        poolSubscription({ status: 'canceled' }),
+      );
+      // The mirror already carries a newer active snapshot, so this older
+      // cancellation does not own it.
+      vi.mocked(harness.repository.upsertSubscription).mockResolvedValueOnce(
+        success({ outcome: 'stale', generation: null }),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('customer.subscription.updated', poolSubscription({ status: 'canceled' })),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true, ignored: true } });
+      // The revoke is fenced by the mirror CAS: a stale snapshot must not empty
+      // a pool that the newer active snapshot wrote.
+      expect(harness.repository.revokeSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+    });
 
     it('records a pool invoice and never grants a plan', async () => {
       const harness = createHarness();
