@@ -15,9 +15,11 @@ import { useTranslations } from 'next-intl';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   createSequenceMatcher,
+  DECK_NEW_CARD_KEY,
   deckIdFromPath,
   isApplePlatform,
   isIgnorableKeyEvent,
+  isStudySessionPath,
   isTypingTarget,
   modifierLabels,
   NAV_SHORTCUTS,
@@ -188,7 +190,7 @@ export function GlobalShortcuts() {
               then="+"
             />
             {/* `n` is handled by the deck screen only, so the row appears only there. */}
-            {deckId && <Row keys={['N']} label={t('new_card')} />}
+            {deckId && <Row keys={[DECK_NEW_CARD_KEY.toUpperCase()]} label={t('new_card')} />}
           </Group>
 
           {/* Hidden where sequences do nothing by design (the study session), so the dialog never
@@ -214,12 +216,16 @@ export function GlobalShortcuts() {
             </Group>
           )}
 
-          <Group title={t('group_study')}>
-            <Row keys={['Space', 'Enter']} label={t('study_flip')} then={t('or')} />
-            <Row keys={['1–4']} label={t('study_rate')} />
-            <Row keys={['P']} label={t('study_audio')} />
-            <Row keys={[mod.alt, 'K']} label={t('study_panel')} then="+" />
-          </Group>
+          {/* Session keys act only inside a session, so the group appears only there. */}
+          {isStudySessionPath(pathname) && (
+            <Group title={t('group_study')}>
+              <Row keys={['Space']} label={t('study_flip')} />
+              <Row keys={['Enter']} label={t('study_flip_enter')} />
+              <Row keys={['1–4']} label={t('study_rate')} />
+              <Row keys={['P']} label={t('study_audio')} />
+              <Row keys={[mod.alt, 'K']} label={t('study_panel')} then="+" />
+            </Group>
+          )}
         </div>
       </DialogContent>
     </Dialog>

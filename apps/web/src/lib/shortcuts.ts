@@ -3,6 +3,9 @@ export type ShortcutArea = 'app' | 'edu' | 'manage';
 /** Fired by the user-menu entry; `GlobalShortcuts` listens and opens the dialog. */
 export const OPEN_SHORTCUTS_EVENT = 'studiq:open-shortcuts';
 
+/** The deck screen's "new flashcard" key; the dialog row reads it from here. */
+export const DECK_NEW_CARD_KEY = 'n';
+
 export interface NavShortcut {
   /** Two keys pressed one after the other, e.g. `g d`. */
   sequence: string;
@@ -98,9 +101,14 @@ export function modifierLabels(apple: boolean): { ctrl: string; alt: string } {
   return apple ? { ctrl: '⌘', alt: '⌥' } : { ctrl: 'Ctrl', alt: 'Alt' };
 }
 
+/** The study session path, where Space, Enter, 1-4 and P own the keyboard. */
+export function isStudySessionPath(pathname: string | null | undefined): boolean {
+  return (pathname ?? '').startsWith('/app/study/session');
+}
+
 /** Pages where the keyboard is already busy (the study session uses Space and 1-4). */
 export function sequencesDisabled(pathname: string | null | undefined): boolean {
-  return (pathname ?? '').startsWith('/app/study/session');
+  return isStudySessionPath(pathname);
 }
 
 /**

@@ -123,7 +123,14 @@ export function UserMenu({ className }: UserMenuProps) {
                 {triggerContent}
               </SidebarMenuButton>
             </DrawerTrigger>
-            <DrawerContent className={cn('bg-popover', drawerView === 'language' && 'h-[85dvh]')}>
+            <DrawerContent
+              className={cn('bg-popover', drawerView === 'language' && 'h-[85dvh]')}
+              onCloseAutoFocus={(event) => {
+                if (!skipFocusReturn.current) return;
+                skipFocusReturn.current = false;
+                event.preventDefault();
+              }}
+            >
               {drawerView === 'menu' ? (
                 <>
                   <DrawerTitle className="sr-only">{t('user_menu')}</DrawerTitle>

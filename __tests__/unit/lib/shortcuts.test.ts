@@ -7,6 +7,7 @@ import {
   deckIdFromPath,
   isApplePlatform,
   isIgnorableKeyEvent,
+  isStudySessionPath,
   isTypingTarget,
   modifierLabels,
   NAV_SHORTCUTS,
@@ -465,6 +466,16 @@ describe('deckIdFromPath', () => {
   });
 });
 
+describe('isStudySessionPath', () => {
+  it('isStudySessionPath names the session and nothing else', () => {
+    expect(isStudySessionPath('/app/study/session/new')).toBe(true);
+    expect(isStudySessionPath('/app/study/session/review/abc')).toBe(true);
+    expect(isStudySessionPath('/app/study/learn')).toBe(false);
+    expect(isStudySessionPath('/edu')).toBe(false);
+    expect(isStudySessionPath(null)).toBe(false);
+  });
+});
+
 const globalShortcuts = () => read('apps/web/src/components/layout/global-shortcuts.tsx');
 const userMenu = () => read('apps/web/src/components/layout/user-menu.tsx');
 const userMenuItems = () => read('apps/web/src/components/layout/user-menu-content.tsx');
@@ -478,14 +489,24 @@ describe('the ? dialog lists every dashboard shortcut (#665)', () => {
   });
 
   it('the dialog lists Enter next to Space for the flip', () => {
-    expect(globalShortcuts()).toContain("keys={['Space', 'Enter']}");
+    const dialog = globalShortcuts();
+    expect(dialog).toContain("keys={['Space']}");
+    expect(dialog).toContain("keys={['Enter']}");
   });
 
-  it('the new-card row is conditional on a deck page', () => {
+  it('the new-card row reads the deck key and is conditional on a deck page', () => {
     const dialog = globalShortcuts();
+    // The row must read the binding the deck screen handles, not a copy of it.
+    expect(dialog).toContain('DECK_NEW_CARD_KEY.toUpperCase()');
     expect(dialog).toContain('const deckId = deckIdFromPath(pathname)');
     // On any other page `n` opens nothing, so the row must not appear.
     expect(dialog).toContain('{deckId && <Row');
+  });
+
+  it('the session group appears only inside a session', () => {
+    const dialog = globalShortcuts();
+    // Space, Enter, 1-4 and P act only in the session; the description promises page scoping.
+    expect(dialog).toContain('{isStudySessionPath(pathname) && (');
   });
 
   it.each(['pl', 'en'])(
@@ -496,9 +517,9 @@ describe('the ? dialog lists every dashboard shortcut (#665)', () => {
       expect(description).not.toMatch(/najważniejsze|main ones/);
       expect(messageValue(messages, 'Shortcuts', 'sidebar_toggle')).toBeTruthy();
       expect(messageValue(messages, 'Shortcuts', 'new_card')).toBeTruthy();
-      expect(messageValue(messages, 'Shortcuts', 'or')).toBeTruthy();
-      // Enter flips a focused card, and the label must say so.
-      expect(messageValue(messages, 'Shortcuts', 'study_flip')).toContain('Enter');
+      // The flipped card has two keys with different conditions, so two rows and two labels.
+      expect(messageValue(messages, 'Shortcuts', 'study_flip')).toBeTruthy();
+      expect(messageValue(messages, 'Shortcuts', 'study_flip_enter')).toBeTruthy();
     },
   );
 });
@@ -510,10 +531,11 @@ describe('the shortcuts entry is discoverable from the user menu (#665)', () => 
     expect(items).toContain('{shortcuts && (');
     expect(items).toContain('new Event(OPEN_SHORTCUTS_EVENT)');
 
-    // Two dashboard calls: the desktop dropdown and the mobile drawer. Both must opt in.
+    // Two dashboard calls: the desktop dropdown and the mobile drawer. Both must opt in with the
+    // bare prop; `shortcuts={false}` would render a dead entry.
     const calls = userMenu().match(/<UserMenuItems[\s\S]*?\/>/g) ?? [];
     expect(calls).toHaveLength(2);
-    for (const call of calls) expect(call).toContain('shortcuts');
+    for (const call of calls) expect(call).toMatch(/\sshortcuts\s/);
 
     // The public Navbar and its account panel mount no dialog, so the row would do nothing.
     expect(read('apps/web/src/components/layout/Navbar.tsx')).not.toContain('shortcuts');
@@ -522,11 +544,37 @@ describe('the shortcuts entry is discoverable from the user menu (#665)', () => 
     );
   });
 
-  it('the user menu skips the close-focus return when the shortcuts dialog opens', () => {
+  it('the header button and the user menu open the one dialog', () => {
+    const dialog = globalShortcuts();
+    // A single event constant: the dialog listens for it, both openers dispatch it.
+    expect(dialog).toContain('window.addEventListener(OPEN_SHORTCUTS_EVENT, onOpen)');
+    expect(dialog).toContain('new Event(OPEN_SHORTCUTS_EVENT)');
+    expect(userMenuItems()).toContain('new Event(OPEN_SHORTCUTS_EVENT)');
+  });
+
+  it('the user menu skips the close-focus return on both surfaces', () => {
     const menu = userMenu();
-    const listener = menu.indexOf('window.addEventListener(OPEN_SHORTCUTS_EVENT, onOpenLayer)');
-    expect(listener).toBeGreaterThan(-1);
-    // The flag is set before the menu closes, or the dialog loses focus to the trigger.
-    expect(menu.indexOf('skipFocusReturn.current = true;')).toBeLessThan(listener);
+    // The handler that runs before the menu closes must set the flag.
+    const handlerStart = menu.indexOf('const onOpenLayer = () => {');
+    const handlerEnd = menu.indexOf('window.addEventListener(OPEN_SHORTCUTS_EVENT', handlerStart);
+    expect(handlerStart).toBeGreaterThan(-1);
+    expect(handlerEnd).toBeGreaterThan(handlerStart);
+    expect(menu.slice(handlerStart, handlerEnd)).toContain('skipFocusReturn.current = true;');
+
+    // Both the drawer and the dropdown consume it; a stale flag would skip a later focus return.
+    expect(menu.match(/if \(!skipFocusReturn\.current\) return;/g) ?? []).toHaveLength(2);
+  });
+});
+
+describe('the advertised deck and user-menu keys keep the shared guards (#665 review)', () => {
+  it("the deck's n shortcut ignores typing, modifiers and an open layer", () => {
+    const deck = read('apps/web/src/components/flashcards/screens/deck-detail-screen.tsx');
+    expect(deck).toContain('e.key !== DECK_NEW_CARD_KEY');
+    const guard = deck.indexOf(
+      'isIgnorableKeyEvent(e) || isTypingTarget(document.activeElement) || overlayOpen()',
+    );
+    expect(guard).toBeGreaterThan(-1);
+    // `?` opens the shortcuts dialog; the row now advertises `n`, so it must not fire behind it.
+    expect(guard).toBeLessThan(deck.indexOf('createCardOpen: true'));
   });
 });

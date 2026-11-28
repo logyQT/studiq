@@ -42,6 +42,12 @@ import { usePermission } from '@/hooks/use-permission';
 import { apiDelete, apiPost, apiPut } from '@/lib/api';
 import { saveFailureMessage } from '@/lib/error-messages';
 import { flashcardKeys, groupKeys, topicKeys } from '@/lib/query-keys';
+import {
+  DECK_NEW_CARD_KEY,
+  isIgnorableKeyEvent,
+  isTypingTarget,
+  overlayOpen,
+} from '@/lib/shortcuts';
 import type { ContentFormValues } from '@/lib/share-fields';
 
 const DeckDetailDialogs = lazy(() =>
@@ -552,8 +558,11 @@ export function DeckDetailScreen({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key !== 'n') return;
+      // The same guard as the global and session handlers: the key belongs to the user's typing,
+      // to a widget behind a modifier, or to an open dialog. `?` opens the shortcuts list, and `n`
+      // must not open the create-card dialog behind it.
+      if (isIgnorableKeyEvent(e) || isTypingTarget(document.activeElement) || overlayOpen()) return;
+      if (e.key !== DECK_NEW_CARD_KEY) return;
       if (
         !permission('deck.update', {
           createdBy: currentDeck?.created_by,
