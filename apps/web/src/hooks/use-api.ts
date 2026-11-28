@@ -47,12 +47,23 @@ export function useApiMutation<TData, TVars, TContext = unknown>(opts: {
   onMutate?: (vars: TVars) => TContext | Promise<TContext>;
   onError?: (error: Error, vars: TVars, context: TContext | undefined) => void;
   onSettled?: () => void;
+  /**
+   * TanStack's default (`'online'`) pauses the mutation while the browser
+   * reports offline: `mutationFn` never runs and the queued call replays on
+   * reconnect. `'always'` sends the request now so its failure reaches the
+   * caller's `catch` — the quiz editor needs that for `auto_save_failed` /
+   * `save_failed` (EDU-QZ-04).
+   */
+  networkMode?: 'always' | 'online' | 'offlineFirst';
 }): UseMutationResult<TData, Error, TVars, TContext | undefined> {
   const queryClient = useQueryClient();
   let snapshot: TData | undefined;
 
   return useMutation<TData, Error, TVars, TContext | undefined>({
     mutationFn: opts.mutationFn,
+    // Only forward when set, so `useMutation` keeps TanStack's default for a
+    // caller that does not opt in.
+    ...(opts.networkMode !== undefined ? { networkMode: opts.networkMode } : {}),
     onMutate: async (vars) => {
       snapshot = undefined;
       if (opts.optimisticUpdate) {
