@@ -122,8 +122,23 @@ const TOOLS: Record<Target, ToolSpec> = {
   },
 };
 
+/**
+ * A caller's git redirection would aim these commands at another checkout —
+ * lefthook sets `GIT_DIR` in hooks — so the gate reads the repository it runs
+ * in and drops the variables that point elsewhere.
+ */
+function gitEnv(): NodeJS.ProcessEnv {
+  const redirected =
+    /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|PREFIX|NAMESPACE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/;
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (redirected.test(key)) delete env[key];
+  }
+  return env;
+}
+
 function git(args: string[], cwd: string): string {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const result = spawnSync('git', args, { cwd, env: gitEnv(), encoding: 'utf8' });
   if (result.status !== 0) {
     throw new Error(`git ${args.join(' ')} failed: ${(result.stderr || '').trim()}`);
   }

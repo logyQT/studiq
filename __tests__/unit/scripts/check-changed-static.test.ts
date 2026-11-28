@@ -211,4 +211,21 @@ describe('CLI', () => {
     expect(runGate(repo, ['--bogus']).status).toBe(2);
     expect(runGate(repo, ['--ref']).status).toBe(2);
   });
+
+  it('reads the repository it runs in, not the one a hook points GIT_DIR at', async () => {
+    // lefthook sets GIT_DIR for a hook, and this gate may run inside one.
+    const repo = repoWith({ 'scripts/deploy.sh': '#!/bin/sh\necho base\n' });
+    write(repo, 'scripts/deploy.sh', '#!/bin/sh\necho changed\n');
+    const other = repoWith({ 'scripts/other.sh': '#!/bin/sh\necho other\n' });
+    const gate = await load();
+    const log = stubTool(repo, 'shellcheck', gate);
+
+    const verdict = runGate(repo, ['--ref', 'origin/main'], {
+      STUB_EXIT: '0',
+      GIT_DIR: join(other, '.git'),
+    });
+
+    expect(verdict.status).toBe(0);
+    expect(readFileSync(log, 'utf8').split('\n')).toContain('scripts/deploy.sh');
+  });
 });
