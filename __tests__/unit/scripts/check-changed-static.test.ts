@@ -214,15 +214,15 @@ describe('CLI', () => {
 
   it('reads the repository it runs in, not the one a hook points GIT_DIR at', async () => {
     // lefthook sets GIT_DIR for a hook, and this gate may run inside one. Both
-    // checkouts hold a README with different content, so a diff of the wrong
-    // one shows it.
+    // checkouts hold `scripts/notes.sh` with different content, so a diff of
+    // the wrong one reaches shellcheck and shows up in the stub's arguments.
     const repo = repoWith({
-      'README.md': '# the checkout this gate runs in\n',
+      'scripts/notes.sh': '#!/bin/sh\necho the checkout this gate runs in\n',
       'scripts/deploy.sh': '#!/bin/sh\necho base\n',
     });
     write(repo, 'scripts/deploy.sh', '#!/bin/sh\necho changed\n');
     const other = repoWith({
-      'README.md': '# the checkout that started the hook\n',
+      'scripts/notes.sh': '#!/bin/sh\necho the checkout that started the hook\n',
       'scripts/other.sh': '#!/bin/sh\necho other\n',
     });
     const gate = await load();
@@ -236,6 +236,6 @@ describe('CLI', () => {
     expect(verdict.status).toBe(0);
     const pushed = readFileSync(log, 'utf8').split('\n').filter(Boolean);
     expect(pushed).toContain('scripts/deploy.sh');
-    expect(pushed).not.toContain('README.md');
+    expect(pushed).not.toContain('scripts/notes.sh');
   });
 });
