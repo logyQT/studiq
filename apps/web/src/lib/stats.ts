@@ -40,6 +40,26 @@ export function summarizeWeeklyActivity(
 }
 
 /**
+ * Today's reviews from an activity payload, whatever chart range it was fetched
+ * for. The „Dzienny cel” card compares the count against the daily goal, so the
+ * boundary is the same UTC `YYYY-MM-DD` date the activity rows use.
+ */
+export function todayReviewCount(
+  items: DailyActivityItem[] | undefined | null,
+  now: number = Date.now(),
+): number {
+  const today = new Date(now).toISOString().slice(0, 10);
+  let reviews = 0;
+
+  for (const day of items ?? []) {
+    if (day.date !== today) continue;
+    reviews += day.reviews_count;
+  }
+
+  return reviews;
+}
+
+/**
  * Question types shown first in the content-stats breakdown, in product order.
  * The enum has more values (`multi_select`, `matching`, …); any type seen in the
  * data but missing here is appended afterwards.
