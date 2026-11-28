@@ -7,7 +7,7 @@ import type {
   WeakPointsResponse,
 } from '@studiq/server/models/stats.model';
 import { Card, CardContent, CardHeader, CardTitle, Skeleton, StatCard } from '@studiq/ui';
-import { AlertTriangle, Brain, CalendarDays, CheckCircle2, TrendingUp } from 'lucide-react';
+import { AlertTriangle, Brain, CalendarDays, CheckCircle2, Target, TrendingUp } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { DailyActivityChart } from '@/components/stats/daily-activity-chart';
@@ -18,7 +18,7 @@ import { useApiQuery } from '@/hooks/use-api';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useEntitlements } from '@/hooks/use-entitlements';
 import { flashcardKeys } from '@/lib/query-keys';
-import { summarizeWeeklyActivity } from '@/lib/stats';
+import { summarizeWeeklyActivity, todayReviewCount } from '@/lib/stats';
 
 /**
  * One weak-points card. The read is a diagnostic (phase 5d): gated on
@@ -92,10 +92,12 @@ export function OverviewTab() {
   // „Powtórki w tym tygodniu” and „Poprawne” are a fixed last-7-days metric; the range
   // selector only recalcs the chart, so both cards read the same weekly window (#383).
   const weekly = summarizeWeeklyActivity(activity?.items);
+  const todayReviews = todayReviewCount(activity?.items);
+  const dailyGoal = activity?.dailyReviewGoal ?? 0;
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard
           title={t('reviews_this_week')}
           value={activityLoading ? '...' : weekly.reviews}
@@ -113,6 +115,18 @@ export function OverviewTab() {
           value={states?.learning ?? '...'}
           icon={Brain}
           variant="amber"
+        />
+        <StatCard
+          title={t('daily_goal')}
+          value={
+            activityLoading
+              ? '...'
+              : dailyGoal > 0
+                ? `${todayReviews} / ${dailyGoal}`
+                : todayReviews
+          }
+          icon={Target}
+          variant="violet"
         />
         <StatCard
           title={t('state_review')}
