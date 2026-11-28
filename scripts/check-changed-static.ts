@@ -249,7 +249,7 @@ function usage(message?: string): never {
   process.exit(2);
 }
 
-async function main(): Promise<void> {
+async function run(): Promise<void> {
   const argv = process.argv.slice(2);
   let ref = 'origin/main';
   for (let index = 0; index < argv.length; index += 1) {
@@ -259,21 +259,8 @@ async function main(): Promise<void> {
     if (ref.length === 0 || ref.startsWith('--')) usage('--ref needs a git ref');
   }
 
-  let cwd: string;
-  try {
-    cwd = git(['rev-parse', '--show-toplevel'], process.cwd()).trim();
-  } catch (error) {
-    console.error(`review:changed: ${error instanceof Error ? error.message : String(error)}`);
-    process.exit(2);
-  }
-
-  let targets: Record<Target, string[]>;
-  try {
-    targets = classify(changedPaths(ref, cwd), cwd);
-  } catch (error) {
-    console.error(`review:changed: ${error instanceof Error ? error.message : String(error)}`);
-    process.exit(2);
-  }
+  const cwd = git(['rev-parse', '--show-toplevel'], process.cwd()).trim();
+  const targets = classify(changedPaths(ref, cwd), cwd);
 
   const summary = describe(targets);
   if (summary.length === 0) {
@@ -287,24 +274,10 @@ async function main(): Promise<void> {
     const files = targets[name];
     if (files.length === 0) continue;
 
-    let binary: string;
-    try {
-      binary = await ensureTool(name, cwd);
-    } catch (error) {
-      console.error(`review:changed: ${error instanceof Error ? error.message : String(error)}`);
-      process.exit(2);
-    }
-
+    const binary = await ensureTool(name, cwd);
     const args = TOOLS[name].args(files);
-    if (name === 'actionlint') {
-      // Inline `run:` blocks are shell too; actionlint needs the binary path.
-      try {
-        args.unshift(`-shellcheck=${await ensureTool('shellcheck', cwd)}`);
-      } catch (error) {
-        console.error(`review:changed: ${error instanceof Error ? error.message : String(error)}`);
-        process.exit(2);
-      }
-    }
+    // Inline `run:` blocks are shell too; actionlint needs the binary path.
+    if (name === 'actionlint') args.unshift(`-shellcheck=${await ensureTool('shellcheck', cwd)}`);
 
     console.log(`\n${name} ${TOOLS[name].version} (${files.length} file(s))`);
     const result = spawnSync(binary, args, { cwd, stdio: 'inherit' });
@@ -313,15 +286,26 @@ async function main(): Promise<void> {
       failed.push(name);
       continue;
     }
-    console.error(`review:changed: ${name} could not run (exit ${result.status ?? 'signal'})`);
-    process.exit(2);
+    throw new Error(`${name} could not run (exit ${result.status ?? 'signal'})`);
   }
 
   if (failed.length > 0) {
     console.error(`\nreview:changed: ${failed.join(', ')} reported findings above`);
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   console.log('\nreview:changed: clean');
+}
+
+async function main(): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    // A git command that could not resolve, or a tool that could not install or
+    // run, is a gate that cannot answer: never 0, never 1.
+    console.error(`review:changed: ${error instanceof Error ? error.message : String(error)}`);
+    process.exit(2);
+  }
 }
 
 if (import.meta.main) {
