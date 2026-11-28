@@ -469,7 +469,13 @@ describe('deckIdFromPath', () => {
 describe('isStudySessionPath', () => {
   it('isStudySessionPath names the session and nothing else', () => {
     expect(isStudySessionPath('/app/study/session/new')).toBe(true);
-    expect(isStudySessionPath('/app/study/session/review/abc')).toBe(true);
+    expect(isStudySessionPath('/app/study/session/review')).toBe(true);
+    expect(isStudySessionPath('/app/study/session/cram')).toBe(true);
+    // The quiz runner shares the prefix but has none of the session keys.
+    expect(isStudySessionPath('/app/study/session/quiz/abc')).toBe(false);
+    expect(isStudySessionPath('/app/study/session/quiz/abc/review')).toBe(false);
+    expect(isStudySessionPath('/app/study/session/unknown')).toBe(false);
+    expect(isStudySessionPath('/app/study/session')).toBe(false);
     expect(isStudySessionPath('/app/study/learn')).toBe(false);
     expect(isStudySessionPath('/edu')).toBe(false);
     expect(isStudySessionPath(null)).toBe(false);
@@ -563,6 +569,8 @@ describe('the shortcuts entry is discoverable from the user menu (#665)', () => 
 
     // Both the drawer and the dropdown consume it; a stale flag would skip a later focus return.
     expect(menu.match(/if \(!skipFocusReturn\.current\) return;/g) ?? []).toHaveLength(2);
+    // A normal open clears it again, so a later close still returns focus.
+    expect(menu.match(/if \(next\) skipFocusReturn\.current = false;/g) ?? []).toHaveLength(2);
   });
 });
 
@@ -576,5 +584,13 @@ describe('the advertised deck and user-menu keys keep the shared guards (#665 re
     expect(guard).toBeGreaterThan(-1);
     // `?` opens the shortcuts dialog; the row now advertises `n`, so it must not fire behind it.
     expect(guard).toBeLessThan(deck.indexOf('createCardOpen: true'));
+  });
+
+  it('Escape leaves the selection to an open dialog', () => {
+    const selection = read('apps/web/src/hooks/use-selection.ts');
+    // The Esc row promises one of two actions; an open dialog must own the key alone.
+    const guard = selection.indexOf("e.key === 'Escape' && !overlayOpen()");
+    expect(guard).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(selection.indexOf('handleClearSelection();'));
   });
 });

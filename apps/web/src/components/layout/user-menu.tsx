@@ -105,6 +105,7 @@ export function UserMenu({ className }: UserMenuProps) {
           <Drawer
             open={open}
             onOpenChange={(next) => {
+              if (next) skipFocusReturn.current = false;
               setOpen(next);
               if (!next) setDrawerView('menu');
             }}

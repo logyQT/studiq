@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { overlayOpen } from '@/lib/shortcuts';
 
 /**
  * True when every id is selected. Ids that are selected but no longer listed (a filter or a
@@ -44,7 +45,8 @@ export function useSelection<T extends string>() {
   useEffect(() => {
     if (!isSelecting) return undefined;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      // A dialog owns Escape while it is open; the selection stays until the layer closes.
+      if (e.key === 'Escape' && !overlayOpen()) {
         e.preventDefault();
         handleClearSelection();
       }

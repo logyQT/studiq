@@ -84,11 +84,11 @@
   },
   "Shortcuts": {
     "title": "Skróty klawiszowe",
-    "description": "Skróty nie działają, gdy piszesz w polu tekstowym. Wiersze dotyczące jednej strony pojawiają się tylko na tej stronie.",
+    "description": "Skróty jednoklawiszowe nie działają, gdy piszesz w polu tekstowym. Wiersze dotyczące jednej strony pojawiają się tylko na tej stronie.",
     "button_title": "Skróty klawiszowe (?)",
     "then": "potem",
     "group_general": "Ogólne",
-    "help": "Pokaż tę listę",
+    "help": "Pokaż lub ukryj tę listę",
     "search": "Szukaj",
     "search_slash": "Szukaj (poza polami tekstowymi)",
     "close": "Zamknij okno lub wyczyść zaznaczenie",

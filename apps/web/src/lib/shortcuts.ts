@@ -101,14 +101,29 @@ export function modifierLabels(apple: boolean): { ctrl: string; alt: string } {
   return apple ? { ctrl: '⌘', alt: '⌥' } : { ctrl: 'Ctrl', alt: 'Alt' };
 }
 
-/** The study session path, where Space, Enter, 1-4 and P own the keyboard. */
+/**
+ * The flashcard session route types. The page and the shortcuts dialog read the same list, so the
+ * dialog can show the session keys exactly where the session handler listens for them.
+ */
+export const STUDY_SESSION_TYPES = ['review', 'new', 'cram'] as const;
+
+/** The study session path (`/app/study/session/{review|new|cram}`), where Space, Enter, 1-4 and P act. */
 export function isStudySessionPath(pathname: string | null | undefined): boolean {
-  return (pathname ?? '').startsWith('/app/study/session');
+  const parts = (pathname ?? '').split('/');
+  if (parts.length !== 5) return false;
+  const [, area, study, session, type] = parts;
+  return (
+    area === 'app' &&
+    study === 'study' &&
+    session === 'session' &&
+    typeof type === 'string' &&
+    (STUDY_SESSION_TYPES as readonly string[]).includes(type)
+  );
 }
 
 /** Pages where the keyboard is already busy (the study session uses Space and 1-4). */
 export function sequencesDisabled(pathname: string | null | undefined): boolean {
-  return isStudySessionPath(pathname);
+  return (pathname ?? '').startsWith('/app/study/session');
 }
 
 /**
