@@ -89,7 +89,6 @@ wait_for_head() { # wait_for_head <pr> <old-sha>
 
 merge_one() {
   local pr=$1 start=$SECONDS state mergeable ms old pending failed
-  local settled="" merged=0
 
   state=$(pr_field "$pr" state)
   if [ "$state" = "MERGED" ]; then

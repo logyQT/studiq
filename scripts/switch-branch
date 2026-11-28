@@ -78,7 +78,11 @@ fi
 if git rev-parse --verify "origin/$branch" >/dev/null 2>&1; then
   # Only pull if we're tracking a remote
   if [ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/$branch" 2>/dev/null)" ]; then
-    git pull --ff-only 2>/dev/null && info "Pulled latest from origin" || warn "Could not fast-forward pull — diverged?"
+    if git pull --ff-only 2>/dev/null; then
+      info "Pulled latest from origin"
+    else
+      warn "Could not fast-forward pull — diverged?"
+    fi
   else
     info "Already up to date"
   fi
