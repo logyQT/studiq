@@ -276,6 +276,7 @@ export function EditQuizClient() {
         })),
       }),
     invalidateKeys: [quizKeys.all],
+    networkMode: 'always',
   });
 
   const triggerAutoSave = () => {
