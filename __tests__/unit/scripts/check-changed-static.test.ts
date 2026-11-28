@@ -136,6 +136,20 @@ describe('changedPaths', () => {
   });
 });
 
+describe('toolBinaryPath', () => {
+  it('keeps the binary inside the tool directory the archive unpacks into', async () => {
+    const repo = repoWith({ 'README.md': '# fixture\n' });
+    const gate = await load();
+
+    // shellcheck's release unpacks `shellcheck-vX/shellcheck`. Treating the
+    // binary's own directory as the install root would unpack a second copy
+    // there and leave the resolved path empty.
+    expect(gate.toolBinaryPath('shellcheck', repo)).toMatch(
+      /\/\.dev\/tools\/shellcheck-[^/]+\/shellcheck-v[^/]+\/shellcheck$/,
+    );
+  });
+});
+
 interface Verdict {
   status: number | null;
   stdout: string;

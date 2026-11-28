@@ -19,7 +19,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
 export type Target = 'shellcheck' | 'actionlint' | 'squawk';
 
@@ -184,11 +184,16 @@ export function classify(paths: string[], cwd: string): Record<Target, string[]>
   return targets;
 }
 
-/** Where the pinned binary for one tool is, or will be after a download. */
-export function toolBinaryPath(name: Target, cwd: string): string {
+/** The tool's own directory: a release archive unpacks into it. */
+function toolDir(name: Target, cwd: string): string {
   const spec = TOOLS[name];
   const cache = process.env.STUDIQ_TOOL_CACHE ?? join(cwd, '.dev', 'tools');
-  return join(cache, `${name}-${spec.version}`, spec.binary);
+  return join(cache, `${name}-${spec.version}`);
+}
+
+/** Where the pinned binary for one tool is, or will be after a download. */
+export function toolBinaryPath(name: Target, cwd: string): string {
+  return join(toolDir(name, cwd), TOOLS[name].binary);
 }
 
 async function ensureTool(name: Target, cwd: string): Promise<string> {
@@ -196,7 +201,9 @@ async function ensureTool(name: Target, cwd: string): Promise<string> {
   const binary = toolBinaryPath(name, cwd);
   if (existsSync(binary)) return binary;
 
-  const dir = dirname(binary);
+  // The archive unpacks into the tool's own directory (`shellcheck-vX/…`), so
+  // the install root is that directory, not the one the binary resolves into.
+  const dir = toolDir(name, cwd);
   const platform = `${process.platform}-${process.arch}`;
   const asset = spec.assets[platform];
   if (!asset) {
