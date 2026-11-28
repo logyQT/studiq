@@ -4,14 +4,12 @@
  * (shellcheck), GitHub workflows (actionlint, which also shellchecks their
  * `run:` blocks) and migrations (squawk, configured by `.squawk.toml`).
  *
- * Scope is the branch's own change, not the whole tree. `main` already holds
+ * Scope is the branch's own change, not the whole tree: `main` already holds
  * findings these tools report, and an edit to an old file must not inherit
- * them. The changed set is the merge-base diff against the working tree plus
- * untracked files, so a local uncommitted edit is checked too.
+ * them. The set is the merge-base diff plus untracked files.
  *
- * Tools are pinned here with the release asset's SHA-256 and installed on first
- * use into `.dev/tools` (`STUDIQ_TOOL_CACHE` overrides the directory). A bump
- * changes the version, the URL and the hash together; docs/ci.md lists them.
+ * Tools are pinned with the release asset's SHA-256 and installed on first use
+ * into `.dev/tools`; a bump changes version, URL and hash together.
  *
  * Usage: `check-changed-static.ts [--ref <git-ref>]`
  * Exit: 0 clean, 1 findings, 2 bad usage or a tool that could not run.
@@ -237,16 +235,14 @@ async function ensureTool(name: Target, cwd: string): Promise<string> {
 }
 
 function describe(targets: Record<Target, string[]>): string {
-  const plural: Array<[Target, string]> = [
-    ['shellcheck', 'shell file'],
-    ['actionlint', 'workflow'],
-    ['squawk', 'migration'],
-  ];
-  return plural
-    .filter(([name]) => targets[name].length > 0)
-    .map(
-      ([name, noun]) => `${targets[name].length} ${noun}${targets[name].length === 1 ? '' : 's'}`,
-    )
+  const nouns: Record<Target, string> = {
+    shellcheck: 'shell file',
+    actionlint: 'workflow',
+    squawk: 'migration',
+  };
+  return (Object.keys(nouns) as Target[])
+    .filter((name) => targets[name].length > 0)
+    .map((name) => `${targets[name].length} ${nouns[name]}${targets[name].length === 1 ? '' : 's'}`)
     .join(', ');
 }
 
