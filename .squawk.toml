@@ -38,8 +38,8 @@ excluded_rules = [
   "renaming-column",
   "renaming-object",
   "renaming-table",
-  # Style rules the 186 existing migrations do not follow; none of them
-  # describes a failure.
+  # Style rules the migrations on main do not follow; none of them describes a
+  # failure.
   "prefer-bigint-over-int",
   "prefer-bigint-over-smallint",
   "prefer-identity",

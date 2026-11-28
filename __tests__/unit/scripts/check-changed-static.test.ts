@@ -219,6 +219,18 @@ describe('CLI', () => {
     expect(verdict.stderr).toContain('shellcheck reported findings');
   });
 
+  it('exits 2 when a tool cannot run, instead of reporting findings', async () => {
+    const repo = repoWith({ 'scripts/deploy.sh': '#!/bin/sh\necho base\n' });
+    write(repo, 'scripts/deploy.sh', '#!/bin/sh\necho changed\n');
+    const gate = await load();
+    stubTool(repo, 'shellcheck', gate);
+
+    const verdict = runGate(repo, ['--ref', 'origin/main'], { STUB_EXIT: '3' });
+
+    expect(verdict.status).toBe(2);
+    expect(verdict.stderr).toContain('could not run');
+  });
+
   it('exits 2 on an unknown argument instead of treating it as clean', () => {
     const repo = repoWith({ 'README.md': '# fixture\n' });
 

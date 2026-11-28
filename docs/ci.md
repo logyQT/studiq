@@ -92,18 +92,18 @@ workflow YAML (`actionlint`, which also runs `shellcheck` over each `run:`
 block) and migrations (`squawk`).
 
 The scope is the branch's own change: the merge-base diff against the working
-tree, plus untracked files. `main` already holds findings these tools report,
-and a one-line edit to an old file must not inherit them. A run with no base
-(nightly, manual dispatch) skips the step; the required `checks` context still
-reports.
+tree, plus untracked files. A file the branch does not touch cannot block it, so
+the gate stays about the change and not the tree. An edited file is linted
+whole, so its existing findings come with it. A run with no base (nightly,
+manual dispatch) skips the step; the required `checks` context still reports.
 
 `squawk` reads `.squawk.toml`. Its default rules price locks in downtime and
 treat a dropped or renamed object as a broken client, which assumes a live
 database. This app is pre-market, so those rules are off. The statements that
 fail or mislead in any environment stay on: `ban-drop-database`,
 `ban-char-field`, `prefer-timestamp-tz`, transaction nesting, duplicate column
-assignments and the rest. The config finds nothing in the 186 existing
-migrations, so a red run is new code.
+assignments and the rest. The config reports nothing over the migrations on
+`main`, so a red run is new code.
 
 The tools are pinned with the release asset's SHA-256 in
 `scripts/check-changed-static.ts` and installed on first use into `.dev/tools`

@@ -394,10 +394,10 @@ jobs:
         run: |
           set -euo pipefail
           base="${BASE_REF:-${MERGE_BASE_REF#refs/heads/}}"
-          # The merge base must exist locally: a depth-1 base ref is enough
-          # because HEAD carries the full history the merge base sits in.
-          git fetch --no-tags --depth=1 origin \
-            "+refs/heads/$base:refs/remotes/origin/$base"
+          # History, not depth 1: the base tip can move past the merge commit
+          # this run checked out, and `git merge-base` needs the graph joining
+          # the two. A depth-1 tip is parentless and has no merge base with it.
+          git fetch --no-tags origin "+refs/heads/$base:refs/remotes/origin/$base"
           bun run review:changed -- --ref "origin/$base"
       # Duplication gate. Existing clones are tolerated: a PR compares the
       # working tree against the base branch's tree and fails only on clones
@@ -415,7 +415,10 @@ jobs:
         run: |
           set -euo pipefail
           base="${BASE_REF:-${MERGE_BASE_REF#refs/heads/}}"
-          git fetch --no-tags --depth=1 origin \
+          # Full history: `dup-baseline` takes the merge base to decide which
+          # clones are new, and a parentless depth-1 tip has none with a branch
+          # that was cut before the tip moved.
+          git fetch --no-tags origin \
             "+refs/heads/$base:refs/remotes/origin/$base"
           bun scripts/dup-baseline.ts --ref "origin/$base"
 
