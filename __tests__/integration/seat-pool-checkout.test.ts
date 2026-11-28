@@ -44,6 +44,8 @@ describe('seat pool checkout (#1511 PR3)', () => {
   let orgId!: string;
   let memberRoleId!: string;
   let member: TestUserFixture | undefined;
+  /** A second member, so the cancel case owns its own seat and does not depend on another test. */
+  let cancelMember: TestUserFixture | undefined;
   let service!: SupabaseClient<Database>;
   let planBefore!: string;
   let sessionId!: string;
@@ -100,6 +102,13 @@ describe('seat pool checkout (#1511 PR3)', () => {
       userId: member.id,
       orgRoleId: memberRoleId,
     });
+
+    cancelMember = await createTestUser({ role: 'student' });
+    await seedOrgMembership({
+      organizationId: orgId,
+      userId: cancelMember.id,
+      orgRoleId: memberRoleId,
+    });
   });
 
   beforeEach(() => {
@@ -116,6 +125,7 @@ describe('seat pool checkout (#1511 PR3)', () => {
       await cleanupOrganizationDeep(orgId);
     }
     if (member) await service.auth.admin.deleteUser(member.id).catch(() => {});
+    if (cancelMember) await service.auth.admin.deleteUser(cancelMember.id).catch(() => {});
   });
 
   it('buys three Lite seats, writes pool and mirror, and leaves the org plan alone', async () => {
@@ -195,7 +205,48 @@ describe('seat pool checkout (#1511 PR3)', () => {
   });
 
   it('ends the licence on a provider-side cancel and makes the tier buyable again', async () => {
-    const subscriptionId = `mock_pool_${orgId}_ai_lite`;
+    // Self-contained on the Max tier so this case owns its pool, its mirror and
+    // its seat: it runs alone under a `-t` filter in the mutation gate.
+    const planKey = 'ai_max';
+    const quantity = 2;
+    const buyer = fixture.user.id;
+
+    const checkoutRes = await startPoolCheckout(
+      post('/api/v1/organization/seats/pools/checkout', { planKey, quantity }),
+    );
+    expect(checkoutRes.status).toBe(200);
+    const checkout = await json<{ success: boolean; data: { sessionId: string } }>(checkoutRes);
+    const paid = await mockWebhook(
+      post('/api/v1/stripe/webhook', {
+        type: 'checkout.session.completed',
+        kind: 'pool',
+        quantity,
+        session_id: checkout.data.sessionId,
+        plan_id: planKey,
+        user_id: buyer,
+        org_id: orgId,
+      }),
+    );
+    expect(paid.status).toBe(200);
+
+    const bought = await service
+      .from('org_seat_pools')
+      .select('id, total')
+      .eq('organization_id', orgId)
+      .eq('plan_key', planKey)
+      .single();
+    expect(bought.data).toMatchObject({ total: quantity });
+    const maxPoolId = bought.data!.id;
+
+    const seated = await assignSeat(
+      post('/api/v1/organization/seats/assignments', {
+        userId: cancelMember!.id,
+        poolId: maxPoolId,
+      }),
+    );
+    expect(seated.status).toBe(201);
+
+    const subscriptionId = `mock_pool_${orgId}_${planKey}`;
     const subscription = asJson<Stripe.Subscription>({
       id: subscriptionId,
       object: 'subscription',
@@ -203,9 +254,9 @@ describe('seat pool checkout (#1511 PR3)', () => {
       status: 'canceled',
       metadata: {
         studiq_owner_type: 'org',
-        studiq_user_id: fixture.user.id,
+        studiq_user_id: buyer,
         studiq_org_id: orgId,
-        studiq_plan_key: 'ai_lite',
+        studiq_plan_key: planKey,
         studiq_billing_cycle: 'monthly',
         studiq_livemode: 'false',
         studiq_seat_pool: 'new',
@@ -215,8 +266,8 @@ describe('seat pool checkout (#1511 PR3)', () => {
           {
             current_period_start: 1_700_000_000,
             current_period_end: 1_702_592_000,
-            price: { id: 'mock_price_ai_lite' },
-            quantity: 3,
+            price: { id: `mock_price_${planKey}` },
+            quantity,
           },
         ],
       },
@@ -226,7 +277,7 @@ describe('seat pool checkout (#1511 PR3)', () => {
       livemode: false,
     });
     const event = asJson<Stripe.Event>({
-      id: `evt_pool_cancel_${orgId}`,
+      id: `evt_pool_cancel_${orgId}_${planKey}`,
       object: 'event',
       api_version: STRIPE_API_VERSION,
       created: 1_700_000_700,
@@ -254,24 +305,24 @@ describe('seat pool checkout (#1511 PR3)', () => {
     const assignments = await service
       .from('org_seat_assignments')
       .select('id')
-      .eq('organization_id', orgId);
+      .eq('pool_id', maxPoolId);
     expect(assignments.error).toBeNull();
     expect(assignments.data).toEqual([]);
 
     const pool = await service
       .from('org_seat_pools')
       .select('total, assigned')
-      .eq('id', poolId)
+      .eq('id', maxPoolId)
       .single();
     expect(pool.data).toMatchObject({ total: 0, assigned: 0 });
 
-    expect(await getSeatPlanKey(ctxFor(member!.id), service)).toEqual({
+    expect(await getSeatPlanKey(ctxFor(cancelMember!.id), service)).toEqual({
       success: true,
       data: null,
     });
     const resolved = await new EntitlementResolver(() =>
       Promise.resolve(service),
-    ).resolveEntitlements(ctxFor(member!.id));
+    ).resolveEntitlements(ctxFor(cancelMember!.id));
     expect(resolved.entitlements).not.toContain('ai.chat');
 
     // A cancelled pool is history, not current state: the list hides it and the
@@ -280,13 +331,12 @@ describe('seat pool checkout (#1511 PR3)', () => {
       createNextRequest(`${baseUrl}/api/v1/organization/seats/pools`, { method: 'GET' }, cookies()),
     );
     expect(listed.status).toBe(200);
-    expect(await json<{ success: boolean; data: unknown[] }>(listed)).toMatchObject({
-      success: true,
-      data: [],
-    });
+    const pools = await json<{ success: boolean; data: { planKey: string }[] }>(listed);
+    expect(pools.success).toBe(true);
+    expect(pools.data.filter((row) => row.planKey === planKey)).toEqual([]);
 
     const rebuy = await startPoolCheckout(
-      post('/api/v1/organization/seats/pools/checkout', { planKey: 'ai_lite', quantity: 3 }),
+      post('/api/v1/organization/seats/pools/checkout', { planKey, quantity }),
     );
     expect(rebuy.status).toBe(200);
   });
