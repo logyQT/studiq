@@ -1,4 +1,5 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
+import { seatPoolPurchaseWriter } from '@studiq/server/lib/payment/seat-pool-purchase.repository';
 import { stripeBillingRepository } from '@studiq/server/lib/payment/stripe-repository';
 import { STRIPE_API_VERSION } from '@studiq/server/lib/payment/stripe-client';
 import type { StripeClient } from '@studiq/server/lib/payment/stripe-client';
@@ -391,6 +392,18 @@ describe('seat pool checkout (#1511 PR3)', () => {
   });
 
   it('does not let the pool row satisfy the organization plan read', async () => {
+    // Self-contained: a live pool row exists here even when this case runs
+    // alone under a `-t` filter, so the guard is what makes the read null.
+    const bought = await seatPoolPurchaseWriter.recordPoolPurchase({
+      organizationId: orgId,
+      purchaserUserId: fixture.user.id,
+      planKey: 'ai_pro',
+      quantity: 1,
+      sessionId: `guard_${crypto.randomUUID()}`,
+      livemode: false,
+    });
+    expect(bought.success).toBe(true);
+
     const active = await stripeBillingRepository.findActiveSubscription(
       { type: 'org', orgId, userId: fixture.user.id, accountType: AccountType.MANAGER },
       false,
