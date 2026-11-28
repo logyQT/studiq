@@ -131,7 +131,7 @@ run_in_worktree() {
   shift
   (
     cd "$worktree" || exit 1
-    unset ${!GIT_@} SUPABASE_STACK SUPABASE_SHARED
+    unset "${!GIT_@}" SUPABASE_STACK SUPABASE_SHARED
     bun run "$@" </dev/null 2>&1
   )
 }

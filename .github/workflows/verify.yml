@@ -381,6 +381,25 @@ jobs:
         run: bun run knip
       - name: Typecheck
         run: bun run typecheck:all
+      # shell (shellcheck), workflow YAML (actionlint) and migrations (squawk)
+      # were only checked by a hand-requested CodeRabbit review (ADR-0012). The
+      # scope is the branch's own change, so a one-line edit to an old file does
+      # not inherit its existing findings, and a run with no base (nightly,
+      # dispatch) has nothing to diff. The tools are pinned and downloaded by
+      # scripts/check-changed-static.ts on first use.
+      - name: Static checks on changed files
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          MERGE_BASE_REF: ${{ github.event.merge_group.base_ref }}
+        run: |
+          set -euo pipefail
+          base="${BASE_REF:-${MERGE_BASE_REF#refs/heads/}}"
+          # The merge base must exist locally: a depth-1 base ref is enough
+          # because HEAD carries the full history the merge base sits in.
+          git fetch --no-tags --depth=1 origin \
+            "+refs/heads/$base:refs/remotes/origin/$base"
+          bun run review:changed -- --ref "origin/$base"
       # Duplication gate. Existing clones are tolerated: a PR compares the
       # working tree against the base branch's tree and fails only on clones
       # that are new, so there is no committed baseline file to maintain. The
