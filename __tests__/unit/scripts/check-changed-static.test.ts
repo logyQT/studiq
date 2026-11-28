@@ -213,10 +213,18 @@ describe('CLI', () => {
   });
 
   it('reads the repository it runs in, not the one a hook points GIT_DIR at', async () => {
-    // lefthook sets GIT_DIR for a hook, and this gate may run inside one.
-    const repo = repoWith({ 'scripts/deploy.sh': '#!/bin/sh\necho base\n' });
+    // lefthook sets GIT_DIR for a hook, and this gate may run inside one. Both
+    // checkouts hold a README with different content, so a diff of the wrong
+    // one shows it.
+    const repo = repoWith({
+      'README.md': '# the checkout this gate runs in\n',
+      'scripts/deploy.sh': '#!/bin/sh\necho base\n',
+    });
     write(repo, 'scripts/deploy.sh', '#!/bin/sh\necho changed\n');
-    const other = repoWith({ 'scripts/other.sh': '#!/bin/sh\necho other\n' });
+    const other = repoWith({
+      'README.md': '# the checkout that started the hook\n',
+      'scripts/other.sh': '#!/bin/sh\necho other\n',
+    });
     const gate = await load();
     const log = stubTool(repo, 'shellcheck', gate);
 
@@ -228,8 +236,6 @@ describe('CLI', () => {
     expect(verdict.status).toBe(0);
     const pushed = readFileSync(log, 'utf8').split('\n').filter(Boolean);
     expect(pushed).toContain('scripts/deploy.sh');
-    // The fixture in `other` holds its own `.gitignore`; seeing it would mean
-    // the gate diffed the checkout that started the hook.
-    expect(pushed).not.toContain('.gitignore');
+    expect(pushed).not.toContain('README.md');
   });
 });
