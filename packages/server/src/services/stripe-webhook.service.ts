@@ -531,9 +531,10 @@ export class StripeWebhookService {
       return { ignored: true };
     }
 
-    // A pool subscription updates only its own mirror and pool quantity; the
-    // organization plan never moves. Detect it from the mirror written by the
-    // first pool event, or from the subscription metadata the checkout copied.
+    // A pool subscription updates only its own mirror and pool quantity, and a
+    // status that stops entitling revokes the seats; the organization plan
+    // never moves. Detect it from the mirror written by the first pool event,
+    // or from the subscription metadata the checkout copied.
     if (mirror.data?.licencePoolId || isSeatPoolMetadata(subscription.metadata)) {
       return this.syncSeatPool({
         eventId: event.id,
@@ -761,6 +762,11 @@ export class StripeWebhookService {
    * personal-scope plan never matches an organization owner) and never calls
    * `applyPlanFenced`/`change_org_plan`: the organization plan does not move.
    *
+   * A subscription that no longer entitles seats ends the licence: every
+   * assignment goes and `total` drops to zero, so `getSeatPlanKey` stops finding
+   * a plan and the seats grant nothing. The pool row and the mirror stay as
+   * history, and the tier becomes buyable again.
+   *
    * Freshness and fencing are the plan path's: the mirror read before the
    * provider snapshot is the CAS generation, and a replayed event writes the
    * same absolute values.
@@ -774,7 +780,7 @@ export class StripeWebhookService {
     mirror: SubscriptionMirror | null;
     expectedGeneration: number;
     checkoutSessionId: string | null;
-    /** `false` for a deletion: the mirror status changes, the paid total stays. */
+    /** The caller may create or raise the pool (`false` for a deletion). */
     writePool: boolean;
   }): Promise<DispatchResult> {
     const { subscription, owner, mirror } = input;
@@ -807,7 +813,9 @@ export class StripeWebhookService {
       return { ignored: true };
     }
 
-    if (input.writePool) {
+    const entitled = ENTITLED_STATUSES.has(subscription.status);
+
+    if (input.writePool && entitled) {
       const planResult = await this.repository.getPlan(planKey);
       if (isFailure(planResult)) throw new Error('plan lookup failed');
       const plan = planResult.data;
@@ -840,7 +848,7 @@ export class StripeWebhookService {
     if (!customer) return { ignored: true };
 
     let poolId = mirror?.licencePoolId ?? null;
-    if (input.writePool) {
+    if (input.writePool && entitled) {
       const pool = await this.repository.upsertSeatPool({
         organizationId: orgId,
         planKey,
@@ -848,6 +856,9 @@ export class StripeWebhookService {
       });
       if (isFailure(pool)) throw new Error('seat pool write failed');
       poolId = pool.data.id;
+    } else if (!entitled && poolId) {
+      const revoked = await this.repository.revokeSeatPool(poolId);
+      if (isFailure(revoked)) throw new Error('seat pool revoke failed');
     }
     if (!poolId) {
       logError('billing.pool_unresolved', {
@@ -1046,9 +1057,31 @@ export class StripeWebhookService {
       return this.onPoolInvoicePaid(event, invoice, subscriptionId, mirror, claimToken);
     }
 
-    const target = await this.resolveInvoiceTarget(event, invoice, subscriptionId, mirror);
+    const subscription = await this.retrieveSubscription(subscriptionId, null);
+
+    // The first invoice can arrive before the completion event wrote the
+    // mirror. The subscription carries the pool marker the checkout copied, so
+    // sync the pool here and then record the payment. Without that marker the
+    // invoice has no resolvable plan below and is logged, never retried.
+    if (subscription && isSeatPoolMetadata(subscription.metadata)) {
+      return this.onFirstPoolInvoicePaid({
+        event,
+        invoice,
+        subscriptionId,
+        subscription,
+        claimToken,
+      });
+    }
+
+    const target = await this.resolveInvoiceTarget(
+      event,
+      invoice,
+      subscriptionId,
+      mirror,
+      subscription,
+    );
     if (!target) return { ignored: true };
-    const { subscription, owner, resolved } = target;
+    const { subscription: current, owner, resolved } = target;
 
     // Reconcile the mirror from the *current* subscription (an upgrade with
     // `pending_if_incomplete` applies its price only after payment).
@@ -1056,13 +1089,13 @@ export class StripeWebhookService {
       eventId: event.id,
       eventCreated: event.created,
       claimToken,
-      subscription,
+      subscription: current,
       owner,
       resolved,
       mirror,
       expectedGeneration: mirror?.snapshotGeneration ?? 0,
       checkoutSessionId: mirror?.checkoutSessionId ?? null,
-      applyEntitlement: ENTITLED_STATUSES.has(subscription.status),
+      applyEntitlement: ENTITLED_STATUSES.has(current.status),
     });
     if (synced.ignored && !synced.stale) return synced;
 
@@ -1224,6 +1257,65 @@ export class StripeWebhookService {
     });
   }
 
+  /**
+   * The first invoice of a pool subscription, before any mirror row exists. The
+   * same sync writes the pool, the mirror and the quantity, so the invoice
+   * payment lands in the purchase history instead of being dropped. The
+   * checkout session id is unknown here: it arrives with the completion event,
+   * and the payments column is unique, so this row leaves it empty.
+   */
+  private async onFirstPoolInvoicePaid(input: {
+    event: Stripe.Event;
+    invoice: Stripe.Invoice;
+    subscriptionId: string;
+    subscription: Stripe.Subscription;
+    claimToken: string;
+  }): Promise<DispatchResult> {
+    const { event, invoice, subscriptionId, subscription, claimToken } = input;
+
+    const customerId = objectId(invoice.customer);
+    const owner =
+      this.ownerFromMetadata(subscription.metadata) ??
+      this.ownerFromMetadata(invoice.parent?.subscription_details?.metadata ?? null) ??
+      (customerId ? await this.ownerFromCustomer(customerId) : null);
+    if (owner?.owner.type !== 'org') {
+      logError('billing.pool_owner_is_not_org', { eventId: event.id, subscriptionId });
+      return { ignored: true };
+    }
+
+    const synced = await this.syncSeatPool({
+      eventId: event.id,
+      eventCreated: event.created,
+      claimToken,
+      subscription,
+      owner,
+      mirror: null,
+      expectedGeneration: 0,
+      checkoutSessionId: null,
+      writePool: true,
+    });
+    if (synced.ignored && !synced.stale) return synced;
+
+    const planKey = subscription.metadata[METADATA_PLAN_KEY] ?? null;
+    if (!planKey) {
+      logError('billing.pool_plan_unresolved', { eventId: event.id, subscriptionId });
+      return { ignored: true };
+    }
+
+    const planResult = await this.repository.getPlan(planKey);
+    if (isFailure(planResult)) throw new Error('plan lookup failed');
+
+    return this.recordInvoicePayment({
+      event,
+      invoice,
+      subscriptionId,
+      owner,
+      planKey,
+      planName: planResult.data?.name ?? planKey,
+      checkoutSessionId: null,
+    });
+  }
+
   private async onInvoicePaymentProblem(
     event: Stripe.Event,
     actionRequired: boolean,
@@ -1284,7 +1376,13 @@ export class StripeWebhookService {
       });
     }
 
-    const target = await this.resolveInvoiceTarget(event, invoice, subscriptionId, mirror);
+    const target = await this.resolveInvoiceTarget(
+      event,
+      invoice,
+      subscriptionId,
+      mirror,
+      await this.retrieveSubscription(subscriptionId, null),
+    );
     if (!target) return { ignored: true };
     const { subscription, owner, resolved } = target;
 
@@ -1341,19 +1439,20 @@ export class StripeWebhookService {
   /**
    * The subscription, owner and plan behind an invoice event. Both invoice
    * handlers resolve them the same way; `null` means the reason was logged and
-   * the event is ignored.
+   * the event is ignored. The subscription is passed in because the caller
+   * already retrieved it to detect a pool invoice.
    */
   private async resolveInvoiceTarget(
     event: Stripe.Event,
     invoice: Stripe.Invoice,
     subscriptionId: string,
     mirror: SubscriptionMirror | null,
+    subscription: Stripe.Subscription | null,
   ): Promise<{
     subscription: Stripe.Subscription;
     owner: ResolvedOwner;
     resolved: ResolvedPlan;
   } | null> {
-    const subscription = await this.retrieveSubscription(subscriptionId, null);
     if (!subscription) {
       logError('billing.subscription_unresolved', {
         eventId: event.id,

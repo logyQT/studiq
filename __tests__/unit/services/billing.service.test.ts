@@ -12,6 +12,7 @@ import type {
   StripeBillingRepository,
 } from '@studiq/server/lib/payment/stripe-repository';
 import { failure, success } from '@studiq/server/lib/service-result';
+import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { asJson } from '#test/helpers/json';
 import { firstCall } from '#test/mocks/recorded';
 import { BillingService, billingService } from '@studiq/server/services/billing.service';
@@ -110,7 +111,8 @@ function createRepository(
     findPriceById: vi.fn(),
     findListedPrice: vi.fn().mockResolvedValue(success(listedPrice())),
     findActiveSubscription: vi.fn().mockResolvedValue(success(null)),
-    hasSeatPool: vi.fn().mockResolvedValue(success(false)),
+    hasLiveSeatPool: vi.fn().mockResolvedValue(success(false)),
+    getSeatPool: vi.fn().mockResolvedValue(success(null)),
     setPendingPlan: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlanIfApplied: vi.fn().mockResolvedValue(success(undefined)),
     ...overrides,
@@ -461,13 +463,41 @@ describe('BillingService.startPoolCheckout (#1511)', () => {
     expect(input.idempotencyKey).toMatch(/:pool:3$/);
   });
 
-  it('refuses a duplicate pool with CONFLICT before any provider call', async () => {
-    vi.mocked(repository.hasSeatPool).mockResolvedValueOnce(success(true));
+  it('refuses a live pool subscription with CONFLICT before any provider call', async () => {
+    vi.mocked(repository.hasLiveSeatPool).mockResolvedValueOnce(success(true));
 
     const result = await service.startPoolCheckout(managerCtx, 'ai_lite', 3);
 
     expect(result).toEqual(failure('CONFLICT'));
-    expect(repository.hasSeatPool).toHaveBeenCalledWith('org-1', 'ai_lite', false);
+    expect(repository.hasLiveSeatPool).toHaveBeenCalledWith('org-1', 'ai_lite', false);
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('starts a new checkout for a cancelled pool that keeps its row', async () => {
+    // The guard reads the subscription, not the pool row: a cancelled pool is
+    // history with `total = 0`, so the tier is buyable again (#1511 PR3).
+    vi.mocked(repository.getSeatPool).mockResolvedValueOnce(success({ id: 'pool-1', assigned: 0 }));
+
+    const result = await service.startPoolCheckout(managerCtx, 'ai_lite', 3);
+
+    expect(result.success).toBe(true);
+    expect(gateway.createCheckoutSession).toHaveBeenCalledWith(
+      expect.objectContaining({ quantity: 3, purpose: 'seat_pool' }),
+    );
+  });
+
+  it('refuses a re-buy below the assigned count with a 422 field error', async () => {
+    // The webhook writes `total = quantity`; fewer seats than the surviving
+    // assignments would hit the table's `total >= assigned` CHECK.
+    vi.mocked(repository.getSeatPool).mockResolvedValueOnce(success({ id: 'pool-1', assigned: 3 }));
+
+    const result = await service.startPoolCheckout(managerCtx, 'ai_lite', 2);
+
+    expect(result).toEqual({
+      success: false,
+      error: 'UNPROCESSABLE_ENTITY',
+      details: [{ code: 'custom', message: ValidationErrorCode.TOO_SMALL, path: ['quantity'] }],
+    });
     expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
   });
 

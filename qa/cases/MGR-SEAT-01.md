@@ -23,10 +23,10 @@ The page shows a per-card quantity and **Kup miejsca** (`org.billing.manage`). T
 the pool checkout (`POST /api/v1/organization/seats/pools/checkout`); with the mock driver it
 returns `/checkout?kind=pool&…`, the form shows the tier, the price per seat, the seat count and
 the total (3 × 19,99 = **59,97**), and the completion writes the pool. The page reconciles back to
-`/manage/seats` and reads the pool again. A tier that already has a pool keeps **Kup miejsca**
-visible but disabled, with a tooltip that says the licence is already purchased and that
-changing the seat count arrives later (operator decision: a control disabled because an action
-is _not yet_ possible stays visible).
+`/manage/seats` and reads the pool again. A tier with an active purchase keeps **Kup miejsca**
+visible but disabled, with a tooltip that says the licence has an active purchase and that
+changing the seat count comes in a later release (operator decision: a control disabled because
+an action is _not yet_ possible stays visible).
 
 A licence is AI only: `ai.chat` and a daily quota, with no content limit and no non-AI feature.
 The page shows the three licence tier cards and resolves a pool's label from
@@ -92,26 +92,6 @@ bun scripts/qa-tenant.ts MGR-SEAT-01 --fresh
 - Po zapłacie strona wraca na `/manage/seats`, a pula na liście ma 3 wykupione,
   0 przydzielonych, 3 dostępne; wiersz nosi przyjazną nazwę licencji „StudiQ AI Lite”.
 - „Kup miejsca” na kupionej licencji jest widoczne, ale nieaktywne; podpowiedź mówi, że
-  licencja jest już kupiona, a zmiana liczby miejsc pojawi się później.
+  licencja ma aktywny zakup, a zmiana liczby miejsc pojawi się później.
 - `POST` z ilością 0 lub ujemną zwraca **422** `UNPROCESSABLE_ENTITY` i nie zmienia puli
   (nadal 3 / 0).
-
-## Observed during the suite walk (qa-env-8, shared app 3010 / DB 54421)
-
-- `/manage/seats` renderuje nagłówek „Licencje miejsc”, karty trzech licencji AI i dwie karty:
-  „Pule miejsc” (kolumny Plan / Wykupione / Przydzielone / Dostępne) oraz „Przydziały”. Świeża
-  organizacja pokazuje „Brak skonfigurowanych pul miejsc” i „Nie przydzielono jeszcze
-  żadnych miejsc”.
-- Karta „StudiQ AI Lite” ma pole „Liczba miejsc” i przycisk „Kup miejsca”. Po wpisaniu 3
-  karta pokazuje sumę 59,97. Kliknięcie przenosi na `/checkout?kind=pool&…` z podsumowaniem
-  „Podsumowanie zamówienia”: licencja, cena za miejsce, liczba miejsc i suma 59,97.
-- Formularz karty (symulacja) przyjmuje `4242 4242 4242 4242`, `12/30`, `123` i nazwę.
-  Po zapłacie widać „Płatność udana! Przekierowywanie...”, a strona wraca na `/manage/seats`.
-- Po powrocie w tabeli jest wiersz „StudiQ AI Lite” z wartościami **3 / 0 / 3**. Wartości są
-  liczone po stronie serwera (`total` / `assigned`), a „Dostępne” to `total - assigned`.
-- „Kup miejsca” na kupionej licencji jest nieaktywne; po najechaniu na nie pojawia się
-  podpowiedź, że licencja jest już kupiona i że zmiana liczby miejsc pojawi się później.
-- Krok 5 — `POST` z `quantity: 0` lub `quantity: -2` → **422**
-  `{"success":false,"error":"UNPROCESSABLE_ENTITY"}` i pula pozostaje 3 / 0.
-- Po odświeżeniu strony pula nadal ma 3 / 0 / 3 — stan jest trzymany w bazie, nie tylko
-  w komponencie.

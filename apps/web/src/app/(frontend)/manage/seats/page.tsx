@@ -130,7 +130,7 @@ function ManageSeatsContent() {
   const [seatsFull, setSeatsFull] = useState(false);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [buyingPlan, setBuyingPlan] = useState<string | null>(null);
-  const [purchaseError, setPurchaseError] = useState(false);
+  const [purchaseNotice, setPurchaseNotice] = useState<'error' | 'pending' | null>(null);
 
   const loadData = useCallback(() => {
     setLoading(true);
@@ -163,6 +163,9 @@ function ManageSeatsContent() {
 
     let cancelled = false;
     const run = async () => {
+      // The mock form completes the purchase itself; a hosted session has to be
+      // reconciled before this page can claim it.
+      let activated = true;
       if (sessionId) {
         try {
           // The success URL can name a non-active org. Switch first so the
@@ -174,17 +177,29 @@ function ManageSeatsContent() {
             );
             void queryClient.invalidateQueries({ queryKey: ['orgs'] });
           }
-          await apiPost('/api/v1/billing/reconcile', { sessionId });
+          const reconciled = await apiPost<{ activated: boolean }>('/api/v1/billing/reconcile', {
+            sessionId,
+          });
+          activated = reconciled.activated;
         } catch {
-          if (!cancelled) setPurchaseError(true);
+          if (!cancelled) setPurchaseNotice('error');
           return;
         }
       }
 
       if (cancelled) return;
-      toast.success(t('purchase_success'));
       loadData();
       invalidateAuthority(queryClient);
+
+      if (!activated) {
+        // Keep `session_id` in the URL: the completion is not written yet, so a
+        // reload retries the reconcile. Never toast a purchase that failed.
+        setPurchaseNotice('pending');
+        return;
+      }
+
+      setPurchaseNotice(null);
+      toast.success(t('purchase_success'));
       router.replace('/manage/seats');
     };
 
@@ -385,12 +400,14 @@ function ManageSeatsContent() {
         </Dialog>
       </div>
 
-      {purchaseError ? (
+      {purchaseNotice ? (
         <div
           role="alert"
           className="flex flex-col items-start gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4"
         >
-          <p className="text-sm font-medium text-destructive">{t('reconcile_failed')}</p>
+          <p className="text-sm font-medium text-destructive">
+            {purchaseNotice === 'pending' ? t('purchase_pending') : t('reconcile_failed')}
+          </p>
           <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
             {t('licence_tiers_retry')}
           </Button>
@@ -495,7 +512,7 @@ function ManageSeatsContent() {
                         <TooltipTrigger asChild>
                           <Button
                             type="button"
-                            className="w-full"
+                            className="w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
                             aria-disabled="true"
                             onClick={(event) => event.preventDefault()}
                           >

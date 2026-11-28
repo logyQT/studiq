@@ -272,6 +272,7 @@ function createRepository(): FakeRepository {
     ),
     upsertSubscription: vi.fn().mockResolvedValue(success({ outcome: 'applied', generation: 1 })),
     upsertSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
+    revokeSeatPool: vi.fn().mockResolvedValue(success(undefined)),
     attachCheckoutSession: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlanIfApplied: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlan: vi.fn().mockResolvedValue(success(undefined)),
@@ -1419,13 +1420,14 @@ describe('StripeWebhookService', () => {
         planKey: 'ai_lite',
         total: 3,
       });
+      expect(harness.repository.revokeSeatPool).not.toHaveBeenCalled();
       expect(harness.repository.upsertSubscription).toHaveBeenCalledWith(
         expect.objectContaining({ licencePoolId: 'pool-1', quantity: 3 }),
       );
       expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
     });
 
-    it('keeps the paid total when a pool subscription is deleted', async () => {
+    it('ends the licence when a pool subscription is deleted', async () => {
       const harness = createHarness();
       const mirror = makeMirror({
         planKey: 'ai_lite',
@@ -1447,12 +1449,44 @@ describe('StripeWebhookService', () => {
       );
 
       expect(result).toMatchObject({ success: true, data: { received: true } });
+      // The seats must stop resolving: the pool row and the mirror stay as
+      // history, but every assignment goes and `total` drops to zero.
+      expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1');
       expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
       expect(harness.repository.upsertSubscription).toHaveBeenCalledWith(
         expect.objectContaining({ licencePoolId: 'pool-1', status: 'canceled' }),
       );
       expect(harness.entitlements.downgradeToFreeFenced).not.toHaveBeenCalled();
     });
+
+    it.each(['unpaid', 'incomplete_expired'])(
+      'ends the licence when a pool subscription becomes %s',
+      async (status) => {
+        const harness = createHarness();
+        vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+          success(
+            makeMirror({
+              planKey: 'ai_lite',
+              licencePoolId: 'pool-1',
+              quantity: 3,
+              organizationId: 'org-1',
+              userId: null,
+            }),
+          ),
+        );
+        vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+          poolSubscription({ status }),
+        );
+
+        await sign(
+          harness,
+          makeEvent('customer.subscription.updated', poolSubscription({ status })),
+        );
+
+        expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1');
+        expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      },
+    );
 
     it('records a pool invoice and never grants a plan', async () => {
       const harness = createHarness();
@@ -1488,6 +1522,67 @@ describe('StripeWebhookService', () => {
         userId: 'u-admin',
       });
       expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('syncs the pool and records the payment for a first invoice with no mirror yet', async () => {
+      const harness = createHarness();
+      // The completion event has not written the mirror; only the subscription
+      // carries the pool marker.
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'invoice.paid',
+          makeInvoice({
+            amount_paid: 5997,
+            parent: { subscription_details: { subscription: 'sub_1', metadata: POOL_METADATA } },
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.upsertSeatPool).toHaveBeenCalledWith({
+        organizationId: 'org-1',
+        planKey: 'ai_lite',
+        total: 3,
+      });
+      expect(harness.repository.upsertSubscription).toHaveBeenCalledWith(
+        expect.objectContaining({ licencePoolId: 'pool-1', quantity: 3, planKey: 'ai_lite' }),
+      );
+      expect(harness.repository.payments).toHaveLength(1);
+      expect(harness.repository.payments[0]).toMatchObject({
+        planKey: 'ai_lite',
+        amount: 5997,
+        organizationId: 'org-1',
+        stripeInvoiceId: 'in_1',
+      });
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('ignores a pool invoice that lost its pool marker instead of retrying forever', async () => {
+      const harness = createHarness();
+      // A licence plan is personal-scope, so it never resolves for an
+      // organization owner: without the marker the event cannot be applied or
+      // recorded, and a retry would fail the same way.
+      const staleMetadata = { ...ORG_METADATA, studiq_plan_key: 'ai_lite' };
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        makeSubscription({ metadata: staleMetadata }),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'invoice.paid',
+          makeInvoice({
+            parent: { subscription_details: { subscription: 'sub_1', metadata: staleMetadata } },
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { ignored: true } });
+      expect(harness.repository.payments).toHaveLength(0);
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
     });
   });
 

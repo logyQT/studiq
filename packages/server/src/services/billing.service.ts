@@ -45,6 +45,7 @@ import {
 } from '@studiq/server/lib/payment/stripe-repository';
 import { failure, isFailure, success, type ServiceResult } from '@studiq/server/lib/service-result';
 import { getSiteUrl } from '@studiq/server/lib/site-url';
+import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import {
   type SubscriptionPlanService,
   subscriptionPlanService,
@@ -242,9 +243,10 @@ export class BillingService {
    * for a manager. The org plan must not move, so the webhook never applies this
    * plan to the organization.
    *
-   * A tier can be bought once. A second checkout is refused with `CONFLICT`
-   * when `org_seat_pools` already has the tier or a live mirror row bills it:
-   * the pool's total is the paid count, and a second session would overwrite it.
+   * One live purchase per tier. A second checkout is refused with `CONFLICT`
+   * while a subscription still pays for the tier; a cancelled pool keeps its
+   * row as history (`total = 0`) and is buyable again, and the completion
+   * writes the new quantity into that row.
    */
   async startPoolCheckout(
     ctx: RequestContext,
@@ -272,13 +274,25 @@ export class BillingService {
     const owner = ownerResult.data;
     if (owner.type !== 'org') return failure('INTERNAL_SERVER');
 
-    const occupied = await this.repository.hasSeatPool(
+    const live = await this.repository.hasLiveSeatPool(
       owner.orgId,
       plan.key,
       this.gateway.livemode,
     );
-    if (isFailure(occupied)) return occupied;
-    if (occupied.data) return failure('CONFLICT');
+    if (isFailure(live)) return live;
+    if (live.data) return failure('CONFLICT');
+
+    // A pool row that outlived its subscription still carries its assignments
+    // until the cancel revokes them. A re-buy below that count would hit the
+    // table's `total >= assigned` CHECK in the webhook, so refuse it here with
+    // a field error instead of leaving a paid session unapplied.
+    const existing = await this.repository.getSeatPool(owner.orgId, plan.key);
+    if (isFailure(existing)) return existing;
+    if (existing.data && existing.data.assigned > quantity) {
+      return failure('UNPROCESSABLE_ENTITY', [
+        { code: 'custom', message: ValidationErrorCode.TOO_SMALL, path: ['quantity'] },
+      ]);
+    }
 
     const priceResult = await this.resolveCheckoutPriceId(plan);
     if (isFailure(priceResult)) return priceResult;
@@ -340,8 +354,8 @@ export class BillingService {
    * A Stripe checkout needs a mapped Price that still charges exactly the
    * catalog amount/currency/month; the mock adapter has no provider price.
    * `owner` selects the plan purchase's active-subscription guard; a pool omits
-   * it because `hasSeatPool` is its own duplicate check and the organization
-   * already has a plan row.
+   * it because `hasLiveSeatPool` is its own duplicate check and the
+   * organization already has a plan row.
    */
   private async resolveCheckoutPriceId(
     plan: CatalogPlan,

@@ -70,10 +70,11 @@ describe('SeatService', () => {
   });
 
   describe('listPools', () => {
-    it('returns pools for active org', async () => {
+    it('returns pools for active org and hides a cancelled (zero) pool', async () => {
       const dbRows = [{ id: 'pool-1', plan_key: 'launch', total: 1, assigned: 0 }];
 
-      mock.from.mockReturnValue(chain(dbRows));
+      const query = chain(dbRows);
+      mock.from.mockReturnValue(query);
 
       const result = await service.listPools(ctx);
 
@@ -87,6 +88,9 @@ describe('SeatService', () => {
         assigned: 0,
       });
       expect(mock.from).toHaveBeenCalledWith('org_seat_pools');
+      // A cancelled pool keeps `total = 0` and no assignments as history; it
+      // must not reach the page, which locks a tier that has a pool (#1511).
+      expect(query.or).toHaveBeenCalledWith('total.neq.0,assigned.neq.0');
     });
 
     it('returns empty array when no pools', async () => {
@@ -110,16 +114,7 @@ describe('SeatService', () => {
     });
 
     it('returns INTERNAL_SERVER on DB error', async () => {
-      mock.from.mockReturnValue({
-        select: vi.fn().mockReturnValue({
-          eq: vi.fn().mockReturnValue({
-            order: vi.fn().mockResolvedValue({
-              data: null,
-              error: { message: 'DB error', code: 'XXX' },
-            }),
-          }),
-        }),
-      });
+      mock.from.mockReturnValue(chain(null, undefined, { message: 'DB error', code: 'XXX' }));
 
       const result = await service.listPools(ctx);
 

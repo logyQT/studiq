@@ -1265,10 +1265,11 @@
     "quantity_label": "Seats",
     "total_label": "Total:",
     "buy_seats": "Buy seats",
-    "buy_locked": "This licence is already purchased. Changing the seat count arrives later.",
+    "buy_locked": "This licence has an active purchase. Changing the seat count comes in a later release.",
     "purchase_success": "Seats purchased.",
     "purchase_failed": "The purchase could not be started.",
-    "reconcile_failed": "The purchase could not be confirmed. Reload the page."
+    "reconcile_failed": "The purchase could not be confirmed. Reload the page.",
+    "purchase_pending": "The payment is not confirmed yet. Reload the page in a moment."
   },
   "ManageMembersPage": {
     "title": "Members",

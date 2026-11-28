@@ -188,6 +188,13 @@ export interface StripeWebhookRepository {
    * and a quantity change in place without touching `assigned`.
    */
   upsertSeatPool(input: SeatPoolUpsert): Promise<ServiceResult<{ id: string }>>;
+  /**
+   * End a pool's licence (#1511 PR3): delete every assignment of the pool, then
+   * set `total = 0`. That order is the `total >= assigned` CHECK. The pool row
+   * itself stays: the mirror references it with `on delete restrict`, and both
+   * rows are the history of a cancelled purchase.
+   */
+  revokeSeatPool(poolId: string): Promise<ServiceResult<void>>;
   attachCheckoutSession(
     stripeSubscriptionId: string,
     checkoutSessionId: string,
@@ -584,6 +591,23 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
     if (error) return toDbFailure(error);
     if (!data) return failure('INTERNAL_SERVER');
     return success({ id: data.id });
+  }
+
+  /**
+   * The two writes of a revocation are ordered, not atomic: the assignment
+   * trigger decrements `assigned` on each delete, so `total = 0` is only legal
+   * after the last row is gone.
+   */
+  async revokeSeatPool(poolId: string): Promise<ServiceResult<void>> {
+    const supabase = this.createAdminClient();
+
+    const removed = await supabase.from('org_seat_assignments').delete().eq('pool_id', poolId);
+    if (removed.error) return toDbFailure(removed.error);
+
+    const zeroed = await supabase.from('org_seat_pools').update({ total: 0 }).eq('id', poolId);
+    if (zeroed.error) return toDbFailure(zeroed.error);
+
+    return success(undefined);
   }
 
   /**

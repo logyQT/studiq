@@ -1247,10 +1247,11 @@
     "quantity_label": "Liczba miejsc",
     "total_label": "Razem:",
     "buy_seats": "Kup miejsca",
-    "buy_locked": "Ta licencja jest już kupiona. Zmiana liczby miejsc pojawi się później.",
+    "buy_locked": "Ta licencja ma aktywny zakup. Zmiana liczby miejsc pojawi się w późniejszym wydaniu.",
     "purchase_success": "Miejsca kupione.",
     "purchase_failed": "Nie udało się rozpocząć zakupu.",
-    "reconcile_failed": "Nie udało się potwierdzić zakupu. Odśwież stronę."
+    "reconcile_failed": "Nie udało się potwierdzić zakupu. Odśwież stronę.",
+    "purchase_pending": "Płatność nie jest jeszcze potwierdzona. Odśwież stronę za chwilę."
   },
   "ManageMembersPage": {
     "title": "Członkowie",

@@ -64,6 +64,11 @@ export class SeatService {
       .from('org_seat_pools')
       .select('id, plan_key, total, assigned')
       .eq('organization_id', ctx.activeOrgId)
+      // A cancelled pool keeps its row as history: `total = 0` with no
+      // assignments grants nothing and is not current state (#1511 PR3). The
+      // page's "already purchased" lock keys on this read, so hiding the row is
+      // what makes the tier buyable again.
+      .or('total.neq.0,assigned.neq.0')
       .order('plan_key');
 
     if (error) return toDbFailure(error);

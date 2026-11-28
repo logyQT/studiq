@@ -28,9 +28,9 @@ import { loadTenant, loginAs, test, type QaTenant } from '#test/qa/fixtures/tena
  * The case buys **Lite × 3 through the mock checkout form**. A fresh org has no
  * pools — `plan_seat_allocations` and its trigger seeding were dropped in
  * `20260915000003_drop_plan_seat_allocations.sql` — so the pool the case reads
- * back is exactly the one this test bought. A tier that already has a pool
- * keeps its buy control visible but disabled (changing the seat count arrives
- * later), which the case also asserts.
+ * back is exactly the one this test bought. A tier with an active purchase
+ * keeps its buy control visible but disabled (changing the seat count comes in
+ * a later release), which the case also asserts.
  *
  * Asserted behaviour (the case's expected result):
  * - The page renders the three licence tiers with their prices, the „Pule
@@ -40,7 +40,8 @@ import { loadTenant, loginAs, test, type QaTenant } from '#test/qa/fixtures/tena
  *   `/manage/seats` with the pool row reading 3 purchased / 0 assigned / 3
  *   available under the friendly licence name.
  * - The bought tier's „Kup miejsca” is disabled and its tooltip says the
- *   licence is already purchased and that changing the count arrives later.
+ *   licence has an active purchase and that changing the count comes in a
+ *   later release.
  * - The API still enforces the same floor: quantity 0 or -1 is a 422, not a
  *   pool.
  */
@@ -70,7 +71,7 @@ const COPY = {
   assignSeat: 'Przydziel miejsce',
   buySeats: 'Kup miejsca',
   quantity: 'Liczba miejsc',
-  lockedTip: 'Ta licencja jest już kupiona',
+  lockedTip: 'Ta licencja ma aktywny zakup',
   checkoutTitle: 'Dokończ płatność',
   cardNumber: 'Numer karty',
   expiry: 'MM/RR',
