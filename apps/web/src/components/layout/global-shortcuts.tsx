@@ -7,6 +7,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  SIDEBAR_KEYBOARD_SHORTCUT,
 } from '@studiq/ui';
 import { Keyboard } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
@@ -14,12 +15,14 @@ import { useTranslations } from 'next-intl';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   createSequenceMatcher,
+  deckIdFromPath,
   isApplePlatform,
   isIgnorableKeyEvent,
   isTypingTarget,
   modifierLabels,
   NAV_SHORTCUTS,
   type NavShortcut,
+  OPEN_SHORTCUTS_EVENT,
   overlayOpen,
   sequencesDisabled,
   shortcutArea,
@@ -27,9 +30,6 @@ import {
 import { GRADING_SHORTCUT_KEYS, isGradingSheetPath } from '@/lib/grading-navigation';
 
 const NO_SHORTCUTS: NavShortcut[] = [];
-
-/** Event the header button fires, so the dialog has one owner. */
-const OPEN_EVENT = 'studiq:open-shortcuts';
 
 function Keycap({ children }: { children: React.ReactNode }) {
   return (
@@ -86,6 +86,7 @@ export function GlobalShortcuts() {
   const matcher = useMemo(() => createSequenceMatcher(nav), [nav]);
 
   const navDisabled = sequencesDisabled(pathname);
+  const deckId = deckIdFromPath(pathname);
 
   useEffect(() => {
     setApple(isApplePlatform(navigator));
@@ -118,8 +119,8 @@ export function GlobalShortcuts() {
 
   useEffect(() => {
     const onOpen = () => setOpen(true);
-    window.addEventListener(OPEN_EVENT, onOpen);
-    return () => window.removeEventListener(OPEN_EVENT, onOpen);
+    window.addEventListener(OPEN_SHORTCUTS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_SHORTCUTS_EVENT, onOpen);
   }, []);
 
   useEffect(() => {
@@ -181,6 +182,13 @@ export function GlobalShortcuts() {
             <Row keys={[mod.ctrl, 'K']} label={t('search')} then="+" />
             <Row keys={['/']} label={t('search_slash')} />
             <Row keys={['Esc']} label={t('close')} />
+            <Row
+              keys={[mod.ctrl, SIDEBAR_KEYBOARD_SHORTCUT.toUpperCase()]}
+              label={t('sidebar_toggle')}
+              then="+"
+            />
+            {/* `n` is handled by the deck screen only, so the row appears only there. */}
+            {deckId && <Row keys={['N']} label={t('new_card')} />}
           </Group>
 
           {/* Hidden where sequences do nothing by design (the study session), so the dialog never
@@ -207,7 +215,7 @@ export function GlobalShortcuts() {
           )}
 
           <Group title={t('group_study')}>
-            <Row keys={['Space']} label={t('study_flip')} />
+            <Row keys={['Space', 'Enter']} label={t('study_flip')} then={t('or')} />
             <Row keys={['1–4']} label={t('study_rate')} />
             <Row keys={['P']} label={t('study_audio')} />
             <Row keys={[mod.alt, 'K']} label={t('study_panel')} then="+" />
@@ -229,7 +237,7 @@ export function ShortcutsButton() {
       title={t('button_title')}
       aria-label={t('button_title')}
       aria-keyshortcuts="?"
-      onClick={() => window.dispatchEvent(new Event(OPEN_EVENT))}
+      onClick={() => window.dispatchEvent(new Event(OPEN_SHORTCUTS_EVENT))}
     >
       <Keyboard className="size-4" aria-hidden="true" />
     </Button>

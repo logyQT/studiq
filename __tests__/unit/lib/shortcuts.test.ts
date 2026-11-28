@@ -1,8 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { SIDEBAR_KEYBOARD_SHORTCUT } from '@studiq/ui';
 import { describe, expect, it } from 'vitest';
 import {
   createSequenceMatcher,
+  deckIdFromPath,
   isApplePlatform,
   isIgnorableKeyEvent,
   isTypingTarget,
@@ -447,5 +449,84 @@ describe('the flashcard is keyboard operable (#674 review)', () => {
     expect(global.indexOf('matcher.reset();', handled)).toBeGreaterThan(handled);
     expect(handled).toBeLessThan(global.indexOf("if (e.key === '?')"));
     expect(handled).toBeLessThan(global.indexOf('matcher.press(e.key)'));
+  });
+});
+
+describe('deckIdFromPath', () => {
+  it('deckIdFromPath names a deck page and nothing else', () => {
+    expect(deckIdFromPath('/app/flashcards/abc')).toBe('abc');
+    expect(deckIdFromPath('/edu/flashcards/abc')).toBe('abc');
+    expect(deckIdFromPath('/edu/flashcards/stats')).toBeNull();
+    expect(deckIdFromPath('/edu/flashcards/stats/difficulty/x')).toBeNull();
+    expect(deckIdFromPath('/app/flashcards')).toBeNull();
+    expect(deckIdFromPath('/app/flashcards/abc/edit')).toBeNull();
+    expect(deckIdFromPath('/manage/flashcards/abc')).toBeNull();
+    expect(deckIdFromPath(null)).toBeNull();
+  });
+});
+
+const globalShortcuts = () => read('apps/web/src/components/layout/global-shortcuts.tsx');
+const userMenu = () => read('apps/web/src/components/layout/user-menu.tsx');
+const userMenuItems = () => read('apps/web/src/components/layout/user-menu-content.tsx');
+
+describe('the ? dialog lists every dashboard shortcut (#665)', () => {
+  it('the dialog takes the sidebar chord from the sidebar binding', () => {
+    expect(SIDEBAR_KEYBOARD_SHORTCUT).toBe('b');
+    expect(read('packages/ui/src/index.ts')).toContain('SIDEBAR_KEYBOARD_SHORTCUT,');
+    // The row must read the binding: a renamed shortcut would leave a hard-coded key lying.
+    expect(globalShortcuts()).toContain('SIDEBAR_KEYBOARD_SHORTCUT.toUpperCase()');
+  });
+
+  it('the dialog lists Enter next to Space for the flip', () => {
+    expect(globalShortcuts()).toContain("keys={['Space', 'Enter']}");
+  });
+
+  it('the new-card row is conditional on a deck page', () => {
+    const dialog = globalShortcuts();
+    expect(dialog).toContain('const deckId = deckIdFromPath(pathname)');
+    // On any other page `n` opens nothing, so the row must not appear.
+    expect(dialog).toContain('{deckId && <Row');
+  });
+
+  it.each(['pl', 'en'])(
+    '%s: the shortcuts copy names the new rows and claims no partial list',
+    (locale) => {
+      const messages = readMessages(locale);
+      const description = messageValue(messages, 'Shortcuts', 'description');
+      expect(description).not.toMatch(/najważniejsze|main ones/);
+      expect(messageValue(messages, 'Shortcuts', 'sidebar_toggle')).toBeTruthy();
+      expect(messageValue(messages, 'Shortcuts', 'new_card')).toBeTruthy();
+      expect(messageValue(messages, 'Shortcuts', 'or')).toBeTruthy();
+      // Enter flips a focused card, and the label must say so.
+      expect(messageValue(messages, 'Shortcuts', 'study_flip')).toContain('Enter');
+    },
+  );
+});
+
+describe('the shortcuts entry is discoverable from the user menu (#665)', () => {
+  it('the shortcuts entry exists only in the dashboard user menu', () => {
+    const items = userMenuItems();
+    expect(items).toContain('shortcuts = false');
+    expect(items).toContain('{shortcuts && (');
+    expect(items).toContain('new Event(OPEN_SHORTCUTS_EVENT)');
+
+    // Two dashboard calls: the desktop dropdown and the mobile drawer. Both must opt in.
+    const calls = userMenu().match(/<UserMenuItems[\s\S]*?\/>/g) ?? [];
+    expect(calls).toHaveLength(2);
+    for (const call of calls) expect(call).toContain('shortcuts');
+
+    // The public Navbar and its account panel mount no dialog, so the row would do nothing.
+    expect(read('apps/web/src/components/layout/Navbar.tsx')).not.toContain('shortcuts');
+    expect(read('apps/web/src/components/layout/navbar/account-panel.tsx')).not.toContain(
+      'shortcuts',
+    );
+  });
+
+  it('the user menu skips the close-focus return when the shortcuts dialog opens', () => {
+    const menu = userMenu();
+    const listener = menu.indexOf('window.addEventListener(OPEN_SHORTCUTS_EVENT, onOpenLayer)');
+    expect(listener).toBeGreaterThan(-1);
+    // The flag is set before the menu closes, or the dialog loses focus to the trigger.
+    expect(menu.indexOf('skipFocusReturn.current = true;')).toBeLessThan(listener);
   });
 });

@@ -1,5 +1,8 @@
 export type ShortcutArea = 'app' | 'edu' | 'manage';
 
+/** Fired by the user-menu entry; `GlobalShortcuts` listens and opens the dialog. */
+export const OPEN_SHORTCUTS_EVENT = 'studiq:open-shortcuts';
+
 export interface NavShortcut {
   /** Two keys pressed one after the other, e.g. `g d`. */
   sequence: string;
@@ -98,6 +101,20 @@ export function modifierLabels(apple: boolean): { ctrl: string; alt: string } {
 /** Pages where the keyboard is already busy (the study session uses Space and 1-4). */
 export function sequencesDisabled(pathname: string | null | undefined): boolean {
   return (pathname ?? '').startsWith('/app/study/session');
+}
+
+/**
+ * Deck id for a deck detail page (`/{app|edu}/flashcards/{id}`), otherwise `null`. The static
+ * `stats` page sits in the same segment and is not a deck, so the `n` shortcut cannot create a
+ * card there.
+ */
+export function deckIdFromPath(pathname: string | null | undefined): string | null {
+  const parts = (pathname ?? '').split('/');
+  if (parts.length !== 4) return null;
+  const [, area, section, deckId] = parts;
+  if ((area !== 'app' && area !== 'edu') || section !== 'flashcards') return null;
+  if (deckId === 'stats') return null;
+  return deckId || null;
 }
 
 export interface SequenceMatcher {
