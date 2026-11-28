@@ -225,10 +225,27 @@ describe('CLI', () => {
     const gate = await load();
     stubTool(repo, 'shellcheck', gate);
 
-    const verdict = runGate(repo, ['--ref', 'origin/main'], { STUB_EXIT: '3' });
+    for (const code of ['2', '3']) {
+      const verdict = runGate(repo, ['--ref', 'origin/main'], { STUB_EXIT: code });
 
-    expect(verdict.status).toBe(2);
-    expect(verdict.stderr).toContain('could not run');
+      expect(verdict.status).toBe(2);
+      expect(verdict.stderr).toContain('could not run');
+    }
+  });
+
+  it('hands actionlint the shellcheck binary and the changed workflow', async () => {
+    const repo = repoWith({ '.github/workflows/verify.yml': 'name: base\non: push\n' });
+    write(repo, '.github/workflows/verify.yml', 'name: changed\non: push\n');
+    const gate = await load();
+    stubTool(repo, 'shellcheck', gate);
+    const actionlintLog = stubTool(repo, 'actionlint', gate);
+
+    const verdict = runGate(repo, ['--ref', 'origin/main'], { STUB_EXIT: '0' });
+
+    expect(verdict.status).toBe(0);
+    const args = readFileSync(actionlintLog, 'utf8').split('\n').filter(Boolean);
+    expect(args[0]).toBe(`-shellcheck=${gate.toolBinaryPath('shellcheck', repo)}`);
+    expect(args).toContain('.github/workflows/verify.yml');
   });
 
   it('exits 2 on an unknown argument instead of treating it as clean', () => {

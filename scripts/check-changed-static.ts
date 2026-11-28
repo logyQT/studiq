@@ -4,9 +4,8 @@
  * (shellcheck), GitHub workflows (actionlint, which also shellchecks their
  * `run:` blocks) and migrations (squawk, configured by `.squawk.toml`).
  *
- * Scope is the branch's own change, not the whole tree: `main` already holds
- * findings these tools report, and an edit to an old file must not inherit
- * them. The set is the merge-base diff plus untracked files.
+ * Scope is the branch's own change, not the whole tree: only changed paths are
+ * linted (whole files), so a file the branch does not touch cannot block it.
  *
  * Tools are pinned with the release asset's SHA-256 and installed on first use
  * into `.dev/tools`; a bump changes version, URL and hash together.
@@ -17,7 +16,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 export type Target = 'shellcheck' | 'actionlint' | 'squawk';
 
@@ -118,9 +117,8 @@ const TOOLS: Record<Target, ToolSpec> = {
 };
 
 /**
- * A caller's git redirection would aim these commands at another checkout —
- * lefthook sets `GIT_DIR` in hooks — so the gate reads the repository it runs
- * in and drops the variables that point elsewhere.
+ * A caller's git redirection (lefthook sets `GIT_DIR` in hooks) would aim these
+ * commands at another checkout, so the gate reads the repository it runs in.
  */
 function gitEnv(): NodeJS.ProcessEnv {
   const redirected =
@@ -185,7 +183,7 @@ export function classify(paths: string[], cwd: string): Record<Target, string[]>
 /** The tool's own directory: a release archive unpacks into it. */
 function toolDir(name: Target, cwd: string): string {
   const spec = TOOLS[name];
-  const cache = process.env.STUDIQ_TOOL_CACHE ?? join(cwd, '.dev', 'tools');
+  const cache = resolve(process.env.STUDIQ_TOOL_CACHE ?? join(cwd, '.dev', 'tools'));
   return join(cache, `${name}-${spec.version}`);
 }
 
@@ -199,8 +197,7 @@ async function ensureTool(name: Target, cwd: string): Promise<string> {
   const binary = toolBinaryPath(name, cwd);
   if (existsSync(binary)) return binary;
 
-  // The archive unpacks into the tool's own directory (`shellcheck-vX/…`), so
-  // the install root is that directory, not the one the binary resolves into.
+  // The archive unpacks into the tool directory, not the binary's parent.
   const dir = toolDir(name, cwd);
   const platform = `${process.platform}-${process.arch}`;
   const asset = spec.assets[platform];
@@ -210,7 +207,7 @@ async function ensureTool(name: Target, cwd: string): Promise<string> {
 
   mkdirSync(dir, { recursive: true });
   const url = spec.url(asset.file);
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
   if (!response.ok) throw new Error(`download failed (${response.status}): ${url}`);
   const bytes = new Uint8Array(await response.arrayBuffer());
   const digest = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
@@ -229,7 +226,9 @@ async function ensureTool(name: Target, cwd: string): Promise<string> {
       throw new Error(`could not unpack ${asset.file}: ${(result.stderr || '').trim()}`);
     }
   }
-  if (!existsSync(binary)) throw new Error(`${asset.file} did not contain ${spec.binary}`);
+  if (!existsSync(binary)) {
+    throw new Error(`${asset.file} did not contain ${spec.binary}; delete ${dir} and retry`);
+  }
   chmodSync(binary, 0o755);
   return binary;
 }
@@ -289,7 +288,9 @@ async function run(): Promise<void> {
       failed.push(name);
       continue;
     }
-    throw new Error(`${name} could not run (exit ${result.status ?? 'signal'})`);
+    throw new Error(
+      `${name} could not run (exit ${result.status ?? 'signal'}); delete ${toolDir(name, cwd)} and retry`,
+    );
   }
 
   if (failed.length > 0) {
@@ -304,8 +305,7 @@ async function main(): Promise<void> {
   try {
     await run();
   } catch (error) {
-    // A git command that could not resolve, or a tool that could not install or
-    // run, is a gate that cannot answer: never 0, never 1.
+    // A gate that could not answer exits 2: never 0, never 1.
     console.error(`review:changed: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(2);
   }

@@ -94,8 +94,12 @@ block) and migrations (`squawk`).
 The scope is the branch's own change: the merge-base diff against the working
 tree, plus untracked files. A file the branch does not touch cannot block it, so
 the gate stays about the change and not the tree. An edited file is linted
-whole, so its existing findings come with it. A run with no base (nightly,
-manual dispatch) skips the step; the required `checks` context still reports.
+whole, so its existing findings come with it. The base is the commit the run's
+merge commit was built from (`pull_request.base.sha`), not the branch tip: the
+tip can move after the run starts, and a moved tip has no merge base with the
+checked-out commit once that tip is fetched shallow. A run with no base
+(nightly, manual dispatch) skips the step; the required `checks` context still
+reports.
 
 `squawk` reads `.squawk.toml`. Its default rules price locks in downtime and
 treat a dropped or renamed object as a broken client, which assumes a live

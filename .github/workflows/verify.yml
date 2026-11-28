@@ -381,24 +381,15 @@ jobs:
         run: bun run knip
       - name: Typecheck
         run: bun run typecheck:all
-      # shell (shellcheck), workflow YAML (actionlint) and migrations (squawk)
-      # were only checked by a hand-requested CodeRabbit review (ADR-0012).
-      # Scope is the branch's own change, so an edit to an old file does not
-      # inherit its findings; a run with no base (nightly, dispatch) skips it.
-      # scripts/check-changed-static.ts pins and downloads the three tools.
+      # shell (shellcheck), workflow YAML (actionlint) and migrations (squawk),
+      # changed files only; the tools are pinned in scripts/check-changed-static.ts.
+      # BASE_SHA, not origin/$base: the branch tip moves, and a shallow fetch of
+      # it has no merge base with this run's merge commit (docs/ci.md).
       - name: Static checks on changed files
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_REF: ${{ github.base_ref }}
-          MERGE_BASE_REF: ${{ github.event.merge_group.base_ref }}
-        run: |
-          set -euo pipefail
-          base="${BASE_REF:-${MERGE_BASE_REF#refs/heads/}}"
-          # History, not depth 1: the base tip can move past the merge commit
-          # this run checked out, and `git merge-base` needs the graph joining
-          # the two. A depth-1 tip is parentless and has no merge base with it.
-          git fetch --no-tags origin "+refs/heads/$base:refs/remotes/origin/$base"
-          bun run review:changed -- --ref "origin/$base"
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: bun run review:changed -- --ref "$BASE_SHA"
       # Duplication gate. Existing clones are tolerated: a PR compares the
       # working tree against the base branch's tree and fails only on clones
       # that are new, so there is no committed baseline file to maintain. The
@@ -410,17 +401,8 @@ jobs:
       - name: Duplication gate (new clones vs base)
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_REF: ${{ github.base_ref }}
-          MERGE_BASE_REF: ${{ github.event.merge_group.base_ref }}
-        run: |
-          set -euo pipefail
-          base="${BASE_REF:-${MERGE_BASE_REF#refs/heads/}}"
-          # Full history: `dup-baseline` takes the merge base to decide which
-          # clones are new, and a parentless depth-1 tip has none with a branch
-          # that was cut before the tip moved.
-          git fetch --no-tags origin \
-            "+refs/heads/$base:refs/remotes/origin/$base"
-          bun scripts/dup-baseline.ts --ref "origin/$base"
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: bun scripts/dup-baseline.ts --ref "$BASE_SHA"
 
       # Nightly/dispatch only: the dashboard prints health, size, duplication,
       # complexity and dead code; `--history` adds the last 30 commits' trend,
