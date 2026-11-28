@@ -65,8 +65,10 @@ It never bypasses a gate (no `--admin`) and never merges two PRs concurrently.
   is deliberately ungated (ADR-0008).
 - `checks` — `format:check`, `lint`, `review:static --rules-only` (the ast-grep
   tautology rules and their tests), `env:check`, `env:scan`, `knip`,
-  `typecheck:all`, then the duplication gate (PR: new clones vs the base
-  branch; nightly: dashboard + trend report, see [Duplication](#duplication)).
+  `typecheck:all`, `review:changed` (shellcheck, actionlint and squawk on the
+  branch's own changed files, see [Changed-file checks](#changed-file-checks)),
+  then the duplication gate (PR: new clones vs the base branch; nightly:
+  dashboard + trend report, see [Duplication](#duplication)).
 - `unit` / `integration` — gated on `scope.app`.
 - `qa-suite` — one runner per shard from `scope.qa_shards`.
 - `ai-suite` — the QA cases that need a model (`__tests__/qa/AI`), run against
@@ -81,6 +83,39 @@ It never bypasses a gate (no `--admin`) and never merges two PRs concurrently.
 CI runs its own Supabase instance per job with the native runtime; see the
 `env:` block and the Supabase steps in `verify.yml`. It is not the local
 `bun dev:up` stack.
+
+## Changed-file checks
+
+Three linters no other gate runs read the file types CodeRabbit used to cover
+([ADR-0012](decisions/0012-pr-size-budget.md)): shell scripts (`shellcheck`),
+workflow YAML (`actionlint`, which also runs `shellcheck` over each `run:`
+block) and migrations (`squawk`).
+
+The scope is the branch's own change: the merge-base diff against the working
+tree, plus untracked files. `main` already holds findings these tools report,
+and a one-line edit to an old file must not inherit them. A run with no base
+(nightly, manual dispatch) skips the step; the required `checks` context still
+reports.
+
+`squawk` reads `.squawk.toml`. Its default rules price locks in downtime and
+treat a dropped or renamed object as a broken client, which assumes a live
+database. This app is pre-market, so those rules are off. The statements that
+fail or mislead in any environment stay on: `ban-drop-database`,
+`ban-char-field`, `prefer-timestamp-tz`, transaction nesting, duplicate column
+assignments and the rest. The config finds nothing in the 186 existing
+migrations, so a red run is new code.
+
+The tools are pinned with the release asset's SHA-256 in
+`scripts/check-changed-static.ts` and installed on first use into `.dev/tools`
+(`STUDIQ_TOOL_CACHE` overrides the directory). A version bump changes the
+version, URL and hash together.
+
+```bash
+bun run review:changed               # vs origin/main
+bun run review:changed -- --ref HEAD # uncommitted work
+```
+
+Exit `0` clean, `1` findings, `2` bad usage or a tool that could not run.
 
 ## Flaky tests
 
@@ -245,6 +280,10 @@ with reviewers), and should be documented here. Never echo it.
   workflow files.
 - Actions: pinned major versions (`actions/checkout@v7`, ...). A new
   third-party action needs a pinned version and a note explaining why.
+- shellcheck `0.11.0`, actionlint `1.7.12`, squawk `2.74.0`:
+  `scripts/check-changed-static.ts` holds each version, release URL and
+  SHA-256 for the Linux and macOS assets. Another platform reports that no
+  build exists rather than downloading an unverified one.
 
 ## Local equivalents
 
@@ -258,6 +297,7 @@ bun run env:check
 bun run env:scan
 bun run knip
 bun run typecheck:all
+bun run review:changed
 bun run dup:base
 ```
 
