@@ -226,6 +226,10 @@ describe('CLI', () => {
     });
 
     expect(verdict.status).toBe(0);
-    expect(readFileSync(log, 'utf8').split('\n')).toContain('scripts/deploy.sh');
+    const pushed = readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    expect(pushed).toContain('scripts/deploy.sh');
+    // The fixture in `other` holds its own `.gitignore`; seeing it would mean
+    // the gate diffed the checkout that started the hook.
+    expect(pushed).not.toContain('.gitignore');
   });
 });
