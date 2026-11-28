@@ -13,10 +13,7 @@
  * use into `.dev/tools` (`STUDIQ_TOOL_CACHE` overrides the directory). A bump
  * changes the version, the URL and the hash together; docs/ci.md lists them.
  *
- * Usage:
- *   bun scripts/check-changed-static.ts                # vs origin/main
- *   bun scripts/check-changed-static.ts --ref HEAD     # uncommitted work
- *
+ * Usage: `check-changed-static.ts [--ref <git-ref>]`
  * Exit: 0 clean, 1 findings, 2 bad usage or a tool that could not run.
  */
 

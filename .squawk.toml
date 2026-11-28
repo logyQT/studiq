@@ -1,11 +1,9 @@
 # Squawk lints the migrations a branch changes (`bun run review:changed`).
 #
-# The default rule set prices locks in downtime and reads a dropped or renamed
-# object as a broken client, which assumes a live database. This app is
-# pre-market: migrations apply to a local or CI Postgres, nobody reads while they
-# run, and forward-only migrations add and drop objects on purpose. Every rule
-# below describes lock duration or a planned schema change. The rules that stay
-# on catch a statement that fails or misleads in any environment.
+# The default rules price locks in downtime and read a dropped or renamed object
+# as a broken client, which assumes a live database. This app is pre-market, so
+# every rule below (lock duration or a planned schema change) is off. The rules
+# that stay on catch a statement that fails or misleads in any environment.
 
 excluded_rules = [
   # Lock duration: no concurrent traffic while a migration applies.
