@@ -29,7 +29,7 @@ StudiQ is delivered as a course project. **The scope is this roadmap and nothing
 | 5     | Student experience            | 🏗️ stats, SRS basics and dashboard done; daily goal and extra stats partly done                            |
 | 6     | Subscription gating           | 🏗️ gating + seats + Stripe driver done; production is Stripe-only, mock is the dev/test/QA default         |
 | 7     | Admin dashboard & analytics   | ✅                                                                                                         |
-| 8     | Polish & launch               | 🏗️ branding, SEO, notifications, empty states done; manager checklist and shortcuts partly open            |
+| 8     | Polish & launch               | 🏗️ branding, SEO, notifications, empty states, shortcuts done; manager checklist partly open               |
 
 Terminology: the roadmap was written when organizations were called universities. The code now uses **organizations** (`organizations`, `org_members`, `org_roles`), **groups** and **plans / features / limits**; the old `university_*` names no longer exist.
 
@@ -200,12 +200,12 @@ LearningPathAgent, ReportAgent, multi-agent pipelines and adaptive difficulty ar
 
 ## Phase 8: Polish & Launch 🏗️
 
-| Item            | Status | Notes                                                                                                                                                                                                                                                                                                               |
-| --------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 8A Org branding | ✅     | Logo upload, brand colour, gated by the `branding` feature                                                                                                                                                                                                                                                          |
-| 8B Onboarding   | 🏗️     | Setup wizard, student and teacher checklists, empty states + first-visit hints ([#666](https://github.com/logyQT/studiq/issues/666)) done. Missing: the manager checklist ([#1328](https://github.com/logyQT/studiq/issues/1328))                                                                                   |
-| 8C SEO & meta   | ✅     | Root metadata, Open Graph image, manifest, sitemap, robots, per-page titles                                                                                                                                                                                                                                         |
-| 8D UX polish    | 🏗️     | Loading skeletons, invitation preview + role confirmation, notification center ([#664](https://github.com/logyQT/studiq/issues/664)) done. Keyboard shortcuts ([#665](https://github.com/logyQT/studiq/issues/665)) ship; missing: a user-menu entry, and `Ctrl/⌘+B`, `n` and Enter-to-flip in the shortcuts dialog |
+| Item            | Status | Notes                                                                                                                                                                                                                             |
+| --------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 8A Org branding | ✅     | Logo upload, brand colour, gated by the `branding` feature                                                                                                                                                                        |
+| 8B Onboarding   | 🏗️     | Setup wizard, student and teacher checklists, empty states + first-visit hints ([#666](https://github.com/logyQT/studiq/issues/666)) done. Missing: the manager checklist ([#1328](https://github.com/logyQT/studiq/issues/1328)) |
+| 8C SEO & meta   | ✅     | Root metadata, Open Graph image, manifest, sitemap, robots, per-page titles                                                                                                                                                       |
+| 8D UX polish    | ✅     | Loading skeletons, invitation preview + role confirmation, notification center ([#664](https://github.com/logyQT/studiq/issues/664)) and keyboard shortcuts ([#665](https://github.com/logyQT/studiq/issues/665)) done            |
 
 ---
 

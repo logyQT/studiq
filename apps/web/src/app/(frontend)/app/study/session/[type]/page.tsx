@@ -1,13 +1,12 @@
 import { notFound } from 'next/navigation';
 import SessionClient from '@/app/(frontend)/app/study/session/[type]/session-client';
+import { STUDY_SESSION_TYPES } from '@/lib/shortcuts';
 
-const VALID_TYPES = ['review', 'new', 'cram'] as const;
-
-type SessionType = (typeof VALID_TYPES)[number];
+type SessionType = (typeof STUDY_SESSION_TYPES)[number];
 
 function isSessionType(value: string): value is SessionType {
   // Widening to `readonly string[]` keeps `includes` callable without narrowing a union.
-  return (VALID_TYPES as readonly string[]).includes(value);
+  return (STUDY_SESSION_TYPES as readonly string[]).includes(value);
 }
 
 /** `searchParams` values are `string | string[] | undefined`; the session URLs only set singles. */

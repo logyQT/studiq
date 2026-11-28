@@ -6,6 +6,7 @@ import {
   BadgeCheck,
   Bell,
   CreditCard,
+  Keyboard,
   LogOut,
   Palette,
   Sparkles,
@@ -21,6 +22,7 @@ import { ThemeSwitch } from '@/components/shared/theme-switch/theme-switch';
 import { usePermissions } from '@/hooks/use-permissions';
 import { resolveDashboardArea } from '@/lib/dashboard-home';
 import { OPEN_NOTIFICATIONS_EVENT } from '@/lib/notifications';
+import { OPEN_SHORTCUTS_EVENT } from '@/lib/shortcuts';
 import { cn } from '@/lib/utils';
 
 export function UserMenuHeader({ variant = 'menu' }: { variant?: 'menu' | 'panel' }) {
@@ -271,6 +273,11 @@ export type UserMenuItemsProps =
        */
       notifications?: boolean;
       /**
+       * Offer the shortcuts entry. `GlobalShortcuts` opens the dialog, and only the dashboards
+       * mount it, so the public pages must not show a row that does nothing.
+       */
+      shortcuts?: boolean;
+      /**
        * Render the logout entry at the end of the set. Off on a surface that pins
        * it separately as its own footer (the header account panel).
        */
@@ -286,12 +293,20 @@ export type UserMenuItemsProps =
       preferences?: boolean;
       /** Same as the menu variant: only where the dashboard bell exists. */
       notifications?: boolean;
+      /** Same as the menu variant: only where the dashboard mounts the shortcuts dialog. */
+      shortcuts?: boolean;
       /** Same as the menu variant: off where the logout is the panel's footer. */
       logout?: boolean;
     };
 
 export function UserMenuItems(props: UserMenuItemsProps) {
-  const { onItemClick, notifications = false, preferences = true, logout = true } = props;
+  const {
+    onItemClick,
+    notifications = false,
+    shortcuts = false,
+    preferences = true,
+    logout = true,
+  } = props;
   const variant: UserMenuVariant = props.variant ?? 'menu';
   const t = useTranslations('DashboardLayout');
   const router = useRouter();
@@ -357,6 +372,19 @@ export function UserMenuItems(props: UserMenuItemsProps) {
           onSelect={() => {
             // The notification centre is the bell in the header; this opens it.
             window.dispatchEvent(new Event(OPEN_NOTIFICATIONS_EVENT));
+            onItemClick?.();
+          }}
+        />
+      )}
+      {shortcuts && (
+        <MenuEntry
+          variant={variant}
+          icon={Keyboard}
+          iconClassName="text-muted-foreground"
+          label={t('shortcuts')}
+          arrow={variant === 'panel'}
+          onSelect={() => {
+            window.dispatchEvent(new Event(OPEN_SHORTCUTS_EVENT));
             onItemClick?.();
           }}
         />

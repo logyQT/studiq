@@ -28,6 +28,7 @@ import {
 import { useAuth } from '@/components/providers/AuthProvider';
 import { LanguageSwitcherPanel } from '@/components/shared/language-switcher/language-switcher-panel';
 import { OPEN_NOTIFICATIONS_EVENT } from '@/lib/notifications';
+import { OPEN_SHORTCUTS_EVENT } from '@/lib/shortcuts';
 import { cn } from '@/lib/utils';
 
 interface UserMenuProps {
@@ -41,18 +42,23 @@ export function UserMenu({ className }: UserMenuProps) {
   const tl = useTranslations('LanguageSwitcher');
   const [drawerView, setDrawerView] = useState<'menu' | 'language'>('menu');
   const [open, setOpen] = useState(false);
-  // Selecting the notifications entry opens the header bell popover while this
-  // menu is closing. Radix's close-focus return would move focus to the trigger,
-  // outside that popover, and dismiss it as a focus-outside. Skip the return for
-  // that one selection; every other item keeps the normal focus behaviour.
+  // Selecting the notifications or shortcuts entry opens a layer (the header bell
+  // popover, the shortcuts dialog) while this menu is closing. Radix's
+  // close-focus return would move focus to the trigger, outside that layer, and
+  // dismiss it as a focus-outside. Skip the return for that one selection; every
+  // other item keeps the normal focus behaviour.
   const skipFocusReturn = useRef(false);
 
   useEffect(() => {
-    const onOpenNotifications = () => {
+    const onOpenLayer = () => {
       skipFocusReturn.current = true;
     };
-    window.addEventListener(OPEN_NOTIFICATIONS_EVENT, onOpenNotifications);
-    return () => window.removeEventListener(OPEN_NOTIFICATIONS_EVENT, onOpenNotifications);
+    window.addEventListener(OPEN_NOTIFICATIONS_EVENT, onOpenLayer);
+    window.addEventListener(OPEN_SHORTCUTS_EVENT, onOpenLayer);
+    return () => {
+      window.removeEventListener(OPEN_NOTIFICATIONS_EVENT, onOpenLayer);
+      window.removeEventListener(OPEN_SHORTCUTS_EVENT, onOpenLayer);
+    };
   }, []);
 
   if (!user) {
@@ -99,6 +105,7 @@ export function UserMenu({ className }: UserMenuProps) {
           <Drawer
             open={open}
             onOpenChange={(next) => {
+              if (next) skipFocusReturn.current = false;
               setOpen(next);
               if (!next) setDrawerView('menu');
             }}
@@ -117,7 +124,14 @@ export function UserMenu({ className }: UserMenuProps) {
                 {triggerContent}
               </SidebarMenuButton>
             </DrawerTrigger>
-            <DrawerContent className={cn('bg-popover', drawerView === 'language' && 'h-[85dvh]')}>
+            <DrawerContent
+              className={cn('bg-popover', drawerView === 'language' && 'h-[85dvh]')}
+              onCloseAutoFocus={(event) => {
+                if (!skipFocusReturn.current) return;
+                skipFocusReturn.current = false;
+                event.preventDefault();
+              }}
+            >
               {drawerView === 'menu' ? (
                 <>
                   <DrawerTitle className="sr-only">{t('user_menu')}</DrawerTitle>
@@ -126,6 +140,7 @@ export function UserMenu({ className }: UserMenuProps) {
                     <div className="my-1 h-px bg-border" />
                     <UserMenuItems
                       variant="plain"
+                      shortcuts
                       onItemClick={() => setOpen(false)}
                       onOpenLanguage={() => setDrawerView('language')}
                     />
@@ -200,7 +215,7 @@ export function UserMenu({ className }: UserMenuProps) {
               <UserMenuHeader />
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <UserMenuItems notifications onItemClick={() => setOpen(false)} />
+            <UserMenuItems notifications shortcuts onItemClick={() => setOpen(false)} />
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarMenuItem>
