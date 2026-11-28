@@ -6,6 +6,7 @@ import {
   orderedQuestionTypeEntries,
   parseTeacherStatsResponse,
   summarizeWeeklyActivity,
+  todayReviewCount,
   weeklyWindowStart,
 } from '@/lib/stats';
 import { firstRecorded, recordedAt } from '#test/mocks/recorded';
@@ -50,6 +51,22 @@ describe('summarizeWeeklyActivity (#383)', () => {
 describe('weeklyWindowStart (#383)', () => {
   it('matches the server rolling range=7d boundary (UTC date)', () => {
     expect(weeklyWindowStart(NOW)).toBe('2026-10-16');
+  });
+});
+
+describe('todayReviewCount (#918)', () => {
+  it("counts today's reviews from the activity payload", () => {
+    expect(todayReviewCount([row(0, 5, 4)], NOW)).toBe(5);
+  });
+
+  it('ignores a row from yesterday', () => {
+    expect(todayReviewCount([row(0, 5, 4), row(1, 3, 2)], NOW)).toBe(5);
+  });
+
+  it('handles an empty or missing payload', () => {
+    expect(todayReviewCount([], NOW)).toBe(0);
+    expect(todayReviewCount(undefined, NOW)).toBe(0);
+    expect(todayReviewCount(null, NOW)).toBe(0);
   });
 });
 
