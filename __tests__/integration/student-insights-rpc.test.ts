@@ -467,6 +467,24 @@ async function mastery(
   return asJson<Insights>(data).mastery;
 }
 
+/** `public.rls_caller_answered_question` under a chosen caller's JWT claims. */
+async function callerAnswered(userId: string, questionId: string): Promise<boolean> {
+  const dbUrl = process.env.SUPABASE_DB_URL;
+  if (!dbUrl) throw new Error('the predicate assertion needs SUPABASE_DB_URL');
+  const sql = postgres(dbUrl, { max: 1, onnotice: () => {} });
+  try {
+    const rows = await sql.begin(async (tx) => {
+      await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: userId, role: 'authenticated' })}, true)`;
+      return tx<{ answered: boolean }[]>`
+        select public.rls_caller_answered_question(${questionId}) as answered
+      `;
+    });
+    return requiredAt(rows, 0, 'the predicate row').answered;
+  } finally {
+    await sql.end();
+  }
+}
+
 describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
   const service = createServiceClient();
   const PASSWORD = 'Seed4Test!';
@@ -475,6 +493,52 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
 
   const MIGRATION = 'supabase/migrations/20261129120000_student_insights_seal_independent.sql';
   const MIGRATION_SOURCE = readFileSync(MIGRATION, 'utf8');
+
+  /**
+   * The index just past the `;` that ends the statement at `start`. A plain `');'` search would
+   * stop at the first nested `);` inside the policy, and the truncated text can still parse, so
+   * the test would install less than it claims. Parentheses, quotes and dollar quotes decide
+   * which `;` counts.
+   */
+  function statementEnd(source: string, start: number): number {
+    let depth = 0;
+    let quote: "'" | '"' | null = null;
+    let tag: string | null = null;
+    for (let i = start; i < source.length; i += 1) {
+      const ch = source.charAt(i);
+      if (tag !== null) {
+        if (source.startsWith(tag, i)) {
+          i += tag.length - 1;
+          tag = null;
+        }
+        continue;
+      }
+      if (quote !== null) {
+        if (ch === quote && source.charAt(i + 1) === quote) {
+          i += 1;
+        } else if (ch === quote) {
+          quote = null;
+        }
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        quote = ch;
+        continue;
+      }
+      if (ch === '$') {
+        const dollar = /^\$([A-Za-z_]*)\$/.exec(source.slice(i));
+        if (dollar !== null) {
+          tag = dollar[0];
+          i += tag.length - 1;
+          continue;
+        }
+      }
+      if (ch === '(') depth += 1;
+      else if (ch === ')') depth -= 1;
+      else if (ch === ';' && depth === 0) return i + 1;
+    }
+    throw new Error(`${MIGRATION} has no end for the policy statement at ${start}`);
+  }
 
   /**
    * Install the shipped function and the shipped policy over the direct connection. A copy here
@@ -498,7 +562,7 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
     }
     const policy = MIGRATION_SOURCE.slice(
       policyStart,
-      MIGRATION_SOURCE.indexOf(');', policyCreated) + 2,
+      statementEnd(MIGRATION_SOURCE, policyCreated),
     );
 
     const sql = postgres(dbUrl, { max: 1, onnotice: () => {} });
@@ -507,6 +571,7 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
       // and its CREATE.
       await sql.begin(async (tx) => {
         await tx.unsafe(latestShippedFunction('get_student_insights'));
+        await tx.unsafe(latestShippedFunction('rls_caller_answered_question'));
         await tx.unsafe(policy);
       });
     } finally {
@@ -516,29 +581,45 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
 
   let teacher!: BeforeResult;
   let student!: BeforeResult;
+  let secondStudent!: BeforeResult;
   let session: SupabaseClient<Database>;
   let orgId = '';
   let groupId = '';
   let topicId = '';
   let sealedQuestion = '';
   let openQuestion = '';
+  let secondStudentQuestion = '';
+  let unansweredQuestion = '';
   let assignmentId = '';
   let attemptId = '';
 
   /** The item ids the signed-in student's own client can read. */
-  const visibleToStudent = async (): Promise<string[]> => {
+  const visibleToStudent = async (ids: string[] = []): Promise<string[]> => {
     const { data, error } = await session
       .from('questions')
       .select('id')
-      .in('id', [sealedQuestion, openQuestion]);
+      .in('id', [sealedQuestion, openQuestion, ...ids]);
     if (error) throw new Error(`question read: ${error.message}`);
     return asJson<{ id: string }[]>(data).map((row) => row.id);
+  };
+
+  /** The topic links the signed-in student's own client can read among `ids`. */
+  const visibleLinks = async (ids: string[]): Promise<string[]> => {
+    const { data, error } = await session
+      .from('question_topic_assignments')
+      .select('question_id')
+      .in('question_id', ids);
+    if (error) throw new Error(`topic link read: ${error.message}`);
+    return asJson<{ question_id: string }[]>(data)
+      .map((row) => row.question_id)
+      .toSorted();
   };
 
   beforeAll(async () => {
     await installShippedDefinition();
     teacher = await before({ role: 'educator', org: true, groups: 1 });
     student = await before({ role: 'student' });
+    secondStudent = await before({ role: 'student' });
     if (!teacher.orgId) throw new Error('the teacher fixture has no organisation');
     orgId = teacher.orgId;
     groupId = requiredAt(teacher.groups, 0, 'the seeded group');
@@ -549,12 +630,15 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
       .eq('organization_id', orgId)
       .eq('name', 'member')
       .single();
-    await seedOrgMembership({
-      organizationId: orgId,
-      userId: student.user.id,
-      orgRoleId: asJson<{ id: string }>(memberRole).id,
-    });
-    await seedGroupMembership({ groupId, userId: student.user.id, role: 'member' });
+    const memberRoleId = asJson<{ id: string }>(memberRole).id;
+    for (const user of [student, secondStudent]) {
+      await seedOrgMembership({
+        organizationId: orgId,
+        userId: user.user.id,
+        orgRoleId: memberRoleId,
+      });
+      await seedGroupMembership({ groupId, userId: user.user.id, role: 'member' });
+    }
 
     session = createClient<Database>(url, anonKey, {
       auth: { persistSession: false, autoRefreshToken: false },
@@ -604,19 +688,38 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
           bank_id: asJson<{ id: string }>(bank).id,
           visibility: 'group',
         },
+        {
+          type: 'mcq',
+          content: `${PREFIX} answered by the other student`,
+          created_by: teacher.user.id,
+          organization_id: orgId,
+          bank_id: asJson<{ id: string }>(bank).id,
+          visibility: 'group',
+        },
+        {
+          type: 'mcq',
+          content: `${PREFIX} answered by nobody`,
+          created_by: teacher.user.id,
+          organization_id: orgId,
+          bank_id: asJson<{ id: string }>(bank).id,
+          visibility: 'group',
+        },
       ])
-      .select('id, type');
+      .select('id, content');
     if (questionError) throw questionError;
-    sealedQuestion = asJson<{ id: string; type: string }[]>(questions).find(
-      (row) => row.type === 'mcq',
-    )!.id;
-    openQuestion = asJson<{ id: string; type: string }[]>(questions).find(
-      (row) => row.type === 'open',
-    )!.id;
+    const questionId = (content: string) =>
+      asJson<{ id: string; content: string }[]>(questions).find((row) => row.content === content)!
+        .id;
+    sealedQuestion = questionId(`${PREFIX} sealed`);
+    openQuestion = questionId(`${PREFIX} open`);
+    secondStudentQuestion = questionId(`${PREFIX} answered by the other student`);
+    unansweredQuestion = questionId(`${PREFIX} answered by nobody`);
     await service
       .from('question_topic_assignments')
       .insert(
-        [sealedQuestion, openQuestion].map((question_id) => ({ question_id, topic_id: topicId })),
+        [sealedQuestion, openQuestion, secondStudentQuestion, unansweredQuestion].map(
+          (question_id) => ({ question_id, topic_id: topicId }),
+        ),
       );
 
     // A finished practice attempt: one correct closed answer and one open answer. The open row is
@@ -645,6 +748,28 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
     ]);
     if (answerError) throw answerError;
 
+    // The second student answers one sealed item; nothing answers the other. The first student
+    // must see neither topic link once the run seals both items.
+    const { data: otherAttempt, error: otherAttemptError } = await service
+      .from('quiz_attempts')
+      .insert({
+        user_id: secondStudent.user.id,
+        organization_id: orgId,
+        started_at: new Date(Date.now() - 600_000).toISOString(),
+        completed_at: new Date().toISOString(),
+        total_questions: 1,
+      })
+      .select('id')
+      .single();
+    if (otherAttemptError) throw otherAttemptError;
+    const { error: otherAnswerError } = await service.from('student_answers').insert({
+      attempt_id: asJson<{ id: string }>(otherAttempt).id,
+      question_id: secondStudentQuestion,
+      question_type: 'mcq',
+      is_correct: true,
+    });
+    if (otherAnswerError) throw otherAnswerError;
+
     // The seal: a published run that targets the student's group, with an open window.
     const { data: assignment, error: assignmentError } = await service
       .from('teacher_assignments')
@@ -660,12 +785,16 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
       .single();
     if (assignmentError) throw assignmentError;
     assignmentId = asJson<{ id: string }>(assignment).id;
-    await service.from('assignment_questions').insert({
-      assignment_id: assignmentId,
-      question_id: sealedQuestion,
-      order_index: 0,
-      points: 1,
-    });
+    await service.from('assignment_questions').insert(
+      [sealedQuestion, secondStudentQuestion, unansweredQuestion].map(
+        (question_id, order_index) => ({
+          assignment_id: assignmentId,
+          question_id,
+          order_index,
+          points: 1,
+        }),
+      ),
+    );
     await service
       .from('assignment_targets')
       .insert({ assignment_id: assignmentId, group_id: groupId });
@@ -676,6 +805,7 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
     await service.from('topics').delete().eq('id', topicId);
     await cleanupTeacherAssignments(teacher.user.id);
     await cleanupQuizAttempts(student.user.id);
+    await cleanupQuizAttempts(secondStudent.user.id);
     await cleanupQuestions(teacher.user.id, PREFIX);
     await cleanupOrganizationDeep(orgId);
   });
@@ -694,6 +824,32 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
     expect(await mastery(service, student.user.id)).toEqual(
       await mastery(session, student.user.id),
     );
+  });
+
+  it("hides another student's answered sealed item from the caller's topic links", async () => {
+    expect(
+      await visibleToStudent([secondStudentQuestion, unansweredQuestion]),
+      'the live run hides both extra items (R1)',
+    ).toEqual([openQuestion]);
+    expect(
+      await visibleLinks([sealedQuestion]),
+      'the caller still reads the topic link of the item they answered',
+    ).toEqual([sealedQuestion]);
+    expect(
+      await visibleLinks([secondStudentQuestion]),
+      "another student's answer must not unlock the link",
+    ).toEqual([]);
+  });
+
+  it('hides the topic link of a sealed item the caller never answered', async () => {
+    expect(await visibleLinks([unansweredQuestion])).toEqual([]);
+  });
+
+  it('answers the predicate for the caller only', async () => {
+    expect(await callerAnswered(student.user.id, sealedQuestion)).toBe(true);
+    expect(await callerAnswered(student.user.id, secondStudentQuestion)).toBe(false);
+    expect(await callerAnswered(secondStudent.user.id, secondStudentQuestion)).toBe(true);
+    expect(await callerAnswered(secondStudent.user.id, unansweredQuestion)).toBe(false);
   });
 
   it('keeps the same mastery once the window closes', async () => {

@@ -15,8 +15,9 @@
 -- type the submit path wrote (`20261113200000_submit_quiz_attempt_atomic.sql`), so the CTE reads
 -- its own row. A student may read the topic link of a question they answered: the link carries
 -- no item content, and the student holds the answer row for an item the app already served to
--- them. The function stays SECURITY INVOKER with its "refuses to run for another user" guard:
--- there is no definer and no new input.
+-- them. The RPC stays SECURITY INVOKER with its "refuses to run for another user" guard: there
+-- is no new input. The policy's predicate is a separate SECURITY DEFINER helper, so the policy
+-- does not re-enter the RLS of the tables it reads.
 -- ==========================================
 
 -- Rows the submit path wrote before it recorded the type. Runs as the migration owner, so no
@@ -211,6 +212,30 @@ REVOKE ALL ON FUNCTION public.get_student_insights(uuid, integer)
 GRANT EXECUTE ON FUNCTION public.get_student_insights(uuid, integer)
   TO authenticated, service_role;
 
+-- The policy predicate. SECURITY DEFINER keeps the policy from re-entering the RLS of
+-- `student_answers` and `quiz_attempts` (the `rls_caller_is_sealed_item` pattern); the predicate
+-- answers only "did the caller answer this question", so it reveals one id the caller already
+-- knows, never a set. `idx_student_answers_question` serves the lookup.
+CREATE OR REPLACE FUNCTION public.rls_caller_answered_question(p_question_id uuid)
+RETURNS boolean
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = ''
+STABLE
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.student_answers sa
+    JOIN public.quiz_attempts qa ON qa.id = sa.attempt_id
+    WHERE sa.question_id = p_question_id
+      AND qa.user_id = auth.uid()
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.rls_caller_answered_question(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.rls_caller_answered_question(uuid)
+  TO authenticated, service_role;
+
 -- The permissive "Visible question topic links" policy reads `public.questions`, so the seal hid
 -- the topic link of a sealed item from the student who answered it. This policy is the narrow
 -- exception: the link of a question the caller answered. Any other sealed item stays absent, and
@@ -219,12 +244,4 @@ DROP POLICY IF EXISTS "Answered question topic links" ON public.question_topic_a
 
 CREATE POLICY "Answered question topic links" ON public.question_topic_assignments
   FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1
-      FROM public.student_answers sa
-      JOIN public.quiz_attempts qa ON qa.id = sa.attempt_id
-      WHERE sa.question_id = question_topic_assignments.question_id
-        AND qa.user_id = auth.uid()
-    )
-  );
+  USING (public.rls_caller_answered_question(question_topic_assignments.question_id));
