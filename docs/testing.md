@@ -60,18 +60,22 @@ management, quiz editor, invites. Case coverage: [`qa/coverage.md`](../qa/covera
 170 e2e · 10 API-level · 8 manual-owned (4 of them with a partial spec) of 188 cases; status in
 `#926`.
 
-**The suite tests this checkout's app.** `APP_PORT` is leased per checkout, so the base URL
-comes from `E2E_APP_URL`, then `APP_URL` (`env:run` exports it to the command it starts;
-`env:ensure` exports it to the server it starts, not to your shell), then the app
-`.dev/env.json` records. CI alone falls back to `http://localhost:3000`, where its runner
-serves. Outside CI, a run that resolves no URL stops with the `env:ensure --profile qa`
-instruction, and a URL that answers on a port another checkout leases stops the run and names
-that checkout (#1601). The manifest is a record, not a lease: it proves a port only while its
-`app.serving` is true, its `app.pid` is alive and that process works inside this checkout;
-otherwise the registry lease decides. `E2E_APP_URL` is the escape hatch: it is trusted, so it
-can name a preview deployment or a sibling checkout on purpose. Playwright starts a server
-only for a local URL, so a remote `E2E_APP_URL` must answer — a host that does not answer
-stops the run at once instead of waiting out the `webServer` timeout.
+**The suite tests this checkout's app, and the runner never starts it.** `APP_PORT` is leased
+per checkout, so the base URL comes from `E2E_APP_URL`, then `APP_URL` (`env:run` exports it
+to the command it starts; `env:ensure` exports it to the server it starts, not to your shell),
+then the app `.dev/env.json` records. CI alone falls back to `http://localhost:3000`, where
+its runner serves.
+
+A local run needs this checkout's app already up: start it with
+`bun run env:ensure --profile e2e`, which builds, serves and seeds this checkout's e2e
+tenants. With the app down, the run refuses before the seed, names that command and starts
+nothing. Outside CI, a run that resolves no URL stops with the same instruction, a local URL
+that nothing answers on is a refusal, and a URL that answers on a port another checkout leases
+stops the run and names that checkout (#1601). The manifest is a record, not a lease: it
+proves a port only while its `app.serving` is true, its `app.pid` is alive and that process
+works inside this checkout; otherwise the registry lease decides. `E2E_APP_URL` is the escape
+hatch: it can name a preview deployment or a sibling checkout on purpose, but that app must
+answer too, because Playwright starts no server.
 
 ## Running Tests
 

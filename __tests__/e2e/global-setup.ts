@@ -65,10 +65,9 @@ function servedBuild(root: string): string | null {
  * USAGE_LIMIT_EXCEEDED — re-run the seeder with --reset instead.
  */
 export default async function globalSetup(): Promise<void> {
-  // Before the seed: a run aimed at another checkout's build must stop here,
-  // not after it has spent the seed and driven someone else's app (#1601).
-  // Playwright has already started or reused the server by now, so an answering
-  // port is provable against this checkout's lease.
+  // Before the seed: a run aimed at another checkout's build, or at an app that
+  // is down, must stop here, not after it has spent the seed (#1601). The `env`
+  // tool owns the server, so Playwright can only test one that already answers.
   const target = await assertE2eAppTarget();
   const owner = target.owner === undefined ? '' : `; port leased to ${target.owner.projectRoot}`;
   const build = servedBuild(process.cwd());

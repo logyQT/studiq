@@ -316,7 +316,7 @@ describe("env:build records this checkout's app, not an inherited APP_URL", () =
     await runningStack(harness);
     applyHarnessEnv(harness);
     writeAppLease(harness, 3001);
-    // Playwright's webServer hands the build the URL it polls; a build binds no
+    // A build can inherit an APP_URL that names another port; a build binds no
     // listener, so that URL may not become the recorded app.
     process.env.APP_URL = 'http://localhost:3998';
 
