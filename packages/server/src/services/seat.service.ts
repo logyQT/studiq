@@ -2,45 +2,82 @@ import { type RequestContext, SALES_CHANNEL_SEAT_POOL } from '@studiq/authz';
 import { warn as logWarn } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
 import { getPaymentGateway } from '@studiq/server/lib/payment/payment-gateway.factory';
-import type { PaymentDriver } from '@studiq/server/lib/payment/payment-gateway';
-import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
+import type {
+  ChangePlanPreview,
+  ChangePlanResult,
+  ChangeQuantitySelection,
+  PaymentGateway,
+  PaymentOwner,
+} from '@studiq/server/lib/payment/payment-gateway';
+import { changeQuantityIdempotencyKey } from '@studiq/server/lib/payment/checkout-timing';
+import {
+  isTotalFloorViolation,
+  type PoolSubscription,
+  type SeatPoolQuantityRepository,
+  seatPoolQuantityRepository,
+} from '@studiq/server/lib/payment/seat-pool-quantity.repository';
+import {
+  type StripeBillingRepository,
+  stripeBillingRepository,
+} from '@studiq/server/lib/payment/stripe-repository';
+import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import {
+  type ChangePoolQuantityInput,
   type CreateAssignmentInput,
   type CreatePoolInput,
   MAX_SEAT_POOL_TOTAL,
-  type UpdatePoolInput,
 } from '@studiq/server/models/seat.model';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ZodIssue } from 'zod';
+import { AI_TOKENS_LIMIT_KEY } from '@studiq/server/services/limits';
 import type { Database } from '../types/database';
-
-/**
- * The table's `total >= assigned` check. PostgREST reports a check violation as
- * `23514` without naming the constraint in a field of its own; the name is in
- * the message, which is the only way to tell this one from the next CHECK added
- * to the table.
- */
-const TOTAL_FLOOR_CONSTRAINT = 'org_seat_pools_total_not_below_assigned';
-
-function isTotalFloorViolation(error: { code: string; message: string }): boolean {
-  return error.code === '23514' && error.message.includes(TOTAL_FLOOR_CONSTRAINT);
-}
 
 /** `total` below `assigned` would leave assignments that no longer fit the pool. */
 function totalTooSmallDetails(): ZodIssue[] {
   return [{ code: 'custom', message: ValidationErrorCode.TOO_SMALL, path: ['total'] }];
 }
 
-/** One pool's API shape, as every pool read/write returns it. */
-type PoolResult = ServiceResult<{ id: string; planKey: string; total: number; assigned: number }>;
+/** One pool's API shape, as every pool read returns it. */
+export interface SeatPoolView {
+  id: string;
+  planKey: string;
+  total: number;
+  assigned: number;
+  /** What the provider bills; `total` is the product truth. */
+  quantity: number;
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+  /**
+   * The paid count that matches the assignments, or `null` when there is nothing
+   * to right-size. A zero target is a cancellation, not a right-size, so an
+   * empty pool never proposes one.
+   */
+  rightSizeTarget: number | null;
+  /** The provider bills fewer seats than are assigned. */
+  overAssigned: boolean;
+}
 
 /** The API shape of one pool row, shared by every read/write path below. */
-function poolResult(data: { id: string; plan_key: string; total: number; assigned: number }) {
-  return { id: data.id, planKey: data.plan_key, total: data.total, assigned: data.assigned };
+function poolView(
+  data: { id: string; plan_key: string; total: number; assigned: number },
+  mirror: PoolSubscription | null | undefined,
+): SeatPoolView {
+  const quantity = mirror?.quantity ?? data.total;
+  return {
+    id: data.id,
+    planKey: data.plan_key,
+    total: data.total,
+    assigned: data.assigned,
+    quantity,
+    currentPeriodEnd: mirror?.currentPeriodEnd ?? null,
+    cancelAtPeriodEnd: mirror?.cancelAtPeriodEnd ?? false,
+    rightSizeTarget: data.assigned > 0 && data.assigned < data.total ? data.assigned : null,
+    overAssigned: quantity < data.assigned,
+  };
 }
 
 export class SeatService {
@@ -48,15 +85,20 @@ export class SeatService {
     private clientFactory: () => Promise<SupabaseClient<Database>>,
     /**
      * Resolved lazily: constructing the Stripe gateway at import time would
-     * make `next build` require production provider secrets. A direct pool write
-     * is a development/QA affordance, refused whenever the real provider bills.
+     * make `next build` require production provider secrets. The gateway owns
+     * the provider call; this service owns the pool write.
      */
-    private readonly paymentDriver: () => PaymentDriver = () => getPaymentGateway().driver,
+    private readonly gateway: () => PaymentGateway = getPaymentGateway,
+    /** The provider-side pool rows, read and written on the service client. */
+    private readonly quantities: SeatPoolQuantityRepository = seatPoolQuantityRepository,
+    /** The Stripe customer mapping a quantity change needs. */
+    private readonly billing: Pick<
+      StripeBillingRepository,
+      'findCustomer'
+    > = stripeBillingRepository,
   ) {}
 
-  async listPools(
-    ctx: RequestContext,
-  ): Promise<ServiceResult<{ id: string; planKey: string; total: number; assigned: number }[]>> {
+  async listPools(ctx: RequestContext): Promise<ServiceResult<SeatPoolView[]>> {
     if (!ctx.activeOrgId) return failure('FORBIDDEN');
 
     const supabase = await this.clientFactory();
@@ -73,21 +115,25 @@ export class SeatService {
 
     if (error) return toDbFailure(error);
 
-    return success(
-      dbRows(data).map((p) => ({
-        id: p.id,
-        planKey: p.plan_key,
-        total: p.total,
-        assigned: p.assigned,
-      })),
+    const pools = dbRows(data);
+    // The mirror is visible only to the billing manager, and a seat manager must
+    // still see a quantity mismatch, so the provider quantity comes from the
+    // service client scoped to this organization (#1511 §4.1).
+    const mirrors = await this.quantities.findPoolSubscriptions(
+      ctx.activeOrgId,
+      pools.map((pool) => pool.id),
+      this.gateway().livemode,
     );
+    if (isFailure(mirrors)) return mirrors;
+
+    return success(pools.map((pool) => poolView(pool, mirrors.data.get(pool.id))));
   }
 
-  async addPool(ctx: RequestContext, input: CreatePoolInput): Promise<PoolResult> {
+  async addPool(ctx: RequestContext, input: CreatePoolInput): Promise<ServiceResult<SeatPoolView>> {
     // A direct write creates a paid pool without a provider charge. That is a
     // mock/service-role affordance only: with Stripe the manager must buy the
     // seats through checkout (#1511 §4.1 step 6).
-    if (this.paymentDriver() === 'stripe') {
+    if (this.gateway().driver === 'stripe') {
       logWarn('billing.pool_direct_write_refused', {
         planKey: input.planKey,
         userId: ctx.userId,
@@ -158,7 +204,7 @@ export class SeatService {
       if (error) return toDbFailure(error);
       if (!data) return failure('INTERNAL_SERVER');
 
-      return success(poolResult(data));
+      return success(poolView(data, null));
     }
 
     const { data, error } = await supabase
@@ -174,52 +220,200 @@ export class SeatService {
     if (error) return toDbFailure(error);
     if (!data) return failure('INTERNAL_SERVER');
 
-    return success(poolResult(data));
+    return success(poolView(data, null));
   }
 
-  async updatePool(
+  /**
+   * Read-only amount/date preview of a paid seat-count change (#1511 §4.1).
+   * The amount comes from the provider; a decrease answers a negative amount,
+   * which the dialog presents as a credit on the next invoice.
+   */
+  async previewPoolQuantity(
     ctx: RequestContext,
     poolId: string,
-    input: UpdatePoolInput,
-  ): Promise<PoolResult> {
-    // The same rule as `addPool`: with Stripe the paid seat count is the
-    // subscription's quantity, so a direct total write would sell seats the
-    // provider never charged for (#1511 PR3). Mock/service-role keeps the
-    // development and QA affordance.
-    if (this.paymentDriver() === 'stripe') {
-      logWarn('billing.pool_direct_write_refused', {
-        poolId,
-        userId: ctx.userId,
-      });
-      return failure('SERVICE_UNAVAILABLE');
+    input: ChangePoolQuantityInput,
+  ): Promise<ServiceResult<ChangePlanPreview>> {
+    const resolved = await this.resolveQuantityChange(ctx, poolId, input.total);
+    if (isFailure(resolved)) return resolved;
+
+    return this.gateway().previewQuantity(resolved.data.selection);
+  }
+
+  /**
+   * Apply a paid seat-count change. The provider moves first; the pool total and
+   * the mirror's quantity move only after it reports `applied`, in one statement
+   * fenced on the generation read before the provider call. A 3DS invoice leaves
+   * both rows alone and the webhook settles them when it is paid.
+   */
+  async changePoolQuantity(
+    ctx: RequestContext,
+    poolId: string,
+    input: ChangePoolQuantityInput,
+  ): Promise<ServiceResult<ChangePlanResult>> {
+    const resolved = await this.resolveQuantityChange(ctx, poolId, input.total);
+    if (isFailure(resolved)) return resolved;
+    const { organizationId, pool, mirror, selection } = resolved.data;
+
+    const changed = await this.gateway().changeQuantity({
+      ...selection,
+      idempotencyKey: changeQuantityIdempotencyKey(
+        selection.subscriptionId,
+        selection.targetQuantity,
+        selection.currentPeriodEnd,
+      ),
+    });
+    if (isFailure(changed)) return changed;
+    if (changed.data.status !== 'applied') return changed;
+
+    if (!mirror) {
+      // A mock/development pool has no provider subscription; its row is the
+      // paid count. Stripe mode refused this case in the resolver, so this arm
+      // cannot sell seats the provider never charged for.
+      const supabase = await this.clientFactory();
+      const { error } = await supabase
+        .from('org_seat_pools')
+        .update({ total: selection.targetQuantity })
+        .eq('id', pool.id)
+        .eq('organization_id', organizationId);
+
+      if (error) {
+        if (isTotalFloorViolation(error)) {
+          return failure('UNPROCESSABLE_ENTITY', totalTooSmallDetails());
+        }
+        return toDbFailure(error);
+      }
+      return changed;
     }
 
+    const applied = await this.quantities.applyQuantity({
+      poolId: pool.id,
+      subscriptionId: mirror.subscriptionId,
+      expectedGeneration: mirror.snapshotGeneration,
+      quantity: selection.targetQuantity,
+    });
+    if (isFailure(applied)) return applied;
+
+    if (applied.data === 'below_assigned') {
+      // A concurrent assignment claimed a seat between the read and the write;
+      // the table's check rejected the smaller total.
+      return failure('UNPROCESSABLE_ENTITY', totalTooSmallDetails());
+    }
+    if (applied.data === 'stale') {
+      // A webhook wrote a newer provider snapshot while the change was in
+      // flight. That snapshot already carries the quantity the provider now
+      // bills, so the pool stays consistent; report the change as unsettled.
+      logWarn('billing.pool_quantity_fence_lost', {
+        poolId: pool.id,
+        subscriptionId: mirror.subscriptionId,
+      });
+      return failure('CONFLICT');
+    }
+
+    return changed;
+  }
+
+  /**
+   * The pool, its licence plan and its provider row, resolved the same way for
+   * the preview and the confirmed change. A pool whose provider bills fewer
+   * seats than are assigned is refused: the manager must unassign first, so the
+   * mismatch cannot be hidden behind a quantity change.
+   */
+  private async resolveQuantityChange(
+    ctx: RequestContext,
+    poolId: string,
+    total: number,
+  ): Promise<
+    ServiceResult<{
+      organizationId: string;
+      pool: { id: string; planKey: string; total: number; assigned: number };
+      mirror: PoolSubscription | null;
+      selection: ChangeQuantitySelection;
+    }>
+  > {
     if (!ctx.activeOrgId) return failure('FORBIDDEN');
+    const organizationId = ctx.activeOrgId;
+    const gateway = this.gateway();
 
     const supabase = await this.clientFactory();
-    const { data, error } = await supabase
+    const { data: pool, error } = await supabase
       .from('org_seat_pools')
-      .update({ total: input.total })
-      .eq('id', poolId)
-      .eq('organization_id', ctx.activeOrgId)
       .select('id, plan_key, total, assigned')
+      .eq('id', poolId)
+      .eq('organization_id', organizationId)
       .maybeSingle();
 
-    if (error) {
-      // `assigned` is the floor: a smaller `total` orphans seats, drives
-      // `total - assigned` negative and leaves the pool permanently full
-      // (#1068). The table's check constraint rejects that in the same
-      // statement, so a concurrent assignment cannot slip between a read and
-      // this write; keep the response a 422 field error rather than the
-      // generic 400 an unrelated check violation maps to.
-      if (isTotalFloorViolation(error)) {
-        return failure('UNPROCESSABLE_ENTITY', totalTooSmallDetails());
-      }
-      return toDbFailure(error);
-    }
-    if (!data) return failure('NOT_FOUND');
+    if (error) return toDbFailure(error);
+    if (!pool) return failure('NOT_FOUND');
 
-    return success(poolResult(data));
+    // `assigned` is the floor: a smaller `total` orphans seats and leaves the
+    // pool permanently full (#1068). The table's check is the race-safe
+    // backstop; this is the field error the caller sees.
+    if (total < pool.assigned) {
+      return failure('UNPROCESSABLE_ENTITY', totalTooSmallDetails());
+    }
+
+    const { data: plan, error: planError } = await supabase
+      .from('subscription_plans')
+      .select('key, price_monthly, currency')
+      .eq('key', pool.plan_key)
+      .maybeSingle();
+    if (planError) return toDbFailure(planError);
+    if (plan?.price_monthly == null) return failure('SERVICE_UNAVAILABLE');
+
+    const mirrorResult = await this.quantities.findPoolSubscription(
+      organizationId,
+      poolId,
+      gateway.livemode,
+    );
+    if (isFailure(mirrorResult)) return mirrorResult;
+    const mirror = mirrorResult.data;
+
+    const quantity = mirror?.quantity ?? pool.total;
+    if (quantity < pool.assigned) return failure('CONFLICT');
+
+    // With Stripe the pool is only real when a subscription bills it; a row
+    // without one would let a quantity change write a paid count nobody charges.
+    if (gateway.driver === 'stripe' && !mirror) return failure('CONFLICT');
+
+    const owner: PaymentOwner = {
+      type: 'org',
+      orgId: organizationId,
+      userId: ctx.userId,
+      accountType: ctx.accountType,
+    };
+    let customerId = '';
+    if (mirror) {
+      const customer = await this.billing.findCustomer(owner, gateway.livemode);
+      if (isFailure(customer)) return customer;
+      if (!customer.data) {
+        if (gateway.driver === 'stripe') return failure('CONFLICT');
+      } else {
+        customerId = customer.data.stripeCustomerId;
+      }
+    }
+
+    return success({
+      organizationId,
+      pool: {
+        id: pool.id,
+        planKey: pool.plan_key,
+        total: pool.total,
+        assigned: pool.assigned,
+      },
+      mirror,
+      selection: {
+        owner,
+        customerId,
+        subscriptionId: mirror?.subscriptionId ?? '',
+        planKey: pool.plan_key,
+        currentPriceId: mirror?.priceId ?? '',
+        currentQuantity: quantity,
+        targetQuantity: total,
+        unitAmount: plan.price_monthly,
+        currency: plan.currency,
+        currentPeriodEnd: mirror?.currentPeriodEnd ?? null,
+      },
+    });
   }
 
   async listAssignments(ctx: RequestContext): Promise<
@@ -233,6 +427,12 @@ export class SeatService {
         userFullName: string | null;
         /** Nullable column (`DEFAULT now()`): an assignment can lack it. */
         assignedAt: string | null;
+        /** The member's AI tokens today, from `user_daily_activity`. */
+        tokensToday: number;
+        /** The member's AI tokens this calendar month (UTC). */
+        tokensThisMonth: number;
+        /** The seat plan's own daily token quota; `null` when it defines none. */
+        quota: number | null;
       }[]
     >
   > {
@@ -244,7 +444,7 @@ export class SeatService {
       .select(
         `
         id, user_id, pool_id, assigned_at,
-        pool:org_seat_pools!inner(plan_key),
+        pool:org_seat_pools!inner(plan_key, subscription_plans(plan_limits(limit_key, limit_value))),
         profile:profiles(email, full_name)
       `,
       )
@@ -253,13 +453,23 @@ export class SeatService {
 
     if (error) return toDbFailure(error);
 
+    const rows = dbRows(data);
+    // The roster is one authenticated read: `user_daily_activity` already
+    // allows the same-org read, so the columns need no RPC and no policy.
+    const usage = await this.aiTokenUsage(rows.map((row) => row.user_id));
+    if (isFailure(usage)) return usage;
+
     return success(
-      dbRows(data).map((a) => {
+      rows.map((a) => {
         // Left join: `profiles` is RLS-narrowed to the caller's own row and the
         // rows of users who share an organization with them. An assignment that
         // outlived the membership (historical removals) must still be listed so
         // a manager can free the seat, so `profile` may be null here.
         const profile = dbNested(a.profile);
+        const plan = dbNested(a.pool.subscription_plans);
+        const quota = dbRows(plan?.plan_limits).find(
+          (limit) => limit.limit_key === AI_TOKENS_LIMIT_KEY,
+        );
         return {
           id: a.id,
           userId: a.user_id,
@@ -268,9 +478,45 @@ export class SeatService {
           userEmail: profile?.email ?? '',
           userFullName: profile?.full_name ?? null,
           assignedAt: a.assigned_at,
+          tokensToday: usage.data.get(a.user_id)?.today ?? 0,
+          tokensThisMonth: usage.data.get(a.user_id)?.month ?? 0,
+          quota: quota?.limit_value ?? null,
         };
       }),
     );
+  }
+
+  /**
+   * AI tokens per assigned member for today and for the current month, summed
+   * from the daily rows. A member with no row has spent nothing.
+   */
+  private async aiTokenUsage(
+    userIds: readonly string[],
+  ): Promise<ServiceResult<Map<string, { today: number; month: number }>>> {
+    const byUser = new Map<string, { today: number; month: number }>();
+    if (userIds.length === 0) return success(byUser);
+
+    const today = new Date().toISOString().slice(0, 10);
+    const monthStart = `${today.slice(0, 7)}-01`;
+
+    const supabase = await this.clientFactory();
+    const { data, error } = await supabase
+      .from('user_daily_activity')
+      .select('user_id, date, ai_input_tokens, ai_output_tokens')
+      .in('user_id', userIds)
+      .gte('date', monthStart);
+
+    if (error) return toDbFailure(error);
+
+    for (const row of dbRows(data)) {
+      const total = row.ai_input_tokens + row.ai_output_tokens;
+      const entry = byUser.get(row.user_id) ?? { today: 0, month: 0 };
+      entry.month += total;
+      if (row.date === today) entry.today = total;
+      byUser.set(row.user_id, entry);
+    }
+
+    return success(byUser);
   }
 
   async assignSeat(
