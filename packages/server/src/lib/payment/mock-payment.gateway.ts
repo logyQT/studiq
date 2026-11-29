@@ -58,6 +58,17 @@ export class MockPaymentGateway implements PaymentGateway {
     const sessionId = crypto.randomUUID();
     const orgParam = input.owner.type === 'org' ? `&org_id=${input.owner.orgId}` : '';
 
+    if (input.purpose === 'seat_pool') {
+      return Promise.resolve(
+        success({
+          url: `${this.siteUrl()}/checkout?kind=pool&session_id=${sessionId}&plan_id=${input.planKey}&quantity=${
+            input.quantity ?? 1
+          }${orgParam}`,
+          sessionId,
+        }),
+      );
+    }
+
     return Promise.resolve(
       success({
         url: `${this.siteUrl()}/checkout?session_id=${sessionId}&plan_id=${input.planKey}${orgParam}`,

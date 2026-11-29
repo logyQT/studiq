@@ -11,12 +11,15 @@ import { isCheckoutDisabled } from '@studiq/server/lib/payment/checkout-switch';
 import {
   resolveCheckoutOwner,
   resolvePlanAssignment,
+  resolvePoolOwner,
   resolvePurchasablePlan,
+  resolvePurchasablePoolPlan,
 } from '@studiq/server/lib/payment/checkout-rules';
 import {
   changePlanIdempotencyKey,
   checkoutExpiresAt,
   checkoutIdempotencyKey,
+  poolCheckoutIdempotencyKey,
 } from '@studiq/server/lib/payment/checkout-timing';
 import type {
   BillingLocale,
@@ -24,6 +27,7 @@ import type {
   ChangePlanResult,
   ChangePlanSelection,
   CheckoutSessionResult,
+  CreateCheckoutSessionInput,
   PaymentDriver,
   PaymentGateway,
   PaymentOwner,
@@ -41,6 +45,7 @@ import {
 } from '@studiq/server/lib/payment/stripe-repository';
 import { failure, isFailure, success, type ServiceResult } from '@studiq/server/lib/service-result';
 import { getSiteUrl } from '@studiq/server/lib/site-url';
+import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import {
   type SubscriptionPlanService,
   subscriptionPlanService,
@@ -213,18 +218,126 @@ export class BillingService {
     const assignment = await resolvePlanAssignment(this.repository, plan, owner);
     if (isFailure(assignment)) return assignment;
 
-    let priceId: string | undefined;
-    if (this.gateway.driver === 'stripe') {
-      const priceResult = await this.resolveStripePrice(plan, owner);
-      if (isFailure(priceResult)) return priceResult;
-      priceId = priceResult.data;
-    }
+    const priceResult = await this.resolveCheckoutPriceId(plan, owner);
+    if (isFailure(priceResult)) return priceResult;
 
     // One clock snapshot for the key and expiry: Stripe rejects a reused key
     // whose parameters differ, so these must never straddle a bucket boundary.
     const nowMs = Date.now();
 
-    return this.gateway.createCheckoutSession({
+    return this.gateway.createCheckoutSession(
+      this.checkoutSessionInput({
+        owner,
+        plan,
+        priceId: priceResult.data,
+        locale,
+        nowMs,
+      }),
+    );
+  }
+
+  /**
+   * Buy `quantity` seats of one licence tier as an organization pool (#1511
+   * §4.1). The plan is personal-scope but bought by the org, so it has its own
+   * rule arm (F5): not `resolvePurchasablePlan`, which refuses a personal plan
+   * for a manager. The org plan must not move, so the webhook never applies this
+   * plan to the organization.
+   *
+   * One live purchase per tier. A second checkout is refused with `CONFLICT`
+   * while a subscription still pays for the tier; a cancelled pool keeps its
+   * row as history (`total = 0`) and is buyable again, and the completion
+   * writes the new quantity into that row.
+   */
+  async startPoolCheckout(
+    ctx: RequestContext,
+    planKey: string,
+    quantity: number,
+    locale: BillingLocale = 'pl',
+  ): Promise<ServiceResult<CheckoutSessionResult>> {
+    if (isCheckoutDisabled()) {
+      logWarn('billing.checkout_disabled', { planKey, userId: ctx.userId, purpose: 'seat_pool' });
+      return failure('SERVICE_UNAVAILABLE');
+    }
+
+    if (!ctx.activeOrgId) return failure('FORBIDDEN');
+
+    const purchasable = await resolvePurchasablePoolPlan(this.repository, planKey);
+    if (isFailure(purchasable)) return purchasable;
+    const plan = purchasable.data;
+
+    const ownerResult = await resolvePoolOwner(
+      this.repository,
+      { userId: ctx.userId, accountType: ctx.accountType },
+      ctx.activeOrgId,
+    );
+    if (isFailure(ownerResult)) return ownerResult;
+    const owner = ownerResult.data;
+    if (owner.type !== 'org') return failure('INTERNAL_SERVER');
+
+    // An unlisted contract plan (B3) is refused for every organization except
+    // the one it is pinned to, exactly as the ordinary checkout does. Without
+    // this a pinned plan would be buyable by any org that manages billing.
+    const assignment = await resolvePlanAssignment(this.repository, plan, owner);
+    if (isFailure(assignment)) return assignment;
+
+    const live = await this.repository.hasLiveSeatPool(
+      owner.orgId,
+      plan.key,
+      this.gateway.livemode,
+    );
+    if (isFailure(live)) return live;
+    if (live.data) return failure('CONFLICT');
+
+    // A pool row that outlived its subscription still carries its assignments
+    // until the cancel revokes them. A re-buy below that count would hit the
+    // table's `total >= assigned` CHECK in the webhook, so refuse it here with
+    // a field error instead of leaving a paid session unapplied.
+    const existing = await this.repository.getSeatPool(owner.orgId, plan.key);
+    if (isFailure(existing)) return existing;
+    if (existing.data && existing.data.assigned > quantity) {
+      return failure('UNPROCESSABLE_ENTITY', [
+        { code: 'custom', message: ValidationErrorCode.TOO_SMALL, path: ['quantity'] },
+      ]);
+    }
+
+    const priceResult = await this.resolveCheckoutPriceId(plan);
+    if (isFailure(priceResult)) return priceResult;
+
+    // One clock snapshot for the key and expiry. The key carries the quantity,
+    // so a retry with a different N is a different Stripe session.
+    const nowMs = Date.now();
+
+    return this.gateway.createCheckoutSession(
+      this.checkoutSessionInput({
+        owner,
+        plan,
+        priceId: priceResult.data,
+        locale,
+        nowMs,
+        quantity,
+        purpose: 'seat_pool',
+      }),
+    );
+  }
+
+  /**
+   * The provider input for both purchase paths. One builder keeps the catalog
+   * snapshot, the single clock and the idempotency rule together: a plan key
+   * collapses retries by owner/plan/bucket, a pool key also carries the paid
+   * seat count.
+   */
+  private checkoutSessionInput(input: {
+    owner: PaymentOwner;
+    plan: CatalogPlan;
+    priceId: string | undefined;
+    locale: BillingLocale;
+    nowMs: number;
+    quantity?: number;
+    purpose?: 'seat_pool';
+  }): CreateCheckoutSessionInput {
+    const { owner, plan, priceId, locale, nowMs, quantity, purpose } = input;
+
+    return {
       owner,
       planKey: plan.key,
       planName: plan.name,
@@ -232,15 +345,36 @@ export class BillingService {
       currency: plan.currency,
       billingCycle: 'monthly',
       priceId,
+      ...(quantity === undefined ? {} : { quantity }),
+      ...(purpose === undefined ? {} : { purpose }),
       locale,
       expiresAt: checkoutExpiresAt(nowMs),
-      idempotencyKey: checkoutIdempotencyKey(owner, plan.key, locale, nowMs),
-    });
+      idempotencyKey:
+        purpose === 'seat_pool'
+          ? poolCheckoutIdempotencyKey(owner, plan.key, locale, quantity ?? 1, nowMs)
+          : checkoutIdempotencyKey(owner, plan.key, locale, nowMs),
+    };
   }
 
   /**
-   * Stripe-only preconditions: no second live subscription for the owner, and a
-   * mapped Price that still charges exactly the catalog amount/currency/month.
+   * A Stripe checkout needs a mapped Price that still charges exactly the
+   * catalog amount/currency/month; the mock adapter has no provider price.
+   * `owner` selects the plan purchase's active-subscription guard; a pool omits
+   * it because `hasLiveSeatPool` is its own duplicate check and the
+   * organization already has a plan row.
+   */
+  private async resolveCheckoutPriceId(
+    plan: CatalogPlan,
+    owner?: PaymentOwner,
+  ): Promise<ServiceResult<string | undefined>> {
+    if (this.gateway.driver !== 'stripe') return success(undefined);
+    if (owner) return this.resolveStripePrice(plan, owner);
+    return this.resolveListedPriceId(plan);
+  }
+
+  /**
+   * Stripe-only preconditions for a plan: no second live subscription for the
+   * owner, and a mapped Price that still charges the catalog amount.
    */
   private async resolveStripePrice(
     plan: CatalogPlan,
@@ -250,6 +384,11 @@ export class BillingService {
     if (isFailure(active)) return active;
     if (active.data) return failure('CONFLICT');
 
+    return this.resolveListedPriceId(plan);
+  }
+
+  /** The mapped monthly Price, validated against the catalog row. */
+  private async resolveListedPriceId(plan: CatalogPlan): Promise<ServiceResult<string>> {
     const listed = await this.repository.findListedPrice(
       plan.key,
       'monthly',

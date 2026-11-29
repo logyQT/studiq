@@ -57,7 +57,7 @@ export class StripeController {
       return controllerResponse.error('BAD_REQUEST');
     }
 
-    const { type, session_id, plan_id, user_id, org_id } = parsed.data;
+    const { type, session_id, plan_id, user_id, org_id, kind, quantity } = parsed.data;
 
     // The mock webhook is called by the checkout page itself, so it may only
     // ever act on the caller's own account. This is the only place that reads
@@ -72,6 +72,7 @@ export class StripeController {
         session_id,
         plan_id,
         ...(org_id ? { org_id } : {}),
+        ...(kind === 'pool' && quantity !== undefined ? { kind, quantity } : {}),
       },
     });
 

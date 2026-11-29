@@ -1,6 +1,7 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
 import { SeatController } from '@studiq/server/controllers/seat.controller';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
+import type { BillingService } from '@studiq/server/services/billing.service';
 import type { SeatService } from '@studiq/server/services/seat.service';
 import type { SubscriptionPlanService } from '@studiq/server/services/subscription-plan.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -23,8 +24,15 @@ function createMockPlanService() {
   };
 }
 
+function createMockBilling() {
+  return {
+    startPoolCheckout: vi.fn(),
+  };
+}
+
 let mockService: ReturnType<typeof createMockService>;
 let mockPlanService: ReturnType<typeof createMockPlanService>;
+let mockBilling: ReturnType<typeof createMockBilling>;
 let controller: SeatController;
 const mockCtx: RequestContext = {
   traceId: 'test',
@@ -52,9 +60,11 @@ describe('SeatController', () => {
     vi.clearAllMocks();
     mockService = createMockService();
     mockPlanService = createMockPlanService();
+    mockBilling = createMockBilling();
     controller = new SeatController(
       asService<SeatService>(mockService),
       asService<SubscriptionPlanService>(mockPlanService),
+      asService<Pick<BillingService, 'startPoolCheckout'>>(mockBilling),
     );
   });
 
@@ -140,6 +150,79 @@ describe('SeatController', () => {
     });
   });
 
+  describe('startPoolCheckout', () => {
+    const billingCtx: RequestContext = {
+      ...mockCtx,
+      permissionScopes: {
+        'org.seat.manage': 'organization',
+        'org.billing.manage': 'organization',
+      },
+    };
+
+    // The billing dependency answers success, so a wrong permission shows up
+    // as a 200 that fails the 403 assertion instead of a `TypeError`.
+    beforeEach(() => {
+      mockBilling.startPoolCheckout.mockResolvedValue({
+        success: true,
+        data: { url: 'https://checkout.test/cs_1', sessionId: 'cs_1' },
+      });
+    });
+
+    it('starts the pool checkout for a billing manager', async () => {
+      mockBilling.startPoolCheckout.mockResolvedValueOnce({
+        success: true,
+        data: { url: 'https://checkout.test/cs_1', sessionId: 'cs_1' },
+      });
+
+      const response = await controller.startPoolCheckout(billingCtx, {
+        planKey: 'ai_lite',
+        quantity: 3,
+        locale: 'en',
+      });
+
+      expect(response).toMatchObject({
+        success: true,
+        data: { url: 'https://checkout.test/cs_1' },
+      });
+      expect(mockBilling.startPoolCheckout).toHaveBeenCalledWith(billingCtx, 'ai_lite', 3, 'en');
+    });
+
+    it('refuses org.seat.manage alone: buying seats changes money', async () => {
+      await expect(
+        controller.startPoolCheckout(mockCtx, { planKey: 'ai_lite', quantity: 3 }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(mockBilling.startPoolCheckout).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a missing plan key', { quantity: 3 }],
+      ['a zero seat count', { planKey: 'ai_lite', quantity: 0 }],
+      ['a negative seat count', { planKey: 'ai_lite', quantity: -1 }],
+      ['a fractional seat count', { planKey: 'ai_lite', quantity: 1.5 }],
+      ['an int4 overflow', { planKey: 'ai_lite', quantity: 99_999_999_999 }],
+    ])('returns 422 for %s', async (_label, body) => {
+      const response = await controller.startPoolCheckout(billingCtx, body);
+
+      expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(422);
+      expect(mockBilling.startPoolCheckout).not.toHaveBeenCalled();
+    });
+
+    it('forwards a service failure', async () => {
+      mockBilling.startPoolCheckout.mockResolvedValueOnce({
+        success: false,
+        error: 'CONFLICT',
+      });
+
+      const response = await controller.startPoolCheckout(billingCtx, {
+        planKey: 'ai_lite',
+        quantity: 3,
+      });
+
+      expect(response).toMatchObject({ success: false, statusCode: 409, error: 'CONFLICT' });
+    });
+  });
+
   describe('updatePool', () => {
     it('updates a pool', async () => {
       mockService.updatePool.mockResolvedValueOnce({ success: true, data: { id: 'p-1' } });
@@ -203,10 +286,36 @@ describe('SeatController', () => {
     // One capability for the whole `/manage/seats` surface (ADR-0015 §4.1/§7):
     // the reads the page renders and every write. A Member-role holder is
     // refused on each, and the service is never reached.
+    //
+    // Every dependency answers success, so a wrong permission shows up as a
+    // 200/201 body that fails the 403 assertion instead of a `TypeError` from
+    // an undefined service result.
+    beforeEach(() => {
+      mockService.listPools.mockResolvedValue({ success: true, data: [] });
+      mockPlanService.listLicencePlans.mockResolvedValue({ success: true, data: [] });
+      mockService.addPool.mockResolvedValue({
+        success: true,
+        data: { id: 'p-1', planKey: 'ai_lite', total: 1, assigned: 0 },
+      });
+      mockBilling.startPoolCheckout.mockResolvedValue({
+        success: true,
+        data: { url: 'https://checkout.test/cs_1', sessionId: 'cs_1' },
+      });
+      mockService.updatePool.mockResolvedValue({
+        success: true,
+        data: { id: 'pool-1', planKey: 'ai_lite', total: 1, assigned: 0 },
+      });
+      mockService.listAssignments.mockResolvedValue({ success: true, data: [] });
+      mockService.assignSeat.mockResolvedValue({ success: true, data: { id: 'a-1' } });
+      mockService.unassignSeat.mockResolvedValue({ success: true, data: undefined });
+    });
+
     const calls = {
       listPools: () => controller.listPools(memberCtx),
       listLicencePlans: () => controller.listLicencePlans(memberCtx),
       createPool: () => controller.createPool(memberCtx, { planKey: 'pro', quantity: 1 }),
+      startPoolCheckout: () =>
+        controller.startPoolCheckout(memberCtx, { planKey: 'ai_lite', quantity: 1 }),
       updatePool: () => controller.updatePool(memberCtx, 'pool-1', { total: 1 }),
       listAssignments: () => controller.listAssignments(memberCtx),
       assignSeat: () =>
@@ -224,6 +333,7 @@ describe('SeatController', () => {
         expect(mockService.listPools).not.toHaveBeenCalled();
         expect(mockPlanService.listLicencePlans).not.toHaveBeenCalled();
         expect(mockService.addPool).not.toHaveBeenCalled();
+        expect(mockBilling.startPoolCheckout).not.toHaveBeenCalled();
         expect(mockService.updatePool).not.toHaveBeenCalled();
         expect(mockService.listAssignments).not.toHaveBeenCalled();
         expect(mockService.assignSeat).not.toHaveBeenCalled();

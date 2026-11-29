@@ -685,7 +685,9 @@
     "missing_plan_description": "Go back to the plans and choose one to continue.",
     "checkout_unavailable_title": "Checkout unavailable",
     "checkout_unavailable_description": "This plan cannot be purchased from this account. Go back to the plans and choose another one.",
-    "card_name_placeholder": "John Doe"
+    "card_name_placeholder": "John Doe",
+    "quantity_label": "Seats",
+    "price_per_seat": "Price per seat"
   },
   "BillingSuccessPage": {
     "title": "Purchase Successful!",
@@ -1259,7 +1261,15 @@
     "unassign_failed": "Failed to unassign seat",
     "release_seat": "Release seat",
     "cancel": "Cancel",
-    "assign": "Assign"
+    "assign": "Assign",
+    "quantity_label": "Seats",
+    "total_label": "Total:",
+    "buy_seats": "Buy seats",
+    "buy_locked": "This licence has an active purchase. Changing the seat count comes in a later release.",
+    "purchase_success": "Seats purchased.",
+    "purchase_failed": "The purchase could not be started.",
+    "reconcile_failed": "The purchase could not be confirmed. Reload the page.",
+    "purchase_pending": "The payment is not confirmed yet. Reload the page in a moment."
   },
   "ManageMembersPage": {
     "title": "Members",

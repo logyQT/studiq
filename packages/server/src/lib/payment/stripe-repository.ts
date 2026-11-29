@@ -120,6 +120,26 @@ export interface StripeBillingRepository {
     owner: PaymentOwner,
     livemode: boolean,
   ): Promise<ServiceResult<ActiveSubscription | null>>;
+  /**
+   * A subscription that still pays for this tier's seats (#1511 §4.1). The
+   * answer is the mirror, not the pool row: a cancelled pool keeps its row as
+   * history and must be buyable again. `active`, `trialing` and `past_due` are
+   * the statuses that entitle seats, so only they block a new checkout.
+   */
+  hasLiveSeatPool(
+    orgId: string,
+    planKey: string,
+    livemode: boolean,
+  ): Promise<ServiceResult<boolean>>;
+  /**
+   * The organization's pool row for one tier, including its assigned count. The
+   * row survives a cancellation as history, so a re-buy must read the
+   * assignments before the webhook overwrites `total`.
+   */
+  getSeatPool(
+    orgId: string,
+    planKey: string,
+  ): Promise<ServiceResult<{ id: string; assigned: number } | null>>;
   /** Display-only schedule marker; the webhook still owns the plan write. */
   setPendingPlan(
     stripeSubscriptionId: string,
@@ -208,6 +228,27 @@ export async function readCatalogPlan(
   if (!data) return success(null);
 
   return success(mapCatalogPlan(data));
+}
+
+/**
+ * Clear a display-only pending marker while it still equals the plan it
+ * described. Both billing repositories need the same conditional write, and a
+ * second copy would let the two drift on the marker rule.
+ */
+export async function clearSubscriptionPendingPlan(
+  createAdminClient: () => SupabaseClient<Database>,
+  stripeSubscriptionId: string,
+  planKey: string,
+): Promise<ServiceResult<void>> {
+  const supabase = createAdminClient();
+  const { error } = await supabase
+    .from('billing_subscriptions')
+    .update({ pending_plan_key: null })
+    .eq('stripe_subscription_id', stripeSubscriptionId)
+    .eq('pending_plan_key', planKey);
+
+  if (error) return toDbFailure(error);
+  return success(undefined);
 }
 
 export class SupabaseStripeBillingRepository implements StripeBillingRepository {
@@ -374,7 +415,10 @@ export class SupabaseStripeBillingRepository implements StripeBillingRepository 
       .from('billing_subscriptions')
       .select(ACTIVE_SUBSCRIPTION_COLUMNS)
       .eq('livemode', livemode)
-      .in('status', ACTIVE_SUBSCRIPTION_STATUSES);
+      .in('status', ACTIVE_SUBSCRIPTION_STATUSES)
+      // The organization plan read must never be satisfied by a licence pool
+      // row; a pool has its own subscription and licence_pool_id (#1511 §4.2).
+      .is('licence_pool_id', null);
 
     const { data, error } = await (
       owner.type === 'user'
@@ -395,19 +439,49 @@ export class SupabaseStripeBillingRepository implements StripeBillingRepository 
     });
   }
 
+  async hasLiveSeatPool(
+    orgId: string,
+    planKey: string,
+    livemode: boolean,
+  ): Promise<ServiceResult<boolean>> {
+    const supabase = this.createAdminClient();
+
+    const { data, error } = await supabase
+      .from('billing_subscriptions')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('plan_key', planKey)
+      .eq('livemode', livemode)
+      .in('status', ACTIVE_SUBSCRIPTION_STATUSES)
+      .not('licence_pool_id', 'is', null)
+      .maybeSingle();
+    if (error) return toDbFailure(error);
+
+    return success(data !== null);
+  }
+
+  async getSeatPool(
+    orgId: string,
+    planKey: string,
+  ): Promise<ServiceResult<{ id: string; assigned: number } | null>> {
+    const supabase = this.createAdminClient();
+
+    const { data, error } = await supabase
+      .from('org_seat_pools')
+      .select('id, assigned')
+      .eq('organization_id', orgId)
+      .eq('plan_key', planKey)
+      .maybeSingle();
+    if (error) return toDbFailure(error);
+
+    return success(data ? { id: data.id, assigned: data.assigned } : null);
+  }
+
   async clearPendingPlanIfApplied(
     stripeSubscriptionId: string,
     planKey: string,
   ): Promise<ServiceResult<void>> {
-    const supabase = this.createAdminClient();
-    const { error } = await supabase
-      .from('billing_subscriptions')
-      .update({ pending_plan_key: null })
-      .eq('stripe_subscription_id', stripeSubscriptionId)
-      .eq('pending_plan_key', planKey);
-
-    if (error) return toDbFailure(error);
-    return success(undefined);
+    return clearSubscriptionPendingPlan(this.createAdminClient, stripeSubscriptionId, planKey);
   }
 
   async setPendingPlan(

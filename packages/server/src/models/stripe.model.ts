@@ -22,14 +22,28 @@ export const CreateCheckoutSessionSchema = registry.register(
  * Body of the (mock) Stripe webhook: the fields of a
  * `checkout.session.completed` event the service is allowed to read. The
  * caller identity is checked against `ctx.userId`, never trusted from here.
+ *
+ * `kind: 'pool'` is a seat-pool purchase (#1511): `quantity` is then required
+ * and is the number of paid seats. A plan completion omits both.
  */
 export const MockWebhookEventSchema = registry.register(
   'MockWebhookEventRequest',
-  z.object({
-    type: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
-    session_id: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
-    plan_id: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
-    user_id: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
-    org_id: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
-  }),
+  z
+    .object({
+      type: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
+      session_id: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
+      plan_id: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
+      user_id: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
+      org_id: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
+      kind: z.literal('pool').optional(),
+      quantity: z
+        .number({ error: ValidationErrorCode.NUMBER })
+        .int({ error: ValidationErrorCode.INTEGER })
+        .positive({ error: ValidationErrorCode.POSITIVE_NUMBER })
+        .optional(),
+    })
+    .refine((data) => data.kind !== 'pool' || data.quantity !== undefined, {
+      error: ValidationErrorCode.REQUIRED,
+      path: ['quantity'],
+    }),
 );

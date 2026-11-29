@@ -55,6 +55,18 @@ const CATALOG: Record<string, CatalogPlan> = {
     billingMode: 'stripe',
     salesChannels: ['individual'],
   },
+  ai_lite: {
+    key: 'ai_lite',
+    name: 'StudiQ AI Lite',
+    priceMonthly: 1999,
+    currency: 'PLN',
+    isActive: true,
+    scope: 'personal',
+    sortOrder: 9,
+    visibility: 'public',
+    billingMode: 'stripe',
+    salesChannels: ['seat_pool'],
+  },
 };
 
 const PRICES: Record<string, ListedPrice> = {
@@ -82,6 +94,14 @@ const PRICES: Record<string, ListedPrice> = {
     interval: 'month',
     active: true,
   },
+  price_ai_lite: {
+    planKey: 'ai_lite',
+    stripePriceId: 'price_ai_lite',
+    currency: 'PLN',
+    unitAmount: 1999,
+    interval: 'month',
+    active: true,
+  },
 };
 
 const USER_METADATA = {
@@ -100,6 +120,13 @@ const ORG_METADATA = {
   studiq_plan_key: 'hub',
   studiq_billing_cycle: 'monthly',
   studiq_livemode: 'false',
+};
+
+/** The pool marker the gateway writes on a seat-pool Checkout Session (#1511). */
+const POOL_METADATA = {
+  ...ORG_METADATA,
+  studiq_plan_key: 'ai_lite',
+  studiq_seat_pool: 'new',
 };
 
 let eventCounter = 0;
@@ -192,6 +219,8 @@ function makeMirror(overrides: Partial<SubscriptionMirror> = {}): SubscriptionMi
     cancelAtPeriodEnd: false,
     cancelAt: null,
     canceledAt: null,
+    licencePoolId: null,
+    quantity: 1,
     lastEventCreated: 1_600_000_000,
     snapshotGeneration: 0,
     livemode: false,
@@ -242,6 +271,10 @@ function createRepository(): FakeRepository {
       ),
     ),
     upsertSubscription: vi.fn().mockResolvedValue(success({ outcome: 'applied', generation: 1 })),
+    upsertSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
+    ensureSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
+    revokeSeatPool: vi.fn().mockResolvedValue(success(undefined)),
+    hasOtherLivePoolSubscription: vi.fn().mockResolvedValue(success(false)),
     attachCheckoutSession: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlanIfApplied: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlan: vi.fn().mockResolvedValue(success(undefined)),
@@ -300,6 +333,24 @@ function createHarness(options: { livemode?: boolean } = {}): Harness {
 function sign(harness: Harness, event: Stripe.Event) {
   vi.mocked(harness.client.webhooks.constructEvent).mockReturnValue(event);
   return harness.service.handle('{"raw":"body"}', 't=1,v1=signature');
+}
+
+/** The pool subscription: one line item, quantity = paid seats. */
+function poolSubscription(overrides: Record<string, unknown> = {}): Stripe.Subscription {
+  return makeSubscription({
+    metadata: POOL_METADATA,
+    items: {
+      data: [
+        {
+          current_period_start: 1_700_000_000,
+          current_period_end: 1_702_592_000,
+          price: { id: 'price_ai_lite' },
+          quantity: 3,
+        },
+      ],
+    },
+    ...overrides,
+  });
 }
 
 describe('StripeWebhookService', () => {
@@ -1268,6 +1319,416 @@ describe('StripeWebhookService', () => {
     });
   });
 
+  describe('seat pool purchases (#1511)', () => {
+    it('writes the pool and its mirror, and never applies the plan to the org', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'checkout.session.completed',
+          makeSession({ metadata: POOL_METADATA, client_reference_id: 'org-1' }),
+        ),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.upsertSeatPool).toHaveBeenCalledWith({
+        organizationId: 'org-1',
+        planKey: 'ai_lite',
+        total: 3,
+      });
+      expect(harness.repository.upsertSubscription).toHaveBeenCalledWith(
+        expect.objectContaining({
+          licencePoolId: 'pool-1',
+          quantity: 3,
+          planKey: 'ai_lite',
+          organizationId: 'org-1',
+          priceId: 'price_ai_lite',
+        }),
+      );
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+      expect(harness.entitlements.downgradeToFreeFenced).not.toHaveBeenCalled();
+    });
+
+    it('ignores an unpaid pool session without creating the pool', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'checkout.session.completed',
+          makeSession({
+            metadata: POOL_METADATA,
+            client_reference_id: 'org-1',
+            payment_status: 'unpaid',
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true, ignored: true } });
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('ignores a pool session whose owner is not an organization', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'checkout.session.completed',
+          makeSession({
+            metadata: {
+              ...POOL_METADATA,
+              studiq_owner_type: 'user',
+              studiq_user_id: 'u-1',
+              studiq_org_id: '',
+            },
+            client_reference_id: 'u-1',
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { ignored: true } });
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('updates a pool subscription mirror without applying a plan', async () => {
+      const harness = createHarness();
+      const mirror = makeMirror({
+        planKey: 'ai_lite',
+        licencePoolId: 'pool-1',
+        quantity: 3,
+        organizationId: 'org-1',
+        userId: null,
+      });
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(mirror),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+
+      const result = await sign(
+        harness,
+        makeEvent('customer.subscription.updated', poolSubscription()),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.upsertSeatPool).toHaveBeenCalledWith({
+        organizationId: 'org-1',
+        planKey: 'ai_lite',
+        total: 3,
+      });
+      expect(harness.repository.revokeSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSubscription).toHaveBeenCalledWith(
+        expect.objectContaining({ licencePoolId: 'pool-1', quantity: 3 }),
+      );
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('ends the licence when a pool subscription is deleted', async () => {
+      const harness = createHarness();
+      const mirror = makeMirror({
+        planKey: 'ai_lite',
+        licencePoolId: 'pool-1',
+        quantity: 3,
+        organizationId: 'org-1',
+        userId: null,
+      });
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(mirror),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        poolSubscription({ status: 'canceled' }),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('customer.subscription.deleted', poolSubscription({ status: 'canceled' })),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      // The seats must stop resolving: the pool row and the mirror stay as
+      // history, but every assignment goes and `total` drops to zero.
+      expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1');
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSubscription).toHaveBeenCalledWith(
+        expect.objectContaining({ licencePoolId: 'pool-1', status: 'canceled' }),
+      );
+      expect(harness.entitlements.downgradeToFreeFenced).not.toHaveBeenCalled();
+    });
+
+    it.each(['unpaid', 'incomplete_expired'])(
+      'ends the licence when a pool subscription becomes %s',
+      async (status) => {
+        const harness = createHarness();
+        vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+          success(
+            makeMirror({
+              planKey: 'ai_lite',
+              licencePoolId: 'pool-1',
+              quantity: 3,
+              organizationId: 'org-1',
+              userId: null,
+            }),
+          ),
+        );
+        vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+          poolSubscription({ status }),
+        );
+
+        await sign(
+          harness,
+          makeEvent('customer.subscription.updated', poolSubscription({ status })),
+        );
+
+        expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1');
+        expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      },
+    );
+
+    it('leaves the pool untouched when a cancelled snapshot loses the mirror', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(
+          makeMirror({
+            planKey: 'ai_lite',
+            licencePoolId: 'pool-1',
+            quantity: 3,
+            organizationId: 'org-1',
+            userId: null,
+          }),
+        ),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        poolSubscription({ status: 'canceled' }),
+      );
+      // The mirror already carries a newer active snapshot, so this older
+      // cancellation does not own it.
+      vi.mocked(harness.repository.upsertSubscription).mockResolvedValueOnce(
+        success({ outcome: 'stale', generation: null }),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('customer.subscription.updated', poolSubscription({ status: 'canceled' })),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true, ignored: true } });
+      // The revoke is fenced by the mirror CAS: a stale snapshot must not empty
+      // a pool that the newer active snapshot wrote.
+      expect(harness.repository.revokeSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+    });
+
+    it('keeps the seats when a late cancel arrives after a replacement took the pool', async () => {
+      // `sub_1` was cancelled, then `sub_2` became the active subscription on
+      // the same pool. A redelivery of `sub_1`'s cancellation owns its own
+      // mirror row, so the CAS fences nothing; the pool must stay paid.
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(
+          makeMirror({
+            planKey: 'ai_lite',
+            licencePoolId: 'pool-1',
+            quantity: 3,
+            organizationId: 'org-1',
+            userId: null,
+          }),
+        ),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        poolSubscription({ status: 'canceled' }),
+      );
+      vi.mocked(harness.repository.hasOtherLivePoolSubscription).mockResolvedValueOnce(
+        success(true),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('customer.subscription.updated', poolSubscription({ status: 'canceled' })),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.hasOtherLivePoolSubscription).toHaveBeenCalledWith(
+        'pool-1',
+        'sub_1',
+        false,
+      );
+      expect(harness.repository.revokeSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      expect(harness.entitlements.downgradeToFreeFenced).not.toHaveBeenCalled();
+    });
+
+    it('records a pool invoice and never grants a plan', async () => {
+      const harness = createHarness();
+      const mirror = makeMirror({
+        planKey: 'ai_lite',
+        licencePoolId: 'pool-1',
+        quantity: 3,
+        organizationId: 'org-1',
+        userId: null,
+        purchaserUserId: 'u-admin',
+      });
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(mirror),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+
+      const result = await sign(
+        harness,
+        makeEvent('invoice.paid', makeInvoice({ amount_paid: 5997 })),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.upsertSeatPool).toHaveBeenCalledWith({
+        organizationId: 'org-1',
+        planKey: 'ai_lite',
+        total: 3,
+      });
+      expect(harness.repository.payments).toHaveLength(1);
+      expect(harness.repository.payments[0]).toMatchObject({
+        planKey: 'ai_lite',
+        amount: 5997,
+        organizationId: 'org-1',
+        userId: 'u-admin',
+      });
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('syncs the pool and records the payment for a first invoice with no mirror yet', async () => {
+      const harness = createHarness();
+      // The completion event has not written the mirror; only the subscription
+      // carries the pool marker.
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'invoice.paid',
+          makeInvoice({
+            amount_paid: 5997,
+            parent: { subscription_details: { subscription: 'sub_1', metadata: POOL_METADATA } },
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.upsertSeatPool).toHaveBeenCalledWith({
+        organizationId: 'org-1',
+        planKey: 'ai_lite',
+        total: 3,
+      });
+      expect(harness.repository.upsertSubscription).toHaveBeenCalledWith(
+        expect.objectContaining({ licencePoolId: 'pool-1', quantity: 3, planKey: 'ai_lite' }),
+      );
+      expect(harness.repository.payments).toHaveLength(1);
+      expect(harness.repository.payments[0]).toMatchObject({
+        planKey: 'ai_lite',
+        amount: 5997,
+        organizationId: 'org-1',
+        stripeInvoiceId: 'in_1',
+      });
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('records the payment of an inactive catalogue plan and leaves the pool untouched', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(
+          makeMirror({
+            planKey: 'ai_lite',
+            licencePoolId: 'pool-1',
+            quantity: 3,
+            organizationId: 'org-1',
+            userId: null,
+            purchaserUserId: 'u-admin',
+          }),
+        ),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+      // The plan was retired after the purchase; the catalogue gate refuses it,
+      // but the money was still taken and the history row must land.
+      vi.mocked(harness.repository.getPlan).mockResolvedValueOnce(
+        success({ ...CATALOG.ai_lite, isActive: false }),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('invoice.paid', makeInvoice({ amount_paid: 5997 })),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.revokeSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSubscription).not.toHaveBeenCalled();
+      expect(harness.repository.payments).toHaveLength(1);
+      expect(harness.repository.payments[0]).toMatchObject({
+        planKey: 'ai_lite',
+        stripeInvoiceId: 'in_1',
+        organizationId: 'org-1',
+      });
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('records the first invoice of an inactive catalogue plan and creates no pool', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+      vi.mocked(harness.repository.getPlan).mockResolvedValueOnce(
+        success({ ...CATALOG.ai_lite, isActive: false }),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'invoice.paid',
+          makeInvoice({
+            amount_paid: 5997,
+            parent: { subscription_details: { subscription: 'sub_1', metadata: POOL_METADATA } },
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.ensureSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSubscription).not.toHaveBeenCalled();
+      expect(harness.repository.payments).toHaveLength(1);
+      expect(harness.repository.payments[0]).toMatchObject({
+        planKey: 'ai_lite',
+        stripeInvoiceId: 'in_1',
+      });
+    });
+
+    it('ignores a pool invoice that lost its pool marker instead of retrying forever', async () => {
+      const harness = createHarness();
+      // A licence plan is personal-scope, so it never resolves for an
+      // organization owner: without the marker the event cannot be applied or
+      // recorded, and a retry would fail the same way.
+      const staleMetadata = { ...ORG_METADATA, studiq_plan_key: 'ai_lite' };
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        makeSubscription({ metadata: staleMetadata }),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'invoice.paid',
+          makeInvoice({
+            parent: { subscription_details: { subscription: 'sub_1', metadata: staleMetadata } },
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { ignored: true } });
+      expect(harness.repository.payments).toHaveLength(0);
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+    });
+  });
+
   describe('unhandled events', () => {
     it('acknowledges checkout.session.expired without writes', async () => {
       const harness = createHarness();
@@ -1305,6 +1766,26 @@ describe('StripeWebhookService', () => {
       expect(result).toEqual({ success: true, data: { activated: false } });
       expect(harness.entitlements.downgradeToFreeFenced).not.toHaveBeenCalled();
       expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('does not report a canceled pool session as activated', async () => {
+      // Reconcile is activate-only: a cancelled pool subscription must not run
+      // the revoke and answer "activated". The webhook path still revokes.
+      const harness = createHarness();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        poolSubscription({ status: 'canceled' }),
+      );
+
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(
+          makeSession({ metadata: POOL_METADATA, client_reference_id: 'org-1' }),
+        ),
+      );
+
+      expect(result).toEqual({ success: true, data: { activated: false } });
+      expect(harness.repository.revokeSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSubscription).not.toHaveBeenCalled();
     });
 
     it('reports activated:false when the duplicate-subscription guard refuses it', async () => {

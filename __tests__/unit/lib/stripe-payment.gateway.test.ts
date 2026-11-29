@@ -363,6 +363,60 @@ describe('StripePaymentGateway', () => {
     });
   });
 
+  it('sends the paid seat count and the pool return URLs (#1511)', async () => {
+    vi.mocked(repository.getPlan).mockResolvedValueOnce(
+      success({
+        key: 'ai_lite',
+        name: 'StudiQ AI Lite',
+        priceMonthly: 1999,
+        currency: 'PLN',
+        isActive: true,
+        scope: 'personal',
+        sortOrder: 9,
+        visibility: 'public',
+        billingMode: 'stripe',
+        salesChannels: ['seat_pool'],
+      }),
+    );
+    vi.mocked(repository.findPriceById).mockResolvedValueOnce(
+      success(
+        listedPrice({ planKey: 'ai_lite', stripePriceId: 'price_ai_lite', unitAmount: 1999 }),
+      ),
+    );
+
+    const result = await gateway.createCheckoutSession(
+      personalInput({
+        owner: {
+          type: 'org',
+          orgId: 'org-1',
+          userId: 'u-9',
+          accountType: AccountType.MANAGER,
+        },
+        planKey: 'ai_lite',
+        planName: 'StudiQ AI Lite',
+        amount: 1999,
+        priceId: 'price_ai_lite',
+        quantity: 3,
+        purpose: 'seat_pool',
+      }),
+    );
+
+    expect(result.success).toBe(true);
+    const [params] = firstCall(vi.mocked(client.checkout.sessions.create));
+    expect(params.line_items).toEqual([{ price: 'price_ai_lite', quantity: 3 }]);
+    expect(params.success_url).toBe(
+      'https://studiq.test/manage/seats?session_id={CHECKOUT_SESSION_ID}&org_id=org-1',
+    );
+    expect(params.cancel_url).toBe('https://studiq.test/manage/seats?checkout=canceled');
+    expect(params.metadata).toMatchObject({
+      studiq_owner_type: 'org',
+      studiq_org_id: 'org-1',
+      studiq_plan_key: 'ai_lite',
+      studiq_seat_pool: 'new',
+    });
+    expect(params.subscription_data?.metadata).toEqual(params.metadata);
+  });
+
   it('fails closed when the command amount differs from the catalog', async () => {
     const result = await gateway.createCheckoutSession(personalInput({ amount: 1000 }));
 

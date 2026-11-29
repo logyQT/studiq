@@ -236,14 +236,18 @@ export class StripePaymentGateway implements PaymentGateway {
       [`${METADATA_PREFIX}_plan_key`]: input.planKey,
       [`${METADATA_PREFIX}_billing_cycle`]: input.billingCycle,
       [`${METADATA_PREFIX}_livemode`]: String(this.livemode),
+      ...(input.purpose === 'seat_pool' ? { [`${METADATA_PREFIX}_seat_pool`]: 'new' } : {}),
     };
+
+    const isSeatPool = input.purpose === 'seat_pool';
+    const orgParam = input.owner.type === 'org' ? `&org_id=${input.owner.orgId}` : '';
 
     try {
       const session = await this.client.checkout.sessions.create(
         {
           mode: 'subscription',
           customer: customer.data.stripeCustomerId,
-          line_items: [{ price: input.priceId, quantity: 1 }],
+          line_items: [{ price: input.priceId, quantity: input.quantity ?? 1 }],
           client_reference_id: ownerId(input.owner),
           metadata,
           subscription_data: {
@@ -252,12 +256,14 @@ export class StripePaymentGateway implements PaymentGateway {
             // which the phase-4 upgrade (reset + unused-time credit) requires.
             billing_mode: { type: 'classic' },
           },
-          success_url: `${this.siteUrl()}/billing/success?session_id={CHECKOUT_SESSION_ID}&plan_id=${encodeURIComponent(
-            input.planKey,
-          )}${input.owner.type === 'org' ? `&org_id=${input.owner.orgId}` : ''}`,
-          cancel_url: `${this.siteUrl()}/checkout?plan_id=${input.planKey}&canceled=1${
-            input.owner.type === 'org' ? `&org_id=${input.owner.orgId}` : ''
-          }`,
+          success_url: isSeatPool
+            ? `${this.siteUrl()}/manage/seats?session_id={CHECKOUT_SESSION_ID}${orgParam}`
+            : `${this.siteUrl()}/billing/success?session_id={CHECKOUT_SESSION_ID}&plan_id=${encodeURIComponent(
+                input.planKey,
+              )}${orgParam}`,
+          cancel_url: isSeatPool
+            ? `${this.siteUrl()}/manage/seats?checkout=canceled`
+            : `${this.siteUrl()}/checkout?plan_id=${input.planKey}&canceled=1${orgParam}`,
           locale: input.locale === 'en' ? 'en' : 'pl',
           // BillingService derives this from the same snapshot as the
           // idempotency key, so a retry sends identical parameters.

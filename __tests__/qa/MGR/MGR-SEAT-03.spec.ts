@@ -9,9 +9,11 @@ import { loadTenant, loginAs, test, type QaTenant } from '#test/qa/fixtures/tena
  * Expected: the member returns to the free plan and the pool's available
  * counter grows.
  *
- * `/manage/seats` shows the three licence tiers and the assign and release
- * controls. The purchase action is not on the page yet, so the release is
- * driven through the same `DELETE` the release button sends.
+ * `/manage/seats` shows the three licence tiers with their per-card **Kup
+ * miejsca** control and the assign and release controls. A tier with a pool keeps
+ * the control `aria-disabled`; this case does not buy (MGR-SEAT-01 owns that
+ * flow), so the release is driven through the same `DELETE` the release button
+ * sends.
  *
  * Tenant (deterministic, fresh run suffix per independent run):
  *
@@ -269,10 +271,12 @@ test('releasing a seat through the API frees the pool counter and returns the me
   const controlRow = assignmentsCard.locator('tbody tr').filter({ hasText: rowLabel(untouched) });
   await expect(controlRow, 'the control assignment').toHaveCount(1);
 
-  // The page exposes the assign and release controls; purchase is not on it yet.
+  // The page exposes the assign and release controls, and the restored per-card
+  // buy control. The `ai_max` tier already holds a pool, so its control is
+  // `aria-disabled` — still a button with that name.
   await expect(page.getByRole('button', { name: 'Przydziel miejsce' })).toBeVisible();
   await expect(page.getByLabel('Zwolnij miejsce')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: 'Kup miejsca' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Kup miejsca' })).toHaveCount(3);
 
   // --- Step 1: release through the API, then read the page's own state -----
   await call<undefined>(page, `${ASSIGNMENTS_URL}/${target.id}`, { method: 'DELETE' });

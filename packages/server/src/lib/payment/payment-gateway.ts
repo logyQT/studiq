@@ -43,6 +43,10 @@ export interface CreateCheckoutSessionInput {
    * adapter has no provider price, so this is absent there.
    */
   priceId?: string;
+  /** Paid seats on the single line item. Absent means one. */
+  quantity?: number;
+  /** `seat_pool` is a licence pool; absent means an ordinary plan purchase. */
+  purpose?: 'plan' | 'seat_pool';
   locale?: BillingLocale;
   /**
    * Expiry computed from the same snapshot as `idempotencyKey`, so a retried

@@ -1,5 +1,6 @@
 // eslint-disable-next-line import/no-named-as-default -- stripe's default export is the Stripe class; the rule sees the `Stripe` namespace.
 import type Stripe from 'stripe';
+import { SALES_CHANNEL_SEAT_POOL } from '@studiq/authz';
 import { AppError } from '@studiq/server/lib/errors';
 import { error as logError, log, warn as logWarn } from '@studiq/server/lib/log';
 import { isRecord, readString } from '@studiq/server/lib/record';
@@ -10,6 +11,7 @@ import {
   type CustomerRow,
   type StripeWebhookRepository,
   type SubscriptionMirror,
+  type SubscriptionSyncResult,
   stripeWebhookRepository,
 } from '@studiq/server/lib/payment/stripe-webhook.repository';
 import { failure, isFailure, success, type ServiceResult } from '@studiq/server/lib/service-result';
@@ -43,6 +45,7 @@ const METADATA_OWNER_TYPE = 'studiq_owner_type';
 const METADATA_USER_ID = 'studiq_user_id';
 const METADATA_ORG_ID = 'studiq_org_id';
 const METADATA_PLAN_KEY = 'studiq_plan_key';
+const METADATA_SEAT_POOL = 'studiq_seat_pool';
 
 const ENTITLED_STATUSES = new Set(['active', 'trialing', 'past_due']);
 const DOWNGRADE_STATUSES = new Set(['unpaid', 'canceled', 'incomplete_expired', 'paused']);
@@ -77,6 +80,13 @@ interface DispatchResult {
   stale?: boolean;
   /** True only when this call actually applied a plan entitlement. */
   entitlementApplied?: boolean;
+  /** True when this call wrote the seat pool and its mirror (or found both current). */
+  poolApplied?: boolean;
+  /**
+   * The catalog gate refused the pool (inactive plan, not a licence), so the
+   * pool was not touched. A paid invoice must still record its payment.
+   */
+  poolRefused?: boolean;
 }
 
 function objectId(value: string | { id: string } | null | undefined): string | null {
@@ -109,6 +119,17 @@ function periodDates(subscription: Stripe.Subscription): {
 
 function firstPriceId(subscription: Stripe.Subscription): string | null {
   return dbRows(subscription.items.data).at(0)?.price.id ?? null;
+}
+
+/** The single line item's paid seat count; a plan subscription is one. */
+function firstQuantity(subscription: Stripe.Subscription): number {
+  const quantity = dbRows(subscription.items.data).at(0)?.quantity;
+  return typeof quantity === 'number' && quantity > 0 ? quantity : 1;
+}
+
+/** A pool Checkout Session carries our marker; a plan session does not. */
+function isSeatPoolMetadata(metadata: Stripe.Metadata | null | undefined): boolean {
+  return metadata?.[METADATA_SEAT_POOL] === 'new';
 }
 
 /** `invoice.parent.subscription_details` replaced top-level `invoice.subscription`. */
@@ -355,14 +376,62 @@ export class StripeWebhookService {
       return { ignored: true };
     }
 
+    const isSeatPool =
+      isSeatPoolMetadata(session.metadata) || isSeatPoolMetadata(subscription.metadata);
+    const paid =
+      session.payment_status === 'paid' || session.payment_status === 'no_payment_required';
+
+    if (isSeatPool) {
+      // A pool is organization-owned by construction. An unpaid session must
+      // not create a paid pool; the webhook retries it when Stripe reports the
+      // payment, so this is an ignore, not a thrown retry.
+      if (metadataOwner.owner.type !== 'org') {
+        logError('billing.pool_owner_is_not_org', {
+          eventId: source.eventId,
+          subscriptionId,
+        });
+        return { ignored: true };
+      }
+      if (!paid) {
+        log('billing.pool_checkout_unpaid', {
+          eventId: source.eventId,
+          sessionId: session.id,
+        });
+        return { ignored: true };
+      }
+
+      // Reconcile is activate-only. A cancelled subscription would revoke the
+      // pool inside `syncSeatPool` and then answer "activated"; the webhook path
+      // keeps that revoke, so a real cancellation still ends the licence
+      // (#1511 PR3).
+      if (source.eventId === null && !ENTITLED_STATUSES.has(subscription.status)) {
+        log('billing.pool_reconcile_not_entitled', {
+          sessionId: session.id,
+          subscriptionId,
+          status: subscription.status,
+        });
+        return { ignored: true };
+      }
+
+      return this.syncSeatPool({
+        eventId: source.eventId,
+        eventCreated,
+        claimToken: source.claimToken,
+        subscription,
+        owner: metadataOwner,
+        mirror,
+        expectedGeneration: mirror?.snapshotGeneration ?? 0,
+        checkoutSessionId: session.id,
+        writePool: true,
+      });
+    }
+
     const resolved = await this.resolvePlan(subscription, session.metadata, metadataOwner);
     if (!resolved) {
       logError('billing.price_unmapped', { eventId: source.eventId, subscriptionId });
       return { ignored: true };
     }
 
-    const paid =
-      session.payment_status === 'paid' || session.payment_status === 'no_payment_required';
     // A webhook may downgrade from a `canceled` checkout snapshot; reconcile is
     // **activate-only**, so a historical success URL can never wipe a newer or
     // manually comped entitlement.
@@ -411,11 +480,14 @@ export class StripeWebhookService {
       });
 
       // `stale` means a newer webhook already wrote this subscription; report
-      // it as activated. Otherwise only a real entitlement write counts — an
-      // activate-only reconcile must not claim a canceled/incomplete session
-      // activated anything.
+      // it as activated. Otherwise only a real write counts — an activate-only
+      // reconcile must not claim a canceled/incomplete session activated
+      // anything. A seat pool counts on its pool/mirror write (#1511).
       return success({
-        activated: result.entitlementApplied === true || result.stale === true,
+        activated:
+          result.entitlementApplied === true ||
+          result.poolApplied === true ||
+          result.stale === true,
       });
     } catch (error) {
       logError('billing.reconcile_failed', {
@@ -477,6 +549,24 @@ export class StripeWebhookService {
       return { ignored: true };
     }
 
+    // A pool subscription updates only its own mirror and pool quantity, and a
+    // status that stops entitling revokes the seats; the organization plan
+    // never moves. Detect it from the mirror written by the first pool event,
+    // or from the subscription metadata the checkout copied.
+    if (mirror.data?.licencePoolId || isSeatPoolMetadata(subscription.metadata)) {
+      return this.syncSeatPool({
+        eventId: event.id,
+        eventCreated: event.created,
+        claimToken,
+        subscription,
+        owner,
+        mirror: mirror.data,
+        expectedGeneration: mirror.data?.snapshotGeneration ?? 0,
+        checkoutSessionId: mirror.data?.checkoutSessionId ?? null,
+        writePool: !deleted,
+      });
+    }
+
     const resolved = await this.resolvePlan(subscription, subscription.metadata, owner, {
       // Cancellation cleanup must not depend on the plan still being sellable.
       // A deleted event only downgrades, so a retired catalog row is enough to
@@ -511,6 +601,341 @@ export class StripeWebhookService {
   }
 
   /**
+   * Stay the owner of the event claim, or report that a retry took it. Shared
+   * by the plan and pool mirror writes so the lease rule is stated once.
+   */
+  private async keepClaim(input: {
+    eventId: string | null;
+    claimToken: string | null;
+    subscriptionId: string;
+    phase: string;
+  }): Promise<boolean> {
+    if (!input.claimToken) return true;
+    if (!input.eventId) throw new Error('missing event id for fenced write');
+    if (await this.ensureClaimOwner(input.eventId, input.claimToken)) return true;
+
+    logWarn('billing.webhook_claim_lost', {
+      eventId: input.eventId,
+      subscriptionId: input.subscriptionId,
+      phase: input.phase,
+    });
+    return false;
+  }
+
+  /**
+   * The mirror's customer mapping for a subscription snapshot, or `null` when
+   * the provider object carries no customer (a permanent condition; log and
+   * ignore, never retry forever).
+   */
+  private async resolveMirrorCustomer(
+    subscription: Stripe.Subscription,
+    eventId: string | null,
+    owner: ResolvedOwner,
+  ): Promise<CustomerRow | null> {
+    const customerId = objectId(subscription.customer);
+    if (!customerId) {
+      logError('billing.owner_unresolved', {
+        eventId,
+        objectId: subscription.id,
+        object: 'subscription',
+      });
+      return null;
+    }
+
+    const customer = await this.ensureCustomer(customerId, owner);
+    if (isFailure(customer)) throw new Error('customer mapping failed');
+    return customer.data;
+  }
+
+  /**
+   * Write one provider snapshot to the mirror and classify the result. The plan
+   * and pool paths differ only in the pool columns and the duplicate log, so the
+   * row shape, the freshness CAS and the settle rules live here once.
+   */
+  private async writeMirror(input: {
+    eventId: string | null;
+    subscription: Stripe.Subscription;
+    owner: ResolvedOwner;
+    billingCustomerId: string;
+    planKey: string;
+    priceId: string;
+    checkoutSessionId: string | null;
+    mirror: SubscriptionMirror | null;
+    expectedGeneration: number;
+    eventCreated: number;
+    licencePoolId: string | null;
+    quantity: number;
+    duplicate: { event: string; context: Record<string, string> };
+  }): Promise<
+    | { outcome: 'settled'; result: DispatchResult }
+    | { outcome: 'applied'; snapshotGeneration: number }
+  > {
+    const { subscription, owner } = input;
+    const period = periodDates(subscription);
+
+    const upsert = await this.repository.upsertSubscription({
+      stripeSubscriptionId: subscription.id,
+      billingCustomerId: input.billingCustomerId,
+      userId: owner.owner.type === 'user' ? owner.owner.userId : null,
+      organizationId: owner.owner.type === 'org' ? owner.owner.orgId : null,
+      purchaserUserId: owner.purchaserUserId,
+      checkoutSessionId: input.checkoutSessionId,
+      planKey: input.planKey,
+      priceId: input.priceId,
+      status: subscription.status,
+      currentPeriodStart: period.start,
+      currentPeriodEnd: period.end,
+      cancelAtPeriodEnd: subscription.cancel_at_period_end,
+      cancelAt: secondsToIso(subscription.cancel_at),
+      canceledAt: secondsToIso(subscription.canceled_at),
+      licencePoolId: input.licencePoolId,
+      quantity: input.quantity,
+      lastEventCreated: Math.max(input.mirror?.lastEventCreated ?? 0, input.eventCreated),
+      eventCreated: input.eventCreated,
+      expectedGeneration: input.expectedGeneration,
+      livemode: this.livemode,
+    });
+
+    const settled = await this.settleMirrorWrite(upsert, {
+      eventId: input.eventId,
+      eventCreated: input.eventCreated,
+      subscriptionId: subscription.id,
+      checkoutSessionId: input.checkoutSessionId,
+      expectedGeneration: input.expectedGeneration,
+      duplicate: input.duplicate,
+    });
+    if (settled) return { outcome: 'settled', result: settled };
+
+    if (!upsert.success || upsert.data.outcome !== 'applied') {
+      throw new Error('subscription mirror write failed');
+    }
+    if (upsert.data.generation === null) throw new Error('missing snapshot generation');
+    return { outcome: 'applied', snapshotGeneration: upsert.data.generation };
+  }
+
+  /**
+   * Classify a mirror write shared by the plan and pool paths. `null` means the
+   * snapshot owns the mirror; every other answer is the dispatch result to
+   * return. A conflict throws so the delivery retries against a newer snapshot.
+   */
+  private async settleMirrorWrite(
+    result: ServiceResult<SubscriptionSyncResult>,
+    input: {
+      eventId: string | null;
+      eventCreated: number;
+      subscriptionId: string;
+      checkoutSessionId: string | null;
+      expectedGeneration: number;
+      duplicate: { event: string; context: Record<string, string> };
+    },
+  ): Promise<DispatchResult | null> {
+    if (isFailure(result)) {
+      if (result.error === 'CONFLICT') {
+        // The one-active-subscription partial index is the last line of defence
+        // for a concurrent duplicate; treat it like the duplicate guard.
+        logError(input.duplicate.event, {
+          subscriptionId: input.subscriptionId,
+          ...input.duplicate.context,
+        });
+        return { ignored: true };
+      }
+      throw new Error('subscription mirror write failed');
+    }
+
+    if (result.data.outcome === 'stale') {
+      log('billing.webhook_stale_subscription', {
+        eventId: input.eventId,
+        subscriptionId: input.subscriptionId,
+        eventCreated: input.eventCreated,
+      });
+      if (input.checkoutSessionId) {
+        const attached = await this.repository.attachCheckoutSession(
+          input.subscriptionId,
+          input.checkoutSessionId,
+        );
+        if (isFailure(attached)) throw new Error('checkout session attach failed');
+      }
+      return { ignored: true, stale: true };
+    }
+
+    if (result.data.outcome === 'conflict') {
+      // A concurrent writer changed the mirror after we read its generation.
+      // This attempt may carry an older same-second snapshot, so never apply
+      // it. Throwing makes the delivery retryable.
+      logWarn('billing.webhook_snapshot_conflict', {
+        eventId: input.eventId,
+        subscriptionId: input.subscriptionId,
+        expectedGeneration: input.expectedGeneration,
+      });
+      throw new Error('subscription snapshot conflict');
+    }
+
+    return null;
+  }
+
+  /**
+   * The one idempotent write path for a seat pool (#1511 §4.1 step 4): the
+   * product row (`org_seat_pools.total = paid seats`) and the `billing_subscriptions`
+   * mirror that bills it. It never resolves a plan through `resolvePlan` (a
+   * personal-scope plan never matches an organization owner) and never calls
+   * `applyPlanFenced`/`change_org_plan`: the organization plan does not move.
+   *
+   * A subscription that no longer entitles seats ends the licence: every
+   * assignment goes and `total` drops to zero, so `getSeatPlanKey` stops finding
+   * a plan and the seats grant nothing. The pool row and the mirror stay as
+   * history, and the tier becomes buyable again.
+   *
+   * Freshness and fencing are the plan path's: the mirror read before the
+   * provider snapshot is the CAS generation, and a replayed event writes the
+   * same absolute values. The pool moves only after the mirror write reports
+   * `applied`, so an older snapshot can never revoke a pool a newer one owns.
+   */
+  private async syncSeatPool(input: {
+    eventId: string | null;
+    eventCreated: number;
+    claimToken: string | null;
+    subscription: Stripe.Subscription;
+    owner: ResolvedOwner;
+    mirror: SubscriptionMirror | null;
+    expectedGeneration: number;
+    checkoutSessionId: string | null;
+    /** The caller may create or raise the pool (`false` for a deletion). */
+    writePool: boolean;
+  }): Promise<DispatchResult> {
+    const { subscription, owner, mirror } = input;
+
+    if (owner.owner.type !== 'org') {
+      logError('billing.pool_owner_is_not_org', {
+        eventId: input.eventId,
+        subscriptionId: subscription.id,
+      });
+      return { ignored: true };
+    }
+    const orgId = owner.owner.orgId;
+
+    if (input.claimToken) {
+      const claimed = await this.keepClaim({
+        eventId: input.eventId,
+        claimToken: input.claimToken,
+        subscriptionId: subscription.id,
+        phase: 'seat_pool',
+      });
+      if (!claimed) return { ignored: true };
+    }
+
+    const planKey = subscription.metadata[METADATA_PLAN_KEY] ?? mirror?.planKey ?? null;
+    if (!planKey) {
+      logError('billing.pool_plan_unresolved', {
+        eventId: input.eventId,
+        subscriptionId: subscription.id,
+      });
+      return { ignored: true };
+    }
+
+    const entitled = ENTITLED_STATUSES.has(subscription.status);
+
+    if (input.writePool && entitled) {
+      const planResult = await this.repository.getPlan(planKey);
+      if (isFailure(planResult)) throw new Error('plan lookup failed');
+      const plan = planResult.data;
+      const isLicence =
+        !!plan &&
+        plan.isActive &&
+        plan.scope === 'personal' &&
+        plan.salesChannels.includes(SALES_CHANNEL_SEAT_POOL);
+      if (!isLicence) {
+        logError('billing.pool_plan_invalid', {
+          eventId: input.eventId,
+          subscriptionId: subscription.id,
+          planKey,
+        });
+        return { ignored: true, poolRefused: true };
+      }
+    }
+
+    const priceId = firstPriceId(subscription);
+    if (!priceId) {
+      logError('billing.pool_price_unresolved', {
+        eventId: input.eventId,
+        subscriptionId: subscription.id,
+      });
+      return { ignored: true };
+    }
+
+    const quantity = firstQuantity(subscription);
+    const customer = await this.resolveMirrorCustomer(subscription, input.eventId, owner);
+    if (!customer) return { ignored: true };
+
+    // The mirror write is the fence for the pool too. Create the row first (at
+    // zero seats) so the mirror can carry `licence_pool_id`, but never set a
+    // total here: an older snapshot that loses the CAS must not move a pool a
+    // newer one owns.
+    let poolId = mirror?.licencePoolId ?? null;
+    if (!poolId) {
+      const ensured = await this.repository.ensureSeatPool({ organizationId: orgId, planKey });
+      if (isFailure(ensured)) throw new Error('seat pool ensure failed');
+      poolId = ensured.data.id;
+    }
+
+    const written = await this.writeMirror({
+      eventId: input.eventId,
+      subscription,
+      owner,
+      billingCustomerId: customer.id,
+      planKey,
+      priceId,
+      checkoutSessionId: input.checkoutSessionId,
+      mirror,
+      expectedGeneration: input.expectedGeneration,
+      eventCreated: input.eventCreated,
+      licencePoolId: poolId,
+      quantity,
+      duplicate: {
+        event: 'billing.duplicate_pool_subscription',
+        context: { organizationId: orgId },
+      },
+    });
+    if (written.outcome === 'settled') return written.result;
+
+    // This snapshot owns the mirror, so it may move the pool. A revoke that ran
+    // before the fence could empty a pool that a newer active snapshot had just
+    // written, leaving the tier locked with no seats.
+    if (!entitled) {
+      // A replacement subscription can already pay for this pool while an older
+      // cancellation is redelivered. The mirror CAS fences this subscription's
+      // own row, not the pool, so ask the mirror before emptying it (#1511 PR3).
+      // The check and the revoke below are separate writes; an atomic DB
+      // function is a follow-up, not claimed here.
+      const other = await this.repository.hasOtherLivePoolSubscription(
+        poolId,
+        subscription.id,
+        this.livemode,
+      );
+      if (isFailure(other)) throw new Error('seat pool replacement read failed');
+      if (other.data) {
+        log('billing.pool_revoke_skipped_replacement', {
+          eventId: input.eventId,
+          subscriptionId: subscription.id,
+          licencePoolId: poolId,
+        });
+        return { ignored: false };
+      }
+
+      const revoked = await this.repository.revokeSeatPool(poolId);
+      if (isFailure(revoked)) throw new Error('seat pool revoke failed');
+    } else if (input.writePool) {
+      const pool = await this.repository.upsertSeatPool({
+        organizationId: orgId,
+        planKey,
+        total: quantity,
+      });
+      if (isFailure(pool)) throw new Error('seat pool write failed');
+    }
+
+    return { ignored: false, poolApplied: true };
+  }
+
+  /**
    * Upsert the mirror and apply the entitlement for the subscription's current
    * state. Shared by checkout/subscription events so every path re-fetches and
    * writes the same absolute snapshot.
@@ -538,17 +963,13 @@ export class StripeWebhookService {
     // claim lease to a retry while it was stalled, its snapshot may be older
     // than the one the retry already applied. Do not write it. Reconcile has no
     // claim row, so it skips this fence (freshness CAS still applies).
-    if (input.claimToken) {
-      if (!input.eventId) throw new Error('missing event id for fenced write');
-      if (!(await this.ensureClaimOwner(input.eventId, input.claimToken))) {
-        logWarn('billing.webhook_claim_lost', {
-          eventId: input.eventId,
-          subscriptionId: subscription.id,
-          phase: 'subscription',
-        });
-        return { ignored: true };
-      }
-    }
+    const claimed = await this.keepClaim({
+      eventId: input.eventId,
+      claimToken: input.claimToken,
+      subscriptionId: subscription.id,
+      phase: 'subscription',
+    });
+    if (!claimed) return { ignored: true };
 
     // §5.5 / §6.3: never replace an already-active subscription with a second
     // one. Two successful checkouts are a manual refund, not an entitlement.
@@ -566,87 +987,29 @@ export class StripeWebhookService {
       }
     }
 
-    const customerId = objectId(subscription.customer);
-    if (!customerId) {
-      logError('billing.owner_unresolved', {
-        eventId: input.eventId,
-        objectId: subscription.id,
-        object: 'subscription',
-      });
-      return { ignored: true };
-    }
+    const customer = await this.resolveMirrorCustomer(subscription, input.eventId, owner);
+    if (!customer) return { ignored: true };
 
-    const customer = await this.ensureCustomer(customerId, owner);
-    if (isFailure(customer)) throw new Error('customer mapping failed');
-
-    const period = periodDates(subscription);
-    const upsert = await this.repository.upsertSubscription({
-      stripeSubscriptionId: subscription.id,
-      billingCustomerId: customer.data.id,
-      userId: owner.owner.type === 'user' ? owner.owner.userId : null,
-      organizationId: owner.owner.type === 'org' ? owner.owner.orgId : null,
-      purchaserUserId: owner.purchaserUserId,
-      checkoutSessionId: input.checkoutSessionId,
+    const written = await this.writeMirror({
+      eventId: input.eventId,
+      subscription,
+      owner,
+      billingCustomerId: customer.id,
       planKey: resolved.plan.key,
       priceId: resolved.priceId,
-      status,
-      currentPeriodStart: period.start,
-      currentPeriodEnd: period.end,
-      cancelAtPeriodEnd: subscription.cancel_at_period_end,
-      cancelAt: secondsToIso(subscription.cancel_at),
-      canceledAt: secondsToIso(subscription.canceled_at),
-      lastEventCreated: Math.max(input.mirror?.lastEventCreated ?? 0, input.eventCreated),
-      eventCreated: input.eventCreated,
+      checkoutSessionId: input.checkoutSessionId,
+      mirror: input.mirror ?? null,
       expectedGeneration: input.expectedGeneration,
-      livemode: this.livemode,
+      eventCreated: input.eventCreated,
+      licencePoolId: null,
+      quantity: 1,
+      duplicate: {
+        event: 'billing.duplicate_subscription',
+        context: { ownerType: owner.owner.type },
+      },
     });
-
-    if (isFailure(upsert)) {
-      // The one-active-subscription partial index is the last line of defence
-      // for a concurrent duplicate; treat it like the guard above.
-      if (upsert.error === 'CONFLICT') {
-        logError('billing.duplicate_subscription', {
-          subscriptionId: subscription.id,
-          ownerType: owner.owner.type,
-        });
-        return { ignored: true };
-      }
-      throw new Error('subscription mirror write failed');
-    }
-
-    if (upsert.data.outcome === 'stale') {
-      // A newer event already wrote this subscription. Do not apply our older
-      // snapshot; still record the checkout session id if the winner lacked it.
-      log('billing.webhook_stale_subscription', {
-        eventId: input.eventId,
-        subscriptionId: subscription.id,
-        eventCreated: input.eventCreated,
-      });
-      if (input.checkoutSessionId) {
-        const attached = await this.repository.attachCheckoutSession(
-          subscription.id,
-          input.checkoutSessionId,
-        );
-        if (isFailure(attached)) throw new Error('checkout session attach failed');
-      }
-      return { ignored: true, stale: true };
-    }
-
-    if (upsert.data.outcome === 'conflict') {
-      // A concurrent writer changed the mirror after we read its generation.
-      // This attempt may carry an older same-second snapshot, so never apply
-      // it. Throwing makes the delivery retryable: the retry re-reads the
-      // mirror and the provider snapshot, so a cancellation is not dropped.
-      logWarn('billing.webhook_snapshot_conflict', {
-        eventId: input.eventId,
-        subscriptionId: subscription.id,
-        expectedGeneration: input.expectedGeneration,
-      });
-      throw new Error('subscription snapshot conflict');
-    }
-
-    const snapshotGeneration = upsert.data.generation;
-    if (snapshotGeneration === null) throw new Error('missing snapshot generation');
+    if (written.outcome === 'settled') return written.result;
+    const snapshotGeneration = written.snapshotGeneration;
 
     if (input.applyEntitlement) {
       // Re-read immediately before the entitlement write. If a newer event won
@@ -732,9 +1095,37 @@ export class StripeWebhookService {
     if (isFailure(mirrorResult)) throw new Error('subscription mirror read failed');
     const mirror = mirrorResult.data;
 
-    const target = await this.resolveInvoiceTarget(event, invoice, subscriptionId, mirror);
+    // A pool invoice records the payment and keeps the mirror/pool current; it
+    // must never apply a plan to the organization (#1511 §4.1).
+    if (mirror?.licencePoolId) {
+      return this.onPoolInvoicePaid(event, invoice, subscriptionId, mirror, claimToken);
+    }
+
+    const subscription = await this.retrieveSubscription(subscriptionId, null);
+
+    // The first invoice can arrive before the completion event wrote the
+    // mirror. The subscription carries the pool marker the checkout copied, so
+    // sync the pool here and then record the payment. Without that marker the
+    // invoice has no resolvable plan below and is logged, never retried.
+    if (subscription && isSeatPoolMetadata(subscription.metadata)) {
+      return this.onFirstPoolInvoicePaid({
+        event,
+        invoice,
+        subscriptionId,
+        subscription,
+        claimToken,
+      });
+    }
+
+    const target = await this.resolveInvoiceTarget(
+      event,
+      invoice,
+      subscriptionId,
+      mirror,
+      subscription,
+    );
     if (!target) return { ignored: true };
-    const { subscription, owner, resolved } = target;
+    const { subscription: current, owner, resolved } = target;
 
     // Reconcile the mirror from the *current* subscription (an upgrade with
     // `pending_if_incomplete` applies its price only after payment).
@@ -742,26 +1133,54 @@ export class StripeWebhookService {
       eventId: event.id,
       eventCreated: event.created,
       claimToken,
-      subscription,
+      subscription: current,
       owner,
       resolved,
       mirror,
       expectedGeneration: mirror?.snapshotGeneration ?? 0,
       checkoutSessionId: mirror?.checkoutSessionId ?? null,
-      applyEntitlement: ENTITLED_STATUSES.has(subscription.status),
+      applyEntitlement: ENTITLED_STATUSES.has(current.status),
     });
     if (synced.ignored && !synced.stale) return synced;
 
-    const planName = resolved.plan.name;
+    const checkoutSessionId =
+      invoice.billing_reason === 'subscription_create' ? (mirror?.checkoutSessionId ?? null) : null;
+
+    return this.recordInvoicePayment({
+      event,
+      invoice,
+      subscriptionId,
+      owner,
+      planKey: resolved.plan.key,
+      planName: resolved.plan.name,
+      checkoutSessionId,
+    });
+  }
+
+  /**
+   * Append the paid invoice to the purchase history, attributed to the
+   * purchaser the mirror recorded (or the oldest current org admin). A missing
+   * payer loses only the history row, never the entitlement or the mirror.
+   */
+  private async recordInvoicePayment(input: {
+    event: Stripe.Event;
+    invoice: Stripe.Invoice;
+    subscriptionId: string;
+    owner: ResolvedOwner;
+    planKey: string;
+    planName: string;
+    checkoutSessionId: string | null;
+  }): Promise<DispatchResult> {
+    const { event, invoice, subscriptionId, owner } = input;
+
     let payerId: string | null;
     if (owner.owner.type === 'user') {
       payerId = owner.owner.userId;
     } else {
       // The recorded purchaser may have been purged while the organization
       // subscription keeps billing; fall back to the oldest current admin.
-      const recorded = mirror?.purchaserUserId ?? owner.purchaserUserId;
-      if (recorded) {
-        payerId = recorded;
+      if (owner.purchaserUserId) {
+        payerId = owner.purchaserUserId;
       } else {
         const admin = await this.repository.findOldestOrgAdmin(owner.owner.orgId);
         if (isFailure(admin)) throw new Error('org admin lookup failed');
@@ -770,8 +1189,8 @@ export class StripeWebhookService {
     }
 
     if (!payerId) {
-      // Money was taken but no profile can own the history row. The
-      // entitlement write above still happened; only the invoice log is lost.
+      // Money was taken but no profile can own the history row. The entitlement
+      // and mirror writes still happened; only the invoice log is lost.
       logError('billing.payments_no_attributable_user', {
         eventId: event.id,
         invoiceId: invoice.id,
@@ -784,20 +1203,17 @@ export class StripeWebhookService {
     // created the subscription may carry it. Renewal/upgrade invoices are keyed
     // by `stripe_invoice_id` alone, otherwise the second invoice for the same
     // subscription would violate the index.
-    const checkoutSessionId =
-      invoice.billing_reason === 'subscription_create' ? (mirror?.checkoutSessionId ?? null) : null;
-
     const payment = await this.repository.insertPayment({
       userId: payerId,
       organizationId: owner.owner.type === 'org' ? owner.owner.orgId : null,
-      planKey: resolved.plan.key,
-      planName,
+      planKey: input.planKey,
+      planName: input.planName,
       amount: invoice.amount_paid,
       currency: invoice.currency.toUpperCase(),
       stripeCustomerId: objectId(invoice.customer),
       stripeSubscriptionId: subscriptionId,
       stripeInvoiceId: invoice.id,
-      stripeCheckoutSessionId: checkoutSessionId,
+      stripeCheckoutSessionId: input.checkoutSessionId,
       hostedInvoiceUrl: invoice.hosted_invoice_url ?? null,
       invoicePdfUrl: invoice.invoice_pdf ?? null,
       paidAt: secondsToIso(invoice.status_transitions.paid_at) ?? this.now().toISOString(),
@@ -809,6 +1225,145 @@ export class StripeWebhookService {
     }
 
     return { ignored: false };
+  }
+
+  /**
+   * The subscription and organization owner behind a pool invoice. `null` means
+   * the reason was logged and the event must be ignored, never retried.
+   */
+  private async resolvePoolInvoiceTarget(
+    event: Stripe.Event,
+    subscriptionId: string,
+    mirror: SubscriptionMirror,
+  ): Promise<{ subscription: Stripe.Subscription; owner: ResolvedOwner } | null> {
+    const subscription = await this.retrieveSubscription(subscriptionId, null);
+    if (!subscription) {
+      logError('billing.subscription_unresolved', {
+        eventId: event.id,
+        subscriptionId,
+        object: 'invoice',
+      });
+      return null;
+    }
+
+    const owner = this.ownerFromMirror(mirror);
+    if (owner?.owner.type !== 'org') {
+      logError('billing.pool_owner_is_not_org', { eventId: event.id, subscriptionId });
+      return null;
+    }
+
+    return { subscription, owner };
+  }
+
+  /**
+   * Record the paid invoice of a seat pool and keep its mirror current. The
+   * amount is the invoice total (price × seats); the plan is read only for its
+   * display name, never applied to the organization.
+   */
+  private async onPoolInvoicePaid(
+    event: Stripe.Event,
+    invoice: Stripe.Invoice,
+    subscriptionId: string,
+    mirror: SubscriptionMirror,
+    claimToken: string,
+  ): Promise<DispatchResult> {
+    const target = await this.resolvePoolInvoiceTarget(event, subscriptionId, mirror);
+    if (!target) return { ignored: true };
+    const { subscription, owner } = target;
+
+    const synced = await this.syncSeatPool({
+      eventId: event.id,
+      eventCreated: event.created,
+      claimToken,
+      subscription,
+      owner,
+      mirror,
+      expectedGeneration: mirror.snapshotGeneration,
+      checkoutSessionId: mirror.checkoutSessionId,
+      writePool: true,
+    });
+    // A lost claim writes nothing and stops here. A catalog gate that refuses
+    // the plan leaves the pool untouched but the money was taken, so the
+    // history row must still land (#1511 PR3).
+    if (synced.ignored && !synced.stale && !synced.poolRefused) return synced;
+
+    const planResult = await this.repository.getPlan(mirror.planKey);
+    if (isFailure(planResult)) throw new Error('plan lookup failed');
+
+    const checkoutSessionId =
+      invoice.billing_reason === 'subscription_create' ? mirror.checkoutSessionId : null;
+
+    return this.recordInvoicePayment({
+      event,
+      invoice,
+      subscriptionId,
+      owner,
+      planKey: mirror.planKey,
+      planName: planResult.data?.name ?? mirror.planKey,
+      checkoutSessionId,
+    });
+  }
+
+  /**
+   * The first invoice of a pool subscription, before any mirror row exists. The
+   * same sync writes the pool, the mirror and the quantity, so the invoice
+   * payment lands in the purchase history instead of being dropped. The
+   * checkout session id is unknown here: it arrives with the completion event,
+   * and the payments column is unique, so this row leaves it empty.
+   */
+  private async onFirstPoolInvoicePaid(input: {
+    event: Stripe.Event;
+    invoice: Stripe.Invoice;
+    subscriptionId: string;
+    subscription: Stripe.Subscription;
+    claimToken: string;
+  }): Promise<DispatchResult> {
+    const { event, invoice, subscriptionId, subscription, claimToken } = input;
+
+    const customerId = objectId(invoice.customer);
+    const owner =
+      this.ownerFromMetadata(subscription.metadata) ??
+      this.ownerFromMetadata(invoice.parent?.subscription_details?.metadata ?? null) ??
+      (customerId ? await this.ownerFromCustomer(customerId) : null);
+    if (owner?.owner.type !== 'org') {
+      logError('billing.pool_owner_is_not_org', { eventId: event.id, subscriptionId });
+      return { ignored: true };
+    }
+
+    const synced = await this.syncSeatPool({
+      eventId: event.id,
+      eventCreated: event.created,
+      claimToken,
+      subscription,
+      owner,
+      mirror: null,
+      expectedGeneration: 0,
+      checkoutSessionId: null,
+      writePool: true,
+    });
+    // A lost claim writes nothing and stops here. A catalog gate that refuses
+    // the plan leaves the pool untouched but the money was taken, so the
+    // history row must still land (#1511 PR3).
+    if (synced.ignored && !synced.stale && !synced.poolRefused) return synced;
+
+    const planKey = subscription.metadata[METADATA_PLAN_KEY] ?? null;
+    if (!planKey) {
+      logError('billing.pool_plan_unresolved', { eventId: event.id, subscriptionId });
+      return { ignored: true };
+    }
+
+    const planResult = await this.repository.getPlan(planKey);
+    if (isFailure(planResult)) throw new Error('plan lookup failed');
+
+    return this.recordInvoicePayment({
+      event,
+      invoice,
+      subscriptionId,
+      owner,
+      planKey,
+      planName: planResult.data?.name ?? planKey,
+      checkoutSessionId: null,
+    });
   }
 
   private async onInvoicePaymentProblem(
@@ -853,7 +1408,31 @@ export class StripeWebhookService {
       return { ignored: true };
     }
 
-    const target = await this.resolveInvoiceTarget(event, invoice, subscriptionId, mirror);
+    // A pool's payment problem changes only its mirror status; the paid pool
+    // count stays, and no plan is applied to the organization.
+    if (mirror.licencePoolId) {
+      const target = await this.resolvePoolInvoiceTarget(event, subscriptionId, mirror);
+      if (!target) return { ignored: true };
+      return this.syncSeatPool({
+        eventId: event.id,
+        eventCreated: event.created,
+        claimToken,
+        subscription: target.subscription,
+        owner: target.owner,
+        mirror,
+        expectedGeneration: mirror.snapshotGeneration,
+        checkoutSessionId: mirror.checkoutSessionId,
+        writePool: true,
+      });
+    }
+
+    const target = await this.resolveInvoiceTarget(
+      event,
+      invoice,
+      subscriptionId,
+      mirror,
+      await this.retrieveSubscription(subscriptionId, null),
+    );
     if (!target) return { ignored: true };
     const { subscription, owner, resolved } = target;
 
@@ -910,19 +1489,20 @@ export class StripeWebhookService {
   /**
    * The subscription, owner and plan behind an invoice event. Both invoice
    * handlers resolve them the same way; `null` means the reason was logged and
-   * the event is ignored.
+   * the event is ignored. The subscription is passed in because the caller
+   * already retrieved it to detect a pool invoice.
    */
   private async resolveInvoiceTarget(
     event: Stripe.Event,
     invoice: Stripe.Invoice,
     subscriptionId: string,
     mirror: SubscriptionMirror | null,
+    subscription: Stripe.Subscription | null,
   ): Promise<{
     subscription: Stripe.Subscription;
     owner: ResolvedOwner;
     resolved: ResolvedPlan;
   } | null> {
-    const subscription = await this.retrieveSubscription(subscriptionId, null);
     if (!subscription) {
       logError('billing.subscription_unresolved', {
         eventId: event.id,

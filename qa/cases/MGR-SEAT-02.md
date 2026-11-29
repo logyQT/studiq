@@ -10,8 +10,10 @@
 ## Amendment (2026-11-26, B2 #1493)
 
 Seats were frozen at the UI: `/manage/seats` kept the pools/assignments tables and every `GET`, but
-hid the purchase, assign and release controls. **#1511 restores the assign and release controls**;
-the purchase stays deferred. The API routes stay as the data path for the spec, so this case drives
+hid the purchase, assign and release controls. **#1511 restores the assign and release controls**,
+and its PR3 restores **Kup miejsca** on each tier card (the pool checkout). This case still does not
+buy: MGR-SEAT-01 owns the buy flow, and every tier here already holds a pool, so each **Kup miejsca**
+is `aria-disabled`. The API routes stay as the data path for the spec, so this case drives
 the assignment through them.
 
 ## Amendment (2026-11-28, #1511)
@@ -44,8 +46,9 @@ Expected:
 - `POST` zwraca **201**; pula na liście ma 3 wykupione, 0 przydzielonych, 3 dostępne pod
   przyjazną nazwą „StudiQ AI Lite”.
 - `POST` z ilością 0 lub ujemną zwraca **422** i nie tworzy puli.
-- Strona ma przycisk „Przydziel miejsce”; akcja „Zwolnij miejsce” pojawia się przy
-  przydziale (MGR-SEAT-03); przycisku „Kup miejsca” nie ma.
+- Strona ma przycisk „Przydziel miejsce” i przycisk „Kup miejsca” na każdej karcie
+  licencji (nieaktywny, gdy licencja ma już pulę); akcja „Zwolnij miejsce” pojawia się przy
+  przydziale (MGR-SEAT-03).
 
 ## Prerequisite context (tenant model)
 
@@ -99,7 +102,8 @@ seeded tenant instead:
   `max_flashcards === 5000` — the seat is per-member, not org-wide.
 - Po wyborze członka w oknie „Przydziel miejsce” dostępne są **wszystkie** pule organizacji:
   plan osobisty nie ma `audience` od #1193, więc persona nie filtruje już wyboru puli.
-  #1511 przywrócił okno przydziału i akcje „Zwolnij miejsce”; zakup pozostaje poza stroną.
+  #1511 przywrócił okno przydziału i akcje „Zwolnij miejsce”, a PR3 przywrócił zakup
+  („Kup miejsca” na kartach); ten przypadek nie kupuje — zakup należy do MGR-SEAT-01.
   Spec nadal wykonuje przydział przez API, tak jak przycisk w oknie.
 
 > 2026-11-22 (phase 4b; limits updated by #1193, story updated by #1493) — the seat ∩

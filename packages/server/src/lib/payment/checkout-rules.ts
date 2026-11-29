@@ -1,4 +1,4 @@
-import { AccountType, SALES_CHANNEL_INDIVIDUAL } from '@studiq/authz';
+import { AccountType, SALES_CHANNEL_INDIVIDUAL, SALES_CHANNEL_SEAT_POOL } from '@studiq/authz';
 import {
   billingModeAllowsSelfServe,
   isPubliclyListable,
@@ -95,6 +95,32 @@ export async function resolvePurchasablePlan(
 }
 
 /**
+ * The organization owner of a purchase, proven by `org.billing.manage` in the
+ * target org. Shared by an organization plan and a seat pool: the difference is
+ * only which rule decided that the owner is an organization.
+ */
+async function resolveOrgOwner(
+  port: Pick<CheckoutRulePort, 'canManageBilling'>,
+  caller: CheckoutCaller,
+  orgId: string | null | undefined,
+): Promise<ServiceResult<PaymentOwner>> {
+  // An organization purchase without an org the caller may bill is an
+  // authorization answer, not a syntax one (BIL-05 stays a 403).
+  if (!orgId) return failure('FORBIDDEN');
+
+  const canManage = await port.canManageBilling(orgId, caller.userId);
+  if (isFailure(canManage)) return canManage;
+  if (!canManage.data) return failure('FORBIDDEN');
+
+  return success({
+    type: 'org',
+    orgId,
+    userId: caller.userId,
+    accountType: caller.accountType,
+  });
+}
+
+/**
  * Resolve the billing owner from the authenticated caller, never from the
  * request body. An organization plan requires an explicit org id and
  * `org.billing.manage` **in that target org**; the caller is recorded as the
@@ -116,20 +142,47 @@ export async function resolveCheckoutOwner(
     return success({ type: 'user', userId: caller.userId, accountType: caller.accountType });
   }
 
-  // An organization plan without an org the caller may bill is an
-  // authorization answer, not a syntax one (BIL-05 stays a 403).
-  if (!orgId) return failure('FORBIDDEN');
+  return resolveOrgOwner(port, caller, orgId);
+}
 
-  const canManage = await port.canManageBilling(orgId, caller.userId);
-  if (isFailure(canManage)) return canManage;
-  if (!canManage.data) return failure('FORBIDDEN');
+/**
+ * A licence plan may be bought as a seat pool only when it is an active,
+ * personal, self-serve plan sold on the `seat_pool` channel and costs money
+ * (#1511 §4.1). It deliberately does not reuse `resolveApplicablePlan`: that
+ * function refuses a personal plan for a manager (ADR-0007, F5) and requires the
+ * `individual` channel, while a pool is a personal-scope plan bought *by the
+ * organization*. A plan with the wrong scope or channel is a syntax error, not
+ * an authorization one, so the refusal is `BAD_REQUEST`.
+ */
+export async function resolvePurchasablePoolPlan(
+  port: Pick<CheckoutRulePort, 'getPlan'>,
+  planKey: string,
+): Promise<ServiceResult<CatalogPlan>> {
+  const result = await port.getPlan(planKey);
+  if (isFailure(result)) return result;
 
-  return success({
-    type: 'org',
-    orgId,
-    userId: caller.userId,
-    accountType: caller.accountType,
-  });
+  const plan = result.data;
+  if (!plan?.isActive) return failure('BAD_REQUEST');
+  if (plan.scope !== 'personal') return failure('BAD_REQUEST');
+  if (!plan.salesChannels.includes(SALES_CHANNEL_SEAT_POOL)) return failure('BAD_REQUEST');
+  if (!billingModeAllowsSelfServe(plan.billingMode)) return failure('BAD_REQUEST');
+  if (plan.priceMonthly <= 0) return failure('BAD_REQUEST');
+
+  return success(plan);
+}
+
+/**
+ * The owner of a seat pool is always the organization, proven by
+ * `org.billing.manage` in it. A pool purchase has no personal arm: the buyer's
+ * own plan never moves, and an explicit `orgId` is required. The target org is
+ * the active one (`ctx.activeOrgId`), not a body value.
+ */
+export async function resolvePoolOwner(
+  port: Pick<CheckoutRulePort, 'canManageBilling'>,
+  caller: CheckoutCaller,
+  orgId: string | null | undefined,
+): Promise<ServiceResult<PaymentOwner>> {
+  return resolveOrgOwner(port, caller, orgId);
 }
 
 /**
