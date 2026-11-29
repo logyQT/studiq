@@ -482,11 +482,12 @@ POST   /assessments/:id/publish    → validates classes/window/maxAttempts; 422
 POST   /assessments/:id/override   → manager: extend/shrink window, resolve RESERVATION_CONFLICT;
                                      cannot unseal a live class or un-reveal
 PUT    /items/:id                  → 422 for explanation/model-answer rules (per-field paths)
-GET    /quiz/:attemptId                   → practice-quiz review; renders the key, so it writes the
-                                     same exposure event (and the existing assignment review path does too)
+GET    /quiz/:attemptId                   → practice-quiz attempt and review; a completed attempt renders the key, so it
+                                     writes the same exposure event (and the existing assignment review path does too)
                                      {…, questions, answers, heldCount?, heldUntil?, gradable_questions?}
-                                     a sealed item is withheld from `questions`; the notice follows R14,
-                                     and `gradable_questions` is the served closed denominator (#1209)
+                                     a sealed item is withheld from `questions`; the notice follows R14. A running
+                                     attempt carries the held pair and still resumes; its completed review also
+                                     carries `gradable_questions`, the served closed denominator (#1209)
 GET    /items/:id/ledger           → staff: exposure events + pre-exposed counts
 ```
 
@@ -500,7 +501,8 @@ Errors (every refusal carries one of these in `error`): `404` sealed-or-nonexist
 Aggregates in review are **counts only** — `graded`, `correct`, `ungraded` per item, over submitted
 attempts in the cohort, suppressed below **5 respondents**. Never option-level distributions (that
 would be the key). Bank payloads for students carry `heldCount` and `heldUntil` (R14), never item ids;
-a completed practice attempt's review carries the same pair and the served graded denominator.
+a practice attempt carries the same pair while it runs, and its completed review also carries the
+served graded denominator.
 
 An injectable clock (`now`) is part of the MVP contract so window boundaries are testable.
 
