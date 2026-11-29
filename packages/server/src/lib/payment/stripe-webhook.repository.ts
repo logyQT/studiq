@@ -202,6 +202,17 @@ export interface StripeWebhookRepository {
    * rows are the history of a cancelled purchase.
    */
   revokeSeatPool(poolId: string): Promise<ServiceResult<void>>;
+  /**
+   * Whether a subscription other than `stripeSubscriptionId` still pays for
+   * this pool (#1511 PR3). A cancelled subscription keeps its mirror row as
+   * history, and its redelivery may arrive after a replacement took the pool
+   * over; only a live row proves the seats are still paid.
+   */
+  hasOtherLivePoolSubscription(
+    licencePoolId: string,
+    stripeSubscriptionId: string,
+    livemode: boolean,
+  ): Promise<ServiceResult<boolean>>;
   attachCheckoutSession(
     stripeSubscriptionId: string,
     checkoutSessionId: string,
@@ -655,6 +666,25 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
     if (zeroed.error) return toDbFailure(zeroed.error);
 
     return success(undefined);
+  }
+
+  async hasOtherLivePoolSubscription(
+    licencePoolId: string,
+    stripeSubscriptionId: string,
+    livemode: boolean,
+  ): Promise<ServiceResult<boolean>> {
+    const supabase = this.createAdminClient();
+    const { data, error } = await supabase
+      .from('billing_subscriptions')
+      .select('id')
+      .eq('licence_pool_id', licencePoolId)
+      .eq('livemode', livemode)
+      .in('status', ACTIVE_SUBSCRIPTION_STATUSES)
+      .neq('stripe_subscription_id', stripeSubscriptionId)
+      .maybeSingle();
+
+    if (error) return toDbFailure(error);
+    return success(data !== null);
   }
 
   /**

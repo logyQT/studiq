@@ -521,6 +521,21 @@ describe('BillingService.startPoolCheckout (#1511)', () => {
     expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
   });
 
+  it('refuses an unlisted pool plan for an organization it is not assigned to (B3)', async () => {
+    // The licence shape must not bypass the assignment rule: an unlisted plan
+    // contracted to one organization is not buyable by another.
+    vi.mocked(repository.getPlan).mockResolvedValueOnce(
+      success(poolPlan({ visibility: 'unlisted' })),
+    );
+    vi.mocked(repository.planIsAssignedToOrg).mockResolvedValueOnce(success(false));
+
+    const result = await service.startPoolCheckout(managerCtx, 'ai_lite', 3);
+
+    expect(result).toEqual(failure('FORBIDDEN'));
+    expect(repository.planIsAssignedToOrg).toHaveBeenCalledWith('ai_lite', 'org-1');
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
   it('fails closed when the mapped pool Price differs from the catalog', async () => {
     vi.mocked(repository.findListedPrice).mockResolvedValueOnce(
       success(listedPrice({ planKey: 'ai_lite', unitAmount: 1000 })),

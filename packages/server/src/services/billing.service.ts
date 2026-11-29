@@ -274,6 +274,12 @@ export class BillingService {
     const owner = ownerResult.data;
     if (owner.type !== 'org') return failure('INTERNAL_SERVER');
 
+    // An unlisted contract plan (B3) is refused for every organization except
+    // the one it is pinned to, exactly as the ordinary checkout does. Without
+    // this a pinned plan would be buyable by any org that manages billing.
+    const assignment = await resolvePlanAssignment(this.repository, plan, owner);
+    if (isFailure(assignment)) return assignment;
+
     const live = await this.repository.hasLiveSeatPool(
       owner.orgId,
       plan.key,

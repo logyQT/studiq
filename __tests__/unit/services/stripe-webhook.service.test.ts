@@ -274,6 +274,7 @@ function createRepository(): FakeRepository {
     upsertSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
     ensureSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
     revokeSeatPool: vi.fn().mockResolvedValue(success(undefined)),
+    hasOtherLivePoolSubscription: vi.fn().mockResolvedValue(success(false)),
     attachCheckoutSession: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlanIfApplied: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlan: vi.fn().mockResolvedValue(success(undefined)),
@@ -1523,6 +1524,45 @@ describe('StripeWebhookService', () => {
       expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
     });
 
+    it('keeps the seats when a late cancel arrives after a replacement took the pool', async () => {
+      // `sub_1` was cancelled, then `sub_2` became the active subscription on
+      // the same pool. A redelivery of `sub_1`'s cancellation owns its own
+      // mirror row, so the CAS fences nothing; the pool must stay paid.
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(
+          makeMirror({
+            planKey: 'ai_lite',
+            licencePoolId: 'pool-1',
+            quantity: 3,
+            organizationId: 'org-1',
+            userId: null,
+          }),
+        ),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        poolSubscription({ status: 'canceled' }),
+      );
+      vi.mocked(harness.repository.hasOtherLivePoolSubscription).mockResolvedValueOnce(
+        success(true),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('customer.subscription.updated', poolSubscription({ status: 'canceled' })),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.hasOtherLivePoolSubscription).toHaveBeenCalledWith(
+        'pool-1',
+        'sub_1',
+        false,
+      );
+      expect(harness.repository.revokeSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      expect(harness.entitlements.downgradeToFreeFenced).not.toHaveBeenCalled();
+    });
+
     it('records a pool invoice and never grants a plan', async () => {
       const harness = createHarness();
       const mirror = makeMirror({
@@ -1595,6 +1635,74 @@ describe('StripeWebhookService', () => {
       expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
     });
 
+    it('records the payment of an inactive catalogue plan and leaves the pool untouched', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(
+          makeMirror({
+            planKey: 'ai_lite',
+            licencePoolId: 'pool-1',
+            quantity: 3,
+            organizationId: 'org-1',
+            userId: null,
+            purchaserUserId: 'u-admin',
+          }),
+        ),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+      // The plan was retired after the purchase; the catalogue gate refuses it,
+      // but the money was still taken and the history row must land.
+      vi.mocked(harness.repository.getPlan).mockResolvedValueOnce(
+        success({ ...CATALOG.ai_lite, isActive: false }),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('invoice.paid', makeInvoice({ amount_paid: 5997 })),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.revokeSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSubscription).not.toHaveBeenCalled();
+      expect(harness.repository.payments).toHaveLength(1);
+      expect(harness.repository.payments[0]).toMatchObject({
+        planKey: 'ai_lite',
+        stripeInvoiceId: 'in_1',
+        organizationId: 'org-1',
+      });
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('records the first invoice of an inactive catalogue plan and creates no pool', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+      vi.mocked(harness.repository.getPlan).mockResolvedValueOnce(
+        success({ ...CATALOG.ai_lite, isActive: false }),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'invoice.paid',
+          makeInvoice({
+            amount_paid: 5997,
+            parent: { subscription_details: { subscription: 'sub_1', metadata: POOL_METADATA } },
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.ensureSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSubscription).not.toHaveBeenCalled();
+      expect(harness.repository.payments).toHaveLength(1);
+      expect(harness.repository.payments[0]).toMatchObject({
+        planKey: 'ai_lite',
+        stripeInvoiceId: 'in_1',
+      });
+    });
+
     it('ignores a pool invoice that lost its pool marker instead of retrying forever', async () => {
       const harness = createHarness();
       // A licence plan is personal-scope, so it never resolves for an
@@ -1658,6 +1766,26 @@ describe('StripeWebhookService', () => {
       expect(result).toEqual({ success: true, data: { activated: false } });
       expect(harness.entitlements.downgradeToFreeFenced).not.toHaveBeenCalled();
       expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('does not report a canceled pool session as activated', async () => {
+      // Reconcile is activate-only: a cancelled pool subscription must not run
+      // the revoke and answer "activated". The webhook path still revokes.
+      const harness = createHarness();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        poolSubscription({ status: 'canceled' }),
+      );
+
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(
+          makeSession({ metadata: POOL_METADATA, client_reference_id: 'org-1' }),
+        ),
+      );
+
+      expect(result).toEqual({ success: true, data: { activated: false } });
+      expect(harness.repository.revokeSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSubscription).not.toHaveBeenCalled();
     });
 
     it('reports activated:false when the duplicate-subscription guard refuses it', async () => {

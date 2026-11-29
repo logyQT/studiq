@@ -82,6 +82,11 @@ interface DispatchResult {
   entitlementApplied?: boolean;
   /** True when this call wrote the seat pool and its mirror (or found both current). */
   poolApplied?: boolean;
+  /**
+   * The catalog gate refused the pool (inactive plan, not a licence), so the
+   * pool was not touched. A paid invoice must still record its payment.
+   */
+  poolRefused?: boolean;
 }
 
 function objectId(value: string | { id: string } | null | undefined): string | null {
@@ -391,6 +396,19 @@ export class StripeWebhookService {
         log('billing.pool_checkout_unpaid', {
           eventId: source.eventId,
           sessionId: session.id,
+        });
+        return { ignored: true };
+      }
+
+      // Reconcile is activate-only. A cancelled subscription would revoke the
+      // pool inside `syncSeatPool` and then answer "activated"; the webhook path
+      // keeps that revoke, so a real cancellation still ends the licence
+      // (#1511 PR3).
+      if (source.eventId === null && !ENTITLED_STATUSES.has(subscription.status)) {
+        log('billing.pool_reconcile_not_entitled', {
+          sessionId: session.id,
+          subscriptionId,
+          status: subscription.status,
         });
         return { ignored: true };
       }
@@ -831,7 +849,7 @@ export class StripeWebhookService {
           subscriptionId: subscription.id,
           planKey,
         });
-        return { ignored: true };
+        return { ignored: true, poolRefused: true };
       }
     }
 
@@ -883,6 +901,26 @@ export class StripeWebhookService {
     // before the fence could empty a pool that a newer active snapshot had just
     // written, leaving the tier locked with no seats.
     if (!entitled) {
+      // A replacement subscription can already pay for this pool while an older
+      // cancellation is redelivered. The mirror CAS fences this subscription's
+      // own row, not the pool, so ask the mirror before emptying it (#1511 PR3).
+      // The check and the revoke below are separate writes; an atomic DB
+      // function is a follow-up, not claimed here.
+      const other = await this.repository.hasOtherLivePoolSubscription(
+        poolId,
+        subscription.id,
+        this.livemode,
+      );
+      if (isFailure(other)) throw new Error('seat pool replacement read failed');
+      if (other.data) {
+        log('billing.pool_revoke_skipped_replacement', {
+          eventId: input.eventId,
+          subscriptionId: subscription.id,
+          licencePoolId: poolId,
+        });
+        return { ignored: false };
+      }
+
       const revoked = await this.repository.revokeSeatPool(poolId);
       if (isFailure(revoked)) throw new Error('seat pool revoke failed');
     } else if (input.writePool) {
@@ -1244,7 +1282,10 @@ export class StripeWebhookService {
       checkoutSessionId: mirror.checkoutSessionId,
       writePool: true,
     });
-    if (synced.ignored && !synced.stale) return synced;
+    // A lost claim writes nothing and stops here. A catalog gate that refuses
+    // the plan leaves the pool untouched but the money was taken, so the
+    // history row must still land (#1511 PR3).
+    if (synced.ignored && !synced.stale && !synced.poolRefused) return synced;
 
     const planResult = await this.repository.getPlan(mirror.planKey);
     if (isFailure(planResult)) throw new Error('plan lookup failed');
@@ -1300,7 +1341,10 @@ export class StripeWebhookService {
       checkoutSessionId: null,
       writePool: true,
     });
-    if (synced.ignored && !synced.stale) return synced;
+    // A lost claim writes nothing and stops here. A catalog gate that refuses
+    // the plan leaves the pool untouched but the money was taken, so the
+    // history row must still land (#1511 PR3).
+    if (synced.ignored && !synced.stale && !synced.poolRefused) return synced;
 
     const planKey = subscription.metadata[METADATA_PLAN_KEY] ?? null;
     if (!planKey) {

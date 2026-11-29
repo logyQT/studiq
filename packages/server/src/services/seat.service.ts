@@ -182,6 +182,18 @@ export class SeatService {
     poolId: string,
     input: UpdatePoolInput,
   ): Promise<PoolResult> {
+    // The same rule as `addPool`: with Stripe the paid seat count is the
+    // subscription's quantity, so a direct total write would sell seats the
+    // provider never charged for (#1511 PR3). Mock/service-role keeps the
+    // development and QA affordance.
+    if (this.paymentDriver() === 'stripe') {
+      logWarn('billing.pool_direct_write_refused', {
+        poolId,
+        userId: ctx.userId,
+      });
+      return failure('SERVICE_UNAVAILABLE');
+    }
+
     if (!ctx.activeOrgId) return failure('FORBIDDEN');
 
     const supabase = await this.clientFactory();

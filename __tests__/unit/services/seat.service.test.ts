@@ -377,6 +377,21 @@ describe('SeatService', () => {
   });
 
   describe('updatePool', () => {
+    it('refuses a direct total write when Stripe bills (#1511)', async () => {
+      // Raising `total` on a provider-billed pool grants seats the subscription
+      // never paid for. The refusal lands before any read of the pool row.
+      const stripeService = new SeatService(
+        () => Promise.resolve(mock),
+        () => 'stripe',
+      );
+      mock.from.mockReturnValue(chain(null));
+
+      const result = await stripeService.updatePool(ctx, 'pool-1', { total: 10 });
+
+      expect(result).toEqual(failure('SERVICE_UNAVAILABLE'));
+      expect(mock.from).not.toHaveBeenCalled();
+    });
+
     it('updates total and returns pool', async () => {
       const dbRow = { id: 'pool-1', plan_key: 'launch', total: 10, assigned: 0 };
 
