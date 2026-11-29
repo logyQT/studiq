@@ -29,6 +29,13 @@ interface PlanChangeDialogProps {
   rows: readonly PlanChangeRow[];
   /** The plan of a pending scheduled change this dialog may replace. */
   replacedPlanName: string;
+  /**
+   * How the provider settles the change. A plan downgrade is scheduled at
+   * period end and prorates nothing, so its row is an amount like any other. A
+   * seat decrease is settled as a credit on the next invoice, so it reads as a
+   * credit. Stated by the caller, never inferred from the direction.
+   */
+  settlement?: 'plan' | 'seats';
   applying: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
@@ -45,8 +52,9 @@ function formatMoney(amount: number, currency: string, locale: string): string {
  * come from the server preview; the confirmed change is a separate call made
  * only from `onConfirm`, so opening or cancelling this dialog changes nothing.
  *
- * A negative `amountDue` is a credit the provider applies to the next invoice,
- * so it renders as a labelled credit, never as a negative charge.
+ * A negative `amountDue` on a seat decrease is a credit the provider applies to
+ * the next invoice, so it renders as a labelled credit, never as a negative
+ * charge.
  */
 export function PlanChangeDialog({
   open,
@@ -55,6 +63,7 @@ export function PlanChangeDialog({
   description,
   rows,
   replacedPlanName,
+  settlement = 'plan',
   applying,
   onOpenChange,
   onConfirm,
@@ -65,12 +74,10 @@ export function PlanChangeDialog({
   const locale = useLocale();
   const blocked = state?.status === 'ready' && state.preview.blockedBySchedule;
   const amountDue = state?.status === 'ready' ? state.preview.amountDue : 0;
-  // A seat decrease is settled as a credit on the next invoice, so it reads as
-  // a credit even at zero ("no charge"); an increase is an amount due. A
-  // negative figure is never printed as a charge.
+  // Only a seat decrease is credited on the next invoice, so only it reads as a
+  // credit. A negative figure is never printed as a charge.
   const credit =
-    amountDue < 0 ||
-    (state?.status === 'ready' && state.preview.direction === 'downgrade' && amountDue === 0);
+    settlement === 'seats' && state?.status === 'ready' && state.preview.direction === 'downgrade';
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -107,7 +114,7 @@ export function PlanChangeDialog({
                 {credit ? t('plan_change_credit_label') : t('plan_change_amount')}
               </span>
               <span className="font-medium">
-                {amountDue === 0
+                {amountDue === 0 || (!credit && amountDue < 0)
                   ? t('plan_change_no_charge')
                   : formatMoney(Math.abs(amountDue), state.preview.currency, locale)}
               </span>

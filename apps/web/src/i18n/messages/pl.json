@@ -1266,7 +1266,7 @@
     "right_size_target": "Nowa liczba płatnych miejsc",
     "right_size_success": "Liczba płatnych miejsc została zmieniona.",
     "right_size_failed": "Nie udało się zmienić liczby miejsc.",
-    "right_size_conflict": "Dostawca zdążył już rozliczyć poprzednią zmianę. Strona odświeża aktualną liczbę miejsc.",
+    "right_size_conflict": "Liczba miejsc zmieniła się w innym miejscu. Strona odświeża najnowszy stan.",
     "right_size_pending": "Płatność nie jest jeszcze potwierdzona. Liczba miejsc zmieni się po opłaceniu faktury.",
     "right_size_pending_link": "Opłać fakturę",
     "usage_current_column": "{unit} {window, select, day {dzisiaj} month {w tym miesiącu} other {dzisiaj}}",

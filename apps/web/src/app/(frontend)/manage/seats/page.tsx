@@ -376,9 +376,10 @@ function ManageSeatsContent() {
       invalidateAuthority(queryClient);
     } catch (error) {
       if (error instanceof ApiError && error.code === 'CONFLICT') {
-        // A webhook settled a newer provider snapshot while this change was in
-        // flight. Do not leave stale numbers on screen: reload the pool and say
-        // what happened.
+        // CONFLICT means another writer owns the pool now: a webhook settled a
+        // newer provider snapshot, or the resolver refused this change
+        // (over-assigned, cancelling, no mirror). Never leave stale numbers on
+        // screen; reload and say only what is true for every cause.
         setResizePool(null);
         setResizePreview(null);
         loadData();
@@ -866,6 +867,7 @@ function ManageSeatsContent() {
           },
         ]}
         replacedPlanName=""
+        settlement="seats"
         applying={resizing}
         onOpenChange={(open) => {
           if (open || resizing) return;

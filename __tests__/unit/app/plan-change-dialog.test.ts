@@ -42,8 +42,10 @@ const preview: ChangePlanPreview = {
 
 function render(
   state: PlanChangePreviewState,
-  currentPlanName = 'StudiQ Ace',
-  replacedPlanName = 'StudiQ Plus',
+  options: {
+    settlement?: 'plan' | 'seats';
+    replacedPlanName?: string;
+  } = {},
 ) {
   return renderToStaticMarkup(
     createElement(
@@ -55,10 +57,11 @@ function render(
         title: en.BillingPage.plan_change_confirm_title,
         description: en.BillingPage.plan_change_confirm_description,
         rows: [
-          { label: en.BillingPage.plan_change_current, value: currentPlanName },
+          { label: en.BillingPage.plan_change_current, value: 'StudiQ Ace' },
           { label: en.BillingPage.plan_change_target, value: 'StudiQ Max' },
         ],
-        replacedPlanName,
+        replacedPlanName: options.replacedPlanName ?? 'StudiQ Plus',
+        settlement: options.settlement,
         applying: false,
         onOpenChange: () => {},
         onConfirm: () => {},
@@ -81,8 +84,11 @@ describe('PlanChangeDialog', () => {
     expect(markup).toContain('11/26/2026');
   });
 
-  it('presents a negative amount as a credit on the next invoice, never a charge', () => {
-    const markup = render({ status: 'ready', preview: { ...preview, amountDue: -1234 } });
+  it('presents a seat decrease as a credit on the next invoice, never a charge', () => {
+    const markup = render(
+      { status: 'ready', preview: { ...preview, direction: 'downgrade', amountDue: -1234 } },
+      { settlement: 'seats' },
+    );
 
     expect(markup).toContain(en.BillingPage.plan_change_credit_label);
     expect(markup).toContain('12.34');
@@ -90,15 +96,37 @@ describe('PlanChangeDialog', () => {
     expect(markup).not.toContain(en.BillingPage.plan_change_amount);
   });
 
-  it('labels a zero-cost decrease as a credit row with no charge', () => {
+  it('keeps the plan downgrade an amount row, with no charge at zero', () => {
     const markup = render({
       status: 'ready',
       preview: { ...preview, direction: 'downgrade', amountDue: 0 },
     });
 
+    expect(markup).toContain(en.BillingPage.plan_change_amount);
+    expect(markup).toContain(en.BillingPage.plan_change_no_charge);
+    expect(markup).not.toContain(en.BillingPage.plan_change_credit_label);
+  });
+
+  it('labels a zero-cost seat decrease as a credit row with no charge', () => {
+    const markup = render(
+      { status: 'ready', preview: { ...preview, direction: 'downgrade', amountDue: 0 } },
+      { settlement: 'seats' },
+    );
+
     expect(markup).toContain(en.BillingPage.plan_change_credit_label);
     expect(markup).toContain(en.BillingPage.plan_change_no_charge);
     expect(markup).not.toContain(en.BillingPage.plan_change_amount);
+  });
+
+  it('keeps a seat increase an amount row', () => {
+    const markup = render(
+      { status: 'ready', preview: { ...preview, direction: 'upgrade', amountDue: 3999 } },
+      { settlement: 'seats' },
+    );
+
+    expect(markup).toContain(en.BillingPage.plan_change_amount);
+    expect(markup).toContain('39.99');
+    expect(markup).not.toContain(en.BillingPage.plan_change_credit_label);
   });
 
   it('says a change resumes a scheduled cancellation', () => {
@@ -111,10 +139,10 @@ describe('PlanChangeDialog', () => {
   });
 
   it('says a change replaces a scheduled change', () => {
-    const markup = render({
-      status: 'ready',
-      preview: { ...preview, replacesPendingPlanKey: 'spark' },
-    });
+    const markup = render(
+      { status: 'ready', preview: { ...preview, replacesPendingPlanKey: 'spark' } },
+      { replacedPlanName: 'StudiQ Plus' },
+    );
 
     expect(markup).toContain('This change replaces your scheduled change to StudiQ Plus.');
   });

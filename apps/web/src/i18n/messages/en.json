@@ -1284,7 +1284,7 @@
     "right_size_target": "New paid seats",
     "right_size_success": "The paid seat count changed.",
     "right_size_failed": "The seat count could not be changed.",
-    "right_size_conflict": "The provider settled the previous change first. The page is reloading the current seat count.",
+    "right_size_conflict": "The seat count changed elsewhere. The page is reloading the latest state.",
     "right_size_pending": "The payment is not confirmed yet. The seat count changes after the invoice is paid.",
     "right_size_pending_link": "Pay the invoice",
     "usage_current_column": "{unit} {window, select, day {today} month {this month} other {today}}",
