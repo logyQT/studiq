@@ -10,10 +10,12 @@ import { isCi } from '#test/helpers/qa-pointer';
  * comes from this checkout's own contract, in this order:
  *
  * 1. `E2E_APP_URL` — the escape hatch, and the only source trusted to name an
- *    app this checkout does not own (a preview deployment, a sibling checkout).
- * 2. `APP_URL` — exported by `env:ensure` and `env:run`, and by CI.
+ *    app this checkout does not own (a preview deployment, a sibling checkout,
+ *    the app a shared-QA pointer names).
+ * 2. `APP_URL` — `env:run` exports it to the command it starts.
  * 3. `.dev/env.json`'s `app.url` — the server this checkout recorded, accepted
- *    only while that record still names a live process of this checkout.
+ *    only while that record still names a live process of this checkout. The CI
+ *    job's `env:build` records `http://localhost:3000` here too.
  * 4. `http://localhost:3000` **only** in CI, which serves there and sets `CI`.
  *
  * Outside CI there is no default: `assertE2eAppTarget` refuses instead, the same
@@ -63,10 +65,10 @@ const CI_APP_URL = 'http://localhost:3000';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
 const REMEDY = [
-  "Start this checkout's app first, then run the suite through its environment:",
+  "To test an app this checkout does not serve (a preview deployment, a sibling checkout, the shared QA pointer's appUrl), set E2E_APP_URL=<url>.",
+  "To serve and test this checkout's own app:",
   '  bun run env:ensure --profile qa',
   '  bun run env:run -- bun run test:e2e',
-  'To name the app yourself instead, set E2E_APP_URL=<url>.',
 ].join('\n');
 
 function isRecord(value: unknown): value is Record<string, unknown> {

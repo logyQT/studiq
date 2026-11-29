@@ -61,8 +61,9 @@ management, quiz editor, invites. Case coverage: [`qa/coverage.md`](../qa/covera
 `#926`.
 
 **The suite tests this checkout's app.** `APP_PORT` is leased per checkout, so the base URL
-comes from `E2E_APP_URL`, then `APP_URL` (exported by `env:ensure` and `env:run`), then the
-app `.dev/env.json` records. CI alone falls back to `http://localhost:3000`, where its runner
+comes from `E2E_APP_URL`, then `APP_URL` (`env:run` exports it to the command it starts;
+`env:ensure` exports it to the server it starts, not to your shell), then the app
+`.dev/env.json` records. CI alone falls back to `http://localhost:3000`, where its runner
 serves. Outside CI, a run that resolves no URL stops with the `env:ensure --profile qa`
 instruction, and a URL that answers on a port another checkout leases stops the run and names
 that checkout (#1601). The manifest is a record, not a lease: it proves a port only while its

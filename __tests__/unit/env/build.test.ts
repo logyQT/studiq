@@ -346,6 +346,26 @@ describe("env:build records this checkout's app, not an inherited APP_URL", () =
     expect(code).toBe(0);
     expect(recordedApp()).toMatchObject({ url: 'http://127.0.0.1:3001', port: 3001 });
   });
+
+  it('keeps an APP_URL that names no port', async () => {
+    const harness = newHarness();
+    await runningStack(harness);
+    applyHarnessEnv(harness);
+    writeAppLease(harness, 3001);
+    // A proxy or tunnel in front of the app names no port. The URL describes
+    // this checkout, so recording the lease would discard the address the
+    // operator named.
+    process.env.APP_URL = 'http://localhost';
+
+    const code = await buildModule.runBuild(parsedBuild(), {
+      build() {
+        return Promise.resolve(buildResult());
+      },
+    });
+
+    expect(code).toBe(0);
+    expect(recordedApp()).toMatchObject({ url: 'http://localhost', port: 3000 });
+  });
 });
 
 describe('env:build settles a pending handover before building', () => {
