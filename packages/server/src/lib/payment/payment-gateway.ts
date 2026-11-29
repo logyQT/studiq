@@ -108,6 +108,40 @@ export interface ChangePlanInput extends ChangePlanSelection {
 export type PreviewChangeInput = ChangePlanSelection;
 
 /**
+ * A paid seat-count change, resolved from the pool's mirror by `SeatService`.
+ * The preview and the confirmed change share this shape, so the two cannot
+ * resolve a different subscription, price or direction.
+ *
+ * The provider is changed first and the product row only after the provider
+ * agrees; `currentQuantity` is the mirror's quantity, which is what the
+ * provider bills today.
+ */
+export interface ChangeQuantitySelection {
+  /** Resolved from `RequestContext` by `SeatService`, never a request body. */
+  owner: PaymentOwner;
+  customerId: string;
+  subscriptionId: string;
+  /** The licence plan the pool bills; both preview keys echo it. */
+  planKey: string;
+  /** The price the mirror records for this subscription. */
+  currentPriceId: string;
+  currentQuantity: number;
+  targetQuantity: number;
+  /** Minor units per seat per month, from the catalog. The mock preview uses it. */
+  unitAmount: number;
+  /** Uppercase ISO currency code, e.g. `PLN`. The mock preview uses it. */
+  currency: string;
+  /** ISO end of the current period; part of the idempotency key and the credit date. */
+  currentPeriodEnd: string | null;
+}
+
+export interface ChangeQuantityInput extends ChangeQuantitySelection {
+  idempotencyKey: string;
+}
+
+export type PreviewQuantityInput = ChangeQuantitySelection;
+
+/**
  * Read-only result of `invoices.createPreview`: what the confirmed change would
  * charge today and when the target plan starts. Never persisted.
  */
@@ -223,6 +257,21 @@ export interface PaymentGateway {
    * mirror and never mutates the provider subscription.
    */
   previewChange(input: PreviewChangeInput): Promise<ServiceResult<ChangePlanPreview>>;
+
+  /**
+   * Read-only preview of a paid seat-count change (#1511 §4.1). A decrease
+   * answers a negative `amountDue`: Stripe credits the unused seats on the next
+   * invoice, and the dialog presents that as a credit, never a negative charge.
+   */
+  previewQuantity(input: PreviewQuantityInput): Promise<ServiceResult<ChangePlanPreview>>;
+
+  /**
+   * Change the paid seat count at the provider. An increase invoices the
+   * proration now (`always_invoice`); a decrease creates prorations that credit
+   * the next invoice (`create_prorations`). The caller writes the pool only
+   * after this reports `applied`.
+   */
+  changeQuantity(input: ChangeQuantityInput): Promise<ServiceResult<ChangePlanResult>>;
 
   cancelAtPeriodEnd(
     input: CancelAtPeriodEndInput,

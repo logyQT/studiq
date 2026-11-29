@@ -2705,6 +2705,15 @@ export type Database = {
         };
         Returns: boolean;
       };
+      apply_seat_pool_quantity: {
+        Args: {
+          p_expected_generation: number;
+          p_pool_id: string;
+          p_quantity: number;
+          p_subscription_id: string;
+        };
+        Returns: boolean;
+      };
       bulk_create_flashcards: {
         Args: {
           p_cards: Json;
@@ -2918,6 +2927,10 @@ export type Database = {
           input_total: number;
           output_total: number;
         }[];
+      };
+      revoke_seat_pool: {
+        Args: { p_livemode: boolean; p_pool_id: string; p_subscription_id: string };
+        Returns: boolean;
       };
       rls_audit: {
         Args: Record<PropertyKey, never>;

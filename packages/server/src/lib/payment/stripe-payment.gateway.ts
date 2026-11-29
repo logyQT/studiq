@@ -9,6 +9,7 @@ import type {
   ChangePlanInput,
   ChangePlanPreview,
   ChangePlanResult,
+  ChangeQuantityInput,
   CreateCheckoutSessionInput,
   CreatePortalSessionInput,
   PaymentGateway,
@@ -16,6 +17,7 @@ import type {
   PaymentWebhookEnvelope,
   PortalSessionResult,
   PreviewChangeInput,
+  PreviewQuantityInput,
   ReconcileCheckoutInput,
   ReconcileCheckoutResult,
   ReleaseScheduledPlanInput,
@@ -354,17 +356,7 @@ export class StripePaymentGateway implements PaymentGateway {
           { idempotencyKey: input.idempotencyKey },
         );
 
-        if (updated.pending_update) {
-          // Stripe accepted the update but the immediate invoice is not paid;
-          // the price changes only after authentication. Surface the hosted
-          // invoice instead of pretending the plan is already applied.
-          const invoice = updated.latest_invoice;
-          const hostedInvoiceUrl =
-            typeof invoice === 'string' ? null : (invoice?.hosted_invoice_url ?? null);
-          return success({ status: 'pending_payment', hostedInvoiceUrl });
-        }
-
-        return success({ status: 'applied' });
+        return this.updateResult(updated);
       }
 
       const start = item.current_period_start;
@@ -416,6 +408,48 @@ export class StripePaymentGateway implements PaymentGateway {
   }
 
   /**
+   * The live subscription and its single item. The MVP bills one item per
+   * subscription (D4); a second item, or a subscription that belongs to another
+   * customer, is a shape the local model cannot represent, so every caller
+   * fails closed before any provider write.
+   */
+  private async resolveSingleItemSubscription(
+    subscriptionId: string,
+    customerId: string,
+    multiItemEvent: 'billing.change_plan_multi_item' | 'billing.change_quantity_multi_item',
+  ): Promise<ServiceResult<{ subscription: Stripe.Subscription; item: Stripe.SubscriptionItem }>> {
+    const owned = await this.subscriptionOwnedBy(subscriptionId, customerId);
+    if (isFailure(owned)) return owned;
+    const subscription = owned.data;
+
+    const item = subscription.items.data.at(0);
+    if (!item || subscription.items.data.length !== 1) {
+      logError(multiItemEvent, {
+        subscriptionId,
+        itemCount: subscription.items.data.length,
+      });
+      return failure('SERVICE_UNAVAILABLE');
+    }
+
+    return success({ subscription, item });
+  }
+
+  /**
+   * What a provider update means. Stripe may accept it while the immediate
+   * invoice is unpaid (3DS), so the price or count changes only after
+   * authentication: the caller surfaces the hosted invoice instead of claiming
+   * the change applied.
+   */
+  private updateResult(updated: Stripe.Subscription): ServiceResult<ChangePlanResult> {
+    if (!updated.pending_update) return success({ status: 'applied' });
+
+    const invoice = updated.latest_invoice;
+    const hostedInvoiceUrl =
+      typeof invoice === 'string' ? null : (invoice?.hosted_invoice_url ?? null);
+    return success({ status: 'pending_payment', hostedInvoiceUrl });
+  }
+
+  /**
    * The live subscription, its single plan item and the plan Stripe actually
    * bills. The preview and the confirmed change validate the same three
    * things: ownership, one item, and the current plan matching the caller's
@@ -434,20 +468,13 @@ export class StripePaymentGateway implements PaymentGateway {
       alreadyTarget: boolean;
     }>
   > {
-    const owned = await this.subscriptionOwnedBy(subscriptionId, customerId);
-    if (isFailure(owned)) return owned;
-    const subscription = owned.data;
-
-    // The MVP bills one plan item per subscription (D4). A second item means
-    // the local model cannot represent the subscription, so fail closed.
-    const item = subscription.items.data.at(0);
-    if (!item || subscription.items.data.length !== 1) {
-      logError('billing.change_plan_multi_item', {
-        subscriptionId,
-        itemCount: subscription.items.data.length,
-      });
-      return failure('SERVICE_UNAVAILABLE');
-    }
+    const single = await this.resolveSingleItemSubscription(
+      subscriptionId,
+      customerId,
+      'billing.change_plan_multi_item',
+    );
+    if (isFailure(single)) return single;
+    const { subscription, item } = single.data;
 
     const livePriceId = item.price.id;
     if (livePriceId === targetPriceId) {
@@ -595,6 +622,167 @@ export class StripePaymentGateway implements PaymentGateway {
     } catch (error) {
       return stripeFailure(error);
     }
+  }
+
+  /**
+   * Read-only preview of a paid seat-count change (#1511 §4.1). The amount comes
+   * from `invoices.createPreview` with the same proration behaviour the confirmed
+   * change sends, so a decrease answers a negative `amountDue`: Stripe credits
+   * the unused seats on the next invoice. Nothing is written here.
+   */
+  async previewQuantity(input: PreviewQuantityInput): Promise<ServiceResult<ChangePlanPreview>> {
+    try {
+      const live = await this.resolveLivePoolItem(
+        input.subscriptionId,
+        input.customerId,
+        input.planKey,
+        input.currentPriceId,
+      );
+      if (isFailure(live)) return live;
+      const { subscription, item, quantity } = live.data;
+      const currency = subscription.currency.toUpperCase();
+      const now = this.now().toISOString();
+
+      if (quantity === input.targetQuantity) {
+        return success({
+          direction: 'upgrade',
+          currentPlanKey: input.planKey,
+          targetPlanKey: input.planKey,
+          amountDue: 0,
+          currency,
+          effectiveAt: now,
+          resumesAtPeriodEnd: false,
+          replacesPendingPlanKey: null,
+          blockedBySchedule: false,
+        });
+      }
+
+      const increase = input.targetQuantity > quantity;
+      const invoice = await this.client.invoices.createPreview({
+        customer: input.customerId,
+        subscription: input.subscriptionId,
+        subscription_details: {
+          items: [{ id: item.id, quantity: input.targetQuantity }],
+          proration_behavior: increase ? 'always_invoice' : 'create_prorations',
+        },
+      });
+
+      return success({
+        direction: increase ? 'upgrade' : 'downgrade',
+        currentPlanKey: input.planKey,
+        targetPlanKey: input.planKey,
+        amountDue: invoice.amount_due,
+        currency: invoice.currency.toUpperCase(),
+        effectiveAt: now,
+        resumesAtPeriodEnd: false,
+        replacesPendingPlanKey: null,
+        blockedBySchedule: false,
+      });
+    } catch (error) {
+      return stripeFailure(error);
+    }
+  }
+
+  /**
+   * Change the paid seat count at the provider. An increase invoices the
+   * proration now (`always_invoice`); a decrease creates prorations that credit
+   * the next invoice (`create_prorations`). The subscription keeps its billing
+   * anchor: only the quantity moves. The caller writes the pool and the mirror
+   * only after this reports `applied`.
+   */
+  async changeQuantity(input: ChangeQuantityInput): Promise<ServiceResult<ChangePlanResult>> {
+    try {
+      const live = await this.resolveLivePoolItem(
+        input.subscriptionId,
+        input.customerId,
+        input.planKey,
+        input.currentPriceId,
+      );
+      if (isFailure(live)) return live;
+      const { item, quantity } = live.data;
+
+      if (quantity === input.targetQuantity) return success({ status: 'applied' });
+
+      const increase = input.targetQuantity > quantity;
+      const updated = await this.client.subscriptions.update(
+        input.subscriptionId,
+        {
+          items: [{ id: item.id, quantity: input.targetQuantity }],
+          proration_behavior: increase ? 'always_invoice' : 'create_prorations',
+          // A 3DS increase invoice must not apply the new quantity before payment.
+          payment_behavior: 'pending_if_incomplete',
+          expand: ['latest_invoice'],
+        },
+        { idempotencyKey: input.idempotencyKey },
+      );
+
+      return this.updateResult(updated);
+    } catch (error) {
+      return stripeFailure(error);
+    }
+  }
+
+  /**
+   * The live subscription and the one item a seat-count change may move. The
+   * price and the plan must still be the pool's own: a provider-side price
+   * change, or a schedule that would overwrite the quantity at its next phase,
+   * means the local model cannot describe this subscription.
+   */
+  private async resolveLivePoolItem(
+    subscriptionId: string,
+    customerId: string,
+    planKey: string,
+    currentPriceId: string,
+  ): Promise<
+    ServiceResult<{
+      subscription: Stripe.Subscription;
+      item: Stripe.SubscriptionItem;
+      quantity: number;
+    }>
+  > {
+    const single = await this.resolveSingleItemSubscription(
+      subscriptionId,
+      customerId,
+      'billing.change_quantity_multi_item',
+    );
+    if (isFailure(single)) return single;
+    const { subscription, item } = single.data;
+
+    // A licensed seat item always carries a quantity; a metered price has none
+    // and is not a seat pool.
+    const quantity = item.quantity;
+    if (quantity === undefined) {
+      logError('billing.pool_quantity_missing', { subscriptionId });
+      return failure('SERVICE_UNAVAILABLE');
+    }
+
+    if (scheduleIdOf(subscription)) {
+      logError('billing.pool_quantity_scheduled', { subscriptionId });
+      return failure('CONFLICT');
+    }
+
+    if (item.price.id !== currentPriceId) {
+      logError('billing.pool_price_mismatch', {
+        subscriptionId,
+        expected: currentPriceId,
+        actual: item.price.id,
+      });
+      return failure('CONFLICT');
+    }
+
+    const mapped = await this.repository.findPriceById(item.price.id, this.livemode);
+    if (isFailure(mapped)) return mapped;
+    const livePlanKey = await this.planKeyForLivePrice(item.price.id, mapped.data, subscription);
+    if (livePlanKey !== planKey) {
+      logError('billing.subscription_plan_mismatch', {
+        subscriptionId,
+        expected: planKey,
+        actual: livePlanKey,
+      });
+      return failure('CONFLICT');
+    }
+
+    return success({ subscription, item, quantity });
   }
 
   /**

@@ -3,12 +3,14 @@ import type {
   ChangePlanInput,
   ChangePlanPreview,
   ChangePlanResult,
+  ChangeQuantityInput,
   CreateCheckoutSessionInput,
   CreatePortalSessionInput,
   PaymentGateway,
   PaymentWebhookEnvelope,
   PortalSessionResult,
   PreviewChangeInput,
+  PreviewQuantityInput,
   ReconcileCheckoutInput,
   ReconcileCheckoutResult,
   ReleaseScheduledPlanInput,
@@ -87,6 +89,38 @@ export class MockPaymentGateway implements PaymentGateway {
 
   changePlan(_input: ChangePlanInput): Promise<ServiceResult<ChangePlanResult>> {
     return Promise.resolve(failure('NOT_FOUND'));
+  }
+
+  /**
+   * The simulation prices a seat-count change from the catalog itself: the
+   * delta times the plan's monthly price, negative for a decrease. There is no
+   * provider proration to ask, so this is a local estimate of the same shape.
+   */
+  previewQuantity(input: PreviewQuantityInput): Promise<ServiceResult<ChangePlanPreview>> {
+    const delta = input.targetQuantity - input.currentQuantity;
+
+    return Promise.resolve(
+      success({
+        direction: delta < 0 ? 'downgrade' : 'upgrade',
+        currentPlanKey: input.planKey,
+        targetPlanKey: input.planKey,
+        amountDue: delta * input.unitAmount,
+        currency: input.currency,
+        effectiveAt: new Date().toISOString(),
+        resumesAtPeriodEnd: false,
+        replacesPendingPlanKey: null,
+        blockedBySchedule: false,
+      }),
+    );
+  }
+
+  /**
+   * The simulation has no subscription to update. The caller writes the pool
+   * total and the mirror's quantity when this reports `applied`, which is the
+   * same write the real provider's webhook settles.
+   */
+  changeQuantity(_input: ChangeQuantityInput): Promise<ServiceResult<ChangePlanResult>> {
+    return Promise.resolve(success({ status: 'applied' }));
   }
 
   previewChange(_input: PreviewChangeInput): Promise<ServiceResult<ChangePlanPreview>> {

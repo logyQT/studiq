@@ -75,3 +75,17 @@ export function changePlanIdempotencyKey(
 ): string {
   return `change-plan:${subscriptionId}:${targetPlanKey}:${targetPriceId}:${currentPeriodEnd ?? 'none'}`;
 }
+
+/**
+ * Deterministic key for a paid seat-count change. The subscription, the target
+ * count and the current period boundary are the mutation's identity, so a
+ * double-click collapses onto one Stripe update while a retry after the period
+ * rolled gets a new key.
+ */
+export function changeQuantityIdempotencyKey(
+  subscriptionId: string,
+  targetQuantity: number,
+  currentPeriodEnd: string | null,
+): string {
+  return `change-quantity:${subscriptionId}:${targetQuantity}:${currentPeriodEnd ?? 'none'}`;
+}
