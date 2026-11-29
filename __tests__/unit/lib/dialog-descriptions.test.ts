@@ -39,8 +39,12 @@ function dialogsWithoutDescription(): string[] {
           const openingTag = src.slice(match.index, src.indexOf('>', match.index) + 1);
           // A description may also sit just before the content (e.g. an sr-only header).
           const before = src.slice(Math.max(0, match.index - 400), match.index);
+          // `DialogHeading` is the shared header: it always renders
+          // `DialogTitle` and `DialogDescription`, so a dialog that uses it is
+          // described even though the tag is in another file.
           const described =
             block.includes(description) ||
+            block.includes('<DialogHeading ') ||
             before.includes(description) ||
             openingTag.includes('aria-describedby');
           if (!described) {

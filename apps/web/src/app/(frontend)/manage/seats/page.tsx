@@ -133,8 +133,9 @@ function ManageSeatsContent() {
   // provisional `false` until `/me/permissions` resolves, so a roster-only role
   // never sees a control the API would refuse.
   const canManageSeats = permission('org.seat.manage');
-  // Buying seats changes money, so it is `org.billing.manage` only.
-  const canBuySeats = permission('org.billing.manage');
+  // Buying seats and changing the paid count both change money, so they are
+  // `org.billing.manage` only; `org.seat.manage` assigns and releases.
+  const canBillSeats = permission('org.billing.manage');
   const {
     data: licencePlans,
     isLoading: licencePlansLoading,
@@ -296,7 +297,7 @@ function ManageSeatsContent() {
   // right-sized: the manager must unassign first, so the mismatch is one
   // blocking notice and no action.
   const overAssignedPools = pools.filter((pool) => pool.overAssigned);
-  const rightSizePools = canBuySeats
+  const rightSizePools = canBillSeats
     ? pools.filter((pool) => pool.rightSizeTarget !== null && !pool.overAssigned)
     : [];
 
@@ -644,7 +645,7 @@ function ManageSeatsContent() {
                     ))}
                   </dl>
 
-                  {canBuySeats ? (
+                  {canBillSeats ? (
                     <div className="mt-4 space-y-3 border-t border-border pt-4">
                       <div className="flex items-end justify-between gap-3">
                         <div className="flex flex-col gap-1">
