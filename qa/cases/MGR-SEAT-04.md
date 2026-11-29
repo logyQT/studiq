@@ -1,4 +1,4 @@
-# MGR-SEAT-04 — Dostosowanie liczby płatnych miejsc
+# MGR-SEAT-04 — Zmiana liczby płatnych miejsc w obu kierunkach
 
 - id: MGR-SEAT-04
 - priority: P2 ważny
@@ -9,10 +9,11 @@
 
 ## Intent
 
-Pula miejsc jest licencją kupioną na daną liczbę miejsc. Gdy przydzielono mniej miejsc niż
-się płaci, organizacja płaci za puste miejsce. Ten przypadek sprawdza **zmianę liczby płatnych
-miejsc** (right-size) z karty kupionej licencji: podpowiedź na stronie, podgląd kwoty (uznanie
-przy zmniejszeniu), potwierdzenie i trwały zapis.
+Pula miejsc jest licencją kupioną na daną liczbę miejsc. Model jest jak w Microsoft 365:
+**dodanie miejsc płaci się od razu**, a **zmniejszenie** obowiązuje dopiero przy odnowieniu —
+bez zwrotu i bez uznania na następnej fakturze. Ten przypadek sprawdza oba kierunki z karty
+kupionej licencji: podpowiedź right-size, podgląd kwoty, potwierdzenie, płatność w Checkout
+(dodanie) i trwały zapis.
 
 Sterowanie prawdziwą liczbą miejsc należy do `org.billing.manage`; `org.seat.manage` czyta pule
 i przydziela miejsca, ale nie zmienia liczby płatnych miejsc.
@@ -29,6 +30,9 @@ i przydziela miejsca, ale nie zmienia liczby płatnych miejsc.
 - **Pools**: the spec provisions one pool, `ai_pro` × 3, through
   `POST /api/v1/organization/seats/pools` and clears this tenant's assignment rows first, so a
   re-run starts from „pools nobody holds”. Nothing global is written.
+- **Driver**: mock. Zasymulowany dostawca nie ma granicy odnowienia, więc zmniejszenie w tym
+  przebiegu działa od razu; Stripe planuje je na koniec okresu (pokrywa to test integracyjny).
+  Zwiększenie przechodzi przez formularz mock Checkout.
 
 ## Steps
 
@@ -39,10 +43,13 @@ i przydziela miejsca, ale nie zmienia liczby płatnych miejsc.
 4. Otwórz `/manage/seats`. Nad kartą „Pule miejsc” jest podpowiedź
    „Płacisz za 3 miejsca, a przydzielono 1. Dostosuj do 1.” z akcją „Dostosuj do 1”.
 5. Kliknij „Dostosuj do 1”. Okno „Zmień liczbę płatnych miejsc” pokazuje
-   „Płatne miejsca teraz” = 3, „Nowa liczba płatnych miejsc” = 1 oraz wiersz
-   „Uznanie na następnej fakturze” = „79,98 zł” (2 × 39,99).
-6. Potwierdź „Potwierdź zmianę”.
-7. Odczytaj pulę ponownie i zaloguj się jako `student`, żeby sprawdzić plan i limit.
+   „Płatne miejsca teraz” = 3, „Nowa liczba płatnych miejsc” = 1, „Brak opłaty dziś” oraz
+   zdanie „Zachowujesz te miejsca do {data}”.
+6. Potwierdź „Zaplanuj zmniejszenie”.
+7. Ustaw liczbę miejsc na 2 w karcie licencji i kliknij „Zmień liczbę miejsc”.
+8. Potwierdź „Zapłać i dodaj miejsca”, zapłać w formularzu Checkout (karta testowa) i wróć
+   na `/manage/seats`.
+9. Wyloguj się i zaloguj jako `student`, żeby sprawdzić plan i limit.
 
 ## Expected result
 
@@ -50,18 +57,23 @@ i przydziela miejsca, ale nie zmienia liczby płatnych miejsc.
   więc strona i API nie mogą się różnić.
 - Krok 4: podpowiedź jest na poziomie strony (nad kartą „Pule miejsc”), nie w tabeli pul; tabela
   nie dostaje żadnego sterowania.
-- Krok 5: podgląd nic nie zmienia; kwota ujemna jest pokazana jako **uznanie na następnej
-  fakturze**, nigdy jako ujemna opłata.
+- Krok 5: podgląd nic nie zmienia; **nie ma uznania ani zwrotu** — zmniejszenie jest bezpłatne,
+  a wyższa liczba miejsc obowiązuje do daty odnowienia.
 - Krok 6: toast „Liczba płatnych miejsc została zmieniona.”, podpowiedź znika, a karta licencji
   pokazuje 1 płatne miejsce. `GET /api/v1/organization/seats/pools` zwraca `total` = 1,
-  `assigned` = 1, `rightSizeTarget` = null.
-- Krok 7: przydzielony członek nadal ma `ai.chat`, a `/me/plan` zwraca `ai_pro` z
-  `max_ai_tokens_per_day` = 300 000 — zmniejszenie liczby płatnych miejsc nie odbiera
-  przydzielonego miejsca.
+  `assigned` = 1, `rightSizeTarget` = null. W trybie mock zmniejszenie zapisuje się od razu;
+  w Stripe `total` zostaje na 3 do odnowienia i pojawia się `pendingQuantity` = 1.
+- Krok 7–8: okno pokazuje kwotę do zapłaty dziś (1 × 39,99 zł); po potwierdzeniu otwiera się
+  Checkout, a liczba płatnych miejsc zmienia się **dopiero po płatności** — po powrocie
+  `GET /api/v1/organization/seats/pools` zwraca `total` = 2.
+- Krok 9: przydzielony członek nadal ma `ai.chat`, a `/me/plan` zwraca `ai_pro` z
+  `max_ai_tokens_per_day` = 300 000 — zmiana liczby płatnych miejsc nie odbiera przydzielonego
+  miejsca.
 
 ## Out of scope
 
-- Zwiększenie liczby płatnych miejsc (ta sama akcja, inny kierunek) — pokrywa integracja.
+- Prawdziwy harmonogram Stripe (zmniejszenie przy odnowieniu) i zwrot płatności przy błędzie
+  zapisu — pokrywają testy integracyjne `ai-seat-right-size` i jednostkowe uzupełnienia płatności.
 - Stan `overAssigned` (dostawca rozlicza mniej miejsc, niż przydzielono): produkt go nie
   tworzy, więc QA go nie wymusza; blokadę pokrywa test integracyjny `ai-seat-over-assigned`.
 - Zakup nowej puli (MGR-SEAT-01) i zwolnienie miejsca (MGR-SEAT-03).

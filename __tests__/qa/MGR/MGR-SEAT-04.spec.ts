@@ -3,14 +3,14 @@ import { asJson } from '#test/helpers/json';
 import { loadTenant, loginAs, type QaRole, type QaTenant } from '#test/qa/fixtures/tenant';
 
 /**
- * MGR-SEAT-04 — right-sizing a paid seat count.
+ * MGR-SEAT-04 — changing a paid seat count in both directions.
  *
- * A pool is paid per seat, so an organization that assigned fewer seats than it
- * pays for is paying for empty places. The paid count is changed from the
- * purchased tier card: its quantity field stays editable and **Kup miejsca**
- * becomes **Zmień liczbę miejsc** (`org.billing.manage`). The page shows a nudge
- * above the pools card when the assignments are below the paid count, and the
- * confirmation dialog presents a decrease as a credit on the next invoice.
+ * A pool is paid per seat. The product follows the M365 model (#1511 PR4):
+ * adding seats is paid **today** through hosted Checkout and the count moves
+ * only after the payment; removing seats keeps the higher count until the
+ * renewal — no refund and no credit. The page shows a nudge above the pools
+ * card when the assignments are below the paid count, and the confirmation
+ * dialog states the rule in the direction that applies.
  *
  * Tenant: `__tests__/qa/profiles/MGR-SEAT-04.json` declares the `content`
  * profile on the `hub` plan with a manager (`admin` org role, so it holds
@@ -21,35 +21,42 @@ import { loadTenant, loginAs, type QaRole, type QaTenant } from '#test/qa/fixtur
  * The spec provisions one `ai_pro` pool × 3 and assigns the student through the
  * API, so the pool has 3 paid / 1 assigned and the server proposes 1.
  *
+ * The suite runs the mock driver: the mocked provider keeps no renewal boundary,
+ * so a decrease applies immediately here (Stripe schedules it for the period
+ * end — covered by the integration suite), and an increase completes through the
+ * mock Checkout form.
+ *
  * Acceptance points:
  * 1. `GET /organization/seats/pools` answers `quantity: 3`, `assigned: 1`,
  *    `rightSizeTarget: 1`, `overAssigned: false` — the target is server-side.
  * 2. The page shows the nudge „Płacisz za 3 miejsca, a przydzielono 1. Dostosuj
  *    do 1.” above the pools card; the pools table gains no control.
- * 3. The dialog prices the decrease from the provider preview and names the
- *    amount a credit, never a negative charge.
+ * 3. The decrease dialog says „Brak opłaty dziś”, names the date the current
+ *    seats stay until, and never shows a credit.
  * 4. Confirming writes `total = 1` and the nudge disappears.
- * 5. The seated member keeps `ai.chat` and the `ai_pro` quota (300 000/day).
+ * 5. An increase to 2 opens the hosted Checkout form, charges the prorated
+ *    delta, and only then shows `total = 2`.
+ * 6. The seated member keeps `ai.chat` and the `ai_pro` quota (300 000/day).
  *
  * Mutation (proves this spec can fail): `SeatService.poolView`,
  * `rightSizeTarget: data.assigned > 0 && data.assigned < data.total ?
  * data.assigned : null` → `rightSizeTarget: null`, rebuilt and served. Point 2
- * fails on the missing nudge. Result: PENDING — this branch is reviewed before
- * its first build, so the coordinator runs the mutation with the QA shard.
+ * fails on the missing nudge.
  */
 
 const CASE = 'MGR-SEAT-04';
 
 const POOLS_URL = '/api/v1/organization/seats/pools';
 const ASSIGNMENTS_URL = '/api/v1/organization/seats/assignments';
+const MOCK_WEBHOOK_URL = '/api/v1/stripe/webhook';
 
 const SEAT_PLAN_KEY = 'ai_pro';
 const SEAT_PLAN_NAME = 'StudiQ AI Pro';
 const PAID_SEATS = 3;
 const ASSIGNED_SEATS = 1;
 
-/** 2 seats × 39,99 PLN, the credit the mock preview returns for the decrease. */
-const CREDIT = '79,98';
+/** 1 seat × 39,99 PLN: the mock preview's amount due for the increase. */
+const AMOUNT_DUE = '39,99';
 
 const COPY = {
   heading: 'Licencje miejsc',
@@ -60,12 +67,17 @@ const COPY = {
   dialogTitle: 'Zmień liczbę płatnych miejsc',
   paidNow: 'Płatne miejsca teraz',
   newPaid: 'Nowa liczba płatnych miejsc',
-  creditLabel: 'Uznanie na następnej fakturze',
-  confirm: 'Potwierdź zmianę',
+  amountLabel: 'Do zapłaty dziś',
+  noCharge: 'Brak opłaty dziś',
+  staysUntil: /Zachowujesz te miejsca do/,
+  confirmDecrease: 'Zaplanuj zmniejszenie',
+  confirmIncrease: 'Zapłać i dodaj miejsca',
   success: 'Liczba płatnych miejsc została zmieniona.',
   changeSeats: 'Zmień liczbę miejsc',
   usageMonthColumn: 'Tokeny w tym miesiącu',
   usageQuotaColumn: 'Limit planu',
+  checkoutTitle: 'Dokończ płatność',
+  pay: /Zapłać/,
 } as const;
 
 interface Pool {
@@ -76,6 +88,7 @@ interface Pool {
   quantity: number;
   rightSizeTarget: number | null;
   overAssigned: boolean;
+  pendingQuantity: number | null;
 }
 
 interface Assignment {
@@ -151,22 +164,45 @@ async function resetSeats(page: Page): Promise<void> {
   }
 }
 
-/** One `ai_pro` pool at the case's paid count, unassigned. */
-async function ensurePool(page: Page): Promise<Pool> {
+/**
+ * One `ai_pro` pool at the case's paid count, unassigned. A fresh tenant has no
+ * pool, so the reset creates it. A previous run leaves 1 or 2 paid seats; the
+ * count is raised through the same completion the mock form posts, because a
+ * higher count is a paid change (a lower one is immediate).
+ */
+async function ensurePool(page: Page, tenant: QaTenant): Promise<Pool> {
+  const orgId = tenant.org?.id;
+  if (!orgId) throw new Error(`tenant ${tenant.case} has no organization`);
+
   const existing = (await call<Pool[]>(page, POOLS_URL)).find(
     (pool) => pool.planKey === SEAT_PLAN_KEY,
   );
-  if (existing) {
-    await call<{ status: string }>(page, `${POOLS_URL}/${existing.id}`, {
-      method: 'PATCH',
-      data: { total: PAID_SEATS },
-    });
-  } else {
+
+  if (!existing) {
     await call<Pool>(page, POOLS_URL, {
       method: 'POST',
       data: { planKey: SEAT_PLAN_KEY, quantity: PAID_SEATS },
     });
+  } else if (existing.total > PAID_SEATS) {
+    await call<{ status: string }>(page, `${POOLS_URL}/${existing.id}`, {
+      method: 'PATCH',
+      data: { total: PAID_SEATS },
+    });
+  } else if (existing.total < PAID_SEATS) {
+    await call<undefined>(page, MOCK_WEBHOOK_URL, {
+      method: 'POST',
+      data: {
+        type: 'checkout.session.completed',
+        session_id: `qa-reset-${crypto.randomUUID()}`,
+        plan_id: SEAT_PLAN_KEY,
+        org_id: orgId,
+        kind: 'pool_quantity',
+        pool_id: existing.id,
+        target_quantity: PAID_SEATS,
+      },
+    });
   }
+
   const pool = (await call<Pool[]>(page, POOLS_URL)).find(
     (candidate) => candidate.planKey === SEAT_PLAN_KEY,
   );
@@ -187,8 +223,8 @@ async function readPool(page: Page): Promise<Pool> {
   return pool;
 }
 
-test.describe('@case:MGR-SEAT-04 @area:MGR @prio:P2 right-sizing a paid seat count', () => {
-  test('the page proposes the assigned count, prices the decrease as a credit and writes the new paid count', async ({
+test.describe('@case:MGR-SEAT-04 @area:MGR @prio:P2 changing a paid seat count', () => {
+  test('the page proposes the assigned count, reduces it for free and pays to add a seat', async ({
     page,
   }) => {
     const pageErrors: string[] = [];
@@ -205,10 +241,10 @@ test.describe('@case:MGR-SEAT-04 @area:MGR @prio:P2 right-sizing a paid seat cou
 
     await signIn(page, tenant, 'manager', /\/manage$/);
     await resetSeats(page);
-    const pool = await ensurePool(page);
+    const pool = await ensurePool(page, tenant);
 
     // A licence pool can only rise through checkout, so the case seats one
-    // member and never buys: the pool is the paid count the case right-sizes.
+    // member and starts from the paid count the reset produced.
     const created = await page.request.post(ASSIGNMENTS_URL, {
       data: { userId: userId(tenant, 'student'), poolId: pool.id },
     });
@@ -243,7 +279,7 @@ test.describe('@case:MGR-SEAT-04 @area:MGR @prio:P2 right-sizing a paid seat cou
     ).toBeVisible();
     await expect(assignmentsCard).toContainText(SEAT_PLAN_NAME);
 
-    // ── Step 3: the dialog names a credit, not a negative charge ─────────────
+    // ── Step 3: the decrease costs nothing and names the renewal ─────────────
     await page.getByRole('button', { name: COPY.nudgeAction }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
@@ -252,12 +288,13 @@ test.describe('@case:MGR-SEAT-04 @area:MGR @prio:P2 right-sizing a paid seat cou
     await expect(dialog.getByText(String(PAID_SEATS), { exact: true }).first()).toBeVisible();
     await expect(dialog.getByText(COPY.newPaid)).toBeVisible();
     await expect(dialog.getByText(String(ASSIGNED_SEATS), { exact: true }).first()).toBeVisible();
-    await expect(dialog.getByText(COPY.creditLabel)).toBeVisible();
-    await expect(dialog).toContainText(CREDIT);
-    await expect(dialog).not.toContainText(`-${CREDIT}`);
+    await expect(dialog.getByText(COPY.amountLabel)).toBeVisible();
+    // No refund and no credit: the decrease is free today.
+    await expect(dialog.getByText(COPY.noCharge)).toBeVisible();
+    await expect(dialog.getByText(COPY.staysUntil)).toBeVisible();
 
-    // ── Step 4: confirming writes the paid count ─────────────────────────────
-    await dialog.getByRole('button', { name: COPY.confirm }).click();
+    // ── Step 4: confirming writes the paid count (mock applies it now) ───────
+    await dialog.getByRole('button', { name: COPY.confirmDecrease }).click();
     await expect(page.getByText(COPY.success)).toBeVisible();
     await expect(dialog).toHaveCount(0);
 
@@ -277,15 +314,37 @@ test.describe('@case:MGR-SEAT-04 @area:MGR @prio:P2 right-sizing a paid seat cou
       'true',
     );
 
-    // ── Step 5: the seated member keeps the licence ──────────────────────────
+    // ── Step 5: adding a seat is paid before the count moves ─────────────────
+    await page.locator(`#seat-quantity-${SEAT_PLAN_KEY}`).fill('2');
+    await tierCard.getByRole('button', { name: COPY.changeSeats }).click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText(COPY.amountLabel)).toBeVisible();
+    await expect(dialog).toContainText(AMOUNT_DUE);
+    // The higher count is not shown yet: the payment comes first.
+    expect((await readPool(page)).total).toBe(ASSIGNED_SEATS);
+
+    await dialog.getByRole('button', { name: COPY.confirmIncrease }).click();
+    await expect(page).toHaveURL(/\/checkout\?kind=pool_quantity/);
+    await expect(page.getByText(COPY.checkoutTitle)).toBeVisible();
+    await page.locator('#cardNumber').fill('4242 4242 4242 4242');
+    await page.locator('#expiry').fill('12/30');
+    await page.locator('#cvc').fill('123');
+    await page.locator('#cardName').fill('QA Manager');
+    await page.getByRole('button', { name: COPY.pay }).click();
+
+    await expect(page).toHaveURL(/\/manage\/seats$/, { timeout: 30_000 });
+    await expect.poll(async () => (await readPool(page)).total).toBe(2);
+    expect(await readPool(page)).toMatchObject({ total: 2, assigned: ASSIGNED_SEATS });
+
+    // ── Step 6: the seated member keeps the licence ──────────────────────────
     await signOut(page);
     await signIn(page, tenant, 'student', /\/app$/);
     const memberPlan = await call<PlanInfo>(page, '/api/v1/me/plan');
     expect(memberPlan.key, 'the seat is still the effective plan').toBe(SEAT_PLAN_KEY);
-    expect(memberPlan.limits.max_ai_tokens_per_day, 'the tier quota survives the decrease').toBe(
+    expect(memberPlan.limits.max_ai_tokens_per_day, 'the tier quota survives the change').toBe(
       300_000,
     );
 
-    expect(pageErrors, 'uncaught page errors while right-sizing').toEqual([]);
+    expect(pageErrors, 'uncaught page errors while changing the seat count').toEqual([]);
   });
 });
