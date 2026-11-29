@@ -6,6 +6,7 @@ import { gradableQuestionCounts } from '@studiq/server/lib/gradable-questions';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
+import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import {
   MIN_PROBLEM_QUESTION_ANSWERS,
@@ -246,8 +247,13 @@ export class StatsService {
     // dividing by it makes this page disagree with the review headline for the
     // same attempt (#619). Assignment attempts stay teacher-graded in points and
     // never enter this lookup.
+    //
+    // The count reads with the service role: a sealed item's `questions` row is hidden from the
+    // caller (R1), so the caller's client would drop the whole attempt from the aggregate while
+    // its score stays (#1596). The ids above came from `.eq('user_id', ctx.userId)`, so ownership
+    // is already established; only counts leave this call.
     const gradable = await gradableQuestionCounts(
-      supabase,
+      createServiceClient(),
       scoredAttempts
         .filter((attempt) => !attempt.is_assignment_attempt)
         .map((attempt) => attempt.id),
