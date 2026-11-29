@@ -34,10 +34,10 @@ own tenant and never the legacy accounts.
 
 - Profile: `content` (`__tests__/qa/profiles/EDU-REP-01.json`) — one organization, the default
   group `G1`, and one account per account type: `manager` (org `admin`, group `teacher`),
-  `teacher` (account type `educator`, org `member` — the case's T1) and `student`
+  `teacher` (account type `educator`, org `teacher` — the case's T1) and `student`
   (org `member`, member of `G1` — the case's S1), plus `teacher2` (account type
-  `educator`, org `member`, no group role) whose inbox is empty, so the spec can tell
-  the truly empty list from a filtered one.
+  `educator`, org `member`, group role `member`, not `teacher`) whose inbox is empty,
+  so the spec can tell the truly empty list from a filtered one.
 - Seed: `bun scripts/qa-tenant.ts EDU-REP-01 --fresh` — a fresh run suffix per independent
   run, so every run gets its own org/group/users from
   `tenantKey('qa/cases/EDU-REP-01.md', 'EDU-REP-01#<suffix>', 'qa-shared')` +
@@ -77,8 +77,33 @@ own tenant and never the legacy accounts.
 ## Steps
 
 1. Zaloguj się jako teacher1 i otwórz /edu/reports.
+2. W polu wyszukiwania wpisz `zz`.
+3. Kliknij „Wyczyść filtry”.
+4. Ustaw filtr statusu na „Rozwiązane”.
+5. Przy statusie „Rozwiązane” wpisz w wyszukiwanie `zz`.
+6. Kliknij „Wyczyść filtry” i odśwież stronę.
+7. Wyloguj się, zaloguj jako teacher2 (konto bez zgłoszeń) i otwórz /edu/reports.
 
 ## Expected result
 
 - Opis „Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.” i lista zgłoszeń z treścią, autorem, datą.
 - Plakietka nieprzeczytanych przy „Zgłoszenia” w menu.
+- Krok 2 (asercja rozstrzygająca): lista jest pusta, a zamiast kopii zbioru widnieje
+  „Nie znaleziono zgłoszeń dla „zz”” z przyciskiem „Wyczyść filtry”. Wyszukiwanie nie
+  jest filtrem, więc zdań „Brak zgłoszeń spełniających wybrane filtry” i „Nie
+  znaleziono zgłoszeń dla wybranych filtrów” nie ma. Zgłoszenie nadal jest zapisane:
+  `GET /api/v1/question-reports` je zwraca.
+- Krok 3: wiersz zgłoszenia wraca, a pole wyszukiwania jest puste.
+- Krok 4 (asercja rozstrzygająca): przy statusie „Rozwiązane” lista mówi „Nie
+  znaleziono zgłoszeń dla wybranych filtrów” i daje „Wyczyść filtry”; zdania
+  o wyszukiwaniu nie ma.
+- Krok 5 (asercja rozstrzygająca): gdy działają oba warunki, kopia nazywa
+  wyszukiwanie — „Nie znaleziono zgłoszeń dla „zz””.
+- Krok 6: jedno „Wyczyść filtry” zeruje wyszukiwanie i filtr statusu (wraca
+  „Wszystkie”), wiersz wraca, a odświeżenie pokazuje ten sam stan — filtr statusu
+  jest zapisywany.
+- Krok 7 (kontrola): konto bez zgłoszeń zachowuje kopię zbioru — „Brak zgłoszeń”
+  i „Tu pojawią się zgłoszenia nieprawidłowości pytań.” — i nie daje „Wyczyść
+  filtry”.
+- W interfejsie angielskim te same stany brzmią „No reports found for "zz"”, „No
+  reports found for the selected filters”, „Clear filters” i „No reports”.

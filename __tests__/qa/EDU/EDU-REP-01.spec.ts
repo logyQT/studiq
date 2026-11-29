@@ -18,8 +18,8 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  * from `__tests__/qa/profiles/EDU-REP-01.json` (`content`): one organization, the
  * default group `G1`, and a `manager` (org `admin`, group `teacher`), an educator
  * (`teacher` — the case's T1) and a `student` (the case's S1, member of `G1`), plus a
- * second educator (`teacher2`, org `member`, no group role) who owns no report and
- * therefore sees the genuinely empty list. Every id derives from
+ * second educator (`teacher2`, org `member`, group role `member`, not `teacher`) who
+ * owns no report and therefore sees the genuinely empty list. Every id derives from
  * `tenantKey('qa/cases/EDU-REP-01.md',
  * 'EDU-REP-01#<suffix>', 'qa-shared')` + `tenantId(key, entity)`; nothing global is
  * read or written (no admin setting, feature flag, plan, platform stat, singleton
@@ -47,8 +47,8 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  *    agree with the screen: the report is addressed to this educator, belongs to the
  *    student and is unread.
  *
- * Filter states (#1593), walked on `fix/reports-no-results-copy`, production build at
- * :3000, pl then en:
+ * Filter states (#1593), walked 2026-11-29 on `fix/reports-no-results-copy`, production
+ * build at :3000, pl then en:
  * 1. A search `zz` with every status draws „Nie znaleziono zgłoszeń dla „zz”” /
  *    `No reports found for "zz"`. The hand-rolled sentence „Brak zgłoszeń
  *    spełniających wybrane filtry” and the filters variant are absent.
@@ -61,9 +61,9 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  *    nieprawidłowości pytań.” / `No reports` + `Question issue reports will show up
  *    here.` and offers no reset.
  *
- * Mutation (proves this spec can fail): restore the hand-rolled branch — the old
- * `reports-list-screen.tsx` and the two removed catalogue keys — rebuild and run
- * this spec. „the list names the search that hid the report” fails: it finds no
+ * Mutation (2026-11-29, proves this spec can fail): restore the hand-rolled branch —
+ * the old `reports-list-screen.tsx` and the two removed catalogue keys — rebuild and
+ * run this spec. „the list names the search that hid the report” fails: it finds no
  * `Nie znaleziono zgłoszeń dla „zz”`, and the snapshot shows „Brak zgłoszeń
  * spełniających wybrane filtry” with `zz` in the box. Result: KILLED; the restored
  * build passes 2/2 twice.
@@ -465,8 +465,11 @@ test.describe('@case:EDU-REP-01 @area:EDU @prio:P2 educator report inbox', () =>
 
     // ── An educator with no reports keeps the collection copy ───────────────
     await page.context().clearCookies();
-    await loginAs(page, tenant, 'teacher2', { locale: 'pl', waitFor: /\/app(\/|$)/ });
+    // The login landing follows the account's permission map, so the test asserts
+    // only the page it opens.
+    await loginAs(page, tenant, 'teacher2', { locale: 'pl' });
     await page.goto('/edu/reports');
+    await expect(page).toHaveURL(/\/edu\/reports$/);
     await expect(page.getByText(COPY.emptyTitle, { exact: true })).toBeVisible();
     await expect(page.getByText(COPY.emptyDescription, { exact: true })).toBeVisible();
     await expect(
@@ -496,8 +499,9 @@ test.describe('@case:EDU-REP-01 @area:EDU @prio:P2 educator report inbox', () =>
     await expect(row).toHaveCount(1);
 
     await page.context().clearCookies();
-    await loginAs(page, tenant, 'teacher2', { locale: 'en', waitFor: /\/app(\/|$)/ });
+    await loginAs(page, tenant, 'teacher2', { locale: 'en' });
     await page.goto('/edu/reports');
+    await expect(page).toHaveURL(/\/edu\/reports$/);
     await expect(page.getByText(EN.emptyTitle, { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: EN.clearFilters })).toHaveCount(0);
 
