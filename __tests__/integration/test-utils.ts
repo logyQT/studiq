@@ -56,21 +56,40 @@ export function latestShippedFunction(name: string, migrationsDir = 'supabase/mi
   const files = readdirSync(migrationsDir)
     .filter((file) => file.endsWith('.sql'))
     .toSorted();
+  // SQL keywords are case-insensitive and the migrations write them both ways, so the header
+  // match ignores case. Every later search runs case-sensitive against the original source:
+  // folding it could change its length on a non-ASCII character and move the offsets the slice
+  // uses.
+  const header = new RegExp(`create or replace function public\\.${escapeRegExp(name)}\\(`, 'gi');
   let latest: string | null = null;
   for (const file of files) {
     const source = readFileSync(join(migrationsDir, file), 'utf8');
-    const needle = `create or replace function public.${name}(`;
-    let start = source.indexOf(needle);
-    while (start >= 0) {
-      const bodyStart = source.indexOf('$$', start);
-      const bodyEnd = source.indexOf('$$;', bodyStart + 2);
-      if (bodyEnd < 0) throw new Error(`${file} has an unterminated ${name}() body`);
-      latest = source.slice(start, bodyEnd + 3);
-      start = source.indexOf(needle, bodyEnd);
+    header.lastIndex = 0;
+    let match = header.exec(source);
+    while (match !== null) {
+      // A body can be quoted with `$$` or with a named tag such as `$function$`, so the closing
+      // tag is the opening tag again, followed by optional whitespace and the statement's `;`
+      // (`$function$\n;` occurs in the corpus).
+      const open = /\$([A-Za-z_]*)\$/g;
+      open.lastIndex = match.index + match[0].length;
+      const tag = open.exec(source)?.[0];
+      if (tag === undefined) throw new Error(`${file} has an unterminated ${name}() body`);
+      const close = new RegExp(`${escapeRegExp(tag)}\\s*;`, 'g');
+      close.lastIndex = open.lastIndex;
+      const end = close.exec(source);
+      if (end === null) throw new Error(`${file} has an unterminated ${name}() body`);
+      const bodyEnd = end.index + end[0].length;
+      latest = source.slice(match.index, bodyEnd);
+      header.lastIndex = bodyEnd;
+      match = header.exec(source);
     }
   }
   if (latest === null) throw new Error(`no migration defines public.${name}()`);
   return latest;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function mockCookies(cookieMap?: Record<string, string>) {
