@@ -92,6 +92,8 @@ bun scripts/qa-tenant.ts MGR-SEAT-01 --fresh
 - Po zapłacie strona wraca na `/manage/seats`, a pula na liście ma 3 wykupione,
   0 przydzielonych, 3 dostępne; wiersz nosi przyjazną nazwę licencji „StudiQ AI Lite”.
 - Kupiona licencja ma nadal edytowalne pole „Liczba miejsc”, a zamiast „Kup miejsca”
-  przycisk „Zmień liczbę miejsc” (zmiana liczby płatnych miejsc, #1511 PR4).
+  przycisk „Zmień liczbę miejsc” (zmiana liczby płatnych miejsc, #1511 PR4). Przy
+  obecnej liczbie miejsc kontrolka jest widoczna, ale nieaktywna (`aria-disabled`)
+  i podpowiada „To jest obecna liczba miejsc.”; inna liczba ją odblokowuje.
 - `POST` z ilością 0 lub ujemną zwraca **422** `UNPROCESSABLE_ENTITY` i nie zmienia puli
   (nadal 3 / 0).

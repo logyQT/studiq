@@ -71,6 +71,7 @@ const COPY = {
   buySeats: 'Kup miejsca',
   quantity: 'Liczba miejsc',
   changeSeats: 'Zmień liczbę miejsc',
+  changeSeatsCurrent: 'To jest obecna liczba miejsc.',
   checkoutTitle: 'Dokończ płatność',
   summaryTitle: 'Podsumowanie zamówienia',
   cardNumber: 'Numer karty',
@@ -209,9 +210,19 @@ test('the manager buys three Lite seats through the mock checkout form', async (
   expect(pools[0]).toMatchObject({ planKey: PLAN_KEY, total: QUANTITY, assigned: 0 });
 
   // A bought tier keeps its quantity editable and swaps the buy action for the
-  // paid-count change (#1511 PR4, operator decision 1).
-  await expect(liteCard.getByRole('button', { name: COPY.changeSeats })).toBeEnabled();
+  // paid-count change (#1511 PR4, operator decision 1). At the current count the
+  // control is visible but `aria-disabled` — Playwright reports it as disabled —
+  // and it names the current count; a different count makes it actionable.
+  const changeButton = liteCard.getByRole('button', { name: COPY.changeSeats });
+  await expect(changeButton).toBeVisible();
+  await expect(changeButton).toHaveAttribute('aria-disabled', 'true');
+  await changeButton.hover();
+  await expect(page.getByRole('tooltip')).toHaveText(COPY.changeSeatsCurrent);
   await expect(liteCard.getByLabel(COPY.quantity)).toHaveValue(String(QUANTITY));
+  await liteCard.getByLabel(COPY.quantity).fill(String(QUANTITY + 1));
+  await expect(changeButton).toBeEnabled();
+  await expect(changeButton).not.toHaveAttribute('aria-disabled', 'true');
+  await liteCard.getByLabel(COPY.quantity).fill(String(QUANTITY));
 
   // --- Step 2: quantities 0 and negative are refused ------------------------
   for (const invalidQuantity of [0, -2]) {

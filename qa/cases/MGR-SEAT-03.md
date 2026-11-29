@@ -82,8 +82,9 @@ bun scripts/qa-tenant.ts MGR-SEAT-03 --fresh
 ## Walk observations (qa-env-1, shared app :3010 / DB :54421, pl)
 
 - `/manage/seats` ma nagłówek „Licencje miejsc” i dwie karty: „Pule miejsc” (kolumny
-  „Plan / Wykupione / Przydzielone / Dostępne”) oraz „Przydziały” (kolumny „Członek /
-  Plan / Przydzielone od / Akcje”). W toolbarze jest przycisk „Przydziel miejsce”; przycisku
+  „Plan / Wykupione / Przydzielone / Dostępne”) oraz „Przydziały” (kolumny
+  „Członek / Plan / Tokeny dzisiaj / Tokeny w tym miesiącu / Limit planu /
+  Przydzielone od / Akcje”). W toolbarze jest przycisk „Przydziel miejsce”; przycisku
   „Kup miejsca” wtedy nie było (PR3 go przywrócił na kartach licencji, a PR4 zastępuje go
   „Zmień liczbę miejsc” na kupionej licencji).
 - Wiersz przydziału pokazuje imię i nazwisko członka (nie e-mail), plan miejsca i datę

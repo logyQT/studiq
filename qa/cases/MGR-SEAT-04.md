@@ -4,7 +4,7 @@
 - priority: P2 ważny
 - module: MGR – Panel managera organizacji (/manage)
 - section: Licencje / miejsca (/manage/seats)
-- prereqs: MGR-SEAT-01, MGR-SEAT-02
+- prereqs: MGR-SEAT-02
 - source: #1511 PR4
 
 ## Intent
