@@ -2820,7 +2820,7 @@
     "page_of": "Page {page} of {pages}",
     "previous_page": "Previous page",
     "next_page": "Next page",
-    "no_results": "No questions match the filters.",
+    "no_results_subject": "questions",
     "create_flashcard_title": "Create a flashcard from this question"
   },
   "HeldNotice": {

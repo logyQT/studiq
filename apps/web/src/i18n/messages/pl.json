@@ -2801,7 +2801,7 @@
     "page_of": "Strona {page} z {pages}",
     "previous_page": "Poprzednia strona",
     "next_page": "Następna strona",
-    "no_results": "Brak pytań pasujących do filtrów.",
+    "no_results_subject": "pytań",
     "create_flashcard_title": "Utwórz fiszkę z tego pytania"
   },
   "HeldNotice": {
