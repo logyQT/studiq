@@ -1105,7 +1105,8 @@
     "suspended": "Suspended",
     "deck_suspended_notice": "This deck is suspended. Cards in this deck won't appear in your practice sessions or stats.",
     "optional": "(optional)",
-    "deck_save_failed": "Failed to save deck"
+    "deck_save_failed": "Failed to save deck",
+    "no_results_subject": "flashcards"
   },
   "EduFlashcardStatsPage": {
     "title": "Flashcard Statistics",
@@ -1780,7 +1781,8 @@
     "back_label": "Back Side (Answer)",
     "front_label": "Front Side (Question)",
     "optional": "(optional)",
-    "deck_save_failed": "Failed to save deck"
+    "deck_save_failed": "Failed to save deck",
+    "no_results_subject": "flashcards"
   },
   "AppFlashcardTopicsPage": {
     "title": "Topics Manager",

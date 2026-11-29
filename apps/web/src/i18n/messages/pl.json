@@ -1087,7 +1087,8 @@
     "suspended": "Zawieszona",
     "deck_suspended_notice": "Ta talia jest zawieszona. Fiszki z tej talii nie będą wyświetlane w sesjach nauki ani statystykach.",
     "optional": "(opcjonalnie)",
-    "deck_save_failed": "Nie udało się zapisać talii"
+    "deck_save_failed": "Nie udało się zapisać talii",
+    "no_results_subject": "fiszek"
   },
   "EduFlashcardStatsPage": {
     "title": "Statystyki fiszek",
@@ -1762,7 +1763,8 @@
     "back_label": "Tył (Odpowiedź)",
     "front_label": "Przód (Pytanie)",
     "optional": "(opcjonalnie)",
-    "deck_save_failed": "Nie udało się zapisać talii"
+    "deck_save_failed": "Nie udało się zapisać talii",
+    "no_results_subject": "fiszek"
   },
   "AppFlashcardTopicsPage": {
     "title": "Menedżer Tematów",
