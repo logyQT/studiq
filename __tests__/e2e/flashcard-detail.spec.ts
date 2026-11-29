@@ -46,7 +46,15 @@ test.describe('Flashcard Deck Detail', () => {
     const searchInput = page.getByPlaceholder(t('EduDeckViewPage.search_placeholder'));
     await expect(searchInput).toBeVisible();
     await searchInput.fill('nonexistent-card-xyz');
-    await expect(page.getByText(t('EduDeckViewPage.no_flashcards'))).toBeVisible();
+
+    // A search that hides every card names the search; it never claims the deck is empty.
+    const clearFilters = page.getByRole('button', { name: t('EmptyStates.clear_filters') });
+    await expect(clearFilters).toBeVisible();
+    await expect(page.getByText(t('EduDeckViewPage.no_flashcards'))).toHaveCount(0);
+
+    await clearFilters.click();
+    await expect(searchInput).toHaveValue('');
+    await expect(page.getByText('Card 1-1 front').filter({ visible: true }).first()).toBeVisible();
   });
 
   test('topic filter shows when topics exist', async ({ page }) => {
