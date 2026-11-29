@@ -43,7 +43,13 @@ interface QuestionTableProps {
   page: number;
   pageSize: number;
   onPageChange: (page: number) => void;
+  /** The text in the box; it echoes every keystroke as typed. */
   search: string;
+  /**
+   * The search the rows answer, not the text in the box: the parent debounces, so this lags
+   * `search` and the empty view must be judged by it.
+   */
+  appliedSearch: string;
   onSearchChange: (value: string) => void;
   typeFilter: string;
   onTypeFilterChange: (value: string) => void;
@@ -95,6 +101,7 @@ export function QuestionTable({
   pageSize,
   onPageChange,
   search,
+  appliedSearch,
   onSearchChange,
   typeFilter,
   onTypeFilterChange,
@@ -117,9 +124,13 @@ export function QuestionTable({
   // "nothing here yet, create the first one" copy — not even the read-only variant of it.
   const emptyView = resolveListEmptyView({
     visibleCount: questions.length,
-    query: search,
+    query: appliedSearch,
     activeFilters: typeFilter === 'all' ? 0 : 1,
   });
+  // A reset clears the box at once and the request follows after the parent's debounce, so the
+  // applied search is still the old one for that window; once it flips, the previous empty page
+  // stays on screen until the response lands. Neither window may print the empty-bank copy.
+  const emptyCopySettled = !(isFetching && emptyView.kind === 'collection-empty');
 
   function toggleSort(field: string) {
     if (sortBy === field) {
@@ -281,9 +292,9 @@ export function QuestionTable({
                 </TableCell>
               </TableRow>
             )}
-            {!isError && questions.length === 0 && (
+            {!isError && questions.length === 0 && emptyCopySettled && (
               <TableRow>
-                <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
+                <TableCell colSpan={5} className="p-0">
                   {emptyView.kind === 'no-results' ? (
                     <NoResultsState
                       query={emptyView.query}
@@ -292,7 +303,9 @@ export function QuestionTable({
                       compact
                     />
                   ) : (
-                    (emptyText ?? t('no_questions'))
+                    <p className="py-8 text-center text-muted-foreground">
+                      {emptyText ?? t('no_questions')}
+                    </p>
                   )}
                 </TableCell>
               </TableRow>

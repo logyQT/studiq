@@ -307,6 +307,7 @@ export function QuestionBankDetailScreen({
         pageSize={QUESTIONS_PAGE_SIZE}
         onPageChange={setPage}
         search={search}
+        appliedSearch={debouncedSearch}
         onSearchChange={(value) => {
           setSearch(value);
           setPage(1);

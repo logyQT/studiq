@@ -50,6 +50,10 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * Mutation (proves this spec can fail): drop `query` and `activeFilters` from
  * the table's `resolveListEmptyView` call and rebuild. „Nie znaleziono pytań dla
  * wybranych filtrów” fails with `element(s) not found`. Result: KILLED.
+ * The reset guard fails on its own when the table is fed the text in the box
+ * instead of the debounced search (`appliedSearch={search}`): 12 of ~24 samples
+ * show the empty-bank copy, and „the empty-bank copy never flashes while a reset
+ * is pending” fails. Result: KILLED.
  */
 
 const CASE = 'EDU-Q-03';
@@ -201,6 +205,26 @@ function watchPage(page: Page) {
   return { pageErrors, failedDocuments };
 }
 
+/**
+ * How many of the ~24 samples taken 25 ms apart in the next 600 ms show `text` inside the
+ * table. A reset clears the box at once while the request waits for the parent's debounce, so
+ * the copy can flash for ~300 ms; an auto-retrying assertion cannot see that (#1591).
+ */
+async function countCellCopyWhile(page: Page, text: string, act: () => Promise<void>) {
+  const sampling = page.evaluate(async (copy) => {
+    let seen = 0;
+    const deadline = performance.now() + 600;
+    while (performance.now() < deadline) {
+      const cell = document.querySelector('table tbody')?.textContent ?? '';
+      if (cell.includes(copy)) seen += 1;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    return seen;
+  }, text);
+  await act();
+  return sampling;
+}
+
 test.describe('@case:EDU-Q-03 @area:EDU @prio:P2 true/false question', () => {
   test('creates a Prawda/Fałsz question with exactly two options and one correct answer', async ({
     page,
@@ -350,8 +374,12 @@ test.describe('@case:EDU-Q-03 @area:EDU @prio:P2 true/false question', () => {
     await expect(page.getByText(COPY.noQuestions, { exact: true })).toHaveCount(0);
     await expect(clearFilters).toBeVisible();
 
-    // The reset clears the search.
-    await clearFilters.click();
+    // The reset clears the search. Across the window before the request settles the cell
+    // must not print the empty-bank copy, which is the wrong-copy bug of #1591.
+    const emptyCopySamples = await countCellCopyWhile(page, COPY.noQuestions, () =>
+      clearFilters.click(),
+    );
+    expect(emptyCopySamples, 'the empty-bank copy never flashes while a reset is pending').toBe(0);
     await expect(search).toHaveValue('');
     await expect(questionRow(page)).toHaveCount(1);
 
