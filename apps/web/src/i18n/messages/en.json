@@ -2820,8 +2820,10 @@
     "page_of": "Page {page} of {pages}",
     "previous_page": "Previous page",
     "next_page": "Next page",
-    "no_results": "No questions match the filters.",
-    "create_flashcard_title": "Create a flashcard from this question",
+    "no_results_subject": "questions",
+    "create_flashcard_title": "Create a flashcard from this question"
+  },
+  "HeldNotice": {
     "held_notice_until": "{count, plural, one {# question is held} other {# questions are held}} for your assessment until {date}.",
     "held_notice_released": "{count, plural, one {# question is held} other {# questions are held}} for your assessment until it is released."
   },

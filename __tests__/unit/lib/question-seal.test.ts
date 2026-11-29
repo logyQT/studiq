@@ -3,6 +3,7 @@ import {
   callerIsLearnerOnAssignment,
   emptySeal,
   heldNotice,
+  heldNoticeForIds,
   isWindowOpen,
   sealFor,
   sealedIdFilter,
@@ -174,6 +175,25 @@ describe('derived item reservation', () => {
       heldCount: 0,
       heldUntil: null,
     });
+  });
+
+  it('counts only the held items of an explicit set, across banks (#1209)', () => {
+    const attemptItems = ['q-1', 'q-2', 'q-3'];
+    const notice = heldNoticeForIds(
+      seal([
+        ['q-1', 'bank-1', '2026-11-15T10:00:00Z'],
+        ['q-2', 'bank-2', '2026-11-16T10:00:00Z'],
+        ['q-4', 'bank-1', '2026-11-20T10:00:00Z'],
+      ]),
+      attemptItems,
+    );
+    expect(notice).toEqual({ heldCount: 2, heldUntil: '2026-11-16T10:00:00Z' });
+  });
+
+  it('reports nothing when the set holds no sealed item', () => {
+    expect(
+      heldNoticeForIds(seal([['q-9', 'bank-1', '2026-11-15T10:00:00Z']]), ['q-1', 'q-2']),
+    ).toEqual({ heldCount: 0, heldUntil: null });
   });
 
   it('hands the query an exclusion list, and nothing when the set is empty', () => {
