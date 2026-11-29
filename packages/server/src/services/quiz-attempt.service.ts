@@ -408,7 +408,7 @@ export class QuizAttemptService {
     let heldFields: {
       heldCount: number;
       heldUntil: string | null;
-      gradable_questions: number;
+      gradable_questions?: number;
     } | null = null;
     if (isCompleted) {
       if (attempt.assignment_id) {
@@ -440,26 +440,34 @@ export class QuizAttemptService {
             .map((question) => question.id),
         });
         if (isFailure(exposed)) return exposed;
+      }
+    }
 
-        // A practice attempt keeps its live items, so an assessment that seals one of them hides
-        // the row from the caller's read (R1). The review withholds it and says how many are held,
-        // instead of serving an empty list that looks like an attempt without questions (R4, #1209).
-        //
-        // A held item is a served item this read lost, so when the caller still sees every served
-        // id nothing is held and the seal queries are skipped. A deleted item also lowers the
-        // visible count; the seal then finds it unheld, which is slower but still correct.
-        const served = await readServedQuestionIds(supabase, attempt.id);
-        if (isFailure(served)) return served;
-        if (served.data.size !== questionRows.length) {
-          const seal = await sealFor(ctx);
-          if (isFailure(seal)) return seal;
-          const held = heldNoticeForIds(seal.data, served.data);
-          if (held.heldCount > 0) {
-            // The seal also hides the held types, so the served denominator must read them with
-            // the service role. Only the count leaves the server; no item or key does (R4).
+    // A practice attempt keeps its live items, so an assessment that seals one of them hides that
+    // row from the caller's read (R1) — while the attempt runs and in its review. Both report the
+    // held items through the one seal path, instead of serving a shorter list with no explanation
+    // (R4, #1209, #1595). The attempt still runs: the item comes back when the window closes or the
+    // teacher releases it, and the denominator stays the served one.
+    //
+    // A held item is a served item this read lost, so when the caller still sees every served id
+    // nothing is held and the seal queries are skipped. A deleted item also lowers the visible
+    // count; the seal then finds it unheld, which is slower but still correct.
+    if (!attempt.assignment_id) {
+      const served = await readServedQuestionIds(supabase, attempt.id);
+      if (isFailure(served)) return served;
+      if (served.data.size !== questionRows.length) {
+        const seal = await sealFor(ctx);
+        if (isFailure(seal)) return seal;
+        const held = heldNoticeForIds(seal.data, served.data);
+        if (held.heldCount > 0) {
+          heldFields = held;
+          // The completed review's denominator counts the held items too, so it reads the served
+          // types with the service role. Only the count leaves the server (R4), and a running
+          // attempt has no denominator to report.
+          if (isCompleted) {
             const gradable = await gradableQuestionCounts(createServiceClient(), [attempt.id]);
             if (isFailure(gradable)) return gradable;
-            heldFields = { ...held, gradable_questions: gradable.data.get(attempt.id) ?? 0 };
+            heldFields.gradable_questions = gradable.data.get(attempt.id) ?? 0;
           }
         }
       }
@@ -492,6 +500,16 @@ export class QuizAttemptService {
     } else {
       // A running attempt resumes from the autosaved draft, not from graded rows.
       Object.assign(answerObj, readDraftAnswers(draftAnswers));
+    }
+
+    // Only the items this read renders may name an answer. The seal hides the held item rows, but
+    // nothing removes the answers already stored for them, so a review or a resume would otherwise
+    // carry the selection, the score and the teacher's feedback of an item it does not show (R4,
+    // #1597). One filter covers the practice review, the resumed practice draft and the assignment
+    // review after its close.
+    const renderedIds = new Set(questions.map((question) => question.id));
+    for (const questionId of Object.keys(answerObj)) {
+      if (!renderedIds.has(questionId)) delete answerObj[questionId];
     }
 
     // A resumed attempt shows the photos it already has (#1544): a photo is saved by its own

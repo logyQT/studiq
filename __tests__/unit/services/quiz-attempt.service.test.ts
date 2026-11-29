@@ -38,6 +38,10 @@ const assignmentPoints = vi.hoisted(() => ({
   fail: false,
 }));
 
+// The practice-review seal intersects the caller's seal with the ids the attempt was served
+// (#1595); a fixture that names an answer also serves that item.
+const servedQuestionIds = vi.hoisted(() => new Set<string>());
+
 // `readAssignmentSnapshots` also reads with the service role now; each assignment test declares
 // the frozen items it serves here.
 const assignmentSnapshots = vi.hoisted(() => ({
@@ -64,9 +68,9 @@ vi.mock('@studiq/server/lib/assignment-snapshot', async (importOriginal) => {
       Promise.resolve({ success: true as const, data: new Map(assignmentSnapshots.rows) }),
     ),
     // The practice-review seal intersects the caller's seal with these ids; an unheld fixture
-    // serves none, so the held branch stays out of these fixtures.
+    // serves exactly the items its question rows name, so the held branch stays out.
     readServedQuestionIds: vi.fn(() =>
-      Promise.resolve({ success: true as const, data: new Set<string>() }),
+      Promise.resolve({ success: true as const, data: new Set(servedQuestionIds) }),
     ),
     readAssignmentPoints: vi.fn(() =>
       Promise.resolve(
@@ -386,6 +390,7 @@ describe('QuizAttemptService', () => {
     assignmentPoints.points = new Map();
     assignmentPoints.fail = false;
     assignmentSnapshots.rows = [];
+    servedQuestionIds.clear();
     mock = mockSupabaseClient();
     serviceClient.current = mock;
     service = new QuizAttemptService(() => Promise.resolve(mock));
@@ -745,8 +750,23 @@ describe('QuizAttemptService', () => {
       };
 
       mock.from.mockReturnValueOnce(qb(attempt));
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            order_index: 0,
+            question_id: 'q-1',
+            questions: { id: 'q-1', question_answers: [{ id: 'ans-1' }] },
+          },
+          {
+            order_index: 1,
+            question_id: 'q-2',
+            questions: { id: 'q-2', type: 'open', question_answers: [] },
+          },
+        ]),
+      );
       mock.from.mockReturnValueOnce(qb([]));
-      mock.from.mockReturnValueOnce(qb([]));
+      servedQuestionIds.add('q-1');
+      servedQuestionIds.add('q-2');
 
       const result = await service.getById('a-1', ctx);
 
@@ -774,8 +794,17 @@ describe('QuizAttemptService', () => {
       };
 
       mock.from.mockReturnValueOnce(qb(attempt));
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            order_index: 0,
+            question_id: 'q-1',
+            questions: { id: 'q-1', question_answers: [{ id: 'ans-1' }] },
+          },
+        ]),
+      );
       mock.from.mockReturnValueOnce(qb([]));
-      mock.from.mockReturnValueOnce(qb([]));
+      servedQuestionIds.add('q-1');
 
       const result = await service.getById('a-1', ctx);
 
@@ -796,7 +825,15 @@ describe('QuizAttemptService', () => {
       };
 
       mock.from.mockReturnValueOnce(qb(attempt));
-      mock.from.mockReturnValueOnce(qb([]));
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            order_index: 0,
+            question_id: 'q-1',
+            questions: { id: 'q-1', question_answers: [{ id: 'ans-1' }] },
+          },
+        ]),
+      );
       mock.from.mockReturnValueOnce(
         qb([
           {
@@ -807,6 +844,7 @@ describe('QuizAttemptService', () => {
           },
         ]),
       );
+      servedQuestionIds.add('q-1');
 
       const result = await service.getById('a-1', ctx);
 
@@ -824,7 +862,15 @@ describe('QuizAttemptService', () => {
       };
 
       mock.from.mockReturnValueOnce(qb(attempt));
-      mock.from.mockReturnValueOnce(qb([]));
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            order_index: 0,
+            question_id: 'q-1',
+            questions: { id: 'q-1', question_answers: [{ id: 'ans-1' }] },
+          },
+        ]),
+      );
       mock.from.mockReturnValueOnce(
         qb([
           {
@@ -835,6 +881,7 @@ describe('QuizAttemptService', () => {
           },
         ]),
       );
+      servedQuestionIds.add('q-1');
 
       const result = await service.getById('a-1', ctx);
 
