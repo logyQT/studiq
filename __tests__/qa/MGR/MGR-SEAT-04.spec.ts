@@ -34,8 +34,9 @@ import { loadTenant, loginAs, type QaRole, type QaTenant } from '#test/qa/fixtur
  * 3. The decrease dialog says „Brak opłaty dziś”, names the date the current
  *    seats stay until, and never shows a credit.
  * 4. Confirming writes `total = 1` and the nudge disappears.
- * 5. An increase to 2 opens the hosted Checkout form, charges the prorated
- *    delta, and only then shows `total = 2`.
+ * 5. An increase to 2 opens the hosted Checkout form and only then shows
+ *    `total = 2`. The mock charges one full monthly price per added seat (the
+ *    simulation has no proration); the amount is the one the preview returned.
  * 6. The seated member keeps `ai.chat` and the `ai_pro` quota (300 000/day).
  *
  * Mutation (proves this spec can fail): `SeatService.poolView`,
@@ -55,7 +56,7 @@ const SEAT_PLAN_NAME = 'StudiQ AI Pro';
 const PAID_SEATS = 3;
 const ASSIGNED_SEATS = 1;
 
-/** 1 seat × 39,99 PLN: the mock preview's amount due for the increase. */
+/** 1 seat × 39,99 PLN: the mock preview's full-month amount for one added seat. */
 const AMOUNT_DUE = '39,99';
 
 const COPY = {
@@ -99,6 +100,7 @@ interface Assignment {
 
 interface PlanInfo {
   key: string;
+  priceMonthly: number;
   limits: Record<string, number>;
 }
 
@@ -320,6 +322,20 @@ test.describe('@case:MGR-SEAT-04 @area:MGR @prio:P2 changing a paid seat count',
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText(COPY.amountLabel)).toBeVisible();
     await expect(dialog).toContainText(AMOUNT_DUE);
+
+    // The mock has no proration: it charges one full monthly price per added
+    // seat. Pinning the preview's amount makes this fail for the pricing, not
+    // for an arbitrary text match.
+    const licencePlans = await call<PlanInfo[]>(page, '/api/v1/organization/seats/licence-plans');
+    const seatPlan = licencePlans.find((plan) => plan.key === SEAT_PLAN_KEY);
+    if (!seatPlan) throw new Error(`no ${SEAT_PLAN_KEY} licence plan`);
+    const increasePreview = await call<{ amountDue: number; currency: string }>(
+      page,
+      `${POOLS_URL}/${pool.id}/quantity/preview`,
+      { method: 'POST', data: { total: 2, locale: 'pl' } },
+    );
+    expect(increasePreview.amountDue).toBe(seatPlan.priceMonthly * (2 - ASSIGNED_SEATS));
+    expect(increasePreview.currency).toBe('PLN');
     // The higher count is not shown yet: the payment comes first.
     expect((await readPool(page)).total).toBe(ASSIGNED_SEATS);
 

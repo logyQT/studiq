@@ -63,7 +63,9 @@ i przydziela miejsca, ale nie zmienia liczby płatnych miejsc.
   pokazuje 1 płatne miejsce. `GET /api/v1/organization/seats/pools` zwraca `total` = 1,
   `assigned` = 1, `rightSizeTarget` = null. W trybie mock zmniejszenie zapisuje się od razu;
   w Stripe `total` zostaje na 3 do odnowienia i pojawia się `pendingQuantity` = 1.
-- Krok 7–8: okno pokazuje kwotę do zapłaty dziś (1 × 39,99 zł); po potwierdzeniu otwiera się
+- Krok 7–8: okno pokazuje kwotę do zapłaty dziś (1 × 39,99 zł). W trybie mock jest to
+  pełna miesięczna cena za każde dodane miejsce — symulacja nie proporcjonuje kwoty;
+  Stripe wycenia proporcjonalną różnicę. Po potwierdzeniu otwiera się
   Checkout, a liczba płatnych miejsc zmienia się **dopiero po płatności** — po powrocie
   `GET /api/v1/organization/seats/pools` zwraca `total` = 2.
 - Krok 9: przydzielony członek nadal ma `ai.chat`, a `/me/plan` zwraca `ai_pro` z
