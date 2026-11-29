@@ -334,6 +334,7 @@ function ManageSeatsContent() {
 
   /** The read-only preview; nothing is charged until `confirmResize` runs. */
   async function openResize(pool: Pool, total: number) {
+    setResizeNotice(null);
     setResizePool(pool);
     setResizeTarget(total);
     setResizePreview({ status: 'loading' });
@@ -602,9 +603,11 @@ function ManageSeatsContent() {
               const target = quantityFor(plan.key);
               const resizeReason = pool?.overAssigned
                 ? t('change_seats_blocked')
-                : pool?.total === target
-                  ? t('change_seats_current')
-                  : null;
+                : target < (pool?.assigned ?? 0)
+                  ? t('change_seats_below_assigned', { assigned: pool?.assigned ?? 0 })
+                  : pool?.total === target
+                    ? t('change_seats_current')
+                    : null;
               const changeButton = (
                 <Button
                   type="button"

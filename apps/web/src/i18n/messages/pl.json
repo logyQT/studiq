@@ -1270,7 +1270,8 @@
     "usage_current_column": "{unit} {window, select, day {dzisiaj} month {w tym miesiącu} other {dzisiaj}}",
     "usage_month_column": "{unit} w tym miesiącu",
     "usage_quota_column": "Limit planu",
-    "unit_tokens": "Tokeny"
+    "unit_tokens": "Tokeny",
+    "change_seats_below_assigned": "Co najmniej {assigned} miejsc jest przydzielonych."
   },
   "ManageMembersPage": {
     "title": "Członkowie",
