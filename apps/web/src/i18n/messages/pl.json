@@ -2862,8 +2862,7 @@
     "back_to_reports": "Wróć do zgłoszeń",
     "send_reply": "Wyślij odpowiedź",
     "clear_search": "Wyczyść wyszukiwanie",
-    "no_reports_match_filters": "Brak zgłoszeń spełniających wybrane filtry",
-    "clear_filters": "Wyczyść filtry",
+    "no_results_subject": "zgłoszeń",
     "load_error": "Nie udało się wczytać zgłoszeń",
     "retry": "Spróbuj ponownie",
     "report_message_label": "Treść zgłoszenia"

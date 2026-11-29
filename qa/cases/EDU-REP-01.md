@@ -35,7 +35,9 @@ own tenant and never the legacy accounts.
 - Profile: `content` (`__tests__/qa/profiles/EDU-REP-01.json`) — one organization, the default
   group `G1`, and one account per account type: `manager` (org `admin`, group `teacher`),
   `teacher` (account type `educator`, org `member` — the case's T1) and `student`
-  (org `member`, member of `G1` — the case's S1).
+  (org `member`, member of `G1` — the case's S1), plus `teacher2` (account type
+  `educator`, org `member`, no group role) whose inbox is empty, so the spec can tell
+  the truly empty list from a filtered one.
 - Seed: `bun scripts/qa-tenant.ts EDU-REP-01 --fresh` — a fresh run suffix per independent
   run, so every run gets its own org/group/users from
   `tenantKey('qa/cases/EDU-REP-01.md', 'EDU-REP-01#<suffix>', 'qa-shared')` +
