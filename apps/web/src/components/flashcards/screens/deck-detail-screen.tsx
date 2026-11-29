@@ -41,6 +41,7 @@ import { useOrgs } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
 import { apiDelete, apiPost, apiPut } from '@/lib/api';
 import { saveFailureMessage } from '@/lib/error-messages';
+import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { flashcardKeys, groupKeys, topicKeys } from '@/lib/query-keys';
 import {
   DECK_NEW_CARD_KEY,
@@ -133,6 +134,7 @@ export function DeckDetailScreen({
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
+    isLoading: flashcardsLoading,
   } = useCursorPagination<Flashcard>({
     queryKey: ['flashcards', deckId, debouncedSearch, topicFilter, sortBy, sortOrder],
     url: '/api/v1/flashcards',
@@ -189,6 +191,19 @@ export function DeckDetailScreen({
   const flashcardQueryKey: QueryKey = ['flashcards', deckId];
 
   const loadMoreRef = useInfiniteScroll({ hasNextPage, isFetchingNextPage, fetchNextPage });
+
+  // A deck whose cards a search or topic filter hid is not an empty deck: the
+  // no-results copy must never tell its owner to create a first card.
+  const emptyView = resolveListEmptyView({
+    visibleCount: flashcards.length,
+    query: debouncedSearch,
+    activeFilters: topicFilter === 'all' ? 0 : 1,
+  });
+
+  const clearFilters = () => {
+    setSearchInput('');
+    setTopicFilter('all');
+  };
 
   const deleteFlashcard = useApiMutation({
     mutationFn: (id: string) => apiDelete(`/api/v1/flashcards/${id}`),
@@ -792,7 +807,7 @@ export function DeckDetailScreen({
       )}
 
       <PageGrid
-        isLoading={false}
+        isLoading={flashcardsLoading}
         skeleton={
           <Card className="group relative sm:min-h-28 max-sm:py-0">
             <div className="sm:hidden px-3 py-2.5">
@@ -831,6 +846,9 @@ export function DeckDetailScreen({
         isFetchingNextPage={isFetchingNextPage}
         loadMoreRef={loadMoreRef}
         isEmpty={flashcards.length === 0}
+        emptyView={emptyView}
+        onClearFilters={clearFilters}
+        noResultsSubject={t('no_results_subject')}
         emptyIcon={<Layers className="h-10 w-10 text-muted-foreground" />}
         emptyTitle={t('no_flashcards')}
         emptyAction={
