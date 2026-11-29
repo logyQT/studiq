@@ -67,14 +67,11 @@ export function QuizScoreSummary({
   labels,
   variant = 'card',
 }: QuizScoreSummaryProps) {
-  const visibleOpen = attempt.questions.filter((question) => question.type === 'open').length;
-  // A held item is absent from `questions`, so the served denominator and the open count come from
-  // the payload when it supplies them. `totalQuestions` is the served count for a practice quiz.
-  const openCount =
-    attempt.gradableCount !== undefined
-      ? Math.max(0, attempt.totalQuestions - attempt.gradableCount)
-      : visibleOpen;
-  const gradableCount = attempt.gradableCount ?? attempt.questions.length - visibleOpen;
+  const openCount = attempt.questions.filter((question) => question.type === 'open').length;
+  // `openCount` is the visible one: a held item is absent from `questions`. The payload supplies
+  // the served denominator when a seal withheld an item, so the headline divides by what the
+  // attempt was actually scored on; without it the count is derived from `questions`, as before.
+  const gradableCount = attempt.gradableCount ?? attempt.questions.length - openCount;
   const assignmentTotal = attempt.totalPoints || attempt.totalQuestions;
   const assignmentPercentage =
     assignmentTotal > 0 ? Math.round((attempt.score / assignmentTotal) * 100) : 0;

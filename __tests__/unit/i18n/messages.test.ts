@@ -161,8 +161,6 @@ const APP_QUIZ_REVIEW_KEYS = [
   'open_questions_line',
   'open_only_title',
   'open_only_desc',
-  'held_notice_until',
-  'held_notice_released',
   'badge_correct',
   'badge_incorrect',
   'badge_pending_review',
@@ -177,6 +175,9 @@ const APP_QUIZ_REVIEW_KEYS = [
   'model_answer',
   'model_answer_not_captured',
 ] as const;
+
+/** R14's held notice renders on the bank screen and the practice review through one component. */
+const HELD_NOTICE_KEYS = ['held_notice_until', 'held_notice_released'] as const;
 
 /**
  * #367 — the student assignment list used to render its scheduled/closed
@@ -371,6 +372,22 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
       expect(message, `AppQuizReviewPage.${key}`).toBeTypeOf('string');
       expect(message, `AppQuizReviewPage.${key}`).not.toHaveLength(0);
     }
+  });
+
+  /**
+   * The bank screen and the practice review render one shared `HeldNotice` (R14), so both take
+   * their copy from this one namespace. A dropped `{count}` or `{date}` placeholder would render
+   * as empty text in the sentence.
+   */
+  it('translates the held notice with its count and date placeholders', () => {
+    const heldNotice = messages.HeldNotice as Record<string, string>;
+
+    expect(Object.keys(heldNotice).toSorted()).toEqual(HELD_NOTICE_KEYS.toSorted());
+
+    for (const key of HELD_NOTICE_KEYS) {
+      expect(heldNotice[key], `HeldNotice.${key}`).toContain('{count');
+    }
+    expect(heldNotice.held_notice_until).toContain('{date}');
   });
 
   it('translates exactly the public status page keys', () => {

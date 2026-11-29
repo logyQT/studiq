@@ -118,6 +118,18 @@ vi.mock('@studiq/server/lib/question-seal', async (importOriginal) => ({
   ),
 }));
 
+// `list` and the held branch of `getById` count the denominator with the service role, so a sealed
+// item cannot shrink it (#1209). Both seams share the one mock client the fixtures queue on.
+const serviceClient = vi.hoisted(() => ({
+  current: null as SupabaseClient<Database> | null,
+}));
+vi.mock('@studiq/server/lib/supabase/service', () => ({
+  createServiceClient: () => {
+    if (!serviceClient.current) throw new Error('the service client is not set in this fixture');
+    return serviceClient.current;
+  },
+}));
+
 type QueryResult = { data: unknown; error: unknown };
 type QueryChain = {
   select: Mock<(...args: unknown[]) => QueryChain>;
@@ -375,6 +387,7 @@ describe('QuizAttemptService', () => {
     assignmentPoints.fail = false;
     assignmentSnapshots.rows = [];
     mock = mockSupabaseClient();
+    serviceClient.current = mock;
     service = new QuizAttemptService(() => Promise.resolve(mock));
   });
 

@@ -318,8 +318,10 @@ assessment → `409 ASSESSMENT_LIVE`.
 **R14 — Students never see that a sealed item exists.** No locked rows. The bank shows
 _"N questions are held for your assessment until <date>"_; the count and the date are explicit, the
 items are not. With several live windows the date is the **latest** close among them; a withheld item
-past its date is shown as "held until released" (never a date that has already passed). _Test:_ student
-bank payload omits the item; the notice count matches the reservation and the latest close.
+past its date is shown as "held until released" (never a date that has already passed). A completed
+practice attempt's review shows the same notice, withholds the held items and keeps the served closed
+denominator. _Test:_ student bank payload omits the item; the notice count matches the reservation
+and the latest close.
 
 **R15 — Export is staff-only and keyed for staff.** A staff export is attributed/watermarked and
 refuses items sealed for a class the exporter cannot see. Student exports never contain keys. _Test:_
@@ -482,6 +484,9 @@ POST   /assessments/:id/override   → manager: extend/shrink window, resolve RE
 PUT    /items/:id                  → 422 for explanation/model-answer rules (per-field paths)
 GET    /quiz/:attemptId                   → practice-quiz review; renders the key, so it writes the
                                      same exposure event (and the existing assignment review path does too)
+                                     {…, questions, answers, heldCount?, heldUntil?, gradable_questions?}
+                                     a sealed item is withheld from `questions`; the notice follows R14,
+                                     and `gradable_questions` is the served closed denominator (#1209)
 GET    /items/:id/ledger           → staff: exposure events + pre-exposed counts
 ```
 
@@ -494,7 +499,8 @@ Errors (every refusal carries one of these in `error`): `404` sealed-or-nonexist
 
 Aggregates in review are **counts only** — `graded`, `correct`, `ungraded` per item, over submitted
 attempts in the cohort, suppressed below **5 respondents**. Never option-level distributions (that
-would be the key). Bank payloads for students carry `heldCount` and `heldUntil` (R14), never item ids.
+would be the key). Bank payloads for students carry `heldCount` and `heldUntil` (R14), never item ids;
+a completed practice attempt's review carries the same pair and the served graded denominator.
 
 An injectable clock (`now`) is part of the MVP contract so window boundaries are testable.
 

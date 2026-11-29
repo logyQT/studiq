@@ -3,6 +3,7 @@ import type { Database } from '@studiq/server/types/database';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import * as supabaseModule from '@studiq/server/lib/supabase/server';
 import { type BeforeResult, before } from '#test/helpers/test-user';
+import { FIXTURE_MODEL_ANSWER } from '#test/helpers/question-text';
 import { asJson, json } from '#test/helpers/json';
 import {
   cleanupOrganizationDeep,
@@ -21,9 +22,12 @@ import {
 } from '#test/integration/test-utils';
 import { POST as attemptPost } from '@/app/(backend)/api/v1/quiz/[attemptId]/route';
 import { GET as attemptGet } from '@/app/(backend)/api/v1/quiz/[attemptId]/route';
+import { GET as attemptsGet } from '@/app/(backend)/api/v1/quiz/attempts/route';
 import { POST as quizNew } from '@/app/(backend)/api/v1/quiz/new/route';
 import { POST as createAssignmentPost } from '@/app/(backend)/api/v1/teacher/assignments/route';
 import { POST as addQuestionsPost } from '@/app/(backend)/api/v1/teacher/assignments/[id]/questions/route';
+import { PUT as flagsPut } from '@/app/(backend)/api/v1/teacher/assignments/[id]/questions/[questionId]/flags/route';
+import { POST as releasePost } from '@/app/(backend)/api/v1/teacher/assignments/[id]/questions/[questionId]/release/route';
 import { POST as publishPost } from '@/app/(backend)/api/v1/teacher/assignments/[id]/publish/route';
 import { PUT as targetsPut } from '@/app/(backend)/api/v1/teacher/assignments/[id]/targets/route';
 
@@ -41,6 +45,11 @@ interface AttemptPayload {
   heldCount?: number;
   heldUntil?: string | null;
   gradable_questions?: number;
+}
+
+interface AttemptListRow {
+  id: string;
+  gradable_questions: number;
 }
 
 interface QuestionOption {
@@ -81,6 +90,18 @@ function PAST(): string {
   return new Date(Date.now() - 60_000).toISOString();
 }
 
+/** The history badge's denominator for one attempt, read through the caller's own session. */
+async function listedRow(user: BeforeResult['user'], attemptId: string): Promise<AttemptListRow> {
+  await asRealSession(user);
+  const response = await attemptsGet(createNextRequest('http://localhost/api/v1/quiz/attempts'));
+  expect(response.status, await response.clone().text()).toBe(200);
+  const row = (await json<{ data: AttemptListRow[] }>(response)).data.find(
+    (attempt) => attempt.id === attemptId,
+  );
+  if (!row) throw new Error(`attempt ${attemptId} is not in the list`);
+  return row;
+}
+
 describe('A sealed item leaves a practice review with a held notice (#1209)', () => {
   const service = createServiceClient();
 
@@ -91,6 +112,8 @@ describe('A sealed item leaves a practice review with a held notice (#1209)', ()
   let groupA!: string;
   let groupB!: string;
   let bankId!: string;
+  /** The mixed bank that backs the partial attempt. */
+  let mixedBankId!: string;
   let assignmentId!: string;
   let deadline!: string;
 
@@ -98,8 +121,12 @@ describe('A sealed item leaves a practice review with a held notice (#1209)', ()
   let allItem!: string;
   let allAttemptId!: string;
   let allScore!: number;
-  /** Three served items, one of them bound: the other two stay visible. */
+  /**
+   * Three served items, two closed and one open: the bound closed item is held, so the denominator
+   * still counts both served closed items and the one open item stays visible.
+   */
   let partialIds!: string[];
+  let partialHeldId!: string;
   let partialAttemptId!: string;
   let partialScore!: number;
   /** A class outside the target: the same bank is not sealed for it. */
@@ -107,13 +134,17 @@ describe('A sealed item leaves a practice review with a held notice (#1209)', ()
 
   const cookie = () => ({ active_org_id: orgId });
 
-  async function startPractice(questionCount: number): Promise<string> {
+  async function startPractice(
+    questionCount: number,
+    questionTypes: string[] = ['mcq'],
+    bank: string = bankId,
+  ): Promise<string> {
     const request = createNextRequest(
       'http://localhost/api/v1/quiz/new',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bankId, questionTypes: ['mcq'], questionCount }),
+        body: JSON.stringify({ bankId: bank, questionTypes, questionCount }),
       },
       cookie(),
     );
@@ -136,6 +167,15 @@ describe('A sealed item leaves a practice review with a held notice (#1209)', ()
   /** Submit one answer per served question; which option is picked does not matter here. */
   async function completeAttempt(attemptId: string): Promise<void> {
     const ids = await servedIds(attemptId);
+    const { data: servedRows, error: servedError } = await service
+      .from('questions')
+      .select('id, type')
+      .in('id', ids);
+    if (servedError) throw new Error(`question types: ${servedError.message}`);
+    const typeOf = new Map(
+      asJson<{ id: string; type: string }[]>(servedRows).map((row) => [row.id, row.type]),
+    );
+
     const { data, error } = await service
       .from('question_options')
       .select('id, question_id')
@@ -147,18 +187,20 @@ describe('A sealed item leaves a practice review with a held notice (#1209)', ()
       if (!firstOption.has(option.question_id)) firstOption.set(option.question_id, option.id);
     }
 
+    // An open item takes free text, not an option id: the submit schema refuses a null option.
+    const answers = ids.map((questionId) =>
+      typeOf.get(questionId) === 'open'
+        ? { questionId, textAnswer: 'Odpowiedź otwarta w teście.' }
+        : { questionId, selectedAnswerId: firstOption.get(questionId) },
+    );
+
     const { request, params } = createNextRequestWithParams(
       `http://localhost/api/v1/quiz/${attemptId}`,
       { attemptId },
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          answers: ids.map((questionId) => ({
-            questionId,
-            selectedAnswerId: firstOption.get(questionId) ?? null,
-          })),
-        }),
+        body: JSON.stringify({ answers }),
       },
       cookie(),
     );
@@ -187,6 +229,64 @@ describe('A sealed item leaves a practice review with a held notice (#1209)', ()
       .single();
     if (error) throw new Error(`score: ${error.message}`);
     return asJson<{ score: number }>(data).score;
+  }
+
+  /** One item plus its options, inserted with the service role: this test is not about authoring. */
+  async function insertItem(bank: string, type: 'open' | 'mcq', content: string): Promise<string> {
+    const { data: item, error } = await service
+      .from('questions')
+      .insert({
+        organization_id: orgId,
+        created_by: teacher.user.id,
+        bank_id: bank,
+        type,
+        content,
+        ...(type === 'open' ? { model_answer: FIXTURE_MODEL_ANSWER } : {}),
+        visibility: 'group',
+      })
+      .select('id')
+      .single();
+    if (error) throw new Error(`question: ${error.message}`);
+    if (type === 'open') return asJson<{ id: string }>(item).id;
+
+    const { error: optionError } = await service.from('question_options').insert([
+      { question_id: item.id, content: `${content}-correct`, is_correct: true, order_index: 0 },
+      {
+        question_id: item.id,
+        content: `${content}-distractor`,
+        is_correct: false,
+        order_index: 1,
+      },
+    ]);
+    if (optionError) throw new Error(`options: ${optionError.message}`);
+    return asJson<{ id: string }>(item).id;
+  }
+
+  /** Holds an item's key back from the cohort review (R10); the run must be live. */
+  async function hold(questionId: string): Promise<Response> {
+    as(teacher.user);
+    const { request, params } = createNextRequestWithParams(
+      `http://localhost/api/v1/teacher/assignments/${assignmentId}/questions/${questionId}/flags`,
+      { id: assignmentId, questionId },
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ withheld: true }),
+      },
+      cookie(),
+    );
+    return flagsPut(request, { params });
+  }
+
+  async function release(questionId: string): Promise<Response> {
+    as(teacher.user);
+    const { request, params } = createNextRequestWithParams(
+      `http://localhost/api/v1/teacher/assignments/${assignmentId}/questions/${questionId}/release`,
+      { id: assignmentId, questionId },
+      { method: 'POST' },
+      cookie(),
+    );
+    return releasePost(request, { params });
   }
 
   beforeAll(async () => {
@@ -238,22 +338,49 @@ describe('A sealed item leaves a practice review with a held notice (#1209)', ()
       { bank_id: bankId, group_id: groupB },
     ]);
 
+    // The partial attempt must serve both closed and open items, so the review's denominator and
+    // its open count are two different numbers. A dedicated bank makes the draw exact: three items
+    // and a count of three serve all of them.
+    const { data: mixedBank, error: mixedBankError } = await service
+      .from('question_banks')
+      .insert({
+        organization_id: orgId,
+        created_by: teacher.user.id,
+        name: `seal-review-mixed-${Date.now()}`,
+        visibility: 'group',
+      })
+      .select('id')
+      .single();
+    if (mixedBankError) throw new Error(`mixed bank: ${mixedBankError.message}`);
+    mixedBankId = asJson<{ id: string }>(mixedBank).id;
+    await service.from('bank_groups').insert([
+      { bank_id: mixedBankId, group_id: groupA },
+      { bank_id: mixedBankId, group_id: groupB },
+    ]);
+    const mixedClosed = [
+      await insertItem(mixedBankId, 'mcq', `seal-review-closed-a-${Date.now()}`),
+      await insertItem(mixedBankId, 'mcq', `seal-review-closed-b-${Date.now()}`),
+    ];
+    const mixedOpen = await insertItem(mixedBankId, 'open', `seal-review-open-${Date.now()}`);
+
     // Both attempts exist before the seal: a practice draw never serves a sealed item (R2).
     as(studentA.user);
     allAttemptId = await startPractice(1);
-    partialAttemptId = await startPractice(3);
+    partialAttemptId = await startPractice(3, ['mcq', 'open'], mixedBankId);
     await completeAttempt(allAttemptId);
     await completeAttempt(partialAttemptId);
     allItem = requiredAt(await servedIds(allAttemptId), 0, 'the all-held attempt item');
     partialIds = await servedIds(partialAttemptId);
+    expect(partialIds.toSorted(), 'the mixed draw serves its three items').toEqual(
+      [...mixedClosed, mixedOpen].toSorted(),
+    );
+    partialHeldId = requiredAt(mixedClosed, 0, 'a served closed item');
     allScore = await storedScore(allAttemptId);
     partialScore = await storedScore(partialAttemptId);
 
-    // Bind the all-held item, plus one partial item when the all-held item is not already among
-    // them — so the partial attempt has exactly one held item in either draw.
-    const boundIds = partialIds.includes(allItem)
-      ? [allItem]
-      : [allItem, requiredAt(partialIds, 0, 'a partial attempt item')];
+    // Bind the all-held item and one closed partial item: the partial attempt has exactly one held
+    // item and keeps one closed and one open item in view.
+    const boundIds = [allItem, partialHeldId];
 
     deadline = FUTURE();
     as(teacher.user);
@@ -321,6 +448,8 @@ describe('A sealed item leaves a practice review with a held notice (#1209)', ()
     await cleanupQuizAttempts(studentA.user.id);
     await cleanupQuizAttempts(studentB.user.id);
     await cleanupQuestions(teacher.user.id, 'seed-question-');
+    await cleanupQuestions(teacher.user.id, 'seal-review-');
+    await service.from('question_banks').delete().eq('id', mixedBankId);
     await cleanupOrganizationDeep(orgId);
   });
 
@@ -329,13 +458,19 @@ describe('A sealed item leaves a practice review with a held notice (#1209)', ()
 
     expect(payload.heldCount).toBe(1);
     expect(new Date(payload.heldUntil ?? '').toISOString()).toBe(deadline);
-    expect(payload.gradable_questions, 'the served denominator stays whole').toBe(
-      payload.total_questions,
-    );
+    // Both served closed items stay in the denominator; the bound one is held, not subtracted.
+    expect(payload.gradable_questions, 'the served closed denominator stays whole').toBe(2);
 
-    const heldId = partialIds.includes(allItem) ? allItem : partialIds[0];
-    const visible = partialIds.filter((id) => id !== heldId);
+    const visible = partialIds.filter((id) => id !== partialHeldId);
     expect(payload.questions.map((question) => question.id).toSorted()).toEqual(visible.toSorted());
+    // A held item is absent, so the open count is what is visible: the one open item.
+    expect(payload.questions.filter((question) => question.type === 'open')).toHaveLength(1);
+
+    // The history badge must divide by the same served denominator as the review (#1209).
+    const listed = await listedRow(studentA.user, partialAttemptId);
+    expect(listed.gradable_questions, 'the list agrees with the review').toBe(
+      payload.gradable_questions,
+    );
 
     expect(payload.score, 'the score is untouched').toBe(partialScore);
     expect(Object.keys(payload.answers), 'the held answer row is still served').toHaveLength(
@@ -363,17 +498,33 @@ describe('A sealed item leaves a practice review with a held notice (#1209)', ()
     expect(Object.keys(payload.answers)).toHaveLength(payload.total_questions);
   });
 
-  it('returns the questions and no notice once the window has closed', async () => {
+  it('keeps a withheld item held until it is released', async () => {
+    // The hold is a teacher decision inside the live window (R10); it outlives the window.
+    expect((await hold(allItem)).status).toBe(200);
     await service.from('teacher_assignments').update({ deadline: PAST() }).eq('id', assignmentId);
 
-    const partial = await review(studentA.user, partialAttemptId);
-    expect(partial.questions.map((question) => question.id).toSorted()).toEqual(
+    const held = await review(studentA.user, allAttemptId);
+    expect(held.questions).toEqual([]);
+    expect(held.heldCount, 'the withheld item is still held').toBe(1);
+    expect(held.heldUntil, 'a withheld item has no date to show').toBeNull();
+    expect(held.gradable_questions).toBe(1);
+
+    expect((await release(allItem)).status).toBe(200);
+
+    const released = await review(studentA.user, allAttemptId);
+    expect(released.heldCount ?? 0, 'the notice disappears after the release').toBe(0);
+    expect(released).not.toHaveProperty('heldUntil');
+    expect(released.questions.map((question) => question.id)).toEqual([allItem]);
+  });
+
+  it('returns the sealed questions and no notice once the window has closed', async () => {
+    // The previous test closed the window; the automatic hold ends with it (R10).
+    const payload = await review(studentA.user, partialAttemptId);
+
+    expect(payload.questions.map((question) => question.id).toSorted()).toEqual(
       partialIds.toSorted(),
     );
-    expect(partial.heldCount ?? 0).toBe(0);
-
-    const all = await review(studentA.user, allAttemptId);
-    expect(all.questions.map((question) => question.id)).toEqual([allItem]);
-    expect(all.heldCount ?? 0).toBe(0);
+    expect(payload.heldCount ?? 0).toBe(0);
+    expect(payload).not.toHaveProperty('gradable_questions');
   });
 });

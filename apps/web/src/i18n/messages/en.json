@@ -2819,7 +2819,9 @@
     "previous_page": "Previous page",
     "next_page": "Next page",
     "no_results": "No questions match the filters.",
-    "create_flashcard_title": "Create a flashcard from this question",
+    "create_flashcard_title": "Create a flashcard from this question"
+  },
+  "HeldNotice": {
     "held_notice_until": "{count, plural, one {# question is held} other {# questions are held}} for your assessment until {date}.",
     "held_notice_released": "{count, plural, one {# question is held} other {# questions are held}} for your assessment until it is released."
   },
@@ -3414,8 +3416,6 @@
     "open_questions_line": "{count, plural, one {# open question — check it yourself} other {# open questions — check them yourself}}",
     "open_only_title": "Open questions only",
     "open_only_desc": "{count, plural, one {You have # open answer to check yourself.} other {You have # open answers to check yourself.}}",
-    "held_notice_until": "{count, plural, one {# question is held} other {# questions are held}} for your assessment until {date}.",
-    "held_notice_released": "{count, plural, one {# question is held} other {# questions are held}} for your assessment until it is released.",
     "badge_correct": "Correct",
     "badge_incorrect": "Incorrect",
     "badge_pending_review": "Pending review",

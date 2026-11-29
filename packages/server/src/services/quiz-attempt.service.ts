@@ -304,8 +304,13 @@ export class QuizAttemptService {
     // derives it from the attempt snapshot join so no counter is rewritten and
     // no migration is needed — and so the stats aggregates use the same rule
     // (#619).
+    //
+    // The count reads with the service role: a sealed item's `questions` row is hidden from the
+    // caller (R1), so the caller's client would shrink the denominator and the badge would
+    // disagree with the review of the same attempt (#1209). The attempt ids came from
+    // `.eq('user_id', ctx.userId)`, so ownership is already established; only counts leave.
     const gradable = await gradableQuestionCounts(
-      supabase,
+      createServiceClient(),
       attempts.map((attempt) => attempt.id),
     );
     if (isFailure(gradable)) return gradable;
@@ -439,17 +444,23 @@ export class QuizAttemptService {
         // A practice attempt keeps its live items, so an assessment that seals one of them hides
         // the row from the caller's read (R1). The review withholds it and says how many are held,
         // instead of serving an empty list that looks like an attempt without questions (R4, #1209).
+        //
+        // A held item is a served item this read lost, so when the caller still sees every served
+        // id nothing is held and the seal queries are skipped. A deleted item also lowers the
+        // visible count; the seal then finds it unheld, which is slower but still correct.
         const served = await readServedQuestionIds(supabase, attempt.id);
         if (isFailure(served)) return served;
-        const seal = await sealFor(ctx);
-        if (isFailure(seal)) return seal;
-        const held = heldNoticeForIds(seal.data, served.data);
-        if (held.heldCount > 0) {
-          // The seal also hides the held types, so the served denominator must read them with the
-          // service role. Only the count leaves the server; no item or key does (R4).
-          const gradable = await gradableQuestionCounts(createServiceClient(), [attempt.id]);
-          if (isFailure(gradable)) return gradable;
-          heldFields = { ...held, gradable_questions: gradable.data.get(attempt.id) ?? 0 };
+        if (served.data.size !== questionRows.length) {
+          const seal = await sealFor(ctx);
+          if (isFailure(seal)) return seal;
+          const held = heldNoticeForIds(seal.data, served.data);
+          if (held.heldCount > 0) {
+            // The seal also hides the held types, so the served denominator must read them with
+            // the service role. Only the count leaves the server; no item or key does (R4).
+            const gradable = await gradableQuestionCounts(createServiceClient(), [attempt.id]);
+            if (isFailure(gradable)) return gradable;
+            heldFields = { ...held, gradable_questions: gradable.data.get(attempt.id) ?? 0 };
+          }
         }
       }
     }
