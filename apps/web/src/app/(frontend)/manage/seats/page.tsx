@@ -67,7 +67,7 @@ interface Pool {
   assigned: number;
   /** What the provider bills today; `total` is the product truth. */
   quantity: number;
-  currentPeriodEnd: string | null;
+  /** F10 refuses a quantity change on a cancelling subscription. */
   cancelAtPeriodEnd: boolean;
   /** The paid count that matches the assignments, or `null` for no change. */
   rightSizeTarget: number | null;
@@ -297,8 +297,12 @@ function ManageSeatsContent() {
   // right-sized: the manager must unassign first, so the mismatch is one
   // blocking notice and no action.
   const overAssignedPools = pools.filter((pool) => pool.overAssigned);
+  // A pool whose subscription cancels at the period end cannot be right-sized
+  // (the provider refuses it), so the nudge must not offer the action.
   const rightSizePools = canBillSeats
-    ? pools.filter((pool) => pool.rightSizeTarget !== null && !pool.overAssigned)
+    ? pools.filter(
+        (pool) => pool.rightSizeTarget !== null && !pool.overAssigned && !pool.cancelAtPeriodEnd,
+      )
     : [];
 
   function poolFor(planKey: string): Pool | undefined {
@@ -370,8 +374,19 @@ function ManageSeatsContent() {
       // The paid count is the seat plan's licence: drop the authority caches so
       // the page and every seated member resolve the new quota on the next read.
       invalidateAuthority(queryClient);
-    } catch {
-      toast.error(t('right_size_failed'));
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'CONFLICT') {
+        // A webhook settled a newer provider snapshot while this change was in
+        // flight. Do not leave stale numbers on screen: reload the pool and say
+        // what happened.
+        setResizePool(null);
+        setResizePreview(null);
+        loadData();
+        invalidateAuthority(queryClient);
+        toast.error(t('right_size_conflict'));
+      } else {
+        toast.error(t('right_size_failed'));
+      }
     } finally {
       setResizing(false);
     }
@@ -603,11 +618,13 @@ function ManageSeatsContent() {
               const target = quantityFor(plan.key);
               const resizeReason = pool?.overAssigned
                 ? t('change_seats_blocked')
-                : target < (pool?.assigned ?? 0)
-                  ? t('change_seats_below_assigned', { assigned: pool?.assigned ?? 0 })
-                  : pool?.total === target
-                    ? t('change_seats_current')
-                    : null;
+                : pool?.cancelAtPeriodEnd
+                  ? t('change_seats_cancelling')
+                  : target < (pool?.assigned ?? 0)
+                    ? t('change_seats_below_assigned', { assigned: pool?.assigned ?? 0 })
+                    : pool?.total === target
+                      ? t('change_seats_current')
+                      : null;
               const changeButton = (
                 <Button
                   type="button"

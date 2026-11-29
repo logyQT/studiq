@@ -65,6 +65,12 @@ export function PlanChangeDialog({
   const locale = useLocale();
   const blocked = state?.status === 'ready' && state.preview.blockedBySchedule;
   const amountDue = state?.status === 'ready' ? state.preview.amountDue : 0;
+  // A seat decrease is settled as a credit on the next invoice, so it reads as
+  // a credit even at zero ("no charge"); an increase is an amount due. A
+  // negative figure is never printed as a charge.
+  const credit =
+    amountDue < 0 ||
+    (state?.status === 'ready' && state.preview.direction === 'downgrade' && amountDue === 0);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -98,14 +104,12 @@ export function PlanChangeDialog({
             ))}
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">
-                {amountDue < 0 ? t('plan_change_credit_label') : t('plan_change_amount')}
+                {credit ? t('plan_change_credit_label') : t('plan_change_amount')}
               </span>
               <span className="font-medium">
-                {amountDue > 0
-                  ? formatMoney(amountDue, state.preview.currency, locale)
-                  : amountDue < 0
-                    ? formatMoney(-amountDue, state.preview.currency, locale)
-                    : t('plan_change_no_charge')}
+                {amountDue === 0
+                  ? t('plan_change_no_charge')
+                  : formatMoney(Math.abs(amountDue), state.preview.currency, locale)}
               </span>
             </div>
             <div className="flex items-center justify-between">

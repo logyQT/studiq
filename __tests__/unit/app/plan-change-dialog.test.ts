@@ -90,6 +90,17 @@ describe('PlanChangeDialog', () => {
     expect(markup).not.toContain(en.BillingPage.plan_change_amount);
   });
 
+  it('labels a zero-cost decrease as a credit row with no charge', () => {
+    const markup = render({
+      status: 'ready',
+      preview: { ...preview, direction: 'downgrade', amountDue: 0 },
+    });
+
+    expect(markup).toContain(en.BillingPage.plan_change_credit_label);
+    expect(markup).toContain(en.BillingPage.plan_change_no_charge);
+    expect(markup).not.toContain(en.BillingPage.plan_change_amount);
+  });
+
   it('says a change resumes a scheduled cancellation', () => {
     const markup = render({
       status: 'ready',

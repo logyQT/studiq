@@ -80,13 +80,18 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
 
   const validDeckId = deckId && UUID_RE.test(deckId) ? deckId : undefined;
   // `/me/plan` is the one read that says whether the effective limit comes from
-  // a seat pool: a 429 then names the pool, not the personal upgrade ladder.
+  // a seat pool. The seat arm applies only when the seat plan's own quota is the
+  // binding limit: D15 is max(org, seat, personal), so a higher personal plan
+  // can supply the cap and the pool must not be blamed for it (#1511 PR4).
   const { data: plan } = useApiQuery<PlanInfo>({
     queryKey: ['me', 'plan'],
     url: '/api/v1/me/plan',
     enabled: canChat && !!user,
   });
-  const seatLimit = plan?.sources.some((source) => source.origin === 'seat') ?? false;
+  const seatLimit =
+    (plan?.sources.some((source) => source.origin === 'seat') ?? false) &&
+    plan?.seatAiTokenLimit != null &&
+    usage?.limit === plan.seatAiTokenLimit;
   const canManageSeats = permission('org.seat.manage');
   const { data: deck } = useApiQuery<Deck>({
     queryKey: flashcardKeys.decks.detail(validDeckId ?? ''),
