@@ -60,6 +60,14 @@ management, quiz editor, invites. Case coverage: [`qa/coverage.md`](../qa/covera
 170 e2e · 10 API-level · 8 manual-owned (4 of them with a partial spec) of 188 cases; status in
 `#926`.
 
+**The suite tests this checkout's app.** `APP_PORT` is leased per checkout, so the base URL
+comes from `E2E_APP_URL`, then `APP_URL` (exported by `env:ensure` and `env:run`), then the
+lease in `.dev/env.json`. CI alone falls back to `http://localhost:3000`, where its runner
+serves. Outside CI, a run that resolves no URL stops with the `env:ensure --profile qa`
+instruction, and a URL that answers on a port another checkout leases stops the run and names
+that checkout (#1601). `E2E_APP_URL` is the escape hatch: it is trusted, so it can name a
+preview deployment or a sibling checkout on purpose.
+
 ## Running Tests
 
 ```bash
