@@ -477,7 +477,7 @@ function ManageSeatsContent() {
                 {canBuySeats ? (
                   <div className="mt-4 space-y-3 border-t border-border pt-4">
                     <div className="flex items-end justify-between gap-3">
-                      <div className="space-y-1">
+                      <div className="flex flex-col gap-1">
                         <label
                           htmlFor={`seat-quantity-${plan.key}`}
                           className="text-xs font-medium"

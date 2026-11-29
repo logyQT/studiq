@@ -73,11 +73,13 @@ const COPY = {
   quantity: 'Liczba miejsc',
   lockedTip: 'Ta licencja ma aktywny zakup',
   checkoutTitle: 'Dokończ płatność',
+  summaryTitle: 'Podsumowanie zamówienia',
   cardNumber: 'Numer karty',
   expiry: 'MM/RR',
   cvc: 'CVC',
   cardName: 'Imię i nazwisko na karcie',
   success: /Płatność udana/,
+  purchaseSuccess: 'Miejsca kupione.',
 } as const;
 
 /** The simulated card the case uses (a Stripe test number, never charged). */
@@ -170,9 +172,16 @@ test('the manager buys three Lite seats through the mock checkout form', async (
   await liteCard.getByRole('button', { name: COPY.buySeats }).click();
 
   await expect(page).toHaveURL(/\/checkout\?.*kind=pool/, { timeout: 20_000 });
-  await expect(page.getByRole('heading', { name: COPY.checkoutTitle })).toBeVisible();
-  await expect(page.getByText(PLAN_NAME)).toBeVisible();
-  await expect(page.getByText(TOTAL)).toBeVisible();
+  // The mock checkout title is a `CardTitle` (`data-slot="card-title"`), not a
+  // heading; the exact text still proves the pool checkout form rendered.
+  await expect(
+    page.locator('[data-slot="card-title"]').filter({ hasText: COPY.checkoutTitle }),
+  ).toHaveText(COPY.checkoutTitle);
+  // The tier and the total render in the order summary; the payment card's
+  // description carries the tier name too, so scope the text to that card.
+  const summaryCard = page.locator('[data-slot="card"]').filter({ hasText: COPY.summaryTitle });
+  await expect(summaryCard).toContainText(PLAN_NAME);
+  await expect(summaryCard).toContainText(TOTAL);
 
   await page.getByLabel(COPY.cardNumber).fill(CARD.number);
   await page.getByLabel(COPY.expiry).fill(CARD.expiry);
@@ -181,7 +190,9 @@ test('the manager buys three Lite seats through the mock checkout form', async (
   await page.getByRole('button', { name: /Zapłać/ }).click();
 
   await expect(page.getByText(COPY.success)).toBeVisible({ timeout: 10_000 });
-  await expect(page).toHaveURL(/\/manage\/seats\?purchased=pool/, { timeout: 20_000 });
+  // The mock form returns with `purchased=pool`, and the page reconciles it at
+  // once and replaces the URL, so the durable proof is the reconcile toast.
+  await expect(page.getByText(COPY.purchaseSuccess)).toBeVisible({ timeout: 15_000 });
   await expect(page).toHaveURL(new RegExp(`${SEATS_PATH}$`), { timeout: 20_000 });
 
   // Expected result: the pool row is 3 purchased / 0 assigned / 3 available.

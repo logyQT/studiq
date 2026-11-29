@@ -11,10 +11,10 @@
 
 Seats were frozen at the UI: `/manage/seats` kept the pools and assignments tables and every
 `GET`, and hid the purchase, assign and release entries. **#1511 restores the release action** (the
-trash icon next to an assignment) and the assign entry; the purchase stays deferred. The spec
-drives the release through the product API (`DELETE
-/api/v1/organization/seats/assignments/<id>`, the same request the button sends), and the page is
-reloaded to read the persisted counters. The case's subject — the member falls back to their
+trash icon next to an assignment) and the assign entry, and its PR3 restores **Kup miejsca** on each
+tier card (MGR-SEAT-01 owns the buy flow). The spec drives the release through the product API
+(`DELETE /api/v1/organization/seats/assignments/<id>`, the same request the button sends), and the
+page is reloaded to read the persisted counters. The case's subject — the member falls back to their
 personal plan and the pool's available counter grows — is unchanged.
 
 ## Amendment (2026-11-28, #1511)
@@ -38,8 +38,9 @@ Istniejący przydział.
 
 - Wpis znika z „Przydziałów”; w puli „Przydzielone” maleje o 1, „Dostępne” rośnie o 1.
 - Członek wraca do planu bazowego (swojego planu osobistego); drugi przydział zostaje.
-- Strona ma przycisk „Przydziel miejsce” i akcję „Zwolnij miejsce” przy przydziale; przycisku
-  „Kup miejsca” nie ma (zakup w kolejnym kroku).
+- Strona ma przycisk „Przydziel miejsce”, akcję „Zwolnij miejsce” przy przydziale i przycisk
+  „Kup miejsca” na każdej karcie licencji (nieaktywny, gdy licencja ma już pulę; zakup należy
+  do MGR-SEAT-01).
 
 ## Seed (QA-suite tenant)
 
@@ -83,7 +84,7 @@ bun scripts/qa-tenant.ts MGR-SEAT-03 --fresh
 - `/manage/seats` ma nagłówek „Licencje miejsc” i dwie karty: „Pule miejsc” (kolumny
   „Plan / Wykupione / Przydzielone / Dostępne”) oraz „Przydziały” (kolumny „Członek /
   Plan / Przydzielone od / Akcje”). W toolbarze jest przycisk „Przydziel miejsce”; przycisku
-  „Kup miejsca” nie ma (zakup w kolejnym kroku).
+  „Kup miejsca” wtedy nie było (PR3 go przywrócił na kartach licencji).
 - Wiersz przydziału pokazuje imię i nazwisko członka (nie e-mail), plan miejsca i datę
   `DD.MM.YYYY`; akcja to ikona kosza z `aria-label` „Zwolnij miejsce” — bez okna
   potwierdzenia.
