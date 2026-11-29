@@ -70,6 +70,7 @@ const REMEDY = [
   "To serve and test this checkout's own app:",
   '  bun run env:ensure --profile e2e',
   '  bun run env:run -- bun run test:e2e',
+  'Unset E2E_APP_URL first when it is set: it wins over everything above.',
 ].join('\n');
 
 function isRecord(value: unknown): value is Record<string, unknown> {
