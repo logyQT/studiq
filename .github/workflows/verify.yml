@@ -951,9 +951,8 @@ jobs:
       E2E_WORKERS: '4'
       APP_ENV: qa
       PAYMENT_DRIVER: mock
-      # The workflow owns both, in explicit steps below: it builds/starts the app
-      # and seeds this leg's tenants, so Playwright must not repeat either.
-      E2E_SKIP_WEB_WS: '1'
+      # The workflow starts the app and seeds this leg's tenants in explicit
+      # steps below, so Playwright must repeat neither.
       E2E_SKIP_SEED: '1'
     steps:
       - name: No app code changed
@@ -1099,9 +1098,8 @@ jobs:
             next-ubuntu-24.04-
 
       # Same shape as `qa-suite`: the workflow starts the app and seeds, and
-      # Playwright only drives the browser. Before this, the build hid inside
-      # Playwright's `webServer` (~40 s of the "Run Playwright" step) and the
-      # seeding inside `globalSetup`, so neither was visible as a step.
+      # Playwright only drives the browser. The build is its own step, so it is
+      # visible in the run summary.
       - name: Build and start the app
         if: needs.scope.outputs.app == 'true'
         # Same keep-alive reason as the `qa-suite` job: the e2e fixtures talk to

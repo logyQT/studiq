@@ -35,6 +35,7 @@
       "@/utils": ["./packages/ui/src/utils.ts"],
       "#test/*": ["./__tests__/*"],
       "#playwright/*": ["./playwright/*"],
+      "#root/*": ["./*"],
       "@admin/*": ["./apps/admin/src/*"]
     }
   },

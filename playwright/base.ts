@@ -41,10 +41,10 @@ const NAVIGATION_TIMEOUT_MS = 6_000;
  * suite (`playwright.config.ts`) and the QA suite
  * (`__tests__/qa/playwright.qa.config.ts`).
  *
- * Only the settings that are genuinely common live here. The four
- * Playwright-global settings — `workers`, `reporter`, `globalSetup` and
- * `webServer` — stay explicitly owned by each config file: they cannot be set
- * per project, and each runner chooses them for its own reason.
+ * Only the settings that are genuinely common live here. The three
+ * Playwright-global settings — `workers`, `reporter` and `globalSetup` — stay
+ * explicitly owned by each config file: they cannot be set per project, and each
+ * runner chooses them for its own reason.
  */
 export function defineSuiteConfig(config: PlaywrightTestConfig): PlaywrightTestConfig {
   return defineConfig({

@@ -78,7 +78,8 @@ It never bypasses a gate (no `--admin`) and never merges two PRs concurrently.
   nightly run and a manual dispatch. One worker: the server's reset and journal
   are global. Files that belong to it alone never start a `qa-suite` shard.
 - `e2e` — always runs the chromium and firefox legs so the required names exist;
-  the steps no-op when `scope.app` is false.
+  the steps no-op when `scope.app` is false. Each leg builds and starts its own
+  app, then Playwright only drives the browser.
 
 CI runs its own Supabase instance per job with the native runtime; see the
 `env:` block and the Supabase steps in `verify.yml`. It is not the local
