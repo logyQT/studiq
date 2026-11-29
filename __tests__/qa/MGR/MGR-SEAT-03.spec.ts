@@ -91,7 +91,7 @@ interface OrgMember {
   accountType: string;
 }
 
-type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /** One request with the page's session cookies; the envelope is asserted to be a success. */
 async function call<T>(
@@ -107,7 +107,9 @@ async function call<T>(
         ? await page.request.post(url, { data: init.data })
         : method === 'PUT'
           ? await page.request.put(url, { data: init.data })
-          : await page.request.delete(url);
+          : method === 'PATCH'
+            ? await page.request.patch(url, { data: init.data })
+            : await page.request.delete(url);
 
   const text = await response.text();
   const body = asJson<ApiEnvelope<T>>(text ? JSON.parse(text) : { success: true });
