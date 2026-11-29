@@ -101,6 +101,7 @@ Full setup (Docker, env vars, seeding, Playwright) is in the
 | [Deployment](docs/deployment.md)                             | Hosting, environment, production                   |
 | [Decisions](docs/decisions/)                                 | Architecture Decision Records                      |
 | [Contributing](CONTRIBUTING.md)                              | Conventional commits, issue reporting              |
+| [Flashcard scheduling](docs/flashcard-scheduling.md)         | Rating → schedule map, cram, next-review UI        |
 
 ## Scripts
 
