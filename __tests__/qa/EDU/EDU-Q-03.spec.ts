@@ -41,6 +41,15 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * 4. Reopening the question shows type P/F and both options with „Fałsz” checked;
  *    the type filter keeps the row under „Prawda / Fałsz” and hides it under
  *    „Otwarte”.
+ * 5. A filter or search that hides every row names the condition
+ *    („Nie znaleziono pytań dla wybranych filtrów” / „…dla „zz””) and offers
+ *    „Wyczyść filtry”, which clears the search and the type filter together; the
+ *    empty-bank copy never appears in that state. A bank with no questions keeps
+ *    „Brak pytań w tym banku. Utwórz swoje pierwsze pytanie!” and no reset.
+ *
+ * Mutation (proves this spec can fail): drop `query` and `activeFilters` from
+ * the table's `resolveListEmptyView` call and rebuild. „Nie znaleziono pytań dla
+ * wybranych filtrów” fails with `element(s) not found`. Result: KILLED.
  */
 
 const CASE = 'EDU-Q-03';
@@ -78,8 +87,11 @@ const COPY = {
   created: 'Pytanie utworzone',
   allTypes: 'Wszystkie',
   noQuestions: 'Brak pytań w tym banku. Utwórz swoje pierwsze pytanie!',
-  /** A filter that hides every row is not an empty bank (#666, #651). */
-  noResults: 'Brak pytań pasujących do filtrów.',
+  /** A search or filter that hides every row names it and offers a reset (#666, #651, #1591). */
+  noResultsFilters: 'Nie znaleziono pytań dla wybranych filtrów',
+  noResultsQuery: 'Nie znaleziono pytań dla „zz”',
+  clearFilters: 'Wyczyść filtry',
+  searchPlaceholder: 'Szukaj pytań...',
   edit: 'Edytuj',
 } as const;
 
@@ -222,6 +234,10 @@ test.describe('@case:EDU-Q-03 @area:EDU @prio:P2 true/false question', () => {
       page.getByText(COPY.noQuestions, { exact: true }),
       'the bank starts empty',
     ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: COPY.clearFilters }),
+      'an empty bank offers no filter reset',
+    ).toHaveCount(0);
 
     await page.getByRole('button', { name: COPY.createQuestion }).click();
     const dialog = page.locator('[data-slot="dialog-content"]');
@@ -310,16 +326,41 @@ test.describe('@case:EDU-Q-03 @area:EDU @prio:P2 true/false question', () => {
 
     // 4b. The type filter resolves the stored type: P/F keeps the row, open hides it.
     const typeFilter = page.getByRole('combobox');
+    const search = page.getByPlaceholder(COPY.searchPlaceholder);
+    const clearFilters = page.getByRole('button', { name: COPY.clearFilters });
     await expect(typeFilter).toContainText(COPY.allTypes);
     await chooseTypeFilter(page, COPY.trueFalse);
     await expect(questionRow(page), 'the P/F filter keeps the question').toHaveCount(1);
 
     await chooseTypeFilter(page, COPY.filterOpen);
     await expect(questionRow(page), 'an open-answer filter hides the P/F question').toHaveCount(0);
-    // A filter, not an empty bank: the list names the filters instead of inviting a new question.
-    await expect(page.getByText(COPY.noResults, { exact: true })).toBeVisible();
+    // A filter, not an empty bank: the list names the filters and offers a reset.
+    await expect(page.getByText(COPY.noResultsFilters, { exact: true })).toBeVisible();
+    await expect(page.getByText(COPY.noQuestions, { exact: true })).toHaveCount(0);
+    await expect(clearFilters).toBeVisible();
 
-    await chooseTypeFilter(page, COPY.allTypes);
+    // The reset clears the type filter and brings the row back.
+    await clearFilters.click();
+    await expect(typeFilter).toContainText(COPY.allTypes);
+    await expect(questionRow(page)).toHaveCount(1);
+
+    // 4c. A search that matches nothing names the query, never the empty bank.
+    await search.fill('zz');
+    await expect(page.getByText(COPY.noResultsQuery, { exact: true })).toBeVisible();
+    await expect(page.getByText(COPY.noQuestions, { exact: true })).toHaveCount(0);
+    await expect(clearFilters).toBeVisible();
+
+    // The reset clears the search.
+    await clearFilters.click();
+    await expect(search).toHaveValue('');
+    await expect(questionRow(page)).toHaveCount(1);
+
+    // 4d. The reset clears the search and the type filter together.
+    await search.fill('zz');
+    await chooseTypeFilter(page, COPY.filterOpen);
+    await clearFilters.click();
+    await expect(search).toHaveValue('');
+    await expect(typeFilter).toContainText(COPY.allTypes);
     await expect(questionRow(page)).toHaveCount(1);
 
     expect(failedDocuments, 'no navigation may answer with an error status').toEqual([]);

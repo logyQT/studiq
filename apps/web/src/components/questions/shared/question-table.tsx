@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import type { useTranslations } from 'next-intl';
 import { ReportQuestionDialog } from '@/components/question-reports/report-question-dialog';
+import { NoResultsState } from '@/components/shared/empty-state';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 
 interface QuestionTableProps {
@@ -126,6 +127,11 @@ export function QuestionTable({
     } else {
       onSortChange(field, 'asc');
     }
+  }
+
+  function clearFilters() {
+    onSearchChange('');
+    onTypeFilterChange('all');
   }
 
   if (isLoading) {
@@ -278,9 +284,16 @@ export function QuestionTable({
             {!isError && questions.length === 0 && (
               <TableRow>
                 <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                  {emptyView.kind === 'no-results'
-                    ? t('no_results')
-                    : (emptyText ?? t('no_questions'))}
+                  {emptyView.kind === 'no-results' ? (
+                    <NoResultsState
+                      query={emptyView.query}
+                      subject={t('no_results_subject')}
+                      onClear={clearFilters}
+                      compact
+                    />
+                  ) : (
+                    (emptyText ?? t('no_questions'))
+                  )}
                 </TableCell>
               </TableRow>
             )}
