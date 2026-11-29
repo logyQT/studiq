@@ -13,6 +13,18 @@ import { firstRecorded, requiredValue } from '#test/mocks/recorded';
 // #655: the data behind "continue where you left off", today's progress and the recent activity
 // timeline. Everything is the caller's own, read through the request client.
 
+// The practice denominator counts with the service role, so a sealed item cannot shrink it
+// (#1596). The seam shares the one mock client the fixtures queue on.
+const serviceClient = vi.hoisted(() => ({
+  current: null as ReturnType<typeof mockSupabaseClient> | null,
+}));
+vi.mock('@studiq/server/lib/supabase/service', () => ({
+  createServiceClient: () => {
+    if (!serviceClient.current) throw new Error('the service client is not set in this fixture');
+    return serviceClient.current;
+  },
+}));
+
 const ctx: RequestContext = {
   userId: 'student-1',
   accountType: AccountType.STUDENT,
@@ -101,6 +113,7 @@ function service(tables: Tables) {
   });
   const client = mockSupabaseClient();
   client.from.mockImplementation(from);
+  serviceClient.current = client;
   return {
     service: new StudentOverviewService(() => Promise.resolve(client)),
     from,

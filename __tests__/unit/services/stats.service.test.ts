@@ -4,6 +4,18 @@ import { StatsService } from '@studiq/server/services/stats.service';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 
+// The practice denominator counts with the service role, so a sealed item cannot shrink it
+// (#1596). The seam shares the one mock client the fixtures queue on.
+const serviceClient = vi.hoisted(() => ({
+  current: null as ReturnType<typeof mockSupabaseClient> | null,
+}));
+vi.mock('@studiq/server/lib/supabase/service', () => ({
+  createServiceClient: () => {
+    if (!serviceClient.current) throw new Error('the service client is not set in this fixture');
+    return serviceClient.current;
+  },
+}));
+
 /** Narrows a service result to its data, failing the test when the call failed. */
 function expectSuccess<T>(result: ServiceResult<T>): T {
   if (!result.success) throw new Error(`expected success, got ${result.error}`);
@@ -76,6 +88,7 @@ describe('StatsService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
+    serviceClient.current = mock;
   });
 
   describe('getTeacherStats', () => {
