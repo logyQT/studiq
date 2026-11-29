@@ -902,27 +902,18 @@ export class StripeWebhookService {
     // written, leaving the tier locked with no seats.
     if (!entitled) {
       // A replacement subscription can already pay for this pool while an older
-      // cancellation is redelivered. The mirror CAS fences this subscription's
-      // own row, not the pool, so ask the mirror before emptying it (#1511 PR3).
-      // The check and the revoke below are separate writes; an atomic DB
-      // function is a follow-up, not claimed here.
-      const other = await this.repository.hasOtherLivePoolSubscription(
-        poolId,
-        subscription.id,
-        this.livemode,
-      );
-      if (isFailure(other)) throw new Error('seat pool replacement read failed');
-      if (other.data) {
+      // cancellation is redelivered. One database function owns the guard, the
+      // assignment delete and the zero, so the guard cannot go stale (#1511 PR3
+      // follow-up 3).
+      const revoked = await this.repository.revokeSeatPool(poolId, subscription.id, this.livemode);
+      if (isFailure(revoked)) throw new Error('seat pool revoke failed');
+      if (!revoked.data) {
         log('billing.pool_revoke_skipped_replacement', {
           eventId: input.eventId,
           subscriptionId: subscription.id,
           licencePoolId: poolId,
         });
-        return { ignored: false };
       }
-
-      const revoked = await this.repository.revokeSeatPool(poolId);
-      if (isFailure(revoked)) throw new Error('seat pool revoke failed');
     } else if (input.writePool) {
       const pool = await this.repository.upsertSeatPool({
         organizationId: orgId,

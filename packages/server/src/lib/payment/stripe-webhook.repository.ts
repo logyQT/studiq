@@ -196,20 +196,14 @@ export interface StripeWebhookRepository {
    */
   ensureSeatPool(input: Omit<SeatPoolUpsert, 'total'>): Promise<ServiceResult<{ id: string }>>;
   /**
-   * End a pool's licence (#1511 PR3): delete every assignment of the pool, then
-   * set `total = 0`. That order is the `total >= assigned` CHECK. The pool row
-   * itself stays: the mirror references it with `on delete restrict`, and both
-   * rows are the history of a cancelled purchase.
+   * End a pool's licence (#1511 PR3, PR4): refuse when a replacement
+   * subscription still pays the pool, delete every assignment and set
+   * `total = 0`, all in one transaction under a pool-row lock. `false` means a
+   * replacement owns the pool and nothing was written; the guard is no longer a
+   * JavaScript read before a separate write.
    */
-  revokeSeatPool(poolId: string): Promise<ServiceResult<void>>;
-  /**
-   * Whether a subscription other than `stripeSubscriptionId` still pays for
-   * this pool (#1511 PR3). A cancelled subscription keeps its mirror row as
-   * history, and its redelivery may arrive after a replacement took the pool
-   * over; only a live row proves the seats are still paid.
-   */
-  hasOtherLivePoolSubscription(
-    licencePoolId: string,
+  revokeSeatPool(
+    poolId: string,
     stripeSubscriptionId: string,
     livemode: boolean,
   ): Promise<ServiceResult<boolean>>;
@@ -652,39 +646,27 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
   }
 
   /**
-   * The two writes of a revocation are ordered, not atomic: the assignment
-   * trigger decrements `assigned` on each delete, so `total = 0` is only legal
-   * after the last row is gone.
+   * One statement owns the whole revocation: the replacement guard, the
+   * assignment delete and `total = 0` share a transaction under a pool-row lock,
+   * so a replacement subscription cannot start paying between the guard and the
+   * delete. The delete runs first because the assignment trigger decrements
+   * `assigned`, and the total floor refuses a zero while a seat remains.
    */
-  async revokeSeatPool(poolId: string): Promise<ServiceResult<void>> {
-    const supabase = this.createAdminClient();
-
-    const removed = await supabase.from('org_seat_assignments').delete().eq('pool_id', poolId);
-    if (removed.error) return toDbFailure(removed.error);
-
-    const zeroed = await supabase.from('org_seat_pools').update({ total: 0 }).eq('id', poolId);
-    if (zeroed.error) return toDbFailure(zeroed.error);
-
-    return success(undefined);
-  }
-
-  async hasOtherLivePoolSubscription(
-    licencePoolId: string,
+  async revokeSeatPool(
+    poolId: string,
     stripeSubscriptionId: string,
     livemode: boolean,
   ): Promise<ServiceResult<boolean>> {
     const supabase = this.createAdminClient();
-    const { data, error } = await supabase
-      .from('billing_subscriptions')
-      .select('id')
-      .eq('licence_pool_id', licencePoolId)
-      .eq('livemode', livemode)
-      .in('status', ACTIVE_SUBSCRIPTION_STATUSES)
-      .neq('stripe_subscription_id', stripeSubscriptionId)
-      .maybeSingle();
+    const { data, error } = await supabase.rpc('revoke_seat_pool', {
+      p_pool_id: poolId,
+      p_subscription_id: stripeSubscriptionId,
+      p_livemode: livemode,
+    });
 
     if (error) return toDbFailure(error);
-    return success(data !== null);
+    if (typeof data !== 'boolean') return failure('INTERNAL_SERVER');
+    return success(data);
   }
 
   /**
