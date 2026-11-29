@@ -429,7 +429,7 @@ export async function assertE2eAppTarget(options: E2eAppOptions = {}): Promise<E
  * resolves nothing, so a missing one is a configuration fault. A hardcoded
  * `:3000` here would silently test whatever another checkout serves there.
  */
-export function requireAppUrl(baseURL: string | undefined): string {
+export function requireE2eAppUrl(baseURL: string | undefined): string {
   if (baseURL === undefined || baseURL === '') {
     throw new Error(
       [

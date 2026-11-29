@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { test as base, expect, type Page } from '@playwright/test';
 import { tenantKey } from '#test/e2e/fixtures/ids';
 import { openDashboard } from '#test/helpers/dashboard';
-import { requireAppUrl } from '#test/helpers/e2e-app-url';
+import { requireE2eAppUrl } from '#test/helpers/e2e-app-url';
 import { asJson } from '#test/helpers/json';
 
 export interface TenantUser {
@@ -100,7 +100,7 @@ async function login(
 export async function signIn(page: Page, role: 'teacher' | 'student'): Promise<void> {
   const info = base.info();
   const tenant = tenantFor(info);
-  await login(page, tenant, role, requireAppUrl(info.project.use.baseURL));
+  await login(page, tenant, role, requireE2eAppUrl(info.project.use.baseURL));
 }
 
 export const test = base.extend<Fixtures>({
@@ -109,7 +109,7 @@ export const test = base.extend<Fixtures>({
   },
 
   loginAs: async ({ page, tenant }, use, testInfo) => {
-    await use((role) => login(page, tenant, role, requireAppUrl(testInfo.project.use.baseURL)));
+    await use((role) => login(page, tenant, role, requireE2eAppUrl(testInfo.project.use.baseURL)));
   },
 });
 

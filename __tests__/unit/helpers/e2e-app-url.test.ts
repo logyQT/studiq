@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   assertE2eAppTarget,
   isLocalAppUrl,
-  requireAppUrl,
+  requireE2eAppUrl,
   resolveE2eApp,
 } from '#test/helpers/e2e-app-url';
 
@@ -343,13 +343,13 @@ describe('isLocalAppUrl', () => {
   );
 });
 
-describe('requireAppUrl', () => {
+describe('requireE2eAppUrl', () => {
   it('returns the URL the project resolved', () => {
-    expect(requireAppUrl(LEASED)).toBe(LEASED);
+    expect(requireE2eAppUrl(LEASED)).toBe(LEASED);
   });
 
   it('refuses instead of falling back to a hardcoded port', () => {
-    expect(() => requireAppUrl(undefined)).toThrow(/no baseURL/);
-    expect(() => requireAppUrl('')).toThrow(/E2E_APP_URL/);
+    expect(() => requireE2eAppUrl(undefined)).toThrow(/no baseURL/);
+    expect(() => requireE2eAppUrl('')).toThrow(/E2E_APP_URL/);
   });
 });
