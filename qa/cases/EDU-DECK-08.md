@@ -52,10 +52,10 @@
 ## Wariant błędu (#1592)
 
 Nieudane wczytanie listy to trzeci powód pustej siatki obok filtra i pustej talii.
-Widok talii przekazuje siatce `isError` i `onRetry` z `useCursorPagination`, tak
-jak robi to `collection-screen.tsx`; `PageGrid` rysuje wtedy `ErrorState` przed
-oba stanami pustymi i przed szkieletem. Kopie „Nie udało się wczytać listy”
-i „Spróbuj ponownie” należą do `EmptyStates` — ten ekran nie dodaje własnych.
+Gdy żądanie zawiedzie, siatka pokazuje po ustaleniu błędu komunikat „Nie udało się
+wczytać listy” z „Spróbuj ponownie” zamiast obu stanów pustych; nagłówek talii
+i pasek narzędzi zostają na ekranie. Kopie są wspólne — ten ekran nie dodaje
+własnych.
 
 ## Seed (model tenanta)
 
