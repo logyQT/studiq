@@ -2881,8 +2881,7 @@
     "back_to_reports": "Back to reports",
     "send_reply": "Send reply",
     "clear_search": "Clear search",
-    "no_reports_match_filters": "No reports match the selected filters",
-    "clear_filters": "Clear filters",
+    "no_results_subject": "reports",
     "load_error": "Failed to load reports",
     "retry": "Try again",
     "report_message_label": "Report message"

@@ -1,19 +1,20 @@
 'use client';
 
 import { Badge, Button, Card, Skeleton, UserAvatar } from '@studiq/ui';
-import { MessageSquareWarning, SearchX } from 'lucide-react';
+import { MessageSquareWarning } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { ReportsToolbar } from '@/components/question-reports/reports-toolbar';
 import { useAuth } from '@/components/providers/AuthProvider';
+import { EmptyState, NoResultsState } from '@/components/shared/empty-state';
 import { useCursorPagination } from '@/hooks/use-cursor-pagination';
 import { useDebounce } from '@/hooks/use-debounce';
 import { useInfiniteScroll } from '@/hooks/use-infinite-scroll';
 import { usePersistedState } from '@/hooks/use-persisted-state';
 import { formatDate } from '@/lib/datetime';
+import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { questionReportKeys } from '@/lib/query-keys';
-import { EmptyState } from '@/components/shared/empty-state';
 
 interface ReportRow {
   id: string;
@@ -64,7 +65,14 @@ export function ReportsListScreen({ basePath }: { basePath: string }) {
 
   const loadMoreRef = useInfiniteScroll({ hasNextPage, isFetchingNextPage, fetchNextPage });
 
-  const hasActiveFilters = query.length > 0 || status !== 'all';
+  // One rule for every list (#666): a search or status filter that hid every row names
+  // itself and offers a reset. The rows answer the debounced search, so the empty view is
+  // judged by it, not by the text still in the box.
+  const emptyView = resolveListEmptyView({
+    visibleCount: reports.length,
+    query,
+    activeFilters: status === 'all' ? 0 : 1,
+  });
 
   function clearFilters() {
     setSearchInput('');
@@ -103,24 +111,18 @@ export function ReportsListScreen({ basePath }: { basePath: string }) {
             </Card>
           ))}
         </div>
-      ) : reports.length === 0 ? (
-        hasActiveFilters ? (
-          <EmptyState
-            icon={SearchX}
-            title={t('no_reports_match_filters')}
-            action={
-              <Button variant="outline" size="sm" onClick={clearFilters}>
-                {t('clear_filters')}
-              </Button>
-            }
-          />
-        ) : (
-          <EmptyState
-            icon={MessageSquareWarning}
-            title={t('empty_title')}
-            description={t('empty_description')}
-          />
-        )
+      ) : emptyView.kind === 'no-results' ? (
+        <NoResultsState
+          query={emptyView.query}
+          subject={t('no_results_subject')}
+          onClear={clearFilters}
+        />
+      ) : emptyView.kind === 'collection-empty' ? (
+        <EmptyState
+          icon={MessageSquareWarning}
+          title={t('empty_title')}
+          description={t('empty_description')}
+        />
       ) : (
         <div className="space-y-2">
           {reports.map((report) => {

@@ -17,8 +17,10 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  *
  * from `__tests__/qa/profiles/EDU-REP-01.json` (`content`): one organization, the
  * default group `G1`, and a `manager` (org `admin`, group `teacher`), an educator
- * (`teacher` — the case's T1) and a `student` (the case's S1, member of `G1`).
- * Every id derives from `tenantKey('qa/cases/EDU-REP-01.md',
+ * (`teacher` — the case's T1) and a `student` (the case's S1, member of `G1`), plus a
+ * second educator (`teacher2`, org `member`, group role `member`, not `teacher`) who
+ * owns no report and therefore sees the genuinely empty list. Every id derives from
+ * `tenantKey('qa/cases/EDU-REP-01.md',
  * 'EDU-REP-01#<suffix>', 'qa-shared')` + `tenantId(key, entity)`; nothing global is
  * read or written (no admin setting, feature flag, plan, platform stat, singleton
  * row or another worker's tenant).
@@ -44,6 +46,27 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  * 4. `GET /api/v1/question-reports` and `GET /api/v1/question-reports/unread-count`
  *    agree with the screen: the report is addressed to this educator, belongs to the
  *    student and is unread.
+ *
+ * Filter states (#1593), walked 2026-11-29 on `fix/reports-no-results-copy`, production
+ * build at :3000, pl then en:
+ * 1. A search `zz` with every status draws „Nie znaleziono zgłoszeń dla „zz”” /
+ *    `No reports found for "zz"`. The hand-rolled sentence „Brak zgłoszeń
+ *    spełniających wybrane filtry” and the filters variant are absent.
+ * 2. The status filter `Rozwiązane` alone draws „Nie znaleziono zgłoszeń dla
+ *    wybranych filtrów” / `No reports found for the selected filters`.
+ * 3. „Wyczyść filtry” / `Clear filters` restores the row, empties the box and returns
+ *    the status to „Wszystkie” / `All`; the status is persisted, so a reload proves
+ *    the write.
+ * 4. The educator with no reports keeps „Brak zgłoszeń” + „Tu pojawią się zgłoszenia
+ *    nieprawidłowości pytań.” / `No reports` + `Question issue reports will show up
+ *    here.` and offers no reset.
+ *
+ * Mutation (2026-11-29, proves this spec can fail): restore the hand-rolled branch —
+ * the old `reports-list-screen.tsx` and the two removed catalogue keys — rebuild and
+ * run this spec. „the list names the search that hid the report” fails: it finds no
+ * `Nie znaleziono zgłoszeń dla „zz”`, and the snapshot shows „Brak zgłoszeń
+ * spełniających wybrane filtry” with `zz` in the box. Result: KILLED; the restored
+ * build passes 2/2 twice.
  */
 
 const CASE = 'EDU-REP-01';
@@ -63,7 +86,31 @@ const COPY = {
   description: 'Zgłoszenia nieprawidłowości od studentów dotyczące Twoich pytań.',
   statusOpen: 'Otwarte',
   unread: 'Nieprzeczytane',
+  searchPlaceholder: 'Szukaj po treści pytania lub nazwie grupy',
+  allStatuses: 'Wszystkie',
+  resolvedStatus: 'Rozwiązane',
+  noResultsQuery: 'Nie znaleziono zgłoszeń dla „zz”',
+  noResultsFilters: 'Nie znaleziono zgłoszeń dla wybranych filtrów',
+  /** The hand-rolled sentence #1593 removed: it blamed filters for a search. */
+  oldFilterSentence: 'Brak zgłoszeń spełniających wybrane filtry',
+  clearFilters: 'Wyczyść filtry',
+  emptyTitle: 'Brak zgłoszeń',
+  emptyDescription: 'Tu pojawią się zgłoszenia nieprawidłowości pytań.',
 } as const;
+
+/** The English render of the same states, for the second-locale pass. */
+const EN = {
+  searchPlaceholder: 'Search question content or group name',
+  resolvedStatus: 'Resolved',
+  noResultsQuery: 'No reports found for "zz"',
+  noResultsFilters: 'No reports found for the selected filters',
+  oldFilterSentence: 'No reports match the selected filters',
+  clearFilters: 'Clear filters',
+  emptyTitle: 'No reports',
+} as const;
+
+/** The search that matches no report of the tenant. */
+const SEARCH_QUERY = 'zz';
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -258,6 +305,16 @@ async function prepareTenant(page: Page, tenant: QaTenant): Promise<QuestionRow>
   return question;
 }
 
+/** A report card in the list; the skeleton cards carry no reported question. */
+function reportRow(page: Page) {
+  return page.locator('main [data-slot="card"]').filter({ hasText: QUESTION_CONTENT });
+}
+
+/** The status filter, named by its label so the sort select never matches. */
+function statusFilter(page: Page) {
+  return page.getByRole('combobox', { name: 'Status' });
+}
+
 test.describe('@case:EDU-REP-01 @area:EDU @prio:P2 educator report inbox', () => {
   test('lists student reports with author, date and the unread badge', async ({ page }) => {
     const tenant = loadTenant(CASE);
@@ -331,6 +388,122 @@ test.describe('@case:EDU-REP-01 @area:EDU @prio:P2 educator report inbox', () =>
     await expect(navLink.locator('span.rounded-full'), 'unread badge').toHaveText(
       String(unread.count),
     );
+
+    expect(pageErrors, 'no uncaught page errors').toEqual([]);
+  });
+
+  test('a search or status filter that hides every report names it, and the reset clears both', async ({
+    page,
+  }) => {
+    const tenant = loadTenant(CASE);
+    expect(tenant.profile, `${CASE} needs the content tenant profile`).toBe('content');
+
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    // The report from the case's prerequisite; a retry rebuilds it idempotently.
+    await prepareTenant(page, tenant);
+    await page.goto('/edu/reports');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
+
+    const search = page.getByPlaceholder(COPY.searchPlaceholder);
+    const clear = page.getByRole('button', { name: COPY.clearFilters });
+    const row = reportRow(page);
+    await expect(row, 'the tenant report is listed').toHaveCount(1);
+
+    // ── A search that matches nothing names the query ───────────────────────
+    await search.fill(SEARCH_QUERY);
+    await expect(
+      page.getByText(COPY.noResultsQuery, { exact: true }),
+      'the list names the search that hid the report',
+    ).toBeVisible();
+    await expect(
+      page.getByText(COPY.oldFilterSentence, { exact: true }),
+      'a search is not a filter, so the old sentence must not appear',
+    ).toHaveCount(0);
+    await expect(page.getByText(COPY.noResultsFilters, { exact: true })).toHaveCount(0);
+    await expect(clear).toBeVisible();
+
+    // The list is filtered, not empty: the report is still stored.
+    const hidden = await getData<ReportListResult>(
+      page,
+      `${REPORTS_URL}?q=${SEARCH_QUERY}&limit=100`,
+    );
+    expect(hidden.items, 'the search matches no report in this tenant').toEqual([]);
+    const stored = await getData<ReportListResult>(page, `${REPORTS_URL}?limit=100`);
+    expect(stored.items.length, 'the tenant still stores its report').toBeGreaterThan(0);
+
+    // ── The reset restores the row and clears the search box ────────────────
+    await clear.click();
+    await expect(row).toHaveCount(1);
+    await expect(search).toHaveValue('');
+
+    // ── A status filter alone names the filters ─────────────────────────────
+    await statusFilter(page).click();
+    await page.getByRole('option', { name: COPY.resolvedStatus, exact: true }).click();
+    await expect(
+      page.getByText(COPY.noResultsFilters, { exact: true }),
+      'the list names the filters that hid the report',
+    ).toBeVisible();
+    await expect(page.getByText(COPY.noResultsQuery, { exact: true })).toHaveCount(0);
+    await expect(page.getByText(COPY.oldFilterSentence, { exact: true })).toHaveCount(0);
+
+    // ── A search still names itself while the status filter is active ────────
+    await search.fill(SEARCH_QUERY);
+    await expect(page.getByText(COPY.noResultsQuery, { exact: true })).toBeVisible();
+
+    // ── One reset clears the search and the status filter ───────────────────
+    await clear.click();
+    await expect(row, 'the reset restores the report').toHaveCount(1);
+    await expect(search).toHaveValue('');
+    await expect(statusFilter(page), 'the reset also clears the status filter').toContainText(
+      COPY.allStatuses,
+    );
+    // The status filter persists, so a reload proves the reset was written.
+    await page.reload();
+    await expect(row, 'the cleared status survives the reload').toHaveCount(1);
+
+    // ── An educator with no reports keeps the collection copy ───────────────
+    await page.context().clearCookies();
+    // The login landing follows the account's permission map, so the test asserts
+    // only the page it opens.
+    await loginAs(page, tenant, 'teacher2', { locale: 'pl' });
+    await page.goto('/edu/reports');
+    await expect(page).toHaveURL(/\/edu\/reports$/);
+    await expect(page.getByText(COPY.emptyTitle, { exact: true })).toBeVisible();
+    await expect(page.getByText(COPY.emptyDescription, { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: COPY.clearFilters }),
+      'an empty list has no filter to reset',
+    ).toHaveCount(0);
+    await expect(page.getByText(COPY.noResultsQuery, { exact: true })).toHaveCount(0);
+
+    // ── The English locale renders the same two states ──────────────────────
+    await page.context().clearCookies();
+    await loginAs(page, tenant, 'teacher', { locale: 'en', waitFor: /\/edu(\/|$)/ });
+    await page.goto('/edu/reports');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(row, 'the tenant report is listed in en').toHaveCount(1);
+
+    await page.getByPlaceholder(EN.searchPlaceholder).fill(SEARCH_QUERY);
+    await expect(page.getByText(EN.noResultsQuery, { exact: true })).toBeVisible();
+    await expect(page.getByText(EN.oldFilterSentence, { exact: true })).toHaveCount(0);
+
+    await page.getByRole('button', { name: EN.clearFilters }).click();
+    await expect(row).toHaveCount(1);
+    await statusFilter(page).click();
+    await page.getByRole('option', { name: EN.resolvedStatus, exact: true }).click();
+    await expect(page.getByText(EN.noResultsFilters, { exact: true })).toBeVisible();
+    // Leave no persisted filter behind: the next educator's list must be truly empty.
+    await page.getByRole('button', { name: EN.clearFilters }).click();
+    await expect(row).toHaveCount(1);
+
+    await page.context().clearCookies();
+    await loginAs(page, tenant, 'teacher2', { locale: 'en' });
+    await page.goto('/edu/reports');
+    await expect(page).toHaveURL(/\/edu\/reports$/);
+    await expect(page.getByText(EN.emptyTitle, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: EN.clearFilters })).toHaveCount(0);
 
     expect(pageErrors, 'no uncaught page errors').toEqual([]);
   });
