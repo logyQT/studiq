@@ -1509,10 +1509,13 @@ describe('StripePaymentGateway', () => {
               {
                 id: 'il_credit_used',
                 amount: 999,
+                // Stripe's docs identify a proration through
+                // `parent.subscription_item_details.proration`; only that half
+                // is set, so dropping it from the gateway's `||` loses this line.
                 parent: {
-                  type: 'invoice_item_details',
-                  invoice_item_details: { proration: true },
-                  subscription_item_details: null,
+                  type: 'subscription_item_details',
+                  invoice_item_details: null,
+                  subscription_item_details: { proration: true },
                 },
               },
               {

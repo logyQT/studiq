@@ -1428,6 +1428,42 @@ describe('StripeWebhookService', () => {
       expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
     });
 
+    it('completes when the provider bills fewer seats than are assigned', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(
+          makeMirror({
+            planKey: 'ai_lite',
+            licencePoolId: 'pool-1',
+            quantity: 3,
+            organizationId: 'org-1',
+            userId: null,
+          }),
+        ),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+      // The CHECK refused the write: the pool keeps its total and the mirror
+      // already carries the provider truth, so the event is done, not retryable.
+      vi.mocked(harness.repository.upsertSeatPool).mockResolvedValueOnce(
+        success({ id: 'pool-1', overAssigned: { assigned: 3 } }),
+      );
+      const event = makeEvent('customer.subscription.updated', poolSubscription());
+
+      const result = await sign(harness, event);
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.upsertSeatPool).toHaveBeenCalledTimes(1);
+      expect(harness.repository.finishEvent).toHaveBeenCalledWith(
+        event.id,
+        CLAIM_TOKEN,
+        'processed',
+      );
+      expect(consoleWarn).toHaveBeenCalledWith(
+        expect.stringContaining('billing.pool_over_assigned'),
+      );
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
     it('ends the licence when a pool subscription is deleted', async () => {
       const harness = createHarness();
       const mirror = makeMirror({
