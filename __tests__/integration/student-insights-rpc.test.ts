@@ -503,8 +503,12 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
 
     const sql = postgres(dbUrl, { max: 1, onnotice: () => {} });
     try {
-      await sql.unsafe(latestShippedFunction('get_student_insights'));
-      await sql.unsafe(policy);
+      // One transaction, so a parallel suite never reads the table between the policy's DROP
+      // and its CREATE.
+      await sql.begin(async (tx) => {
+        await tx.unsafe(latestShippedFunction('get_student_insights'));
+        await tx.unsafe(policy);
+      });
     } finally {
       await sql.end();
     }

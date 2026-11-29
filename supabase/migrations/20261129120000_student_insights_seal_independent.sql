@@ -28,24 +28,6 @@ FROM public.questions q
 WHERE sa.question_type IS NULL
   AND q.id = sa.question_id;
 
--- The permissive "Visible question topic links" policy reads `public.questions`, so the seal hid
--- the topic link of a sealed item from the student who answered it. This policy is the narrow
--- exception: the link of a question the caller answered. Any other sealed item stays absent, and
--- the `FOR ALL` policy is unchanged, so a student gains no write on the table.
-DROP POLICY IF EXISTS "Answered question topic links" ON public.question_topic_assignments;
-
-CREATE POLICY "Answered question topic links" ON public.question_topic_assignments
-  FOR SELECT TO authenticated
-  USING (
-    EXISTS (
-      SELECT 1
-      FROM public.student_answers sa
-      JOIN public.quiz_attempts qa ON qa.id = sa.attempt_id
-      WHERE sa.question_id = question_topic_assignments.question_id
-        AND qa.user_id = auth.uid()
-    )
-  );
-
 CREATE OR REPLACE FUNCTION public.get_student_insights(
   p_user_id uuid,
   p_days integer DEFAULT 30
@@ -228,3 +210,21 @@ REVOKE ALL ON FUNCTION public.get_student_insights(uuid, integer)
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_student_insights(uuid, integer)
   TO authenticated, service_role;
+
+-- The permissive "Visible question topic links" policy reads `public.questions`, so the seal hid
+-- the topic link of a sealed item from the student who answered it. This policy is the narrow
+-- exception: the link of a question the caller answered. Any other sealed item stays absent, and
+-- the `FOR ALL` policy is unchanged, so a student gains no write on the table.
+DROP POLICY IF EXISTS "Answered question topic links" ON public.question_topic_assignments;
+
+CREATE POLICY "Answered question topic links" ON public.question_topic_assignments
+  FOR SELECT TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1
+      FROM public.student_answers sa
+      JOIN public.quiz_attempts qa ON qa.id = sa.attempt_id
+      WHERE sa.question_id = question_topic_assignments.question_id
+        AND qa.user_id = auth.uid()
+    )
+  );
