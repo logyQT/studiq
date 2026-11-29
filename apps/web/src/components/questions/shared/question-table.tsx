@@ -122,15 +122,14 @@ export function QuestionTable({
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   // One rule for every list (#666): a filter that hid every row says so, and never reuses the
   // "nothing here yet, create the first one" copy — not even the read-only variant of it.
+  // The rows answer the parent's debounced value, not the text in the box, so the empty view is
+  // judged by that value: after a reset the box clears at once and the applied search is still
+  // the old one until the parent's debounce lands.
   const emptyView = resolveListEmptyView({
     visibleCount: questions.length,
     query: appliedSearch,
     activeFilters: typeFilter === 'all' ? 0 : 1,
   });
-  // A reset clears the box at once and the request follows after the parent's debounce, so the
-  // applied search is still the old one for that window; once it flips, the previous empty page
-  // stays on screen until the response lands. Neither window may print the empty-bank copy.
-  const emptyCopySettled = !(isFetching && emptyView.kind === 'collection-empty');
 
   function toggleSort(field: string) {
     if (sortBy === field) {
@@ -292,7 +291,7 @@ export function QuestionTable({
                 </TableCell>
               </TableRow>
             )}
-            {!isError && questions.length === 0 && emptyCopySettled && (
+            {!isError && questions.length === 0 && (
               <TableRow>
                 <TableCell colSpan={5} className="p-0">
                   {emptyView.kind === 'no-results' ? (
