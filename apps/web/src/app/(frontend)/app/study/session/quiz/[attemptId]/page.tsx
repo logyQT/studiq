@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { QuizQuestionView } from '@/components/quiz/quiz-question-view';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
+import { HeldNotice } from '@/components/shared/held-notice';
 import { useQuizDraftAutosave } from '@/hooks/use-quiz-draft-autosave';
 import { apiGet, apiPost } from '@/lib/api';
 import { quizAttemptKeys } from '@/lib/query-keys';
@@ -29,6 +30,9 @@ interface AttemptDetails {
   completed_at: string | null;
   questions: Question[];
   answers: Record<string, QuizDraftAnswer>;
+  /** Items a published assessment holds right now; absent when none is held. */
+  heldCount?: number;
+  heldUntil?: string | null;
 }
 
 /** Question types the generator produces; anything else falls back to its raw value. */
@@ -116,7 +120,7 @@ export default function QuizTakingPage() {
 
   const questions = attempt.questions;
   const currentQuestion = questions[currentQ];
-  if (!currentQuestion) {
+  if (!currentQuestion && !attempt.heldCount) {
     return <EntityNotFound titleKey="quiz_not_found" descriptionKey="quiz_not_found_desc" />;
   }
 
@@ -126,38 +130,41 @@ export default function QuizTakingPage() {
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6">
-      <QuizQuestionView
-        question={{
-          stem: currentQuestion.content,
-          options: currentQuestion.question_answers.map((answer) => ({
-            id: answer.id,
-            label: answer.content,
-          })),
-          selectedOptionId:
-            currentQuestion.type === 'open' ? null : (answers[currentQuestion.id] ?? null),
-          textAnswer: currentQuestion.type === 'open' ? (answers[currentQuestion.id] ?? '') : '',
-          position: currentQ + 1,
-          total: questions.length,
-          type: currentQuestion.type,
-        }}
-        labels={{
-          questionOf: t('question_of', { current: currentQ + 1, total: questions.length }),
-          typeLabel: isQuestionTypeKey(currentQuestion.type)
-            ? t(QUESTION_TYPE_KEYS[currentQuestion.type])
-            : currentQuestion.type.replace('_', ' '),
-          previous: t('previous'),
-          next: t('next'),
-          submit: t('submit'),
-          submitting: t('submitting'),
-          answerPlaceholder: t('answer_placeholder'),
-        }}
-        submitting={submitting}
-        onSelectOption={(optionId) => selectAnswer(currentQuestion.id, optionId)}
-        onTextChange={(text) => selectAnswer(currentQuestion.id, text)}
-        onPrevious={() => setCurrentQ((index) => Math.max(0, index - 1))}
-        onNext={() => setCurrentQ((index) => Math.min(questions.length - 1, index + 1))}
-        onSubmit={() => void submitQuiz()}
-      />
+      <HeldNotice heldCount={attempt.heldCount ?? 0} heldUntil={attempt.heldUntil ?? null} />
+      {currentQuestion && (
+        <QuizQuestionView
+          question={{
+            stem: currentQuestion.content,
+            options: currentQuestion.question_answers.map((answer) => ({
+              id: answer.id,
+              label: answer.content,
+            })),
+            selectedOptionId:
+              currentQuestion.type === 'open' ? null : (answers[currentQuestion.id] ?? null),
+            textAnswer: currentQuestion.type === 'open' ? (answers[currentQuestion.id] ?? '') : '',
+            position: currentQ + 1,
+            total: questions.length,
+            type: currentQuestion.type,
+          }}
+          labels={{
+            questionOf: t('question_of', { current: currentQ + 1, total: questions.length }),
+            typeLabel: isQuestionTypeKey(currentQuestion.type)
+              ? t(QUESTION_TYPE_KEYS[currentQuestion.type])
+              : currentQuestion.type.replace('_', ' '),
+            previous: t('previous'),
+            next: t('next'),
+            submit: t('submit'),
+            submitting: t('submitting'),
+            answerPlaceholder: t('answer_placeholder'),
+          }}
+          submitting={submitting}
+          onSelectOption={(optionId) => selectAnswer(currentQuestion.id, optionId)}
+          onTextChange={(text) => selectAnswer(currentQuestion.id, text)}
+          onPrevious={() => setCurrentQ((index) => Math.max(0, index - 1))}
+          onNext={() => setCurrentQ((index) => Math.min(questions.length - 1, index + 1))}
+          onSubmit={() => void submitQuiz()}
+        />
+      )}
     </div>
   );
 }

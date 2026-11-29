@@ -12,10 +12,10 @@ interface HeldNoticeProps {
 }
 
 /**
- * The R14 notice: how many items an assessment holds, and until when. The bank payload and a
- * completed practice review carry the same fields, so both screens render this one notice. A
- * `null` date always reads "until it is released", because a withheld item outlives its window
- * (R10) and a date that has already passed would be wrong.
+ * The R14 notice: how many items an assessment holds, and until when. The bank payload, a
+ * running practice attempt and a completed practice review carry the same fields, so all three
+ * screens render this one notice. A `null` date always reads "until it is released", because a
+ * withheld item outlives its window (R10) and a date that has already passed would be wrong.
  */
 export function HeldNotice({ heldCount, heldUntil }: HeldNoticeProps) {
   const t = useTranslations('HeldNotice');
