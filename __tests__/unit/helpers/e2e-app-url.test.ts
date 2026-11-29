@@ -2,12 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  assertE2eAppTarget,
-  isLocalAppUrl,
-  requireE2eAppUrl,
-  resolveE2eApp,
-} from '#test/helpers/e2e-app-url';
+import { assertE2eAppTarget, requireE2eAppUrl, resolveE2eApp } from '#test/helpers/e2e-app-url';
 
 /**
  * `resolveE2eApp` / `assertE2eAppTarget` decide which app `test:e2e` drives
@@ -278,13 +273,15 @@ describe('assertE2eAppTarget', () => {
     );
   });
 
-  it('accepts a silent leased port: Playwright may start the server there', async () => {
+  it('refuses a silent leased port and names the command that starts the app', async () => {
     writeManifest(LEASED);
     writeLease(root, 3001);
 
-    await expect(assertE2eAppTarget(options({}, silent))).resolves.toMatchObject({
-      verified: 'this-checkout-lease',
-    });
+    const run = assertE2eAppTarget(options({}, silent));
+
+    await expect(run).rejects.toThrow(/port 3001 is this checkout's lease, but nothing answers/);
+    await expect(run).rejects.toThrow(/bun run env:serve/);
+    await expect(run).rejects.toThrow(/bun run env:ensure --profile qa/);
   });
 
   it('trusts an explicit E2E_APP_URL but reports the checkout that leases the port', async () => {
@@ -305,11 +302,11 @@ describe('assertE2eAppTarget', () => {
     ).resolves.toMatchObject({ verified: 'remote' });
   });
 
-  it('refuses a remote app that does not answer, before Playwright waits for it', async () => {
+  it('refuses a remote app that does not answer', async () => {
     const run = assertE2eAppTarget(options({ E2E_APP_URL: 'https://staging.example.com' }, silent));
 
     await expect(run).rejects.toThrow(/nothing answers there/);
-    await expect(run).rejects.toThrow(/starts a server only for an address on this machine/);
+    await expect(run).rejects.toThrow(/Playwright starts no app server/);
   });
 
   it('rejects an explicit URL that is not http(s)', async () => {
@@ -325,22 +322,6 @@ describe('assertE2eAppTarget', () => {
       assertE2eAppTarget(options({ CI: '1', APP_URL: SIBLING }, answering)),
     ).resolves.toMatchObject({ url: SIBLING, verified: 'ci' });
   });
-});
-
-describe('isLocalAppUrl', () => {
-  it.each(['http://localhost:3001', 'http://127.0.0.1:3001', 'http://[::1]:3001'])(
-    'starts a server for %s',
-    (url) => {
-      expect(isLocalAppUrl(url)).toBe(true);
-    },
-  );
-
-  it.each(['https://staging.example.com', 'http://192.168.1.5:3000', 'not-a-url'])(
-    'starts no server for %s',
-    (url) => {
-      expect(isLocalAppUrl(url)).toBe(false);
-    },
-  );
 });
 
 describe('requireE2eAppUrl', () => {
