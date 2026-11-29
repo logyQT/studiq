@@ -105,7 +105,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | EDU-DECK-05 | P2 ważny       | Przycisk „Twórz z Agentem” (AI)                                      | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-DECK-06 | P2 ważny       | Statystyki fiszek (/edu/flashcards/stats)                            | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-DECK-07 | P1 krytyczny   | Udostępnienie talii grupie daje tylko odczyt                         | —           | EDU – Panel nauczyciela (/edu)                    |
-| EDU-DECK-08 | P2 ważny       | Filtr ukrywający wszystkie fiszki mówi o filtrze                     | —           | EDU – Panel nauczyciela (/edu)                    |
+| EDU-DECK-08 | P2 ważny       | Powód pustej listy w talii: filtr, brak fiszek, błąd                 | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-TOP-01  | P2 ważny       | Tematy nauczyciela – CRUD i widoczność                               | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-Q-01    | P2 ważny       | Utworzenie banku dla grupy                                           | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-Q-02    | P1 krytyczny   | Pytanie wielokrotnego wyboru                                         | —           | EDU – Panel nauczyciela (/edu)                    |

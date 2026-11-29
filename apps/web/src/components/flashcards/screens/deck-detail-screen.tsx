@@ -135,6 +135,8 @@ export function DeckDetailScreen({
     hasNextPage,
     isFetchingNextPage,
     isLoading: flashcardsLoading,
+    isError: flashcardsError,
+    refetch: refetchFlashcards,
   } = useCursorPagination<Flashcard>({
     queryKey: ['flashcards', deckId, debouncedSearch, topicFilter, sortBy, sortOrder],
     url: '/api/v1/flashcards',
@@ -846,6 +848,8 @@ export function DeckDetailScreen({
         isFetchingNextPage={isFetchingNextPage}
         loadMoreRef={loadMoreRef}
         isEmpty={flashcards.length === 0}
+        isError={flashcardsError}
+        onRetry={() => refetchFlashcards()}
         emptyView={emptyView}
         onClearFilters={clearFilters}
         noResultsSubject={t('no_results_subject')}

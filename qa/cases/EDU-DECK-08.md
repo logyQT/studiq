@@ -1,11 +1,11 @@
-# EDU-DECK-08 — Filtr, który ukrywa wszystkie fiszki, mówi o filtrze, nie o pustej talii
+# EDU-DECK-08 — Pusta lista w widoku talii mówi o prawdziwym powodzie (filtr, brak fiszek, błąd)
 
 - id: EDU-DECK-08
 - priority: P2 ważny
 - module: EDU – Panel nauczyciela (/edu)
 - section: Talie i fiszki nauczyciela
 - prereqs: none
-- source: issue #957 (decyzja operatora 2026-11-29)
+- source: issue #957 (decyzja operatora 2026-11-29), issue #1592
 
 ## Steps
 
@@ -16,6 +16,11 @@
 3. Klika „Wyczyść filtry”.
 4. W filtrze tematu wybiera temat, do którego nie należy żadna fiszka talii.
 5. Otwiera inną, pustą talię (bez fiszek).
+6. Wraca do talii z kroku 1 i sprawia, że żądanie listy fiszek zawodzi (np.
+   blokuje `GET /api/v1/flashcards?*` w narzędziach deweloperskich), po czym
+   otwiera talię.
+7. Odblokowuje żądanie i klika „Spróbuj ponownie”.
+8. Powtarza krok 6 z wpisaną frazą `zz`.
 
 ## Expected result
 
@@ -31,6 +36,26 @@
 - Krok 5 (kontrola): pusta talia zachowuje kopię zbioru — „Nic tutaj jeszcze nie
   ma, stwórz swoją pierwszą fiszkę!” i „Utwórz Swoją Pierwszą Fiszkę”, bez
   „Wyczyść filtry”.
+- Krok 6 (asercja rozstrzygająca): lista mówi „Nie udało się wczytać listy” i daje
+  „Spróbuj ponownie”. Nie ma ani kopii pustej talii, ani „Wyczyść filtry”, ani
+  przycisku tworzenia pierwszej fiszki. Ten krok zawodzi, gdy siatka dostaje samo
+  „lista jest pusta” bez informacji o błędzie.
+- Krok 7: fiszka wraca na listę, a komunikat o błędzie znika — ponowienie naprawdę
+  ponawia żądanie.
+- Krok 8 (asercja rozstrzygająca): przy aktywnym wyszukiwaniu nieudane żądanie
+  nadal mówi o błędzie, a nie „Nie znaleziono fiszek dla „zz””. Po odblokowaniu
+  i „Spróbuj ponownie” lista pokazuje „Nie znaleziono fiszek dla „zz”” (żądanie
+  się udało i naprawdę nie ma trafień), a „Wyczyść filtry” przywraca fiszkę.
+- W interfejsie angielskim te same stany brzmią „The list could not be loaded”
+  i „Try again”; kopia o pustej talii nie pojawia się także po angielsku.
+
+## Wariant błędu (#1592)
+
+Nieudane wczytanie listy to trzeci powód pustej siatki obok filtra i pustej talii.
+Gdy żądanie zawiedzie, siatka pokazuje po ustaleniu błędu komunikat „Nie udało się
+wczytać listy” z „Spróbuj ponownie” zamiast obu stanów pustych; nagłówek talii
+i pasek narzędzi zostają na ekranie. Kopie są wspólne — ten ekran nie dodaje
+własnych.
 
 ## Seed (model tenanta)
 
