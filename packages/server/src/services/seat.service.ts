@@ -23,6 +23,7 @@ import {
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
 import { createClient } from '@studiq/server/lib/supabase/server';
+import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import {
@@ -96,6 +97,12 @@ export class SeatService {
       StripeBillingRepository,
       'findCustomer'
     > = stripeBillingRepository,
+    /**
+     * The paid-count writes. `total` is money and only the API writes it, so
+     * these run on the service client: client roles have `select` alone on
+     * `org_seat_pools` (#1511 PR4).
+     */
+    private readonly serviceClient: () => SupabaseClient<Database> = createServiceClient,
   ) {}
 
   async listPools(ctx: RequestContext): Promise<ServiceResult<SeatPoolView[]>> {
@@ -150,6 +157,9 @@ export class SeatService {
     if (!ctx.activeOrgId) return failure('FORBIDDEN');
 
     const supabase = await this.clientFactory();
+    // The pool read is RLS-scoped to the manager; the paid-count write runs on
+    // the service client, scoped here by `organization_id`.
+    const writer = this.serviceClient();
 
     const { data: plan, error: planError } = await supabase
       .from('subscription_plans')
@@ -194,10 +204,11 @@ export class SeatService {
         ]);
       }
 
-      const { data, error } = await supabase
+      const { data, error } = await writer
         .from('org_seat_pools')
         .update({ total: nextTotal })
         .eq('id', existing.id)
+        .eq('organization_id', ctx.activeOrgId)
         .select('id, plan_key, total, assigned')
         .maybeSingle();
 
@@ -207,7 +218,7 @@ export class SeatService {
       return success(poolView(data, null));
     }
 
-    const { data, error } = await supabase
+    const { data, error } = await writer
       .from('org_seat_pools')
       .insert({
         organization_id: ctx.activeOrgId,
@@ -260,6 +271,7 @@ export class SeatService {
         selection.subscriptionId,
         selection.targetQuantity,
         selection.currentPeriodEnd,
+        mirror?.snapshotGeneration ?? 0,
       ),
     });
     if (isFailure(changed)) return changed;
@@ -269,12 +281,14 @@ export class SeatService {
       // A mock/development pool has no provider subscription; its row is the
       // paid count. Stripe mode refused this case in the resolver, so this arm
       // cannot sell seats the provider never charged for.
-      const supabase = await this.clientFactory();
-      const { error } = await supabase
+      const writer = this.serviceClient();
+      const { data, error } = await writer
         .from('org_seat_pools')
         .update({ total: selection.targetQuantity })
         .eq('id', pool.id)
-        .eq('organization_id', organizationId);
+        .eq('organization_id', organizationId)
+        .select('id')
+        .maybeSingle();
 
       if (error) {
         if (isTotalFloorViolation(error)) {
@@ -282,6 +296,9 @@ export class SeatService {
         }
         return toDbFailure(error);
       }
+      // The service client bypasses RLS, so zero rows means the pool is gone:
+      // a deleted row must not be reported as an applied change.
+      if (!data) return failure('NOT_FOUND');
       return changed;
     }
 

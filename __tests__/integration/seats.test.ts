@@ -950,11 +950,10 @@ describe(`Seats Integration`, () => {
     });
   });
 
-  describe('org_seat_pools.assigned is service-role only (#1146)', () => {
-    it('a manager can write total but not assigned; the service role writes assigned', async () => {
-      // A real signed-in manager, because this is a PostgREST column
-      // privilege: the RLS policy still allows the row, so the refusal must
-      // name the column and not the row.
+  describe('org_seat_pools writes are service-role only (#1146, #1511 PR4)', () => {
+    it('a manager session writes neither assigned nor total; the service role writes both', async () => {
+      // A real signed-in manager, because this is a table privilege: the RLS
+      // policy still allows the row, so the refusal names the privilege.
       const managerSession = createClient<Database>(
         process.env.NEXT_PUBLIC_SUPABASE_URL!,
         process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -1006,16 +1005,22 @@ describe(`Seats Integration`, () => {
         expect(allowed.error).toBeNull();
         expect(allowed.data?.assigned).toBe(1);
 
-        // The same manager still sets the paid count: the denial is the column,
-        // not the row.
+        // The same manager cannot set the paid count either: since #1511 PR4
+        // `total` is money, written only by the API on the service client.
         const totalWrite = await managerSession
+          .from('org_seat_pools')
+          .update({ total: 3 })
+          .eq('id', pool!.id);
+        expect(totalWrite.error?.code).toBe('42501');
+
+        const serviceTotal = await service
           .from('org_seat_pools')
           .update({ total: 3 })
           .eq('id', pool!.id)
           .select('id, total')
           .single();
-        expect(totalWrite.error).toBeNull();
-        expect(totalWrite.data?.total).toBe(3);
+        expect(serviceTotal.error).toBeNull();
+        expect(serviceTotal.data?.total).toBe(3);
       } finally {
         await service.from('org_seat_pools').delete().eq('id', pool!.id);
         await service.from('subscription_plans').delete().eq('key', planKey);

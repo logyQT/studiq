@@ -131,6 +131,7 @@ describe('SeatService', () => {
       () => gateway,
       quantities,
       billing,
+      () => mock,
     );
   });
 
@@ -608,7 +609,7 @@ describe('SeatService', () => {
   describe('changePoolQuantity', () => {
     it('writes the total directly when no provider bills the pool (mock)', async () => {
       seedPool(5, 1);
-      const write = chain(null);
+      const write = chain({ id: 'pool-1' });
       mock.from.mockReturnValueOnce(write);
 
       const result = await service.changePoolQuantity(ctx, 'pool-1', { total: 2 });
@@ -616,6 +617,15 @@ describe('SeatService', () => {
       expect(result).toEqual(success({ status: 'applied' }));
       expect(write.update).toHaveBeenCalledWith({ total: 2 });
       expect(quantities.applyQuantity).not.toHaveBeenCalled();
+    });
+
+    it('answers NOT_FOUND when the mock write touches no row', async () => {
+      seedPool(5, 1);
+      mock.from.mockReturnValueOnce(chain(null));
+
+      const result = await service.changePoolQuantity(ctx, 'pool-1', { total: 2 });
+
+      expect(result).toEqual(failure('NOT_FOUND'));
     });
 
     it('moves the mirror and the pool in one statement fenced on the generation', async () => {

@@ -273,7 +273,7 @@ function createRepository(): FakeRepository {
     upsertSubscription: vi.fn().mockResolvedValue(success({ outcome: 'applied', generation: 1 })),
     upsertSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
     ensureSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
-    revokeSeatPool: vi.fn().mockResolvedValue(success(true)),
+    revokeSeatPool: vi.fn().mockResolvedValue(success('revoked')),
     attachCheckoutSession: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlanIfApplied: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlan: vi.fn().mockResolvedValue(success(undefined)),
@@ -1542,9 +1542,9 @@ describe('StripeWebhookService', () => {
       vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
         poolSubscription({ status: 'canceled' }),
       );
-      // The atomic revoke answers false: a replacement subscription owns the
+      // The atomic revoke answers `replacement`: another subscription owns the
       // pool, so the function deleted nothing.
-      vi.mocked(harness.repository.revokeSeatPool).mockResolvedValueOnce(success(false));
+      vi.mocked(harness.repository.revokeSeatPool).mockResolvedValueOnce(success('replacement'));
 
       const result = await sign(
         harness,

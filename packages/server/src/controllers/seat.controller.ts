@@ -54,7 +54,12 @@ export class SeatController {
   }
 
   async createPool(ctx: RequestContext, body: unknown): Promise<ControllerResponse> {
+    // A direct pool write creates a paid pool without a provider charge (mock
+    // mode only), so it changes the paid count and needs the billing key as
+    // well as the seat key. That makes "only `org.billing.manage` changes the
+    // paid count" true under every driver (#1511 PR4).
     await requirePermission(ctx, Permission.ORG_SEAT_MANAGE);
+    await requirePermission(ctx, Permission.ORG_BILLING_MANAGE);
 
     const parsed = CreatePoolSchema.safeParse(body);
     if (!parsed.success) {

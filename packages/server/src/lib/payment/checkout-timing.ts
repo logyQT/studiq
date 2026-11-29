@@ -66,6 +66,12 @@ export function checkoutExpiresAt(nowMs: number = Date.now()): number {
  * mutation identity (subscription, target plan/price and the current period
  * boundary) rather than the clock, so a double-click collapses onto one Stripe
  * mutation while a genuine retry after the period rolled gets a new key.
+ *
+ * Known analogue gap (out of the #1511 PR4 slice): unlike
+ * `changeQuantityIdempotencyKey`, this key does not include the provider state
+ * it changes. A same-key replay inside Stripe's 24 h window returns the cached
+ * response, so a change that our own write already settled can be replayed as
+ * the old answer. Tracked for the plan path as a follow-up.
  */
 export function changePlanIdempotencyKey(
   subscriptionId: string,
@@ -78,14 +84,21 @@ export function changePlanIdempotencyKey(
 
 /**
  * Deterministic key for a paid seat-count change. The subscription, the target
- * count and the current period boundary are the mutation's identity, so a
- * double-click collapses onto one Stripe update while a retry after the period
- * rolled gets a new key.
+ * count, the current period boundary and the mirror generation read before the
+ * provider call are the mutation's identity.
+ *
+ * The generation is what keeps a same-key replay from lying: Stripe returns the
+ * cached response for 24 h, so 3→5, 5→3, 3→5 would otherwise reuse the first
+ * answer and the pool would record a count the provider never charged. A
+ * double-click still collapses (the generation has not moved); a retry after
+ * our own write or a webhook gets a new key, and re-sending a count Stripe
+ * already bills is a no-op with no proration.
  */
 export function changeQuantityIdempotencyKey(
   subscriptionId: string,
   targetQuantity: number,
   currentPeriodEnd: string | null,
+  generation: number,
 ): string {
-  return `change-quantity:${subscriptionId}:${targetQuantity}:${currentPeriodEnd ?? 'none'}`;
+  return `change-quantity:${subscriptionId}:${targetQuantity}:${currentPeriodEnd ?? 'none'}:gen${generation}`;
 }

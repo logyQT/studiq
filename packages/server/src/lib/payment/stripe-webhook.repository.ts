@@ -4,6 +4,7 @@ import {
   type PaymentRecordResult,
   paymentHistoryWriter,
 } from '@studiq/server/lib/payment/payment-history.repository';
+import { isTotalFloorViolation } from '@studiq/server/lib/payment/seat-pool-quantity.repository';
 import {
   type CatalogPlan,
   type ListedPrice,
@@ -150,6 +151,23 @@ export interface SeatPoolUpsert {
   total: number;
 }
 
+/**
+ * The pool write's answer. `overAssigned` is set when
+ * `org_seat_pools_total_not_below_assigned` refused the write because the
+ * provider now bills fewer seats than are assigned; `total` stays as it was.
+ */
+export interface SeatPoolWriteResult {
+  id: string;
+  overAssigned?: { assigned: number };
+}
+
+/**
+ * What the atomic revoke did. `replacement` means another live subscription
+ * still pays the pool; `missing` means the pool row no longer exists. Both
+ * leave the assignments and the total untouched.
+ */
+export type SeatPoolRevokeOutcome = 'revoked' | 'replacement' | 'missing';
+
 export interface PaymentRowInput {
   userId: string;
   organizationId: string | null;
@@ -187,7 +205,7 @@ export interface StripeWebhookRepository {
    * count. An upsert on `(organization_id, plan_key)` keeps a replay identical
    * and a quantity change in place without touching `assigned`.
    */
-  upsertSeatPool(input: SeatPoolUpsert): Promise<ServiceResult<{ id: string }>>;
+  upsertSeatPool(input: SeatPoolUpsert): Promise<ServiceResult<SeatPoolWriteResult>>;
   /**
    * The pool row id, created at zero seats when it does not exist yet. The
    * webhook calls this before the mirror write so the mirror can carry
@@ -198,15 +216,15 @@ export interface StripeWebhookRepository {
   /**
    * End a pool's licence (#1511 PR3, PR4): refuse when a replacement
    * subscription still pays the pool, delete every assignment and set
-   * `total = 0`, all in one transaction under a pool-row lock. `false` means a
-   * replacement owns the pool and nothing was written; the guard is no longer a
+   * `total = 0`, all in one transaction under a pool-row lock. `replacement`
+   * and `missing` mean nothing was written; the guard is no longer a
    * JavaScript read before a separate write.
    */
   revokeSeatPool(
     poolId: string,
     stripeSubscriptionId: string,
     livemode: boolean,
-  ): Promise<ServiceResult<boolean>>;
+  ): Promise<ServiceResult<SeatPoolRevokeOutcome>>;
   attachCheckoutSession(
     stripeSubscriptionId: string,
     checkoutSessionId: string,
@@ -585,7 +603,7 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
    * The pool's paid seat count. `assigned` is deliberately absent: the trigger
    * owns it, and an upsert must never rewrite it.
    */
-  async upsertSeatPool(input: SeatPoolUpsert): Promise<ServiceResult<{ id: string }>> {
+  async upsertSeatPool(input: SeatPoolUpsert): Promise<ServiceResult<SeatPoolWriteResult>> {
     const supabase = this.createAdminClient();
     const { data, error } = await supabase
       .from('org_seat_pools')
@@ -600,7 +618,23 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
       .select('id')
       .maybeSingle();
 
-    if (error) return toDbFailure(error);
+    if (error) {
+      // A provider quantity below the assignments is not a broken event: the
+      // mirror already carries the truth and the pool cannot shrink under its
+      // seats. Answer the refusal so the caller can log and leave `total`
+      // alone instead of making Stripe retry for days.
+      if (isTotalFloorViolation(error)) {
+        const { data: current } = await supabase
+          .from('org_seat_pools')
+          .select('id, assigned')
+          .eq('organization_id', input.organizationId)
+          .eq('plan_key', input.planKey)
+          .maybeSingle();
+        if (current)
+          return success({ id: current.id, overAssigned: { assigned: current.assigned } });
+      }
+      return toDbFailure(error);
+    }
     if (!data) return failure('INTERNAL_SERVER');
     return success({ id: data.id });
   }
@@ -656,7 +690,7 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
     poolId: string,
     stripeSubscriptionId: string,
     livemode: boolean,
-  ): Promise<ServiceResult<boolean>> {
+  ): Promise<ServiceResult<SeatPoolRevokeOutcome>> {
     const supabase = this.createAdminClient();
     const { data, error } = await supabase.rpc('revoke_seat_pool', {
       p_pool_id: poolId,
@@ -666,7 +700,17 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
 
     if (error) return toDbFailure(error);
     if (typeof data !== 'boolean') return failure('INTERNAL_SERVER');
-    return success(data);
+    if (data) return success('revoked');
+
+    // `false` has two causes and the caller logs them differently: a live
+    // replacement still owns the pool, or the pool row is gone.
+    const { data: pool, error: readError } = await supabase
+      .from('org_seat_pools')
+      .select('id')
+      .eq('id', poolId)
+      .maybeSingle();
+    if (readError) return toDbFailure(readError);
+    return success(pool ? 'replacement' : 'missing');
   }
 
   /**

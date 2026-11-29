@@ -149,7 +149,11 @@ export interface ChangePlanPreview {
   direction: 'upgrade' | 'downgrade';
   currentPlanKey: string;
   targetPlanKey: string;
-  /** Minor units charged today; 0 for a downgrade. */
+  /**
+   * Minor units charged today. A plan downgrade answers 0 (it is scheduled); a
+   * seat decrease answers the proration credit (negative or zero) that the next
+   * invoice carries, never the whole next invoice.
+   */
   amountDue: number;
   /** Uppercase ISO currency code, e.g. `PLN`. */
   currency: string;

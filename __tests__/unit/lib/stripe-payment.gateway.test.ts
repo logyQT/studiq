@@ -1488,10 +1488,45 @@ describe('StripePaymentGateway', () => {
       idempotencyKey: 'quantity-key',
     };
 
-    it('previews a decrease with create_prorations and takes the credit from Stripe', async () => {
+    it('previews a decrease with create_prorations and sums only the proration lines', async () => {
       vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(5));
+      // The next invoice mixes the upcoming period (positive, not charged today)
+      // with the two proration lines; only the proration sum is the credit.
       vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
-        previewInvoice({ amount_due: -1998 }),
+        previewInvoice({
+          amount_due: 4001,
+          lines: {
+            data: [
+              {
+                id: 'il_credit',
+                amount: -2997,
+                parent: {
+                  type: 'invoice_item_details',
+                  invoice_item_details: { proration: true },
+                  subscription_item_details: null,
+                },
+              },
+              {
+                id: 'il_credit_used',
+                amount: 999,
+                parent: {
+                  type: 'invoice_item_details',
+                  invoice_item_details: { proration: true },
+                  subscription_item_details: null,
+                },
+              },
+              {
+                id: 'il_next_period',
+                amount: 5999,
+                parent: {
+                  type: 'subscription_item_details',
+                  invoice_item_details: null,
+                  subscription_item_details: { proration: false },
+                },
+              },
+            ],
+          },
+        }),
       );
 
       const result = await gateway.previewQuantity(quantityInput);
@@ -1637,6 +1672,18 @@ describe('StripePaymentGateway', () => {
         error: 'CONFLICT',
       });
       expect(client.invoices.createPreview).not.toHaveBeenCalled();
+    });
+
+    it('refuses a quantity change on a subscription that cancels at period end', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        liveQuantitySubscription(5, { cancel_at_period_end: true }),
+      );
+
+      await expect(gateway.changeQuantity(quantityInput)).resolves.toEqual({
+        success: false,
+        error: 'CONFLICT',
+      });
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
     });
 
     it('refuses a live price whose mapped plan is not the pool plan', async () => {

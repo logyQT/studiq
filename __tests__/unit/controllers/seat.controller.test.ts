@@ -44,8 +44,9 @@ const mockCtx: RequestContext = {
   url: '',
   method: 'GET',
   groupIds: [],
-  // The Admin role's seat key; the refusal cases below replace this map.
-  permissionScopes: { 'org.seat.manage': 'organization' },
+  // The Admin role's seat and billing keys; the refusal cases below replace
+  // this map.
+  permissionScopes: { 'org.seat.manage': 'organization', 'org.billing.manage': 'organization' },
 };
 
 /** The seeded Member role: in the org, no `org.*` key. */
@@ -54,6 +55,12 @@ const memberCtx: RequestContext = {
   accountType: AccountType.STUDENT,
   orgRoleId: 'role-member',
   permissionScopes: {},
+};
+
+/** A seat manager without the billing key: reads and assigns, never money. */
+const seatOnlyCtx: RequestContext = {
+  ...mockCtx,
+  permissionScopes: { 'org.seat.manage': 'organization' },
 };
 
 describe('SeatController', () => {
@@ -116,6 +123,12 @@ describe('SeatController', () => {
       });
       expect(response.success).toBe(true);
       expect(response.statusCode).toBe(201);
+    });
+    it('refuses a seat manager without org.billing.manage (#1511 PR4)', async () => {
+      await expect(
+        controller.createPool(seatOnlyCtx, { planKey: 'pro', quantity: 1 }),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN', statusCode: 403 });
+      expect(mockService.addPool).not.toHaveBeenCalled();
     });
     it('returns 422 on invalid body', async () => {
       const response = await controller.createPool(mockCtx, { planKey: '' });
@@ -190,7 +203,7 @@ describe('SeatController', () => {
 
     it('refuses org.seat.manage alone: buying seats changes money', async () => {
       await expect(
-        controller.startPoolCheckout(mockCtx, { planKey: 'ai_lite', quantity: 3 }),
+        controller.startPoolCheckout(seatOnlyCtx, { planKey: 'ai_lite', quantity: 3 }),
       ).rejects.toMatchObject({ statusCode: 403 });
       expect(mockBilling.startPoolCheckout).not.toHaveBeenCalled();
     });
@@ -265,8 +278,8 @@ describe('SeatController', () => {
     });
 
     it.each([
-      ['preview', () => controller.previewPoolQuantity(mockCtx, 'pool-1', { total: 3 })],
-      ['apply', () => controller.changePoolQuantity(mockCtx, 'pool-1', { total: 3 })],
+      ['preview', () => controller.previewPoolQuantity(seatOnlyCtx, 'pool-1', { total: 3 })],
+      ['apply', () => controller.changePoolQuantity(seatOnlyCtx, 'pool-1', { total: 3 })],
     ])('refuses %s for a seat manager without org.billing.manage', async (_label, call) => {
       await expect(call()).rejects.toMatchObject({ code: 'FORBIDDEN', statusCode: 403 });
       expect(mockService.previewPoolQuantity).not.toHaveBeenCalled();
@@ -276,7 +289,7 @@ describe('SeatController', () => {
     it('still answers the pool read for a seat manager', async () => {
       mockService.listPools.mockResolvedValueOnce({ success: true, data: [] });
 
-      const response = await controller.listPools(mockCtx);
+      const response = await controller.listPools(seatOnlyCtx);
 
       expect(response.success).toBe(true);
     });

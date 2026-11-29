@@ -907,8 +907,14 @@ export class StripeWebhookService {
       // follow-up 3).
       const revoked = await this.repository.revokeSeatPool(poolId, subscription.id, this.livemode);
       if (isFailure(revoked)) throw new Error('seat pool revoke failed');
-      if (!revoked.data) {
+      if (revoked.data === 'replacement') {
         log('billing.pool_revoke_skipped_replacement', {
+          eventId: input.eventId,
+          subscriptionId: subscription.id,
+          licencePoolId: poolId,
+        });
+      } else if (revoked.data === 'missing') {
+        logWarn('billing.pool_revoke_missing_pool', {
           eventId: input.eventId,
           subscriptionId: subscription.id,
           licencePoolId: poolId,
@@ -921,6 +927,16 @@ export class StripeWebhookService {
         total: quantity,
       });
       if (isFailure(pool)) throw new Error('seat pool write failed');
+      if (pool.data.overAssigned) {
+        // The provider bills fewer seats than are assigned. The mirror already
+        // carries the provider truth; the pool keeps its total until a manager
+        // unassigns, so this event is done, not retryable.
+        logWarn('billing.pool_over_assigned', {
+          licencePoolId: pool.data.id,
+          quantity,
+          assigned: pool.data.overAssigned.assigned,
+        });
+      }
     }
 
     return { ignored: false, poolApplied: true };

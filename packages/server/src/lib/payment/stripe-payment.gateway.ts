@@ -627,8 +627,12 @@ export class StripePaymentGateway implements PaymentGateway {
   /**
    * Read-only preview of a paid seat-count change (#1511 §4.1). The amount comes
    * from `invoices.createPreview` with the same proration behaviour the confirmed
-   * change sends, so a decrease answers a negative `amountDue`: Stripe credits
-   * the unused seats on the next invoice. Nothing is written here.
+   * change sends. An increase answers the immediate `always_invoice` amount; a
+   * decrease answers the **sum of its proration lines**, which is the credit the
+   * provider applies to the next invoice. `invoice.amount_due` is not used for a
+   * decrease: it is the whole next invoice (the credit plus the next period), so
+   * it is usually positive and would mislabel a credit as a charge. Nothing is
+   * written here.
    */
   async previewQuantity(input: PreviewQuantityInput): Promise<ServiceResult<ChangePlanPreview>> {
     try {
@@ -667,11 +671,21 @@ export class StripePaymentGateway implements PaymentGateway {
         },
       });
 
+      const amountDue = increase
+        ? invoice.amount_due
+        : invoice.lines.data
+            .filter(
+              (line) =>
+                line.parent?.invoice_item_details?.proration ||
+                line.parent?.subscription_item_details?.proration,
+            )
+            .reduce((sum, line) => sum + line.amount, 0);
+
       return success({
         direction: increase ? 'upgrade' : 'downgrade',
         currentPlanKey: input.planKey,
         targetPlanKey: input.planKey,
-        amountDue: invoice.amount_due,
+        amountDue,
         currency: invoice.currency.toUpperCase(),
         effectiveAt: now,
         resumesAtPeriodEnd: false,
@@ -758,6 +772,13 @@ export class StripePaymentGateway implements PaymentGateway {
 
     if (scheduleIdOf(subscription)) {
       logError('billing.pool_quantity_scheduled', { subscriptionId });
+      return failure('CONFLICT');
+    }
+
+    // An increase bills seats that vanish at the period end; refuse the change
+    // and let the manager reactivate first (#1511 PR4).
+    if (subscription.cancel_at_period_end) {
+      logError('billing.pool_quantity_cancelling', { subscriptionId });
       return failure('CONFLICT');
     }
 
