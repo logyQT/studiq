@@ -1,5 +1,5 @@
 import { devices } from '@playwright/test';
-import { resolveE2eApp, urlPort } from '#test/helpers/e2e-app-url';
+import { isLocalAppUrl, resolveE2eApp, urlPort } from '#test/helpers/e2e-app-url';
 import { defineSuiteConfig, e2eWorkers } from './playwright/base';
 
 /**
@@ -9,7 +9,14 @@ import { defineSuiteConfig, e2eWorkers } from './playwright/base';
  * no server at all.
  */
 const app = resolveE2eApp();
-const appPort = app === null ? null : urlPort(app.url);
+/**
+ * The URL this config starts a server for, or null. A remote app (the documented
+ * preview escape hatch) must answer by itself: Playwright cannot build for a host
+ * that is not this machine, so a `webServer` entry would only burn its 300 s
+ * timeout before the first spec.
+ */
+const servableUrl = app !== null && isLocalAppUrl(app.url) ? app.url : null;
+const appPort = servableUrl === null ? null : urlPort(servableUrl);
 
 /**
  * See https://playwright.dev/docs/test-configuration.
@@ -59,12 +66,12 @@ export default defineSuiteConfig({
   // `bun run start` inherits the contract. With the server down and no contract,
   // `bun run start` 500s.
   webServer:
-    process.env.E2E_SKIP_WEB_WS === '1' || app === null
+    process.env.E2E_SKIP_WEB_WS === '1' || servableUrl === null
       ? []
       : [
           {
             command: 'bun run env:build --no-slot && bun run start',
-            url: app.url,
+            url: servableUrl,
             reuseExistingServer: !process.env.CI,
             timeout: 300 * 1000,
             // `next start` binds `PORT`, which this checkout's environment does
@@ -73,7 +80,7 @@ export default defineSuiteConfig({
             // polls the leased URL.
             env: {
               ...(appPort === null ? {} : { PORT: String(appPort) }),
-              APP_URL: app.url,
+              APP_URL: servableUrl,
             },
           },
         ],

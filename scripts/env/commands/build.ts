@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import type { ParsedCommand } from '../atoms';
 import { EXIT_CONFLICT, EXIT_START_FAILED, EnvFailure } from '../lib/exit';
-import { readContract } from '../lib/contract';
-import { applyContractEnv, contractWithLease } from '../lib/contract-lease';
+import { readContract, type Contract } from '../lib/contract';
+import { applyContractEnv, contractForRecord, contractWithLease } from '../lib/contract-lease';
 import { probeHttp } from '../lib/health';
 import { readStackStrict } from '../lib/stack';
 import { applyStackEnv } from '../lib/stack-lifecycle';
@@ -237,6 +237,8 @@ export async function runBuild(
   const web = app === 'web';
   // The stack facts this run proved, so the manifest's last write is not a guess.
   let manifestStack: ManifestStack | undefined;
+  // What `.dev/env.json` records: this checkout, never an inherited APP_URL.
+  let recorded: Contract | undefined;
 
   // The checkout lock also covers the lease read this build adopts. It is
   // released for the build itself and always taken back (see the build block).
@@ -265,6 +267,7 @@ export async function runBuild(
       ...base,
       stackName: options.stack ?? base.stackName,
     });
+    recorded = contractForRecord(contract);
     applyContractEnv(contract);
     appendEnvLog(
       `build: app=${app} admission=${options.admission} shared=${contract.shared} force=${options.force}`,
@@ -278,7 +281,7 @@ export async function runBuild(
         { stackName: contract.stackName ?? 'default', profile: state?.profile ?? null },
         'rebuild',
       );
-      if (conflict) return refuseConflict(parsed, contract, conflict);
+      if (conflict) return refuseConflict(parsed, recorded, conflict);
     }
 
     const stack = contract.shared ? null : readStackStrict(contract.stackName);
@@ -389,9 +392,9 @@ export async function runBuild(
     // Publish this run's result before reconciling: the snapshot compares the
     // file with the live probe, and the `finally` write lands after it — so
     // without this, `--json` reports the pre-build file as stale.
-    writeEnvManifest({ stack: manifestStack });
+    writeEnvManifest({ contract: recorded, stack: manifestStack });
     const snapshot = await collectSnapshot({
-      contract,
+      contract: recorded,
       stack: stack?.status ?? null,
       state,
       skipStackLookup: true,
@@ -430,7 +433,7 @@ export async function runBuild(
   } finally {
     // Every exit path — a no-op build, a refusal after the lease moved, a failed
     // build — leaves `.dev/env.json` describing what this checkout now is.
-    writeEnvManifest({ stack: manifestStack });
+    writeEnvManifest({ contract: recorded, stack: manifestStack });
     await lock.release();
   }
 }

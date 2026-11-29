@@ -1,5 +1,5 @@
-import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { isCi } from '#test/helpers/qa-pointer';
 
 /**
@@ -12,7 +12,8 @@ import { isCi } from '#test/helpers/qa-pointer';
  * 1. `E2E_APP_URL` — the escape hatch, and the only source trusted to name an
  *    app this checkout does not own (a preview deployment, a sibling checkout).
  * 2. `APP_URL` — exported by `env:ensure` and `env:run`, and by CI.
- * 3. `.dev/env.json`'s `app.url` — the lease this checkout recorded.
+ * 3. `.dev/env.json`'s `app.url` — the server this checkout recorded, accepted
+ *    only while that record still names a live process of this checkout.
  * 4. `http://localhost:3000` **only** in CI, which serves there and sets `CI`.
  *
  * Outside CI there is no default: `assertE2eAppTarget` refuses instead, the same
@@ -42,11 +43,16 @@ export interface E2eAppOptions {
   registryDir?: string;
   /** Test seam: whether anything answers at a URL. */
   answers?: (url: string) => Promise<boolean>;
+  /**
+   * Test seam: the working directory of a live pid, or null when the pid is not
+   * alive (or its directory cannot be read).
+   */
+  cwdOf?: (pid: number) => string | null;
 }
 
 export interface E2eAppTarget extends ResolvedE2eApp {
   /** How the app was proven to be the right one, or why it is believed. */
-  verified: 'ci' | 'explicit' | 'this-checkout-lease';
+  verified: 'ci' | 'explicit' | 'remote' | 'this-checkout-lease';
   /** The checkout that owns the port, when it is not this one. */
   owner?: PortOwner;
 }
@@ -94,12 +100,21 @@ function canon(path: string): string {
   }
 }
 
+/** What `.dev/env.json` says about this checkout's app. */
+interface RecordedApp {
+  url: string;
+  worktree: string | null;
+  /** Whether the record claims a server was alive when it was written. */
+  serving: boolean;
+  pid: number | null;
+}
+
 /**
  * The app URL and the checkout that recorded it, from `.dev/env.json`, or null.
  * A malformed or partial file is "nothing recorded": the file is derived state,
  * and a torn one must not become a baseURL or an ownership claim.
  */
-function readRecordedApp(root: string): { url: string; worktree: string | null } | null {
+function readRecordedApp(root: string): RecordedApp | null {
   const path = join(root, '.dev', 'env.json');
   try {
     if (lstatSync(path).isSymbolicLink()) return null;
@@ -113,7 +128,11 @@ function readRecordedApp(root: string): { url: string; worktree: string | null }
       parsed.checkout.worktree !== ''
         ? parsed.checkout.worktree
         : null;
-    return { url, worktree };
+    const pid =
+      typeof parsed.app.pid === 'number' && Number.isInteger(parsed.app.pid) && parsed.app.pid > 0
+        ? parsed.app.pid
+        : null;
+    return { url, worktree, serving: parsed.app.serving === true, pid };
   } catch {
     return null;
   }
@@ -164,36 +183,100 @@ function readLeases(dir: string): PortOwner[] {
   return owners;
 }
 
-type LeaseClaim = { kind: 'ours' } | { kind: 'foreign'; owner: PortOwner } | { kind: 'none' };
+type LeaseClaim =
+  | { kind: 'ours' }
+  | { kind: 'foreign'; owner: PortOwner }
+  /** Nothing proves the port is this checkout's; `recordedStale` when the manifest claims it. */
+  | { kind: 'none'; recordedStale: boolean };
+
+/**
+ * The working directory of `pid`, or null when it is not alive or not readable.
+ *
+ * `/proc` is the only ownership evidence a pid carries. A platform without it
+ * answers null, so the manifest is never accepted on a guess.
+ */
+function liveProcessCwd(pid: number): string | null {
+  try {
+    // Signal 0 only tests for existence; EPERM still means the process exists.
+    process.kill(pid, 0);
+  } catch (error) {
+    if (errnoCode(error) !== 'EPERM') return null;
+  }
+  try {
+    return readlinkSync(`/proc/${pid}/cwd`);
+  } catch {
+    return null;
+  }
+}
+
+/** A system error's `code`, or null when the value carries none. */
+function errnoCode(error: unknown): string | null {
+  return typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof error.code === 'string'
+    ? error.code
+    : null;
+}
+
+/**
+ * Whether the record describes a server of this checkout that is alive now.
+ *
+ * `.dev/env.json` is a record, not a lease: `app.url` outlives the server that
+ * wrote it, and a run that inherited a foreign `APP_URL` can leave it naming a
+ * port this checkout does not serve. A live pid whose working directory is under
+ * this worktree is the evidence. A dead pid, a pid of another process, a
+ * non-serving record and a directory outside the worktree are not.
+ */
+function recordsLiveServer(
+  recorded: RecordedApp,
+  mine: string,
+  cwdOf: (pid: number) => string | null,
+): boolean {
+  if (!recorded.serving || recorded.pid === null) return false;
+  const cwd = cwdOf(recorded.pid);
+  if (cwd === null) return false;
+  const dir = canon(cwd);
+  return dir === mine || dir.startsWith(`${mine}${sep}`);
+}
 
 /**
  * Who owns a local port: this checkout, another one, or nobody the machine
  * knows. The registry is the authority (`env:ensure` publishes a lease after it
  * claims a port); this checkout's own manifest stands in only when the registry
- * has no entry, so a stale lease file cannot silence a live foreign lease.
+ * has no entry **and** that manifest still describes a live server of this
+ * checkout, so a stale record cannot pass a stranger off as ours.
  */
-function leaseClaim(port: number, root: string, dir: string): LeaseClaim {
+function leaseClaim(
+  port: number,
+  root: string,
+  dir: string,
+  cwdOf: (pid: number) => string | null,
+): LeaseClaim {
   const mine = canon(root);
   const leases = readLeases(dir).filter((lease) => lease.appPort === port);
   const foreign = leases.find((lease) => canon(lease.projectRoot) !== mine);
   if (foreign) return { kind: 'foreign', owner: foreign };
   if (leases.length > 0) return { kind: 'ours' };
   const recorded = readRecordedApp(root);
-  if (
-    recorded !== null &&
-    urlPort(recorded.url) === port &&
-    recorded.worktree !== null &&
-    canon(recorded.worktree) === mine
-  ) {
+  if (recorded === null) return { kind: 'none', recordedStale: false };
+  const namesPort = urlPort(recorded.url) === port;
+  const sameCheckout = recorded.worktree !== null && canon(recorded.worktree) === mine;
+  if (namesPort && sameCheckout && recordsLiveServer(recorded, mine, cwdOf)) {
     return { kind: 'ours' };
   }
-  return { kind: 'none' };
+  return { kind: 'none', recordedStale: namesPort };
 }
 
 function describeOwner(owner: PortOwner): string {
   return owner.branch === null
     ? `${owner.projectRoot} (no branch recorded)`
     : `${owner.projectRoot} (branch ${owner.branch})`;
+}
+
+/** A port in a sentence; a portless URL implies one, and "null" says nothing. */
+function portLabel(port: number | null): string {
+  return port === null ? 'the default port' : `port ${port}`;
 }
 
 /** The app URL this checkout should test, or null when nothing names one. */
@@ -241,10 +324,14 @@ async function answersOverHttp(url: string): Promise<boolean> {
  * The app a run will test, or an actionable refusal (#1601).
  *
  * Outside CI Playwright reuses a server that already answers, so an answering
- * URL must be provable: its port is leased to this checkout. An answering port
- * no checkout claims, or a port leased to another checkout, stops the run
- * instead of testing a stranger. Inside CI the runner starts its own server on
- * 3000 and never reuses one, so the lease check does not apply.
+ * URL on this machine must be provable: its port is leased to this checkout. An
+ * answering port no checkout claims, or a port leased to another checkout, stops
+ * the run instead of testing a stranger. Inside CI the runner starts its own
+ * server on 3000 and never reuses one, so the lease check does not apply.
+ *
+ * A host that is not this machine is not leased at all: Playwright cannot start
+ * a server there, so the app has to answer, and the run stops before the seed
+ * when it does not.
  *
  * `E2E_APP_URL` is the documented escape hatch and is trusted; when it names a
  * port another checkout leases, the returned `owner` names that checkout so the
@@ -265,14 +352,29 @@ export async function assertE2eAppTarget(options: E2eAppOptions = {}): Promise<E
   // the proof there.
   if (isCi(env)) return { ...resolved, verified: 'ci' };
 
-  const port = urlPort(resolved.url);
-  const local = LOCAL_HOSTS.has(parsed.hostname);
-  const claim =
-    local && port !== null
-      ? leaseClaim(port, root, options.registryDir ?? registryDir(env))
-      : { kind: 'none' as const };
-  const listening = await (options.answers ?? answersOverHttp)(resolved.url);
   const explicit = resolved.source === 'E2E_APP_URL';
+  const listening = await (options.answers ?? answersOverHttp)(resolved.url);
+
+  if (!isLocalAppUrl(resolved.url)) {
+    if (listening) return { ...resolved, verified: 'remote' };
+    throw new Error(
+      [
+        `e2e: refusing to test ${resolved.url}: nothing answers there, and Playwright starts a server only for an address on this machine, so the run would wait for a server that can never start.`,
+        'Start that app, or set E2E_APP_URL to one that answers.',
+      ].join('\n'),
+    );
+  }
+
+  const port = urlPort(resolved.url);
+  const claim =
+    port === null
+      ? ({ kind: 'none', recordedStale: false } as const)
+      : leaseClaim(
+          port,
+          root,
+          options.registryDir ?? registryDir(env),
+          options.cwdOf ?? liveProcessCwd,
+        );
 
   if (claim.kind === 'foreign') {
     const owner = describeOwner(claim.owner);
@@ -292,11 +394,18 @@ export async function assertE2eAppTarget(options: E2eAppOptions = {}): Promise<E
 
   if (claim.kind === 'ours') return { ...resolved, verified: 'this-checkout-lease' };
 
+  // The record is not a lease: naming the URL is not evidence that this
+  // checkout serves it, so the refusal says which one failed.
+  const staleRecord = claim.recordedStale
+    ? `${join(root, '.dev', 'env.json')} records that URL, but no live process of this checkout serves it.`
+    : null;
+
   if (listening) {
     if (explicit) return { ...resolved, verified: 'explicit' };
     throw new Error(
       [
-        `e2e: refusing to test ${resolved.url}: something answers on port ${port}, but no checkout in the registry claims that port, so the build there is not provably this checkout's (${canon(root)}).`,
+        `e2e: refusing to test ${resolved.url}: something answers on ${portLabel(port)}, but no checkout in the registry claims it, so the build there is not provably this checkout's (${canon(root)}).`,
+        ...(staleRecord === null ? [] : [staleRecord]),
         REMEDY,
       ].join('\n'),
     );
@@ -305,9 +414,39 @@ export async function assertE2eAppTarget(options: E2eAppOptions = {}): Promise<E
   if (explicit) return { ...resolved, verified: 'explicit' };
   throw new Error(
     [
-      `e2e: refusing to start a server for ${resolved.url}: port ${port} is not this checkout's lease and nothing answers there.`,
+      `e2e: refusing to start a server for ${resolved.url}: ${portLabel(port)} is not this checkout's lease and nothing answers there.`,
+      ...(staleRecord === null ? [] : [staleRecord]),
       'Playwright would otherwise start a build on a port this checkout does not own.',
       REMEDY,
     ].join('\n'),
   );
+}
+
+/**
+ * The app URL a Playwright project resolved, or a refusal.
+ *
+ * `baseURL` comes from `resolveE2eApp`, and `globalSetup` refuses a run that
+ * resolves nothing, so a missing one is a configuration fault. A hardcoded
+ * `:3000` here would silently test whatever another checkout serves there.
+ */
+export function requireAppUrl(baseURL: string | undefined): string {
+  if (baseURL === undefined || baseURL === '') {
+    throw new Error(
+      [
+        'e2e: this project has no baseURL, so no app URL reached the spec.',
+        'Run the suite through `bun run env:run -- bun run test:e2e`, or set E2E_APP_URL.',
+      ].join('\n'),
+    );
+  }
+  return baseURL;
+}
+
+/**
+ * Whether an app URL names an address on this machine. Only a local address can
+ * be served by the `webServer` entry: for any other host Playwright would wait
+ * the full timeout for a build that cannot answer there (#1601).
+ */
+export function isLocalAppUrl(value: string): boolean {
+  const parsed = httpUrl(value);
+  return parsed !== null && LOCAL_HOSTS.has(parsed.hostname);
 }

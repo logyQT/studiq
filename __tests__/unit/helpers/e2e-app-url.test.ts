@@ -2,7 +2,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { assertE2eAppTarget, resolveE2eApp } from '#test/helpers/e2e-app-url';
+import {
+  assertE2eAppTarget,
+  isLocalAppUrl,
+  requireAppUrl,
+  resolveE2eApp,
+} from '#test/helpers/e2e-app-url';
 
 /**
  * `resolveE2eApp` / `assertE2eAppTarget` decide which app `test:e2e` drives
@@ -30,14 +35,30 @@ afterEach(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-function writeManifest(appUrl: string, worktree = root): void {
+interface ManifestOptions {
+  worktree?: string;
+  serving?: boolean;
+  pid?: number | null;
+}
+
+function writeManifest(appUrl: string, record: ManifestOptions = {}): void {
   mkdirSync(join(root, '.dev'), { recursive: true });
   writeFileSync(
     join(root, '.dev', 'env.json'),
     JSON.stringify({
       schema: 1,
-      checkout: { worktree, branch: 'fix/e2e-app-url', commit: 'abc1234', primary: false },
-      app: { url: appUrl, port: Number(new URL(appUrl).port), serving: true, pid: 4242 },
+      checkout: {
+        worktree: record.worktree ?? root,
+        branch: 'fix/e2e-app-url',
+        commit: 'abc1234',
+        primary: false,
+      },
+      app: {
+        url: appUrl,
+        port: Number(new URL(appUrl).port),
+        serving: record.serving ?? true,
+        pid: record.pid === undefined ? 4242 : record.pid,
+      },
     }),
   );
 }
@@ -52,8 +73,27 @@ function writeLease(projectRoot: string, appPort: number, branch = 'fix/other'):
 const answering = (): Promise<boolean> => Promise.resolve(true);
 const silent = (): Promise<boolean> => Promise.resolve(false);
 
-function options(env: NodeJS.ProcessEnv, answer = silent) {
-  return { root, env, registryDir: registry, answers: answer };
+/** A pid seam: the named process works in `cwd`, or does not exist (null). */
+function cwdOf(cwd: string | null): (pid: number) => string | null {
+  return () => cwd;
+}
+
+function options(
+  env: NodeJS.ProcessEnv,
+  answer = silent,
+  processCwd: (pid: number) => string | null = () => null,
+) {
+  return { root, env, registryDir: registry, answers: answer, cwdOf: processCwd };
+}
+
+/** The refusal text of a run that must not resolve. */
+async function refusal(run: Promise<unknown>): Promise<string> {
+  try {
+    await run;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  throw new Error('expected the run to refuse');
 }
 
 describe('resolveE2eApp precedence', () => {
@@ -77,7 +117,7 @@ describe('resolveE2eApp precedence', () => {
     });
   });
 
-  it('reads the lease .dev/env.json records when no environment names one', () => {
+  it('reads the URL .dev/env.json records when no environment names one', () => {
     writeManifest(LEASED);
 
     expect(resolveE2eApp({ root, env: {} })).toEqual({ url: LEASED, source: '.dev/env.json' });
@@ -110,7 +150,7 @@ describe('resolveE2eApp precedence', () => {
     expect(resolveE2eApp({ root, env: {} })).toBeNull();
   });
 
-  it('reads a malformed lease file as no lease', () => {
+  it('reads a malformed manifest as nothing recorded', () => {
     mkdirSync(join(root, '.dev'), { recursive: true });
     writeFileSync(join(root, '.dev', 'env.json'), '{ not json');
 
@@ -118,7 +158,7 @@ describe('resolveE2eApp precedence', () => {
     expect(resolveE2eApp({ root, env: { CI: '1' } })?.source).toBe('ci-default');
   });
 
-  it('ignores a lease file without a usable app URL', () => {
+  it('ignores a manifest without a usable app URL', () => {
     mkdirSync(join(root, '.dev'), { recursive: true });
     writeFileSync(
       join(root, '.dev', 'env.json'),
@@ -147,12 +187,41 @@ describe('assertE2eAppTarget', () => {
     });
   });
 
-  it('accepts the lease file alone when the registry has no entry', async () => {
-    writeManifest(LEASED);
+  it('accepts the manifest alone while its recorded server is alive', async () => {
+    writeManifest(LEASED, { pid: process.pid });
 
-    await expect(assertE2eAppTarget(options({}, answering))).resolves.toMatchObject({
+    await expect(
+      assertE2eAppTarget(options({}, answering, cwdOf(join(root, 'apps', 'web')))),
+    ).resolves.toMatchObject({
       verified: 'this-checkout-lease',
     });
+  });
+
+  it('refuses a stale manifest whose server is gone', async () => {
+    writeManifest(LEASED, { serving: false, pid: null });
+
+    const run = assertE2eAppTarget(options({}, answering, cwdOf(null)));
+
+    await expect(run).rejects.toThrow(/something answers on port 3001/);
+    await expect(run).rejects.toThrow(/records that URL, but no live process of this checkout/);
+    await expect(run).rejects.toThrow(/bun run env:ensure --profile qa/);
+  });
+
+  it('refuses a manifest whose live pid belongs to another checkout', async () => {
+    writeManifest(LEASED, { pid: process.pid });
+
+    const run = assertE2eAppTarget(options({}, answering, cwdOf(join(tmp, 'sibling-checkout'))));
+
+    await expect(run).rejects.toThrow(/no checkout in the registry claims it/);
+  });
+
+  it('accepts this checkout’s registry lease even with a stale manifest', async () => {
+    writeManifest(SIBLING, { serving: false, pid: null });
+    writeLease(root, 3001);
+
+    await expect(
+      assertE2eAppTarget(options({ APP_URL: LEASED }, answering)),
+    ).resolves.toMatchObject({ verified: 'this-checkout-lease' });
   });
 
   it('refuses a port leased to another checkout and names it', async () => {
@@ -174,7 +243,7 @@ describe('assertE2eAppTarget', () => {
     );
   });
 
-  it('lets the registry’s live lease win over a stale lease file that claims the port', async () => {
+  it('lets the registry’s live lease win over a stale manifest that claims the port', async () => {
     writeManifest(LEASED);
     writeLease('/workspaces/sibling-checkout', 3001, 'feat/sibling');
 
@@ -185,8 +254,22 @@ describe('assertE2eAppTarget', () => {
 
   it('refuses an answering port no checkout claims', async () => {
     await expect(assertE2eAppTarget(options({ APP_URL: SIBLING }, answering))).rejects.toThrow(
-      /no checkout in the registry claims that port/,
+      /no checkout in the registry claims it/,
     );
+  });
+
+  it('names the default port instead of a null when a URL carries none', async () => {
+    const silentMessage = await refusal(
+      assertE2eAppTarget(options({ APP_URL: 'http://localhost' }, silent)),
+    );
+    expect(silentMessage).toMatch(/the default port is not this checkout's lease/);
+
+    const answeringMessage = await refusal(
+      assertE2eAppTarget(options({ APP_URL: 'http://localhost' }, answering)),
+    );
+    expect(answeringMessage).toMatch(/something answers on the default port/);
+
+    expect(`${silentMessage}\n${answeringMessage}`).not.toMatch(/port null/);
   });
 
   it("refuses to start a server on a port that is not this checkout's lease", async () => {
@@ -216,10 +299,17 @@ describe('assertE2eAppTarget', () => {
     });
   });
 
-  it('trusts an explicit remote app that answers', async () => {
+  it('trusts a remote app that answers', async () => {
     await expect(
       assertE2eAppTarget(options({ E2E_APP_URL: 'https://staging.example.com' }, answering)),
-    ).resolves.toMatchObject({ verified: 'explicit' });
+    ).resolves.toMatchObject({ verified: 'remote' });
+  });
+
+  it('refuses a remote app that does not answer, before Playwright waits for it', async () => {
+    const run = assertE2eAppTarget(options({ E2E_APP_URL: 'https://staging.example.com' }, silent));
+
+    await expect(run).rejects.toThrow(/nothing answers there/);
+    await expect(run).rejects.toThrow(/starts a server only for an address on this machine/);
   });
 
   it('rejects an explicit URL that is not http(s)', async () => {
@@ -234,5 +324,32 @@ describe('assertE2eAppTarget', () => {
     await expect(
       assertE2eAppTarget(options({ CI: '1', APP_URL: SIBLING }, answering)),
     ).resolves.toMatchObject({ url: SIBLING, verified: 'ci' });
+  });
+});
+
+describe('isLocalAppUrl', () => {
+  it.each(['http://localhost:3001', 'http://127.0.0.1:3001', 'http://[::1]:3001'])(
+    'starts a server for %s',
+    (url) => {
+      expect(isLocalAppUrl(url)).toBe(true);
+    },
+  );
+
+  it.each(['https://staging.example.com', 'http://192.168.1.5:3000', 'not-a-url'])(
+    'starts no server for %s',
+    (url) => {
+      expect(isLocalAppUrl(url)).toBe(false);
+    },
+  );
+});
+
+describe('requireAppUrl', () => {
+  it('returns the URL the project resolved', () => {
+    expect(requireAppUrl(LEASED)).toBe(LEASED);
+  });
+
+  it('refuses instead of falling back to a hardcoded port', () => {
+    expect(() => requireAppUrl(undefined)).toThrow(/no baseURL/);
+    expect(() => requireAppUrl('')).toThrow(/E2E_APP_URL/);
   });
 });

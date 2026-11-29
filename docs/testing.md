@@ -62,11 +62,15 @@ management, quiz editor, invites. Case coverage: [`qa/coverage.md`](../qa/covera
 
 **The suite tests this checkout's app.** `APP_PORT` is leased per checkout, so the base URL
 comes from `E2E_APP_URL`, then `APP_URL` (exported by `env:ensure` and `env:run`), then the
-lease in `.dev/env.json`. CI alone falls back to `http://localhost:3000`, where its runner
+app `.dev/env.json` records. CI alone falls back to `http://localhost:3000`, where its runner
 serves. Outside CI, a run that resolves no URL stops with the `env:ensure --profile qa`
 instruction, and a URL that answers on a port another checkout leases stops the run and names
-that checkout (#1601). `E2E_APP_URL` is the escape hatch: it is trusted, so it can name a
-preview deployment or a sibling checkout on purpose.
+that checkout (#1601). The manifest is a record, not a lease: it proves a port only while its
+`app.serving` is true, its `app.pid` is alive and that process works inside this checkout;
+otherwise the registry lease decides. `E2E_APP_URL` is the escape hatch: it is trusted, so it
+can name a preview deployment or a sibling checkout on purpose. Playwright starts a server
+only for a local URL, so a remote `E2E_APP_URL` must answer — a host that does not answer
+stops the run at once instead of waiting out the `webServer` timeout.
 
 ## Running Tests
 
