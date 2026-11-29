@@ -1761,6 +1761,31 @@ describe('StripePaymentGateway', () => {
       expect(client.subscriptions.update).not.toHaveBeenCalled();
     });
 
+    it('schedules phase 1 from the live item count, not the mirror copy', async () => {
+      // The mirror says 5 but the provider already bills 4: phase 1 must keep
+      // what the provider actually bills.
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(4));
+      vi.mocked(client.subscriptionSchedules.create).mockResolvedValueOnce(
+        asJson<Stripe.SubscriptionSchedule>({ id: 'sched_q_2', status: 'not_started' }),
+      );
+      vi.mocked(client.subscriptionSchedules.retrieve).mockResolvedValueOnce(
+        asJson<Stripe.SubscriptionSchedule>({ id: 'sched_q_2', status: 'not_started' }),
+      );
+
+      await gateway.changeQuantity({ ...quantityInput, currentQuantity: 5, targetQuantity: 3 });
+
+      expect(client.subscriptionSchedules.update).toHaveBeenCalledWith(
+        'sched_q_2',
+        expect.objectContaining({
+          phases: [
+            expect.objectContaining({ items: [{ price: 'price_plus', quantity: 4 }] }),
+            expect.objectContaining({ items: [{ price: 'price_plus', quantity: 3 }] }),
+          ],
+        }),
+        { idempotencyKey: 'quantity-key:phases:sched_q_2' },
+      );
+    });
+
     it('keeps a pending reduction intact while an increase awaits payment', async () => {
       vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
         liveQuantitySubscription(3, { schedule: 'sub_sched_1' }),

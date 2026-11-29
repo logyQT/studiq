@@ -599,10 +599,22 @@ describe('SeatService', () => {
           targetQuantity: 3,
           unitAmount: 1999,
           snapshotGeneration: 3,
+          locale: 'pl',
         }),
       );
       // Read-only: nothing is written.
       expect(quantities.applyQuantity).not.toHaveBeenCalled();
+    });
+
+    it('carries the requested locale into hosted Checkout', async () => {
+      seedPool(5, 3);
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(success(mirror()));
+
+      await service.previewPoolQuantity(ctx, 'pool-1', { total: 3, locale: 'en' });
+
+      expect(gateway.previewQuantity).toHaveBeenCalledWith(
+        expect.objectContaining({ locale: 'en' }),
+      );
     });
 
     it('refuses a total below the assigned count as 422 without asking the provider', async () => {

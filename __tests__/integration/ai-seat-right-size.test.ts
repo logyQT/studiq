@@ -380,7 +380,7 @@ describe('AI seat right-size (#1511 PR4)', () => {
 
     const first = await mockSeatService.assignSeat(ctxFor(fixture.user.id), {
       userId: seatUsers[0]!.id,
-      capPoolId,
+      poolId: capPoolId,
     });
     expect(first.success).toBe(true);
     if (!first.success) return;
@@ -395,7 +395,7 @@ describe('AI seat right-size (#1511 PR4)', () => {
 
     const refused = await mockSeatService.assignSeat(ctxFor(fixture.user.id), {
       userId: seatUsers[1]!.id,
-      capPoolId,
+      poolId: capPoolId,
     });
     expect(refused).toEqual(
       failure('CONFLICT', [
@@ -407,12 +407,20 @@ describe('AI seat right-size (#1511 PR4)', () => {
       ]),
     );
 
+    // The trigger, not only the service pre-check, enforces the same cap.
+    const direct = await service.from('org_seat_assignments').insert({
+      organization_id: orgId,
+      pool_id: capPoolId,
+      user_id: seatUsers[1]!.id,
+    });
+    expect(direct.error?.message).toContain('SEAT_POOL_FULL');
+
     const released = await mockSeatService.unassignSeat(ctxFor(fixture.user.id), first.data.id);
     expect(released).toEqual(success(undefined));
 
     const second = await mockSeatService.assignSeat(ctxFor(fixture.user.id), {
       userId: seatUsers[1]!.id,
-      capPoolId,
+      poolId: capPoolId,
     });
     expect(second.success).toBe(true);
   });
