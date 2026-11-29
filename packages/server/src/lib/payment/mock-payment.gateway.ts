@@ -14,6 +14,8 @@ import type {
   PreviewQuantityInput,
   ReconcileCheckoutInput,
   ReconcileCheckoutResult,
+  ReleaseQuantityScheduleInput,
+  ReleaseQuantityScheduleResult,
   ReleaseScheduledPlanInput,
   ReleaseScheduledPlanResult,
   WebhookOutcome,
@@ -162,6 +164,13 @@ export class MockPaymentGateway implements PaymentGateway {
   ): Promise<ServiceResult<ReleaseScheduledPlanResult>> {
     // The simulation has no provider schedule to release.
     return Promise.resolve(failure('NOT_FOUND'));
+  }
+
+  releaseQuantitySchedule(
+    _input: ReleaseQuantityScheduleInput,
+  ): Promise<ServiceResult<ReleaseQuantityScheduleResult>> {
+    // A decrease applies immediately here, so no reduction is ever pending.
+    return Promise.resolve(success({ released: false }));
   }
 
   reconcileCheckout(

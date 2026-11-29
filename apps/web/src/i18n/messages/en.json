@@ -1263,6 +1263,7 @@
     "assign_success": "Seat assigned successfully",
     "assign_failed": "Failed to assign seat",
     "all_seats_assigned": "All seats are assigned. Buy more seats.",
+    "all_seats_scheduled": "This pool returns to {quantity} seats on {date}. Change the paid seat count to assign more.",
     "unassign_success": "Seat unassigned successfully",
     "unassign_failed": "Failed to unassign seat",
     "release_seat": "Release seat",

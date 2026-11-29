@@ -638,6 +638,15 @@ export class StripeWebhookService {
         if (isFailure(marked)) {
           logWarn('billing.pool_quantity_refund_history_failed', { sessionId: session.id });
         }
+        if (releasedSchedule) {
+          // The release took the schedule away and the update then failed, so
+          // nothing will clear the marker at the renewal. A marker left behind
+          // promises a reduction whose schedule is gone.
+          const reset = await this.quantities.setPendingQuantity(subscriptionId, null, null);
+          if (isFailure(reset)) {
+            logWarn('billing.pool_pending_quantity_clear_failed', { subscriptionId });
+          }
+        }
         logError('billing.pool_quantity_refunded', {
           eventId: input.eventId,
           sessionId: session.id,
@@ -728,6 +737,21 @@ export class StripeWebhookService {
       return { success: true, data: 'applied' };
     }
 
+    // A concurrent increase already landed above this session's target. Writing
+    // the target down would take seats the customer now pays for, so the retry
+    // reports the change as applied and leaves the higher count alone.
+    if ((fresh.data?.quantity ?? 0) > input.target) {
+      log('billing.pool_quantity_superseded', {
+        eventId: input.eventId,
+        sessionId: input.sessionId,
+        subscriptionId: input.subscriptionId,
+        poolId: input.poolId,
+        targetQuantity: input.target,
+        freshQuantity: fresh.data?.quantity,
+      });
+      return { success: true, data: 'applied' };
+    }
+
     const generation = fresh.data?.snapshotGeneration;
     if (generation === undefined || generation === input.attemptedGeneration) {
       this.warnFenceLost(input, 'no_fresh_generation');
@@ -805,6 +829,7 @@ export class StripeWebhookService {
 
     const plan = await this.repository.getPlan(input.planKey);
     const planName = !isFailure(plan) && plan.data ? plan.data.name : input.planKey;
+    const invoice = await this.quantityInvoiceLinks(session, input.eventId);
 
     const payment = await this.repository.insertPayment({
       userId: payerId,
@@ -817,13 +842,50 @@ export class StripeWebhookService {
       stripeSubscriptionId: input.subscriptionId,
       stripeInvoiceId: objectId(session.invoice),
       stripeCheckoutSessionId: session.id,
-      hostedInvoiceUrl: null,
-      invoicePdfUrl: null,
+      hostedInvoiceUrl: invoice.hostedInvoiceUrl,
+      invoicePdfUrl: invoice.invoicePdfUrl,
       paidAt: this.now().toISOString(),
     });
     if (isFailure(payment)) throw new Error('payment history write failed');
     if (payment.data.outcome === 'duplicate') {
       log('billing.payment_replay', { eventId: input.eventId, sessionId: session.id });
+    }
+  }
+
+  /**
+   * The document `invoice_creation` made for the delta payment. The session
+   * carries the id, so the links are one read; a provider failure leaves them
+   * null and never loses the history row.
+   */
+  private async quantityInvoiceLinks(
+    session: Stripe.Checkout.Session,
+    eventId: string | null,
+  ): Promise<{ hostedInvoiceUrl: string | null; invoicePdfUrl: string | null }> {
+    const invoice = session.invoice;
+    if (invoice && typeof invoice === 'object') {
+      return {
+        hostedInvoiceUrl: invoice.hosted_invoice_url ?? null,
+        invoicePdfUrl: invoice.invoice_pdf ?? null,
+      };
+    }
+
+    const invoiceId = objectId(invoice);
+    if (!invoiceId) return { hostedInvoiceUrl: null, invoicePdfUrl: null };
+
+    try {
+      const live = await this.client.invoices.retrieve(invoiceId);
+      return {
+        hostedInvoiceUrl: live.hosted_invoice_url ?? null,
+        invoicePdfUrl: live.invoice_pdf ?? null,
+      };
+    } catch (error) {
+      logWarn('billing.pool_quantity_invoice_read_failed', {
+        eventId,
+        sessionId: session.id,
+        invoiceId,
+        message: errorMessage(error),
+      });
+      return { hostedInvoiceUrl: null, invoicePdfUrl: null };
     }
   }
 

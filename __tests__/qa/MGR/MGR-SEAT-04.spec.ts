@@ -22,17 +22,21 @@ import { loadTenant, loginAs, type QaRole, type QaTenant } from '#test/qa/fixtur
  * API, so the pool has 3 paid / 1 assigned and the server proposes 1.
  *
  * The suite runs the mock driver: the mocked provider keeps no renewal boundary,
- * so a decrease applies immediately here (Stripe schedules it for the period
- * end — covered by the integration suite), and an increase completes through the
- * mock Checkout form.
+ * so a decrease applies immediately here and the dialog says so („Zmniejszenie
+ * obowiązuje od razu. Nie pobieramy dziś opłaty.”). Stripe schedules the same
+ * decrease at the period end and the dialog then names that date („Zachowujesz
+ * te miejsca do {data}.”) — that copy is pinned by
+ * `__tests__/unit/app/plan-change-dialog.test.ts`, because this run has no
+ * renewal date to assert. An increase completes through the mock Checkout form.
  *
  * Acceptance points:
  * 1. `GET /organization/seats/pools` answers `quantity: 3`, `assigned: 1`,
  *    `rightSizeTarget: 1`, `overAssigned: false` — the target is server-side.
  * 2. The page shows the nudge „Płacisz za 3 miejsca, a przydzielono 1. Dostosuj
  *    do 1.” above the pools card; the pools table gains no control.
- * 3. The decrease dialog says „Brak opłaty dziś”, names the date the current
- *    seats stay until, and never shows a credit.
+ * 3. The decrease dialog says „Brak opłaty dziś”, states that the reduction
+ *    applies now, and never shows a credit. (Stripe instead names the date the
+ *    higher count stays until — unit test above.)
  * 4. Confirming writes `total = 1` and the nudge disappears.
  * 5. An increase to 2 opens the hosted Checkout form and only then shows
  *    `total = 2`. The mock charges one full monthly price per added seat (the
@@ -70,7 +74,7 @@ const COPY = {
   newPaid: 'Nowa liczba płatnych miejsc',
   amountLabel: 'Do zapłaty dziś',
   noCharge: 'Brak opłaty dziś',
-  staysUntil: /Zachowujesz te miejsca do/,
+  appliesNow: 'Zmniejszenie obowiązuje od razu. Nie pobieramy dziś opłaty.',
   confirmDecrease: 'Zaplanuj zmniejszenie',
   confirmIncrease: 'Zapłać i dodaj miejsca',
   success: 'Liczba płatnych miejsc została zmieniona.',
@@ -281,7 +285,7 @@ test.describe('@case:MGR-SEAT-04 @area:MGR @prio:P2 changing a paid seat count',
     ).toBeVisible();
     await expect(assignmentsCard).toContainText(SEAT_PLAN_NAME);
 
-    // ── Step 3: the decrease costs nothing and names the renewal ─────────────
+    // ── Step 3: the decrease costs nothing and applies now in the mock ───────
     await page.getByRole('button', { name: COPY.nudgeAction }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
@@ -293,7 +297,10 @@ test.describe('@case:MGR-SEAT-04 @area:MGR @prio:P2 changing a paid seat count',
     await expect(dialog.getByText(COPY.amountLabel)).toBeVisible();
     // No refund and no credit: the decrease is free today.
     await expect(dialog.getByText(COPY.noCharge)).toBeVisible();
-    await expect(dialog.getByText(COPY.staysUntil)).toBeVisible();
+    // The simulated provider has no renewal boundary, so the copy says the
+    // reduction applies now. The "stays until {date}" sentence is the Stripe
+    // arm and is pinned by __tests__/unit/app/plan-change-dialog.test.ts.
+    await expect(dialog.getByText(COPY.appliesNow)).toBeVisible();
 
     // ── Step 4: confirming writes the paid count (mock applies it now) ───────
     await dialog.getByRole('button', { name: COPY.confirmDecrease }).click();

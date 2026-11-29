@@ -59,6 +59,7 @@ import { formatDate } from '@/lib/datetime';
 import { formatPlanPrice } from '@/lib/landing-pricing';
 import { formatLimitValue } from '@/lib/pricing-ladders';
 import { invalidateAuthority } from '@/lib/query-cache';
+import { seatRefusal, type SeatRefusal } from '@/lib/seats';
 
 interface Pool {
   id: string;
@@ -154,7 +155,7 @@ function ManageSeatsContent() {
   const [selectedPoolId, setSelectedPoolId] = useState('');
   const [assigning, setAssigning] = useState(false);
   const [unassigning, setUnassigning] = useState<string | null>(null);
-  const [seatsFull, setSeatsFull] = useState(false);
+  const [seatsFull, setSeatsFull] = useState<SeatRefusal | null>(null);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [buyingPlan, setBuyingPlan] = useState<string | null>(null);
   const [purchaseNotice, setPurchaseNotice] = useState<
@@ -301,9 +302,10 @@ function ManageSeatsContent() {
     } catch (error) {
       if (error instanceof ApiError && error.code === 'USAGE_LIMIT_EXCEEDED') {
         // The refusal needs the tier cards, and the modal locks the page scroll,
-        // so the alert lives on the page instead of inside the dialog.
+        // so the alert lives on the page instead of inside the dialog. A pool
+        // capped by a scheduled reduction names that reduction.
         setAssignDialogOpen(false);
-        setSeatsFull(true);
+        setSeatsFull(seatRefusal(pools.find((pool) => pool.id === selectedPoolId)));
         return;
       }
       toast.error(t('assign_failed'));
@@ -459,7 +461,7 @@ function ManageSeatsContent() {
             if (open) {
               setSelectedUserId('');
               setSelectedPoolId('');
-              setSeatsFull(false);
+              setSeatsFull(null);
             }
             setAssignDialogOpen(open);
           }}
@@ -487,7 +489,7 @@ function ManageSeatsContent() {
                   onValueChange={(v) => {
                     setSelectedUserId(v);
                     setSelectedPoolId('');
-                    setSeatsFull(false);
+                    setSeatsFull(null);
                   }}
                 >
                   <SelectTrigger id="seat-member" aria-labelledby="seat-member-label">
@@ -516,7 +518,7 @@ function ManageSeatsContent() {
                   value={selectedPoolId}
                   onValueChange={(v) => {
                     setSelectedPoolId(v);
-                    setSeatsFull(false);
+                    setSeatsFull(null);
                   }}
                   disabled={!selectedUserId}
                 >
@@ -600,7 +602,12 @@ function ManageSeatsContent() {
           className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm font-medium text-destructive"
         >
           <a href="#licence-tiers" className="underline">
-            {t('all_seats_assigned')}
+            {seatsFull.kind === 'scheduled'
+              ? t('all_seats_scheduled', {
+                  quantity: seatsFull.quantity,
+                  date: formatDate(seatsFull.at, locale),
+                })
+              : t('all_seats_assigned')}
           </a>
         </p>
       ) : null}

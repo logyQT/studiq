@@ -41,14 +41,6 @@ function totalTooSmallDetails(): ZodIssue[] {
   return [{ code: 'custom', message: ValidationErrorCode.TOO_SMALL, path: ['total'] }];
 }
 
-/**
- * A scheduled reduction caps the assignable seats below `total`. The date is
- * part of the answer so the caller can explain why the seat is refused.
- */
-function pendingDecreaseDetails(at: string | null): ZodIssue[] {
-  return [{ code: 'custom', message: `SEAT_POOL_FULL:${at ?? 'unknown'}`, path: ['seat'] }];
-}
-
 /** One pool's API shape, as every pool read returns it. */
 export interface SeatPoolView {
   id: string;
@@ -311,11 +303,20 @@ export class SeatService {
 
     if (changed.data.status === 'scheduled') {
       if (mirror) {
-        const marker = await this.quantities.setPendingQuantity(
-          mirror.subscriptionId,
-          selection.targetQuantity,
-          changed.data.effectiveAt ?? selection.currentPeriodEnd,
-        );
+        const effectiveAt = changed.data.effectiveAt ?? selection.currentPeriodEnd;
+        if (effectiveAt === null) {
+          // The marker's two columns move together; a reduction with no date
+          // would render as "until null". Undo the schedule it just created.
+          await this.releaseQuantitySchedule(selection);
+          return failure('SERVICE_UNAVAILABLE');
+        }
+
+        const marker = await this.quantities.setScheduledPendingQuantity({
+          poolId: pool.id,
+          subscriptionId: mirror.subscriptionId,
+          quantity: selection.targetQuantity,
+          at: effectiveAt,
+        });
         if (isFailure(marker)) {
           // The provider schedule already exists. Without its display marker the
           // page would not name the reduction, so undo the schedule and report a
@@ -323,18 +324,23 @@ export class SeatService {
           logWarn('billing.pool_pending_quantity_marker_failed', {
             subscriptionId: mirror.subscriptionId,
           });
-          const released = await this.gateway().releaseScheduledPlan({
-            owner: selection.owner,
-            customerId: selection.customerId,
-            subscriptionId: selection.subscriptionId,
-            currentPlanKey: selection.planKey,
-          });
-          if (isFailure(released)) {
-            logWarn('billing.pool_pending_quantity_release_failed', {
-              subscriptionId: mirror.subscriptionId,
-            });
-          }
+          await this.releaseQuantitySchedule(selection);
           return failure('SERVICE_UNAVAILABLE');
+        }
+        if (marker.data === 'below_assigned') {
+          // An assignment committed between the schedule and this write, so the
+          // pool now holds more seats than the provider will bill at the
+          // renewal. Release the schedule it just created and refuse the change.
+          logWarn('billing.pool_pending_quantity_below_assigned', {
+            subscriptionId: mirror.subscriptionId,
+            targetQuantity: selection.targetQuantity,
+          });
+          await this.releaseQuantitySchedule(selection);
+          return failure('UNPROCESSABLE_ENTITY', totalTooSmallDetails());
+        }
+        if (marker.data === 'missing') {
+          await this.releaseQuantitySchedule(selection);
+          return failure('NOT_FOUND');
         }
       }
       return changed;
@@ -384,6 +390,23 @@ export class SeatService {
     if (changed.data.releasedSchedule) await this.clearPendingReduction(mirror);
 
     return changed;
+  }
+
+  /**
+   * Detach the provider schedule a refused change just created. A failed
+   * release is logged: the refusal itself is the answer the caller needs, and a
+   * schedule left behind is a provider-side cleanup, not a second seat write.
+   */
+  private async releaseQuantitySchedule(selection: ChangeQuantitySelection): Promise<void> {
+    const released = await this.gateway().releaseQuantitySchedule({
+      customerId: selection.customerId,
+      subscriptionId: selection.subscriptionId,
+    });
+    if (isFailure(released)) {
+      logWarn('billing.pool_pending_quantity_release_failed', {
+        subscriptionId: selection.subscriptionId,
+      });
+    }
   }
 
   /** Drop the display marker of a reduction the provider no longer schedules. */
@@ -685,9 +708,10 @@ export class SeatService {
     const scheduled = mirror.data?.pendingQuantity ?? null;
     const capacity = Math.min(pool.total, scheduled ?? pool.total);
     if (pool.assigned >= capacity) {
-      return scheduled !== null && scheduled < pool.total
-        ? failure('CONFLICT', pendingDecreaseDetails(mirror.data?.pendingQuantityAt ?? null))
-        : failure('USAGE_LIMIT_EXCEEDED');
+      // One code for both causes: the page explains the scheduled reduction
+      // from the pool read it already holds (`pendingQuantityAt`), so the
+      // refusal needs no detail a consumer would have to parse.
+      return failure('USAGE_LIMIT_EXCEEDED');
     }
 
     // Insert assignment (trigger checks pool capacity + increments assigned count)

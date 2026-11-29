@@ -1245,6 +1245,7 @@
     "assign_success": "Miejsce przydzielone pomyślnie",
     "assign_failed": "Nie udało się przydzielić miejsca",
     "all_seats_assigned": "Wszystkie miejsca są przydzielone. Kup więcej miejsc.",
+    "all_seats_scheduled": "Ta pula wróci do {quantity} miejsc dnia {date}. Zmień liczbę płatnych miejsc, aby przydzielić więcej.",
     "unassign_success": "Miejsce zwolnione pomyślnie",
     "unassign_failed": "Nie udało się zwolnić miejsca",
     "release_seat": "Zwolnij miejsce",

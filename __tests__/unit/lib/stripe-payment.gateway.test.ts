@@ -37,6 +37,7 @@ function createClient() {
       retrieve: vi.fn().mockResolvedValue({ id: 'price_plus', product: 'prod_plus' }),
       list: vi.fn().mockResolvedValue({ data: [] }),
       create: vi.fn().mockResolvedValue({ id: 'price_delta' }),
+      update: vi.fn().mockResolvedValue({ id: 'price_delta', active: false }),
     },
     invoices: { createPreview: vi.fn() },
     subscriptions: { retrieve: vi.fn(), update: vi.fn() },
@@ -1649,6 +1650,44 @@ describe('StripePaymentGateway', () => {
       // The delta is paid at Checkout; moving the item here would charge it
       // twice (once as proration, once as the paid session).
       expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('retires the plan’s superseded delta Price when it creates a new one', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 1998 }),
+      );
+      vi.mocked(client.prices.list)
+        .mockResolvedValueOnce(asJson<Stripe.ApiList<Stripe.Price>>({ data: [] }))
+        // The retirement scan: one old delta Price for this plan and one
+        // subscription Price, which carries no delta marker and must stay.
+        .mockResolvedValueOnce(
+          asJson<Stripe.ApiList<Stripe.Price>>({
+            data: [
+              {
+                id: 'price_delta_old',
+                active: true,
+                type: 'one_time',
+                metadata: { studiq_plan_key: 'plus', studiq_seat_delta: '999' },
+              },
+              {
+                id: 'price_plus',
+                active: true,
+                type: 'recurring',
+                metadata: { studiq_plan_key: 'plus' },
+              },
+            ],
+          }),
+        );
+      vi.mocked(client.prices.create).mockResolvedValueOnce(
+        asJson<Stripe.Price>({ id: 'price_delta_1998' }),
+      );
+
+      await gateway.changeQuantity(increase(4));
+
+      // A Price per historical amount would accumulate forever otherwise.
+      expect(client.prices.update).toHaveBeenCalledWith('price_delta_old', { active: false });
+      expect(client.prices.update).toHaveBeenCalledTimes(1);
     });
 
     it('reuses the delta Price found by its lookup key', async () => {

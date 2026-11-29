@@ -3002,6 +3002,15 @@ export type Database = {
         }[];
       };
       seed_system_role_permissions: { Args: { p_org_id: string }; Returns: undefined };
+      set_seat_pool_pending_quantity: {
+        Args: {
+          p_at: string;
+          p_pool_id: string;
+          p_quantity: number;
+          p_subscription_id: string;
+        };
+        Returns: string;
+      };
       submit_quiz_attempt: {
         Args: { p_answers: Json; p_attempt_id: string; p_score: number; p_user_id: string };
         Returns: {

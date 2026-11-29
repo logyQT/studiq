@@ -21,6 +21,8 @@ import type {
   PreviewQuantityInput,
   ReconcileCheckoutInput,
   ReconcileCheckoutResult,
+  ReleaseQuantityScheduleInput,
+  ReleaseQuantityScheduleResult,
   ReleaseScheduledPlanInput,
   ReleaseScheduledPlanResult,
   WebhookOutcome,
@@ -891,7 +893,38 @@ export class StripePaymentGateway implements PaymentGateway {
         idempotencyKey: `${METADATA_PREFIX}-seat-delta-price:${this.livemode ? 'live' : 'test'}:${input.planKey}:${amountDue}`,
       },
     );
+    await this.retireSupersededDeltaPrices(input.planKey, created.id);
     return success(created.id);
+  }
+
+  /**
+   * A delta Price is looked up by (plan, amount), so a new amount (a catalog
+   * price change) leaves the previous one active and unused. Retire this plan's
+   * other delta Prices so the account does not accumulate one per historical
+   * amount. Best effort: a cleanup failure must not fail the customer's
+   * payment, and the subscription Prices are untouched (no delta metadata).
+   */
+  private async retireSupersededDeltaPrices(planKey: string, keepPriceId: string): Promise<void> {
+    try {
+      const listed = await this.client.prices.list({
+        active: true,
+        type: 'one_time',
+        limit: 100,
+      });
+      for (const price of listed.data) {
+        if (price.id === keepPriceId) continue;
+        const metadata = price.metadata;
+        if (metadata[`${METADATA_PREFIX}_plan_key`] !== planKey) continue;
+        if (metadata[`${METADATA_PREFIX}_seat_delta`] === undefined) continue;
+        await this.client.prices.update(price.id, { active: false });
+      }
+    } catch (error) {
+      logWarn('billing.seat_delta_price_retire_failed', {
+        planKey,
+        keepPriceId,
+        message: isRecord(error) ? readString(error, 'message') : undefined,
+      });
+    }
   }
 
   /**
@@ -1130,6 +1163,23 @@ export class StripePaymentGateway implements PaymentGateway {
 
       const released = await this.releaseSchedule(subscription);
       return success({ released });
+    } catch (error) {
+      return stripeFailure(error);
+    }
+  }
+
+  /**
+   * Release a pending seat reduction. Unlike `releaseScheduledPlan` this is not
+   * a "keep my current plan" action, so it does not re-read the live price: the
+   * caller only ever undoes the schedule it created for the same pool item.
+   */
+  async releaseQuantitySchedule(
+    input: ReleaseQuantityScheduleInput,
+  ): Promise<ServiceResult<ReleaseQuantityScheduleResult>> {
+    try {
+      const owned = await this.subscriptionOwnedBy(input.subscriptionId, input.customerId);
+      if (isFailure(owned)) return owned;
+      return success({ released: await this.releaseSchedule(owned.data) });
     } catch (error) {
       return stripeFailure(error);
     }

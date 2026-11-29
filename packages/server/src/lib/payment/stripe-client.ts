@@ -50,10 +50,20 @@ export interface StripeClient {
       options?: StripeRequestOptions,
     ): Promise<Stripe.ApiList<Stripe.Price>>;
     create(params: Stripe.PriceCreateParams, options?: StripeRequestOptions): Promise<Stripe.Price>;
+    update(
+      id: string,
+      params: Stripe.PriceUpdateParams,
+      options?: StripeRequestOptions,
+    ): Promise<Stripe.Price>;
   };
   invoices: {
     createPreview(
       params: Stripe.InvoiceCreatePreviewParams,
+      options?: StripeRequestOptions,
+    ): Promise<Stripe.Invoice>;
+    retrieve(
+      id: string,
+      params?: Stripe.InvoiceRetrieveParams,
       options?: StripeRequestOptions,
     ): Promise<Stripe.Invoice>;
   };
@@ -145,9 +155,11 @@ export function createStripeClient(secretKey: string): StripeClient {
       retrieve: (id, params, options) => stripe.prices.retrieve(id, params, options),
       list: (params, options) => stripe.prices.list(params, options),
       create: (params, options) => stripe.prices.create(params, options),
+      update: (id, params, options) => stripe.prices.update(id, params, options),
     },
     invoices: {
       createPreview: (params, options) => stripe.invoices.createPreview(params, options),
+      retrieve: (id, params, options) => stripe.invoices.retrieve(id, params, options),
     },
     subscriptions: {
       retrieve: (id, params, options) => stripe.subscriptions.retrieve(id, params, options),

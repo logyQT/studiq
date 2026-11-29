@@ -44,6 +44,9 @@ export interface ApplyPoolQuantityInput {
  */
 export type ApplyQuantityOutcome = 'applied' | 'stale' | 'below_assigned';
 
+/** What `set_seat_pool_pending_quantity` did. */
+export type SetPendingQuantityOutcome = 'applied' | 'below_assigned' | 'missing';
+
 const TOTAL_FLOOR_CONSTRAINT = 'org_seat_pools_total_not_below_assigned';
 
 /**
@@ -84,6 +87,18 @@ export interface SeatPoolQuantityRepository {
     quantity: number | null,
     at: string | null,
   ): Promise<ServiceResult<void>>;
+  /**
+   * The display marker of a reduction that was just scheduled, written under the
+   * pool row lock. `below_assigned` means an assignment committed between the
+   * provider schedule and this write, so the schedule must be released instead
+   * of recorded; `missing` means the pool or its mirror row is gone.
+   */
+  setScheduledPendingQuantity(input: {
+    poolId: string;
+    subscriptionId: string;
+    quantity: number;
+    at: string;
+  }): Promise<ServiceResult<SetPendingQuantityOutcome>>;
   /**
    * Clear the marker only when the provider's quantity reached it, so a newer
    * scheduled target is never discarded.
@@ -220,6 +235,27 @@ export class SupabaseSeatPoolQuantityRepository implements SeatPoolQuantityRepos
 
     if (error) return toDbFailure(error);
     return success(undefined);
+  }
+
+  async setScheduledPendingQuantity(input: {
+    poolId: string;
+    subscriptionId: string;
+    quantity: number;
+    at: string;
+  }): Promise<ServiceResult<SetPendingQuantityOutcome>> {
+    const supabase = this.createAdminClient();
+    const { data, error } = await supabase.rpc('set_seat_pool_pending_quantity', {
+      p_pool_id: input.poolId,
+      p_subscription_id: input.subscriptionId,
+      p_quantity: input.quantity,
+      p_at: input.at,
+    });
+
+    if (error) return toDbFailure(error);
+    if (data === 'applied' || data === 'below_assigned' || data === 'missing') {
+      return success(data);
+    }
+    return failure('INTERNAL_SERVER');
   }
 
   async clearPendingQuantityIfApplied(

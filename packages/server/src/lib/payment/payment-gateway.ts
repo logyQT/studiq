@@ -260,6 +260,16 @@ export interface ReleaseScheduledPlanResult {
   released: boolean;
 }
 
+export interface ReleaseQuantityScheduleInput {
+  customerId: string;
+  subscriptionId: string;
+}
+
+export interface ReleaseQuantityScheduleResult {
+  /** `false` when no schedule existed. */
+  released: boolean;
+}
+
 export interface ReconcileCheckoutInput {
   owner: PaymentOwner;
   /** Stripe Checkout Session id from the `success_url` query. */
@@ -351,6 +361,15 @@ export interface PaymentGateway {
   releaseScheduledPlan(
     input: ReleaseScheduledPlanInput,
   ): Promise<ServiceResult<ReleaseScheduledPlanResult>>;
+
+  /**
+   * Detach a pending seat-reduction schedule without touching the plan. The
+   * pool path uses this after the marker cannot be written: the schedule it just
+   * created must not outlive the refusal.
+   */
+  releaseQuantitySchedule(
+    input: ReleaseQuantityScheduleInput,
+  ): Promise<ServiceResult<ReleaseQuantityScheduleResult>>;
 
   /**
    * Verify a Checkout Session belongs to the caller and run the same idempotent

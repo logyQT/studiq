@@ -31,7 +31,8 @@ i przydziela miejsca, ale nie zmienia liczby płatnych miejsc.
   `POST /api/v1/organization/seats/pools` and clears this tenant's assignment rows first, so a
   re-run starts from „pools nobody holds”. Nothing global is written.
 - **Driver**: mock. Zasymulowany dostawca nie ma granicy odnowienia, więc zmniejszenie w tym
-  przebiegu działa od razu; Stripe planuje je na koniec okresu (pokrywa to test integracyjny).
+  przebiegu działa od razu i okno mówi to wprost; Stripe planuje je na koniec okresu i wtedy
+  okno podaje datę odnowienia (pokrywa to test jednostkowy okna i test integracyjny).
   Zwiększenie przechodzi przez formularz mock Checkout.
 
 ## Steps
@@ -44,7 +45,7 @@ i przydziela miejsca, ale nie zmienia liczby płatnych miejsc.
    „Płacisz za 3 miejsca, a przydzielono 1. Dostosuj do 1.” z akcją „Dostosuj do 1”.
 5. Kliknij „Dostosuj do 1”. Okno „Zmień liczbę płatnych miejsc” pokazuje
    „Płatne miejsca teraz” = 3, „Nowa liczba płatnych miejsc” = 1, „Brak opłaty dziś” oraz
-   zdanie „Zachowujesz te miejsca do {data}”.
+   zdanie „Zmniejszenie obowiązuje od razu. Nie pobieramy dziś opłaty.”.
 6. Potwierdź „Zaplanuj zmniejszenie”.
 7. Ustaw liczbę miejsc na 2 w karcie licencji i kliknij „Zmień liczbę miejsc”.
 8. Potwierdź „Zapłać i dodaj miejsca”, zapłać w formularzu Checkout (karta testowa) i wróć
@@ -57,8 +58,11 @@ i przydziela miejsca, ale nie zmienia liczby płatnych miejsc.
   więc strona i API nie mogą się różnić.
 - Krok 4: podpowiedź jest na poziomie strony (nad kartą „Pule miejsc”), nie w tabeli pul; tabela
   nie dostaje żadnego sterowania.
-- Krok 5: podgląd nic nie zmienia; **nie ma uznania ani zwrotu** — zmniejszenie jest bezpłatne,
-  a wyższa liczba miejsc obowiązuje do daty odnowienia.
+- Krok 5: podgląd nic nie zmienia; **nie ma uznania ani zwrotu** — zmniejszenie jest bezpłatne.
+  W trybie mock okno mówi, że zmniejszenie obowiązuje od razu, bo symulowany dostawca nie ma
+  granicy odnowienia. W Stripe to samo okno odkłada zmniejszenie do odnowienia i podaje datę
+  („Zachowujesz te miejsca do {data}.”); tę gałąź utrwala test jednostkowy okna
+  `__tests__/unit/app/plan-change-dialog.test.ts`.
 - Krok 6: toast „Liczba płatnych miejsc została zmieniona.”, podpowiedź znika, a karta licencji
   pokazuje 1 płatne miejsce. `GET /api/v1/organization/seats/pools` zwraca `total` = 1,
   `assigned` = 1, `rightSizeTarget` = null. W trybie mock zmniejszenie zapisuje się od razu;

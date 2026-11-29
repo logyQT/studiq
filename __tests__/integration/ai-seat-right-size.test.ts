@@ -397,15 +397,9 @@ describe('AI seat right-size (#1511 PR4)', () => {
       userId: seatUsers[1]!.id,
       poolId: capPoolId,
     });
-    expect(refused).toEqual(
-      failure('CONFLICT', [
-        {
-          code: 'custom',
-          message: 'SEAT_POOL_FULL:2027-02-01T00:00:00+00:00',
-          path: ['seat'],
-        },
-      ]),
-    );
+    // The code the page already handles; it reads the date from the pool row,
+    // so the refusal itself carries no detail to parse (#1511 PR4 review).
+    expect(refused).toEqual(failure('USAGE_LIMIT_EXCEEDED'));
 
     // The trigger, not only the service pre-check, enforces the same cap.
     const direct = await service.from('org_seat_assignments').insert({
@@ -423,6 +417,81 @@ describe('AI seat right-size (#1511 PR4)', () => {
       poolId: capPoolId,
     });
     expect(second.success).toBe(true);
+  });
+
+  it('refuses the reduction marker when an assignment outgrew its target', async () => {
+    // The cap case left the ai_pro pool at 2 paid / 1 assigned. One more
+    // assignment fills it, and the stale provider mirror is replaced so the
+    // marker write is the only provider state this case reads.
+    const pool = await service
+      .from('org_seat_pools')
+      .select('id, total, assigned')
+      .eq('organization_id', orgId)
+      .eq('plan_key', 'ai_pro')
+      .single();
+    if (pool.error) throw new Error(`pool read failed: ${pool.error.message}`);
+    expect(pool.data).toMatchObject({ total: 2, assigned: 1 });
+    await service.from('billing_subscriptions').delete().eq('licence_pool_id', pool.data.id);
+
+    const extra = await createTestUser({ role: 'student' });
+    extraUsers.push(extra);
+    await seedOrgMembership({ organizationId: orgId, userId: extra.id, orgRoleId: memberRoleId });
+    const filled = await mockSeatService.assignSeat(ctxFor(fixture.user.id), {
+      userId: extra.id,
+      poolId: pool.data.id,
+    });
+    expect(filled.success).toBe(true);
+
+    const subscriptionId = `sub_marker_${crypto.randomUUID()}`;
+    const mirror = await service.from('billing_subscriptions').insert({
+      stripe_subscription_id: subscriptionId,
+      billing_customer_id: customerId,
+      organization_id: orgId,
+      plan_key: 'ai_pro',
+      price_id: 'price_ai_pro_monthly',
+      status: 'active',
+      livemode: false,
+      licence_pool_id: pool.data.id,
+      quantity: 2,
+      snapshot_generation: 1,
+    });
+    if (mirror.error) throw new Error(`mirror create failed: ${mirror.error.message}`);
+
+    // Both seats are held, so a schedule to 1 was overtaken by an assignment
+    // that committed after it: the marker write must refuse and change nothing.
+    const refused = await seatPoolQuantityRepository.setScheduledPendingQuantity({
+      poolId: pool.data.id,
+      subscriptionId,
+      quantity: 1,
+      at: '2027-02-01T00:00:00.000Z',
+    });
+    expect(refused).toEqual(success('below_assigned'));
+
+    const untouched = await service
+      .from('billing_subscriptions')
+      .select('pending_quantity, pending_quantity_at')
+      .eq('stripe_subscription_id', subscriptionId)
+      .single();
+    expect(untouched.data).toMatchObject({ pending_quantity: null, pending_quantity_at: null });
+
+    // A target the assignments fit is written under the same pool lock.
+    const applied = await seatPoolQuantityRepository.setScheduledPendingQuantity({
+      poolId: pool.data.id,
+      subscriptionId,
+      quantity: 2,
+      at: '2027-02-01T00:00:00.000Z',
+    });
+    expect(applied).toEqual(success('applied'));
+
+    const recorded = await service
+      .from('billing_subscriptions')
+      .select('pending_quantity, pending_quantity_at')
+      .eq('stripe_subscription_id', subscriptionId)
+      .single();
+    expect(recorded.data).toMatchObject({
+      pending_quantity: 2,
+      pending_quantity_at: '2027-02-01T00:00:00+00:00',
+    });
   });
 
   it('leaves the pool and the mirror untouched when the generation fence is lost', async () => {
@@ -581,5 +650,13 @@ describe('AI seat right-size (#1511 PR4)', () => {
       p_livemode: false,
     });
     expect(revoked.error?.code).toBe('42501');
+
+    const marker = await session.rpc('set_seat_pool_pending_quantity', {
+      p_pool_id: crypto.randomUUID(),
+      p_subscription_id: 'sub_client',
+      p_quantity: 1,
+      p_at: '2027-02-01T00:00:00.000Z',
+    });
+    expect(marker.error?.code).toBe('42501');
   });
 });

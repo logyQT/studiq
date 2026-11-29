@@ -243,6 +243,12 @@ function createClient() {
         .fn()
         .mockResolvedValue(asJson<Stripe.Price>({ id: 'price_unmapped', metadata: {} })),
     },
+    invoices: {
+      createPreview: vi.fn(),
+      retrieve: vi
+        .fn()
+        .mockResolvedValue(asJson<Stripe.Invoice>({ hosted_invoice_url: null, invoice_pdf: null })),
+    },
     refunds: { create: vi.fn() },
     paymentIntents: { retrieve: vi.fn().mockResolvedValue({ latest_charge: null }) },
     charges: { retrieve: vi.fn() },
@@ -1496,6 +1502,27 @@ describe('StripeWebhookService', () => {
       expect(harness.repository.payments).toHaveLength(1);
     });
 
+    it('keeps a larger concurrent increase instead of writing the target down', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      harness.quantities.applyQuantity.mockResolvedValueOnce(success('stale'));
+      // Another increase landed first: the mirror already bills more seats than
+      // this session paid for.
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(quantityMirror({ snapshotGeneration: 9, quantity: 8 })),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', quantitySession()),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      // The lead is not retried at all: applying 5 would take seats the other
+      // increase already paid for.
+      expect(harness.quantities.applyQuantity).toHaveBeenCalledTimes(1);
+    });
+
     it('does not warn when the doubled delivery already wrote the target', async () => {
       const harness = createHarness();
       arrangeIncrease(harness);
@@ -1534,6 +1561,54 @@ describe('StripeWebhookService', () => {
       // The charge happened, so its history row exists; the pool write is what
       // failed and makes the delivery retry.
       expect(harness.repository.payments).toHaveLength(1);
+    });
+
+    it('clears the pending marker when the payment is refunded after the release', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.client.subscriptions.retrieve).mockReset();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        poolSubscription({ schedule: 'sub_sched_old' }),
+      );
+      vi.mocked(harness.client.subscriptions.update).mockReset();
+      vi.mocked(harness.client.subscriptions.update).mockRejectedValueOnce(
+        new Error('provider down'),
+      );
+      vi.mocked(harness.client.refunds.create).mockResolvedValueOnce(
+        asJson<Stripe.Refund>({ id: 're_1' }),
+      );
+
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(quantitySession()),
+      );
+
+      expect(result).toEqual(success({ activated: false, kind: 'seat_quantity', refunded: true }));
+      // The release detached the schedule before the update failed, so nothing
+      // will clear the marker at the renewal; leaving it would promise a
+      // reduction whose schedule is gone.
+      expect(harness.quantities.setPendingQuantity).toHaveBeenCalledWith('sub_1', null, null);
+    });
+
+    it('records the delta invoice links on the history row', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.client.invoices.retrieve).mockResolvedValueOnce(
+        asJson<Stripe.Invoice>({
+          hosted_invoice_url: 'https://invoice.stripe.com/i/in_delta_1',
+          invoice_pdf: 'https://invoice.stripe.com/i/in_delta_1.pdf',
+        }),
+      );
+
+      await sign(harness, makeEvent('checkout.session.completed', quantitySession()));
+
+      expect(harness.client.invoices.retrieve).toHaveBeenCalledWith('in_delta_1');
+      expect(harness.repository.insertPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          stripeInvoiceId: 'in_delta_1',
+          hostedInvoiceUrl: 'https://invoice.stripe.com/i/in_delta_1',
+          invoicePdfUrl: 'https://invoice.stripe.com/i/in_delta_1.pdf',
+        }),
+      );
     });
 
     it('refunds the payment and writes nothing when the provider update fails', async () => {
