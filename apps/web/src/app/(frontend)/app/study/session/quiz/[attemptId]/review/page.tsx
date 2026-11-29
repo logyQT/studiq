@@ -1,7 +1,7 @@
 'use client';
 
 import { Button } from '@studiq/ui';
-import { Eye } from 'lucide-react';
+import { Eye, Lock } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -38,6 +38,12 @@ interface AttemptDetails {
   started_at: string;
   completed_at: string | null;
   questions: Question[];
+  /** Present only when an assessment holds some of this practice attempt's items (R14). */
+  heldCount?: number;
+  /** The latest close among the holding windows; `null` reads "until released". */
+  heldUntil?: string | null;
+  /** The served auto-graded denominator, present with the held notice when items are withheld. */
+  gradable_questions?: number;
   answers: Record<
     string,
     { selected_answer_id: string | null; text_answer: string | null; is_correct: boolean }
@@ -93,10 +99,28 @@ export default function QuizReviewPage() {
           isAssignment,
           startedAt: attempt.started_at,
           questions: attempt.questions,
+          gradableCount: attempt.gradable_questions,
         }}
         locale={locale}
         labels={scoreSummaryLabels(t)}
       />
+
+      {(attempt.heldCount ?? 0) > 0 && (
+        <p
+          role="note"
+          data-testid="held-notice"
+          className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
+        >
+          <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+          {/* No date means a held item waiting for release, never a past date (R14). */}
+          {attempt.heldUntil
+            ? t('held_notice_until', {
+                count: attempt.heldCount ?? 0,
+                date: new Date(attempt.heldUntil).toLocaleDateString(locale),
+              })
+            : t('held_notice_released', { count: attempt.heldCount ?? 0 })}
+        </p>
+      )}
 
       <div className="flex flex-col gap-4">
         {attempt.questions.map((question, index) => (

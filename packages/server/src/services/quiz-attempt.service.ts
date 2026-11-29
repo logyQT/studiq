@@ -5,6 +5,7 @@ import {
   readAssignmentSnapshots,
   readAttemptQuestions,
   readReviewItems,
+  readServedQuestionIds,
 } from '@studiq/server/lib/assignment-snapshot';
 import { ensureClosed, isAssessmentClosed } from '@studiq/server/lib/assessment-close';
 import {
@@ -20,9 +21,11 @@ import {
   readQuestionKeys,
   withAnswerKey,
 } from '@studiq/server/lib/question-keys';
+import { heldNoticeForIds, sealFor } from '@studiq/server/lib/question-seal';
 import { isRecord } from '@studiq/server/lib/record';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
+import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
@@ -397,6 +400,11 @@ export class QuizAttemptService {
     // practice. A running attempt never gets it (#331). Every render writes the exposure event
     // (R8), and an item whose review carries no key artefact burns nothing.
     let questions = questionRows;
+    let heldFields: {
+      heldCount: number;
+      heldUntil: string | null;
+      gradable_questions: number;
+    } | null = null;
     if (isCompleted) {
       if (attempt.assignment_id) {
         const reviewItems = await readReviewItems(attempt.assignment_id);
@@ -427,6 +435,22 @@ export class QuizAttemptService {
             .map((question) => question.id),
         });
         if (isFailure(exposed)) return exposed;
+
+        // A practice attempt keeps its live items, so an assessment that seals one of them hides
+        // the row from the caller's read (R1). The review withholds it and says how many are held,
+        // instead of serving an empty list that looks like an attempt without questions (R4, #1209).
+        const served = await readServedQuestionIds(supabase, attempt.id);
+        if (isFailure(served)) return served;
+        const seal = await sealFor(ctx);
+        if (isFailure(seal)) return seal;
+        const held = heldNoticeForIds(seal.data, served.data);
+        if (held.heldCount > 0) {
+          // The seal also hides the held types, so the served denominator must read them with the
+          // service role. Only the count leaves the server; no item or key does (R4).
+          const gradable = await gradableQuestionCounts(createServiceClient(), [attempt.id]);
+          if (isFailure(gradable)) return gradable;
+          heldFields = { ...held, gradable_questions: gradable.data.get(attempt.id) ?? 0 };
+        }
       }
     }
 
@@ -473,6 +497,7 @@ export class QuizAttemptService {
       questions,
       answers: answerObj,
       images,
+      ...(heldFields ?? {}),
     });
   }
 

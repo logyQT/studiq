@@ -161,6 +161,8 @@ const APP_QUIZ_REVIEW_KEYS = [
   'open_questions_line',
   'open_only_title',
   'open_only_desc',
+  'held_notice_until',
+  'held_notice_released',
   'badge_correct',
   'badge_incorrect',
   'badge_pending_review',

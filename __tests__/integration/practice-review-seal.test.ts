@@ -1,0 +1,379 @@
+import { createClient } from '@supabase/supabase-js';
+import type { Database } from '@studiq/server/types/database';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import * as supabaseModule from '@studiq/server/lib/supabase/server';
+import { type BeforeResult, before } from '#test/helpers/test-user';
+import { asJson, json } from '#test/helpers/json';
+import {
+  cleanupOrganizationDeep,
+  cleanupQuestions,
+  cleanupQuizAttempts,
+  cleanupTeacherAssignments,
+  createServiceClient,
+  mockUser,
+  seedGroupMembership,
+  seedOrgMembership,
+} from '#test/integration/helpers';
+import {
+  createNextRequest,
+  createNextRequestWithParams,
+  requiredAt,
+} from '#test/integration/test-utils';
+import { POST as attemptPost } from '@/app/(backend)/api/v1/quiz/[attemptId]/route';
+import { GET as attemptGet } from '@/app/(backend)/api/v1/quiz/[attemptId]/route';
+import { POST as quizNew } from '@/app/(backend)/api/v1/quiz/new/route';
+import { POST as createAssignmentPost } from '@/app/(backend)/api/v1/teacher/assignments/route';
+import { POST as addQuestionsPost } from '@/app/(backend)/api/v1/teacher/assignments/[id]/questions/route';
+import { POST as publishPost } from '@/app/(backend)/api/v1/teacher/assignments/[id]/publish/route';
+import { PUT as targetsPut } from '@/app/(backend)/api/v1/teacher/assignments/[id]/targets/route';
+
+// #1209: a published assessment seals an item by hiding its `questions` row from the learner
+// (R1). A completed practice attempt keeps live items, so its review lost the row and served an
+// empty question list with no explanation. The review now withholds the held items and reports
+// the count and the close (R4) — the same notice the bank payload already carries.
+
+interface AttemptPayload {
+  id: string;
+  score: number;
+  total_questions: number;
+  questions: Array<{ id: string; type: string }>;
+  answers: Record<string, { is_correct: boolean }>;
+  heldCount?: number;
+  heldUntil?: string | null;
+  gradable_questions?: number;
+}
+
+interface QuestionOption {
+  id: string;
+  question_id: string;
+}
+
+const SEEDED_PASSWORD = 'Seed4Test!';
+
+/** The next request runs as this user. */
+function as(user: BeforeResult['user']): void {
+  mockUser(user);
+}
+
+/**
+ * The next request carries the user's JWT, so PostgREST applies RLS exactly as it does for a
+ * signed-in browser. The seal is an RLS policy, so a service-role mock would hide the regression.
+ */
+async function asRealSession(user: BeforeResult['user']): Promise<void> {
+  const session = createClient<Database>(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    { auth: { persistSession: false, autoRefreshToken: false } },
+  );
+  const { error } = await session.auth.signInWithPassword({
+    email: user.email,
+    password: SEEDED_PASSWORD,
+  });
+  if (error) throw new Error(`sign-in failed for ${user.email}: ${error.message}`);
+  vi.mocked(supabaseModule.createClient).mockResolvedValue(session);
+}
+
+function FUTURE(): string {
+  return new Date(Date.now() + 2 * 86_400_000).toISOString();
+}
+
+function PAST(): string {
+  return new Date(Date.now() - 60_000).toISOString();
+}
+
+describe('A sealed item leaves a practice review with a held notice (#1209)', () => {
+  const service = createServiceClient();
+
+  let teacher!: BeforeResult;
+  let studentA!: BeforeResult;
+  let studentB!: BeforeResult;
+  let orgId!: string;
+  let groupA!: string;
+  let groupB!: string;
+  let bankId!: string;
+  let assignmentId!: string;
+  let deadline!: string;
+
+  /** One item in every attempt own set: the whole attempt is held after publish. */
+  let allItem!: string;
+  let allAttemptId!: string;
+  let allScore!: number;
+  /** Three served items, one of them bound: the other two stay visible. */
+  let partialIds!: string[];
+  let partialAttemptId!: string;
+  let partialScore!: number;
+  /** A class outside the target: the same bank is not sealed for it. */
+  let outsideAttemptId!: string;
+
+  const cookie = () => ({ active_org_id: orgId });
+
+  async function startPractice(questionCount: number): Promise<string> {
+    const request = createNextRequest(
+      'http://localhost/api/v1/quiz/new',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bankId, questionTypes: ['mcq'], questionCount }),
+      },
+      cookie(),
+    );
+    const response = await quizNew(request);
+    expect(response.status, await response.clone().text()).toBe(201);
+    return (await json<{ data: { id: string } }>(response)).data.id;
+  }
+
+  async function servedIds(attemptId: string): Promise<string[]> {
+    const { data, error } = await service
+      .from('quiz_attempt_questions')
+      .select('question_id')
+      .eq('attempt_id', attemptId);
+    if (error) throw new Error(`served ids: ${error.message}`);
+    return asJson<{ question_id: string | null }[]>(data).flatMap((row) =>
+      row.question_id ? [row.question_id] : [],
+    );
+  }
+
+  /** Submit one answer per served question; which option is picked does not matter here. */
+  async function completeAttempt(attemptId: string): Promise<void> {
+    const ids = await servedIds(attemptId);
+    const { data, error } = await service
+      .from('question_options')
+      .select('id, question_id')
+      .in('question_id', ids);
+    if (error) throw new Error(`options: ${error.message}`);
+
+    const firstOption = new Map<string, string>();
+    for (const option of asJson<QuestionOption[]>(data)) {
+      if (!firstOption.has(option.question_id)) firstOption.set(option.question_id, option.id);
+    }
+
+    const { request, params } = createNextRequestWithParams(
+      `http://localhost/api/v1/quiz/${attemptId}`,
+      { attemptId },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          answers: ids.map((questionId) => ({
+            questionId,
+            selectedAnswerId: firstOption.get(questionId) ?? null,
+          })),
+        }),
+      },
+      cookie(),
+    );
+    const response = await attemptPost(request, { params });
+    expect(response.status, await response.clone().text()).toBe(200);
+  }
+
+  async function review(user: BeforeResult['user'], attemptId: string): Promise<AttemptPayload> {
+    await asRealSession(user);
+    const { request, params } = createNextRequestWithParams(
+      `http://localhost/api/v1/quiz/${attemptId}`,
+      { attemptId },
+      {},
+      cookie(),
+    );
+    const response = await attemptGet(request, { params });
+    expect(response.status, await response.clone().text()).toBe(200);
+    return (await json<{ data: AttemptPayload }>(response)).data;
+  }
+
+  async function storedScore(attemptId: string): Promise<number> {
+    const { data, error } = await service
+      .from('quiz_attempts')
+      .select('score')
+      .eq('id', attemptId)
+      .single();
+    if (error) throw new Error(`score: ${error.message}`);
+    return asJson<{ score: number }>(data).score;
+  }
+
+  beforeAll(async () => {
+    teacher = await before({ role: 'educator', org: true, groups: 1, questions: 4 });
+    studentA = await before({ role: 'student' });
+    studentB = await before({ role: 'student' });
+    if (!teacher.orgId) throw new Error('the teacher fixture has no organisation');
+    orgId = teacher.orgId;
+    groupA = requiredAt(teacher.groups, 0, 'the seeded group');
+
+    const { data: memberRole } = await service
+      .from('org_roles')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('name', 'member')
+      .single();
+    const memberRoleId = asJson<{ id: string }>(memberRole).id;
+
+    const { data: group, error: groupError } = await service
+      .from('groups')
+      .insert({ organization_id: orgId, name: `seal-review-class-${Date.now()}` })
+      .select('id')
+      .single();
+    if (groupError) throw new Error(`group: ${groupError.message}`);
+    groupB = asJson<{ id: string }>(group).id;
+
+    for (const [student, memberGroup] of [
+      [studentA, groupA],
+      [studentB, groupB],
+    ] as const) {
+      await seedOrgMembership({
+        organizationId: orgId,
+        userId: student.user.id,
+        orgRoleId: memberRoleId,
+      });
+      await seedGroupMembership({ groupId: memberGroup, userId: student.user.id, role: 'member' });
+    }
+
+    const anyQuestion = requiredAt(teacher.created.questions, 0, 'the seeded question');
+    const { data: bankRow } = await service
+      .from('questions')
+      .select('bank_id')
+      .eq('id', anyQuestion)
+      .single();
+    bankId = asJson<{ bank_id: string }>(bankRow).bank_id;
+
+    await service.from('bank_groups').insert([
+      { bank_id: bankId, group_id: groupA },
+      { bank_id: bankId, group_id: groupB },
+    ]);
+
+    // Both attempts exist before the seal: a practice draw never serves a sealed item (R2).
+    as(studentA.user);
+    allAttemptId = await startPractice(1);
+    partialAttemptId = await startPractice(3);
+    await completeAttempt(allAttemptId);
+    await completeAttempt(partialAttemptId);
+    allItem = requiredAt(await servedIds(allAttemptId), 0, 'the all-held attempt item');
+    partialIds = await servedIds(partialAttemptId);
+    allScore = await storedScore(allAttemptId);
+    partialScore = await storedScore(partialAttemptId);
+
+    // Bind the all-held item, plus one partial item when the all-held item is not already among
+    // them — so the partial attempt has exactly one held item in either draw.
+    const boundIds = partialIds.includes(allItem)
+      ? [allItem]
+      : [allItem, requiredAt(partialIds, 0, 'a partial attempt item')];
+
+    deadline = FUTURE();
+    as(teacher.user);
+    const createRequest = createNextRequest(
+      'http://localhost/api/v1/teacher/assignments',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: `seal-review-${Date.now()}`, deadline }),
+      },
+      cookie(),
+    );
+    const createdResponse = await createAssignmentPost(createRequest);
+    expect(createdResponse.status, await createdResponse.clone().text()).toBe(201);
+    assignmentId = (await json<{ data: { id: string } }>(createdResponse)).data.id;
+
+    const addQuestion = createNextRequestWithParams(
+      `http://localhost/api/v1/teacher/assignments/${assignmentId}/questions`,
+      { id: assignmentId },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questionIds: boundIds }),
+      },
+      cookie(),
+    );
+    expect(
+      (await addQuestionsPost(addQuestion.request, { params: addQuestion.params })).status,
+    ).toBe(200);
+
+    const targets = createNextRequestWithParams(
+      `http://localhost/api/v1/teacher/assignments/${assignmentId}/targets`,
+      { id: assignmentId },
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ groupIds: [groupA] }),
+      },
+      cookie(),
+    );
+    expect((await targetsPut(targets.request, { params: targets.params })).status).toBe(200);
+
+    const publish = createNextRequestWithParams(
+      `http://localhost/api/v1/teacher/assignments/${assignmentId}/publish`,
+      { id: assignmentId },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        // The bank is shared with the class outside the target, so publish needs the ack.
+        body: JSON.stringify({ acknowledgeExposure: true }),
+      },
+      cookie(),
+    );
+    const published = await publishPost(publish.request, { params: publish.params });
+    expect(published.status, await published.clone().text()).toBe(200);
+
+    // Created after publish: a class outside the target still draws every bank item.
+    as(studentB.user);
+    outsideAttemptId = await startPractice(4);
+    await completeAttempt(outsideAttemptId);
+  });
+
+  afterAll(async () => {
+    await cleanupTeacherAssignments(teacher.user.id);
+    await cleanupQuizAttempts(studentA.user.id);
+    await cleanupQuizAttempts(studentB.user.id);
+    await cleanupQuestions(teacher.user.id, 'seed-question-');
+    await cleanupOrganizationDeep(orgId);
+  });
+
+  it('withholds the sealed item and reports the count and the close', async () => {
+    const payload = await review(studentA.user, partialAttemptId);
+
+    expect(payload.heldCount).toBe(1);
+    expect(new Date(payload.heldUntil ?? '').toISOString()).toBe(deadline);
+    expect(payload.gradable_questions, 'the served denominator stays whole').toBe(
+      payload.total_questions,
+    );
+
+    const heldId = partialIds.includes(allItem) ? allItem : partialIds[0];
+    const visible = partialIds.filter((id) => id !== heldId);
+    expect(payload.questions.map((question) => question.id).toSorted()).toEqual(visible.toSorted());
+
+    expect(payload.score, 'the score is untouched').toBe(partialScore);
+    expect(Object.keys(payload.answers), 'the held answer row is still served').toHaveLength(
+      partialIds.length,
+    );
+  });
+
+  it('serves an empty question list with the notice when every item is held', async () => {
+    const payload = await review(studentA.user, allAttemptId);
+
+    expect(payload.questions).toEqual([]);
+    expect(payload.heldCount).toBe(payload.total_questions);
+    expect(new Date(payload.heldUntil ?? '').toISOString()).toBe(deadline);
+    expect(payload.gradable_questions).toBe(1);
+    expect(payload.score).toBe(allScore);
+    expect(Object.keys(payload.answers)).toHaveLength(payload.total_questions);
+  });
+
+  it('leaves an attempt of a class outside the window unchanged', async () => {
+    const payload = await review(studentB.user, outsideAttemptId);
+
+    expect(payload).not.toHaveProperty('heldCount');
+    expect(payload).not.toHaveProperty('heldUntil');
+    expect(payload.questions).toHaveLength(payload.total_questions);
+    expect(Object.keys(payload.answers)).toHaveLength(payload.total_questions);
+  });
+
+  it('returns the questions and no notice once the window has closed', async () => {
+    await service.from('teacher_assignments').update({ deadline: PAST() }).eq('id', assignmentId);
+
+    const partial = await review(studentA.user, partialAttemptId);
+    expect(partial.questions.map((question) => question.id).toSorted()).toEqual(
+      partialIds.toSorted(),
+    );
+    expect(partial.heldCount ?? 0).toBe(0);
+
+    const all = await review(studentA.user, allAttemptId);
+    expect(all.questions.map((question) => question.id)).toEqual([allItem]);
+    expect(all.heldCount ?? 0).toBe(0);
+  });
+});
