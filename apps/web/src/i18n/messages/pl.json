@@ -754,7 +754,8 @@
     "plan_change_replaces_schedule": "Ta zmiana zastępuje zaplanowaną zmianę na {plan}.",
     "plan_change_blocked_by_schedule": "Masz już zaplanowaną zmianę na {plan}. Zachowaj obecny plan, zanim wybierzesz inny.",
     "plan_change_cancel": "Anuluj",
-    "plan_change_confirm": "Potwierdź zmianę"
+    "plan_change_confirm": "Potwierdź zmianę",
+    "plan_change_credit_label": "Uznanie na następnej fakturze"
   },
   "UpgradePrompt": {
     "title": "Zaktualizuj, aby uzyskać dostęp",
@@ -1248,11 +1249,28 @@
     "quantity_label": "Liczba miejsc",
     "total_label": "Razem:",
     "buy_seats": "Kup miejsca",
-    "buy_locked": "Ta licencja ma aktywny zakup. Zmiana liczby miejsc pojawi się w późniejszym wydaniu.",
     "purchase_success": "Miejsca kupione.",
     "purchase_failed": "Nie udało się rozpocząć zakupu.",
     "reconcile_failed": "Nie udało się potwierdzić zakupu. Odśwież stronę.",
-    "purchase_pending": "Płatność nie jest jeszcze potwierdzona. Odśwież stronę za chwilę."
+    "purchase_pending": "Płatność nie jest jeszcze potwierdzona. Odśwież stronę za chwilę.",
+    "change_seats": "Zmień liczbę miejsc",
+    "change_seats_blocked": "Zwolnij miejsca, zanim zmienisz liczbę płatnych miejsc.",
+    "change_seats_current": "To jest obecna liczba miejsc.",
+    "over_assigned_notice": "Dostawca rozlicza {quantity} {quantity, plural, one {miejsce} few {miejsca} many {miejsc} other {miejsca}}, a przydzielono {assigned} — zwolnij miejsca przed następnym cyklem.",
+    "right_size_nudge": "Płacisz za {paid} {paid, plural, one {miejsce} few {miejsca} many {miejsc} other {miejsca}}, a przydzielono {assigned}. Dostosuj do {assigned}.",
+    "right_size_action": "Dostosuj do {assigned}",
+    "right_size_title": "Zmień liczbę płatnych miejsc",
+    "right_size_desc": "Dostosuj pulę {plan} do potrzebnej liczby płatnych miejsc.",
+    "right_size_current": "Płatne miejsca teraz",
+    "right_size_target": "Nowa liczba płatnych miejsc",
+    "right_size_success": "Liczba płatnych miejsc została zmieniona.",
+    "right_size_failed": "Nie udało się zmienić liczby miejsc.",
+    "right_size_pending": "Płatność nie jest jeszcze potwierdzona. Liczba miejsc zmieni się po opłaceniu faktury.",
+    "right_size_pending_link": "Opłać fakturę",
+    "usage_current_column": "{unit} {window, select, day {dzisiaj} month {w tym miesiącu} other {dzisiaj}}",
+    "usage_month_column": "{unit} w tym miesiącu",
+    "usage_quota_column": "Limit planu",
+    "unit_tokens": "Tokeny"
   },
   "ManageMembersPage": {
     "title": "Członkowie",
@@ -2592,7 +2610,11 @@
     "error_usage_limit": "Wykorzystano dzienny limit AI w Twoim planie. Ulepsz plan lub poczekaj do odnowienia limitu.",
     "error_generic": "Spróbuj ponownie za chwilę.",
     "error_retry": "Spróbuj ponownie",
-    "error_dismiss": "Zamknij"
+    "error_dismiss": "Zamknij",
+    "usage_label_max_ai_tokens_per_day": "{current}/{limit} tokenów AI wykorzystanych dzisiaj",
+    "error_usage_limit_max_ai_tokens_per_day": "Wykorzystano dzienny limit AI w Twoim planie. Ulepsz plan lub poczekaj do odnowienia limitu.",
+    "error_usage_limit_seat_pool": "Twoja pula miejsc osiągnęła limit — poproś managera o wyższy poziom puli.",
+    "seat_pool_cta": "Zarządzaj miejscami"
   },
   "FlashcardAiPage": {
     "title": "AI Generator Fiszki",

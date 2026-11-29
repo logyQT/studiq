@@ -772,7 +772,8 @@
     "plan_change_replaces_schedule": "This change replaces your scheduled change to {plan}.",
     "plan_change_blocked_by_schedule": "You already have a scheduled change to {plan}. Keep your current plan before choosing another.",
     "plan_change_cancel": "Cancel",
-    "plan_change_confirm": "Confirm change"
+    "plan_change_confirm": "Confirm change",
+    "plan_change_credit_label": "Credit on the next invoice"
   },
   "UpgradePrompt": {
     "title": "Upgrade to access this feature",
@@ -1266,11 +1267,28 @@
     "quantity_label": "Seats",
     "total_label": "Total:",
     "buy_seats": "Buy seats",
-    "buy_locked": "This licence has an active purchase. Changing the seat count comes in a later release.",
     "purchase_success": "Seats purchased.",
     "purchase_failed": "The purchase could not be started.",
     "reconcile_failed": "The purchase could not be confirmed. Reload the page.",
-    "purchase_pending": "The payment is not confirmed yet. Reload the page in a moment."
+    "purchase_pending": "The payment is not confirmed yet. Reload the page in a moment.",
+    "change_seats": "Change seats",
+    "change_seats_blocked": "Unassign seats before you change the paid count.",
+    "change_seats_current": "This is the current seat count.",
+    "over_assigned_notice": "The provider bills {quantity, plural, one {# seat} other {# seats}} but {assigned, plural, one {# is assigned} other {# are assigned}} — unassign before the next cycle.",
+    "right_size_nudge": "You pay for {paid, plural, one {# seat} other {# seats}} and {assigned, plural, one {# is assigned} other {# are assigned}}. Right-size to {assigned}.",
+    "right_size_action": "Right-size to {assigned}",
+    "right_size_title": "Change the paid seat count",
+    "right_size_desc": "Adjust the {plan} pool to the paid count you need.",
+    "right_size_current": "Paid seats now",
+    "right_size_target": "New paid seats",
+    "right_size_success": "The paid seat count changed.",
+    "right_size_failed": "The seat count could not be changed.",
+    "right_size_pending": "The payment is not confirmed yet. The seat count changes after the invoice is paid.",
+    "right_size_pending_link": "Pay the invoice",
+    "usage_current_column": "{unit} {window, select, day {today} month {this month} other {today}}",
+    "usage_month_column": "{unit} this month",
+    "usage_quota_column": "Tier quota",
+    "unit_tokens": "Tokens"
   },
   "ManageMembersPage": {
     "title": "Members",
@@ -2611,7 +2629,11 @@
     "error_usage_limit": "You have used your plan's daily AI limit. Upgrade or try again after the limit resets.",
     "error_generic": "Please try again in a moment.",
     "error_retry": "Try again",
-    "error_dismiss": "Dismiss"
+    "error_dismiss": "Dismiss",
+    "usage_label_max_ai_tokens_per_day": "{current}/{limit} AI tokens used today",
+    "error_usage_limit_max_ai_tokens_per_day": "You have used your plan's daily AI limit. Upgrade or try again after the limit resets.",
+    "error_usage_limit_seat_pool": "This pool reached its limit — ask your manager to move the pool up a tier.",
+    "seat_pool_cta": "Manage seats"
   },
   "FlashcardAiPage": {
     "title": "AI Flashcard Generator",

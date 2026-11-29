@@ -1,27 +1,32 @@
 'use client';
 
 import type { ChangePlanPreview } from '@studiq/server/lib/payment/payment-gateway';
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@studiq/ui';
+import { Button, Dialog, DialogContent, DialogFooter } from '@studiq/ui';
 import { Loader2 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
+import { DialogHeading } from '@/components/shared/dialog-heading';
 import { formatDate } from '@/lib/datetime';
 
 export type PlanChangePreviewState =
   { status: 'loading' } | { status: 'error' } | { status: 'ready'; preview: ChangePlanPreview };
 
+/** One labelled fact of the change the dialog confirms. */
+export interface PlanChangeRow {
+  label: string;
+  value: string;
+}
+
 interface PlanChangeDialogProps {
   open: boolean;
   state: PlanChangePreviewState | null;
-  currentPlanName: string;
-  targetPlanName: string;
+  /** The change being confirmed; each surface names its own. */
+  title: string;
+  description: string;
+  /**
+   * The rows that describe the change, resolved by the caller: the billing page
+   * names two plans, the seats page two seat counts.
+   */
+  rows: readonly PlanChangeRow[];
   /** The plan of a pending scheduled change this dialog may replace. */
   replacedPlanName: string;
   applying: boolean;
@@ -36,15 +41,19 @@ function formatMoney(amount: number, currency: string, locale: string): string {
 }
 
 /**
- * Confirmation for a plan change. The amount and effective date come from the
- * server preview; the confirmed change is a separate call made only from
- * `onConfirm`, so opening or cancelling this dialog changes nothing.
+ * Confirmation for a plan or seat-count change. The amount and effective date
+ * come from the server preview; the confirmed change is a separate call made
+ * only from `onConfirm`, so opening or cancelling this dialog changes nothing.
+ *
+ * A negative `amountDue` is a credit the provider applies to the next invoice,
+ * so it renders as a labelled credit, never as a negative charge.
  */
 export function PlanChangeDialog({
   open,
   state,
-  currentPlanName,
-  targetPlanName,
+  title,
+  description,
+  rows,
   replacedPlanName,
   applying,
   onOpenChange,
@@ -55,14 +64,12 @@ export function PlanChangeDialog({
   const t = useTranslations('BillingPage');
   const locale = useLocale();
   const blocked = state?.status === 'ready' && state.preview.blockedBySchedule;
+  const amountDue = state?.status === 'ready' ? state.preview.amountDue : 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t('plan_change_confirm_title')}</DialogTitle>
-          <DialogDescription>{t('plan_change_confirm_description')}</DialogDescription>
-        </DialogHeader>
+        <DialogHeading title={title} description={description} />
 
         {state?.status === 'loading' && (
           <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
@@ -83,20 +90,22 @@ export function PlanChangeDialog({
 
         {state?.status === 'ready' && !blocked && (
           <div className="space-y-3 text-sm">
+            {rows.map((row) => (
+              <div key={row.label} className="flex items-center justify-between">
+                <span className="text-muted-foreground">{row.label}</span>
+                <span className="font-medium">{row.value}</span>
+              </div>
+            ))}
             <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">{t('plan_change_current')}</span>
-              <span className="font-medium">{currentPlanName}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">{t('plan_change_target')}</span>
-              <span className="font-medium">{targetPlanName}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">{t('plan_change_amount')}</span>
+              <span className="text-muted-foreground">
+                {amountDue < 0 ? t('plan_change_credit_label') : t('plan_change_amount')}
+              </span>
               <span className="font-medium">
-                {state.preview.amountDue > 0
-                  ? formatMoney(state.preview.amountDue, state.preview.currency, locale)
-                  : t('plan_change_no_charge')}
+                {amountDue > 0
+                  ? formatMoney(amountDue, state.preview.currency, locale)
+                  : amountDue < 0
+                    ? formatMoney(-amountDue, state.preview.currency, locale)
+                    : t('plan_change_no_charge')}
               </span>
             </div>
             <div className="flex items-center justify-between">

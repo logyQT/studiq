@@ -1,5 +1,10 @@
 'use client';
 
+import type {
+  ChangePlanPreview,
+  ChangePlanResult,
+} from '@studiq/server/lib/payment/payment-gateway';
+import { AI_TOKENS_LIMIT_KEY, LIMIT_WINDOWS } from '@studiq/server/lib/limit-windows';
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
 import {
   Alert,
@@ -40,12 +45,16 @@ import { useLocale, useTranslations } from 'next-intl';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { SeatPoolsTable } from '@/components/manage/seat-pools-table';
+import {
+  PlanChangeDialog,
+  type PlanChangePreviewState,
+} from '@/components/billing/plan-change-dialog';
 import { FOCUS_RING } from '@/components/shared/focus-ring';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
 import { useOrgs, type OrgMembership } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
-import { ApiError, apiDelete, apiGet, apiPost } from '@/lib/api';
+import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api';
 import { formatDate } from '@/lib/datetime';
 import { formatPlanPrice } from '@/lib/landing-pricing';
 import { formatLimitValue } from '@/lib/pricing-ladders';
@@ -56,6 +65,14 @@ interface Pool {
   planKey: string;
   total: number;
   assigned: number;
+  /** What the provider bills today; `total` is the product truth. */
+  quantity: number;
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+  /** The paid count that matches the assignments, or `null` for no change. */
+  rightSizeTarget: number | null;
+  /** The provider bills fewer seats than are assigned. */
+  overAssigned: boolean;
 }
 
 interface Member {
@@ -73,6 +90,15 @@ interface Assignment {
   userEmail: string;
   userFullName: string | null;
   assignedAt: string;
+  tokensToday: number;
+  tokensThisMonth: number;
+  /** The seat plan's own daily token quota; `null` when it defines none. */
+  quota: number | null;
+}
+
+/** A confirmed change waiting for a 3DS payment: no success is claimed. */
+interface ResizeNotice {
+  hostedInvoiceUrl: string | null;
 }
 
 /**
@@ -133,6 +159,11 @@ function ManageSeatsContent() {
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [buyingPlan, setBuyingPlan] = useState<string | null>(null);
   const [purchaseNotice, setPurchaseNotice] = useState<'error' | 'pending' | null>(null);
+  const [resizePool, setResizePool] = useState<Pool | null>(null);
+  const [resizeTarget, setResizeTarget] = useState(0);
+  const [resizePreview, setResizePreview] = useState<PlanChangePreviewState | null>(null);
+  const [resizing, setResizing] = useState(false);
+  const [resizeNotice, setResizeNotice] = useState<ResizeNotice | null>(null);
 
   const loadData = useCallback(() => {
     setLoading(true);
@@ -261,10 +292,20 @@ function ManageSeatsContent() {
     }
   }
 
-  const poolPlanKeys = new Set(pools.map((pool) => pool.planKey));
+  // A pool the provider bills fewer seats than are assigned cannot be
+  // right-sized: the manager must unassign first, so the mismatch is one
+  // blocking notice and no action.
+  const overAssignedPools = pools.filter((pool) => pool.overAssigned);
+  const rightSizePools = canBuySeats
+    ? pools.filter((pool) => pool.rightSizeTarget !== null && !pool.overAssigned)
+    : [];
+
+  function poolFor(planKey: string): Pool | undefined {
+    return pools.find((pool) => pool.planKey === planKey);
+  }
 
   function quantityFor(planKey: string): number {
-    return quantities[planKey] ?? 1;
+    return quantities[planKey] ?? poolFor(planKey)?.total ?? 1;
   }
 
   function formatTotal(plan: PlanInfo, quantity: number): string {
@@ -289,6 +330,57 @@ function ManageSeatsContent() {
       setBuyingPlan(null);
     }
   }
+
+  /** The read-only preview; nothing is charged until `confirmResize` runs. */
+  async function openResize(pool: Pool, total: number) {
+    setResizePool(pool);
+    setResizeTarget(total);
+    setResizePreview({ status: 'loading' });
+    try {
+      const preview = await apiPost<ChangePlanPreview>(
+        `/api/v1/organization/seats/pools/${pool.id}/quantity/preview`,
+        { total },
+      );
+      setResizePreview({ status: 'ready', preview });
+    } catch {
+      setResizePreview({ status: 'error' });
+    }
+  }
+
+  async function confirmResize() {
+    if (!resizePool || resizePreview?.status !== 'ready') return;
+    setResizing(true);
+    try {
+      const result = await apiPatch<ChangePlanResult>(
+        `/api/v1/organization/seats/pools/${resizePool.id}`,
+        { total: resizeTarget },
+      );
+      setResizePool(null);
+      setResizePreview(null);
+      if (result.status === 'pending_payment') {
+        // A 3DS invoice leaves the paid count alone until it is settled.
+        setResizeNotice({ hostedInvoiceUrl: result.hostedInvoiceUrl ?? null });
+      } else {
+        setResizeNotice(null);
+        toast.success(t('right_size_success'));
+      }
+      loadData();
+      // The paid count is the seat plan's licence: drop the authority caches so
+      // the page and every seated member resolve the new quota on the next read.
+      invalidateAuthority(queryClient);
+    } catch {
+      toast.error(t('right_size_failed'));
+    } finally {
+      setResizing(false);
+    }
+  }
+
+  const aiWindow = LIMIT_WINDOWS[AI_TOKENS_LIMIT_KEY];
+  // The map names the counted unit; the catalogue names it in the reader's
+  // language, so a limit whose unit is not translated still prints its key.
+  const unitKey = aiWindow ? `unit_${aiWindow.unit}` : null;
+  const usageUnit =
+    unitKey && t.has(unitKey) ? t(unitKey) : (aiWindow?.unit ?? AI_TOKENS_LIMIT_KEY);
 
   return (
     <div className="space-y-8">
@@ -427,6 +519,58 @@ function ManageSeatsContent() {
         </p>
       ) : null}
 
+      {overAssignedPools.map((pool) => (
+        <p
+          key={pool.id}
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm font-medium text-destructive"
+        >
+          {t('over_assigned_notice', {
+            plan: planName(pool.planKey),
+            quantity: pool.quantity,
+            assigned: pool.assigned,
+          })}
+        </p>
+      ))}
+
+      {rightSizePools.map((pool) => (
+        <Alert key={pool.id}>
+          <AlertDescription>
+            <p>
+              {t('right_size_nudge', {
+                paid: pool.quantity,
+                assigned: pool.assigned,
+              })}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void openResize(pool, pool.rightSizeTarget ?? pool.assigned)}
+            >
+              {t('right_size_action', { assigned: pool.assigned })}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ))}
+
+      {resizeNotice ? (
+        <Alert>
+          <AlertDescription>
+            <p>{t('right_size_pending')}</p>
+            {resizeNotice.hostedInvoiceUrl ? (
+              <a
+                href={resizeNotice.hostedInvoiceUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-sm font-medium text-primary underline"
+              >
+                {t('right_size_pending_link')}
+              </a>
+            ) : null}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
       <section id="licence-tiers" aria-labelledby="licence-tiers-title" className="space-y-4">
         <div>
           <h2 id="licence-tiers-title" className="text-lg font-semibold">
@@ -452,93 +596,115 @@ function ManageSeatsContent() {
           </div>
         ) : (
           <ul className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            {(licencePlans ?? []).map((plan) => (
-              <li key={plan.key} className="rounded-lg border border-border p-4">
-                <h3 className="font-semibold">{plan.name}</h3>
-                <dl className="mt-3 space-y-2">
-                  <div className="flex items-baseline justify-between gap-4">
-                    <dt className="text-sm text-muted-foreground">{t('price_per_seat')}</dt>
-                    <dd className="font-mono text-sm tabular-nums">
-                      {formatPlanPrice(plan, locale)}
-                    </dd>
-                  </div>
-                  {Object.entries(plan.limits).map(([limitKey, value]) => (
-                    <div key={limitKey} className="flex items-baseline justify-between gap-4">
-                      <dt className="text-sm text-muted-foreground">
-                        {t.has(`quota_${limitKey}`) ? t(`quota_${limitKey}`) : limitKey}
-                      </dt>
+            {(licencePlans ?? []).map((plan) => {
+              const pool = poolFor(plan.key);
+              const target = quantityFor(plan.key);
+              const resizeReason = pool?.overAssigned
+                ? t('change_seats_blocked')
+                : pool?.total === target
+                  ? t('change_seats_current')
+                  : null;
+              const changeButton = (
+                <Button
+                  type="button"
+                  className="w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
+                  aria-disabled={resizeReason || resizing ? 'true' : undefined}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    if (!pool || resizeReason || resizing) return;
+                    void openResize(pool, target);
+                  }}
+                >
+                  {resizing && resizePool?.id === pool?.id ? (
+                    <Loader2 className="size-4 mr-2 animate-spin" />
+                  ) : null}
+                  {t('change_seats')}
+                </Button>
+              );
+
+              return (
+                <li key={plan.key} className="rounded-lg border border-border p-4">
+                  <h3 className="font-semibold">{plan.name}</h3>
+                  <dl className="mt-3 space-y-2">
+                    <div className="flex items-baseline justify-between gap-4">
+                      <dt className="text-sm text-muted-foreground">{t('price_per_seat')}</dt>
                       <dd className="font-mono text-sm tabular-nums">
-                        {formatLimitValue(value, locale)}
+                        {formatPlanPrice(plan, locale)}
                       </dd>
                     </div>
-                  ))}
-                </dl>
-
-                {canBuySeats ? (
-                  <div className="mt-4 space-y-3 border-t border-border pt-4">
-                    <div className="flex items-end justify-between gap-3">
-                      <div className="flex flex-col gap-1">
-                        <label
-                          htmlFor={`seat-quantity-${plan.key}`}
-                          className="text-xs font-medium"
-                        >
-                          {t('quantity_label')}
-                        </label>
-                        <Input
-                          id={`seat-quantity-${plan.key}`}
-                          type="number"
-                          inputMode="numeric"
-                          min={1}
-                          value={quantityFor(plan.key)}
-                          onChange={(event) => {
-                            const next = Number.parseInt(event.target.value, 10);
-                            setQuantities((previous) => ({
-                              ...previous,
-                              [plan.key]: Number.isFinite(next) && next > 0 ? next : 1,
-                            }));
-                          }}
-                          disabled={buyingPlan !== null || poolPlanKeys.has(plan.key)}
-                          className="w-20"
-                        />
+                    {Object.entries(plan.limits).map(([limitKey, value]) => (
+                      <div key={limitKey} className="flex items-baseline justify-between gap-4">
+                        <dt className="text-sm text-muted-foreground">
+                          {t.has(`quota_${limitKey}`) ? t(`quota_${limitKey}`) : limitKey}
+                        </dt>
+                        <dd className="font-mono text-sm tabular-nums">
+                          {formatLimitValue(value, locale)}
+                        </dd>
                       </div>
-                      <p className="text-sm">
-                        <span className="text-muted-foreground">{t('total_label')} </span>
-                        <span className="font-medium tabular-nums">
-                          {formatTotal(plan, quantityFor(plan.key))}
-                        </span>
-                      </p>
-                    </div>
+                    ))}
+                  </dl>
 
-                    {poolPlanKeys.has(plan.key) ? (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            type="button"
-                            className="w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
-                            aria-disabled="true"
-                            onClick={(event) => event.preventDefault()}
+                  {canBuySeats ? (
+                    <div className="mt-4 space-y-3 border-t border-border pt-4">
+                      <div className="flex items-end justify-between gap-3">
+                        <div className="flex flex-col gap-1">
+                          <label
+                            htmlFor={`seat-quantity-${plan.key}`}
+                            className="text-xs font-medium"
                           >
-                            {t('buy_seats')}
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>{t('buy_locked')}</TooltipContent>
-                      </Tooltip>
-                    ) : (
-                      <Button
-                        className="w-full"
-                        onClick={() => handleBuy(plan)}
-                        disabled={buyingPlan !== null}
-                      >
-                        {buyingPlan === plan.key && (
-                          <Loader2 className="size-4 mr-2 animate-spin" />
-                        )}
-                        {t('buy_seats')}
-                      </Button>
-                    )}
-                  </div>
-                ) : null}
-              </li>
-            ))}
+                            {t('quantity_label')}
+                          </label>
+                          <Input
+                            id={`seat-quantity-${plan.key}`}
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            value={target}
+                            onChange={(event) => {
+                              const next = Number.parseInt(event.target.value, 10);
+                              setQuantities((previous) => ({
+                                ...previous,
+                                [plan.key]: Number.isFinite(next) && next > 0 ? next : 1,
+                              }));
+                            }}
+                            disabled={buyingPlan !== null || resizing}
+                            className="w-20"
+                          />
+                        </div>
+                        <p className="text-sm">
+                          <span className="text-muted-foreground">{t('total_label')} </span>
+                          <span className="font-medium tabular-nums">
+                            {formatTotal(plan, target)}
+                          </span>
+                        </p>
+                      </div>
+
+                      {pool ? (
+                        resizeReason ? (
+                          <Tooltip>
+                            <TooltipTrigger asChild>{changeButton}</TooltipTrigger>
+                            <TooltipContent>{resizeReason}</TooltipContent>
+                          </Tooltip>
+                        ) : (
+                          changeButton
+                        )
+                      ) : (
+                        <Button
+                          className="w-full"
+                          onClick={() => handleBuy(plan)}
+                          disabled={buyingPlan !== null}
+                        >
+                          {buyingPlan === plan.key && (
+                            <Loader2 className="size-4 mr-2 animate-spin" />
+                          )}
+                          {t('buy_seats')}
+                        </Button>
+                      )}
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -592,6 +758,18 @@ function ManageSeatsContent() {
                     <TableRow>
                       <TableHead scope="col">{t('member_column')}</TableHead>
                       <TableHead scope="col">{t('plan_column')}</TableHead>
+                      <TableHead scope="col" className="text-right">
+                        {t('usage_current_column', {
+                          unit: usageUnit,
+                          window: aiWindow?.window ?? 'day',
+                        })}
+                      </TableHead>
+                      <TableHead scope="col" className="text-right">
+                        {t('usage_month_column', { unit: usageUnit })}
+                      </TableHead>
+                      <TableHead scope="col" className="text-right">
+                        {t('usage_quota_column')}
+                      </TableHead>
                       <TableHead scope="col">{t('assigned_since_column')}</TableHead>
                       {canManageSeats ? (
                         <TableHead scope="col" className="text-right">
@@ -610,6 +788,15 @@ function ManageSeatsContent() {
                           </div>
                         </TableCell>
                         <TableCell>{planName(a.planKey)}</TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {new Intl.NumberFormat(locale).format(a.tokensToday)}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {new Intl.NumberFormat(locale).format(a.tokensThisMonth)}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {formatLimitValue(a.quota ?? undefined, locale)}
+                        </TableCell>
                         <TableCell className="text-muted-foreground text-sm">
                           {formatDate(a.assignedAt, locale)}
                         </TableCell>
@@ -639,6 +826,40 @@ function ManageSeatsContent() {
           </Card>
         </>
       )}
+
+      <PlanChangeDialog
+        open={resizePool !== null}
+        state={resizePreview}
+        title={t('right_size_title')}
+        description={t('right_size_desc', {
+          plan: resizePool ? planName(resizePool.planKey) : '',
+        })}
+        rows={[
+          {
+            label: t('right_size_current'),
+            value: String(resizePool?.quantity ?? 0),
+          },
+          {
+            label: t('right_size_target'),
+            value: String(resizeTarget),
+          },
+        ]}
+        replacedPlanName=""
+        applying={resizing}
+        onOpenChange={(open) => {
+          if (open || resizing) return;
+          setResizePool(null);
+          setResizePreview(null);
+        }}
+        onConfirm={() => void confirmResize()}
+        onRetry={() => {
+          if (resizePool) void openResize(resizePool, resizeTarget);
+        }}
+        onKeepCurrentPlan={() => {
+          setResizePool(null);
+          setResizePreview(null);
+        }}
+      />
     </div>
   );
 }
