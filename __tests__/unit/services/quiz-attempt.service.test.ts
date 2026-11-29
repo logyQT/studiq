@@ -63,6 +63,11 @@ vi.mock('@studiq/server/lib/assignment-snapshot', async (importOriginal) => {
     readAssignmentSnapshots: vi.fn(() =>
       Promise.resolve({ success: true as const, data: new Map(assignmentSnapshots.rows) }),
     ),
+    // The practice-review seal intersects the caller's seal with these ids; an unheld fixture
+    // serves none, so the held branch stays out of these fixtures.
+    readServedQuestionIds: vi.fn(() =>
+      Promise.resolve({ success: true as const, data: new Set<string>() }),
+    ),
     readAssignmentPoints: vi.fn(() =>
       Promise.resolve(
         assignmentPoints.fail
@@ -99,6 +104,30 @@ vi.mock('@studiq/server/lib/assignment-snapshot', async (importOriginal) => {
 vi.mock('@studiq/server/lib/exposure-ledger', () => ({
   recordExposure: vi.fn(() => Promise.resolve({ success: true as const, data: 0 })),
   recordReviewExposure: vi.fn(() => Promise.resolve({ success: true as const, data: 0 })),
+}));
+
+// The practice-review seal reads the assignment tables with the service role; these fixtures are
+// unheld, and the held notice itself is pinned by the integration suite (#1209).
+vi.mock('@studiq/server/lib/question-seal', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@studiq/server/lib/question-seal')>()),
+  sealFor: vi.fn(() =>
+    Promise.resolve({
+      success: true as const,
+      data: { ids: new Set<string>(), bankId: new Map(), closesAt: new Map() },
+    }),
+  ),
+}));
+
+// `list` and the held branch of `getById` count the denominator with the service role, so a sealed
+// item cannot shrink it (#1209). Both seams share the one mock client the fixtures queue on.
+const serviceClient = vi.hoisted(() => ({
+  current: null as SupabaseClient<Database> | null,
+}));
+vi.mock('@studiq/server/lib/supabase/service', () => ({
+  createServiceClient: () => {
+    if (!serviceClient.current) throw new Error('the service client is not set in this fixture');
+    return serviceClient.current;
+  },
 }));
 
 type QueryResult = { data: unknown; error: unknown };
@@ -358,6 +387,7 @@ describe('QuizAttemptService', () => {
     assignmentPoints.fail = false;
     assignmentSnapshots.rows = [];
     mock = mockSupabaseClient();
+    serviceClient.current = mock;
     service = new QuizAttemptService(() => Promise.resolve(mock));
   });
 

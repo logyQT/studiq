@@ -1,0 +1,38 @@
+'use client';
+
+import { Lock } from 'lucide-react';
+import { useLocale, useTranslations } from 'next-intl';
+import { formatDate } from '@/lib/datetime';
+
+interface HeldNoticeProps {
+  /** How many items a published assessment holds right now. */
+  heldCount: number;
+  /** The latest close among the holding windows; `null` reads "until it is released". */
+  heldUntil: string | null;
+}
+
+/**
+ * The R14 notice: how many items an assessment holds, and until when. The bank payload and a
+ * completed practice review carry the same fields, so both screens render this one notice. A
+ * `null` date always reads "until it is released", because a withheld item outlives its window
+ * (R10) and a date that has already passed would be wrong.
+ */
+export function HeldNotice({ heldCount, heldUntil }: HeldNoticeProps) {
+  const t = useTranslations('HeldNotice');
+  const locale = useLocale();
+
+  if (heldCount <= 0) return null;
+
+  return (
+    <p
+      role="note"
+      data-testid="held-notice"
+      className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground"
+    >
+      <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
+      {heldUntil
+        ? t('held_notice_until', { count: heldCount, date: formatDate(heldUntil, locale) })
+        : t('held_notice_released', { count: heldCount })}
+    </p>
+  );
+}

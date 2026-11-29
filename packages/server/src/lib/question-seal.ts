@@ -292,15 +292,30 @@ export function sealedIdFilter(seal: Seal): string | null {
   return `(${[...seal.ids].join(',')})`;
 }
 
-/** The R14 notice for one bank: how many of its items are held, and until when. */
-export function heldNotice(seal: Seal, bankId: string): HeldNotice {
+/**
+ * The notice for one item set: how many of its items are held, and the latest dated close among
+ * them. An item held until release contributes no date, so `heldUntil` stays `null` when no held
+ * item has one — the same "until released" reading the bank notice uses.
+ */
+function noticeForItems(seal: Seal, itemIds: Iterable<string>): HeldNotice {
   let heldCount = 0;
   let heldUntil: string | null = null;
-  for (const itemId of seal.ids) {
-    if (seal.bankId.get(itemId) !== bankId) continue;
+  for (const itemId of itemIds) {
+    if (!seal.ids.has(itemId)) continue;
     heldCount += 1;
     const closesAt = seal.closesAt.get(itemId) ?? null;
     if (closesAt && (!heldUntil || closesAt > heldUntil)) heldUntil = closesAt;
   }
   return { heldCount, heldUntil: heldCount > 0 ? heldUntil : null };
+}
+
+/** The R14 notice for one bank: how many of its items are held, and until when. */
+export function heldNotice(seal: Seal, bankId: string): HeldNotice {
+  const bankItems = [...seal.ids].filter((itemId) => seal.bankId.get(itemId) === bankId);
+  return noticeForItems(seal, bankItems);
+}
+
+/** The R14 notice for an explicit item set, such as the questions one attempt was served. */
+export function heldNoticeForIds(seal: Seal, itemIds: Iterable<string>): HeldNotice {
+  return noticeForItems(seal, itemIds);
 }
