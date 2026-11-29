@@ -5,6 +5,7 @@ import { wrapService } from '@studiq/server/lib/observability';
 import { isRecord } from '@studiq/server/lib/record';
 import { isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
+import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import type {
   ResumeDeck,
@@ -167,8 +168,13 @@ export class StudentOverviewService {
     }
 
     const completedRows = (completed.data ?? []).filter(hasCompletedAt);
+    // Counted with the service role: a sealed item's `questions` row is hidden from the caller
+    // (R1), so the caller's client would lose the denominator and report a completed practice quiz
+    // with no score while the item is sealed (#1596). The ids above came from
+    // `.eq('user_id', ctx.userId)`, so ownership is already established; only counts leave this
+    // call.
     const gradable = await gradableQuestionCounts(
-      supabase,
+      createServiceClient(),
       completedRows.filter((a) => !a.is_assignment_attempt).map((a) => a.id),
     );
     if (isFailure(gradable)) return gradable;
