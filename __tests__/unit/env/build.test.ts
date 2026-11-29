@@ -87,6 +87,13 @@ interface ProductionBuildModule {
 
 interface StateModule {
   readBuildState(): Record<string, unknown> | null;
+  identityKey(root: string, branch: string, stack: string): string;
+}
+
+interface LeaseModule {
+  leaseProjectId(identityKey: string): string;
+  newLease(input: Record<string, unknown>): Record<string, unknown>;
+  writeLease(lease: Record<string, unknown>): void;
 }
 
 interface HandoverRecord {
@@ -113,6 +120,8 @@ const buildModule = await loadEnvModule<BuildModule>('commands/build.ts');
 const productionBuildModule = await loadEnvModule<ProductionBuildModule>('lib/build.ts');
 const locksModule = await loadEnvModule<{ worktreeKey(root?: string): string }>('lib/locks.ts');
 const stateModule = await loadEnvModule<StateModule>('lib/state.ts');
+const leaseModule = await loadEnvModule<LeaseModule>('lib/lease.ts');
+const repoModule = await loadEnvModule<{ currentBranchRef(): string }>('lib/repo.ts');
 const fingerprintModule = await loadEnvModule<{
   BUILD_MODE: string;
   computeBuildFingerprint(input: { root: string; mode: string; envHash: string }): string;
@@ -200,6 +209,41 @@ function parsedJson(): ParsedCommand {
   return atomsModule.parseCommand(['build', '--json']);
 }
 
+/** Write this checkout's lease for the harness's stack into its own registry. */
+function writeAppLease(harness: Harness, appPort: number): void {
+  const branch = repoModule.currentBranchRef();
+  const stackName = harness.env.SUPABASE_STACK ?? '';
+  const projectId = leaseModule.leaseProjectId(
+    stateModule.identityKey(REPO_ROOT, branch, stackName),
+  );
+  const saved = process.env.STUDIQ_DEV_REGISTRY;
+  process.env.STUDIQ_DEV_REGISTRY = harness.registryDir;
+  try {
+    leaseModule.writeLease({
+      ...leaseModule.newLease({
+        projectId,
+        projectRoot: REPO_ROOT,
+        branch,
+        stackName,
+        appPort,
+        shared: false,
+        sharedOwner: null,
+        mode: 'dev',
+      }),
+      ownerPid: process.pid,
+    });
+  } finally {
+    if (saved === undefined) delete process.env.STUDIQ_DEV_REGISTRY;
+    else process.env.STUDIQ_DEV_REGISTRY = saved;
+  }
+}
+
+/** The `app` block of the manifest the last command wrote. */
+function recordedApp(): Record<string, unknown> {
+  const manifest = parseJsonObject(readFileSync(join(stateDir, 'env.json'), 'utf8'));
+  return objectField(manifest, 'app');
+}
+
 /** Run one command and return what it wrote to stdout. */
 async function captureStdout(run: () => Promise<unknown>): Promise<string> {
   const chunks: string[] = [];
@@ -263,6 +307,64 @@ describe('env:build does not hold the checkout lock while it builds', () => {
     // before collecting it; the `finally` write lands after the snapshot.
     const snapshot = parseJsonObject(stdout);
     expect(objectField(snapshot, 'manifest')).toMatchObject({ agrees: true, differences: [] });
+  });
+});
+
+describe("env:build records this checkout's app, not an inherited APP_URL", () => {
+  it('records the lease when APP_URL names another port', async () => {
+    const harness = newHarness();
+    await runningStack(harness);
+    applyHarnessEnv(harness);
+    writeAppLease(harness, 3001);
+    // Playwright's webServer hands the build the URL it polls; a build binds no
+    // listener, so that URL may not become the recorded app.
+    process.env.APP_URL = 'http://localhost:3998';
+
+    const code = await buildModule.runBuild(parsedBuild(), {
+      build() {
+        return Promise.resolve(buildResult());
+      },
+    });
+
+    expect(code).toBe(0);
+    expect(recordedApp()).toMatchObject({ url: 'http://localhost:3001', port: 3001 });
+  });
+
+  it('keeps an APP_URL that names the leased port', async () => {
+    const harness = newHarness();
+    await runningStack(harness);
+    applyHarnessEnv(harness);
+    writeAppLease(harness, 3001);
+    process.env.APP_URL = 'http://127.0.0.1:3001';
+
+    const code = await buildModule.runBuild(parsedBuild(), {
+      build() {
+        return Promise.resolve(buildResult());
+      },
+    });
+
+    expect(code).toBe(0);
+    expect(recordedApp()).toMatchObject({ url: 'http://127.0.0.1:3001', port: 3001 });
+  });
+
+  it('keeps an APP_URL that names no port', async () => {
+    const harness = newHarness();
+    await runningStack(harness);
+    applyHarnessEnv(harness);
+    writeAppLease(harness, 3001);
+    // A proxy or tunnel in front of the app names no port. The URL describes
+    // this checkout, so recording the lease would discard the address the
+    // operator named.
+    process.env.APP_URL = 'http://localhost';
+
+    const code = await buildModule.runBuild(parsedBuild(), {
+      build() {
+        return Promise.resolve(buildResult());
+      },
+    });
+
+    expect(code).toBe(0);
+    expect(recordedApp()).toMatchObject({ url: 'http://localhost', port: 3000 });
   });
 });
 
