@@ -776,6 +776,7 @@
     "plan_change_cancel": "Cancel",
     "plan_change_confirm": "Confirm change",
     "plan_change_seats_stay_until": "You keep these seats until {date}. No refund and no credit on the next invoice.",
+    "plan_change_seats_applied_now": "The reduction applies now. You are not charged today.",
     "plan_change_seats_pay_today": "You pay for the added seats today. The next invoice bills the new count."
   },
   "UpgradePrompt": {
@@ -1294,6 +1295,7 @@
     "right_size_pending_decrease": "The paid count drops to {quantity, plural, one {# seat} other {# seats}} on {date}.",
     "checkout_canceled": "Checkout was cancelled. Nothing was charged.",
     "reconcile_refunded": "The payment went through, but the seats could not be added. The payment was refunded.",
+    "reconcile_refund_failed": "The payment went through, but the seats could not be added and the refund did not go through. Support will refund it.",
     "usage_current_column": "{unit} {window, select, day {today} month {this month} other {today}}",
     "usage_month_column": "{unit} this month",
     "usage_quota_column": "Tier quota",

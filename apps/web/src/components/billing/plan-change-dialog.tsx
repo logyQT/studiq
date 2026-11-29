@@ -75,12 +75,18 @@ export function PlanChangeDialog({
 }: PlanChangeDialogProps) {
   const t = useTranslations('BillingPage');
   const locale = useLocale();
-  const blocked = state?.status === 'ready' && state.preview.blockedBySchedule;
-  const amountDue = state?.status === 'ready' ? state.preview.amountDue : 0;
+  const preview = state?.status === 'ready' ? state.preview : null;
+  const blocked = preview?.blockedBySchedule === true;
+  const amountDue = preview?.amountDue ?? 0;
   // A seat decrease keeps the higher count to the period end: nothing is
   // refunded and nothing is credited, so it reads as a dated rule, not money.
-  const seatDecrease =
-    settlement === 'seats' && state?.status === 'ready' && state.preview.direction === 'downgrade';
+  // A provider with no renewal boundary (the mock) reports the change as
+  // effective now, and the copy says it applies immediately.
+  const seatDecrease = settlement === 'seats' && preview?.direction === 'downgrade';
+  const immediateSeatDecrease =
+    settlement === 'seats' &&
+    preview?.direction === 'downgrade' &&
+    new Date(preview.effectiveAt).getTime() <= Date.now();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -127,9 +133,11 @@ export function PlanChangeDialog({
             {settlement === 'seats' && (
               <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground">
                 {seatDecrease
-                  ? t('plan_change_seats_stay_until', {
-                      date: formatDate(state.preview.effectiveAt, locale),
-                    })
+                  ? immediateSeatDecrease
+                    ? t('plan_change_seats_applied_now')
+                    : t('plan_change_seats_stay_until', {
+                        date: formatDate(state.preview.effectiveAt, locale),
+                      })
                   : t('plan_change_seats_pay_today')}
               </p>
             )}

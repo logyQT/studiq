@@ -758,6 +758,7 @@
     "plan_change_cancel": "Anuluj",
     "plan_change_confirm": "Potwierdź zmianę",
     "plan_change_seats_stay_until": "Zachowujesz te miejsca do {date}. Bez zwrotu i bez uznania na następnej fakturze.",
+    "plan_change_seats_applied_now": "Zmniejszenie obowiązuje od razu. Nie pobieramy dziś opłaty.",
     "plan_change_seats_pay_today": "Za dodane miejsca płacisz dziś. Następna faktura rozliczy nową liczbę miejsc."
   },
   "UpgradePrompt": {
@@ -1276,6 +1277,7 @@
     "right_size_pending_decrease": "Liczba płatnych miejsc spadnie do {quantity} dnia {date}.",
     "checkout_canceled": "Płatność została anulowana. Niczego nie obciążono.",
     "reconcile_refunded": "Płatność przeszła, ale nie udało się dodać miejsc. Płatność została zwrócona.",
+    "reconcile_refund_failed": "Płatność przeszła, ale nie udało się dodać miejsc i zwrot nie doszedł. Pomoc techniczna zwróci płatność.",
     "usage_current_column": "{unit} {window, select, day {dzisiaj} month {w tym miesiącu} other {dzisiaj}}",
     "usage_month_column": "{unit} w tym miesiącu",
     "usage_quota_column": "Limit planu",

@@ -34,7 +34,7 @@ const preview: ChangePlanPreview = {
   targetPlanKey: 'pro',
   amountDue: 3999,
   currency: 'PLN',
-  effectiveAt: '2026-11-26T12:00:00.000Z',
+  effectiveAt: '2027-01-15T12:00:00.000Z',
   resumesAtPeriodEnd: false,
   replacesPendingPlanKey: null,
   blockedBySchedule: false,
@@ -81,7 +81,7 @@ describe('PlanChangeDialog', () => {
     expect(markup).toContain(en.BillingPage.plan_change_amount);
     expect(markup).toContain('39.99');
     expect(markup).toContain(en.BillingPage.plan_change_effective);
-    expect(markup).toContain('11/26/2026');
+    expect(markup).toContain('01/15/2027');
   });
 
   it('presents a seat decrease as no charge, with the seats kept until the renewal', () => {
@@ -93,10 +93,30 @@ describe('PlanChangeDialog', () => {
     expect(markup).toContain(en.BillingPage.plan_change_amount);
     expect(markup).toContain(en.BillingPage.plan_change_no_charge);
     expect(markup).toContain(
-      en.BillingPage.plan_change_seats_stay_until.replace('{date}', '11/26/2026'),
+      en.BillingPage.plan_change_seats_stay_until.replace('{date}', '01/15/2027'),
     );
     // No refund and no credit: the old credit row must not come back.
     expect(markup).not.toContain(en.BillingPage.plan_change_seats_pay_today);
+  });
+
+  it('presents a seat decrease the provider applies now as no charge, applied now', () => {
+    const markup = render(
+      {
+        status: 'ready',
+        preview: {
+          ...preview,
+          direction: 'downgrade',
+          amountDue: 0,
+          effectiveAt: new Date(Date.now() - 1_000).toISOString(),
+        },
+      },
+      { settlement: 'seats' },
+    );
+
+    expect(markup).toContain(en.BillingPage.plan_change_no_charge);
+    expect(markup).toContain(en.BillingPage.plan_change_seats_applied_now);
+    // A boundary that already passed must not render "until <past date>".
+    expect(markup).not.toContain(en.BillingPage.plan_change_seats_stay_until.split('{date}').at(0));
   });
 
   it('keeps the plan downgrade an amount row, with no charge at zero', () => {

@@ -158,7 +158,7 @@ function ManageSeatsContent() {
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [buyingPlan, setBuyingPlan] = useState<string | null>(null);
   const [purchaseNotice, setPurchaseNotice] = useState<
-    'error' | 'pending' | 'refunded' | 'canceled' | null
+    'error' | 'pending' | 'refunded' | 'refund_failed' | 'canceled' | null
   >(null);
   const [resizePool, setResizePool] = useState<Pool | null>(null);
   const [resizeTarget, setResizeTarget] = useState(0);
@@ -201,6 +201,8 @@ function ManageSeatsContent() {
       // reconciled before this page can claim it.
       let activated = true;
       let refunded = false;
+      let refundFailed = false;
+      let reconciledKind: 'seat_quantity' | undefined;
       if (sessionId) {
         try {
           // The success URL can name a non-active org. Switch first so the
@@ -212,12 +214,16 @@ function ManageSeatsContent() {
             );
             void queryClient.invalidateQueries({ queryKey: ['orgs'] });
           }
-          const reconciled = await apiPost<{ activated: boolean; refunded?: boolean }>(
-            '/api/v1/billing/reconcile',
-            { sessionId },
-          );
+          const reconciled = await apiPost<{
+            activated: boolean;
+            kind?: 'seat_quantity';
+            refunded?: boolean;
+            refundFailed?: boolean;
+          }>('/api/v1/billing/reconcile', { sessionId });
           activated = reconciled.activated;
           refunded = reconciled.refunded === true;
+          refundFailed = reconciled.refundFailed === true;
+          reconciledKind = reconciled.kind;
         } catch {
           if (!cancelled) setPurchaseNotice('error');
           return;
@@ -228,6 +234,13 @@ function ManageSeatsContent() {
       loadData();
       invalidateAuthority(queryClient);
 
+      if (refundFailed) {
+        // The charge stands and the seats were not added: say so plainly; only
+        // support can refund it.
+        setPurchaseNotice('refund_failed');
+        router.replace('/manage/seats');
+        return;
+      }
       if (refunded) {
         // The money went back and the paid count did not move; say so instead
         // of leaving the manager with an unexplained unchanged number.
@@ -243,7 +256,7 @@ function ManageSeatsContent() {
       }
 
       setPurchaseNotice(null);
-      if (purchased === 'pool_quantity') {
+      if (purchased === 'pool_quantity' || reconciledKind === 'seat_quantity') {
         toast.success(t('right_size_success'));
       } else {
         toast.success(t('purchase_success'));
@@ -365,7 +378,7 @@ function ManageSeatsContent() {
     try {
       const preview = await apiPost<ChangePlanPreview>(
         `/api/v1/organization/seats/pools/${pool.id}/quantity/preview`,
-        { total },
+        { total, locale },
       );
       setResizePreview({ status: 'ready', preview });
     } catch {
@@ -379,7 +392,7 @@ function ManageSeatsContent() {
     try {
       const result = await apiPatch<ChangeQuantityResult>(
         `/api/v1/organization/seats/pools/${resizePool.id}`,
-        { total: resizeTarget },
+        { total: resizeTarget, locale },
       );
       setResizePool(null);
       setResizePreview(null);
@@ -545,9 +558,19 @@ function ManageSeatsContent() {
 
       {purchaseNotice ? (
         <Alert
-          role={purchaseNotice === 'error' || purchaseNotice === 'refunded' ? 'alert' : 'status'}
+          role={
+            purchaseNotice === 'error' ||
+            purchaseNotice === 'refunded' ||
+            purchaseNotice === 'refund_failed'
+              ? 'alert'
+              : 'status'
+          }
           variant={
-            purchaseNotice === 'error' || purchaseNotice === 'refunded' ? 'destructive' : 'default'
+            purchaseNotice === 'error' ||
+            purchaseNotice === 'refunded' ||
+            purchaseNotice === 'refund_failed'
+              ? 'destructive'
+              : 'default'
           }
         >
           <AlertDescription>
@@ -556,9 +579,11 @@ function ManageSeatsContent() {
                 ? t('purchase_pending')
                 : purchaseNotice === 'refunded'
                   ? t('reconcile_refunded')
-                  : purchaseNotice === 'canceled'
-                    ? t('checkout_canceled')
-                    : t('reconcile_failed')}
+                  : purchaseNotice === 'refund_failed'
+                    ? t('reconcile_refund_failed')
+                    : purchaseNotice === 'canceled'
+                      ? t('checkout_canceled')
+                      : t('reconcile_failed')}
             </p>
             {purchaseNotice === 'error' ? (
               <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
