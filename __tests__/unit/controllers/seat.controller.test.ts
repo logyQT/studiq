@@ -251,7 +251,7 @@ describe('SeatController', () => {
     beforeEach(() => {
       mockService.previewPoolQuantity.mockResolvedValue({
         success: true,
-        data: { amountDue: -1999, currency: 'PLN' },
+        data: { amountDue: 0, currency: 'PLN' },
       });
       mockService.changePoolQuantity.mockResolvedValue({
         success: true,
@@ -262,9 +262,18 @@ describe('SeatController', () => {
     it('previews a change for a billing manager', async () => {
       const response = await controller.previewPoolQuantity(billingCtx, 'pool-1', { total: 3 });
 
-      expect(response).toMatchObject({ success: true, data: { amountDue: -1999 } });
+      expect(response).toMatchObject({ success: true, data: { amountDue: 0 } });
       expect(mockService.previewPoolQuantity).toHaveBeenCalledWith(billingCtx, 'pool-1', {
         total: 3,
+      });
+    });
+
+    it('carries the requested Checkout locale to the service', async () => {
+      await controller.changePoolQuantity(billingCtx, 'pool-1', { total: 3, locale: 'en' });
+
+      expect(mockService.changePoolQuantity).toHaveBeenCalledWith(billingCtx, 'pool-1', {
+        total: 3,
+        locale: 'en',
       });
     });
 

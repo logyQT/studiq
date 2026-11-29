@@ -99,4 +99,12 @@ begin
   ) then
     raise exception 'guard: service_role lost billing_subscriptions.pending_quantity';
   end if;
+  if not has_column_privilege(
+    'service_role',
+    'public.billing_subscriptions',
+    'pending_quantity_at',
+    'UPDATE'
+  ) then
+    raise exception 'guard: service_role lost billing_subscriptions.pending_quantity_at';
+  end if;
 end $$;

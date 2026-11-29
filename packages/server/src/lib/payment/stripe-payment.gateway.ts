@@ -59,9 +59,9 @@ function ownerId(owner: PaymentOwner): string {
   return owner.type === 'user' ? owner.userId : owner.orgId;
 }
 
-function customerIdOf(customer: string | { id: string } | null | undefined): string | null {
-  if (!customer) return null;
-  return typeof customer === 'string' ? customer : customer.id;
+function idOf(value: string | { id: string } | null | undefined): string | null {
+  if (!value) return null;
+  return typeof value === 'string' ? value : value.id;
 }
 
 /**
@@ -640,7 +640,7 @@ export class StripePaymentGateway implements PaymentGateway {
    */
   async previewQuantity(input: PreviewQuantityInput): Promise<ServiceResult<ChangePlanPreview>> {
     try {
-      const live = await this.resolveQuantityTarget(input);
+      const live = await this.resolveLivePoolItem(input);
       if (isFailure(live)) return live;
       const { subscription, item, quantity } = live.data;
       const currency = subscription.currency.toUpperCase();
@@ -709,41 +709,48 @@ export class StripePaymentGateway implements PaymentGateway {
    * An increase charges the prorated delta through hosted Checkout in
    * `mode: 'payment'` and changes nothing at the provider yet; the completion
    * path moves the item to the target with `proration_behavior: 'none'` after
-   * the payment lands, so the delta is never billed twice. A decrease creates a
-   * subscription schedule: the current quantity runs to `current_period_end`,
-   * the next quantity starts there, and no proration is created.
-   *
-   * A pending schedule is released first in both directions, so it cannot
-   * override the new change at its next phase boundary.
+   * the payment lands, so the delta is never billed twice. A pending schedule
+   * stays in place until that completion, so abandoning the checkout leaves the
+   * scheduled reduction exactly as it was. A decrease creates a subscription
+   * schedule: the current quantity runs to `current_period_end`, the next
+   * quantity starts there, and no proration is created.
    */
   async changeQuantity(input: ChangeQuantityInput): Promise<ServiceResult<ChangeQuantityResult>> {
     try {
-      const live = await this.resolveQuantityTarget(input);
+      const live = await this.resolveLivePoolItem(input);
       if (isFailure(live)) return live;
       const { subscription, item, quantity } = live.data;
 
-      if (input.targetQuantity === quantity) return success({ status: 'applied' });
-
-      await this.releaseSchedule(subscription);
+      if (input.targetQuantity === quantity) {
+        // An explicit "keep this count" releases a pending reduction and lets
+        // the caller clear the marker; without a schedule nothing moved, so the
+        // marker is left alone (#1511 PR4 review).
+        const released = await this.releaseSchedule(subscription);
+        return success({ status: 'applied', releasedSchedule: released });
+      }
 
       if (input.targetQuantity < quantity) {
+        // The new reduction replaces any pending one at its next phase.
+        await this.releaseSchedule(subscription);
         return this.scheduleQuantityDecrease(input, subscription, item);
       }
 
       const amountDue = await this.previewIncreaseInvoice(input, item);
 
-      // A period boundary that rolled mid-request can leave nothing to charge;
-      // the count still has to move, so apply it with no proration.
       if (amountDue < 1) {
+        // A customer credit balance can cover the whole delta. Applying with
+        // `always_invoice` consumes that credit; `none` would add the seats
+        // without taking the money the credit was for.
+        const released = await this.releaseSchedule(subscription);
         await this.client.subscriptions.update(
           input.subscriptionId,
           {
             items: [{ id: item.id, quantity: input.targetQuantity }],
-            proration_behavior: 'none',
+            proration_behavior: 'always_invoice',
           },
           { idempotencyKey: `${input.idempotencyKey}:apply` },
         );
-        return success({ status: 'applied' });
+        return success({ status: 'applied', releasedSchedule: released });
       }
 
       const created = await this.createQuantityCheckoutSession(input, amountDue);
@@ -760,14 +767,21 @@ export class StripePaymentGateway implements PaymentGateway {
 
   /**
    * The one-off Checkout Session that pays the prorated delta of an increase.
-   * One inline line item at the provider's previewed amount, the org customer,
-   * and metadata that names the pool, subscription, target and generation the
-   * completion path must verify. Nothing here moves the subscription quantity.
+   *
+   * The line item is a real Price on the plan's existing Product, so the
+   * product tax code and tax-inclusive behaviour apply to this charge exactly
+   * as they do to the subscription. One Price per (plan, amount) is reused
+   * through a deterministic lookup key. Managed Payments stays on (the merchant
+   * of record computes the tax) and Stripe creates the invoice document.
+   * Nothing here moves the subscription quantity.
    */
   private async createQuantityCheckoutSession(
     input: ChangeQuantityInput,
     amountDue: number,
   ): Promise<ServiceResult<{ url: string; sessionId: string }>> {
+    const priced = await this.ensureQuantityDeltaPrice(input, amountDue);
+    if (isFailure(priced)) return priced;
+
     const delta = input.targetQuantity - input.currentQuantity;
     const orgParam = input.owner.type === 'org' ? `&org_id=${input.owner.orgId}` : '';
     const metadata = {
@@ -779,24 +793,14 @@ export class StripePaymentGateway implements PaymentGateway {
       [`${METADATA_PREFIX}_seat_pool_subscription_id`]: input.subscriptionId,
       [`${METADATA_PREFIX}_seat_pool_target_quantity`]: String(input.targetQuantity),
       [`${METADATA_PREFIX}_seat_pool_generation`]: String(input.snapshotGeneration),
+      [`${METADATA_PREFIX}_seat_pool_delta`]: String(delta),
     };
 
     const session = await this.client.checkout.sessions.create(
       {
         mode: 'payment',
         customer: input.customerId,
-        line_items: [
-          {
-            quantity: 1,
-            price_data: {
-              currency: input.currency.toLowerCase(),
-              unit_amount: amountDue,
-              product_data: {
-                name: `${input.planName}: +${delta} ${delta === 1 ? 'seat' : 'seats'}`,
-              },
-            },
-          },
-        ],
+        line_items: [{ price: priced.data, quantity: 1 }],
         client_reference_id: ownerId(input.owner),
         metadata,
         success_url: `${this.siteUrl()}/manage/seats?session_id={CHECKOUT_SESSION_ID}${orgParam}`,
@@ -806,6 +810,13 @@ export class StripePaymentGateway implements PaymentGateway {
         // the same key window sends identical parameters.
         expires_at: checkoutExpiresAt(this.now().getTime()),
         allow_promotion_codes: false,
+        // Tax posture: Managed Payments is the merchant of record and forbids
+        // `automatic_tax`/`tax_id_collection`; the gross amount and its tax
+        // come from the tax-inclusive Price on the plan's Product.
+        managed_payments: { enabled: true },
+        // A one-off payment creates no subscription invoice, so the delta needs
+        // its own document (and the id the history row records).
+        invoice_creation: { enabled: true },
       },
       { idempotencyKey: input.idempotencyKey },
     );
@@ -813,14 +824,74 @@ export class StripePaymentGateway implements PaymentGateway {
     return this.checkoutSessionResult(session);
   }
 
-  /** The live pool item a seat-count preview and change both read first. */
-  private resolveQuantityTarget(input: PreviewQuantityInput) {
-    return this.resolveLivePoolItem(
-      input.subscriptionId,
-      input.customerId,
-      input.planKey,
-      input.currentPriceId,
+  /**
+   * The delta Price: the plan's existing Product (resolved from its listed
+   * monthly Price), with a deterministic lookup key per (plan, amount) so the
+   * same delta reuses one Price. `tax_behavior: 'inclusive'` matches the
+   * subscription's Prices: the PLN amount is the final consumer price.
+   */
+  private async ensureQuantityDeltaPrice(
+    input: ChangeQuantityInput,
+    amountDue: number,
+  ): Promise<ServiceResult<string>> {
+    const listed = await this.repository.findListedPrice(input.planKey, 'monthly', this.livemode);
+    if (isFailure(listed)) return listed;
+    if (!listed.data) {
+      logError('billing.seat_delta_price_missing', { planKey: input.planKey });
+      return failure('SERVICE_UNAVAILABLE');
+    }
+
+    const product = await this.client.prices.retrieve(listed.data.stripePriceId);
+    const productId = idOf(product.product);
+    if (!productId) {
+      logError('billing.seat_delta_product_missing', { planKey: input.planKey });
+      return failure('SERVICE_UNAVAILABLE');
+    }
+
+    const currency = input.currency.toLowerCase();
+    const lookupKey = `${METADATA_PREFIX}_seat_delta_${input.planKey}_${amountDue}`;
+    const existing = await this.client.prices.list({
+      lookup_keys: [lookupKey],
+      active: true,
+      limit: 1,
+    });
+    const found = existing.data.at(0);
+    if (found) {
+      const matches =
+        found.type === 'one_time' &&
+        idOf(found.product) === productId &&
+        found.currency.toLowerCase() === currency &&
+        found.unit_amount === amountDue &&
+        found.tax_behavior === 'inclusive';
+      if (!matches) {
+        logError('billing.seat_delta_price_mismatch', {
+          planKey: input.planKey,
+          lookupKey,
+          priceId: found.id,
+        });
+        return failure('SERVICE_UNAVAILABLE');
+      }
+      return success(found.id);
+    }
+
+    const created = await this.client.prices.create(
+      {
+        product: productId,
+        currency,
+        unit_amount: amountDue,
+        tax_behavior: 'inclusive',
+        lookup_key: lookupKey,
+        nickname: `${input.planName} — seat delta`,
+        metadata: {
+          [`${METADATA_PREFIX}_plan_key`]: input.planKey,
+          [`${METADATA_PREFIX}_seat_delta`]: String(amountDue),
+        },
+      },
+      {
+        idempotencyKey: `${METADATA_PREFIX}-seat-delta-price:${this.livemode ? 'live' : 'test'}:${input.planKey}:${amountDue}`,
+      },
     );
+    return success(created.id);
   }
 
   /**
@@ -842,6 +913,11 @@ export class StripePaymentGateway implements PaymentGateway {
       return failure('SERVICE_UNAVAILABLE');
     }
 
+    // Phase 1 bills the count the provider bills now, not the mirror's copy: a
+    // webhook may already have moved the item before this schedule is built.
+    const currentQuantity =
+      typeof item.quantity === 'number' ? item.quantity : input.currentQuantity;
+
     const schedule = await this.createSchedule({
       subscriptionId: input.subscriptionId,
       idempotencyKey: input.idempotencyKey,
@@ -859,7 +935,7 @@ export class StripePaymentGateway implements PaymentGateway {
           {
             start_date: start,
             end_date: end,
-            items: [{ price: item.price.id, quantity: input.currentQuantity }],
+            items: [{ price: item.price.id, quantity: currentQuantity }],
             proration_behavior: 'none',
             metadata,
           },
@@ -886,18 +962,19 @@ export class StripePaymentGateway implements PaymentGateway {
    * change, or a schedule that would overwrite the quantity at its next phase,
    * means the local model cannot describe this subscription.
    */
-  private async resolveLivePoolItem(
-    subscriptionId: string,
-    customerId: string,
-    planKey: string,
-    currentPriceId: string,
-  ): Promise<
+  private async resolveLivePoolItem(input: {
+    subscriptionId: string;
+    customerId: string;
+    planKey: string;
+    currentPriceId: string;
+  }): Promise<
     ServiceResult<{
       subscription: Stripe.Subscription;
       item: Stripe.SubscriptionItem;
       quantity: number;
     }>
   > {
+    const { subscriptionId, customerId, planKey, currentPriceId } = input;
     const single = await this.resolveSingleItemSubscription(
       subscriptionId,
       customerId,
@@ -987,7 +1064,7 @@ export class StripePaymentGateway implements PaymentGateway {
     customerId: string,
   ): Promise<ServiceResult<Stripe.Subscription>> {
     const subscription = await this.client.subscriptions.retrieve(subscriptionId);
-    const liveCustomerId = customerIdOf(subscription.customer);
+    const liveCustomerId = idOf(subscription.customer);
     if (!liveCustomerId || liveCustomerId !== customerId) {
       logError('billing.subscription_owner_mismatch', { subscriptionId });
       return failure('FORBIDDEN');
@@ -1158,7 +1235,9 @@ export class StripePaymentGateway implements PaymentGateway {
 
       return success({
         activated: result.data.activated,
+        ...(result.data.kind ? { kind: result.data.kind } : {}),
         ...(result.data.refunded ? { refunded: true } : {}),
+        ...(result.data.refundFailed ? { refundFailed: true } : {}),
       });
     } catch (error) {
       return stripeFailure(error);

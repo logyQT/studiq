@@ -177,6 +177,12 @@ export interface ChangeQuantityResult {
   sessionId?: string;
   /** `scheduled`: when the lower count takes effect. */
   effectiveAt?: string;
+  /**
+   * `applied`: this call detached a pending schedule. The caller clears the
+   * display marker only when the release happened, so a no-op change cannot
+   * hide a schedule it left in place.
+   */
+  releasedSchedule?: boolean;
 }
 
 /**
@@ -264,10 +270,20 @@ export interface ReconcileCheckoutResult {
   /** `true` when this call (or an earlier webhook) already applied the plan. */
   activated: boolean;
   /**
+   * `seat_quantity` when the session paid a seat-count increase. The seats page
+   * names the change instead of a generic purchase.
+   */
+  kind?: 'seat_quantity';
+  /**
    * A seat increase was paid but its provider quantity update failed, so the
    * payment was refunded idempotently and the paid count is unchanged.
    */
   refunded?: boolean;
+  /**
+   * The provider update failed and the refund did not go through either: the
+   * customer is charged for seats that were not added, so support must refund.
+   */
+  refundFailed?: boolean;
 }
 
 /**

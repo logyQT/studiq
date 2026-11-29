@@ -176,6 +176,12 @@ describe('MockPaymentGateway', () => {
       success: true,
       data: { direction: 'downgrade', amountDue: 0, targetQuantity: 3 },
     });
+    if (decrease.success) {
+      // The simulation has no renewal boundary: a decrease applies now, so the
+      // dialog says "applied now" instead of naming a date that never comes.
+      expect(Date.parse(decrease.data.effectiveAt)).toBeLessThanOrEqual(Date.now());
+      expect(decrease.data.effectiveAt).not.toBe(base.currentPeriodEnd);
+    }
 
     const increase = await gateway.previewQuantity({ ...base, targetQuantity: 6 });
     expect(increase).toMatchObject({

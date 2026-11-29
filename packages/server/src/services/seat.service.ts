@@ -41,6 +41,14 @@ function totalTooSmallDetails(): ZodIssue[] {
   return [{ code: 'custom', message: ValidationErrorCode.TOO_SMALL, path: ['total'] }];
 }
 
+/**
+ * A scheduled reduction caps the assignable seats below `total`. The date is
+ * part of the answer so the caller can explain why the seat is refused.
+ */
+function pendingDecreaseDetails(at: string | null): ZodIssue[] {
+  return [{ code: 'custom', message: `SEAT_POOL_FULL:${at ?? 'unknown'}`, path: ['seat'] }];
+}
+
 /** One pool's API shape, as every pool read returns it. */
 export interface SeatPoolView {
   id: string;
@@ -258,7 +266,7 @@ export class SeatService {
     poolId: string,
     input: ChangePoolQuantityInput,
   ): Promise<ServiceResult<ChangePlanPreview>> {
-    const resolved = await this.resolveQuantityChange(ctx, poolId, input.total);
+    const resolved = await this.resolveQuantityChange(ctx, poolId, input);
     if (isFailure(resolved)) return resolved;
 
     return this.gateway().previewQuantity(resolved.data.selection);
@@ -279,7 +287,7 @@ export class SeatService {
     poolId: string,
     input: ChangePoolQuantityInput,
   ): Promise<ServiceResult<ChangeQuantityResult>> {
-    const resolved = await this.resolveQuantityChange(ctx, poolId, input.total);
+    const resolved = await this.resolveQuantityChange(ctx, poolId, input);
     if (isFailure(resolved)) return resolved;
     const { pool, mirror, selection } = resolved.data;
 
@@ -295,9 +303,9 @@ export class SeatService {
     if (isFailure(changed)) return changed;
 
     if (changed.data.status === 'payment_required') {
-      // The provider released a pending reduction before it created the
-      // checkout, so the old date marker must not survive it.
-      if (mirror) await this.clearPendingReduction(mirror);
+      // The provider still owns the pending schedule: it is released only when
+      // the payment completes. Abandoning this checkout must leave the
+      // scheduled reduction (and its marker) exactly as it was (#1511 PR4).
       return changed;
     }
 
@@ -309,11 +317,24 @@ export class SeatService {
           changed.data.effectiveAt ?? selection.currentPeriodEnd,
         );
         if (isFailure(marker)) {
-          // The provider schedule already exists; a failed display marker must
-          // not invite a retry that would create a second schedule.
+          // The provider schedule already exists. Without its display marker the
+          // page would not name the reduction, so undo the schedule and report a
+          // retryable failure instead of a half-applied state.
           logWarn('billing.pool_pending_quantity_marker_failed', {
             subscriptionId: mirror.subscriptionId,
           });
+          const released = await this.gateway().releaseScheduledPlan({
+            owner: selection.owner,
+            customerId: selection.customerId,
+            subscriptionId: selection.subscriptionId,
+            currentPlanKey: selection.planKey,
+          });
+          if (isFailure(released)) {
+            logWarn('billing.pool_pending_quantity_release_failed', {
+              subscriptionId: mirror.subscriptionId,
+            });
+          }
+          return failure('SERVICE_UNAVAILABLE');
         }
       }
       return changed;
@@ -356,8 +377,11 @@ export class SeatService {
       return failure('CONFLICT');
     }
 
-    // The provider no longer schedules the reduction this marker described.
-    await this.clearPendingReduction(mirror);
+    // The provider no longer schedules the reduction this marker described. An
+    // `applied` change only clears a marker when it actually released the
+    // schedule; leaving an untouched schedule in place must leave its marker
+    // visible (#1511 PR4 review).
+    if (changed.data.releasedSchedule) await this.clearPendingReduction(mirror);
 
     return changed;
   }
@@ -388,7 +412,7 @@ export class SeatService {
   private async resolveQuantityChange(
     ctx: RequestContext,
     poolId: string,
-    total: number,
+    input: ChangePoolQuantityInput,
   ): Promise<
     ServiceResult<{
       organizationId: string;
@@ -400,6 +424,7 @@ export class SeatService {
     if (!ctx.activeOrgId) return failure('FORBIDDEN');
     const organizationId = ctx.activeOrgId;
     const gateway = this.gateway();
+    const total = input.total;
 
     const supabase = await this.clientFactory();
     const { data: pool, error } = await supabase
@@ -482,6 +507,7 @@ export class SeatService {
         currency: plan.currency,
         currentPeriodEnd: mirror?.currentPeriodEnd ?? null,
         snapshotGeneration: mirror?.snapshotGeneration ?? 0,
+        locale: input.locale ?? 'pl',
       },
     });
   }
@@ -610,7 +636,7 @@ export class SeatService {
     // Verify pool belongs to active org.
     const { data: pool, error: poolErr } = await supabase
       .from('org_seat_pools')
-      .select('id, plan_key')
+      .select('id, plan_key, total, assigned')
       .eq('id', input.poolId)
       .eq('organization_id', ctx.activeOrgId)
       .maybeSingle();
@@ -644,6 +670,24 @@ export class SeatService {
 
     if (existing) {
       return failure('USAGE_LIMIT_EXCEEDED');
+    }
+
+    // The same cap the trigger enforces: a scheduled reduction already lowers
+    // the billed count at the renewal, so assigning past it would leave a seat
+    // the provider never bills. The read is the service client's, scoped to
+    // this organization (#1511 PR4).
+    const mirror = await this.quantities.findPoolSubscription(
+      ctx.activeOrgId,
+      pool.id,
+      this.gateway().livemode,
+    );
+    if (isFailure(mirror)) return mirror;
+    const scheduled = mirror.data?.pendingQuantity ?? null;
+    const capacity = Math.min(pool.total, scheduled ?? pool.total);
+    if (pool.assigned >= capacity) {
+      return scheduled !== null && scheduled < pool.total
+        ? failure('CONFLICT', pendingDecreaseDetails(mirror.data?.pendingQuantityAt ?? null))
+        : failure('USAGE_LIMIT_EXCEEDED');
     }
 
     // Insert assignment (trigger checks pool capacity + increments assigned count)

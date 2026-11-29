@@ -45,6 +45,11 @@ export interface StripeClient {
       params?: Stripe.PriceRetrieveParams,
       options?: StripeRequestOptions,
     ): Promise<Stripe.Price>;
+    list(
+      params?: Stripe.PriceListParams,
+      options?: StripeRequestOptions,
+    ): Promise<Stripe.ApiList<Stripe.Price>>;
+    create(params: Stripe.PriceCreateParams, options?: StripeRequestOptions): Promise<Stripe.Price>;
   };
   invoices: {
     createPreview(
@@ -82,6 +87,20 @@ export interface StripeClient {
       params: Stripe.RefundCreateParams,
       options?: StripeRequestOptions,
     ): Promise<Stripe.Refund>;
+  };
+  paymentIntents: {
+    retrieve(
+      id: string,
+      params?: Stripe.PaymentIntentRetrieveParams,
+      options?: StripeRequestOptions,
+    ): Promise<Stripe.PaymentIntent>;
+  };
+  charges: {
+    retrieve(
+      id: string,
+      params?: Stripe.ChargeRetrieveParams,
+      options?: StripeRequestOptions,
+    ): Promise<Stripe.Charge>;
   };
   billingPortal: {
     sessions: {
@@ -124,6 +143,8 @@ export function createStripeClient(secretKey: string): StripeClient {
     },
     prices: {
       retrieve: (id, params, options) => stripe.prices.retrieve(id, params, options),
+      list: (params, options) => stripe.prices.list(params, options),
+      create: (params, options) => stripe.prices.create(params, options),
     },
     invoices: {
       createPreview: (params, options) => stripe.invoices.createPreview(params, options),
@@ -140,6 +161,12 @@ export function createStripeClient(secretKey: string): StripeClient {
     },
     refunds: {
       create: (params, options) => stripe.refunds.create(params, options),
+    },
+    paymentIntents: {
+      retrieve: (id, params, options) => stripe.paymentIntents.retrieve(id, params, options),
+    },
+    charges: {
+      retrieve: (id, params, options) => stripe.charges.retrieve(id, params, options),
     },
     billingPortal: {
       sessions: {

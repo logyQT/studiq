@@ -187,7 +187,8 @@ export interface PaymentRowInput {
   currency: string;
   stripeCustomerId: string | null;
   stripeSubscriptionId: string | null;
-  stripeInvoiceId: string;
+  /** Null for a one-off Checkout payment (a paid seat delta). */
+  stripeInvoiceId: string | null;
   stripeCheckoutSessionId: string | null;
   hostedInvoiceUrl: string | null;
   invoicePdfUrl: string | null;
@@ -262,6 +263,8 @@ export interface StripeWebhookRepository {
   findPrice(priceId: string, livemode: boolean): Promise<ServiceResult<ListedPrice | null>>;
 
   insertPayment(input: PaymentRowInput): Promise<ServiceResult<PaymentRecordResult>>;
+  /** Mark the one-off payment of a seat-increase Checkout Session refunded. */
+  markPaymentRefunded(stripeCheckoutSessionId: string): Promise<ServiceResult<void>>;
   findOldestOrgAdmin(orgId: string): Promise<ServiceResult<string | null>>;
 }
 
@@ -837,6 +840,10 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
       hostedInvoiceUrl: input.hostedInvoiceUrl,
       invoicePdfUrl: input.invoicePdfUrl,
     });
+  }
+
+  async markPaymentRefunded(stripeCheckoutSessionId: string): Promise<ServiceResult<void>> {
+    return this.payments.markRefunded(stripeCheckoutSessionId);
   }
 
   async findOldestOrgAdmin(orgId: string): Promise<ServiceResult<string | null>> {

@@ -109,7 +109,9 @@ export class MockPaymentGateway implements PaymentGateway {
         targetPlanKey: input.planKey,
         amountDue: delta > 0 ? delta * input.unitAmount : 0,
         currency: input.currency,
-        effectiveAt: delta < 0 ? (input.currentPeriodEnd ?? now) : now,
+        // The simulation applies a decrease immediately, so the dialog says
+        // "applied now" rather than naming a renewal that does not exist.
+        effectiveAt: now,
         targetQuantity: input.targetQuantity,
         resumesAtPeriodEnd: false,
         replacesPendingPlanKey: null,

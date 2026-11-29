@@ -3,7 +3,7 @@ import type { PaymentGateway } from '@studiq/server/lib/payment/payment-gateway'
 import { MockPaymentGateway } from '@studiq/server/lib/payment/mock-payment.gateway';
 import { seatPoolQuantityRepository } from '@studiq/server/lib/payment/seat-pool-quantity.repository';
 import { stripeWebhookRepository } from '@studiq/server/lib/payment/stripe-webhook.repository';
-import { success } from '@studiq/server/lib/service-result';
+import { failure, success } from '@studiq/server/lib/service-result';
 import type { StripeBillingRepository } from '@studiq/server/lib/payment/stripe-repository';
 import { EntitlementResolver } from '@studiq/server/services/entitlement.resolver';
 import { mockStripeService } from '@studiq/server/services/mock-stripe.service';
@@ -323,6 +323,98 @@ describe('AI seat right-size (#1511 PR4)', () => {
       .eq('id', pool.data.id)
       .single();
     expect(afterRenewal.data?.total).toBe(3);
+  });
+
+  it('caps assignments at a scheduled reduction and frees the seat on unassign', async () => {
+    // One pool per (organization, plan): reuse the ai_pro row the decrease case
+    // created, clear its old provider state and start from two paid seats.
+    const existing = await service
+      .from('org_seat_pools')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('plan_key', 'ai_pro')
+      .maybeSingle();
+    if (existing.error) throw new Error(`pool read failed: ${existing.error.message}`);
+    const capPoolId = existing.data
+      ? existing.data.id
+      : (
+          await service
+            .from('org_seat_pools')
+            .insert({ organization_id: orgId, plan_key: 'ai_pro', total: 2 })
+            .select('id')
+            .single()
+        ).data?.id;
+    if (!capPoolId) throw new Error('pool create failed');
+
+    await service.from('org_seat_assignments').delete().eq('pool_id', capPoolId);
+    await service.from('billing_subscriptions').delete().eq('licence_pool_id', capPoolId);
+    const reset = await service.from('org_seat_pools').update({ total: 2 }).eq('id', capPoolId);
+    if (reset.error) throw new Error(`pool reset failed: ${reset.error.message}`);
+
+    const subscriptionId = `sub_cap_${crypto.randomUUID()}`;
+    const mirror = await service.from('billing_subscriptions').insert({
+      stripe_subscription_id: subscriptionId,
+      billing_customer_id: customerId,
+      organization_id: orgId,
+      plan_key: 'ai_pro',
+      price_id: 'price_ai_pro_monthly',
+      status: 'active',
+      livemode: false,
+      licence_pool_id: capPoolId,
+      quantity: 2,
+      snapshot_generation: 1,
+    });
+    if (mirror.error) throw new Error(`mirror create failed: ${mirror.error.message}`);
+
+    const seatUsers: TestUserFixture[] = [];
+    for (let index = 0; index < 2; index += 1) {
+      const user = await createTestUser({ role: 'student' });
+      extraUsers.push(user);
+      await seedOrgMembership({
+        organizationId: orgId,
+        userId: user.id,
+        orgRoleId: memberRoleId,
+      });
+      seatUsers.push(user);
+    }
+
+    const first = await mockSeatService.assignSeat(ctxFor(fixture.user.id), {
+      userId: seatUsers[0]!.id,
+      capPoolId,
+    });
+    expect(first.success).toBe(true);
+    if (!first.success) return;
+
+    // The reduction scheduled for the renewal lowers the assignable count now.
+    const marked = await seatPoolQuantityRepository.setPendingQuantity(
+      subscriptionId,
+      1,
+      '2027-02-01T00:00:00.000Z',
+    );
+    expect(marked).toEqual(success(undefined));
+
+    const refused = await mockSeatService.assignSeat(ctxFor(fixture.user.id), {
+      userId: seatUsers[1]!.id,
+      capPoolId,
+    });
+    expect(refused).toEqual(
+      failure('CONFLICT', [
+        {
+          code: 'custom',
+          message: 'SEAT_POOL_FULL:2027-02-01T00:00:00+00:00',
+          path: ['seat'],
+        },
+      ]),
+    );
+
+    const released = await mockSeatService.unassignSeat(ctxFor(fixture.user.id), first.data.id);
+    expect(released).toEqual(success(undefined));
+
+    const second = await mockSeatService.assignSeat(ctxFor(fixture.user.id), {
+      userId: seatUsers[1]!.id,
+      capPoolId,
+    });
+    expect(second.success).toBe(true);
   });
 
   it('leaves the pool and the mirror untouched when the generation fence is lost', async () => {

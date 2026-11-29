@@ -680,6 +680,33 @@ describe('SeatService', () => {
       });
     });
 
+    it('keeps the marker of a schedule a no-op change did not release', async () => {
+      seedPool(5, 1);
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success(mirror({ pendingQuantity: 3, pendingQuantityAt: '2027-02-01T00:00:00Z' })),
+      );
+      vi.mocked(gateway.changeQuantity).mockResolvedValueOnce(success({ status: 'applied' }));
+
+      const result = await service.changePoolQuantity(ctx, 'pool-1', { total: 5 });
+
+      expect(result).toEqual(success({ status: 'applied' }));
+      expect(quantities.clearPendingQuantityIfApplied).not.toHaveBeenCalled();
+    });
+
+    it('clears the marker when an explicit no-op released the schedule', async () => {
+      seedPool(5, 1);
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success(mirror({ pendingQuantity: 3, pendingQuantityAt: '2027-02-01T00:00:00Z' })),
+      );
+      vi.mocked(gateway.changeQuantity).mockResolvedValueOnce(
+        success({ status: 'applied', releasedSchedule: true }),
+      );
+
+      await service.changePoolQuantity(ctx, 'pool-1', { total: 5 });
+
+      expect(quantities.clearPendingQuantityIfApplied).toHaveBeenCalledWith('sub_1', 3);
+    });
+
     it('reports a lost fence as 409 instead of overwriting a newer snapshot', async () => {
       seedPool(5, 1);
       vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(success(mirror()));
@@ -773,7 +800,7 @@ describe('SeatService', () => {
       expect(quantities.setTotal).not.toHaveBeenCalled();
     });
 
-    it('clears a pending reduction when an increase releases its schedule', async () => {
+    it('keeps a pending reduction while an increase awaits payment', async () => {
       seedPool(5, 1);
       vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
         success(mirror({ pendingQuantity: 3, pendingQuantityAt: '2027-02-01T00:00:00Z' })),
@@ -784,8 +811,28 @@ describe('SeatService', () => {
 
       await service.changePoolQuantity(ctx, 'pool-1', { total: 4 });
 
-      expect(quantities.clearPendingQuantityIfApplied).toHaveBeenCalledWith('sub_1', 3);
+      // Abandoning the checkout must not cancel the scheduled decrease: the
+      // provider releases it only when the payment completes.
+      expect(quantities.clearPendingQuantityIfApplied).not.toHaveBeenCalled();
       expect(quantities.applyQuantity).not.toHaveBeenCalled();
+    });
+
+    it('releases the schedule and fails when the scheduled marker cannot be written', async () => {
+      seedPool(5, 1);
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(success(mirror()));
+      vi.mocked(gateway.changeQuantity).mockResolvedValueOnce(
+        success({ status: 'scheduled', effectiveAt: '2027-02-01T00:00:00.000Z' }),
+      );
+      vi.mocked(quantities.setPendingQuantity).mockResolvedValueOnce(failure('INTERNAL_SERVER'));
+      const releaseScheduledPlan = vi.fn().mockResolvedValue(success({ released: true }));
+      gateway = asJson<PaymentGateway>({ ...gateway, releaseScheduledPlan });
+
+      const result = await service.changePoolQuantity(ctx, 'pool-1', { total: 3 });
+
+      expect(result).toEqual(failure('SERVICE_UNAVAILABLE'));
+      expect(releaseScheduledPlan).toHaveBeenCalledWith(
+        expect.objectContaining({ subscriptionId: 'sub_1', currentPlanKey: 'ai_lite' }),
+      );
     });
 
     it('schedules a reduction and records the marker without writing the count', async () => {
@@ -1038,6 +1085,8 @@ describe('SeatService', () => {
     const personalPool = {
       id: 'pool-1',
       plan_key: 'pro',
+      total: 5,
+      assigned: 1,
     };
 
     it('assigns a seat on a personal-plan pool', async () => {
@@ -1121,6 +1170,50 @@ describe('SeatService', () => {
       expect(result.success).toBe(false);
       if (result.success) return;
       expect(result.error).toBe('USAGE_LIMIT_EXCEEDED');
+    });
+
+    it('refuses an assignment beyond a scheduled reduction with the date', async () => {
+      mock.from.mockReturnValue(chain(null));
+      mock.from
+        .mockReturnValueOnce(chain({ id: 'pool-1', plan_key: 'pro', total: 5, assigned: 3 }))
+        .mockReturnValueOnce(chain({ user_id: input.userId, profiles: { email: 'user@test.com' } }))
+        .mockReturnValueOnce(chain(null));
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success(
+          mirror({
+            quantity: 5,
+            pendingQuantity: 3,
+            pendingQuantityAt: '2027-02-01T00:00:00Z',
+          }),
+        ),
+      );
+
+      const result = await service.assignSeat(ctx, input);
+
+      expect(result).toEqual(
+        failure('CONFLICT', [
+          {
+            code: 'custom',
+            message: 'SEAT_POOL_FULL:2027-02-01T00:00:00Z',
+            path: ['seat'],
+          },
+        ]),
+      );
+      // Refused before the insert, so the trigger is never the decision.
+      expect(mock.from).toHaveBeenCalledTimes(3);
+    });
+
+    it('refuses an assignment past the paid count before the trigger runs', async () => {
+      mock.from.mockReturnValue(chain(null));
+      mock.from
+        .mockReturnValueOnce(chain({ id: 'pool-1', plan_key: 'pro', total: 2, assigned: 2 }))
+        .mockReturnValueOnce(chain({ user_id: input.userId, profiles: { email: 'user@test.com' } }))
+        .mockReturnValueOnce(chain(null));
+
+      const result = await service.assignSeat(ctx, input);
+
+      expect(result).toEqual(failure('USAGE_LIMIT_EXCEEDED'));
+      expect(mock.from).toHaveBeenCalledTimes(3);
     });
 
     it('returns USAGE_LIMIT_EXCEEDED when pool is full (SEAT_POOL_FULL)', async () => {

@@ -52,6 +52,8 @@ export type StartPoolCheckoutInput = z.infer<typeof StartPoolCheckoutSchema>;
  * The paid seat count of one pool (#1511 §4.1). `1` is the floor: reducing a
  * pool to zero seats is a cancellation, which the provider owns, not a
  * right-size. `assigned` is the higher floor and the service checks it.
+ *
+ * `locale` is the language hosted Checkout renders in; the preview ignores it.
  */
 export const ChangePoolQuantitySchema = registry.register(
   'ChangePoolQuantityRequest',
@@ -61,6 +63,7 @@ export const ChangePoolQuantitySchema = registry.register(
       .int({ error: ValidationErrorCode.INTEGER })
       .min(1, { error: ValidationErrorCode.TOO_SMALL })
       .max(MAX_SEAT_POOL_TOTAL, { error: ValidationErrorCode.TOO_BIG }),
+    locale: OptionalLocaleSchema,
   }),
 );
 export type ChangePoolQuantityInput = z.infer<typeof ChangePoolQuantitySchema>;
