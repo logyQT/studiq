@@ -1,8 +1,24 @@
+import { readFileSync } from 'node:fs';
 import type { Database } from '@studiq/server/types/database';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { asJson } from '#test/helpers/json';
-import { createTypedServiceClient } from '#test/integration/test-utils';
+import { type BeforeResult, before } from '#test/helpers/test-user';
+import {
+  cleanupOrganizationDeep,
+  cleanupQuestions,
+  cleanupQuizAttempts,
+  cleanupTeacherAssignments,
+  createServiceClient,
+  seedGroupMembership,
+  seedOrgMembership,
+} from '#test/integration/helpers';
+import {
+  createTypedServiceClient,
+  latestShippedFunction,
+  requiredAt,
+} from '#test/integration/test-utils';
 
 // #657: get_student_insights is SECURITY INVOKER and refuses to run for another user. A real seed
 // student signs in with the anon key, the path a browser takes.
@@ -263,11 +279,13 @@ describe('get_student_insights rules (#657 review)', () => {
     const practice = attempts.find((a) => !a.is_assignment_attempt)!.id;
     const assignmentAttempt = attempts.find((a) => a.assignment_id === assignment)!.id;
     const orphan = attempts.find((a) => a.assignment_id === deletedAssignment)!.id;
+    // The mastery reads the stored type (#1605), so every fixture row carries the type the
+    // submit path writes; `is_correct` stays the signal each case turns on.
     const { error: sError } = await service.from('student_answers').insert([
-      { attempt_id: practice, question_id: mcq, is_correct: true },
-      { attempt_id: practice, question_id: open, is_correct: true }, // open answers never count
-      { attempt_id: assignmentAttempt, question_id: mcq, is_correct: true }, // assignments never
-      { attempt_id: orphan, question_id: mcq, is_correct: true }, // not even after the delete
+      { attempt_id: practice, question_id: mcq, question_type: 'mcq', is_correct: true },
+      { attempt_id: practice, question_id: open, question_type: 'open', is_correct: true },
+      { attempt_id: assignmentAttempt, question_id: mcq, question_type: 'mcq', is_correct: true },
+      { attempt_id: orphan, question_id: mcq, question_type: 'mcq', is_correct: true },
     ]);
     if (sError) throw sError;
 
@@ -423,5 +441,269 @@ describe('get_student_insights rules (#657 review)', () => {
     ]);
     // cardC was reviewed once, so it has no gap; cardA's first review is out of the window.
     expect(data.retention.reduce((sum, bucket) => sum + bucket.reviews, 0)).toBe(6);
+  });
+});
+
+// #1605: a published assessment seals an item by hiding its `questions` row from the targeted
+// learner. The RPC is SECURITY INVOKER, so the seal reached two reads of the mastery block: the
+// `questions` join that filtered open answers, and the `question_topic_assignments` join that
+// attributed an answer to a topic. Both read the sealed row. The aggregate must not move while
+// the window is open. The fixture is asserted to seal the item for the signed-in student, so a
+// service-role client (which ignores RLS) cannot pass it.
+
+const PAST = () => new Date(Date.now() - 60_000).toISOString();
+const FUTURE = () => new Date(Date.now() + 2 * 86_400_000).toISOString();
+
+/** The caller's own `mastery` block, decoded from the RPC's `jsonb`. */
+async function mastery(
+  client: SupabaseClient<Database>,
+  userId: string,
+): Promise<Insights['mastery']> {
+  const { data, error } = await client.rpc('get_student_insights', {
+    p_user_id: userId,
+    p_days: 30,
+  });
+  expect(error).toBeNull();
+  return asJson<Insights>(data).mastery;
+}
+
+describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
+  const service = createServiceClient();
+  const PASSWORD = 'Seed4Test!';
+  const stamp = Date.now();
+  const PREFIX = `zz1605-${stamp}`;
+
+  const MIGRATION = 'supabase/migrations/20261129120000_student_insights_seal_independent.sql';
+  const MIGRATION_SOURCE = readFileSync(MIGRATION, 'utf8');
+
+  /**
+   * Install the shipped function and the shipped policy over the direct connection. A copy here
+   * could pass while production ships something else, and a mutation to either statement has to
+   * reach the database to turn this suite red.
+   */
+  async function installShippedDefinition(): Promise<void> {
+    const dbUrl = process.env.SUPABASE_DB_URL;
+    if (!dbUrl) {
+      throw new Error(
+        'student-insights-rpc installs its function from the migration: run it through ' +
+          '`bun run env:run -- bunx vitest run __tests__/integration/student-insights-rpc.test.ts`',
+      );
+    }
+    const policyStart = MIGRATION_SOURCE.indexOf(
+      'DROP POLICY IF EXISTS "Answered question topic links"',
+    );
+    const policyCreated = MIGRATION_SOURCE.indexOf('CREATE POLICY "Answered question topic links"');
+    if (policyStart < 0 || policyCreated < 0) {
+      throw new Error(`${MIGRATION} no longer creates the answered-question topic link policy`);
+    }
+    const policy = MIGRATION_SOURCE.slice(
+      policyStart,
+      MIGRATION_SOURCE.indexOf(');', policyCreated) + 2,
+    );
+
+    const sql = postgres(dbUrl, { max: 1, onnotice: () => {} });
+    try {
+      await sql.unsafe(latestShippedFunction('get_student_insights'));
+      await sql.unsafe(policy);
+    } finally {
+      await sql.end();
+    }
+  }
+
+  let teacher!: BeforeResult;
+  let student!: BeforeResult;
+  let session: SupabaseClient<Database>;
+  let orgId = '';
+  let groupId = '';
+  let topicId = '';
+  let sealedQuestion = '';
+  let openQuestion = '';
+  let assignmentId = '';
+  let attemptId = '';
+
+  /** The item ids the signed-in student's own client can read. */
+  const visibleToStudent = async (): Promise<string[]> => {
+    const { data, error } = await session
+      .from('questions')
+      .select('id')
+      .in('id', [sealedQuestion, openQuestion]);
+    if (error) throw new Error(`question read: ${error.message}`);
+    return asJson<{ id: string }[]>(data).map((row) => row.id);
+  };
+
+  beforeAll(async () => {
+    await installShippedDefinition();
+    teacher = await before({ role: 'educator', org: true, groups: 1 });
+    student = await before({ role: 'student' });
+    if (!teacher.orgId) throw new Error('the teacher fixture has no organisation');
+    orgId = teacher.orgId;
+    groupId = requiredAt(teacher.groups, 0, 'the seeded group');
+
+    const { data: memberRole } = await service
+      .from('org_roles')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('name', 'member')
+      .single();
+    await seedOrgMembership({
+      organizationId: orgId,
+      userId: student.user.id,
+      orgRoleId: asJson<{ id: string }>(memberRole).id,
+    });
+    await seedGroupMembership({ groupId, userId: student.user.id, role: 'member' });
+
+    session = createClient<Database>(url, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { error: signInError } = await session.auth.signInWithPassword({
+      email: student.user.email,
+      password: PASSWORD,
+    });
+    if (signInError) throw new Error(`sign-in failed: ${signInError.message}`);
+
+    // A personal topic the student owns, so the RPC's `topics` join sees it under the student's RLS.
+    const { data: topic, error: topicError } = await service
+      .from('topics')
+      .insert({ name: `${PREFIX} topic`, created_by: student.user.id, visibility: 'personal' })
+      .select('id')
+      .single();
+    if (topicError) throw topicError;
+    topicId = asJson<{ id: string }>(topic).id;
+
+    const { data: bank, error: bankError } = await service
+      .from('question_banks')
+      .insert({
+        created_by: teacher.user.id,
+        organization_id: orgId,
+        name: PREFIX,
+        visibility: 'group',
+      })
+      .select('id')
+      .single();
+    if (bankError) throw bankError;
+    const { data: questions, error: questionError } = await service
+      .from('questions')
+      .insert([
+        {
+          type: 'mcq',
+          content: `${PREFIX} sealed`,
+          created_by: teacher.user.id,
+          organization_id: orgId,
+          bank_id: asJson<{ id: string }>(bank).id,
+          visibility: 'group',
+        },
+        {
+          type: 'open',
+          content: `${PREFIX} open`,
+          created_by: teacher.user.id,
+          organization_id: orgId,
+          bank_id: asJson<{ id: string }>(bank).id,
+          visibility: 'group',
+        },
+      ])
+      .select('id, type');
+    if (questionError) throw questionError;
+    sealedQuestion = asJson<{ id: string; type: string }[]>(questions).find(
+      (row) => row.type === 'mcq',
+    )!.id;
+    openQuestion = asJson<{ id: string; type: string }[]>(questions).find(
+      (row) => row.type === 'open',
+    )!.id;
+    await service
+      .from('question_topic_assignments')
+      .insert(
+        [sealedQuestion, openQuestion].map((question_id) => ({ question_id, topic_id: topicId })),
+      );
+
+    // A finished practice attempt: one correct closed answer and one open answer. The open row is
+    // deliberately `is_correct = true`, so counting it would prove the filter reads the type.
+    const { data: attempt, error: attemptError } = await service
+      .from('quiz_attempts')
+      .insert({
+        user_id: student.user.id,
+        organization_id: orgId,
+        started_at: new Date(Date.now() - 600_000).toISOString(),
+        completed_at: new Date().toISOString(),
+        total_questions: 2,
+      })
+      .select('id')
+      .single();
+    if (attemptError) throw attemptError;
+    attemptId = asJson<{ id: string }>(attempt).id;
+    const { error: answerError } = await service.from('student_answers').insert([
+      {
+        attempt_id: attemptId,
+        question_id: sealedQuestion,
+        question_type: 'mcq',
+        is_correct: true,
+      },
+      { attempt_id: attemptId, question_id: openQuestion, question_type: 'open', is_correct: true },
+    ]);
+    if (answerError) throw answerError;
+
+    // The seal: a published run that targets the student's group, with an open window.
+    const { data: assignment, error: assignmentError } = await service
+      .from('teacher_assignments')
+      .insert({
+        created_by: teacher.user.id,
+        organization_id: orgId,
+        title: PREFIX,
+        status: 'published',
+        start_time: PAST(),
+        deadline: FUTURE(),
+      })
+      .select('id')
+      .single();
+    if (assignmentError) throw assignmentError;
+    assignmentId = asJson<{ id: string }>(assignment).id;
+    await service.from('assignment_questions').insert({
+      assignment_id: assignmentId,
+      question_id: sealedQuestion,
+      order_index: 0,
+      points: 1,
+    });
+    await service
+      .from('assignment_targets')
+      .insert({ assignment_id: assignmentId, group_id: groupId });
+  });
+
+  afterAll(async () => {
+    await service.from('question_topic_assignments').delete().eq('topic_id', topicId);
+    await service.from('topics').delete().eq('id', topicId);
+    await cleanupTeacherAssignments(teacher.user.id);
+    await cleanupQuizAttempts(student.user.id);
+    await cleanupQuestions(teacher.user.id, PREFIX);
+    await cleanupOrganizationDeep(orgId);
+  });
+
+  it('counts the sealed practice answer in mastery, and leaves the open answer out', async () => {
+    expect(await visibleToStudent(), 'the live run hides the sealed item (R1)').toEqual([
+      openQuestion,
+    ]);
+
+    const topic = (await mastery(session, student.user.id)).find((row) => row.topicId === topicId);
+    expect(topic, 'the student still sees the topic of their own answer').toMatchObject({
+      quizAnswers: 1,
+      quizAccuracy: 100,
+    });
+    // The service role sees every row, so this pins the student's aggregate to the true one.
+    expect(await mastery(service, student.user.id)).toEqual(
+      await mastery(session, student.user.id),
+    );
+  });
+
+  it('keeps the same mastery once the window closes', async () => {
+    await service.from('teacher_assignments').update({ deadline: PAST() }).eq('id', assignmentId);
+
+    expect(await visibleToStudent(), 'the closed window serves the item').toEqual([
+      sealedQuestion,
+      openQuestion,
+    ]);
+    expect(await mastery(session, student.user.id)).toEqual(
+      await mastery(service, student.user.id),
+    );
+    expect(
+      (await mastery(session, student.user.id)).find((row) => row.topicId === topicId),
+    ).toMatchObject({ quizAnswers: 1, quizAccuracy: 100 });
   });
 });

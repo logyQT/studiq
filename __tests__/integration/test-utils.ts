@@ -59,14 +59,17 @@ export function latestShippedFunction(name: string, migrationsDir = 'supabase/mi
   let latest: string | null = null;
   for (const file of files) {
     const source = readFileSync(join(migrationsDir, file), 'utf8');
-    const needle = `create or replace function public.${name}(`;
-    let start = source.indexOf(needle);
+    // SQL keywords are case-insensitive and the migrations write them both ways, so the search
+    // runs on a folded copy and slices the original.
+    const folded = source.toLowerCase();
+    const needle = `create or replace function public.${name.toLowerCase()}(`;
+    let start = folded.indexOf(needle);
     while (start >= 0) {
-      const bodyStart = source.indexOf('$$', start);
-      const bodyEnd = source.indexOf('$$;', bodyStart + 2);
+      const bodyStart = folded.indexOf('$$', start);
+      const bodyEnd = folded.indexOf('$$;', bodyStart + 2);
       if (bodyEnd < 0) throw new Error(`${file} has an unterminated ${name}() body`);
       latest = source.slice(start, bodyEnd + 3);
-      start = source.indexOf(needle, bodyEnd);
+      start = folded.indexOf(needle, bodyEnd);
     }
   }
   if (latest === null) throw new Error(`no migration defines public.${name}()`);
