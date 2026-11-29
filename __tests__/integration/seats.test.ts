@@ -23,7 +23,7 @@ import {
   POST as createAssignment,
   GET as getAssignments,
 } from '@/app/(backend)/api/v1/organization/seats/assignments/route';
-import { PUT as updatePool } from '@/app/(backend)/api/v1/organization/seats/pools/[id]/route';
+import { PATCH as changePoolQuantity } from '@/app/(backend)/api/v1/organization/seats/pools/[id]/route';
 import {
   POST as createPool,
   GET as getPools,
@@ -357,27 +357,30 @@ describe(`Seats Integration`, () => {
     });
   });
 
-  describe('PUT /pools/[id]', () => {
-    it('updates pool total', async () => {
+  describe('PATCH /pools/[id]', () => {
+    it('changes the paid seat count', async () => {
       mockUser(fixture.user);
 
       const { request, params } = createNextRequestWithParams(
         `http://localhost/api/v1/organization/seats/pools/${poolId}`,
         { id: poolId },
         {
-          method: 'PUT',
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ total: 5 }),
+          body: JSON.stringify({ total: 6 }),
         },
         orgCookies(),
       );
 
-      const response = await updatePool(request, { params });
-      const body = await json<PoolBody>(response);
+      const response = await changePoolQuantity(request, { params });
+      const body = await json<{ success: boolean; data: { status: string } }>(response);
 
       expect(response.status).toBe(200);
       expect(body.success).toBe(true);
-      expect(body.data.total).toBe(5);
+      expect(body.data.status).toBe('applied');
+      // Mock mode writes the product row; no provider bills this pool.
+      const pool = createSeedDb().from('org_seat_pools').select('total').eq('id', poolId);
+      expect((await pool).data?.[0]?.total).toBe(6);
     });
 
     it('returns 422 when total is negative', async () => {
@@ -387,14 +390,14 @@ describe(`Seats Integration`, () => {
         `http://localhost/api/v1/organization/seats/pools/${poolId}`,
         { id: poolId },
         {
-          method: 'PUT',
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ total: -1 }),
         },
         orgCookies(),
       );
 
-      const response = await updatePool(request, { params });
+      const response = await changePoolQuantity(request, { params });
       const body = await json<SeatsErrorBody>(response);
 
       expect(response.status).toBe(422);
@@ -404,39 +407,48 @@ describe(`Seats Integration`, () => {
     it('returns 422 and keeps the pool when total would drop below assigned (#1068)', async () => {
       mockUser(fixture.user);
       const supabase = createSeedDb();
-      const { error: seatError } = await supabase
-        .from('org_seat_assignments')
-        .insert({ organization_id: orgId, pool_id: poolId, user_id: assigneeC.id });
-      expect(seatError).toBeNull();
+      for (const seatUserId of [assigneeB.id, assigneeC.id]) {
+        const { error: seatError } = await supabase
+          .from('org_seat_assignments')
+          .insert({ organization_id: orgId, pool_id: poolId, user_id: seatUserId });
+        expect(seatError).toBeNull();
+      }
+
+      const poolBefore = await supabase
+        .from('org_seat_pools')
+        .select('total')
+        .eq('id', poolId)
+        .single();
 
       const { request, params } = createNextRequestWithParams(
         `http://localhost/api/v1/organization/seats/pools/${poolId}`,
         { id: poolId },
         {
-          method: 'PUT',
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ total: 0 }),
+          body: JSON.stringify({ total: 1 }),
         },
         orgCookies(),
       );
 
-      const response = await updatePool(request, { params });
+      const response = await changePoolQuantity(request, { params });
       const body = await json<SeatsErrorBody>(response);
 
       expect(response.status).toBe(422);
+      expect(body.error).toBe('UNPROCESSABLE_ENTITY');
       expect(body.issues!.properties.total!.errors).toContain('VALIDATION_INVALID_TOO_SMALL');
       const pool = await supabase
         .from('org_seat_pools')
         .select('total, assigned')
         .eq('id', poolId)
         .single();
-      expect(pool.data).toEqual({ total: 5, assigned: 1 });
+      expect(pool.data).toEqual({ total: poolBefore.data!.total, assigned: 2 });
 
       await supabase
         .from('org_seat_assignments')
         .delete()
         .eq('organization_id', orgId)
-        .eq('user_id', assigneeC.id);
+        .eq('pool_id', poolId);
     });
   });
 
@@ -519,7 +531,7 @@ describe(`Seats Integration`, () => {
       expect(pools.find((p) => p.planKey === 'ai_max')?.total).toBe(8);
     });
 
-    it('returns 422 for a PUT above the int4 range and leaves the pool unchanged', async () => {
+    it('returns 422 for a PATCH above the int4 range and leaves the pool unchanged', async () => {
       mockUser(fixture.user);
 
       const beforeUpdate = (await readPools()).find((p) => p.id === poolId);
@@ -528,14 +540,14 @@ describe(`Seats Integration`, () => {
         `http://localhost/api/v1/organization/seats/pools/${poolId}`,
         { id: poolId },
         {
-          method: 'PUT',
+          method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ total: 99_999_999_999 }),
         },
         orgCookies(),
       );
 
-      const response = await updatePool(request, { params });
+      const response = await changePoolQuantity(request, { params });
       const body = await json<SeatsErrorBody>(response);
 
       expect(response.status).toBe(422);

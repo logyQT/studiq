@@ -273,8 +273,7 @@ function createRepository(): FakeRepository {
     upsertSubscription: vi.fn().mockResolvedValue(success({ outcome: 'applied', generation: 1 })),
     upsertSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
     ensureSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
-    revokeSeatPool: vi.fn().mockResolvedValue(success(undefined)),
-    hasOtherLivePoolSubscription: vi.fn().mockResolvedValue(success(false)),
+    revokeSeatPool: vi.fn().mockResolvedValue(success(true)),
     attachCheckoutSession: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlanIfApplied: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlan: vi.fn().mockResolvedValue(success(undefined)),
@@ -1453,7 +1452,7 @@ describe('StripeWebhookService', () => {
       expect(result).toMatchObject({ success: true, data: { received: true } });
       // The seats must stop resolving: the pool row and the mirror stay as
       // history, but every assignment goes and `total` drops to zero.
-      expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1');
+      expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1', 'sub_1', false);
       expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
       expect(harness.repository.upsertSubscription).toHaveBeenCalledWith(
         expect.objectContaining({ licencePoolId: 'pool-1', status: 'canceled' }),
@@ -1485,7 +1484,7 @@ describe('StripeWebhookService', () => {
           makeEvent('customer.subscription.updated', poolSubscription({ status })),
         );
 
-        expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1');
+        expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1', 'sub_1', false);
         expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
       },
     );
@@ -1543,9 +1542,9 @@ describe('StripeWebhookService', () => {
       vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
         poolSubscription({ status: 'canceled' }),
       );
-      vi.mocked(harness.repository.hasOtherLivePoolSubscription).mockResolvedValueOnce(
-        success(true),
-      );
+      // The atomic revoke answers false: a replacement subscription owns the
+      // pool, so the function deleted nothing.
+      vi.mocked(harness.repository.revokeSeatPool).mockResolvedValueOnce(success(false));
 
       const result = await sign(
         harness,
@@ -1553,12 +1552,7 @@ describe('StripeWebhookService', () => {
       );
 
       expect(result).toMatchObject({ success: true, data: { received: true } });
-      expect(harness.repository.hasOtherLivePoolSubscription).toHaveBeenCalledWith(
-        'pool-1',
-        'sub_1',
-        false,
-      );
-      expect(harness.repository.revokeSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1', 'sub_1', false);
       expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
       expect(harness.entitlements.downgradeToFreeFenced).not.toHaveBeenCalled();
     });

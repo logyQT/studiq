@@ -52,8 +52,12 @@ function render(
       createElement(PlanChangeDialog, {
         open: true,
         state,
-        currentPlanName,
-        targetPlanName: 'StudiQ Max',
+        title: en.BillingPage.plan_change_confirm_title,
+        description: en.BillingPage.plan_change_confirm_description,
+        rows: [
+          { label: en.BillingPage.plan_change_current, value: currentPlanName },
+          { label: en.BillingPage.plan_change_target, value: 'StudiQ Max' },
+        ],
         replacedPlanName,
         applying: false,
         onOpenChange: () => {},
@@ -75,6 +79,15 @@ describe('PlanChangeDialog', () => {
     expect(markup).toContain('39.99');
     expect(markup).toContain(en.BillingPage.plan_change_effective);
     expect(markup).toContain('11/26/2026');
+  });
+
+  it('presents a negative amount as a credit on the next invoice, never a charge', () => {
+    const markup = render({ status: 'ready', preview: { ...preview, amountDue: -1234 } });
+
+    expect(markup).toContain(en.BillingPage.plan_change_credit_label);
+    expect(markup).toContain('12.34');
+    expect(markup).not.toContain('-12.34');
+    expect(markup).not.toContain(en.BillingPage.plan_change_amount);
   });
 
   it('says a change resumes a scheduled cancellation', () => {

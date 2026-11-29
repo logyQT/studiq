@@ -151,6 +151,54 @@ describe('MockPaymentGateway', () => {
     expect(port.handleWebhook).not.toHaveBeenCalled();
   });
 
+  it('prices a seat-count change from the catalog, negative on a decrease (#1511)', async () => {
+    const base = {
+      owner: {
+        type: 'org' as const,
+        orgId: 'org-1',
+        userId: 'u-9',
+        accountType: AccountType.MANAGER,
+      },
+      customerId: '',
+      subscriptionId: '',
+      planKey: 'ai_lite',
+      currentPriceId: '',
+      currentQuantity: 5,
+      unitAmount: 1999,
+      currency: 'PLN',
+      currentPeriodEnd: null,
+    };
+
+    const decrease = await gateway.previewQuantity({ ...base, targetQuantity: 3 });
+    expect(decrease).toMatchObject({ success: true, data: { amountDue: -3998 } });
+
+    const increase = await gateway.previewQuantity({ ...base, targetQuantity: 6 });
+    expect(increase).toMatchObject({
+      success: true,
+      data: { direction: 'upgrade', amountDue: 1999, targetPlanKey: 'ai_lite' },
+    });
+  });
+
+  it('reports a seat-count change as applied so the caller writes the total', async () => {
+    const result = await gateway.changeQuantity({
+      owner: { type: 'org', orgId: 'org-1', userId: 'u-9', accountType: AccountType.MANAGER },
+      customerId: '',
+      subscriptionId: '',
+      planKey: 'ai_lite',
+      currentPriceId: '',
+      currentQuantity: 5,
+      targetQuantity: 3,
+      unitAmount: 1999,
+      currency: 'PLN',
+      currentPeriodEnd: null,
+      idempotencyKey: 'quantity-key',
+    });
+
+    expect(result).toEqual(success({ status: 'applied' }));
+    // The simulation has no provider to call.
+    expect(port.handleWebhook).not.toHaveBeenCalled();
+  });
+
   it('reports NOT_FOUND for reconcile (the mock has no Checkout Session)', async () => {
     await expect(
       gateway.reconcileCheckout({

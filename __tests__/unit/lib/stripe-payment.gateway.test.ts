@@ -129,6 +129,27 @@ function subscriptionFixture(overrides: Record<string, unknown> = {}) {
   });
 }
 
+/**
+ * A live subscription whose item carries a paid seat count. `subscriptionFixture`
+ * has no quantity; a seat pool always does.
+ */
+function liveQuantitySubscription(quantity: number, overrides: Record<string, unknown> = {}) {
+  return subscriptionFixture({
+    items: {
+      data: [
+        {
+          id: 'si_1',
+          quantity,
+          price: { id: 'price_plus' },
+          current_period_start: 1_800_000_000,
+          current_period_end: 1_802_592_000,
+        },
+      ],
+    },
+    ...overrides,
+  });
+}
+
 function sessionFixture(overrides: Record<string, unknown> = {}) {
   return asJson<Stripe.Checkout.Session>({
     id: 'cs_1',
@@ -1444,6 +1465,203 @@ describe('StripePaymentGateway', () => {
         error: 'FORBIDDEN',
       });
       expect(client.invoices.createPreview).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('previewQuantity and changeQuantity (#1511)', () => {
+    const quantityInput = {
+      owner: {
+        type: 'org' as const,
+        orgId: 'org-1',
+        userId: 'u-9',
+        accountType: AccountType.MANAGER,
+      },
+      customerId: 'cus_1',
+      subscriptionId: 'sub_1',
+      planKey: 'plus',
+      currentPriceId: 'price_plus',
+      currentQuantity: 5,
+      targetQuantity: 3,
+      unitAmount: 999,
+      currency: 'PLN',
+      currentPeriodEnd: '2027-02-14T08:00:00.000Z',
+      idempotencyKey: 'quantity-key',
+    };
+
+    it('previews a decrease with create_prorations and takes the credit from Stripe', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(5));
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: -1998 }),
+      );
+
+      const result = await gateway.previewQuantity(quantityInput);
+
+      expect(result).toMatchObject({
+        success: true,
+        data: { direction: 'downgrade', amountDue: -1998, currency: 'PLN' },
+      });
+      expect(client.invoices.createPreview).toHaveBeenCalledWith({
+        customer: 'cus_1',
+        subscription: 'sub_1',
+        subscription_details: {
+          items: [{ id: 'si_1', quantity: 3 }],
+          proration_behavior: 'create_prorations',
+        },
+      });
+      // Read-only.
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('previews an increase with always_invoice', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 1998 }),
+      );
+
+      const result = await gateway.previewQuantity({ ...quantityInput, targetQuantity: 4 });
+
+      expect(result).toMatchObject({ success: true, data: { direction: 'upgrade' } });
+      expect(client.invoices.createPreview).toHaveBeenCalledWith({
+        customer: 'cus_1',
+        subscription: 'sub_1',
+        subscription_details: {
+          items: [{ id: 'si_1', quantity: 4 }],
+          proration_behavior: 'always_invoice',
+        },
+      });
+    });
+
+    it('answers zero and skips Stripe when the target is already the live count', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+
+      const result = await gateway.previewQuantity(quantityInput);
+
+      expect(result).toMatchObject({ success: true, data: { amountDue: 0 } });
+      expect(client.invoices.createPreview).not.toHaveBeenCalled();
+    });
+
+    it('changes a decrease with create_prorations and no anchor move', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(5));
+      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(liveQuantitySubscription(3));
+
+      const result = await gateway.changeQuantity(quantityInput);
+
+      expect(result).toEqual(success({ status: 'applied' }));
+      expect(client.subscriptions.update).toHaveBeenCalledWith(
+        'sub_1',
+        {
+          items: [{ id: 'si_1', quantity: 3 }],
+          proration_behavior: 'create_prorations',
+          payment_behavior: 'pending_if_incomplete',
+          expand: ['latest_invoice'],
+        },
+        { idempotencyKey: 'quantity-key' },
+      );
+    });
+
+    it('changes an increase with always_invoice', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(liveQuantitySubscription(4));
+
+      await gateway.changeQuantity({ ...quantityInput, targetQuantity: 4 });
+
+      expect(client.subscriptions.update).toHaveBeenCalledWith(
+        'sub_1',
+        expect.objectContaining({
+          proration_behavior: 'always_invoice',
+          items: [{ id: 'si_1', quantity: 4 }],
+        }),
+        { idempotencyKey: 'quantity-key' },
+      );
+    });
+
+    it('applies nothing when Stripe already bills the target count', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+
+      await expect(gateway.changeQuantity(quantityInput)).resolves.toEqual(
+        success({ status: 'applied' }),
+      );
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('reports a 3DS increase as pending instead of claiming it applied', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(
+        liveQuantitySubscription(3, {
+          pending_update: { billing_cycle_anchor: 'now' },
+          latest_invoice: { hosted_invoice_url: 'https://invoice.stripe.com/i/3ds' },
+        }),
+      );
+
+      await expect(
+        gateway.changeQuantity({ ...quantityInput, targetQuantity: 4 }),
+      ).resolves.toEqual(
+        success({
+          status: 'pending_payment',
+          hostedInvoiceUrl: 'https://invoice.stripe.com/i/3ds',
+        }),
+      );
+    });
+
+    it('refuses a live price that is not the pool mirror price', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        liveQuantitySubscription(5, {
+          items: {
+            data: [
+              {
+                id: 'si_1',
+                quantity: 5,
+                price: { id: 'price_rotated' },
+                current_period_start: 1_800_000_000,
+                current_period_end: 1_802_592_000,
+              },
+            ],
+          },
+        }),
+      );
+
+      await expect(gateway.changeQuantity(quantityInput)).resolves.toEqual({
+        success: false,
+        error: 'CONFLICT',
+      });
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a subscription a schedule would overwrite', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        liveQuantitySubscription(5, { schedule: 'sub_sched_1' }),
+      );
+
+      await expect(gateway.previewQuantity(quantityInput)).resolves.toEqual({
+        success: false,
+        error: 'CONFLICT',
+      });
+      expect(client.invoices.createPreview).not.toHaveBeenCalled();
+    });
+
+    it('refuses a live price whose mapped plan is not the pool plan', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(5));
+      vi.mocked(repository.findPriceById).mockResolvedValueOnce(
+        success(listedPrice({ planKey: 'pro', stripePriceId: 'price_plus' })),
+      );
+
+      await expect(gateway.changeQuantity(quantityInput)).resolves.toEqual({
+        success: false,
+        error: 'CONFLICT',
+      });
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a subscription that belongs to another customer', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        liveQuantitySubscription(5, { customer: 'cus_other' }),
+      );
+
+      await expect(gateway.changeQuantity(quantityInput)).resolves.toEqual({
+        success: false,
+        error: 'FORBIDDEN',
+      });
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
     });
   });
 

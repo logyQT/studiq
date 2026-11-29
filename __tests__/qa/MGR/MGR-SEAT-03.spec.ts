@@ -133,16 +133,24 @@ async function resetSeatPools(page: Page): Promise<Pool> {
   );
 
   if (existing) {
-    return call<Pool>(page, `${POOLS_URL}/${existing.id}`, {
-      method: 'PUT',
+    // #1511 PR4: the paid count is a PATCH under `org.billing.manage`; it
+    // answers the change result, so the pool is read back afterwards.
+    await call<{ status: string }>(page, `${POOLS_URL}/${existing.id}`, {
+      method: 'PATCH',
       data: { total: POOL_SEATS },
+    });
+  } else {
+    await call<Pool>(page, POOLS_URL, {
+      method: 'POST',
+      data: { planKey: SEAT_PLAN_KEY, quantity: POOL_SEATS },
     });
   }
 
-  return call<Pool>(page, POOLS_URL, {
-    method: 'POST',
-    data: { planKey: SEAT_PLAN_KEY, quantity: POOL_SEATS },
-  });
+  const pool = (await call<Pool[]>(page, POOLS_URL)).find(
+    (candidate) => candidate.planKey === SEAT_PLAN_KEY,
+  );
+  if (!pool) throw new Error(`the ${SEAT_PLAN_KEY} pool is missing after the reset`);
+  return pool;
 }
 
 function assignSeat(page: Page, userId: string, poolId: string): Promise<Assignment> {
@@ -271,12 +279,12 @@ test('releasing a seat through the API frees the pool counter and returns the me
   const controlRow = assignmentsCard.locator('tbody tr').filter({ hasText: rowLabel(untouched) });
   await expect(controlRow, 'the control assignment').toHaveCount(1);
 
-  // The page exposes the assign and release controls, and the restored per-card
-  // buy control. The `ai_max` tier already holds a pool, so its control is
-  // `aria-disabled` — still a button with that name.
+  // The page exposes the assign and release controls. A tier that already holds
+  // a pool swaps its buy control for the paid-count change (#1511 PR4).
   await expect(page.getByRole('button', { name: 'Przydziel miejsce' })).toBeVisible();
   await expect(page.getByLabel('Zwolnij miejsce')).toHaveCount(2);
-  await expect(page.getByRole('button', { name: 'Kup miejsca' })).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'Kup miejsca' })).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Zmień liczbę miejsc' })).toHaveCount(1);
 
   // --- Step 1: release through the API, then read the page's own state -----
   await call<undefined>(page, `${ASSIGNMENTS_URL}/${target.id}`, { method: 'DELETE' });
