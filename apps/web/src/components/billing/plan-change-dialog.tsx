@@ -30,12 +30,14 @@ interface PlanChangeDialogProps {
   /** The plan of a pending scheduled change this dialog may replace. */
   replacedPlanName: string;
   /**
-   * How the provider settles the change. A plan downgrade is scheduled at
-   * period end and prorates nothing, so its row is an amount like any other. A
-   * seat decrease is settled as a credit on the next invoice, so it reads as a
-   * credit. Stated by the caller, never inferred from the direction.
+   * Which surface is confirming. A plan change and a seat change both show an
+   * amount and a date; only the seat change states the M365 rule — nothing is
+   * refunded or credited, and the higher count stays to the period end.
+   * Stated by the caller, never inferred from the direction.
    */
   settlement?: 'plan' | 'seats';
+  /** The action label; each surface names what confirm does. */
+  confirmLabel?: string;
   applying: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
@@ -64,6 +66,7 @@ export function PlanChangeDialog({
   rows,
   replacedPlanName,
   settlement = 'plan',
+  confirmLabel,
   applying,
   onOpenChange,
   onConfirm,
@@ -74,9 +77,9 @@ export function PlanChangeDialog({
   const locale = useLocale();
   const blocked = state?.status === 'ready' && state.preview.blockedBySchedule;
   const amountDue = state?.status === 'ready' ? state.preview.amountDue : 0;
-  // Only a seat decrease is credited on the next invoice, so only it reads as a
-  // credit. A negative figure is never printed as a charge.
-  const credit =
+  // A seat decrease keeps the higher count to the period end: nothing is
+  // refunded and nothing is credited, so it reads as a dated rule, not money.
+  const seatDecrease =
     settlement === 'seats' && state?.status === 'ready' && state.preview.direction === 'downgrade';
 
   return (
@@ -110,19 +113,26 @@ export function PlanChangeDialog({
               </div>
             ))}
             <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">
-                {credit ? t('plan_change_credit_label') : t('plan_change_amount')}
-              </span>
+              <span className="text-muted-foreground">{t('plan_change_amount')}</span>
               <span className="font-medium">
-                {amountDue === 0 || (!credit && amountDue < 0)
-                  ? t('plan_change_no_charge')
-                  : formatMoney(Math.abs(amountDue), state.preview.currency, locale)}
+                {amountDue > 0
+                  ? formatMoney(amountDue, state.preview.currency, locale)
+                  : t('plan_change_no_charge')}
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">{t('plan_change_effective')}</span>
               <span className="font-medium">{formatDate(state.preview.effectiveAt, locale)}</span>
             </div>
+            {settlement === 'seats' && (
+              <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground">
+                {seatDecrease
+                  ? t('plan_change_seats_stay_until', {
+                      date: formatDate(state.preview.effectiveAt, locale),
+                    })
+                  : t('plan_change_seats_pay_today')}
+              </p>
+            )}
             {state.preview.replacesPendingPlanKey && (
               <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground">
                 {t('plan_change_replaces_schedule', { plan: replacedPlanName })}
@@ -151,7 +161,7 @@ export function PlanChangeDialog({
           ) : state?.status === 'ready' ? (
             <Button onClick={onConfirm} disabled={applying}>
               {applying && <Loader2 className="size-4 mr-2 animate-spin" />}
-              {t('plan_change_confirm')}
+              {confirmLabel ?? t('plan_change_confirm')}
             </Button>
           ) : null}
         </DialogFooter>

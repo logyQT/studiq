@@ -92,6 +92,9 @@ export interface SubscriptionMirror {
   licencePoolId: string | null;
   /** Paid seats: 1 for a plan row, N for a pool row. */
   quantity: number;
+  /** Display marker of a reduction scheduled for `pendingQuantityAt`. */
+  pendingQuantity: number | null;
+  pendingQuantityAt: string | null;
   lastEventCreated: number;
   /** Write-order tiebreaker for same-second events. */
   snapshotGeneration: number;
@@ -105,7 +108,14 @@ export interface SubscriptionMirror {
  */
 export type SubscriptionUpsert = Omit<
   SubscriptionMirror,
-  'id' | 'lastEventCreated' | 'snapshotGeneration' | 'livemode'
+  | 'id'
+  | 'lastEventCreated'
+  | 'snapshotGeneration'
+  | 'livemode'
+  // The pending-reduction marker is display-only and is never part of a
+  // provider snapshot, so a mirror write must leave it in place.
+  | 'pendingQuantity'
+  | 'pendingQuantityAt'
 > & {
   /** Value written to the row (`max(existing, event.created)`). */
   lastEventCreated: number;
@@ -301,6 +311,8 @@ function mapSubscription(
     canceledAt: row.canceled_at,
     licencePoolId: row.licence_pool_id,
     quantity: row.quantity,
+    pendingQuantity: row.pending_quantity,
+    pendingQuantityAt: row.pending_quantity_at,
     lastEventCreated: row.last_event_created,
     snapshotGeneration: row.snapshot_generation,
     livemode: row.livemode,

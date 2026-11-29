@@ -21,6 +21,12 @@ export interface PoolSubscription {
   snapshotGeneration: number;
   priceId: string;
   planKey: string;
+  /**
+   * A reduction scheduled for `pendingQuantityAt` (display only; the provider
+   * schedule owns the boundary). Null when no reduction is pending.
+   */
+  pendingQuantity: number | null;
+  pendingQuantityAt: string | null;
 }
 
 export interface ApplyPoolQuantityInput {
@@ -69,13 +75,38 @@ export interface SeatPoolQuantityRepository {
    * owns the row and nothing was written.
    */
   applyQuantity(input: ApplyPoolQuantityInput): Promise<ServiceResult<ApplyQuantityOutcome>>;
+  /**
+   * The display marker of a scheduled reduction. `null` clears it (an increase
+   * releases the schedule before the checkout).
+   */
+  setPendingQuantity(
+    subscriptionId: string,
+    quantity: number | null,
+    at: string | null,
+  ): Promise<ServiceResult<void>>;
+  /**
+   * Clear the marker only when the provider's quantity reached it, so a newer
+   * scheduled target is never discarded.
+   */
+  clearPendingQuantityIfApplied(
+    subscriptionId: string,
+    quantity: number,
+  ): Promise<ServiceResult<void>>;
+  /**
+   * Write the paid count when no provider bills the pool (mock/development).
+   * The table's `total >= assigned` check answers `below_assigned`.
+   */
+  setTotal(
+    poolId: string,
+    quantity: number,
+  ): Promise<ServiceResult<'applied' | 'below_assigned' | 'missing'>>;
 }
 
 /** The statuses a pool subscription must hold to bill seats (#1511 §4.1). */
 const ENTITLING_STATUSES = ['active', 'trialing', 'past_due'] as const;
 
 const POOL_SUBSCRIPTION_COLUMNS =
-  'stripe_subscription_id, quantity, current_period_end, cancel_at_period_end, snapshot_generation, price_id, plan_key, licence_pool_id';
+  'stripe_subscription_id, quantity, current_period_end, cancel_at_period_end, snapshot_generation, price_id, plan_key, licence_pool_id, pending_quantity, pending_quantity_at';
 
 type PoolSubscriptionRow = {
   stripe_subscription_id: string;
@@ -86,6 +117,8 @@ type PoolSubscriptionRow = {
   price_id: string;
   plan_key: string;
   licence_pool_id: string | null;
+  pending_quantity: number | null;
+  pending_quantity_at: string | null;
 };
 
 function mapPoolSubscription(row: PoolSubscriptionRow): PoolSubscription {
@@ -97,6 +130,8 @@ function mapPoolSubscription(row: PoolSubscriptionRow): PoolSubscription {
     snapshotGeneration: row.snapshot_generation,
     priceId: row.price_id,
     planKey: row.plan_key,
+    pendingQuantity: row.pending_quantity,
+    pendingQuantityAt: row.pending_quantity_at,
   };
 }
 
@@ -170,6 +205,56 @@ export class SupabaseSeatPoolQuantityRepository implements SeatPoolQuantityRepos
     if (error) return isTotalFloorViolation(error) ? success('below_assigned') : toDbFailure(error);
     if (typeof data !== 'boolean') return failure('INTERNAL_SERVER');
     return success(data ? 'applied' : 'stale');
+  }
+
+  async setPendingQuantity(
+    subscriptionId: string,
+    quantity: number | null,
+    at: string | null,
+  ): Promise<ServiceResult<void>> {
+    const supabase = this.createAdminClient();
+    const { error } = await supabase
+      .from('billing_subscriptions')
+      .update({ pending_quantity: quantity, pending_quantity_at: at })
+      .eq('stripe_subscription_id', subscriptionId);
+
+    if (error) return toDbFailure(error);
+    return success(undefined);
+  }
+
+  async clearPendingQuantityIfApplied(
+    subscriptionId: string,
+    quantity: number,
+  ): Promise<ServiceResult<void>> {
+    const supabase = this.createAdminClient();
+    const { error } = await supabase
+      .from('billing_subscriptions')
+      .update({ pending_quantity: null, pending_quantity_at: null })
+      .eq('stripe_subscription_id', subscriptionId)
+      .eq('pending_quantity', quantity);
+
+    if (error) return toDbFailure(error);
+    return success(undefined);
+  }
+
+  async setTotal(
+    poolId: string,
+    quantity: number,
+  ): Promise<ServiceResult<'applied' | 'below_assigned' | 'missing'>> {
+    const supabase = this.createAdminClient();
+    const { data, error } = await supabase
+      .from('org_seat_pools')
+      .update({ total: quantity })
+      .eq('id', poolId)
+      .select('id')
+      .maybeSingle();
+
+    if (error) {
+      return isTotalFloorViolation(error) ? success('below_assigned') : toDbFailure(error);
+    }
+    // The service client bypasses RLS, so zero rows means the pool is gone: a
+    // deleted row must not be reported as an applied change.
+    return success(data ? 'applied' : 'missing');
   }
 }
 

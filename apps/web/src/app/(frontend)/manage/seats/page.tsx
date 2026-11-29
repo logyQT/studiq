@@ -2,7 +2,7 @@
 
 import type {
   ChangePlanPreview,
-  ChangePlanResult,
+  ChangeQuantityResult,
 } from '@studiq/server/lib/payment/payment-gateway';
 import { AI_TOKENS_LIMIT_KEY, LIMIT_WINDOWS } from '@studiq/server/lib/limit-windows';
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
@@ -73,6 +73,9 @@ interface Pool {
   rightSizeTarget: number | null;
   /** The provider bills fewer seats than are assigned. */
   overAssigned: boolean;
+  /** A reduction scheduled for `pendingQuantityAt`. */
+  pendingQuantity: number | null;
+  pendingQuantityAt: string | null;
 }
 
 interface Member {
@@ -94,11 +97,6 @@ interface Assignment {
   tokensThisMonth: number;
   /** The seat plan's own daily token quota; `null` when it defines none. */
   quota: number | null;
-}
-
-/** A confirmed change waiting for a 3DS payment: no success is claimed. */
-interface ResizeNotice {
-  hostedInvoiceUrl: string | null;
 }
 
 /**
@@ -159,12 +157,13 @@ function ManageSeatsContent() {
   const [seatsFull, setSeatsFull] = useState(false);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [buyingPlan, setBuyingPlan] = useState<string | null>(null);
-  const [purchaseNotice, setPurchaseNotice] = useState<'error' | 'pending' | null>(null);
+  const [purchaseNotice, setPurchaseNotice] = useState<
+    'error' | 'pending' | 'refunded' | 'canceled' | null
+  >(null);
   const [resizePool, setResizePool] = useState<Pool | null>(null);
   const [resizeTarget, setResizeTarget] = useState(0);
   const [resizePreview, setResizePreview] = useState<PlanChangePreviewState | null>(null);
   const [resizing, setResizing] = useState(false);
-  const [resizeNotice, setResizeNotice] = useState<ResizeNotice | null>(null);
 
   const loadData = useCallback(() => {
     setLoading(true);
@@ -188,18 +187,20 @@ function ManageSeatsContent() {
   const sessionId = searchParams.get('session_id')?.trim() || null;
   const purchasedOrgId = searchParams.get('org_id')?.trim() || null;
   const purchased = searchParams.get('purchased');
+  const checkoutCanceled = searchParams.get('checkout') === 'canceled';
 
-  // The provider returns here after a hosted Checkout (`session_id`) and the
-  // mock form returns with `purchased=pool`. Reconcile once, re-read the pools,
-  // drop the authority caches and clear the query so a refresh cannot repeat it.
+  // A paid hosted Checkout returns here (`session_id`); the mock form returns
+  // with `purchased`. The payment completion is reconciled once, re-read, and
+  // cleared from the URL so a refresh cannot repeat it.
   useEffect(() => {
-    if (!sessionId && purchased !== 'pool') return () => {};
+    if (!sessionId && purchased !== 'pool' && purchased !== 'pool_quantity') return () => {};
 
     let cancelled = false;
     const run = async () => {
       // The mock form completes the purchase itself; a hosted session has to be
       // reconciled before this page can claim it.
       let activated = true;
+      let refunded = false;
       if (sessionId) {
         try {
           // The success URL can name a non-active org. Switch first so the
@@ -211,10 +212,12 @@ function ManageSeatsContent() {
             );
             void queryClient.invalidateQueries({ queryKey: ['orgs'] });
           }
-          const reconciled = await apiPost<{ activated: boolean }>('/api/v1/billing/reconcile', {
-            sessionId,
-          });
+          const reconciled = await apiPost<{ activated: boolean; refunded?: boolean }>(
+            '/api/v1/billing/reconcile',
+            { sessionId },
+          );
           activated = reconciled.activated;
+          refunded = reconciled.refunded === true;
         } catch {
           if (!cancelled) setPurchaseNotice('error');
           return;
@@ -225,6 +228,13 @@ function ManageSeatsContent() {
       loadData();
       invalidateAuthority(queryClient);
 
+      if (refunded) {
+        // The money went back and the paid count did not move; say so instead
+        // of leaving the manager with an unexplained unchanged number.
+        setPurchaseNotice('refunded');
+        router.replace('/manage/seats');
+        return;
+      }
       if (!activated) {
         // Keep `session_id` in the URL: the completion is not written yet, so a
         // reload retries the reconcile. Never toast a purchase that failed.
@@ -233,7 +243,11 @@ function ManageSeatsContent() {
       }
 
       setPurchaseNotice(null);
-      toast.success(t('purchase_success'));
+      if (purchased === 'pool_quantity') {
+        toast.success(t('right_size_success'));
+      } else {
+        toast.success(t('purchase_success'));
+      }
       router.replace('/manage/seats');
     };
 
@@ -242,6 +256,13 @@ function ManageSeatsContent() {
       cancelled = true;
     };
   }, [sessionId, purchasedOrgId, purchased, loadData, queryClient, router, t]);
+
+  // A hosted Checkout the manager left without paying changes nothing.
+  useEffect(() => {
+    if (!checkoutCanceled) return;
+    setPurchaseNotice('canceled');
+    router.replace('/manage/seats');
+  }, [checkoutCanceled, router]);
 
   const assignedUserIds = new Set(assignments.map((a) => a.userId));
   const unassignedMembers = members.filter((m) => !assignedUserIds.has(m.id));
@@ -338,7 +359,6 @@ function ManageSeatsContent() {
 
   /** The read-only preview; nothing is charged until `confirmResize` runs. */
   async function openResize(pool: Pool, total: number) {
-    setResizeNotice(null);
     setResizePool(pool);
     setResizeTarget(total);
     setResizePreview({ status: 'loading' });
@@ -357,17 +377,28 @@ function ManageSeatsContent() {
     if (!resizePool || resizePreview?.status !== 'ready') return;
     setResizing(true);
     try {
-      const result = await apiPatch<ChangePlanResult>(
+      const result = await apiPatch<ChangeQuantityResult>(
         `/api/v1/organization/seats/pools/${resizePool.id}`,
         { total: resizeTarget },
       );
       setResizePool(null);
       setResizePreview(null);
-      if (result.status === 'pending_payment') {
-        // A 3DS invoice leaves the paid count alone until it is settled.
-        setResizeNotice({ hostedInvoiceUrl: result.hostedInvoiceUrl ?? null });
+
+      if (result.status === 'payment_required' && result.checkoutUrl) {
+        // Hosted Checkout (or the mock form). The count moves only after the
+        // payment completes; the return lands here with `session_id`.
+        window.location.assign(result.checkoutUrl);
+        return;
+      }
+
+      if (result.status === 'scheduled') {
+        // The higher count stays to the renewal; the page states the date.
+        toast.success(
+          t('right_size_scheduled', {
+            date: result.effectiveAt ? formatDate(result.effectiveAt, locale) : '',
+          }),
+        );
       } else {
-        setResizeNotice(null);
         toast.success(t('right_size_success'));
       }
       loadData();
@@ -514,14 +545,26 @@ function ManageSeatsContent() {
 
       {purchaseNotice ? (
         <Alert
-          role={purchaseNotice === 'pending' ? 'status' : 'alert'}
-          variant={purchaseNotice === 'pending' ? 'default' : 'destructive'}
+          role={purchaseNotice === 'error' || purchaseNotice === 'refunded' ? 'alert' : 'status'}
+          variant={
+            purchaseNotice === 'error' || purchaseNotice === 'refunded' ? 'destructive' : 'default'
+          }
         >
           <AlertDescription>
-            <p>{purchaseNotice === 'pending' ? t('purchase_pending') : t('reconcile_failed')}</p>
-            <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
-              {t('licence_tiers_retry')}
-            </Button>
+            <p>
+              {purchaseNotice === 'pending'
+                ? t('purchase_pending')
+                : purchaseNotice === 'refunded'
+                  ? t('reconcile_refunded')
+                  : purchaseNotice === 'canceled'
+                    ? t('checkout_canceled')
+                    : t('reconcile_failed')}
+            </p>
+            {purchaseNotice === 'error' ? (
+              <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+                {t('licence_tiers_retry')}
+              </Button>
+            ) : null}
           </AlertDescription>
         </Alert>
       ) : null}
@@ -551,6 +594,19 @@ function ManageSeatsContent() {
         </p>
       ))}
 
+      {pools
+        .filter((pool) => pool.pendingQuantity !== null)
+        .map((pool) => (
+          <Alert key={`pending-${pool.id}`}>
+            <AlertDescription>
+              {t('right_size_pending_decrease', {
+                quantity: pool.pendingQuantity ?? 0,
+                date: formatDate(pool.pendingQuantityAt ?? '', locale),
+              })}
+            </AlertDescription>
+          </Alert>
+        ))}
+
       {rightSizePools.map((pool) => (
         <Alert key={pool.id}>
           <AlertDescription>
@@ -570,24 +626,6 @@ function ManageSeatsContent() {
           </AlertDescription>
         </Alert>
       ))}
-
-      {resizeNotice ? (
-        <Alert>
-          <AlertDescription>
-            <p>{t('right_size_pending')}</p>
-            {resizeNotice.hostedInvoiceUrl ? (
-              <a
-                href={resizeNotice.hostedInvoiceUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="text-sm font-medium text-primary underline"
-              >
-                {t('right_size_pending_link')}
-              </a>
-            ) : null}
-          </AlertDescription>
-        </Alert>
-      ) : null}
 
       <section id="licence-tiers" aria-labelledby="licence-tiers-title" className="space-y-4">
         <div>
@@ -868,6 +906,11 @@ function ManageSeatsContent() {
         ]}
         replacedPlanName=""
         settlement="seats"
+        confirmLabel={
+          resizeTarget > (resizePool?.quantity ?? 0)
+            ? t('right_size_confirm_increase')
+            : t('right_size_confirm_decrease')
+        }
         applying={resizing}
         onOpenChange={(open) => {
           if (open || resizing) return;

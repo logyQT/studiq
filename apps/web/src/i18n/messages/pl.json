@@ -669,7 +669,9 @@
     "checkout_unavailable_description": "Tego planu nie można kupić z tego konta. Wróć do planów i wybierz inny.",
     "card_name_placeholder": "Jan Kowalski",
     "quantity_label": "Liczba miejsc",
-    "price_per_seat": "Cena za miejsce"
+    "price_per_seat": "Cena za miejsce",
+    "seat_count": "Miejsca",
+    "seats_added": "+{count, plural, one {# miejsce} other {# miejsc}}"
   },
   "BillingSuccessPage": {
     "title": "Zakup udany!",
@@ -755,7 +757,8 @@
     "plan_change_blocked_by_schedule": "Masz już zaplanowaną zmianę na {plan}. Zachowaj obecny plan, zanim wybierzesz inny.",
     "plan_change_cancel": "Anuluj",
     "plan_change_confirm": "Potwierdź zmianę",
-    "plan_change_credit_label": "Uznanie na następnej fakturze"
+    "plan_change_seats_stay_until": "Zachowujesz te miejsca do {date}. Bez zwrotu i bez uznania na następnej fakturze.",
+    "plan_change_seats_pay_today": "Za dodane miejsca płacisz dziś. Następna faktura rozliczy nową liczbę miejsc."
   },
   "UpgradePrompt": {
     "title": "Zaktualizuj, aby uzyskać dostęp",
@@ -1261,14 +1264,18 @@
     "right_size_nudge": "Płacisz za {paid} {paid, plural, one {miejsce} few {miejsca} many {miejsc} other {miejsca}}, a przydzielono {assigned}. Dostosuj do {assigned}.",
     "right_size_action": "Dostosuj do {assigned}",
     "right_size_title": "Zmień liczbę płatnych miejsc",
-    "right_size_desc": "Dostosuj pulę {plan} do potrzebnej liczby płatnych miejsc.",
+    "right_size_desc": "Dodanie miejsc jest płatne od razu. Zmniejszenie zaczyna obowiązywać przy odnowieniu — bez zwrotu i bez uznania.",
     "right_size_current": "Płatne miejsca teraz",
     "right_size_target": "Nowa liczba płatnych miejsc",
     "right_size_success": "Liczba płatnych miejsc została zmieniona.",
     "right_size_failed": "Nie udało się zmienić liczby miejsc.",
     "right_size_conflict": "Liczba miejsc zmieniła się w innym miejscu. Strona odświeża najnowszy stan.",
-    "right_size_pending": "Płatność nie jest jeszcze potwierdzona. Liczba miejsc zmieni się po opłaceniu faktury.",
-    "right_size_pending_link": "Opłać fakturę",
+    "right_size_confirm_increase": "Zapłać i dodaj miejsca",
+    "right_size_confirm_decrease": "Zaplanuj zmniejszenie",
+    "right_size_scheduled": "Zmniejszenie zaplanowane. Obecne miejsca zostają do {date}.",
+    "right_size_pending_decrease": "Liczba płatnych miejsc spadnie do {quantity} dnia {date}.",
+    "checkout_canceled": "Płatność została anulowana. Niczego nie obciążono.",
+    "reconcile_refunded": "Płatność przeszła, ale nie udało się dodać miejsc. Płatność została zwrócona.",
     "usage_current_column": "{unit} {window, select, day {dzisiaj} month {w tym miesiącu} other {dzisiaj}}",
     "usage_month_column": "{unit} w tym miesiącu",
     "usage_quota_column": "Limit planu",

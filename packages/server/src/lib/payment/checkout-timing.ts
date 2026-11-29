@@ -85,14 +85,14 @@ export function changePlanIdempotencyKey(
 /**
  * Deterministic key for a paid seat-count change. The subscription, the target
  * count, the current period boundary and the mirror generation read before the
- * provider call are the mutation's identity.
+ * provider call are the mutation's identity: the Checkout Session that pays an
+ * increase and the schedule that plans a decrease both use it.
  *
  * The generation is what keeps a same-key replay from lying: Stripe returns the
  * cached response for 24 h, so 3→5, 5→3, 3→5 would otherwise reuse the first
  * answer and the pool would record a count the provider never charged. A
  * double-click still collapses (the generation has not moved); a retry after
- * our own write or a webhook gets a new key, and re-sending a count Stripe
- * already bills is a no-op with no proration.
+ * our own write or a webhook gets a new key.
  */
 export function changeQuantityIdempotencyKey(
   subscriptionId: string,
@@ -101,4 +101,21 @@ export function changeQuantityIdempotencyKey(
   generation: number,
 ): string {
   return `change-quantity:${subscriptionId}:${targetQuantity}:${currentPeriodEnd ?? 'none'}:gen${generation}`;
+}
+
+/**
+ * The quantity update a paid seat-increase Checkout settles. The session id is
+ * the mutation's identity, so the return reconcile and the Stripe webhook send
+ * one update even when both run.
+ */
+export function quantityApplyIdempotencyKey(sessionId: string): string {
+  return `seat-quantity-apply:${sessionId}`;
+}
+
+/**
+ * Refund of a paid seat increase whose provider update failed. The session id
+ * again, so a retried delivery cannot refund twice.
+ */
+export function quantityRefundIdempotencyKey(sessionId: string): string {
+  return `seat-quantity-refund:${sessionId}`;
 }

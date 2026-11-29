@@ -84,16 +84,19 @@ describe('PlanChangeDialog', () => {
     expect(markup).toContain('11/26/2026');
   });
 
-  it('presents a seat decrease as a credit on the next invoice, never a charge', () => {
+  it('presents a seat decrease as no charge, with the seats kept until the renewal', () => {
     const markup = render(
-      { status: 'ready', preview: { ...preview, direction: 'downgrade', amountDue: -1234 } },
+      { status: 'ready', preview: { ...preview, direction: 'downgrade', amountDue: 0 } },
       { settlement: 'seats' },
     );
 
-    expect(markup).toContain(en.BillingPage.plan_change_credit_label);
-    expect(markup).toContain('12.34');
-    expect(markup).not.toContain('-12.34');
-    expect(markup).not.toContain(en.BillingPage.plan_change_amount);
+    expect(markup).toContain(en.BillingPage.plan_change_amount);
+    expect(markup).toContain(en.BillingPage.plan_change_no_charge);
+    expect(markup).toContain(
+      en.BillingPage.plan_change_seats_stay_until.replace('{date}', '11/26/2026'),
+    );
+    // No refund and no credit: the old credit row must not come back.
+    expect(markup).not.toContain(en.BillingPage.plan_change_seats_pay_today);
   });
 
   it('keeps the plan downgrade an amount row, with no charge at zero', () => {
@@ -104,21 +107,10 @@ describe('PlanChangeDialog', () => {
 
     expect(markup).toContain(en.BillingPage.plan_change_amount);
     expect(markup).toContain(en.BillingPage.plan_change_no_charge);
-    expect(markup).not.toContain(en.BillingPage.plan_change_credit_label);
+    expect(markup).not.toContain(en.BillingPage.plan_change_seats_stay_until.split('{date}').at(0));
   });
 
-  it('labels a zero-cost seat decrease as a credit row with no charge', () => {
-    const markup = render(
-      { status: 'ready', preview: { ...preview, direction: 'downgrade', amountDue: 0 } },
-      { settlement: 'seats' },
-    );
-
-    expect(markup).toContain(en.BillingPage.plan_change_credit_label);
-    expect(markup).toContain(en.BillingPage.plan_change_no_charge);
-    expect(markup).not.toContain(en.BillingPage.plan_change_amount);
-  });
-
-  it('keeps a seat increase an amount row', () => {
+  it('says a seat increase is paid today', () => {
     const markup = render(
       { status: 'ready', preview: { ...preview, direction: 'upgrade', amountDue: 3999 } },
       { settlement: 'seats' },
@@ -126,7 +118,7 @@ describe('PlanChangeDialog', () => {
 
     expect(markup).toContain(en.BillingPage.plan_change_amount);
     expect(markup).toContain('39.99');
-    expect(markup).not.toContain(en.BillingPage.plan_change_credit_label);
+    expect(markup).toContain(en.BillingPage.plan_change_seats_pay_today);
   });
 
   it('says a change resumes a scheduled cancellation', () => {

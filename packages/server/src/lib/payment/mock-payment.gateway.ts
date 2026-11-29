@@ -4,6 +4,7 @@ import type {
   ChangePlanPreview,
   ChangePlanResult,
   ChangeQuantityInput,
+  ChangeQuantityResult,
   CreateCheckoutSessionInput,
   CreatePortalSessionInput,
   PaymentGateway,
@@ -92,21 +93,24 @@ export class MockPaymentGateway implements PaymentGateway {
   }
 
   /**
-   * The simulation prices a seat-count change from the catalog itself: the
-   * delta times the plan's monthly price, negative for a decrease. There is no
-   * provider proration to ask, so this is a local estimate of the same shape.
+   * The simulation prices a seat increase from the catalog itself: the delta
+   * times the plan's monthly price (there is no provider proration to ask). A
+   * decrease costs nothing and takes effect now, because the simulated provider
+   * keeps no renewal boundary; Stripe keeps the higher count to the period end.
    */
   previewQuantity(input: PreviewQuantityInput): Promise<ServiceResult<ChangePlanPreview>> {
     const delta = input.targetQuantity - input.currentQuantity;
+    const now = new Date().toISOString();
 
     return Promise.resolve(
       success({
         direction: delta < 0 ? 'downgrade' : 'upgrade',
         currentPlanKey: input.planKey,
         targetPlanKey: input.planKey,
-        amountDue: delta * input.unitAmount,
+        amountDue: delta > 0 ? delta * input.unitAmount : 0,
         currency: input.currency,
-        effectiveAt: new Date().toISOString(),
+        effectiveAt: delta < 0 ? (input.currentPeriodEnd ?? now) : now,
+        targetQuantity: input.targetQuantity,
         resumesAtPeriodEnd: false,
         replacesPendingPlanKey: null,
         blockedBySchedule: false,
@@ -115,12 +119,30 @@ export class MockPaymentGateway implements PaymentGateway {
   }
 
   /**
-   * The simulation has no subscription to update. The caller writes the pool
-   * total and the mirror's quantity when this reports `applied`, which is the
-   * same write the real provider's webhook settles.
+   * The simulation has no subscription to update.
+   *
+   * - An increase returns a mock Checkout URL. The form completes the purchase
+   *   through `MockStripeService`, which applies the target to the pool and the
+   *   mirror (the same database path, with no provider call).
+   * - A decrease applies immediately and the caller writes the new total, so
+   *   the flow is walkable without a provider schedule. This is the simulation;
+   *   Stripe schedules the reduction at the period end.
    */
-  changeQuantity(_input: ChangeQuantityInput): Promise<ServiceResult<ChangePlanResult>> {
-    return Promise.resolve(success({ status: 'applied' }));
+  changeQuantity(input: ChangeQuantityInput): Promise<ServiceResult<ChangeQuantityResult>> {
+    if (input.targetQuantity < input.currentQuantity) {
+      return Promise.resolve(success({ status: 'applied' }));
+    }
+
+    const sessionId = crypto.randomUUID();
+    const delta = input.targetQuantity - input.currentQuantity;
+    const orgParam = input.owner.type === 'org' ? `&org_id=${input.owner.orgId}` : '';
+    const url = `${this.siteUrl()}/checkout?kind=pool_quantity&session_id=${sessionId}&plan_id=${
+      input.planKey
+    }&pool_id=${input.poolId}&total=${input.targetQuantity}&from=${input.currentQuantity}&amount=${
+      delta * input.unitAmount
+    }${orgParam}`;
+
+    return Promise.resolve(success({ status: 'payment_required', checkoutUrl: url, sessionId }));
   }
 
   previewChange(_input: PreviewChangeInput): Promise<ServiceResult<ChangePlanPreview>> {

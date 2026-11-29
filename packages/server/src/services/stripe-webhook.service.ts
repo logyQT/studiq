@@ -6,6 +6,14 @@ import { error as logError, log, warn as logWarn } from '@studiq/server/lib/log'
 import { isRecord, readString } from '@studiq/server/lib/record';
 import type { WebhookOutcome } from '@studiq/server/lib/payment/payment-gateway';
 import { STRIPE_API_VERSION, type StripeClient } from '@studiq/server/lib/payment/stripe-client';
+import {
+  quantityApplyIdempotencyKey,
+  quantityRefundIdempotencyKey,
+} from '@studiq/server/lib/payment/checkout-timing';
+import {
+  type SeatPoolQuantityRepository,
+  seatPoolQuantityRepository,
+} from '@studiq/server/lib/payment/seat-pool-quantity.repository';
 import type { CatalogPlan } from '@studiq/server/lib/payment/stripe-repository';
 import {
   type CustomerRow,
@@ -46,6 +54,11 @@ const METADATA_USER_ID = 'studiq_user_id';
 const METADATA_ORG_ID = 'studiq_org_id';
 const METADATA_PLAN_KEY = 'studiq_plan_key';
 const METADATA_SEAT_POOL = 'studiq_seat_pool';
+const METADATA_SEAT_POOL_QUANTITY = 'studiq_seat_pool_quantity';
+const METADATA_SEAT_POOL_ID = 'studiq_seat_pool_id';
+const METADATA_SEAT_POOL_SUBSCRIPTION = 'studiq_seat_pool_subscription_id';
+const METADATA_SEAT_POOL_TARGET = 'studiq_seat_pool_target_quantity';
+const METADATA_SEAT_POOL_GENERATION = 'studiq_seat_pool_generation';
 
 const ENTITLED_STATUSES = new Set(['active', 'trialing', 'past_due']);
 const DOWNGRADE_STATUSES = new Set(['unpaid', 'canceled', 'incomplete_expired', 'paused']);
@@ -57,6 +70,8 @@ export interface StripeWebhookServiceOptions {
   livemode: boolean;
   repository?: StripeWebhookRepository;
   entitlements?: Pick<EntitlementService, 'applyPlanFenced' | 'downgradeToFreeFenced'>;
+  /** The fenced pool write a paid seat increase applies (#1511 PR4). */
+  quantities?: Pick<SeatPoolQuantityRepository, 'applyQuantity' | 'clearPendingQuantityIfApplied'>;
   now?: () => Date;
 }
 
@@ -87,6 +102,11 @@ interface DispatchResult {
    * pool was not touched. A paid invoice must still record its payment.
    */
   poolRefused?: boolean;
+  /**
+   * A paid seat increase could not be applied and its payment was refunded.
+   * The caller surfaces a clear failure instead of a completed change.
+   */
+  refunded?: boolean;
 }
 
 function objectId(value: string | { id: string } | null | undefined): string | null {
@@ -193,6 +213,10 @@ export class StripeWebhookService {
     EntitlementService,
     'applyPlanFenced' | 'downgradeToFreeFenced'
   >;
+  private readonly quantities: Pick<
+    SeatPoolQuantityRepository,
+    'applyQuantity' | 'clearPendingQuantityIfApplied'
+  >;
   private readonly now: () => Date;
 
   constructor(options: StripeWebhookServiceOptions) {
@@ -201,6 +225,7 @@ export class StripeWebhookService {
     this.livemode = options.livemode;
     this.repository = options.repository ?? stripeWebhookRepository;
     this.entitlements = options.entitlements ?? entitlementService;
+    this.quantities = options.quantities ?? seatPoolQuantityRepository;
     this.now = options.now ?? (() => new Date());
   }
 
@@ -347,6 +372,15 @@ export class StripeWebhookService {
       if (isFailure(customer)) throw new Error('customer mapping failed');
     }
 
+    // A seat increase is a one-off `mode: 'payment'` session: its money was
+    // taken by the checkout, and the quantity update happens here, once.
+    if (session.metadata?.[METADATA_SEAT_POOL_QUANTITY] === 'increase') {
+      return this.completePoolQuantityIncrease(session, {
+        eventId: source.eventId,
+        owner: metadataOwner,
+      });
+    }
+
     const subscriptionId = objectId(session.subscription);
     if (!subscriptionId) {
       log('billing.checkout_without_subscription', {
@@ -459,13 +493,197 @@ export class StripeWebhookService {
   }
 
   /**
+   * The completion of a paid seat increase (#1511 PR4): the payment for the
+   * prorated delta was taken by hosted Checkout, so move the subscription item
+   * to the target with `proration_behavior: 'none'` (the delta is already paid;
+   * a second proration would double-charge) and then write the pool and the
+   * mirror in one fenced statement.
+   *
+   * The Checkout Session id is the mutation's identity: the return reconcile and
+   * the Stripe webhook both send the same provider update and the same pool
+   * write, so at most one lands. A provider update that fails after the payment
+   * is refunded idempotently and the paid count is left alone.
+   */
+  private async completePoolQuantityIncrease(
+    session: Stripe.Checkout.Session,
+    input: { eventId: string | null; owner: ResolvedOwner },
+  ): Promise<DispatchResult> {
+    const paid =
+      session.payment_status === 'paid' || session.payment_status === 'no_payment_required';
+    if (!paid) {
+      log('billing.pool_quantity_checkout_unpaid', {
+        eventId: input.eventId,
+        sessionId: session.id,
+      });
+      return { ignored: true };
+    }
+    if (input.owner.owner.type !== 'org') {
+      logError('billing.pool_owner_is_not_org', {
+        eventId: input.eventId,
+        sessionId: session.id,
+      });
+      return { ignored: true };
+    }
+    const orgId = input.owner.owner.orgId;
+
+    const metadata = session.metadata ?? {};
+    const poolId = metadata[METADATA_SEAT_POOL_ID] ?? '';
+    const subscriptionId = metadata[METADATA_SEAT_POOL_SUBSCRIPTION] ?? '';
+    const target = Number.parseInt(metadata[METADATA_SEAT_POOL_TARGET] ?? '', 10);
+    const generation = Number.parseInt(metadata[METADATA_SEAT_POOL_GENERATION] ?? '', 10);
+    if (
+      !poolId ||
+      !subscriptionId ||
+      !Number.isInteger(target) ||
+      target < 1 ||
+      !Number.isInteger(generation) ||
+      generation < 0
+    ) {
+      logError('billing.pool_quantity_metadata_invalid', {
+        eventId: input.eventId,
+        sessionId: session.id,
+      });
+      return { ignored: true };
+    }
+
+    const mirrorResult = await this.repository.getSubscriptionByStripeId(subscriptionId);
+    if (isFailure(mirrorResult)) throw new Error('subscription mirror read failed');
+    const mirror = mirrorResult.data;
+    if (mirror?.organizationId !== orgId || mirror.licencePoolId !== poolId) {
+      logError('billing.pool_quantity_target_mismatch', {
+        eventId: input.eventId,
+        sessionId: session.id,
+        subscriptionId,
+        poolId,
+      });
+      return { ignored: true };
+    }
+
+    // The payment must belong to this pool's organization customer: a session
+    // that was paid by another customer cannot add this org's seats.
+    const customerId = objectId(session.customer);
+    if (!customerId) {
+      logError('billing.pool_quantity_customer_missing', {
+        eventId: input.eventId,
+        sessionId: session.id,
+        subscriptionId,
+      });
+      return { ignored: true };
+    }
+    const customer = await this.repository.findCustomerByStripeId(customerId, this.livemode);
+    if (isFailure(customer)) throw new Error('customer lookup failed');
+    if (customer.data?.id !== mirror.billingCustomerId) {
+      logError('billing.pool_quantity_customer_mismatch', {
+        eventId: input.eventId,
+        sessionId: session.id,
+        subscriptionId,
+      });
+      return { ignored: true };
+    }
+
+    try {
+      const subscription = await this.client.subscriptions.retrieve(subscriptionId);
+      const item = dbRows(subscription.items.data).at(0);
+      if (!item || subscription.items.data.length !== 1) {
+        throw new Error('pool subscription shape changed');
+      }
+      // A retry that finds the target already applied only re-runs the pool
+      // write below; the delta is never prorated twice.
+      if (item.quantity !== target) {
+        await this.client.subscriptions.update(
+          subscriptionId,
+          {
+            items: [{ id: item.id, quantity: target }],
+            proration_behavior: 'none',
+          },
+          { idempotencyKey: quantityApplyIdempotencyKey(session.id) },
+        );
+      }
+    } catch (error) {
+      // The money was taken and the seats cannot be added: refund the payment
+      // instead of leaving a charge for nothing, and never write the pool.
+      const refund = await this.refundQuantityPayment(session);
+      logError('billing.pool_quantity_refunded', {
+        eventId: input.eventId,
+        sessionId: session.id,
+        subscriptionId,
+        poolId,
+        targetQuantity: target,
+        refundId: refund?.id ?? null,
+        message: errorMessage(error),
+      });
+      return { ignored: false, refunded: true };
+    }
+
+    const applied = await this.quantities.applyQuantity({
+      poolId,
+      subscriptionId,
+      expectedGeneration: generation,
+      quantity: target,
+    });
+    if (isFailure(applied)) throw new Error('seat pool quantity write failed');
+
+    if (applied.data === 'stale') {
+      // A provider snapshot written while the payment completed owns the row
+      // now; it carries the provider truth, so it is not overwritten.
+      logWarn('billing.pool_quantity_fence_lost', {
+        eventId: input.eventId,
+        sessionId: session.id,
+        subscriptionId,
+        poolId,
+      });
+    } else if (applied.data === 'below_assigned') {
+      logWarn('billing.pool_quantity_below_assigned', {
+        eventId: input.eventId,
+        sessionId: session.id,
+        poolId,
+        targetQuantity: target,
+      });
+    }
+
+    const cleared = await this.quantities.clearPendingQuantityIfApplied(subscriptionId, target);
+    if (isFailure(cleared)) {
+      logWarn('billing.pool_pending_quantity_clear_failed', { subscriptionId });
+    }
+
+    return { ignored: false, poolApplied: true };
+  }
+
+  /**
+   * Refund the payment of a paid seat increase, once per Checkout Session. A
+   * refund failure is logged, never retried into a second refund.
+   */
+  private async refundQuantityPayment(
+    session: Stripe.Checkout.Session,
+  ): Promise<Stripe.Refund | null> {
+    const paymentIntentId = objectId(session.payment_intent);
+    if (!paymentIntentId) {
+      logError('billing.pool_quantity_refund_missing_intent', { sessionId: session.id });
+      return null;
+    }
+
+    try {
+      return await this.client.refunds.create(
+        { payment_intent: paymentIntentId },
+        { idempotencyKey: quantityRefundIdempotencyKey(session.id) },
+      );
+    } catch (error) {
+      logError('billing.pool_quantity_refund_failed', {
+        sessionId: session.id,
+        message: errorMessage(error),
+      });
+      return null;
+    }
+  }
+
+  /**
    * Authenticated reconcile (#662 X6). The gateway has already verified that
    * the session belongs to the caller and is paid; this reuses the idempotent
    * activation path without an event-table signature/claim.
    */
   async reconcileCheckout(
     session: Stripe.Checkout.Session,
-  ): Promise<ServiceResult<{ activated: boolean }>> {
+  ): Promise<ServiceResult<{ activated: boolean; refunded?: boolean }>> {
     // Defense in depth: the gateway already requires a paid session, but the
     // activation path must never grant an entitlement from an unpaid session.
     if (session.payment_status !== 'paid' && session.payment_status !== 'no_payment_required') {
@@ -488,6 +706,7 @@ export class StripeWebhookService {
           result.entitlementApplied === true ||
           result.poolApplied === true ||
           result.stale === true,
+        ...(result.refunded ? { refunded: true } : {}),
       });
     } catch (error) {
       logError('billing.reconcile_failed', {
@@ -935,6 +1154,18 @@ export class StripeWebhookService {
           licencePoolId: pool.data.id,
           quantity,
           assigned: pool.data.overAssigned.assigned,
+        });
+      }
+
+      // A scheduled reduction ends here when the provider reports its target:
+      // the marker is display-only and must not outlive the quantity it named.
+      const cleared = await this.quantities.clearPendingQuantityIfApplied(
+        subscription.id,
+        quantity,
+      );
+      if (isFailure(cleared)) {
+        logWarn('billing.pool_pending_quantity_clear_failed', {
+          subscriptionId: subscription.id,
         });
       }
     }

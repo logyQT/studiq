@@ -21,7 +21,8 @@ describe('manage seats purchase toast', () => {
 
     const guard = source.indexOf('if (!activated) {');
     const toastAt = source.indexOf("toast.success(t('purchase_success'))");
-    const replaceAt = source.indexOf("router.replace('/manage/seats')");
+    // The refund branch also clears the query; the successful branch is last.
+    const replaceAt = source.lastIndexOf("router.replace('/manage/seats')");
 
     expect(guard, 'the page branches on the reconcile answer').toBeGreaterThan(-1);
     expect(toastAt, 'the success toast follows the branch').toBeGreaterThan(guard);

@@ -1,10 +1,12 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
 import type { PaymentGateway } from '@studiq/server/lib/payment/payment-gateway';
+import { MockPaymentGateway } from '@studiq/server/lib/payment/mock-payment.gateway';
 import { seatPoolQuantityRepository } from '@studiq/server/lib/payment/seat-pool-quantity.repository';
 import { stripeWebhookRepository } from '@studiq/server/lib/payment/stripe-webhook.repository';
 import { success } from '@studiq/server/lib/service-result';
 import type { StripeBillingRepository } from '@studiq/server/lib/payment/stripe-repository';
 import { EntitlementResolver } from '@studiq/server/services/entitlement.resolver';
+import { mockStripeService } from '@studiq/server/services/mock-stripe.service';
 import { SeatService } from '@studiq/server/services/seat.service';
 import type { Database } from '@studiq/server/types/database';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
@@ -23,12 +25,13 @@ import {
 } from '#test/integration/helpers';
 
 /**
- * #1511 PR4 — right-size a paid seat pool.
+ * #1511 PR4 — the paid seat count, in both directions.
  *
- * Three paid seats with one assigned propose one; the confirmed decrease moves
- * the mirror's quantity and the pool total in one fenced statement, and the
- * seated member keeps the licence and its tier quota. The provider is a double:
- * the case is the fence and the two writes, not Stripe.
+ * An increase is paid through Checkout and only then moves the provider
+ * quantity and the pool; a decrease is scheduled for the period end, keeps the
+ * higher paid count, and lowers it only when the provider reports the new
+ * quantity at the renewal. The provider is a double here: the case is the pool
+ * write, the marker and the fence, not Stripe.
  */
 describe('AI seat right-size (#1511 PR4)', () => {
   let fixture!: BeforeResult;
@@ -39,8 +42,8 @@ describe('AI seat right-size (#1511 PR4)', () => {
   let service!: SupabaseClient<Database>;
   let poolId!: string;
   let customerId!: string;
-  let gateway: PaymentGateway;
-  let seatService: SeatService;
+  let mockSeatService: SeatService;
+  let stripeSeatService: SeatService;
   /** Users the fence/revoke cases create, deleted after the suite. */
   const extraUsers: TestUserFixture[] = [];
 
@@ -56,6 +59,18 @@ describe('AI seat right-size (#1511 PR4)', () => {
       groupIds: [],
       permissionScopes: {},
     };
+  }
+
+  function seatServiceWith(gateway: PaymentGateway): SeatService {
+    const billing = asJson<Pick<StripeBillingRepository, 'findCustomer'>>({
+      findCustomer: vi.fn().mockResolvedValue(success({ stripeCustomerId: 'cus_1' })),
+    });
+    return new SeatService(
+      () => Promise.resolve(service),
+      () => gateway,
+      undefined,
+      billing,
+    );
   }
 
   beforeAll(async () => {
@@ -127,35 +142,25 @@ describe('AI seat right-size (#1511 PR4)', () => {
     });
     if (mirror.error) throw new Error(`mirror create failed: ${mirror.error.message}`);
 
-    gateway = asJson<PaymentGateway>({
-      driver: 'stripe',
-      livemode: false,
-      previewQuantity: vi.fn(
-        (input: { currentQuantity: number; targetQuantity: number; unitAmount: number }) =>
-          Promise.resolve(
-            success({
-              direction: input.targetQuantity < input.currentQuantity ? 'downgrade' : 'upgrade',
-              currentPlanKey: 'ai_lite',
-              targetPlanKey: 'ai_lite',
-              amountDue: (input.targetQuantity - input.currentQuantity) * input.unitAmount,
-              currency: 'PLN',
-              effectiveAt: '2026-12-01T00:00:00.000Z',
-              resumesAtPeriodEnd: false,
-              replacesPendingPlanKey: null,
-              blockedBySchedule: false,
-            }),
-          ),
-      ),
-      changeQuantity: vi.fn().mockResolvedValue(success({ status: 'applied' })),
-    });
-    const billing = asJson<Pick<StripeBillingRepository, 'findCustomer'>>({
-      findCustomer: vi.fn().mockResolvedValue(success({ stripeCustomerId: 'cus_1' })),
-    });
-    seatService = new SeatService(
-      () => Promise.resolve(service),
-      () => gateway,
-      undefined,
-      billing,
+    // An increase is the real mock provider: the browser sees a Checkout URL,
+    // and the form's completion posts `pool_quantity`.
+    mockSeatService = seatServiceWith(
+      new MockPaymentGateway(mockStripeService, () => 'https://studiq.test'),
+    );
+
+    // A decrease is the Stripe arm's schedule; the provider call is doubled and
+    // the case is the marker plus the untouched total.
+    stripeSeatService = seatServiceWith(
+      asJson<PaymentGateway>({
+        driver: 'stripe',
+        livemode: false,
+        changeQuantity: vi.fn().mockResolvedValue(
+          success({
+            status: 'scheduled',
+            effectiveAt: '2027-02-01T00:00:00.000Z',
+          }),
+        ),
+      }),
     );
   });
 
@@ -172,9 +177,8 @@ describe('AI seat right-size (#1511 PR4)', () => {
     }
   });
 
-  it('proposes the assigned count, then moves the mirror and the pool together', async () => {
-    if (!member) throw new Error('setup did not create the seated member');
-    const pools = await seatService.listPools(ctxFor(fixture.user.id));
+  it('pays an increase through the mock checkout, then writes the total and the mirror', async () => {
+    const pools = await mockSeatService.listPools(ctxFor(fixture.user.id));
     expect(pools.success).toBe(true);
     if (!pools.success) return;
     expect(pools.data[0]).toMatchObject({
@@ -183,25 +187,49 @@ describe('AI seat right-size (#1511 PR4)', () => {
       assigned: 1,
       quantity: 3,
       overAssigned: false,
-      rightSizeTarget: 1,
     });
 
-    const preview = await seatService.previewPoolQuantity(ctxFor(fixture.user.id), poolId, {
-      total: 1,
+    // The preview and the apply both read the provider amount; the apply only
+    // starts Checkout and must not move the paid count yet.
+    const started = await mockSeatService.changePoolQuantity(ctxFor(fixture.user.id), poolId, {
+      total: 5,
     });
-    expect(preview).toMatchObject({ success: true, data: { amountDue: -3998 } });
+    expect(started).toMatchObject({
+      success: true,
+      data: { status: 'payment_required' },
+    });
+    if (!started.success) return;
+    expect(started.data.checkoutUrl).toContain('/checkout?kind=pool_quantity');
 
-    const changed = await seatService.changePoolQuantity(ctxFor(fixture.user.id), poolId, {
-      total: 1,
-    });
-    expect(changed).toEqual(success({ status: 'applied' }));
+    const paidBefore = await service
+      .from('org_seat_pools')
+      .select('total')
+      .eq('id', poolId)
+      .single();
+    expect(paidBefore.data?.total).toBe(3);
+
+    // The mock form's completion: the same fenced write the Stripe webhook runs.
+    const completed = await mockStripeService.handleWebhook(
+      {
+        type: 'checkout.session.completed',
+        session_id: started.data.sessionId ?? 'session',
+        plan_id: 'ai_lite',
+        org_id: orgId,
+        kind: 'pool_quantity',
+        pool_id: poolId,
+        target_quantity: 5,
+      },
+      AccountType.MANAGER,
+      fixture.user.id,
+    );
+    expect(completed).toEqual(success(undefined));
 
     const pool = await service
       .from('org_seat_pools')
       .select('total, assigned')
       .eq('id', poolId)
       .single();
-    expect(pool.data).toEqual({ total: 1, assigned: 1 });
+    expect(pool.data).toEqual({ total: 5, assigned: 1 });
 
     const mirror = await service
       .from('billing_subscriptions')
@@ -209,29 +237,98 @@ describe('AI seat right-size (#1511 PR4)', () => {
       .eq('licence_pool_id', poolId)
       .single();
     // The quantity and the generation move in the same statement as the total.
-    expect(mirror.data).toEqual({ quantity: 1, snapshot_generation: 2 });
+    expect(mirror.data).toEqual({ quantity: 5, snapshot_generation: 2 });
 
-    // The decrease did not revoke the seat the member still holds.
+    // The seated member keeps the licence and its tier quota.
+    if (!member) throw new Error('setup did not create the seated member');
     const resolver = new EntitlementResolver(() => Promise.resolve(service));
     const resolved = await resolver.resolveEntitlements(ctxFor(member.id));
     expect(resolved.entitlements).toContain('ai.chat');
     expect(resolved.limits.max_ai_tokens_per_day).toBe(100_000);
+  });
 
-    const after = await seatService.listPools(ctxFor(fixture.user.id));
-    expect(after.success).toBe(true);
-    if (!after.success) return;
-    expect(after.data[0]).toMatchObject({
-      total: 1,
-      quantity: 1,
-      rightSizeTarget: null,
-      overAssigned: false,
+  it('schedules a decrease, keeps the paid count, and lowers it only on the renewal', async () => {
+    const pool = await service
+      .from('org_seat_pools')
+      .insert({ organization_id: orgId, plan_key: 'ai_pro', total: 5 })
+      .select('id')
+      .single();
+    if (pool.error) throw new Error(`pool create failed: ${pool.error.message}`);
+
+    const subscriptionId = `sub_decrease_${crypto.randomUUID()}`;
+    const mirror = await service.from('billing_subscriptions').insert({
+      stripe_subscription_id: subscriptionId,
+      billing_customer_id: customerId,
+      organization_id: orgId,
+      plan_key: 'ai_pro',
+      price_id: 'price_ai_pro_monthly',
+      status: 'active',
+      livemode: false,
+      licence_pool_id: pool.data.id,
+      quantity: 5,
+      snapshot_generation: 1,
     });
+    if (mirror.error) throw new Error(`mirror create failed: ${mirror.error.message}`);
+
+    const scheduled = await stripeSeatService.changePoolQuantity(
+      ctxFor(fixture.user.id),
+      pool.data.id,
+      { total: 3 },
+    );
+    expect(scheduled).toEqual(
+      success({ status: 'scheduled', effectiveAt: '2027-02-01T00:00:00.000Z' }),
+    );
+
+    const afterSchedule = await service
+      .from('org_seat_pools')
+      .select('total')
+      .eq('id', pool.data.id)
+      .single();
+    expect(afterSchedule.data?.total).toBe(5);
+
+    const marker = await service
+      .from('billing_subscriptions')
+      .select('quantity, pending_quantity, pending_quantity_at')
+      .eq('stripe_subscription_id', subscriptionId)
+      .single();
+    expect(marker.data).toMatchObject({
+      quantity: 5,
+      pending_quantity: 3,
+      pending_quantity_at: '2027-02-01T00:00:00+00:00',
+    });
+
+    const listed = await stripeSeatService.listPools(ctxFor(fixture.user.id));
+    expect(listed.success).toBe(true);
+    if (!listed.success) return;
+    expect(listed.data.find((row) => row.planKey === 'ai_pro')).toMatchObject({
+      total: 5,
+      quantity: 5,
+      pendingQuantity: 3,
+      rightSizeTarget: null,
+    });
+
+    // The renewal: the provider reports the scheduled quantity, which is the
+    // only path that moves the paid count down.
+    const renewed = await seatPoolQuantityRepository.applyQuantity({
+      poolId: pool.data.id,
+      subscriptionId,
+      expectedGeneration: 1,
+      quantity: 3,
+    });
+    expect(renewed).toEqual(success('applied'));
+
+    const afterRenewal = await service
+      .from('org_seat_pools')
+      .select('total')
+      .eq('id', pool.data.id)
+      .single();
+    expect(afterRenewal.data?.total).toBe(3);
   });
 
   it('leaves the pool and the mirror untouched when the generation fence is lost', async () => {
     const pool = await service
       .from('org_seat_pools')
-      .insert({ organization_id: orgId, plan_key: 'ai_pro', total: 2 })
+      .insert({ organization_id: orgId, plan_key: 'ai_max', total: 2 })
       .select('id')
       .single();
     if (pool.error) throw new Error(`pool create failed: ${pool.error.message}`);
@@ -241,8 +338,8 @@ describe('AI seat right-size (#1511 PR4)', () => {
       stripe_subscription_id: subscriptionId,
       billing_customer_id: customerId,
       organization_id: orgId,
-      plan_key: 'ai_pro',
-      price_id: 'price_ai_pro_monthly',
+      plan_key: 'ai_max',
+      price_id: 'price_ai_max_monthly',
       status: 'active',
       livemode: false,
       licence_pool_id: pool.data.id,
@@ -284,12 +381,17 @@ describe('AI seat right-size (#1511 PR4)', () => {
       orgRoleId: memberRoleId,
     });
 
+    // The seeded ai_lite pool (the licence plan the other cases use): its own
+    // mirror is replaced by the two below, because one organization keeps one
+    // active mirror per pool.
     const pool = await service
       .from('org_seat_pools')
-      .insert({ organization_id: orgId, plan_key: 'ai_max', total: 2 })
-      .select('id')
+      .select('id, total')
+      .eq('organization_id', orgId)
+      .eq('plan_key', 'ai_lite')
       .single();
-    if (pool.error) throw new Error(`pool create failed: ${pool.error.message}`);
+    if (pool.error) throw new Error(`pool read failed: ${pool.error.message}`);
+    await service.from('billing_subscriptions').delete().eq('licence_pool_id', pool.data.id);
 
     const assignment = await service.from('org_seat_assignments').insert({
       organization_id: orgId,
@@ -303,11 +405,11 @@ describe('AI seat right-size (#1511 PR4)', () => {
     const mirrorBase = {
       billing_customer_id: customerId,
       organization_id: orgId,
-      plan_key: 'ai_max',
-      price_id: 'price_ai_max_monthly',
+      plan_key: 'ai_lite',
+      price_id: 'price_ai_lite_monthly',
       livemode: false,
       licence_pool_id: pool.data.id,
-      quantity: 2,
+      quantity: pool.data.total,
       snapshot_generation: 1,
     };
     const mirrors = await service.from('billing_subscriptions').insert([
@@ -323,13 +425,13 @@ describe('AI seat right-size (#1511 PR4)', () => {
       .from('org_seat_assignments')
       .select('id')
       .eq('pool_id', pool.data.id);
-    expect(assignmentsKept.data).toHaveLength(1);
+    expect(assignmentsKept.data).toHaveLength(2);
     const poolKept = await service
       .from('org_seat_pools')
       .select('total, assigned')
       .eq('id', pool.data.id)
       .single();
-    expect(poolKept.data).toMatchObject({ total: 2, assigned: 1 });
+    expect(poolKept.data).toMatchObject({ total: pool.data.total, assigned: 2 });
 
     const removed = await service
       .from('billing_subscriptions')

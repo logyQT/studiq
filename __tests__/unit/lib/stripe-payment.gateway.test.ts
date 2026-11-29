@@ -125,6 +125,7 @@ function subscriptionFixture(overrides: Record<string, unknown> = {}) {
         },
       ],
     },
+    metadata: {},
     ...overrides,
   });
 }
@@ -1144,12 +1145,12 @@ describe('StripePaymentGateway', () => {
               start_date: 1_800_000_000,
               end_date: 1_802_592_000,
               items: [{ price: 'price_plus', quantity: 1 }],
-              metadata: undefined,
+              metadata: {},
             },
             {
               start_date: 1_802_592_000,
               items: [{ price: 'price_pro', quantity: 1 }],
-              metadata: undefined,
+              metadata: {},
             },
           ],
         },
@@ -1478,87 +1479,56 @@ describe('StripePaymentGateway', () => {
       },
       customerId: 'cus_1',
       subscriptionId: 'sub_1',
+      poolId: 'pool-1',
       planKey: 'plus',
+      planName: 'StudiQ Plus',
       currentPriceId: 'price_plus',
       currentQuantity: 5,
       targetQuantity: 3,
       unitAmount: 999,
       currency: 'PLN',
       currentPeriodEnd: '2027-02-14T08:00:00.000Z',
+      snapshotGeneration: 7,
       idempotencyKey: 'quantity-key',
     };
 
-    it('previews a decrease with create_prorations and sums only the proration lines', async () => {
+    /** `changeQuantity` increases start from the live count the provider bills. */
+    function increase(targetQuantity: number) {
+      return { ...quantityInput, currentQuantity: 3, targetQuantity };
+    }
+
+    it('previews a decrease as zero with the period end, and asks Stripe nothing', async () => {
       vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(5));
-      // The next invoice mixes the upcoming period (positive, not charged today)
-      // with the two proration lines; only the proration sum is the credit.
-      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
-        previewInvoice({
-          amount_due: 4001,
-          lines: {
-            data: [
-              {
-                id: 'il_credit',
-                amount: -2997,
-                parent: {
-                  type: 'invoice_item_details',
-                  invoice_item_details: { proration: true },
-                  subscription_item_details: null,
-                },
-              },
-              {
-                id: 'il_credit_used',
-                amount: 999,
-                // Stripe's docs identify a proration through
-                // `parent.subscription_item_details.proration`; only that half
-                // is set, so dropping it from the gateway's `||` loses this line.
-                parent: {
-                  type: 'subscription_item_details',
-                  invoice_item_details: null,
-                  subscription_item_details: { proration: true },
-                },
-              },
-              {
-                id: 'il_next_period',
-                amount: 5999,
-                parent: {
-                  type: 'subscription_item_details',
-                  invoice_item_details: null,
-                  subscription_item_details: { proration: false },
-                },
-              },
-            ],
-          },
-        }),
-      );
 
       const result = await gateway.previewQuantity(quantityInput);
 
-      expect(result).toMatchObject({
-        success: true,
-        data: { direction: 'downgrade', amountDue: -1998, currency: 'PLN' },
-      });
-      expect(client.invoices.createPreview).toHaveBeenCalledWith({
-        customer: 'cus_1',
-        subscription: 'sub_1',
-        subscription_details: {
-          items: [{ id: 'si_1', quantity: 3 }],
-          proration_behavior: 'create_prorations',
-        },
-      });
-      // Read-only.
+      expect(result).toEqual(
+        success(
+          expect.objectContaining({
+            direction: 'downgrade',
+            amountDue: 0,
+            currency: 'PLN',
+            effectiveAt: '2027-02-14T08:00:00.000Z',
+            targetQuantity: 3,
+          }),
+        ),
+      );
+      expect(client.invoices.createPreview).not.toHaveBeenCalled();
       expect(client.subscriptions.update).not.toHaveBeenCalled();
     });
 
-    it('previews an increase with always_invoice', async () => {
+    it('previews an increase from the provider', async () => {
       vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
       vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
         previewInvoice({ amount_due: 1998 }),
       );
 
-      const result = await gateway.previewQuantity({ ...quantityInput, targetQuantity: 4 });
+      const result = await gateway.previewQuantity(increase(4));
 
-      expect(result).toMatchObject({ success: true, data: { direction: 'upgrade' } });
+      expect(result).toMatchObject({
+        success: true,
+        data: { direction: 'upgrade', amountDue: 1998, targetQuantity: 4 },
+      });
       expect(client.invoices.createPreview).toHaveBeenCalledWith({
         customer: 'cus_1',
         subscription: 'sub_1',
@@ -1570,7 +1540,7 @@ describe('StripePaymentGateway', () => {
     });
 
     it('answers zero and skips Stripe when the target is already the live count', async () => {
-      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(5));
 
       const result = await gateway.previewQuantity(quantityInput);
 
@@ -1578,67 +1548,136 @@ describe('StripePaymentGateway', () => {
       expect(client.invoices.createPreview).not.toHaveBeenCalled();
     });
 
-    it('changes a decrease with create_prorations and no anchor move', async () => {
-      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(5));
-      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(liveQuantitySubscription(3));
+    it('creates a payment-mode Checkout for an increase and never updates the subscription', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 1998 }),
+      );
 
-      const result = await gateway.changeQuantity(quantityInput);
+      const result = await gateway.changeQuantity(increase(4));
+
+      expect(result).toEqual(
+        success({
+          status: 'payment_required',
+          checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_1',
+          sessionId: 'cs_1',
+        }),
+      );
+      expect(client.checkout.sessions.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          mode: 'payment',
+          customer: 'cus_1',
+          client_reference_id: 'org-1',
+          line_items: [
+            {
+              quantity: 1,
+              price_data: {
+                currency: 'pln',
+                unit_amount: 1998,
+                product_data: { name: 'StudiQ Plus: +1 seat' },
+              },
+            },
+          ],
+          success_url:
+            'https://studiq.test/manage/seats?session_id={CHECKOUT_SESSION_ID}&org_id=org-1',
+        }),
+        { idempotencyKey: 'quantity-key' },
+      );
+      const [sessionParams] = firstCall(vi.mocked(client.checkout.sessions.create));
+      expect(sessionParams.metadata).toMatchObject({
+        studiq_owner_type: 'org',
+        studiq_org_id: 'org-1',
+        studiq_seat_pool_quantity: 'increase',
+        studiq_seat_pool_id: 'pool-1',
+        studiq_seat_pool_subscription_id: 'sub_1',
+        studiq_seat_pool_target_quantity: '4',
+        studiq_seat_pool_generation: '7',
+      });
+      // The delta is paid at Checkout; moving the item here would charge it
+      // twice (once as proration, once as the paid session).
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('applies a free increase with no proration when the delta is zero', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 0 }),
+      );
+      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(liveQuantitySubscription(4));
+
+      const result = await gateway.changeQuantity(increase(4));
 
       expect(result).toEqual(success({ status: 'applied' }));
       expect(client.subscriptions.update).toHaveBeenCalledWith(
         'sub_1',
-        {
-          items: [{ id: 'si_1', quantity: 3 }],
-          proration_behavior: 'create_prorations',
-          payment_behavior: 'pending_if_incomplete',
-          expand: ['latest_invoice'],
-        },
-        { idempotencyKey: 'quantity-key' },
+        { items: [{ id: 'si_1', quantity: 4 }], proration_behavior: 'none' },
+        { idempotencyKey: 'quantity-key:apply' },
       );
+      expect(client.checkout.sessions.create).not.toHaveBeenCalled();
     });
 
-    it('changes an increase with always_invoice', async () => {
-      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
-      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(liveQuantitySubscription(4));
-
-      await gateway.changeQuantity({ ...quantityInput, targetQuantity: 4 });
-
-      expect(client.subscriptions.update).toHaveBeenCalledWith(
-        'sub_1',
-        expect.objectContaining({
-          proration_behavior: 'always_invoice',
-          items: [{ id: 'si_1', quantity: 4 }],
-        }),
-        { idempotencyKey: 'quantity-key' },
+    it('schedules a decrease with no proration and never moves the count', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(5));
+      vi.mocked(client.subscriptionSchedules.create).mockResolvedValueOnce(
+        asJson<Stripe.SubscriptionSchedule>({ id: 'sched_q_1', status: 'not_started' }),
       );
+      vi.mocked(client.subscriptionSchedules.retrieve).mockResolvedValueOnce(
+        asJson<Stripe.SubscriptionSchedule>({ id: 'sched_q_1', status: 'not_started' }),
+      );
+
+      const result = await gateway.changeQuantity(quantityInput);
+
+      expect(result).toEqual(
+        success({ status: 'scheduled', effectiveAt: '2027-02-14T08:00:00.000Z' }),
+      );
+      expect(client.subscriptionSchedules.update).toHaveBeenCalledWith(
+        'sched_q_1',
+        {
+          end_behavior: 'release',
+          phases: [
+            {
+              start_date: 1_800_000_000,
+              end_date: 1_802_592_000,
+              items: [{ price: 'price_plus', quantity: 5 }],
+              proration_behavior: 'none',
+              metadata: {},
+            },
+            {
+              start_date: 1_802_592_000,
+              items: [{ price: 'price_plus', quantity: 3 }],
+              proration_behavior: 'none',
+              metadata: {},
+            },
+          ],
+        },
+        { idempotencyKey: 'quantity-key:phases:sched_q_1' },
+      );
+      // No refund and no credit: the item itself never moves here.
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('releases a pending reduction before an increase checkout', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        liveQuantitySubscription(3, { schedule: 'sub_sched_1' }),
+      );
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 1998 }),
+      );
+
+      await gateway.changeQuantity(increase(4));
+
+      expect(client.subscriptionSchedules.release).toHaveBeenCalledWith('sub_sched_1');
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
     });
 
     it('applies nothing when Stripe already bills the target count', async () => {
       vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
 
-      await expect(gateway.changeQuantity(quantityInput)).resolves.toEqual(
+      await expect(gateway.changeQuantity(increase(3))).resolves.toEqual(
         success({ status: 'applied' }),
       );
       expect(client.subscriptions.update).not.toHaveBeenCalled();
-    });
-
-    it('reports a 3DS increase as pending instead of claiming it applied', async () => {
-      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
-      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(
-        liveQuantitySubscription(3, {
-          pending_update: { billing_cycle_anchor: 'now' },
-          latest_invoice: { hosted_invoice_url: 'https://invoice.stripe.com/i/3ds' },
-        }),
-      );
-
-      await expect(
-        gateway.changeQuantity({ ...quantityInput, targetQuantity: 4 }),
-      ).resolves.toEqual(
-        success({
-          status: 'pending_payment',
-          hostedInvoiceUrl: 'https://invoice.stripe.com/i/3ds',
-        }),
-      );
+      expect(client.checkout.sessions.create).not.toHaveBeenCalled();
     });
 
     it('refuses a live price that is not the pool mirror price', async () => {
@@ -1663,18 +1702,6 @@ describe('StripePaymentGateway', () => {
         error: 'CONFLICT',
       });
       expect(client.subscriptions.update).not.toHaveBeenCalled();
-    });
-
-    it('refuses a subscription a schedule would overwrite', async () => {
-      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
-        liveQuantitySubscription(5, { schedule: 'sub_sched_1' }),
-      );
-
-      await expect(gateway.previewQuantity(quantityInput)).resolves.toEqual({
-        success: false,
-        error: 'CONFLICT',
-      });
-      expect(client.invoices.createPreview).not.toHaveBeenCalled();
     });
 
     it('refuses a quantity change on a subscription that cancels at period end', async () => {

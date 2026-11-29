@@ -12,7 +12,7 @@ import { StripeWebhookService } from '@studiq/server/services/stripe-webhook.ser
 import type Stripe from 'stripe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asJson } from '#test/helpers/json';
-import { firstCall, requiredValue } from '#test/mocks/recorded';
+import { firstCall, firstRecorded, requiredValue } from '#test/mocks/recorded';
 
 const WEBHOOK_SECRET = 'whsec_test';
 const CLAIM_TOKEN = '2026-11-01T09:00:00.000Z';
@@ -221,6 +221,8 @@ function makeMirror(overrides: Partial<SubscriptionMirror> = {}): SubscriptionMi
     canceledAt: null,
     licencePoolId: null,
     quantity: 1,
+    pendingQuantity: null,
+    pendingQuantityAt: null,
     lastEventCreated: 1_600_000_000,
     snapshotGeneration: 0,
     livemode: false,
@@ -231,7 +233,7 @@ function makeMirror(overrides: Partial<SubscriptionMirror> = {}): SubscriptionMi
 function createClient() {
   return asJson<StripeClient>({
     webhooks: { constructEvent: vi.fn() },
-    subscriptions: { retrieve: vi.fn() },
+    subscriptions: { retrieve: vi.fn(), update: vi.fn() },
     customers: { create: vi.fn() },
     checkout: { sessions: { create: vi.fn(), retrieve: vi.fn() } },
     // A real Stripe Price always carries a metadata map; tests that care about
@@ -240,6 +242,13 @@ function createClient() {
       retrieve: vi
         .fn()
         .mockResolvedValue(asJson<Stripe.Price>({ id: 'price_unmapped', metadata: {} })),
+    },
+    refunds: { create: vi.fn() },
+    subscriptionSchedules: {
+      create: vi.fn(),
+      retrieve: vi.fn(),
+      update: vi.fn(),
+      release: vi.fn(),
     },
     billingPortal: { sessions: { create: vi.fn() } },
   });
@@ -307,6 +316,10 @@ interface Harness {
     applyPlanFenced: ReturnType<typeof vi.fn>;
     downgradeToFreeFenced: ReturnType<typeof vi.fn>;
   };
+  quantities: {
+    applyQuantity: ReturnType<typeof vi.fn>;
+    clearPendingQuantityIfApplied: ReturnType<typeof vi.fn>;
+  };
 }
 
 function createHarness(options: { livemode?: boolean } = {}): Harness {
@@ -316,6 +329,10 @@ function createHarness(options: { livemode?: boolean } = {}): Harness {
     applyPlanFenced: vi.fn().mockResolvedValue(success('applied')),
     downgradeToFreeFenced: vi.fn().mockResolvedValue(success('applied')),
   };
+  const quantities = {
+    applyQuantity: vi.fn().mockResolvedValue(success('applied')),
+    clearPendingQuantityIfApplied: vi.fn().mockResolvedValue(success(undefined)),
+  };
 
   const service = new StripeWebhookService({
     client,
@@ -323,10 +340,11 @@ function createHarness(options: { livemode?: boolean } = {}): Harness {
     livemode: options.livemode ?? false,
     repository,
     entitlements,
+    quantities,
     now: () => NOW,
   });
 
-  return { service, client, repository, entitlements };
+  return { service, client, repository, entitlements, quantities };
 }
 
 function sign(harness: Harness, event: Stripe.Event) {
@@ -341,6 +359,7 @@ function poolSubscription(overrides: Record<string, unknown> = {}): Stripe.Subsc
     items: {
       data: [
         {
+          id: 'si_pool',
           current_period_start: 1_700_000_000,
           current_period_end: 1_702_592_000,
           price: { id: 'price_ai_lite' },
@@ -350,6 +369,60 @@ function poolSubscription(overrides: Record<string, unknown> = {}): Stripe.Subsc
     },
     ...overrides,
   });
+}
+
+/** The one-off session that pays an increase, as the gateway creates it. */
+const QUANTITY_METADATA = {
+  ...POOL_METADATA,
+  studiq_seat_pool_quantity: 'increase',
+  studiq_seat_pool_id: 'pool-1',
+  studiq_seat_pool_subscription_id: 'sub_1',
+  studiq_seat_pool_target_quantity: '5',
+  studiq_seat_pool_generation: '4',
+};
+
+function quantitySession(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return makeSession({
+    metadata: QUANTITY_METADATA,
+    // A payment-mode session has no subscription; the subscription id is in
+    // the metadata the gateway wrote.
+    subscription: null,
+    client_reference_id: 'org-1',
+    payment_intent: 'pi_1',
+    ...overrides,
+  });
+}
+
+/** The pooled mirror a paid increase writes against. */
+function quantityMirror(overrides: Partial<SubscriptionMirror> = {}): SubscriptionMirror {
+  return makeMirror({
+    organizationId: 'org-1',
+    userId: null,
+    planKey: 'ai_lite',
+    priceId: 'price_ai_lite',
+    licencePoolId: 'pool-1',
+    quantity: 3,
+    snapshotGeneration: 4,
+    ...overrides,
+  });
+}
+
+/** The reads a paid increase needs before it may write anything. */
+function arrangeIncrease(harness: Harness) {
+  vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+    success(quantityMirror()),
+  );
+  vi.mocked(harness.repository.findCustomerByStripeId).mockResolvedValueOnce(
+    success({
+      id: 'bc_1',
+      stripeCustomerId: 'cus_1',
+      userId: null,
+      organizationId: 'org-1',
+      livemode: false,
+    }),
+  );
+  vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+  vi.mocked(harness.client.subscriptions.update).mockResolvedValueOnce(poolSubscription());
 }
 
 describe('StripeWebhookService', () => {
@@ -1315,6 +1388,136 @@ describe('StripeWebhookService', () => {
       );
       expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
       expect(harness.entitlements.downgradeToFreeFenced).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('seat increase completion (#1511 PR4)', () => {
+    it('moves the item with no proration, then writes the pool on the session generation', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', quantitySession()),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      // The delta was paid by the Checkout Session; a proration here would
+      // charge it a second time.
+      expect(harness.client.subscriptions.update).toHaveBeenCalledWith(
+        'sub_1',
+        { items: [{ id: 'si_pool', quantity: 5 }], proration_behavior: 'none' },
+        { idempotencyKey: 'seat-quantity-apply:cs_1' },
+      );
+      expect(harness.quantities.applyQuantity).toHaveBeenCalledWith({
+        poolId: 'pool-1',
+        subscriptionId: 'sub_1',
+        expectedGeneration: 4,
+        quantity: 5,
+      });
+      expect(
+        firstRecorded(vi.mocked(harness.client.subscriptions.update).mock.invocationCallOrder),
+      ).toBeLessThan(
+        firstRecorded(vi.mocked(harness.quantities.applyQuantity).mock.invocationCallOrder),
+      );
+      expect(harness.quantities.clearPendingQuantityIfApplied).toHaveBeenCalledWith('sub_1', 5);
+      // The organization plan never moves for a pool.
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('refunds the payment and writes nothing when the provider update fails', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.client.subscriptions.update).mockReset();
+      vi.mocked(harness.client.subscriptions.update).mockRejectedValueOnce(
+        new Error('provider down'),
+      );
+      vi.mocked(harness.client.refunds.create).mockResolvedValueOnce(
+        asJson<Stripe.Refund>({ id: 're_1' }),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', quantitySession()),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.client.refunds.create).toHaveBeenCalledWith(
+        { payment_intent: 'pi_1' },
+        { idempotencyKey: 'seat-quantity-refund:cs_1' },
+      );
+      // The paid count is the provider truth: a failed update must not write it.
+      expect(harness.quantities.applyQuantity).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+    });
+
+    it('reports a refunded increase instead of an activated one on reconcile', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.client.subscriptions.update).mockReset();
+      vi.mocked(harness.client.subscriptions.update).mockRejectedValueOnce(
+        new Error('provider down'),
+      );
+      vi.mocked(harness.client.refunds.create).mockResolvedValueOnce(
+        asJson<Stripe.Refund>({ id: 're_1' }),
+      );
+
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(quantitySession()),
+      );
+
+      expect(result).toEqual(success({ activated: false, refunded: true }));
+      expect(harness.quantities.applyQuantity).not.toHaveBeenCalled();
+    });
+
+    it('ignores a session whose pool metadata names another organization', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockReset();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(quantityMirror({ organizationId: 'org-other' })),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', quantitySession()),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { ignored: true } });
+      expect(harness.client.subscriptions.update).not.toHaveBeenCalled();
+      expect(harness.quantities.applyQuantity).not.toHaveBeenCalled();
+    });
+
+    it('clears the pending marker when the webhook reports the scheduled quantity', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(
+          quantityMirror({
+            quantity: 1,
+            pendingQuantity: 1,
+            pendingQuantityAt: '2026-02-01T00:00:00Z',
+          }),
+        ),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        poolSubscription({
+          items: {
+            data: [
+              {
+                id: 'si_pool',
+                current_period_start: 1_700_000_000,
+                current_period_end: 1_702_592_000,
+                price: { id: 'price_ai_lite' },
+                quantity: 1,
+              },
+            ],
+          },
+        }),
+      );
+
+      await sign(harness, makeEvent('customer.subscription.updated', poolSubscription()));
+
+      expect(harness.quantities.clearPendingQuantityIfApplied).toHaveBeenCalledWith('sub_1', 1);
     });
   });
 

@@ -110,19 +110,25 @@ export type PreviewChangeInput = ChangePlanSelection;
 /**
  * A paid seat-count change, resolved from the pool's mirror by `SeatService`.
  * The preview and the confirmed change share this shape, so the two cannot
- * resolve a different subscription, price or direction.
+ * resolve a different subscription, pool, price or direction.
  *
- * The provider is changed first and the product row only after the provider
- * agrees; `currentQuantity` is the mirror's quantity, which is what the
- * provider bills today.
+ * The M365 model: an increase is paid today through hosted Checkout and the
+ * quantity moves after that payment; a decrease keeps the higher count until
+ * `current_period_end` and drops at that boundary with no refund and no credit.
+ * `currentQuantity` is the mirror's quantity, which is what the provider bills
+ * today.
  */
 export interface ChangeQuantitySelection {
   /** Resolved from `RequestContext` by `SeatService`, never a request body. */
   owner: PaymentOwner;
   customerId: string;
   subscriptionId: string;
+  /** The pool the count belongs to; the Checkout metadata carries it. */
+  poolId: string;
   /** The licence plan the pool bills; both preview keys echo it. */
   planKey: string;
+  /** Catalog name, used on the Checkout line item. */
+  planName: string;
   /** The price the mirror records for this subscription. */
   currentPriceId: string;
   currentQuantity: number;
@@ -131,15 +137,47 @@ export interface ChangeQuantitySelection {
   unitAmount: number;
   /** Uppercase ISO currency code, e.g. `PLN`. The mock preview uses it. */
   currency: string;
-  /** ISO end of the current period; part of the idempotency key and the credit date. */
+  /** ISO end of the current period; the reduction boundary and key input. */
   currentPeriodEnd: string | null;
+  /**
+   * The mirror generation read before the provider call. The post-payment pool
+   * write is fenced on it, and the Checkout metadata carries it so the
+   * completion path knows which snapshot it may apply.
+   */
+  snapshotGeneration: number;
+  locale?: BillingLocale;
 }
 
 export interface ChangeQuantityInput extends ChangeQuantitySelection {
+  /**
+   * Identity of the change: subscription, target count, period boundary and
+   * mirror generation. A double-click collapses; a retry after a settled
+   * change gets a new key.
+   */
   idempotencyKey: string;
 }
 
 export type PreviewQuantityInput = ChangeQuantitySelection;
+
+/**
+ * What the confirmed seat-count change started.
+ *
+ * - `payment_required`: an increase created a hosted Checkout Session for the
+ *   prorated delta. The quantity and the pool move only after that payment.
+ * - `scheduled`: a decrease created a subscription schedule. The provider keeps
+ *   the current quantity until `effectiveAt`, then bills the target.
+ * - `applied`: the provider already bills the target (or the simulation applied
+ *   it); the caller writes the pool and the mirror.
+ */
+export interface ChangeQuantityResult {
+  status: 'payment_required' | 'scheduled' | 'applied';
+  /** `payment_required`: where the customer pays the prorated delta. */
+  checkoutUrl?: string;
+  /** `payment_required`: the Checkout Session id the return reconciles. */
+  sessionId?: string;
+  /** `scheduled`: when the lower count takes effect. */
+  effectiveAt?: string;
+}
 
 /**
  * Read-only result of `invoices.createPreview`: what the confirmed change would
@@ -151,14 +189,19 @@ export interface ChangePlanPreview {
   targetPlanKey: string;
   /**
    * Minor units charged today. A plan downgrade answers 0 (it is scheduled); a
-   * seat decrease answers the proration credit (negative or zero) that the next
-   * invoice carries, never the whole next invoice.
+   * seat decrease answers 0 too, because the higher count stays until the
+   * period end and nothing is refunded or credited.
    */
   amountDue: number;
   /** Uppercase ISO currency code, e.g. `PLN`. */
   currency: string;
-  /** ISO date the target plan starts. */
+  /** ISO date the target plan (or seat count) starts. */
   effectiveAt: string;
+  /**
+   * The paid seat count after the change. Present on a seat preview only; a
+   * plan preview leaves it undefined.
+   */
+  targetQuantity?: number;
   /** The change clears a scheduled cancellation. */
   resumesAtPeriodEnd: boolean;
   /** A pending scheduled change this one replaces, when the subscription has one. */
@@ -220,6 +263,11 @@ export interface ReconcileCheckoutInput {
 export interface ReconcileCheckoutResult {
   /** `true` when this call (or an earlier webhook) already applied the plan. */
   activated: boolean;
+  /**
+   * A seat increase was paid but its provider quantity update failed, so the
+   * payment was refunded idempotently and the paid count is unchanged.
+   */
+  refunded?: boolean;
 }
 
 /**
@@ -263,19 +311,21 @@ export interface PaymentGateway {
   previewChange(input: PreviewChangeInput): Promise<ServiceResult<ChangePlanPreview>>;
 
   /**
-   * Read-only preview of a paid seat-count change (#1511 §4.1). A decrease
-   * answers a negative `amountDue`: Stripe credits the unused seats on the next
-   * invoice, and the dialog presents that as a credit, never a negative charge.
+   * Read-only preview of a paid seat-count change (#1511 §4.1). An increase
+   * answers the provider's prorated amount due today; a decrease answers
+   * `amountDue: 0` and the period end, because the higher count stays until the
+   * renewal. Nothing is written here.
    */
   previewQuantity(input: PreviewQuantityInput): Promise<ServiceResult<ChangePlanPreview>>;
 
   /**
-   * Change the paid seat count at the provider. An increase invoices the
-   * proration now (`always_invoice`); a decrease creates prorations that credit
-   * the next invoice (`create_prorations`). The caller writes the pool only
-   * after this reports `applied`.
+   * Start the paid seat-count change (#1511 PR4). An increase creates a hosted
+   * Checkout Session for the prorated delta and changes nothing yet; a decrease
+   * creates a subscription schedule that keeps the current quantity until the
+   * period end. The caller writes the pool only when this reports `applied` or
+   * after the payment completion path runs.
    */
-  changeQuantity(input: ChangeQuantityInput): Promise<ServiceResult<ChangePlanResult>>;
+  changeQuantity(input: ChangeQuantityInput): Promise<ServiceResult<ChangeQuantityResult>>;
 
   cancelAtPeriodEnd(
     input: CancelAtPeriodEndInput,

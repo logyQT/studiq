@@ -10,6 +10,7 @@ import type {
   ChangePlanPreview,
   ChangePlanResult,
   ChangeQuantityInput,
+  ChangeQuantityResult,
   CreateCheckoutSessionInput,
   CreatePortalSessionInput,
   PaymentGateway,
@@ -283,15 +284,21 @@ export class StripePaymentGateway implements PaymentGateway {
         { idempotencyKey: input.idempotencyKey },
       );
 
-      if (!session.url) {
-        logError('billing.checkout_missing_url', { sessionId: session.id });
-        return failure('SERVICE_UNAVAILABLE');
-      }
-
-      return success({ url: session.url, sessionId: session.id });
+      return this.checkoutSessionResult(session);
     } catch (error) {
       return stripeFailure(error);
     }
+  }
+
+  /** A created Checkout Session, or a retryable failure when Stripe omits the URL. */
+  private checkoutSessionResult(
+    session: Stripe.Checkout.Session,
+  ): ServiceResult<{ url: string; sessionId: string }> {
+    if (!session.url) {
+      logError('billing.checkout_missing_url', { sessionId: session.id });
+      return failure('SERVICE_UNAVAILABLE');
+    }
+    return success({ url: session.url, sessionId: session.id });
   }
 
   async createPortalSession(
@@ -625,72 +632,126 @@ export class StripePaymentGateway implements PaymentGateway {
   }
 
   /**
-   * Read-only preview of a paid seat-count change (#1511 §4.1). The amount comes
-   * from `invoices.createPreview` with the same proration behaviour the confirmed
-   * change sends. An increase answers the immediate `always_invoice` amount; a
-   * decrease answers the **sum of its proration lines**, which is the credit the
-   * provider applies to the next invoice. `invoice.amount_due` is not used for a
-   * decrease: it is the whole next invoice (the credit plus the next period), so
-   * it is usually positive and would mislabel a credit as a charge. Nothing is
-   * written here.
+   * Read-only preview of a paid seat-count change (#1511 PR4). An increase
+   * answers the provider's prorated amount due today (`always_invoice`); a
+   * decrease answers `0` and the item's `current_period_end`, because the
+   * higher count stays until the renewal and nothing is refunded or credited.
+   * Nothing is written here.
    */
   async previewQuantity(input: PreviewQuantityInput): Promise<ServiceResult<ChangePlanPreview>> {
     try {
-      const live = await this.resolveLivePoolItem(
-        input.subscriptionId,
-        input.customerId,
-        input.planKey,
-        input.currentPriceId,
-      );
+      const live = await this.resolveQuantityTarget(input);
       if (isFailure(live)) return live;
       const { subscription, item, quantity } = live.data;
       const currency = subscription.currency.toUpperCase();
       const now = this.now().toISOString();
 
-      if (quantity === input.targetQuantity) {
-        return success({
-          direction: 'upgrade',
+      const preview = (
+        direction: 'upgrade' | 'downgrade',
+        amountDue: number,
+        effectiveAt: string,
+      ) =>
+        success({
+          direction,
           currentPlanKey: input.planKey,
           targetPlanKey: input.planKey,
-          amountDue: 0,
+          amountDue,
           currency,
-          effectiveAt: now,
+          effectiveAt,
+          targetQuantity: input.targetQuantity,
           resumesAtPeriodEnd: false,
           replacesPendingPlanKey: null,
           blockedBySchedule: false,
         });
+
+      if (quantity === input.targetQuantity) return preview('upgrade', 0, now);
+
+      if (input.targetQuantity < quantity) {
+        const end = item.current_period_end;
+        if (typeof end !== 'number') {
+          logError('billing.change_quantity_missing_period', {
+            subscriptionId: input.subscriptionId,
+          });
+          return failure('SERVICE_UNAVAILABLE');
+        }
+        return preview('downgrade', 0, new Date(end * 1000).toISOString());
       }
 
-      const increase = input.targetQuantity > quantity;
-      const invoice = await this.client.invoices.createPreview({
-        customer: input.customerId,
-        subscription: input.subscriptionId,
-        subscription_details: {
-          items: [{ id: item.id, quantity: input.targetQuantity }],
-          proration_behavior: increase ? 'always_invoice' : 'create_prorations',
-        },
-      });
+      return preview('upgrade', await this.previewIncreaseInvoice(input, item), now);
+    } catch (error) {
+      return stripeFailure(error);
+    }
+  }
 
-      const amountDue = increase
-        ? invoice.amount_due
-        : invoice.lines.data
-            .filter(
-              (line) =>
-                line.parent?.invoice_item_details?.proration ||
-                line.parent?.subscription_item_details?.proration,
-            )
-            .reduce((sum, line) => sum + line.amount, 0);
+  /**
+   * The prorated amount of an increase as the provider computes it today. One
+   * place, so the preview a manager confirms and the Checkout Session they pay
+   * cannot describe different amounts.
+   */
+  private async previewIncreaseInvoice(
+    input: PreviewQuantityInput,
+    item: Stripe.SubscriptionItem,
+  ): Promise<number> {
+    const invoice = await this.client.invoices.createPreview({
+      customer: input.customerId,
+      subscription: input.subscriptionId,
+      subscription_details: {
+        items: [{ id: item.id, quantity: input.targetQuantity }],
+        proration_behavior: 'always_invoice',
+      },
+    });
+    return invoice.amount_due;
+  }
 
+  /**
+   * Start a paid seat-count change (#1511 PR4).
+   *
+   * An increase charges the prorated delta through hosted Checkout in
+   * `mode: 'payment'` and changes nothing at the provider yet; the completion
+   * path moves the item to the target with `proration_behavior: 'none'` after
+   * the payment lands, so the delta is never billed twice. A decrease creates a
+   * subscription schedule: the current quantity runs to `current_period_end`,
+   * the next quantity starts there, and no proration is created.
+   *
+   * A pending schedule is released first in both directions, so it cannot
+   * override the new change at its next phase boundary.
+   */
+  async changeQuantity(input: ChangeQuantityInput): Promise<ServiceResult<ChangeQuantityResult>> {
+    try {
+      const live = await this.resolveQuantityTarget(input);
+      if (isFailure(live)) return live;
+      const { subscription, item, quantity } = live.data;
+
+      if (input.targetQuantity === quantity) return success({ status: 'applied' });
+
+      await this.releaseSchedule(subscription);
+
+      if (input.targetQuantity < quantity) {
+        return this.scheduleQuantityDecrease(input, subscription, item);
+      }
+
+      const amountDue = await this.previewIncreaseInvoice(input, item);
+
+      // A period boundary that rolled mid-request can leave nothing to charge;
+      // the count still has to move, so apply it with no proration.
+      if (amountDue < 1) {
+        await this.client.subscriptions.update(
+          input.subscriptionId,
+          {
+            items: [{ id: item.id, quantity: input.targetQuantity }],
+            proration_behavior: 'none',
+          },
+          { idempotencyKey: `${input.idempotencyKey}:apply` },
+        );
+        return success({ status: 'applied' });
+      }
+
+      const created = await this.createQuantityCheckoutSession(input, amountDue);
+      if (isFailure(created)) return created;
       return success({
-        direction: increase ? 'upgrade' : 'downgrade',
-        currentPlanKey: input.planKey,
-        targetPlanKey: input.planKey,
-        amountDue,
-        currency: invoice.currency.toUpperCase(),
-        effectiveAt: now,
-        resumesAtPeriodEnd: false,
-        replacesPendingPlanKey: null,
-        blockedBySchedule: false,
+        status: 'payment_required',
+        checkoutUrl: created.data.url,
+        sessionId: created.data.sessionId,
       });
     } catch (error) {
       return stripeFailure(error);
@@ -698,42 +759,125 @@ export class StripePaymentGateway implements PaymentGateway {
   }
 
   /**
-   * Change the paid seat count at the provider. An increase invoices the
-   * proration now (`always_invoice`); a decrease creates prorations that credit
-   * the next invoice (`create_prorations`). The subscription keeps its billing
-   * anchor: only the quantity moves. The caller writes the pool and the mirror
-   * only after this reports `applied`.
+   * The one-off Checkout Session that pays the prorated delta of an increase.
+   * One inline line item at the provider's previewed amount, the org customer,
+   * and metadata that names the pool, subscription, target and generation the
+   * completion path must verify. Nothing here moves the subscription quantity.
    */
-  async changeQuantity(input: ChangeQuantityInput): Promise<ServiceResult<ChangePlanResult>> {
-    try {
-      const live = await this.resolveLivePoolItem(
-        input.subscriptionId,
-        input.customerId,
-        input.planKey,
-        input.currentPriceId,
-      );
-      if (isFailure(live)) return live;
-      const { item, quantity } = live.data;
+  private async createQuantityCheckoutSession(
+    input: ChangeQuantityInput,
+    amountDue: number,
+  ): Promise<ServiceResult<{ url: string; sessionId: string }>> {
+    const delta = input.targetQuantity - input.currentQuantity;
+    const orgParam = input.owner.type === 'org' ? `&org_id=${input.owner.orgId}` : '';
+    const metadata = {
+      ...ownerMetadata(input.owner),
+      [`${METADATA_PREFIX}_plan_key`]: input.planKey,
+      [`${METADATA_PREFIX}_livemode`]: String(this.livemode),
+      [`${METADATA_PREFIX}_seat_pool_quantity`]: 'increase',
+      [`${METADATA_PREFIX}_seat_pool_id`]: input.poolId,
+      [`${METADATA_PREFIX}_seat_pool_subscription_id`]: input.subscriptionId,
+      [`${METADATA_PREFIX}_seat_pool_target_quantity`]: String(input.targetQuantity),
+      [`${METADATA_PREFIX}_seat_pool_generation`]: String(input.snapshotGeneration),
+    };
 
-      if (quantity === input.targetQuantity) return success({ status: 'applied' });
+    const session = await this.client.checkout.sessions.create(
+      {
+        mode: 'payment',
+        customer: input.customerId,
+        line_items: [
+          {
+            quantity: 1,
+            price_data: {
+              currency: input.currency.toLowerCase(),
+              unit_amount: amountDue,
+              product_data: {
+                name: `${input.planName}: +${delta} ${delta === 1 ? 'seat' : 'seats'}`,
+              },
+            },
+          },
+        ],
+        client_reference_id: ownerId(input.owner),
+        metadata,
+        success_url: `${this.siteUrl()}/manage/seats?session_id={CHECKOUT_SESSION_ID}${orgParam}`,
+        cancel_url: `${this.siteUrl()}/manage/seats?checkout=canceled${orgParam}`,
+        locale: input.locale === 'en' ? 'en' : 'pl',
+        // One clock snapshot with the idempotency keyed session; a retry inside
+        // the same key window sends identical parameters.
+        expires_at: checkoutExpiresAt(this.now().getTime()),
+        allow_promotion_codes: false,
+      },
+      { idempotencyKey: input.idempotencyKey },
+    );
 
-      const increase = input.targetQuantity > quantity;
-      const updated = await this.client.subscriptions.update(
-        input.subscriptionId,
-        {
-          items: [{ id: item.id, quantity: input.targetQuantity }],
-          proration_behavior: increase ? 'always_invoice' : 'create_prorations',
-          // A 3DS increase invoice must not apply the new quantity before payment.
-          payment_behavior: 'pending_if_incomplete',
-          expand: ['latest_invoice'],
-        },
-        { idempotencyKey: input.idempotencyKey },
-      );
+    return this.checkoutSessionResult(session);
+  }
 
-      return this.updateResult(updated);
-    } catch (error) {
-      return stripeFailure(error);
+  /** The live pool item a seat-count preview and change both read first. */
+  private resolveQuantityTarget(input: PreviewQuantityInput) {
+    return this.resolveLivePoolItem(
+      input.subscriptionId,
+      input.customerId,
+      input.planKey,
+      input.currentPriceId,
+    );
+  }
+
+  /**
+   * The reduction: a schedule keeps the current quantity until the item's
+   * period end, then bills the target. Phases replace the subscription's
+   * metadata too, so the owner markers are carried into both of them.
+   */
+  private async scheduleQuantityDecrease(
+    input: ChangeQuantityInput,
+    subscription: Stripe.Subscription,
+    item: Stripe.SubscriptionItem,
+  ): Promise<ServiceResult<ChangeQuantityResult>> {
+    const start = item.current_period_start;
+    const end = item.current_period_end;
+    if (typeof start !== 'number' || typeof end !== 'number') {
+      logError('billing.change_quantity_missing_period', {
+        subscriptionId: input.subscriptionId,
+      });
+      return failure('SERVICE_UNAVAILABLE');
     }
+
+    const schedule = await this.createSchedule({
+      subscriptionId: input.subscriptionId,
+      idempotencyKey: input.idempotencyKey,
+    });
+
+    // Phases replace the phase object, so the owner metadata is carried into
+    // both of them instead of letting Stripe unset it on the active one.
+    const metadata = subscription.metadata;
+
+    await this.client.subscriptionSchedules.update(
+      schedule.id,
+      {
+        end_behavior: 'release',
+        phases: [
+          {
+            start_date: start,
+            end_date: end,
+            items: [{ price: item.price.id, quantity: input.currentQuantity }],
+            proration_behavior: 'none',
+            metadata,
+          },
+          {
+            start_date: end,
+            items: [{ price: item.price.id, quantity: input.targetQuantity }],
+            proration_behavior: 'none',
+            metadata,
+          },
+        ],
+      },
+      { idempotencyKey: `${input.idempotencyKey}:phases:${schedule.id}` },
+    );
+
+    return success({
+      status: 'scheduled',
+      effectiveAt: new Date(end * 1000).toISOString(),
+    });
   }
 
   /**
@@ -770,10 +914,8 @@ export class StripePaymentGateway implements PaymentGateway {
       return failure('SERVICE_UNAVAILABLE');
     }
 
-    if (scheduleIdOf(subscription)) {
-      logError('billing.pool_quantity_scheduled', { subscriptionId });
-      return failure('CONFLICT');
-    }
+    // A pending reduction is a schedule this change releases (or replaces), so
+    // a scheduled pool is a valid starting point; only a cancelling one is not.
 
     // An increase bills seats that vanish at the period end; refuse the change
     // and let the manager reactivate first (#1511 PR4).
@@ -814,7 +956,10 @@ export class StripePaymentGateway implements PaymentGateway {
    * continues under a key that includes the stale id until an active schedule
    * is confirmed.
    */
-  private async createSchedule(input: ChangePlanInput): Promise<Stripe.SubscriptionSchedule> {
+  private async createSchedule(input: {
+    subscriptionId: string;
+    idempotencyKey: string;
+  }): Promise<Stripe.SubscriptionSchedule> {
     let created = await this.client.subscriptionSchedules.create(
       { from_subscription: input.subscriptionId },
       { idempotencyKey: `${input.idempotencyKey}:schedule` },
@@ -1011,7 +1156,10 @@ export class StripePaymentGateway implements PaymentGateway {
       const result = await this.webhookService().reconcileCheckout(session);
       if (isFailure(result)) return result;
 
-      return success({ activated: result.data.activated });
+      return success({
+        activated: result.data.activated,
+        ...(result.data.refunded ? { refunded: true } : {}),
+      });
     } catch (error) {
       return stripeFailure(error);
     }

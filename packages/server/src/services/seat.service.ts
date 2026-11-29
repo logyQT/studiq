@@ -4,14 +4,13 @@ import { wrapService } from '@studiq/server/lib/observability';
 import { getPaymentGateway } from '@studiq/server/lib/payment/payment-gateway.factory';
 import type {
   ChangePlanPreview,
-  ChangePlanResult,
+  ChangeQuantityResult,
   ChangeQuantitySelection,
   PaymentGateway,
   PaymentOwner,
 } from '@studiq/server/lib/payment/payment-gateway';
 import { changeQuantityIdempotencyKey } from '@studiq/server/lib/payment/checkout-timing';
 import {
-  isTotalFloorViolation,
   type PoolSubscription,
   type SeatPoolQuantityRepository,
   seatPoolQuantityRepository,
@@ -55,11 +54,18 @@ export interface SeatPoolView {
   /**
    * The paid count that matches the assignments, or `null` when there is nothing
    * to right-size. A zero target is a cancellation, not a right-size, so an
-   * empty pool never proposes one.
+   * empty pool never proposes one; a reduction already scheduled for that count
+   * is not a new proposal either.
    */
   rightSizeTarget: number | null;
   /** The provider bills fewer seats than are assigned. */
   overAssigned: boolean;
+  /**
+   * A reduction scheduled for `pendingQuantityAt` (display only; the provider
+   * schedule owns the boundary). Null when no reduction is pending.
+   */
+  pendingQuantity: number | null;
+  pendingQuantityAt: string | null;
 }
 
 /** The API shape of one pool row, shared by every read/write path below. */
@@ -68,6 +74,8 @@ function poolView(
   mirror: PoolSubscription | null | undefined,
 ): SeatPoolView {
   const quantity = mirror?.quantity ?? data.total;
+  const pendingQuantity = mirror?.pendingQuantity ?? null;
+  const rightSizeTarget = data.assigned > 0 && data.assigned < data.total ? data.assigned : null;
   return {
     id: data.id,
     planKey: data.plan_key,
@@ -76,8 +84,13 @@ function poolView(
     quantity,
     currentPeriodEnd: mirror?.currentPeriodEnd ?? null,
     cancelAtPeriodEnd: mirror?.cancelAtPeriodEnd ?? false,
-    rightSizeTarget: data.assigned > 0 && data.assigned < data.total ? data.assigned : null,
+    // A reduction already scheduled for the proposed count is not a new
+    // proposal; the page states the pending date instead of offering it again.
+    rightSizeTarget:
+      rightSizeTarget !== null && rightSizeTarget === pendingQuantity ? null : rightSizeTarget,
     overAssigned: quantity < data.assigned,
+    pendingQuantity,
+    pendingQuantityAt: mirror?.pendingQuantityAt ?? null,
   };
 }
 
@@ -235,9 +248,10 @@ export class SeatService {
   }
 
   /**
-   * Read-only amount/date preview of a paid seat-count change (#1511 §4.1).
-   * The amount comes from the provider; a decrease answers a negative amount,
-   * which the dialog presents as a credit on the next invoice.
+   * Read-only amount/date preview of a paid seat-count change (#1511 PR4). An
+   * increase answers the provider's prorated amount due today; a decrease
+   * answers zero and the period end, because the higher count stays until the
+   * renewal. Nothing is written here.
    */
   async previewPoolQuantity(
     ctx: RequestContext,
@@ -251,19 +265,23 @@ export class SeatService {
   }
 
   /**
-   * Apply a paid seat-count change. The provider moves first; the pool total and
-   * the mirror's quantity move only after it reports `applied`, in one statement
-   * fenced on the generation read before the provider call. A 3DS invoice leaves
-   * both rows alone and the webhook settles them when it is paid.
+   * Start a paid seat-count change (#1511 PR4).
+   *
+   * An increase creates hosted Checkout for the prorated delta and writes
+   * nothing here; the payment completion path (return reconcile or webhook)
+   * applies the provider quantity with `proration_behavior: 'none'` and the
+   * fenced pool write. A decrease schedules the reduction for the period end
+   * and only records the display marker; `total` keeps the higher count until
+   * the provider reports the new quantity.
    */
   async changePoolQuantity(
     ctx: RequestContext,
     poolId: string,
     input: ChangePoolQuantityInput,
-  ): Promise<ServiceResult<ChangePlanResult>> {
+  ): Promise<ServiceResult<ChangeQuantityResult>> {
     const resolved = await this.resolveQuantityChange(ctx, poolId, input.total);
     if (isFailure(resolved)) return resolved;
-    const { organizationId, pool, mirror, selection } = resolved.data;
+    const { pool, mirror, selection } = resolved.data;
 
     const changed = await this.gateway().changeQuantity({
       ...selection,
@@ -275,30 +293,42 @@ export class SeatService {
       ),
     });
     if (isFailure(changed)) return changed;
-    if (changed.data.status !== 'applied') return changed;
+
+    if (changed.data.status === 'payment_required') {
+      // The provider released a pending reduction before it created the
+      // checkout, so the old date marker must not survive it.
+      if (mirror) await this.clearPendingReduction(mirror);
+      return changed;
+    }
+
+    if (changed.data.status === 'scheduled') {
+      if (mirror) {
+        const marker = await this.quantities.setPendingQuantity(
+          mirror.subscriptionId,
+          selection.targetQuantity,
+          changed.data.effectiveAt ?? selection.currentPeriodEnd,
+        );
+        if (isFailure(marker)) {
+          // The provider schedule already exists; a failed display marker must
+          // not invite a retry that would create a second schedule.
+          logWarn('billing.pool_pending_quantity_marker_failed', {
+            subscriptionId: mirror.subscriptionId,
+          });
+        }
+      }
+      return changed;
+    }
 
     if (!mirror) {
       // A mock/development pool has no provider subscription; its row is the
       // paid count. Stripe mode refused this case in the resolver, so this arm
       // cannot sell seats the provider never charged for.
-      const writer = this.serviceClient();
-      const { data, error } = await writer
-        .from('org_seat_pools')
-        .update({ total: selection.targetQuantity })
-        .eq('id', pool.id)
-        .eq('organization_id', organizationId)
-        .select('id')
-        .maybeSingle();
-
-      if (error) {
-        if (isTotalFloorViolation(error)) {
-          return failure('UNPROCESSABLE_ENTITY', totalTooSmallDetails());
-        }
-        return toDbFailure(error);
+      const written = await this.quantities.setTotal(pool.id, selection.targetQuantity);
+      if (isFailure(written)) return written;
+      if (written.data === 'below_assigned') {
+        return failure('UNPROCESSABLE_ENTITY', totalTooSmallDetails());
       }
-      // The service client bypasses RLS, so zero rows means the pool is gone:
-      // a deleted row must not be reported as an applied change.
-      if (!data) return failure('NOT_FOUND');
+      if (written.data === 'missing') return failure('NOT_FOUND');
       return changed;
     }
 
@@ -326,7 +356,27 @@ export class SeatService {
       return failure('CONFLICT');
     }
 
+    // The provider no longer schedules the reduction this marker described.
+    await this.clearPendingReduction(mirror);
+
     return changed;
+  }
+
+  /** Drop the display marker of a reduction the provider no longer schedules. */
+  private async clearPendingReduction(mirror: PoolSubscription): Promise<void> {
+    if (mirror.pendingQuantity === null) return;
+
+    // Compare-and-clear on the value this call read, so a concurrent newer
+    // scheduled target is never discarded.
+    const cleared = await this.quantities.clearPendingQuantityIfApplied(
+      mirror.subscriptionId,
+      mirror.pendingQuantity,
+    );
+    if (isFailure(cleared)) {
+      logWarn('billing.pool_pending_quantity_clear_failed', {
+        subscriptionId: mirror.subscriptionId,
+      });
+    }
   }
 
   /**
@@ -371,7 +421,7 @@ export class SeatService {
 
     const { data: plan, error: planError } = await supabase
       .from('subscription_plans')
-      .select('key, price_monthly, currency')
+      .select('key, name, price_monthly, currency')
       .eq('key', pool.plan_key)
       .maybeSingle();
     if (planError) return toDbFailure(planError);
@@ -422,13 +472,16 @@ export class SeatService {
         owner,
         customerId,
         subscriptionId: mirror?.subscriptionId ?? '',
+        poolId: pool.id,
         planKey: pool.plan_key,
+        planName: plan.name,
         currentPriceId: mirror?.priceId ?? '',
         currentQuantity: quantity,
         targetQuantity: total,
         unitAmount: plan.price_monthly,
         currency: plan.currency,
         currentPeriodEnd: mirror?.currentPeriodEnd ?? null,
+        snapshotGeneration: mirror?.snapshotGeneration ?? 0,
       },
     });
   }

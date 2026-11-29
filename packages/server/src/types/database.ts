@@ -240,6 +240,8 @@ export type Database = {
           livemode: boolean;
           organization_id: string | null;
           pending_plan_key: string | null;
+          pending_quantity: number | null;
+          pending_quantity_at: string | null;
           plan_key: string;
           price_id: string;
           purchaser_user_id: string | null;
@@ -268,6 +270,8 @@ export type Database = {
           livemode: boolean;
           organization_id?: string | null;
           pending_plan_key?: string | null;
+          pending_quantity?: number | null;
+          pending_quantity_at?: string | null;
           plan_key: string;
           price_id: string;
           purchaser_user_id?: string | null;
@@ -295,6 +299,8 @@ export type Database = {
           livemode?: boolean;
           organization_id?: string | null;
           pending_plan_key?: string | null;
+          pending_quantity?: number | null;
+          pending_quantity_at?: string | null;
           plan_key?: string;
           price_id?: string;
           purchaser_user_id?: string | null;

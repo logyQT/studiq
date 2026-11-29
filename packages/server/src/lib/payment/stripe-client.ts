@@ -77,6 +77,12 @@ export interface StripeClient {
     ): Promise<Stripe.SubscriptionSchedule>;
     release(id: string): Promise<Stripe.SubscriptionSchedule>;
   };
+  refunds: {
+    create(
+      params: Stripe.RefundCreateParams,
+      options?: StripeRequestOptions,
+    ): Promise<Stripe.Refund>;
+  };
   billingPortal: {
     sessions: {
       create(
@@ -131,6 +137,9 @@ export function createStripeClient(secretKey: string): StripeClient {
       retrieve: (id) => stripe.subscriptionSchedules.retrieve(id),
       update: (id, params, options) => stripe.subscriptionSchedules.update(id, params, options),
       release: (id) => stripe.subscriptionSchedules.release(id),
+    },
+    refunds: {
+      create: (params, options) => stripe.refunds.create(params, options),
     },
     billingPortal: {
       sessions: {
