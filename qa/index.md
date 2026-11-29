@@ -1,4 +1,4 @@
-# Scenario index — 194 cases
+# Scenario index — 195 cases
 
 Prerequisite ids are greppable: `grep -n "EDU-DECK-03" index.md`.
 Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** every id in its Prereqs column.

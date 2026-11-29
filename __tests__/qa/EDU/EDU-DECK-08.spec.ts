@@ -16,7 +16,7 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *   `bun run env:run -- bun scripts/qa-tenant.ts EDU-DECK-08 --fresh`.
  * The spec creates its own personal decks and the topic through the product API.
  *
- * Walk (2026-11-29, fix/deck-view-filter-empty-state @ d40d852cf): a personal deck
+ * Walk (2026-11-29, fix/deck-view-filter-empty-state @ 7dc218cde): a personal deck
  * with one card shows „1 fiszka”; `zz` in „Szukaj fiszek...” draws „Nie znaleziono
  * fiszek dla „zz”” and „Wyczyść filtry” instead of the empty-deck copy; the reset
  * brings the card back and clears the topic filter; a topic with no card draws „Nie
@@ -158,7 +158,6 @@ test.describe('@case:EDU-DECK-08 @area:EDU @prio:P2 deck view names a filter tha
   test('a search or topic filter that hides every card offers a reset, an empty deck keeps the create copy', async ({
     page,
   }) => {
-    test.setTimeout(120_000);
     const tenant = loadTenant(CASE);
     expect(tenant.profile, `${CASE} needs the content tenant profile`).toBe('content');
 

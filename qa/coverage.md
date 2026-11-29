@@ -4,7 +4,7 @@ Every case in `qa/cases/` mapped to the technique that should own it. This is th
 classification, not the scoreboard — what has actually shipped is tracked in `#926`
 (which owns the counts, so this file does not restate a snapshot that goes stale).
 
-- **194 cases**: 176 end-to-end, 10 API-level,
+- **195 cases**: 177 end-to-end, 10 API-level,
   8 manual-owned — four of them carry a partial spec, and all eight are listed
   with the reason automation cannot cover the whole case at the bottom.
 - First pass, generated from each case's front-matter and steps; a case that mixes UI and
@@ -23,7 +23,7 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | --------- | ------: | -----: | -----: | ------: |
 | AUT       |      20 |      0 |      0 |      20 |
 | BIL       |       6 |      0 |      0 |       6 |
-| EDU       |      42 |      0 |      2 |      44 |
+| EDU       |      43 |      0 |      2 |      45 |
 | LIM       |       2 |      1 |      1 |       4 |
 | MGR       |      28 |      0 |      0 |      28 |
 | NFR       |       3 |      0 |      5 |       8 |
