@@ -11,7 +11,8 @@ import { isCi } from '#test/helpers/qa-pointer';
  *
  * 1. `E2E_APP_URL` — the escape hatch, and the only source trusted to name an
  *    app this checkout does not own (a preview deployment, a sibling checkout,
- *    the app a shared-QA pointer names).
+ *    the app a shared-QA pointer names). That app must answer, like every other
+ *    target: Playwright starts no server.
  * 2. `APP_URL` — `env:run` exports it to the command it starts.
  * 3. `.dev/env.json`'s `app.url` — the server this checkout recorded, accepted
  *    only while that record still names a live process of this checkout. The CI
@@ -65,9 +66,9 @@ const CI_APP_URL = 'http://localhost:3000';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 
 const REMEDY = [
-  "To test an app this checkout does not serve (a preview deployment, a sibling checkout, the shared QA pointer's appUrl), set E2E_APP_URL=<url>.",
+  "To test an app this checkout does not serve (a preview deployment, a sibling checkout, the shared QA pointer's appUrl), set E2E_APP_URL=<url>. That app must already answer.",
   "To serve and test this checkout's own app:",
-  '  bun run env:ensure --profile qa',
+  '  bun run env:ensure --profile e2e',
   '  bun run env:run -- bun run test:e2e',
 ].join('\n');
 
@@ -281,6 +282,20 @@ function portLabel(port: number | null): string {
   return port === null ? 'the default port' : `port ${port}`;
 }
 
+/**
+ * A local URL that nothing answers: the run stops before the seed, because
+ * Playwright starts no server. `cause` names the lease or record that disagrees.
+ */
+function nothingAnswers(url: string, port: number | null, cause: string | null): Error {
+  return new Error(
+    [
+      `e2e: refusing to test ${url}: nothing answers on ${portLabel(port)}, and Playwright starts no app server.`,
+      ...(cause === null ? [] : [cause]),
+      REMEDY,
+    ].join('\n'),
+  );
+}
+
 /** The app URL this checkout should test, or null when nothing names one. */
 export function resolveE2eApp(options: E2eAppOptions = {}): ResolvedE2eApp | null {
   const root = options.root ?? process.cwd();
@@ -334,9 +349,10 @@ async function answersOverHttp(url: string): Promise<boolean> {
  * A host that is not this machine is not leased at all: the app has to answer,
  * and the run stops before the seed when it does not.
  *
- * `E2E_APP_URL` is the documented escape hatch and is trusted; when it names a
- * port another checkout leases, the returned `owner` names that checkout so the
- * run can log it.
+ * `E2E_APP_URL` is the documented escape hatch: it may name an app this checkout
+ * does not serve, but that app must answer too, a local one included. When it
+ * names a port another checkout leases, the returned `owner` names that checkout
+ * so the run can log it.
  */
 export async function assertE2eAppTarget(options: E2eAppOptions = {}): Promise<E2eAppTarget> {
   const env = options.env ?? process.env;
@@ -379,30 +395,26 @@ export async function assertE2eAppTarget(options: E2eAppOptions = {}): Promise<E
 
   if (claim.kind === 'foreign') {
     const owner = describeOwner(claim.owner);
-    if (!explicit) {
+    const leased = `is leased to ${owner}, not to this checkout (${canon(root)})`;
+    if (listening) {
+      if (explicit) return { ...resolved, verified: 'explicit', owner: claim.owner };
       throw new Error(
         [
-          `e2e: refusing to test ${resolved.url}: port ${claim.owner.appPort} is leased to ${owner}, not to this checkout (${canon(root)}).`,
-          listening
-            ? 'Something answers there, so Playwright would reuse that build.'
-            : 'Playwright would start a server on a port this checkout does not own.',
+          `e2e: refusing to test ${resolved.url}: port ${claim.owner.appPort} ${leased}.`,
+          "Something answers there, so the run would exercise that checkout's build.",
           REMEDY,
         ].join('\n'),
       );
     }
-    return { ...resolved, verified: 'explicit', owner: claim.owner };
+    throw nothingAnswers(resolved.url, port, `Port ${claim.owner.appPort} ${leased}.`);
   }
 
   if (claim.kind === 'ours') {
     if (listening) return { ...resolved, verified: 'this-checkout-lease' };
-    throw new Error(
-      [
-        `e2e: refusing to test ${resolved.url}: ${portLabel(port)} is this checkout's lease, but nothing answers there.`,
-        "Playwright starts no app server. Start this checkout's app first:",
-        '  bun run env:ensure --profile qa',
-        '  bun run env:serve',
-        'Then run: bun run env:run -- bun run test:e2e',
-      ].join('\n'),
+    throw nothingAnswers(
+      resolved.url,
+      port,
+      `Port ${port} is this checkout's lease, but nothing answers there.`,
     );
   }
 
@@ -423,15 +435,7 @@ export async function assertE2eAppTarget(options: E2eAppOptions = {}): Promise<E
     );
   }
 
-  if (explicit) return { ...resolved, verified: 'explicit' };
-  throw new Error(
-    [
-      `e2e: refusing to start a server for ${resolved.url}: ${portLabel(port)} is not this checkout's lease and nothing answers there.`,
-      ...(staleRecord === null ? [] : [staleRecord]),
-      'Playwright would otherwise start a build on a port this checkout does not own.',
-      REMEDY,
-    ].join('\n'),
-  );
+  throw nothingAnswers(resolved.url, port, staleRecord);
 }
 
 /**

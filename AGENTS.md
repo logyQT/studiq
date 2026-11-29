@@ -810,6 +810,7 @@ A control that is disabled because an action is **not yet** possible stays visib
 | Shared backend                                                 | `@studiq/server/*` → `packages/server/src/*`              | `import { withAuth } from '@studiq/server/lib/with-auth'`                                   |
 | Inside a package (`packages/*`)                                | relative (`./`, `../`) — **within the same package only** | `import { PermissionScope } from './permissions'`                                           |
 | Test-internal (files importing other files under `__tests__/`) | `#test/` → `__tests__/`                                   | `import { before } from '#test/helpers/test-user'`                                          |
+| Root config from a unit test (relative imports are banned)     | `#root/` → repo root                                      | `import config from '#root/playwright.config'`                                              |
 
 - Mixed test files (importing both app + test code): `@/` (or `@studiq/*`) for app modules, `#test/` for test modules — never `./` or `../`.
 - Applies to static imports, side-effect imports (`import './x'`), dynamic imports (`import('./x')`) and `require()`.

@@ -167,7 +167,7 @@ describe('resolveE2eApp precedence', () => {
 describe('assertE2eAppTarget', () => {
   it('refuses outside CI with the env:ensure instruction when nothing names an app', async () => {
     await expect(assertE2eAppTarget(options({}))).rejects.toThrow(
-      /bun run env:ensure --profile qa/,
+      /bun run env:ensure --profile e2e/,
     );
     await expect(assertE2eAppTarget(options({}))).rejects.toThrow(/cannot tell which app to test/);
   });
@@ -199,7 +199,7 @@ describe('assertE2eAppTarget', () => {
 
     await expect(run).rejects.toThrow(/something answers on port 3001/);
     await expect(run).rejects.toThrow(/records that URL, but no live process of this checkout/);
-    await expect(run).rejects.toThrow(/bun run env:ensure --profile qa/);
+    await expect(run).rejects.toThrow(/bun run env:ensure --profile e2e/);
   });
 
   it('refuses a manifest whose live pid belongs to another checkout', async () => {
@@ -233,9 +233,10 @@ describe('assertE2eAppTarget', () => {
   it('refuses another checkout’s lease even when nothing answers there', async () => {
     writeLease('/workspaces/sibling-checkout', 3000, 'feat/sibling');
 
-    await expect(assertE2eAppTarget(options({ APP_URL: SIBLING }, silent))).rejects.toThrow(
-      /Playwright would start a server on a port this checkout does not own/,
-    );
+    const run = assertE2eAppTarget(options({ APP_URL: SIBLING }, silent));
+
+    await expect(run).rejects.toThrow(/nothing answers on port 3000/);
+    await expect(run).rejects.toThrow(/leased to \/workspaces\/sibling-checkout/);
   });
 
   it('lets the registry’s live lease win over a stale manifest that claims the port', async () => {
@@ -257,7 +258,7 @@ describe('assertE2eAppTarget', () => {
     const silentMessage = await refusal(
       assertE2eAppTarget(options({ APP_URL: 'http://localhost' }, silent)),
     );
-    expect(silentMessage).toMatch(/the default port is not this checkout's lease/);
+    expect(silentMessage).toMatch(/nothing answers on the default port/);
 
     const answeringMessage = await refusal(
       assertE2eAppTarget(options({ APP_URL: 'http://localhost' }, answering)),
@@ -267,21 +268,47 @@ describe('assertE2eAppTarget', () => {
     expect(`${silentMessage}\n${answeringMessage}`).not.toMatch(/port null/);
   });
 
-  it("refuses to start a server on a port that is not this checkout's lease", async () => {
-    await expect(assertE2eAppTarget(options({ APP_URL: SIBLING }, silent))).rejects.toThrow(
-      /not this checkout's lease and nothing answers there/,
-    );
+  it('refuses a silent port this checkout does not lease', async () => {
+    const message = await refusal(assertE2eAppTarget(options({ APP_URL: SIBLING }, silent)));
+
+    expect(message).toMatch(/nothing answers on port 3000/);
+    expect(message).toMatch(/Playwright starts no app server/);
   });
 
   it('refuses a silent leased port and names the command that starts the app', async () => {
     writeManifest(LEASED);
     writeLease(root, 3001);
 
-    const run = assertE2eAppTarget(options({}, silent));
+    const message = await refusal(assertE2eAppTarget(options({}, silent)));
 
-    await expect(run).rejects.toThrow(/port 3001 is this checkout's lease, but nothing answers/);
-    await expect(run).rejects.toThrow(/bun run env:serve/);
-    await expect(run).rejects.toThrow(/bun run env:ensure --profile qa/);
+    expect(message).toMatch(/nothing answers on port 3001/);
+    expect(message).toMatch(/Port 3001 is this checkout's lease/);
+    expect(message).toMatch(/bun run env:ensure --profile e2e/);
+    expect(message).not.toMatch(/env:serve/);
+  });
+
+  it('refuses a local explicit E2E_APP_URL that nothing answers on', async () => {
+    const message = await refusal(
+      assertE2eAppTarget(options({ E2E_APP_URL: 'http://localhost:3999' }, silent)),
+    );
+
+    expect(message).toMatch(/refusing to test http:\/\/localhost:3999/);
+    expect(message).toMatch(/nothing answers on port 3999/);
+    expect(message).toMatch(/bun run env:ensure --profile e2e/);
+    expect(message).toMatch(/That app must already answer/);
+
+    await expect(
+      assertE2eAppTarget(options({ E2E_APP_URL: 'http://localhost:3999' }, answering)),
+    ).resolves.toMatchObject({ verified: 'explicit' });
+  });
+
+  it('refuses a silent local explicit URL on another checkout’s leased port', async () => {
+    writeLease('/workspaces/sibling-checkout', 3000, 'feat/sibling');
+
+    const message = await refusal(assertE2eAppTarget(options({ E2E_APP_URL: SIBLING }, silent)));
+
+    expect(message).toMatch(/nothing answers on port 3000/);
+    expect(message).toMatch(/leased to \/workspaces\/sibling-checkout/);
   });
 
   it('trusts an explicit E2E_APP_URL but reports the checkout that leases the port', async () => {

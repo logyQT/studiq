@@ -67,15 +67,15 @@ then the app `.dev/env.json` records. CI alone falls back to `http://localhost:3
 its runner serves.
 
 A local run needs this checkout's app already up: start it with
-`bun run env:ensure --profile qa`, or run `bun run env:serve` after a build. With the app
-down, the run refuses before the seed, names that command and starts nothing. Outside CI, a
-run that resolves no URL stops with the same instruction, and a URL that answers on a port
-another checkout leases stops the run and names that checkout (#1601). The manifest is a
-record, not a lease: it proves a port only while its `app.serving` is true, its `app.pid` is
-alive and that process works inside this checkout; otherwise the registry lease decides.
-`E2E_APP_URL` is the escape hatch: it is trusted, so it can name a preview deployment or a
-sibling checkout on purpose. That app must already answer, because Playwright starts no
-server.
+`bun run env:ensure --profile e2e`, which builds, serves and seeds this checkout's e2e
+tenants. With the app down, the run refuses before the seed, names that command and starts
+nothing. Outside CI, a run that resolves no URL stops with the same instruction, a local URL
+that nothing answers on is a refusal, and a URL that answers on a port another checkout leases
+stops the run and names that checkout (#1601). The manifest is a record, not a lease: it
+proves a port only while its `app.serving` is true, its `app.pid` is alive and that process
+works inside this checkout; otherwise the registry lease decides. `E2E_APP_URL` is the escape
+hatch: it can name a preview deployment or a sibling checkout on purpose, but that app must
+answer too, because Playwright starts no server.
 
 ## Running Tests
 
