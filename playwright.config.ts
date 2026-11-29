@@ -1,5 +1,22 @@
 import { devices } from '@playwright/test';
+import { isLocalAppUrl, resolveE2eApp, urlPort } from '#test/helpers/e2e-app-url';
 import { defineSuiteConfig, e2eWorkers } from './playwright/base';
+
+/**
+ * The app this suite tests — this checkout's leased URL, never a hardcoded
+ * `:3000` (#1601). Resolved leniently here: knip's Playwright plugin loads this
+ * config, so the refusal belongs to `globalSetup`, and an unresolved run starts
+ * no server at all.
+ */
+const app = resolveE2eApp();
+/**
+ * The URL this config starts a server for, or null. A remote app (the documented
+ * preview escape hatch) must answer by itself: Playwright cannot build for a host
+ * that is not this machine, so a `webServer` entry would only burn its 300 s
+ * timeout before the first spec.
+ */
+const servableUrl = app !== null && isLocalAppUrl(app.url) ? app.url : null;
+const appPort = servableUrl === null ? null : urlPort(servableUrl);
 
 /**
  * See https://playwright.dev/docs/test-configuration.
@@ -20,7 +37,7 @@ export default defineSuiteConfig({
   reporter: 'html',
 
   use: {
-    baseURL: 'http://localhost:3000',
+    baseURL: app?.url,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
   },
@@ -49,14 +66,22 @@ export default defineSuiteConfig({
   // `bun run start` inherits the contract. With the server down and no contract,
   // `bun run start` 500s.
   webServer:
-    process.env.E2E_SKIP_WEB_WS === '1'
+    process.env.E2E_SKIP_WEB_WS === '1' || servableUrl === null
       ? []
       : [
           {
             command: 'bun run env:build --no-slot && bun run start',
-            url: 'http://localhost:3000',
+            url: servableUrl,
             reuseExistingServer: !process.env.CI,
             timeout: 300 * 1000,
+            // `next start` binds `PORT`, which this checkout's environment does
+            // not export (`env:ensure`/`env:run` export `APP_PORT`). Without
+            // these two the fallback server would bind 3000 while Playwright
+            // polls the leased URL.
+            env: {
+              ...(appPort === null ? {} : { PORT: String(appPort) }),
+              APP_URL: servableUrl,
+            },
           },
         ],
 });

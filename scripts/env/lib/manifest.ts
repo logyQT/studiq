@@ -71,7 +71,11 @@ export interface ManifestCheckout {
 }
 
 export interface ManifestApp {
-  /** The leased URL when neither `APP_PORT` nor `APP_URL` is set, else the resolved one. */
+  /**
+   * This checkout's app URL as the writing command resolved it. `env:build`
+   * records the lease rather than an inherited `APP_URL`, because a build binds
+   * no listener; the serving commands record their resolved contract.
+   */
   url: string;
   port: number;
   /** Whether this checkout's recorded server is alive right now. */
