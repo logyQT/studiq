@@ -679,6 +679,9 @@ describe('SeatService', () => {
     it('refuses a Stripe pool with no mirror as 409 and writes nothing', async () => {
       gateway = asJson<PaymentGateway>({ ...gateway, driver: 'stripe' });
       seedPool(5, 1);
+      // A benign write chain: the refusal must fail on its assertion, not on a
+      // mock that a removed guard never asked for.
+      mock.from.mockReturnValue(chain(null));
 
       const result = await service.changePoolQuantity(ctx, 'pool-1', { total: 3 });
 
