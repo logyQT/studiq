@@ -553,15 +553,17 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
           '`bun run env:run -- bunx vitest run __tests__/integration/student-insights-rpc.test.ts`',
       );
     }
-    const policyStart = MIGRATION_SOURCE.indexOf(
-      'DROP POLICY IF EXISTS "Answered question topic links"',
+    const predicateStart = MIGRATION_SOURCE.indexOf(
+      'CREATE OR REPLACE FUNCTION public.rls_caller_answered_question',
     );
     const policyCreated = MIGRATION_SOURCE.indexOf('CREATE POLICY "Answered question topic links"');
-    if (policyStart < 0 || policyCreated < 0) {
+    if (predicateStart < 0 || policyCreated < 0) {
       throw new Error(`${MIGRATION} no longer creates the answered-question topic link policy`);
     }
-    const policy = MIGRATION_SOURCE.slice(
-      policyStart,
+    // The tail from the predicate's CREATE through the policy's end carries the predicate's
+    // REVOKE/GRANT too, so a fresh database never keeps the default PUBLIC execute.
+    const sealDefinition = MIGRATION_SOURCE.slice(
+      predicateStart,
       statementEnd(MIGRATION_SOURCE, policyCreated),
     );
 
@@ -571,8 +573,7 @@ describe('get_student_insights keeps a sealed practice answer (#1605)', () => {
       // and its CREATE.
       await sql.begin(async (tx) => {
         await tx.unsafe(latestShippedFunction('get_student_insights'));
-        await tx.unsafe(latestShippedFunction('rls_caller_answered_question'));
-        await tx.unsafe(policy);
+        await tx.unsafe(sealDefinition);
       });
     } finally {
       await sql.end();
