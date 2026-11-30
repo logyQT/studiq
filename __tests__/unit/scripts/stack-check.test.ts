@@ -43,7 +43,7 @@ case "$1 $2" in
     [ -f "$GH_DIR/$pr.checks.json" ] || { echo "no checks fixture for $pr" >&2; exit 1; }
     cat -- "$GH_DIR/$pr.checks.json"
     # Real gh exits 1 when a check failed; the script must read the JSON.
-    if jq -e 'any(.[]; .state == "FAILURE")' "$GH_DIR/$pr.checks.json" >/dev/null; then exit 1; fi
+    if jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' "$GH_DIR/$pr.checks.json" >/dev/null; then exit 1; fi
     ;;
   *)
     echo "unexpected gh call: $*" >&2
@@ -61,6 +61,7 @@ type PrOptions = {
   decision?: string | null;
   reviews?: Review[];
 };
+type Check = { name: string; state: string; bucket: string };
 
 function commit(repo: string, message: string): void {
   git(repo, 'commit', '-q', '--allow-empty', '-m', message);
@@ -124,14 +125,21 @@ describe('scripts/stack-check', () => {
       writeFileSync(join(ghDir, `${pr}.json`), `${JSON.stringify(document, null, 2)}\n`);
     };
 
-    const writeChecks = (pr: string, checks: Array<{ name: string; state: string }>) => {
+    const writeChecks = (pr: string, checks: Check[]) => {
       writeFileSync(join(ghDir, `${pr}.checks.json`), `${JSON.stringify(checks)}\n`);
+    };
+
+    // The raw writer states a payload gh could actually print: a warning line
+    // before the JSON, or an object where an array belongs.
+    const writeRaw = (name: string, content: string) => {
+      writeFileSync(join(ghDir, name), content);
     };
 
     return {
       repo,
       writePr,
       writeChecks,
+      writeRaw,
       sha: (ref: string) => git(repo, 'rev-parse', ref),
       run: (args: string[]) =>
         spawnSync('bash', [STACK_SCRIPT, ...args], { cwd: repo, encoding: 'utf8', env }),
@@ -157,8 +165,9 @@ describe('scripts/stack-check', () => {
     t.writePr('102', { base: 'feat/a', head: 'feat/b', sha: b });
     t.writePr('103', { base: 'feat/b', head: 'feat/c', sha: c });
     t.writeChecks('101', [
-      { name: 'checks', state: 'SUCCESS' },
-      { name: 'integration', state: 'SUCCESS' },
+      { name: 'checks', state: 'SUCCESS', bucket: 'pass' },
+      { name: 'integration', state: 'SUCCESS', bucket: 'pass' },
+      { name: 'docs', state: 'SKIPPED', bucket: 'skipping' },
     ]);
     return { a, b, c };
   }
@@ -212,8 +221,8 @@ describe('scripts/stack-check', () => {
     const t = setup();
     const { a } = linearStack(t);
     t.writeChecks('101', [
-      { name: 'checks', state: 'SUCCESS' },
-      { name: 'integration', state: 'FAILURE' },
+      { name: 'checks', state: 'SUCCESS', bucket: 'pass' },
+      { name: 'integration', state: 'FAILURE', bucket: 'fail' },
     ]);
 
     const result = t.run(['101', '102', '103']);
@@ -222,15 +231,42 @@ describe('scripts/stack-check', () => {
     expect(result.stderr).toContain(`#101: check failed at head ${a.slice(0, 8)}: integration`);
   });
 
-  it('fails the bottom PR while a check is still running', () => {
+  it('fails a check whose state is outside the known lists but whose bucket is fail', () => {
     const t = setup();
     const { a } = linearStack(t);
-    t.writeChecks('101', [{ name: 'checks', state: 'IN_PROGRESS' }]);
+    t.writeChecks('101', [
+      { name: 'checks', state: 'SUCCESS', bucket: 'pass' },
+      { name: 'deploy', state: 'STARTUP_FAILURE', bucket: 'fail' },
+    ]);
 
     const result = t.run(['101', '102', '103']);
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(`#101: 1 check(s) still running at head ${a.slice(0, 8)}`);
+    expect(result.stderr).toContain(`#101: check failed at head ${a.slice(0, 8)}: deploy`);
+  });
+
+  it('fails the bottom PR while a check is still running', () => {
+    const t = setup();
+    const { a } = linearStack(t);
+    t.writeChecks('101', [{ name: 'checks', state: 'IN_PROGRESS', bucket: 'pending' }]);
+
+    const result = t.run(['101', '102', '103']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      `#101: 1 check(s) not green at head ${a.slice(0, 8)}: checks (pending)`,
+    );
+  });
+
+  it('fails the bottom PR when no check is reported', () => {
+    const t = setup();
+    const { a } = linearStack(t);
+    t.writeChecks('101', []);
+
+    const result = t.run(['101', '102', '103']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`#101: no checks reported at head ${a.slice(0, 8)}`);
   });
 
   it('fails a PR whose review requests changes', () => {
@@ -268,6 +304,81 @@ describe('scripts/stack-check', () => {
     expect(result.stderr).toContain(
       `#101: approval is for ${earlier.slice(0, 8)}, not for head ${a.slice(0, 8)}`,
     );
+  });
+
+  it('fails when gh cannot read the PR, naming the reason', () => {
+    const t = setup();
+
+    const result = t.run(['101']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('#101: could not read the PR from gh: no pr fixture for 101');
+  });
+
+  it('fails when the PR payload has no base branch', () => {
+    const t = setup();
+    const a = t.sha('feat/a');
+    t.writePr('101', { base: '', head: 'feat/a', sha: a });
+
+    const result = t.run(['101']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('#101: gh returned no base branch, head branch or head sha');
+  });
+
+  it('fails when gh prints a warning line before the PR JSON', () => {
+    const t = setup();
+    const a = t.sha('feat/a');
+    const document = {
+      baseRefName: 'main',
+      headRefName: 'feat/a',
+      headRefOid: a,
+      reviewDecision: 'APPROVED',
+      latestReviews: [{ state: 'APPROVED', commit: { oid: a } }],
+    };
+    t.writeRaw('101.json', `warning: ignoring untrusted repository\n${JSON.stringify(document)}\n`);
+
+    const result = t.run(['101']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('#101: could not read the PR from gh');
+  });
+
+  it('fails when the head branch is gone from origin', () => {
+    const t = setup();
+    const a = t.sha('feat/a');
+    t.writePr('101', { base: 'main', head: 'feat/gone', sha: a });
+
+    const result = t.run(['101']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      "#101: could not fetch 'feat/gone' from origin (branch deleted after merge?)",
+    );
+  });
+
+  it('fails when gh cannot report the checks, naming the reason', () => {
+    const t = setup();
+    const a = t.sha('feat/a');
+    t.writePr('101', { base: 'main', head: 'feat/a', sha: a });
+
+    const result = t.run(['101']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(
+      '#101: could not read checks from gh: no checks fixture for 101',
+    );
+  });
+
+  it('fails when the checks payload is not an array', () => {
+    const t = setup();
+    linearStack(t);
+    t.writeRaw('101.checks.json', '{"message":"API rate limit exceeded"}\n');
+
+    const result = t.run(['101', '102', '103']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('#101: could not read checks from gh');
   });
 
   it.each([

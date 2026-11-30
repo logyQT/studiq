@@ -14,12 +14,10 @@
 # Exit codes: 0 every condition holds, 1 a condition failed, 2 bad usage.
 set -euo pipefail
 
-BASE_BRANCH=${BASE_BRANCH:-main}
-
 usage() {
   {
     echo "usage: $0 <pr> [<pr> ...]"
-    echo "  PRs in landing order, bottom first (bottom base: $BASE_BRANCH)"
+    echo "  PRs in landing order, bottom first (bottom base: main)"
   } >&2
   exit 2
 }
@@ -29,12 +27,15 @@ fail() { # fail <pr> <condition>
   exit 1
 }
 
+# The first line of a captured stderr file, so a gh or git reason reaches the
+# message without turning it into a paragraph.
+first_line() { head -n 1 "$1" 2>/dev/null || true; }
+
 [ $# -ge 1 ] || usage
 
 for arg in "$@"; do
   case "$arg" in
     '' | *[!0-9]*) usage ;;
-    -*) usage ;;
   esac
 done
 
@@ -43,8 +44,19 @@ prev_branch=''
 prev_sha=''
 
 for pr in "$@"; do
-  meta=$(gh pr view "$pr" --json baseRefName,headRefName,headRefOid,reviewDecision,latestReviews 2>/dev/null) \
-    || fail "$pr" "could not read the PR from gh"
+  stderr_file=$(mktemp)
+  if ! meta=$(gh pr view "$pr" --json baseRefName,headRefName,headRefOid,reviewDecision,latestReviews 2>"$stderr_file"); then
+    reason=$(first_line "$stderr_file")
+    rm -f "$stderr_file"
+    fail "$pr" "could not read the PR from gh${reason:+: $reason}"
+  fi
+  rm -f "$stderr_file"
+  # A warning line before the JSON would make every later jq call exit 4 under
+  # `set -e`; validate once and report a condition instead. An empty payload is
+  # not a valid answer either: jq accepts empty input and prints nothing.
+  if [ -z "$meta" ] || ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"$meta"; then
+    fail "$pr" "could not read the PR from gh"
+  fi
 
   base=$(jq -r '.baseRefName // empty' <<<"$meta")
   head=$(jq -r '.headRefName // empty' <<<"$meta")
@@ -56,7 +68,7 @@ for pr in "$@"; do
 
   # 1. The base is the branch this PR stacks on: `main` at the bottom, the
   # previous PR's head above it.
-  want=$BASE_BRANCH
+  want=main
   if [ -n "$prev_branch" ]; then want=$prev_branch; fi
   if [ "$base" != "$want" ]; then
     if [ -n "$prev_pr" ]; then
@@ -67,7 +79,13 @@ for pr in "$@"; do
 
   # 2. The head below is an ancestor of this head. The shas come from `gh`; the
   # fetch makes them present even when no local branch carries them.
-  git fetch --quiet origin "$head" || fail "$pr" "could not fetch '$head' from origin"
+  stderr_file=$(mktemp)
+  if ! git fetch --quiet origin "$head" 2>"$stderr_file"; then
+    reason=$(first_line "$stderr_file")
+    rm -f "$stderr_file"
+    fail "$pr" "could not fetch '$head' from origin (branch deleted after merge?)${reason:+: $reason}"
+  fi
+  rm -f "$stderr_file"
   if [ -n "$prev_sha" ]; then
     status=0
     git merge-base --is-ancestor "$prev_sha" "$sha" || status=$?
@@ -79,25 +97,31 @@ for pr in "$@"; do
   fi
 
   # 3. Status checks block a merge into `main` only, because the `main` ruleset
-  # covers the default branch and no other base has a required set. A failed or
-  # still-running non-required leg blocks the stack too: the queue waits for it
-  # as well, so a report of "green" must not hide it.
-  if [ "$base" = "$BASE_BRANCH" ]; then
-    checks=$(gh pr checks "$pr" --json name,state 2>/dev/null || true)
-    jq -e 'type == "array"' >/dev/null 2>&1 <<<"$checks" \
-      || fail "$pr" "could not read checks from gh"
+  # covers the default branch and no other base has a required set. The decision
+  # reads `bucket`, not `state`: GitHub adds states (STARTUP_FAILURE,
+  # ACTION_REQUIRED, STALE, REQUESTED), and a list of known states lets an
+  # unknown one read as green.
+  if [ "$base" = main ]; then
+    stderr_file=$(mktemp)
+    checks=$(gh pr checks "$pr" --json name,state,bucket 2>"$stderr_file" || true)
+    reason=$(first_line "$stderr_file")
+    rm -f "$stderr_file"
+    if [ -z "$checks" ] || ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$checks"; then
+      fail "$pr" "could not read checks from gh${reason:+: $reason}"
+    fi
 
     count=$(jq 'length' <<<"$checks")
     if [ "$count" -eq 0 ]; then fail "$pr" "no checks reported at head ${sha:0:8}"; fi
 
-    broken=$(jq -r '[.[] | select(.state == "FAILURE" or .state == "CANCELLED" or .state == "TIMED_OUT" or .state == "ERROR") | .name] | join(", ")' <<<"$checks")
+    broken=$(jq -r '[.[] | select(.bucket == "fail" or .bucket == "cancel") | .name] | join(", ")' <<<"$checks")
     if [ -n "$broken" ]; then
       fail "$pr" "check failed at head ${sha:0:8}: $broken"
     fi
 
-    pending=$(jq '[.[] | select(.state == "IN_PROGRESS" or .state == "QUEUED" or .state == "PENDING" or .state == "WAITING" or .state == "EXPECTED")] | length' <<<"$checks")
-    if [ "$pending" -ne 0 ]; then
-      fail "$pr" "$pending check(s) still running at head ${sha:0:8}"
+    notgreen=$(jq -r '[.[] | select(.bucket != "pass" and .bucket != "skipping") | "\(.name) (\(.bucket // "unknown"))"] | join(", ")' <<<"$checks")
+    if [ -n "$notgreen" ]; then
+      notgreen_count=$(jq '[.[] | select(.bucket != "pass" and .bucket != "skipping")] | length' <<<"$checks")
+      fail "$pr" "$notgreen_count check(s) not green at head ${sha:0:8}: $notgreen"
     fi
   fi
 

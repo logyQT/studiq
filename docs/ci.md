@@ -64,10 +64,11 @@ bun run stack:check -- 1400 1401 1402   # PRs in landing order, bottom first
 For each PR, bottom-up, it checks four things. The base is the branch below it
 (`main` for the bottom PR). The head below is an ancestor of this head, compared
 with `git merge-base --is-ancestor` after `git fetch origin <head>`, so no local
-branch is required. The bottom PR's checks are green at the current head, with
-nothing failed and nothing still running; the `main` ruleset covers only the
-default branch, so an upper PR is not checked. The review does not request
-changes, and an approval counts only for the commit it was given at
+branch is required. The bottom PR's checks are green at the current head: every
+reported check's `bucket` is `pass` or `skipping`, and a PR with no reported
+check fails, so an empty list cannot read as green. The `main` ruleset covers
+only the default branch, so an upper PR is not checked. The review does not
+request changes, and an approval counts only for the commit it was given at
 (`latestReviews` matched against `headRefOid`), because GitHub can keep
 `APPROVED` after a push.
 
