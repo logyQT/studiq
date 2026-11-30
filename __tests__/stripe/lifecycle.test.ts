@@ -337,16 +337,12 @@ describe.skipIf(!sandboxEnabled)(
      * This helper does not do that, and does not prove Stripe's session state.
      * It confirms a real test-mode PaymentIntent for the session's amount and
      * returns a copy of the session whose `payment_status: 'paid'` and
-     * `payment_intent` are supplied by the test. When `withInvoice` is true it
-     * also creates a real one-off invoice for the same amount and marks it paid
-     * out of band, then names it on the copy, because Stripe creates the
-     * session's own invoice only when the hosted page completes it. The browser
-     * canary covers the session Stripe completes itself.
+     * `payment_intent` are supplied by the test. The browser canary covers the
+     * session Stripe completes itself, invoice included.
      */
     async function payDeltaSession(
       session: Stripe.Checkout.Session,
       customerId: string,
-      withInvoice = false,
     ): Promise<Stripe.Checkout.Session> {
       if (typeof session.amount_total !== 'number' || session.amount_total <= 0) {
         throw new Error(`session ${session.id} has no payable amount`);
@@ -362,44 +358,11 @@ describe.skipIf(!sandboxEnabled)(
         metadata: { studiq_sandbox_session: session.id },
       });
 
-      const invoice = withInvoice ? await supplyPaidInvoice(session, customerId) : null;
-
       return asJson<Stripe.Checkout.Session>({
         ...session,
         payment_status: 'paid',
         payment_intent: intent.id,
-        ...(invoice ? { invoice: invoice.id } : {}),
       });
-    }
-
-    /**
-     * A real one-off invoice for the delta amount, paid out of band. Stripe
-     * creates the session's invoice at hosted completion, which the API cannot
-     * drive; this stands in for that document so the history row's
-     * `stripe_invoice_id` names a retrievable paid invoice.
-     */
-    async function supplyPaidInvoice(
-      session: Stripe.Checkout.Session,
-      customerId: string,
-    ): Promise<Stripe.Invoice> {
-      const amount = session.amount_total;
-      if (typeof amount !== 'number' || amount <= 0) {
-        throw new Error(`session ${session.id} has no invoice amount`);
-      }
-      const draft = await stripe.invoices.create({
-        customer: customerId,
-        auto_advance: false,
-        metadata: { studiq_sandbox_session: session.id },
-      });
-      await stripe.invoiceItems.create({
-        customer: customerId,
-        invoice: draft.id,
-        amount,
-        currency: session.currency ?? 'pln',
-        description: 'Sandbox plan upgrade delta',
-      });
-      await stripe.invoices.finalizeInvoice(draft.id);
-      return stripe.invoices.pay(draft.id, { paid_out_of_band: true });
     }
 
     async function cleanupFixture(fixture: {
@@ -504,7 +467,7 @@ describe.skipIf(!sandboxEnabled)(
 
         const session = await stripe.checkout.sessions.retrieve(sessionId);
         expect(session.amount_total).toBe(preview.data.amountDue);
-        const paidSession = await payDeltaSession(session, fixture.customer.id, true);
+        const paidSession = await payDeltaSession(session, fixture.customer.id);
 
         const completion = await webhookService.reconcileCheckout(paidSession);
         expect(completion.success, JSON.stringify(completion)).toBe(true);
@@ -525,8 +488,9 @@ describe.skipIf(!sandboxEnabled)(
         expect(await profilePlan()).toBe(lastPlan.key);
         expect((await mirrorRow(fixture.subscription.id)).plan_key).toBe(lastPlan.key);
 
-        // One history row for the delta, keyed by the session, naming the paid
-        // one-off invoice for the same amount the preview quoted.
+        // One history row for the delta, keyed by the session, for the amount
+        // the preview quoted. The one-off invoice is the browser canary's
+        // proof: Stripe creates it only when the hosted page completes.
         const deltaRows = (await paymentRows()).filter(
           (row) => row.stripe_checkout_session_id === sessionId,
         );
@@ -536,11 +500,6 @@ describe.skipIf(!sandboxEnabled)(
           provider: 'stripe',
           status: 'paid',
         });
-        const deltaInvoiceId = deltaRows[0]?.stripe_invoice_id;
-        expect(deltaInvoiceId, 'the delta payment names a one-off invoice').toBeTruthy();
-        const deltaInvoice = await stripe.invoices.retrieve(deltaInvoiceId!);
-        expect(deltaInvoice.status).toBe('paid');
-        expect(deltaInvoice.amount_paid).toBe(preview.data.amountDue);
 
         const applyCalls = updateCalls.filter(
           (call) =>

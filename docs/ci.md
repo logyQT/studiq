@@ -108,7 +108,10 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
   PR carries the `payments` label, or the diff touches the payment surface:
   `packages/server/src/lib/payment/**`, `services/stripe-webhook.service.ts`,
   `services/billing.service.ts`, `controllers/stripe*`, `controllers/billing*`,
-  `apps/web/src/components/checkout/**`, or the suite itself. It is **not** a
+  `apps/web/src/components/checkout/**`, `apps/web/src/components/billing/**`,
+  `apps/web/src/lib/billing-*.ts`, the `apps/web/src/app/(frontend)/billing/**`
+  page, the `apps/web/src/app/(backend)/api/v1/billing/**` and
+  `api/v1/stripe/**` routes, or the suite itself. It is **not** a
   required context, so an ordinary PR never waits for Stripe.
 - `qa-suite` — one runner per shard from `scope.qa_shards`; the `qa-suite-gate`
   job reports the required `qa-suite` context over the shards that ran.
@@ -140,7 +143,9 @@ mock driver.
 - The job runs on `schedule`, `workflow_dispatch`, a PR labelled `payments`, or
   a PR that changes the payment surface (`packages/server/src/lib/payment/**`,
   the Stripe webhook and billing services, the Stripe/billing controllers, the
-  checkout component, or `__tests__/stripe/**`).
+  checkout and billing components, `apps/web/src/lib/billing-*.ts`, the
+  `billing` page, the `api/v1/billing/**` and `api/v1/stripe/**` routes, or
+  `__tests__/stripe/**`).
 - The secret is `STRIPE_SANDBOX_SECRET_KEY` (Actions → Secrets → Secrets). It is
   passed only to the steps that read it. The suite accepts only a full
   `sk_test_...` secret key; a live key, a restricted `rk_test_...` key or a
@@ -148,9 +153,13 @@ mock driver.
 - Optional variables: `STRIPE_SANDBOX_PRODUCT_TAX_CODE` (the Managed Payments
   product tax code), `STRIPE_SANDBOX_PORTAL_CONFIGURATION_ID` (the app's boot
   check; a `bpc_...` placeholder is enough for the canary), and
-  `STRIPE_SANDBOX_BROWSER=true` to run the hosted-page canary. With the browser
-  flag on, `STRIPE_SANDBOX_APP_URL` is required (the job fails without it) and
-  must equal the app's own site URL, because Stripe returns the browser there.
+  `STRIPE_SANDBOX_BROWSER=true` to run the hosted-page canary.
+- `STRIPE_SANDBOX_APP_URL` is the one value that decides the app origin. When
+  the repository variable is unset the job uses `http://localhost:3000`, and it
+  rejects a value that is not a bare `http(s)://host[:port]` origin. The served
+  port and the app's `NEXT_PUBLIC_SITE_URL` derive from it, so the app the job
+  starts and the URL Stripe returns the browser to cannot drift apart. A browser
+  run needs an explicit port in the value, because the job serves the app there.
 - The canary uses two namespaces: `STRIPE_SANDBOX_*` configures the test (the
   key, the opt-in, the app URL); `STRIPE_*` configures the app it drives
   (`PAYMENT_DRIVER=stripe`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
@@ -393,15 +402,15 @@ GitHub: **Settings → Secrets and variables → Actions → Variables**.
 
 Variables are plaintext and **not masked**. Never put a secret in this tab.
 
-| Name                                     | Default         | Effect                                                                                                        |
-| ---------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------- |
-| `PR_SIZE_ENFORCE`                        | unset (`false`) | `pr-triage` fails an over-budget PR unless it carries `size:exception`. Must be the literal string `true`.    |
-| `PR_SIZE_LIMIT`                          | `400`           | Reviewable-line budget passed to `scripts/pr-triage.ts` as `--limit`. Positive integer; set `300` to tighten. |
-| `STRIPE_SANDBOX_ENABLED`                 | unset (`false`) | Opt in to the dedicated Stripe sandbox job. Must be the literal string `true`.                                |
-| `STRIPE_SANDBOX_BROWSER`                 | unset (`false`) | Also run the one hosted Checkout browser canary. Must be the literal string `true`.                           |
-| `STRIPE_SANDBOX_APP_URL`                 | unset           | The app the browser canary drives, and its site URL. Required when `STRIPE_SANDBOX_BROWSER=true`.             |
-| `STRIPE_SANDBOX_PRODUCT_TAX_CODE`        | unset           | Managed Payments product tax code passed to the suite's idempotent bootstrap.                                 |
-| `STRIPE_SANDBOX_PORTAL_CONFIGURATION_ID` | unset           | A `bpc_...` value for the browser canary's app boot check.                                                    |
+| Name                                     | Default                         | Effect                                                                                                                                         |
+| ---------------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PR_SIZE_ENFORCE`                        | unset (`false`)                 | `pr-triage` fails an over-budget PR unless it carries `size:exception`. Must be the literal string `true`.                                     |
+| `PR_SIZE_LIMIT`                          | `400`                           | Reviewable-line budget passed to `scripts/pr-triage.ts` as `--limit`. Positive integer; set `300` to tighten.                                  |
+| `STRIPE_SANDBOX_ENABLED`                 | unset (`false`)                 | Opt in to the dedicated Stripe sandbox job. Must be the literal string `true`.                                                                 |
+| `STRIPE_SANDBOX_BROWSER`                 | unset (`false`)                 | Also run the one hosted Checkout browser canary. Must be the literal string `true`.                                                            |
+| `STRIPE_SANDBOX_APP_URL`                 | unset (`http://localhost:3000`) | The app origin the canary drives and the job serves. Its port and `NEXT_PUBLIC_SITE_URL` derive from it; a browser run needs an explicit port. |
+| `STRIPE_SANDBOX_PRODUCT_TAX_CODE`        | unset                           | Managed Payments product tax code passed to the suite's idempotent bootstrap.                                                                  |
+| `STRIPE_SANDBOX_PORTAL_CONFIGURATION_ID` | unset                           | A `bpc_...` value for the browser canary's app boot check.                                                                                     |
 
 `PR_SIZE_ENFORCE` only blocks a merge when the `pr-triage` check is also
 required in the `main` ruleset. A non-numeric `PR_SIZE_LIMIT` is ignored with a

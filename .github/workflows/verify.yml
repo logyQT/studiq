@@ -114,9 +114,10 @@ jobs:
           # The Stripe sandbox job is never required and is gated on the
           # repository variable as well; this only narrows a PR to the payment
           # surface it can actually change. Schedule/dispatch runs it. The
-          # surface includes the webhook/completion path and the billing page's
-          # checkout component: a regression there breaks the money path just
-          # as surely as one in lib/payment.
+          # surface includes the webhook/completion path, the billing page and
+          # its checkout component, the billing/stripe API routes and the
+          # billing helpers: a regression there breaks the money path just as
+          # surely as one in lib/payment.
           if [ -z "$base" ]; then
             echo "payments=true" >> "$GITHUB_OUTPUT"
           fi
@@ -126,7 +127,7 @@ jobs:
             # app/QA filters below never see only one side of a rename.
             changed=$(git diff --no-renames --name-only "origin/$base...HEAD")
             echo "changed files:"; echo "$changed"
-            if grep -qE '^(packages/server/src/lib/payment/|packages/server/src/services/stripe-webhook\.service\.ts|packages/server/src/services/billing\.service\.ts|packages/server/src/controllers/stripe[^/]*\.ts|packages/server/src/controllers/billing[^/]*\.ts|apps/web/src/components/checkout/|__tests__/stripe/|vitest\.stripe\.config\.ts)' <<< "$changed"; then
+            if grep -qE '^(packages/server/src/lib/payment/|packages/server/src/services/stripe-webhook\.service\.ts|packages/server/src/services/billing\.service\.ts|packages/server/src/controllers/stripe[^/]*\.ts|packages/server/src/controllers/billing[^/]*\.ts|apps/web/src/components/checkout/|apps/web/src/components/billing/|apps/web/src/app/\(frontend\)/billing/|apps/web/src/app/\(backend\)/api/v1/billing/|apps/web/src/app/\(backend\)/api/v1/stripe/|apps/web/src/lib/billing-|__tests__/stripe/|vitest\.stripe\.config\.ts)' <<< "$changed"; then
               echo "payments=true" >> "$GITHUB_OUTPUT"
             else
               echo "payments=false" >> "$GITHUB_OUTPUT"
@@ -557,6 +558,11 @@ jobs:
       APP_ENV: test
       PAYMENT_DRIVER: stripe
       OTEL_SDK_DISABLED: 'true'
+      # One value decides the app origin: the repository variable, defaulting to
+      # the local runner. The validation step derives APP_PORT from it and the
+      # build inlines it as NEXT_PUBLIC_SITE_URL, so the port the job serves and
+      # the URL Stripe returns the browser to cannot drift apart.
+      STRIPE_SANDBOX_APP_URL: ${{ vars.STRIPE_SANDBOX_APP_URL || 'http://localhost:3000' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -567,7 +573,6 @@ jobs:
         env:
           STRIPE_SANDBOX_SECRET_KEY: ${{ secrets.STRIPE_SANDBOX_SECRET_KEY }}
           STRIPE_SANDBOX_BROWSER: ${{ vars.STRIPE_SANDBOX_BROWSER }}
-          STRIPE_SANDBOX_APP_URL: ${{ vars.STRIPE_SANDBOX_APP_URL }}
         run: |
           if [ -z "$STRIPE_SANDBOX_SECRET_KEY" ]; then
             echo "::error::STRIPE_SANDBOX_ENABLED is true but the STRIPE_SANDBOX_SECRET_KEY secret is empty. Add the secret, or unset STRIPE_SANDBOX_ENABLED."
@@ -580,9 +585,19 @@ jobs:
               exit 1
               ;;
           esac
-          if [ "$STRIPE_SANDBOX_BROWSER" = 'true' ] && [ -z "$STRIPE_SANDBOX_APP_URL" ]; then
-            echo "::error::STRIPE_SANDBOX_BROWSER is true but STRIPE_SANDBOX_APP_URL is empty. Set it to the app the canary drives."
+          # The canary drives this origin and the build inlines it, so it must be
+          # a bare origin: no path, no trailing slash.
+          if ! [[ "$STRIPE_SANDBOX_APP_URL" =~ ^https?://[^/]+$ ]]; then
+            echo "::error::STRIPE_SANDBOX_APP_URL must be an app origin such as http://localhost:3000 (no path, no trailing slash); got '$STRIPE_SANDBOX_APP_URL'."
             exit 1
+          fi
+          if [ "$STRIPE_SANDBOX_BROWSER" = 'true' ]; then
+            # The job serves the app on this URL's port, so it must name one.
+            if ! [[ "$STRIPE_SANDBOX_APP_URL" =~ ^https?://[^/:]+:[0-9]+$ ]]; then
+              echo "::error::STRIPE_SANDBOX_APP_URL needs an explicit port when STRIPE_SANDBOX_BROWSER is true, because the job serves the app on it; got '$STRIPE_SANDBOX_APP_URL'."
+              exit 1
+            fi
+            echo "APP_PORT=${STRIPE_SANDBOX_APP_URL##*:}" >> "$GITHUB_ENV"
           fi
 
       - uses: actions/setup-node@v7
@@ -601,7 +616,8 @@ jobs:
 
       - name: Start Supabase
         env:
-          APP_URL: http://localhost:3000
+          # Auth links point at the same origin the canary drives.
+          APP_URL: ${{ env.STRIPE_SANDBOX_APP_URL }}
         run: bunx supabase stack start --runtime native --eager -x studio,functions,analytics,realtime,pooler
 
       - name: Export env
@@ -617,7 +633,7 @@ jobs:
             echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
             echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
             echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
-            echo "NEXT_PUBLIC_SITE_URL=http://localhost:3000"
+            echo "NEXT_PUBLIC_SITE_URL=$STRIPE_SANDBOX_APP_URL"
           } >> "$GITHUB_ENV"
 
       - name: Stripe sandbox suite
@@ -644,9 +660,9 @@ jobs:
         if: vars.STRIPE_SANDBOX_BROWSER == 'true'
         env:
           STRIPE_SANDBOX_BROWSER: 'true'
-          # Must equal the app's own site URL, because Stripe returns the browser
-          # to it after payment.
-          STRIPE_SANDBOX_APP_URL: ${{ vars.STRIPE_SANDBOX_APP_URL }}
+          # Inherited from the job (`vars.STRIPE_SANDBOX_APP_URL`, else
+          # `http://localhost:3000`); the port and the build's site URL derive
+          # from it, so Stripe returns the browser to the app it just served.
           STRIPE_SANDBOX_SECRET_KEY: ${{ secrets.STRIPE_SANDBOX_SECRET_KEY }}
           STRIPE_PRODUCT_TAX_CODE: ${{ vars.STRIPE_SANDBOX_PRODUCT_TAX_CODE }}
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SANDBOX_SECRET_KEY }}
@@ -654,13 +670,13 @@ jobs:
           STRIPE_PORTAL_CONFIGURATION_ID: ${{ vars.STRIPE_SANDBOX_PORTAL_CONFIGURATION_ID || 'bpc_sandbox_browser_canary' }}
         run: |
           bun run env:build --no-slot
-          (cd apps/web && bunx next start -p 3000 --keepAliveTimeout 55000 > /tmp/stripe-canary-app.log 2>&1 &)
+          (cd apps/web && bunx next start -p "$APP_PORT" --keepAliveTimeout 55000 > /tmp/stripe-canary-app.log 2>&1 &)
           for _ in $(seq 1 60); do
-            curl -sf -o /dev/null http://localhost:3000/login && break
+            curl -sf -o /dev/null "$STRIPE_SANDBOX_APP_URL/login" && break
             sleep 2
           done
-          curl -sf -o /dev/null http://localhost:3000/login
-          curl -sf -o /dev/null http://localhost:3000/api/v1/health
+          curl -sf -o /dev/null "$STRIPE_SANDBOX_APP_URL/login"
+          curl -sf -o /dev/null "$STRIPE_SANDBOX_APP_URL/api/v1/health"
           bunx playwright test -c __tests__/stripe/playwright.stripe.config.ts
 
       - name: Upload reports
