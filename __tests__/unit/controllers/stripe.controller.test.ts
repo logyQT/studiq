@@ -168,6 +168,39 @@ describe('StripeController', () => {
       expect(gateway.handleWebhook).not.toHaveBeenCalled();
     });
 
+    it('passes a seat increase through with its pool and target (#1511 PR4)', async () => {
+      gateway.handleWebhook.mockResolvedValueOnce({ success: true, data: { received: true } });
+
+      const response = await controller.handleWebhook(mockCtx, {
+        ...validEvent,
+        kind: 'pool_quantity',
+        pool_id: '00000000-0000-4000-8000-000000000002',
+        target_quantity: 2,
+      });
+
+      expect(response.success).toBe(true);
+      expect(firstCall(gateway.handleWebhook)[0].event).toEqual({
+        type: 'checkout.session.completed',
+        session_id: 's-1',
+        plan_id: 'plus',
+        kind: 'pool_quantity',
+        pool_id: '00000000-0000-4000-8000-000000000002',
+        target_quantity: 2,
+      });
+    });
+
+    it('rejects a seat increase with no target before the gateway', async () => {
+      const response = await controller.handleWebhook(mockCtx, {
+        ...validEvent,
+        kind: 'pool_quantity',
+        pool_id: '00000000-0000-4000-8000-000000000002',
+      });
+
+      expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(400);
+      expect(gateway.handleWebhook).not.toHaveBeenCalled();
+    });
+
     it('returns 403 when the plan is not meant for the account type', async () => {
       gateway.handleWebhook.mockResolvedValueOnce({ success: false, error: 'FORBIDDEN' });
       const response = await controller.handleWebhook(mockCtx, {

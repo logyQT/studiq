@@ -38,9 +38,9 @@ Istniejący przydział.
 
 - Wpis znika z „Przydziałów”; w puli „Przydzielone” maleje o 1, „Dostępne” rośnie o 1.
 - Członek wraca do planu bazowego (swojego planu osobistego); drugi przydział zostaje.
-- Strona ma przycisk „Przydziel miejsce”, akcję „Zwolnij miejsce” przy przydziale i przycisk
-  „Kup miejsca” na każdej karcie licencji (nieaktywny, gdy licencja ma już pulę; zakup należy
-  do MGR-SEAT-01).
+- Strona ma przycisk „Przydziel miejsce” i akcję „Zwolnij miejsce” przy przydziale. Karta
+  licencji, która ma już pulę, pokazuje „Zmień liczbę miejsc” zamiast „Kup miejsca” (#1511 PR4;
+  zakup należy do MGR-SEAT-01).
 
 ## Seed (QA-suite tenant)
 
@@ -82,9 +82,11 @@ bun scripts/qa-tenant.ts MGR-SEAT-03 --fresh
 ## Walk observations (qa-env-1, shared app :3010 / DB :54421, pl)
 
 - `/manage/seats` ma nagłówek „Licencje miejsc” i dwie karty: „Pule miejsc” (kolumny
-  „Plan / Wykupione / Przydzielone / Dostępne”) oraz „Przydziały” (kolumny „Członek /
-  Plan / Przydzielone od / Akcje”). W toolbarze jest przycisk „Przydziel miejsce”; przycisku
-  „Kup miejsca” wtedy nie było (PR3 go przywrócił na kartach licencji).
+  „Plan / Wykupione / Przydzielone / Dostępne”) oraz „Przydziały” (kolumny
+  „Członek / Plan / Tokeny dzisiaj / Tokeny w tym miesiącu / Limit planu /
+  Przydzielone od / Akcje”). W toolbarze jest przycisk „Przydziel miejsce”; przycisku
+  „Kup miejsca” wtedy nie było (PR3 go przywrócił na kartach licencji, a PR4 zastępuje go
+  „Zmień liczbę miejsc” na kupionej licencji).
 - Wiersz przydziału pokazuje imię i nazwisko członka (nie e-mail), plan miejsca i datę
   `DD.MM.YYYY`; akcja to ikona kosza z `aria-label` „Zwolnij miejsce” — bez okna
   potwierdzenia.

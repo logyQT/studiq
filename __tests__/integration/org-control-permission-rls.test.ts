@@ -549,93 +549,56 @@ describe('org-control permission RLS', () => {
     });
   });
 
-  describe('org_seat_pools writes — org.seat.manage', () => {
-    it('lets the holder insert and delete a pool', async () => {
-      const { data, error } = await holder
-        .from('org_seat_pools')
-        .insert({ organization_id: orgId, plan_key: 'ai_pro', total: 3 })
-        .select('id')
-        .single();
-      expect(error).toBeNull();
-
-      const { error: deleteError } = await holder
-        .from('org_seat_pools')
-        .delete()
-        .eq('id', data!.id);
-      expect(deleteError).toBeNull();
+  describe('org_seat_pools writes — client roles are refused (#1511 PR4)', () => {
+    it('refuses INSERT for every client role, so a pool is created only by the API (42501)', async () => {
+      for (const session of [holder, member, legacy]) {
+        const { error } = await session
+          .from('org_seat_pools')
+          .insert({ organization_id: orgId, plan_key: 'ai_pro', total: 1 });
+        expect(error?.code).toBe('42501');
+      }
     });
 
-    it('refuses INSERT for the Member role and the legacy manager marker (42501)', async () => {
-      const memberInsert = await member
-        .from('org_seat_pools')
-        .insert({ organization_id: orgId, plan_key: 'ai_pro', total: 1 });
-      const legacyInsert = await legacy
-        .from('org_seat_pools')
-        .insert({ organization_id: orgId, plan_key: 'ai_pro', total: 1 });
-
-      expect(memberInsert.error?.code).toBe('42501');
-      expect(legacyInsert.error?.code).toBe('42501');
-    });
-
-    it('refuses DELETE without the key and keeps the row', async () => {
+    it('refuses DELETE for every client role and keeps the row', async () => {
       const poolId = await insertPool(orgId, 'ai_pro', 1);
 
-      const memberDelete = await member
-        .from('org_seat_pools')
-        .delete()
-        .eq('id', poolId)
-        .select('id');
-      const legacyDelete = await legacy
-        .from('org_seat_pools')
-        .delete()
-        .eq('id', poolId)
-        .select('id');
-
-      expect(memberDelete.data).toEqual([]);
-      expect(legacyDelete.data).toEqual([]);
+      for (const session of [holder, member, legacy]) {
+        const { error } = await session.from('org_seat_pools').delete().eq('id', poolId);
+        expect(error?.code).toBe('42501');
+      }
 
       const { data } = await service.from('org_seat_pools').select('id').eq('id', poolId);
       expect(data).toHaveLength(1);
     });
 
-    // The UPDATE policy carries the capability twice (USING and WITH CHECK). A
-    // `with check` left on the legacy predicate keeps the holder's row visible
-    // and then refuses the write with 42501, so this case pins the write itself
-    // and the untouched row for everybody else.
-    it('lets the holder UPDATE a pool and refuses everyone else without touching it', async () => {
-      // The pool's plan_key FKs subscription_plans, so the fixture uses a real
-      // licence plan (`ai_max`) instead of a synthetic key.
+    // The paid count is written by the API under `org.billing.manage`, so a
+    // seat manager session can no longer PATCH it through PostgREST.
+    it('refuses UPDATE for every client role and leaves the paid count untouched', async () => {
       const poolId = await insertPool(orgId, 'ai_max', 1);
 
-      const holderUpdate = await holder
-        .from('org_seat_pools')
-        .update({ total: 4 })
-        .eq('id', poolId)
-        .select('id, total');
-      expect(holderUpdate.error).toBeNull();
-      expect(holderUpdate.data).toHaveLength(1);
-
-      const memberUpdate = await member
-        .from('org_seat_pools')
-        .update({ total: 99 })
-        .eq('id', poolId)
-        .select('id');
-      const legacyUpdate = await legacy
-        .from('org_seat_pools')
-        .update({ total: 99 })
-        .eq('id', poolId)
-        .select('id');
-
-      // A refused USING filters the row, so the answer is no rows, not 42501.
-      expect(memberUpdate.data).toEqual([]);
-      expect(legacyUpdate.data).toEqual([]);
+      for (const session of [holder, member, legacy]) {
+        const { error } = await session
+          .from('org_seat_pools')
+          .update({ total: 4 })
+          .eq('id', poolId);
+        expect(error?.code).toBe('42501');
+      }
 
       const { data } = await service
         .from('org_seat_pools')
         .select('total')
         .eq('id', poolId)
         .single();
-      expect(data?.total).toBe(4);
+      expect(data?.total).toBe(1);
+    });
+
+    it('still lets every client role read a pool', async () => {
+      const poolId = await insertPool(orgId, 'ai_lite', 1);
+
+      const { data, error } = await holder.from('org_seat_pools').select('id').eq('id', poolId);
+
+      expect(error).toBeNull();
+      expect(data).toHaveLength(1);
     });
   });
 
