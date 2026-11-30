@@ -71,6 +71,14 @@ const ENTITLED_STATUSES = new Set(['active', 'trialing', 'past_due']);
 const DOWNGRADE_STATUSES = new Set(['unpaid', 'canceled', 'incomplete_expired', 'paused']);
 const DUPLICATE_GUARD_STATUSES = new Set(['active', 'trialing', 'past_due']);
 
+/**
+ * A plan-change claim older than this is abandoned: its delivery crashed
+ * between taking the claim and releasing it in its `finally`. The stale window
+ * is the only recovery path, so it must outlast the longest provider call in
+ * the claimed section (a subscription update and one fresh read).
+ */
+const PLAN_CHANGE_CLAIM_STALE_MS = 10 * 60 * 1000;
+
 export interface StripeWebhookServiceOptions {
   client: StripeClient;
   webhookSecret: string;
@@ -799,10 +807,13 @@ export class StripeWebhookService {
    * a session whose target is already live finishes the local write instead,
    * unless a different session applied it.
    *
-   * Order: record the payment → verify → release schedule → update price →
-   * fenced local write → mark applied. A failure after the provider update must
-   * not refund (the provider is at the target): it throws so the delivery
-   * retries, and `customer.subscription.updated` heals it.
+   * Order: record the payment → verify → claim → release schedule → period
+   * fence → update price → fenced local write → mark applied → release the
+   * claim. The claim is what lets only one delivery move the provider at a
+   * time; a delivery that cannot take it refunds its own session. A failure
+   * after the provider update must not refund (the provider is at the target):
+   * it throws so the delivery retries, and `customer.subscription.updated`
+   * heals it.
    */
   private async completePlanChangeIncrease(
     session: Stripe.Checkout.Session,
@@ -898,176 +909,230 @@ export class StripeWebhookService {
       scope: 'plan_change',
     });
 
-    const appliedResult = await this.repository.findAppliedCheckoutSessions(subscriptionId);
-    if (isFailure(appliedResult)) throw new Error('applied session lookup failed');
-    const thisApplied = appliedResult.data.includes(session.id);
-    const anotherApplied = appliedResult.data.some((sessionId) => sessionId !== session.id);
+    const appliedBefore = await this.repository.findAppliedCheckoutSessions(subscriptionId);
+    if (isFailure(appliedBefore)) throw new Error('applied session lookup failed');
 
-    const subscription = await this.client.subscriptions.retrieve(subscriptionId);
-    const item = dbRows(subscription.items.data).at(0);
-    if (!item || subscription.items.data.length !== 1) {
-      throw new Error('plan subscription shape changed');
-    }
-
-    const livePriceId = item.price.id;
-    const livePlanKey = await this.livePlanKey(livePriceId);
-    const fromFence = livePriceId === fromPriceId && livePlanKey === fromKey;
-    const atTarget = livePriceId === targetPriceId && livePlanKey === targetKey;
-
-    // The difference was computed for the period that was live when the
-    // session was created. If that period has rolled, the same delta would buy
-    // a whole new period for a residual it never described: refund instead.
-    if (this.planChangePeriodMoved(metadata[METADATA_PLAN_PERIOD_END], item.current_period_end)) {
-      if (thisApplied) {
-        // This session already landed; a later renewal moved the period only.
-        return this.planChangeAlreadyApplied(input.eventId, session.id, subscriptionId);
-      }
-      return this.refundPlanChange(session, {
-        eventId: input.eventId,
+    // Only one delivery may move this subscription's provider state at a time.
+    // A session that already applied has no move left (`applied_at` is the last
+    // write), so it skips the claim and only finishes its local write.
+    let holdsClaim = false;
+    if (!appliedBefore.data.includes(session.id)) {
+      const claimed = await this.repository.claimPlanChange(
         subscriptionId,
-        reason: 'period_moved',
-      });
-    }
+        session.id,
+        new Date(this.now().getTime() - PLAN_CHANGE_CLAIM_STALE_MS).toISOString(),
+      );
+      // A claim that cannot be written is retryable; refunding here would pay
+      // the customer back for a plan another delivery may still apply.
+      if (isFailure(claimed)) throw new Error('plan change claim failed');
+      holdsClaim = claimed.data;
 
-    if (!fromFence && !atTarget) {
-      if (thisApplied) {
-        // This session's change already applied and a later change moved the
-        // price on. Never refund a change that landed; leave the newer plan.
-        return this.planChangeAlreadyApplied(input.eventId, session.id, subscriptionId);
-      }
-      return this.refundPlanChange(session, {
-        eventId: input.eventId,
-        subscriptionId,
-        reason: 'fence_mismatch',
-      });
-    }
-    if (!fromFence && atTarget && anotherApplied && !thisApplied) {
-      // A second paid session for a change another delivery already applied:
-      // refund this charge instead of pretending it bought anything.
-      return this.refundPlanChange(session, {
-        eventId: input.eventId,
-        subscriptionId,
-        reason: 'another_session_applied',
-      });
-    }
-
-    let releasedSchedule = false;
-    if (fromFence) {
-      // A pending downgrade must not overwrite this increase at its boundary.
-      // It is released only now, after the money landed: releasing it when the
-      // session was created would cancel a scheduled decrease even when the
-      // customer abandons the checkout.
-      releasedSchedule = await this.releaseSubscriptionSchedule(subscription);
-      try {
-        await this.client.subscriptions.update(
-          subscriptionId,
-          {
-            items: [{ id: item.id, price: targetPriceId }],
-            proration_behavior: 'none',
-            // A paid upgrade resumes a subscription that was scheduled to
-            // cancel, exactly as the confirmed change would have.
-            ...(subscription.cancel_at_period_end ? { cancel_at_period_end: false } : {}),
-          },
-          { idempotencyKey: planChangeApplyIdempotencyKey(session.id) },
-        );
-      } catch (error) {
-        // A failed call may still have committed at the provider. Re-read it:
-        // a target price means the change landed and only the local write is
-        // missing, a from price means nothing moved and the charge goes back.
-        // Any other answer cannot be classified, so the delivery retries.
-        const priceAfterFailure = await this.priceAfterFailedUpdate(
-          subscriptionId,
-          fromPriceId,
-          targetPriceId,
-        );
-        if (priceAfterFailure !== 'target') {
-          if (priceAfterFailure === 'from') {
-            return this.refundPlanChange(session, {
-              eventId: input.eventId,
-              subscriptionId,
-              reason: 'provider_update_failed',
-              releasedSchedule,
-              detail: errorMessage(error),
-            });
-          }
-          throw new Error('plan change state unknown after a failed provider update', {
-            cause: error,
+      if (!holdsClaim) {
+        // The holder may have applied this very session while we waited, so
+        // re-read the marker before giving the money back.
+        const appliedNow = await this.repository.findAppliedCheckoutSessions(subscriptionId);
+        if (isFailure(appliedNow)) throw new Error('applied session lookup failed');
+        if (!appliedNow.data.includes(session.id)) {
+          log('billing.plan_change_claim_held', {
+            eventId: input.eventId,
+            sessionId: session.id,
+            subscriptionId,
+          });
+          return this.refundPlanChange(session, {
+            eventId: input.eventId,
+            subscriptionId,
+            reason: 'claim_held',
           });
         }
       }
     }
 
-    // From here the provider bills the target. A local failure throws so the
-    // delivery retries; it must never refund a change that already landed.
-    const fresh = await this.client.subscriptions.retrieve(subscriptionId);
-    const freshItem = dbRows(fresh.items.data).at(0);
-    const freshPriceId = freshItem?.price.id ?? null;
-    const freshPlanKey = freshPriceId ? await this.livePlanKey(freshPriceId) : null;
+    try {
+      const appliedResult = await this.repository.findAppliedCheckoutSessions(subscriptionId);
+      if (isFailure(appliedResult)) throw new Error('applied session lookup failed');
+      const thisApplied = appliedResult.data.includes(session.id);
+      const anotherApplied = appliedResult.data.some((sessionId) => sessionId !== session.id);
 
-    // Two paid sessions for different targets can both reach the update. The
-    // fresh read settles which one the provider kept: a session whose target is
-    // no longer live lost the race and gives its money back, unless it already
-    // applied and something later moved the plan on. Two different-target
-    // sessions paid sequentially are two real changes, not a race; the UI does
-    // not offer a change while one is pending.
-    if (freshPriceId !== targetPriceId || freshPlanKey !== targetKey) {
-      const appliedAfter = await this.repository.findAppliedCheckoutSessions(subscriptionId);
-      if (isFailure(appliedAfter)) throw new Error('applied session lookup failed');
-      if (!appliedAfter.data.includes(session.id)) {
+      const subscription = await this.client.subscriptions.retrieve(subscriptionId);
+      const item = dbRows(subscription.items.data).at(0);
+      if (!item || subscription.items.data.length !== 1) {
+        throw new Error('plan subscription shape changed');
+      }
+
+      const livePriceId = item.price.id;
+      const livePlanKey = await this.livePlanKey(livePriceId);
+      const fromFence = livePriceId === fromPriceId && livePlanKey === fromKey;
+      const atTarget = livePriceId === targetPriceId && livePlanKey === targetKey;
+
+      if (!fromFence && !atTarget) {
+        if (thisApplied) {
+          // This session's change already applied and a later change moved the
+          // price on. Never refund a change that landed; leave the newer plan.
+          return this.planChangeAlreadyApplied(input.eventId, session.id, subscriptionId);
+        }
         return this.refundPlanChange(session, {
           eventId: input.eventId,
           subscriptionId,
-          reason: 'target_overwritten',
+          reason: 'fence_mismatch',
         });
       }
-      return this.planChangeAlreadyApplied(input.eventId, session.id, subscriptionId);
-    }
 
-    const resolved = await this.resolvePlan(fresh, fresh.metadata, input.owner);
-    if (!resolved) throw new Error('plan change target unresolved');
+      if (atTarget && anotherApplied) {
+        // A second paid session for a change another delivery already applied:
+        // refund this charge instead of pretending it bought anything.
+        return this.refundPlanChange(session, {
+          eventId: input.eventId,
+          subscriptionId,
+          reason: 'another_session_applied',
+        });
+      }
 
-    const freshMirrorResult = await this.repository.getSubscriptionByStripeId(subscriptionId);
-    if (isFailure(freshMirrorResult)) throw new Error('subscription mirror read failed');
-    const freshMirror = freshMirrorResult.data;
-    // Never move the freshness marker backwards: a reconcile has no event, and
-    // a webhook may arrive after a newer snapshot already wrote the mirror.
-    const eventCreated = Math.max(input.eventCreated ?? 0, freshMirror?.lastEventCreated ?? 0);
+      let releasedSchedule = false;
+      if (fromFence) {
+        // The difference was computed for the period that was live when the
+        // session was created, and only this branch buys a period. A session
+        // that already landed (or finds its target live) is unaffected by a
+        // later renewal, so the period fence must not refund it.
+        if (
+          this.planChangePeriodMoved(metadata[METADATA_PLAN_PERIOD_END], item.current_period_end)
+        ) {
+          return this.refundPlanChange(session, {
+            eventId: input.eventId,
+            subscriptionId,
+            reason: 'period_moved',
+          });
+        }
 
-    const synced = await this.syncSubscription({
-      eventId: input.eventId,
-      eventCreated,
-      claimToken: input.claimToken,
-      subscription: fresh,
-      owner: input.owner,
-      resolved,
-      mirror: freshMirror,
-      expectedGeneration: freshMirror?.snapshotGeneration ?? 0,
-      // The price update must not erase the session that started this
-      // subscription; the mirror keeps the id it already recorded.
-      checkoutSessionId: freshMirror?.checkoutSessionId ?? null,
-      applyEntitlement: ENTITLED_STATUSES.has(fresh.status),
-    });
+        // A pending downgrade must not overwrite this increase at its boundary.
+        // It is released only now, after the money landed: releasing it when
+        // the session was created would cancel a scheduled decrease even when
+        // the customer abandons the checkout.
+        releasedSchedule = await this.releaseSubscriptionSchedule(subscription);
+        try {
+          await this.client.subscriptions.update(
+            subscriptionId,
+            {
+              items: [{ id: item.id, price: targetPriceId }],
+              proration_behavior: 'none',
+              // A paid upgrade resumes a subscription that was scheduled to
+              // cancel, exactly as the confirmed change would have.
+              ...(subscription.cancel_at_period_end ? { cancel_at_period_end: false } : {}),
+            },
+            { idempotencyKey: planChangeApplyIdempotencyKey(session.id) },
+          );
+        } catch (error) {
+          // A failed call may still have committed at the provider. Re-read it:
+          // a target price means the change landed and only the local write is
+          // missing, a from price means nothing moved and the charge goes back.
+          // Any other answer cannot be classified, so the delivery retries.
+          const priceAfterFailure = await this.priceAfterFailedUpdate(
+            subscriptionId,
+            fromPriceId,
+            targetPriceId,
+          );
+          if (priceAfterFailure !== 'target') {
+            if (priceAfterFailure === 'from') {
+              return this.refundPlanChange(session, {
+                eventId: input.eventId,
+                subscriptionId,
+                reason: 'provider_update_failed',
+                releasedSchedule,
+                detail: errorMessage(error),
+              });
+            }
+            throw new Error('plan change state unknown after a failed provider update', {
+              cause: error,
+            });
+          }
+        }
+      }
 
-    if (releasedSchedule) {
-      // The detached schedule was the only thing the marker described, so the
-      // upgrade must not leave a "changes to X" notice on the page.
-      const cleared = await this.repository.clearPendingPlan(subscriptionId);
-      if (isFailure(cleared)) {
-        logWarn('billing.pending_plan_clear_failed', { subscriptionId });
+      // From here the provider bills the target. A local failure throws so the
+      // delivery retries; it must never refund a change that already landed.
+      const fresh = await this.client.subscriptions.retrieve(subscriptionId);
+      const freshItem = dbRows(fresh.items.data).at(0);
+      const freshPriceId = freshItem?.price.id ?? null;
+      const freshPlanKey = freshPriceId ? await this.livePlanKey(freshPriceId) : null;
+
+      // The claim serialised the provider move, so no other completion updated
+      // this subscription concurrently. The fresh read is the post-update
+      // target check: a manual change or a change outside this path can still
+      // land before it, and writing the mirror for a price the provider no
+      // longer bills would be wrong. A session whose target is gone refunds,
+      // unless it already applied and something later moved the plan on.
+      //
+      // Residual: a crash after the claim and before its release leaves the
+      // subscription claimed. No delivery can move the provider until the
+      // 10-minute stale window passes; the retry then takes the claim.
+      if (freshPriceId !== targetPriceId || freshPlanKey !== targetKey) {
+        const appliedAfter = await this.repository.findAppliedCheckoutSessions(subscriptionId);
+        if (isFailure(appliedAfter)) throw new Error('applied session lookup failed');
+        if (!appliedAfter.data.includes(session.id)) {
+          return this.refundPlanChange(session, {
+            eventId: input.eventId,
+            subscriptionId,
+            reason: 'target_overwritten',
+          });
+        }
+        return this.planChangeAlreadyApplied(input.eventId, session.id, subscriptionId);
+      }
+
+      const resolved = await this.resolvePlan(fresh, fresh.metadata, input.owner);
+      if (!resolved) throw new Error('plan change target unresolved');
+
+      const freshMirrorResult = await this.repository.getSubscriptionByStripeId(subscriptionId);
+      if (isFailure(freshMirrorResult)) throw new Error('subscription mirror read failed');
+      const freshMirror = freshMirrorResult.data;
+      // Never move the freshness marker backwards: a reconcile has no event,
+      // and a webhook may arrive after a newer snapshot already wrote the
+      // mirror.
+      const eventCreated = Math.max(input.eventCreated ?? 0, freshMirror?.lastEventCreated ?? 0);
+
+      const synced = await this.syncSubscription({
+        eventId: input.eventId,
+        eventCreated,
+        claimToken: input.claimToken,
+        subscription: fresh,
+        owner: input.owner,
+        resolved,
+        mirror: freshMirror,
+        expectedGeneration: freshMirror?.snapshotGeneration ?? 0,
+        // The price update must not erase the session that started this
+        // subscription; the mirror keeps the id it already recorded.
+        checkoutSessionId: freshMirror?.checkoutSessionId ?? null,
+        applyEntitlement: ENTITLED_STATUSES.has(fresh.status),
+      });
+
+      if (releasedSchedule) {
+        // The detached schedule was the only thing the marker described, so the
+        // upgrade must not leave a "changes to X" notice on the page.
+        const cleared = await this.repository.clearPendingPlan(subscriptionId);
+        if (isFailure(cleared)) {
+          logWarn('billing.pending_plan_clear_failed', { subscriptionId });
+        }
+      }
+
+      // Last write: a retry can now tell this session's change from a second
+      // paid session's.
+      const marked = await this.repository.markPaymentApplied(session.id);
+      if (isFailure(marked)) throw new Error('payment apply marker failed');
+
+      // A mirror write that was ignored (a duplicate guard or a newer snapshot)
+      // applied no entitlement, so reconcile must not report it as activated.
+      return {
+        ignored: false,
+        planApplied: synced.entitlementApplied === true || synced.stale === true,
+      };
+    } finally {
+      if (holdsClaim) {
+        const released = await this.repository.releasePlanChangeClaim(subscriptionId, session.id);
+        if (isFailure(released)) {
+          // The 10-minute stale window recovers the claim; a bookkeeping write
+          // must not turn a completed change into a failed delivery.
+          logWarn('billing.plan_change_claim_release_failed', { subscriptionId });
+        }
       }
     }
-
-    // Last write: a retry can now tell this session's change from a second
-    // paid session's.
-    const marked = await this.repository.markPaymentApplied(session.id);
-    if (isFailure(marked)) throw new Error('payment apply marker failed');
-
-    // A mirror write that was ignored (a duplicate guard or a newer snapshot)
-    // applied no entitlement, so reconcile must not report it as activated.
-    return {
-      ignored: false,
-      planApplied: synced.entitlementApplied === true || synced.stale === true,
-    };
   }
 
   /**

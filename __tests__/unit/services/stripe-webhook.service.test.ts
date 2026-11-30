@@ -328,6 +328,8 @@ function createRepository(): FakeRepository {
       .mockImplementation((subscriptionId: string) =>
         Promise.resolve(success([...(applied.get(subscriptionId) ?? [])])),
       ),
+    claimPlanChange: vi.fn().mockResolvedValue(success(true)),
+    releasePlanChangeClaim: vi.fn().mockResolvedValue(success(undefined)),
     findOldestOrgAdmin: vi.fn().mockResolvedValue(success(null)),
     invoices,
     payments,
@@ -2318,6 +2320,147 @@ describe('StripeWebhookService', () => {
       expect(result).toMatchObject({ success: true, data: { received: true } });
       expect(harness.client.subscriptions.update).toHaveBeenCalled();
       expect(harness.repository.markPaymentApplied).toHaveBeenCalledWith('cs_1');
+    });
+
+    it('finishes the local write when the live price is already the target across a rolled period', async () => {
+      const harness = createHarness();
+      arrangePlanChange(harness);
+      // A delivery that updated the provider crashed before writing applied_at.
+      // The period has since rolled, but the target is live, so the retry must
+      // finish the local write instead of refunding a change that landed.
+      vi.mocked(harness.client.subscriptions.retrieve).mockReset();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValue(
+        planSubscription('price_pro', {
+          items: {
+            data: [
+              {
+                id: 'si_1',
+                current_period_start: 1_705_000_000,
+                current_period_end: 1_707_592_000,
+                price: { id: 'price_pro' },
+              },
+            ],
+          },
+        }),
+      );
+
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(planChangeSession()),
+      );
+
+      expect(result).toEqual(success({ activated: true, kind: 'plan_change' }));
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+      expect(harness.client.subscriptions.update).not.toHaveBeenCalled();
+      expect(harness.repository.markPaymentApplied).toHaveBeenCalledWith('cs_1');
+    });
+
+    it('refunds a paid session whose claim another delivery holds', async () => {
+      const harness = createHarness();
+      arrangePlanChange(harness);
+      vi.mocked(harness.repository.claimPlanChange).mockResolvedValueOnce(success(false));
+      vi.mocked(harness.client.refunds.create).mockResolvedValueOnce(
+        asJson<Stripe.Refund>({ id: 're_1' }),
+      );
+
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(planChangeSession()),
+      );
+
+      expect(result).toEqual(success({ activated: false, kind: 'plan_change', refunded: true }));
+      // The claim turns stale 10 minutes before this delivery's clock.
+      expect(harness.repository.claimPlanChange).toHaveBeenCalledWith(
+        'sub_1',
+        'cs_1',
+        '2026-11-01T09:50:00.000Z',
+      );
+      expect(harness.client.subscriptions.update).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSubscription).not.toHaveBeenCalled();
+      // This session never held the claim, so it must not clear another's.
+      expect(harness.repository.releasePlanChangeClaim).not.toHaveBeenCalled();
+      expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('"reason":"claim_held"'));
+    });
+
+    it('releases the claim after a provider failure so a retry can claim', async () => {
+      const harness = createHarness();
+      arrangePlanChange(harness);
+      vi.mocked(harness.client.subscriptions.retrieve).mockReset();
+      // Both reads bill the from price: the update did not commit, the charge
+      // goes back, and the claim must be free for the retry.
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValue(
+        planSubscription('price_plus'),
+      );
+      vi.mocked(harness.client.subscriptions.update).mockReset();
+      vi.mocked(harness.client.subscriptions.update).mockRejectedValueOnce(
+        new Error('provider down'),
+      );
+      vi.mocked(harness.client.refunds.create).mockResolvedValueOnce(
+        asJson<Stripe.Refund>({ id: 're_1' }),
+      );
+
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(planChangeSession()),
+      );
+
+      expect(result).toEqual(success({ activated: false, kind: 'plan_change', refunded: true }));
+      expect(harness.repository.claimPlanChange).toHaveBeenCalledTimes(1);
+      expect(harness.repository.releasePlanChangeClaim).toHaveBeenCalledWith('sub_1', 'cs_1');
+    });
+
+    it('refunds a second paid session after the first one applied', async () => {
+      const harness = createHarness();
+      arrangePlanChange(harness);
+
+      const first = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(planChangeSession()),
+      );
+      expect(first).toEqual(success({ activated: true, kind: 'plan_change' }));
+
+      // The provider now bills the target and the first session is marked
+      // applied; a second paid session bought the same change again.
+      vi.mocked(harness.client.subscriptions.retrieve).mockReset();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValue(
+        planSubscription('price_pro'),
+      );
+      vi.mocked(harness.client.refunds.create).mockResolvedValueOnce(
+        asJson<Stripe.Refund>({ id: 're_2' }),
+      );
+
+      const second = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(
+          planChangeSession({ id: 'cs_2', payment_intent: 'pi_plan_2' }),
+        ),
+      );
+
+      expect(second).toEqual(success({ activated: false, kind: 'plan_change', refunded: true }));
+      expect(harness.client.subscriptions.update).toHaveBeenCalledTimes(1);
+      expect(harness.repository.markPaymentApplied).toHaveBeenCalledTimes(1);
+      expect(harness.repository.markPaymentApplied).toHaveBeenCalledWith('cs_1');
+      expect(harness.repository.releasePlanChangeClaim).toHaveBeenCalledWith('sub_1', 'cs_2');
+    });
+
+    it('fails retryably without refunding when the price after a failed update is neither', async () => {
+      const harness = createHarness();
+      arrangePlanChange(harness);
+      vi.mocked(harness.client.subscriptions.update).mockReset();
+      vi.mocked(harness.client.subscriptions.update).mockRejectedValueOnce(
+        new Error('timeout after write'),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockReset();
+      // The re-read bills neither the fence price nor the target, so the state
+      // cannot be classified: the delivery retries and the money stays put.
+      vi.mocked(harness.client.subscriptions.retrieve)
+        .mockResolvedValueOnce(planSubscription('price_plus'))
+        .mockResolvedValue(planSubscription('price_other'));
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', planChangeSession()),
+      );
+
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+      expect(harness.repository.markPaymentApplied).not.toHaveBeenCalled();
+      expect(harness.repository.releasePlanChangeClaim).toHaveBeenCalledWith('sub_1', 'cs_1');
     });
   });
 

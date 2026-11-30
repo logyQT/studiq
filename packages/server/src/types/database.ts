@@ -242,6 +242,8 @@ export type Database = {
           pending_plan_key: string | null;
           pending_quantity: number | null;
           pending_quantity_at: string | null;
+          plan_change_claim_at: string | null;
+          plan_change_claim_session_id: string | null;
           plan_key: string;
           price_id: string;
           purchaser_user_id: string | null;
@@ -272,6 +274,8 @@ export type Database = {
           pending_plan_key?: string | null;
           pending_quantity?: number | null;
           pending_quantity_at?: string | null;
+          plan_change_claim_at?: string | null;
+          plan_change_claim_session_id?: string | null;
           plan_key: string;
           price_id: string;
           purchaser_user_id?: string | null;
@@ -301,6 +305,8 @@ export type Database = {
           pending_plan_key?: string | null;
           pending_quantity?: number | null;
           pending_quantity_at?: string | null;
+          plan_change_claim_at?: string | null;
+          plan_change_claim_session_id?: string | null;
           plan_key?: string;
           price_id?: string;
           purchaser_user_id?: string | null;
