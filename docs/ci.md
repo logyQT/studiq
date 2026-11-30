@@ -146,20 +146,22 @@ mock driver.
   checkout and billing components, `apps/web/src/lib/billing-*.ts`, the
   `billing` page, the `api/v1/billing/**` and `api/v1/stripe/**` routes, or
   `__tests__/stripe/**`).
-- The secret is `STRIPE_SANDBOX_SECRET_KEY` (Actions → Secrets → Secrets). It is
-  passed only to the steps that read it. The suite accepts only a full
-  `sk_test_...` secret key; a live key, a restricted `rk_test_...` key or a
-  publishable key fails loudly.
-- Optional variables: `STRIPE_SANDBOX_PRODUCT_TAX_CODE` (the Managed Payments
-  product tax code), `STRIPE_SANDBOX_PORTAL_CONFIGURATION_ID` (the app's boot
-  check; a `bpc_...` placeholder is enough for the canary), and
-  `STRIPE_SANDBOX_BROWSER=true` to run the hosted-page canary.
-- `STRIPE_SANDBOX_APP_URL` is the one value that decides the app origin. When
-  the repository variable is unset the job uses `http://localhost:3000`, and it
-  rejects a value that is not a bare `http(s)://host[:port]` origin. The served
-  port and the app's `NEXT_PUBLIC_SITE_URL` derive from it, so the app the job
-  starts and the URL Stripe returns the browser to cannot drift apart. A browser
-  run needs an explicit port in the value, because the job serves the app there.
+
+The suite has one secret and five variables. All use the `<AREA>_<NAME>` naming
+rule above; none may start with `GITHUB_`.
+
+| Name                                     | Kind     | Read by                         | Notes                                                                                                                                                                                                        |
+| ---------------------------------------- | -------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `STRIPE_SANDBOX_ENABLED`                 | variable | job gate                        | `true` turns it on. Consent, not a secret.                                                                                                                                                                   |
+| `STRIPE_SANDBOX_SECRET_KEY`              | secret   | suite and canary                | A full `sk_test_...`; a live, restricted (`rk_test_...`) or publishable key fails loudly. Passed only to the steps that read it.                                                                             |
+| `STRIPE_SANDBOX_BROWSER`                 | variable | canary gate                     | `true` runs the hosted-page canary.                                                                                                                                                                          |
+| `STRIPE_SANDBOX_APP_URL`                 | variable | canary base URL, job app origin | Bare `http(s)://host[:port]`; default `http://localhost:3000`. The served port and `NEXT_PUBLIC_SITE_URL` derive from it, so the app and Stripe's return cannot drift. A browser run needs an explicit port. |
+| `STRIPE_SANDBOX_PRODUCT_TAX_CODE`        | variable | bootstrap                       | Managed Payments product tax code.                                                                                                                                                                           |
+| `STRIPE_SANDBOX_PORTAL_CONFIGURATION_ID` | variable | app boot check                  | A `bpc_...` value; a placeholder is enough for the canary.                                                                                                                                                   |
+
+- `STRIPE_SANDBOX_APP_URL` rejects a value that is not a bare origin. The canary
+  uses it when set and otherwise falls back to the repository's e2e app
+  resolution.
 - The canary uses two namespaces: `STRIPE_SANDBOX_*` configures the test (the
   key, the opt-in, the app URL); `STRIPE_*` configures the app it drives
   (`PAYMENT_DRIVER=stripe`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
@@ -399,6 +401,17 @@ run only.
 ## Repository variables
 
 GitHub: **Settings → Secrets and variables → Actions → Variables**.
+
+**Naming.** A repository variable or secret takes the same `<AREA>_<NAME>` shape
+as an app env key: `PR_SIZE_LIMIT`, `STRIPE_SANDBOX_ENABLED`. The `GITHUB_`
+prefix is reserved for GitHub's own context, and a secret name must not start
+with it ([GitHub's naming rules](https://docs.github.com/en/actions/reference/security/secrets#naming-your-secrets)),
+so repo-owned knobs never use it. The prefix names the area, not the platform.
+
+The values are GitHub-only. The workflow maps each one into the process env the
+job needs (`vars.STRIPE_SANDBOX_ENABLED` gates the job; the secret becomes
+`STRIPE_SANDBOX_SECRET_KEY` in the two steps that read it). A local run sets the
+same process-env names in `.env.local` or on the command line.
 
 Variables are plaintext and **not masked**. Never put a secret in this tab.
 
