@@ -1,4 +1,4 @@
-# Scenario index — 195 cases
+# Scenario index — 200 cases
 
 Prerequisite ids are greppable: `grep -n "EDU-DECK-03" index.md`.
 Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** every id in its Prereqs column.
@@ -176,6 +176,10 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | BIL-04      | P1 krytyczny   | Zakup planu organizacji przez managera                               | —           | BIL – Plany, rozliczenia i płatność (symulowana)  |
 | BIL-05      | P1 krytyczny   | Checkout – plan niezgodny z typem konta                              | —           | BIL – Plany, rozliczenia i płatność (symulowana)  |
 | BIL-06      | P1 krytyczny   | Płatność bez zalogowania                                             | —           | BIL – Plany, rozliczenia i płatność (symulowana)  |
+| BIL-07      | P1 krytyczny   | Zmiana planu indywidualnego w górę (Plus → Pro)                      | BIL-01      | BIL – Plany, rozliczenia i płatność (symulowana)  |
+| BIL-08      | P2 ważny       | Zmiana planu indywidualnego w dół (Pro → Plus)                       | BIL-01      | BIL – Plany, rozliczenia i płatność (symulowana)  |
+| BIL-09      | P1 krytyczny   | Zmiana planu organizacji w górę (Team → Hub)                         | BIL-04      | BIL – Plany, rozliczenia i płatność (symulowana)  |
+| BIL-10      | P2 ważny       | Zmiana planu organizacji w dół (Hub → Team)                          | BIL-04      | BIL – Plany, rozliczenia i płatność (symulowana)  |
 | LIM-02      | P1 krytyczny   | Egzekwowanie limitów – w małej skali (obniżone wartości)             | —           | LIM – Funkcje (feature flags) i limity planów     |
 | LIM-03      | P2 ważny       | Wyższy limit po zakupie planu                                        | LIM-02      | LIM – Funkcje (feature flags) i limity planów     |
 | LIM-04      | P2 ważny       | Limit grup i członków organizacji (Launch)                           | —           | LIM – Funkcje (feature flags) i limity planów     |

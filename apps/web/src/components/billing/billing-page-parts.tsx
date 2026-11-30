@@ -1,8 +1,9 @@
 'use client';
 
-import { CardDescription, CardHeader, CardTitle } from '@studiq/ui';
+import { Alert, AlertDescription, CardDescription, CardHeader, CardTitle } from '@studiq/ui';
+import { useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { PageHeading } from '@/components/shared/page-heading';
 
 /** Page frame heading for every billing dashboard (student, educator, organization). */
@@ -12,8 +13,27 @@ export function BillingPageShell({ children }: { children: ReactNode }) {
   return (
     <div className="max-w-2xl space-y-6">
       <PageHeading title={t('title')} subtitle={t('subtitle')} />
+      {/* A hosted Checkout the customer left without paying changes nothing;
+          the provider returns here with `?checkout=canceled`. */}
+      <Suspense fallback={null}>
+        <CheckoutCanceledNotice />
+      </Suspense>
       {children}
     </div>
+  );
+}
+
+function CheckoutCanceledNotice() {
+  const t = useTranslations('BillingPage');
+  const searchParams = useSearchParams();
+
+  if (searchParams.get('checkout') !== 'canceled') return null;
+
+  return (
+    // eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- the shared Alert owns the visual frame; a bare <output> would lose it.
+    <Alert role="status">
+      <AlertDescription>{t('checkout_canceled')}</AlertDescription>
+    </Alert>
   );
 }
 

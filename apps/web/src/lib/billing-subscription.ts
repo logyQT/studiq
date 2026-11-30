@@ -187,27 +187,14 @@ export function seatsSummary(
 }
 
 export interface PlanChangeFeedback {
-  messageKey: 'change_plan_applied' | 'change_plan_scheduled' | 'change_plan_pending';
-  tone: 'success' | 'info';
-  hostedInvoiceUrl: string | null;
+  messageKey: 'change_plan_applied' | 'change_plan_scheduled';
 }
 
 export function planChangeFeedback(result: ChangePlanResult): PlanChangeFeedback {
   if (result.status === 'scheduled') {
-    return {
-      messageKey: 'change_plan_scheduled',
-      tone: 'success',
-      hostedInvoiceUrl: null,
-    };
+    return { messageKey: 'change_plan_scheduled' };
   }
-  if (result.status === 'pending_payment') {
-    return {
-      messageKey: 'change_plan_pending',
-      tone: 'info',
-      hostedInvoiceUrl: invoiceHref(result.hostedInvoiceUrl),
-    };
-  }
-  return { messageKey: 'change_plan_applied', tone: 'success', hostedInvoiceUrl: null };
+  return { messageKey: 'change_plan_applied' };
 }
 
 /** Where the account's payment history lives, or `null` for managers. */
