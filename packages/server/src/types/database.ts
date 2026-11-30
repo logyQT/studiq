@@ -242,6 +242,8 @@ export type Database = {
           pending_plan_key: string | null;
           pending_quantity: number | null;
           pending_quantity_at: string | null;
+          plan_change_claim_at: string | null;
+          plan_change_claim_session_id: string | null;
           plan_key: string;
           price_id: string;
           purchaser_user_id: string | null;
@@ -272,6 +274,8 @@ export type Database = {
           pending_plan_key?: string | null;
           pending_quantity?: number | null;
           pending_quantity_at?: string | null;
+          plan_change_claim_at?: string | null;
+          plan_change_claim_session_id?: string | null;
           plan_key: string;
           price_id: string;
           purchaser_user_id?: string | null;
@@ -301,6 +305,8 @@ export type Database = {
           pending_plan_key?: string | null;
           pending_quantity?: number | null;
           pending_quantity_at?: string | null;
+          plan_change_claim_at?: string | null;
+          plan_change_claim_session_id?: string | null;
           plan_key?: string;
           price_id?: string;
           purchaser_user_id?: string | null;
@@ -1311,6 +1317,7 @@ export type Database = {
       payments: {
         Row: {
           amount: number;
+          applied_at: string | null;
           currency: string;
           hosted_invoice_url: string | null;
           id: string;
@@ -1331,6 +1338,7 @@ export type Database = {
         ComputedFields: never;
         Insert: {
           amount: number;
+          applied_at?: string | null;
           currency?: string;
           hosted_invoice_url?: string | null;
           id?: string;
@@ -1350,6 +1358,7 @@ export type Database = {
         };
         Update: {
           amount?: number;
+          applied_at?: string | null;
           currency?: string;
           hosted_invoice_url?: string | null;
           id?: string;
@@ -2915,6 +2924,20 @@ export type Database = {
       };
       has_permission: {
         Args: { p_actor: string; p_organization_id: string; p_permission: string };
+        Returns: boolean;
+      };
+      import_flashcards: {
+        Args: {
+          p_cards: Json;
+          p_deck_id?: string;
+          p_default_deck_name?: string;
+          p_organization_id?: string;
+          p_user_id?: string;
+        };
+        Returns: number;
+      };
+      mark_plan_change_applied: {
+        Args: { p_session_id: string; p_subscription_id: string };
         Returns: boolean;
       };
       migrate_org_role_permission_names: { Args: Record<PropertyKey, never>; Returns: undefined };
