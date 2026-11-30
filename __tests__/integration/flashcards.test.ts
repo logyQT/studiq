@@ -457,6 +457,71 @@ describe(`Flashcards Integration`, () => {
     });
   });
 
+  // The unit tests use a double: the upsert and the `not in` removal need the real database.
+  describe('topic link writes on a card that carries an unreadable topic (#1541)', () => {
+    it('adds, removes and clears links through update and batch topics', async () => {
+      mockUser(teacher.user);
+      const front = `fc-${suiteId}-link-writes`;
+      expect((await createWithTopics(front, deckId, [])).ok).toBe(true);
+      const [card] = await listCards(front);
+      if (!card) throw new Error('the card was not created');
+      const service = createServiceClient();
+      const { error } = await service
+        .from('flashcard_topic_assignments')
+        .insert({ flashcard_id: card.id, topic_id: foreignTopicId });
+      if (error) throw new Error(error.message);
+
+      async function linked(): Promise<string[]> {
+        const { data, error: readError } = await service
+          .from('flashcard_topic_assignments')
+          .select('topic_id')
+          .eq('flashcard_id', card?.id ?? '');
+        if (readError) throw new Error(readError.message);
+        return data.map((link) => link.topic_id).toSorted();
+      }
+
+      async function put(topicIds: string[]) {
+        const { request, params } = createNextRequestWithParams(
+          `http://localhost/api/v1/flashcards/${card?.id}`,
+          { id: card?.id ?? '' },
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ topicIds }),
+          },
+        );
+        const response = await update(request, { params });
+        expect(response.status, await response.clone().text()).toBe(200);
+      }
+
+      async function batch(operation: 'add' | 'set', topicIds: string[]) {
+        const { request, params } = createNextRequestWithParams(
+          'http://localhost/api/v1/flashcards/batch/topics',
+          { action: 'topics' },
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids: [card?.id], operation, topicIds }),
+          },
+        );
+        const response = await batchAction(request, { params });
+        expect(response.status, await response.clone().text()).toBe(200);
+      }
+
+      const both = [topicId, foreignTopicId].toSorted();
+      await put([foreignTopicId, topicId]);
+      expect(await linked()).toEqual(both);
+      await put([foreignTopicId]);
+      expect(await linked()).toEqual([foreignTopicId]);
+      await batch('add', [topicId, foreignTopicId]);
+      expect(await linked()).toEqual(both);
+      await batch('set', [topicId]);
+      expect(await linked()).toEqual([topicId]);
+      await put([]);
+      expect(await linked()).toEqual([]);
+    });
+  });
+
   describe('POST /api/v1/flashcards/batch/delete', () => {
     it('deletes own cards and returns 200', async () => {
       const ids = await createCards(2);
