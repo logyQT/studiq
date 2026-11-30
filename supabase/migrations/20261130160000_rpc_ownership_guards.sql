@@ -15,12 +15,18 @@
 --
 -- Both functions now validate before the first write, for every caller except
 -- `service_role` (the backend, the admin app and the tests):
---   1. A supplied deck must be visible to the caller, using the predicate
---      `get_accessible_flashcard_decks` already applies: own deck, same
---      organization, or shared through `deck_groups`/`group_members`.
+--   1. A supplied deck must satisfy the mirror of `can()` / `DECK_UPDATE`, not
+--      the broader RLS read floor: the creator holds `deck.update` at `own` or
+--      wider while an organization is given, an org editor needs
+--      `organization` scope and the deck in that organization, and a group
+--      editor needs `group` scope, a `deck_groups` link and
+--      `visibility = 'group'`. RLS visibility alone would let a same-org member
+--      without org-wide `deck.update` write into another member's deck.
 --   2. A supplied organization must be one of the caller's organizations
 --      (`rls_caller_org_ids()`).
---   3. Ownership comes from `auth.uid()`. `p_user_id` is only a service-role
+--   3. A supplied topic must be readable to the caller (`topic.read` floor:
+--      own, same organization, or shared through `topic_groups`).
+--   4. Ownership comes from `auth.uid()`. `p_user_id` is only a service-role
 --      fallback, and a mismatch fails closed.
 --
 -- The bodies are otherwise unchanged, so behaviour on a legitimate call does
@@ -41,6 +47,7 @@ SET search_path = ''
 AS $$
 DECLARE
   v_user_id uuid;
+  v_org uuid;
   v_card record;
   v_card_id uuid;
   v_imported integer := 0;
@@ -64,22 +71,45 @@ BEGIN
       USING ERRCODE = '42501';
   END IF;
 
-  -- Ownership guards: the caller cannot reach a deck or an organization that
-  -- the RLS floor would hide from them. Run before the first insert.
+  -- Ownership guards: the caller cannot reach a deck, organization or topic
+  -- that `can()` would refuse for the same write. Run before the first insert.
   IF auth.role() IS DISTINCT FROM 'service_role' THEN
+    v_org := p_organization_id;
+
+    -- The deck check mirrors can() for DECK_UPDATE. The creator needs the role
+    -- to hold deck.update at own or wider while an organization is given; an
+    -- org editor needs organization scope and the deck in that organization; a
+    -- group editor needs group scope plus a group link and visibility = 'group'.
+    -- With no organization the personal fallback resolves deck.update at own.
     IF p_deck_id IS NOT NULL AND NOT EXISTS (
       SELECT 1
       FROM public.flashcard_decks d
       WHERE d.id = p_deck_id
         AND (
-          d.created_by = v_user_id
-          OR d.organization_id IN (SELECT c.organization_id FROM public.rls_caller_org_ids() c)
-          OR EXISTS (
-            SELECT 1
-            FROM public.deck_groups dg
-            JOIN public.group_members gm ON gm.group_id = dg.group_id
-            WHERE dg.deck_id = d.id
-              AND gm.user_id = v_user_id
+          (
+            d.created_by = v_user_id
+            AND (
+              v_org IS NULL
+              OR public.rls_caller_covers_permission(v_org, 'deck.update', 'own')
+            )
+          )
+          OR (
+            v_org IS NOT NULL
+            AND d.organization_id = v_org
+            AND public.rls_caller_covers_permission(v_org, 'deck.update', 'organization')
+          )
+          OR (
+            v_org IS NOT NULL
+            AND d.organization_id = v_org
+            AND d.visibility = 'group'
+            AND public.rls_caller_covers_permission(v_org, 'deck.update', 'group')
+            AND EXISTS (
+              SELECT 1
+              FROM public.deck_groups dg
+              JOIN public.group_members gm ON gm.group_id = dg.group_id
+              WHERE dg.deck_id = d.id
+                AND gm.user_id = v_user_id
+            )
           )
         )
     ) THEN
@@ -245,6 +275,7 @@ DECLARE
   v_ids uuid[];
   v_deck_id uuid;
   v_user_id uuid;
+  v_org uuid;
 BEGIN
   -- A card belongs to one deck: only the first id is ever written.
   IF array_length(p_deck_ids, 1) > 0 THEN
@@ -260,19 +291,41 @@ BEGIN
         USING ERRCODE = '42501';
     END IF;
 
+    v_org := p_organization_id;
+
+    -- The deck check mirrors can() for DECK_UPDATE: own at a covering scope,
+    -- organization scope with a matching organization, or group scope over a
+    -- linked group-visible deck. RLS visibility alone is broader (see the
+    -- header), so a same-org member without org-wide deck.update is refused.
     IF v_deck_id IS NOT NULL AND NOT EXISTS (
       SELECT 1
       FROM public.flashcard_decks d
       WHERE d.id = v_deck_id
         AND (
-          d.created_by = v_user_id
-          OR d.organization_id IN (SELECT c.organization_id FROM public.rls_caller_org_ids() c)
-          OR EXISTS (
-            SELECT 1
-            FROM public.deck_groups dg
-            JOIN public.group_members gm ON gm.group_id = dg.group_id
-            WHERE dg.deck_id = d.id
-              AND gm.user_id = v_user_id
+          (
+            d.created_by = v_user_id
+            AND (
+              v_org IS NULL
+              OR public.rls_caller_covers_permission(v_org, 'deck.update', 'own')
+            )
+          )
+          OR (
+            v_org IS NOT NULL
+            AND d.organization_id = v_org
+            AND public.rls_caller_covers_permission(v_org, 'deck.update', 'organization')
+          )
+          OR (
+            v_org IS NOT NULL
+            AND d.organization_id = v_org
+            AND d.visibility = 'group'
+            AND public.rls_caller_covers_permission(v_org, 'deck.update', 'group')
+            AND EXISTS (
+              SELECT 1
+              FROM public.deck_groups dg
+              JOIN public.group_members gm ON gm.group_id = dg.group_id
+              WHERE dg.deck_id = d.id
+                AND gm.user_id = v_user_id
+            )
           )
         )
     ) THEN
@@ -286,6 +339,32 @@ BEGIN
       WHERE c.organization_id = p_organization_id
     ) THEN
       RAISE EXCEPTION 'bulk_create_flashcards cannot write into organization %', p_organization_id
+        USING ERRCODE = '42501';
+    END IF;
+
+    -- The topic guard mirrors readableTopicIds: the link tables do not enforce
+    -- readability (#1515, #1541), so a cross-org topic id would link here.
+    IF EXISTS (
+      SELECT 1
+      FROM unnest(p_topic_ids) AS requested(topic_id)
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM public.topics t
+        WHERE t.id = requested.topic_id
+          AND (
+            t.created_by = v_user_id
+            OR t.organization_id IN (SELECT c.organization_id FROM public.rls_caller_org_ids() c)
+            OR EXISTS (
+              SELECT 1
+              FROM public.topic_groups tg
+              JOIN public.group_members gm ON gm.group_id = tg.group_id
+              WHERE tg.topic_id = t.id
+                AND gm.user_id = v_user_id
+            )
+          )
+      )
+    ) THEN
+      RAISE EXCEPTION 'bulk_create_flashcards cannot link an unreadable topic'
         USING ERRCODE = '42501';
     END IF;
   END IF;

@@ -5,11 +5,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSeedDb, seedTenantGraph } from '#test/helpers/tenant-seed';
 import { type BeforeResult, before } from '#test/helpers/test-user';
 
-// #1629: import_flashcards and bulk_create_flashcards are callable with the
-// public anon key, so their arguments cannot be trusted. A signed-in caller
-// must not reach another user's deck, tag rows with a foreign organization, or
-// write rows owned by somebody else. The app path (own deck, own org, own id)
-// must keep working.
+// #1629: import_flashcards and bulk_create_flashcards are reachable through
+// PostgREST by `authenticated` (execute is revoked from `anon` and `PUBLIC`),
+// so their arguments cannot be trusted. A signed-in caller must not reach
+// another user's deck — not even inside their own organization — tag rows with
+// a foreign organization, link a foreign topic, or write rows owned by somebody
+// else. The app path (own deck, own org, own id) must keep working.
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -24,15 +25,33 @@ const importCards = (tag: string): Json => [
 
 const bulkCards = (tag: string): Json => [{ front: `${tag}-front`, back: 'a' }];
 
+/** An anon-key client signed in as the fixture account. */
+async function signIn(account: BeforeResult): Promise<SupabaseClient<Database>> {
+  const client = createClient<Database>(url, anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { error } = await client.auth.signInWithPassword({
+    email: account.email,
+    password: account.user.password ?? '',
+  });
+  if (error) throw new Error(`[guards] sign-in failed: ${error.message}`);
+  return client;
+}
+
 describe('flashcard RPC ownership guards (#1629)', () => {
   let db!: SupabaseClient<Database>;
   let student!: BeforeResult;
+  let member!: BeforeResult;
   let otherStudent!: BeforeResult;
   let studentClient!: SupabaseClient<Database>;
+  let memberClient!: SupabaseClient<Database>;
+  let anonClient!: SupabaseClient<Database>;
   let orgId!: string;
   let foreignOrgId!: string;
   let ownDeckId!: string;
+  let memberDeckId!: string;
   let foreignDeckId!: string;
+  let foreignTopicId!: string;
 
   /** Cards, decks and topics this user owns — every table the RPCs can write. */
   async function ownedCounts(userId = student.user.id) {
@@ -61,6 +80,7 @@ describe('flashcard RPC ownership guards (#1629)', () => {
   beforeAll(async () => {
     db = createSeedDb();
     student = await before({ role: 'student' });
+    member = await before({ role: 'student' });
     otherStudent = await before({ role: 'student' });
 
     const ownOrg = await seedTenantGraph(db, {
@@ -76,7 +96,18 @@ describe('flashcard RPC ownership guards (#1629)', () => {
         accountType: 'student',
         name: student.email,
       },
-      members: [],
+      // The default `member` role holds deck.update at `own` only, which is the
+      // same-organization attack the guard must refuse.
+      members: [
+        {
+          id: member.user.id,
+          email: member.email,
+          password: member.user.password ?? '',
+          role: 'student',
+          accountType: 'student',
+          name: member.email,
+        },
+      ],
       ownerOrgRole: 'admin',
     });
     orgId = ownOrg.orgId!;
@@ -100,20 +131,32 @@ describe('flashcard RPC ownership guards (#1629)', () => {
     foreignOrgId = foreignOrg.orgId!;
 
     ownDeckId = await insertDeck(`guards-own-deck-${suiteId}`, student.user.id, orgId);
+    memberDeckId = await insertDeck(`guards-member-deck-${suiteId}`, member.user.id, orgId);
     foreignDeckId = await insertDeck(`guards-foreign-deck-${suiteId}`, otherStudent.user.id, null);
 
-    studentClient = createClient<Database>(url, anonKey, {
+    const { data: foreignTopic, error: topicError } = await db
+      .from('topics')
+      .insert({
+        name: `guards-foreign-topic-${suiteId}`,
+        created_by: otherStudent.user.id,
+        organization_id: foreignOrgId,
+        visibility: 'personal',
+      })
+      .select('id')
+      .single();
+    if (topicError) throw new Error(`[guards] topic failed: ${topicError.message}`);
+    foreignTopicId = foreignTopic.id;
+
+    studentClient = await signIn(student);
+    memberClient = await signIn(member);
+    anonClient = createClient<Database>(url, anonKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const { error } = await studentClient.auth.signInWithPassword({
-      email: student.email,
-      password: student.user.password ?? '',
-    });
-    if (error) throw new Error(`[guards] sign-in failed: ${error.message}`);
   });
 
   afterAll(async () => {
-    const userIds = [student.user.id, otherStudent.user.id];
+    const userIds = [student.user.id, member.user.id, otherStudent.user.id];
+    await db.from('flashcard_topic_assignments').delete().eq('topic_id', foreignTopicId);
     await db.from('flashcards').delete().in('created_by', userIds);
     await db.from('flashcard_decks').delete().in('created_by', userIds);
     await db.from('topics').delete().in('created_by', userIds);
@@ -213,6 +256,27 @@ describe('flashcard RPC ownership guards (#1629)', () => {
       expect(dbRows(tagged.data)).toHaveLength(0);
     });
 
+    it('refuses a topic from another organization and links nothing', async () => {
+      const callerBefore = await ownedCounts();
+
+      const { data, error } = await studentClient.rpc('bulk_create_flashcards', {
+        p_cards: bulkCards(`bulk-topic-${suiteId}`),
+        p_user_id: student.user.id,
+        p_organization_id: orgId,
+        p_deck_ids: [ownDeckId],
+        p_topic_ids: [foreignTopicId],
+      });
+
+      expect(error?.code).toBe(FORBIDDEN);
+      expect(data).toBeNull();
+      expect(await ownedCounts()).toEqual(callerBefore);
+      const links = await db
+        .from('flashcard_topic_assignments')
+        .select('flashcard_id')
+        .eq('topic_id', foreignTopicId);
+      expect(dbRows(links.data)).toHaveLength(0);
+    });
+
     it('refuses to write rows owned by another user and writes nothing', async () => {
       const callerBefore = await ownedCounts();
       const victimBefore = await ownedCounts(otherStudent.user.id);
@@ -252,6 +316,89 @@ describe('flashcard RPC ownership guards (#1629)', () => {
         organization_id: orgId,
         deck_id: ownDeckId,
       });
+    });
+  });
+
+  // The deck guard must mirror can()/DECK_UPDATE, not the RLS read floor: the
+  // same-organization read floor is broader than the write permission.
+  describe('same-organization member without org-wide deck.update', () => {
+    it("refuses both RPCs on another member's deck and writes nothing", async () => {
+      const attackerBefore = await ownedCounts(member.user.id);
+      const victimBefore = await ownedCounts();
+      const deckBefore = dbRows(
+        (await db.from('flashcards').select('id').eq('deck_id', ownDeckId)).data,
+      ).length;
+
+      const imported = await memberClient.rpc('import_flashcards', {
+        p_cards: importCards(`same-org-${suiteId}`),
+        p_deck_id: ownDeckId,
+        p_organization_id: orgId,
+      });
+      expect(imported.error?.code).toBe(FORBIDDEN);
+      expect(imported.data).toBeNull();
+
+      const bulk = await memberClient.rpc('bulk_create_flashcards', {
+        p_cards: bulkCards(`same-org-bulk-${suiteId}`),
+        p_user_id: member.user.id,
+        p_organization_id: orgId,
+        p_deck_ids: [ownDeckId],
+      });
+      expect(bulk.error?.code).toBe(FORBIDDEN);
+      expect(bulk.data).toBeNull();
+
+      expect(await ownedCounts(member.user.id)).toEqual(attackerBefore);
+      expect(await ownedCounts()).toEqual(victimBefore);
+      const deckAfter = dbRows(
+        (await db.from('flashcards').select('id').eq('deck_id', ownDeckId)).data,
+      );
+      expect(deckAfter).toHaveLength(deckBefore);
+    });
+
+    it("lets an organization-scope editor write into that member's deck", async () => {
+      const { data, error } = await studentClient.rpc('import_flashcards', {
+        p_cards: importCards(`org-scope-${suiteId}`),
+        p_deck_id: memberDeckId,
+        p_organization_id: orgId,
+      });
+
+      expect(error).toBeNull();
+      expect(data).toBe(1);
+      const { data: written } = await db
+        .from('flashcards')
+        .select('front, created_by, organization_id, deck_id')
+        .eq('deck_id', memberDeckId)
+        .eq('front', `org-scope-${suiteId}-front`);
+      expect(dbRows(written)).toEqual([
+        {
+          front: `org-scope-${suiteId}-front`,
+          created_by: student.user.id,
+          organization_id: orgId,
+          deck_id: memberDeckId,
+        },
+      ]);
+    });
+  });
+
+  // Execute is granted to `authenticated`/`service_role` only. Re-granting it to
+  // `PUBLIC` or `anon` in a later migration must fail this case.
+  describe('grants', () => {
+    it('refuses both RPCs to an anonymous caller', async () => {
+      const imported = await anonClient.rpc('import_flashcards', {
+        p_cards: importCards(`anon-${suiteId}`),
+        p_deck_id: ownDeckId,
+        p_organization_id: orgId,
+      });
+      expect(imported.error).not.toBeNull();
+      expect(imported.data).toBeNull();
+
+      const bulk = await anonClient.rpc('bulk_create_flashcards', {
+        p_cards: bulkCards(`anon-bulk-${suiteId}`),
+        p_user_id: student.user.id,
+        p_organization_id: orgId,
+        p_deck_ids: [ownDeckId],
+      });
+      expect(bulk.error).not.toBeNull();
+      expect(bulk.data).toBeNull();
     });
   });
 });
