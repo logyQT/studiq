@@ -8,7 +8,7 @@ import {
  * Tutor mode (#1148): one question at a time over some material, graded as it goes, ending with a
  * summary. There is no server-side state and no mode field in the request: a session is whatever
  * the stored transcript says it is. It starts at the last user message that begins with `/tutor`,
- * and its progress is the number of questions the assistant has put since. A retry
+ * and its progress is the number of assistant turns since. A retry
  * (`regenerate()`, which re-sends the transcript with no options) therefore lands in the same
  * session at the same question, and so does a reload.
  *
@@ -21,7 +21,7 @@ export const TUTOR_QUESTIONS = 5;
 export interface TutorSession {
   /** What the learner gave after `/tutor`: a topic, a pasted text, an attached file's text. */
   material: string;
-  /** How many questions the assistant has put since the session began. */
+  /** How many assistant turns have followed the session start; each one puts the next question. */
   asked: number;
 }
 
@@ -39,11 +39,12 @@ export function tutorSessionOf(messages: readonly ChatMessageLike[]): TutorSessi
   }
   if (start < 0) return null;
 
-  // Every question is put with `ask_user`, which ends the turn and waits for the answer.
+  // One assistant turn carries the grading of an answer and the next question, and it ends when
+  // the question is put. Counting the turns works whether the model calls `ask_user` or writes
+  // the question as text; counting `ask_user` parts alone misses every turn that skips the call.
   let asked = 0;
   for (const message of messages.slice(start + 1)) {
-    if (message.role !== 'assistant') continue;
-    asked += message.parts.filter((part) => part.type === 'tool-ask_user').length;
+    if (message.role === 'assistant' && message.parts.length > 0) asked += 1;
   }
   return { material, asked };
 }

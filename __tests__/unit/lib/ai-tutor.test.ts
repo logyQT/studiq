@@ -33,16 +33,41 @@ describe('tutorSessionOf', () => {
     expect(tutorSessionOf([user('/tutor')])).toEqual({ material: '', asked: 0 });
   });
 
-  it('counts the questions the assistant has put since the start', () => {
+  it('counts the question turns since the start', () => {
     const session = tutorSessionOf([
       user('/tutor mitosis'),
       asks('Q1?'),
       answer('prophase'),
-      says('Right.'),
-      asks('Q2?'),
+      asks('Right. Q2?'),
       answer('no idea'),
     ]);
     expect(session).toEqual({ material: 'mitosis', asked: 2 });
+  });
+
+  it('counts an assistant turn that wrote the question as text, without ask_user', () => {
+    const session = tutorSessionOf([
+      user('/tutor osmosis'),
+      says('Q1: what moves water across the membrane?'),
+      answer('diffusion'),
+      says('Not quite. Q2: what does the membrane let through?'),
+      answer('water'),
+      says('Q3: name one solute that cannot cross.'),
+      answer('salt'),
+    ]);
+    expect(session?.asked).toBe(3);
+  });
+
+  it('stops after five question turns even when none of them calls ask_user', () => {
+    const transcript = [user('/tutor osmosis')];
+    for (let turn = 1; turn <= TUTOR_QUESTIONS; turn += 1) {
+      transcript.push(says(`Q${turn}: what moves water across the membrane?`), answer('osmosis'));
+    }
+    const session = tutorSessionOf(transcript);
+    if (!session) throw new Error('the transcript is a tutor session');
+
+    expect(session.asked).toBe(TUTOR_QUESTIONS);
+    expect(tutorInstruction(session)).toContain('closing summary');
+    expect(tutorInstruction(session)).toContain('Do not ask another question');
   });
 
   it('does not count a question asked before the session began', () => {
