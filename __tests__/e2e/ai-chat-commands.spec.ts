@@ -100,10 +100,32 @@ test.describe('AI chat slash commands (#1150)', () => {
       await expect(page.locator(`[id="${active}"]`)).toHaveAttribute('role', 'option');
     }).toPass();
 
+    // The listbox has its own name, not cmdk's generic "Suggestions".
+    await expect(menu(page)).toHaveAccessibleName(t('AiChatPage.command_menu_label'));
+
     // Closed, it points at nothing.
     await input.press('Escape');
     await expect(input).not.toHaveAttribute('aria-activedescendant', /.+/);
     await expect(input).not.toHaveAttribute('aria-controls', /.+/);
+  });
+
+  test('after Escape the same text opens the menu again once the field was cleared', async ({
+    page,
+  }) => {
+    const input = await openChat(page);
+
+    for (const text of ['/', '/ex']) {
+      await input.fill(text);
+      await expect(explainOption(page)).toBeVisible();
+      await input.press('Escape');
+      await expect(menu(page)).toHaveCount(0);
+
+      // The dismissal was for that text: clearing the field and typing it again is a new start.
+      await input.fill('');
+      await input.fill(text);
+      await expect(explainOption(page)).toBeVisible();
+      await input.fill('');
+    }
   });
 
   test('does not open for a slash in the middle of a message', async ({ page }) => {
