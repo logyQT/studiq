@@ -72,7 +72,6 @@ export function BillingSubscriptionCard({
   const t = useTranslations('BillingPage');
   const locale = useLocale();
   const [busy, setBusy] = useState<string | null>(null);
-  const [pendingInvoiceUrl, setPendingInvoiceUrl] = useState<string | null>(null);
   const [pendingPlanKey, setPendingPlanKey] = useState<string | null>(null);
   const [preview, setPreview] = useState<PlanChangePreviewState | null>(null);
   const [applying, setApplying] = useState(false);
@@ -248,11 +247,20 @@ export function BillingSubscriptionCard({
         personal,
       );
       const result = await apiPost<ChangePlanResult>(request.url, request.body);
-      const feedback = planChangeFeedback(result);
 
-      setPendingInvoiceUrl(feedback.hostedInvoiceUrl);
-      if (feedback.tone === 'success') toast.success(t(feedback.messageKey));
-      else toast.info(t(feedback.messageKey));
+      // A paid upgrade: the customer completes the prorated difference in
+      // hosted Checkout, and the return page reconciles the result.
+      if (result.status === 'payment_required') {
+        if (result.checkoutUrl) {
+          window.location.assign(result.checkoutUrl);
+        } else {
+          toast.error(t('change_plan_failed'));
+        }
+        return;
+      }
+
+      const feedback = planChangeFeedback(result);
+      toast.success(t(feedback.messageKey));
 
       setPendingPlanKey(null);
       setPreview(null);
@@ -293,6 +301,9 @@ export function BillingSubscriptionCard({
             {t('scheduled_cancellation', { date: formatDate(cancellationDate, locale) })}
           </p>
         ) : (
+          // A pending change states the same date below, so the renewal row
+          // would repeat it.
+          !view.pendingPlanKey &&
           period && (
             <div className="flex items-center justify-between text-sm">
               <span className="text-muted-foreground">{t(period.labelKey)}</span>
@@ -306,7 +317,13 @@ export function BillingSubscriptionCard({
         {view.pendingPlanKey && (
           <div className="space-y-2">
             <p className="text-sm text-muted-foreground">
-              {t('pending_change', { plan: planName(view.pendingPlanKey) })}
+              {view.currentPeriodEnd
+                ? t('pending_change_dated', {
+                    current: currentPlanName ?? '',
+                    plan: planName(view.pendingPlanKey),
+                    date: formatDate(view.currentPeriodEnd, locale),
+                  })
+                : t('pending_change', { plan: planName(view.pendingPlanKey) })}
             </p>
             {view.canChangePlan && (
               <Button
@@ -326,18 +343,6 @@ export function BillingSubscriptionCard({
           </div>
         )}
 
-        {pendingInvoiceUrl && (
-          <a
-            href={pendingInvoiceUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
-          >
-            {t('change_plan_pending_link')}
-            <ExternalLink className="size-3" />
-          </a>
-        )}
-
         {invoiceHref(view.hostedInvoiceUrl) && (
           <a
             href={invoiceHref(view.hostedInvoiceUrl) ?? undefined}
@@ -350,7 +355,7 @@ export function BillingSubscriptionCard({
           </a>
         )}
 
-        {!actions && (
+        {(!actions || view.provider === 'mock') && (
           <p className="text-sm text-muted-foreground">{t(noActionsMessageKey(view))}</p>
         )}
 
@@ -422,6 +427,7 @@ export function BillingSubscriptionCard({
           { label: t('plan_change_target'), value: targetPlanName },
         ]}
         replacedPlanName={replacedPlanName}
+        keptPlanName={currentPlanName ?? ''}
         applying={applying}
         onOpenChange={closePlanChange}
         onConfirm={confirmPlanChange}

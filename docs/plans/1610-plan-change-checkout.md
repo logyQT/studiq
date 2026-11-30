@@ -1,6 +1,6 @@
 # #1610 — Plan changes through Checkout: design
 
-**Status:** decided 2026-11-30, pending operator confirmation of the amount model.
+**Status:** decided 2026-11-30, amount model signed off by the operator.
 **Inputs:** four design lenses (billing correctness, perceived value, failure modes, code shape),
 plus a test-mode probe against the sandbox Stripe account.
 
@@ -47,8 +47,10 @@ because only the gap is charged. For Plus → Pro at 15/30 that is
   a 31-day month or February drifts by several percent.
 - The Checkout line item carries exactly that `amount_due`, on the target plan's Product,
   `tax_behavior: 'inclusive'`, `mode: 'payment'`, `managed_payments`, `invoice_creation`.
-- Below the currency minimum (PLN 2.00) or when a credit balance covers the delta, there is
-  nothing to charge: apply with `always_invoice` (the seat precedent), no Checkout.
+- Below the currency minimum (PLN 2.00) there is nothing Checkout can collect. A positive
+  amount below it applies with `create_prorations`, so the residual rides the next invoice
+  (a cancellation before that invoice drops it). A credit balance covering the delta
+  (`amountDue <= 0`) applies with `always_invoice`.
 
 ## Completion
 
@@ -80,10 +82,24 @@ must not touch the schedule or `pending_plan_key`.
 
 ## Mock
 
-`previewChange` answers `max(0, target − current)`; `changePlan` returns a
-`payment_required` Checkout URL for an increase and applies a decrease immediately;
-`MockStripeService` gains a `plan_change` event; the `/checkout` form gains a
-`kind=plan_change` branch. Labelled as a simulation.
+The simulation makes the flow walkable without a provider subscription:
+
+- `resolvePlanChange` reads the current plan from the same entitlement read the
+  billing page uses (`/me/personal-plan` or `/me/plan`) instead of a
+  `billing_subscriptions` row, and skips the customer and Price lookups. The
+  owner authority, the plan family, the assignment rule and the direction
+  agreement are the real ones.
+- `previewChange` answers `max(0, target − current)` from the catalog monthly
+  amounts: no proration, because there is no paid period to prorate.
+- `changePlan` returns a `payment_required` Checkout URL for an increase. The
+  form gains a `kind=plan_change` branch, and `MockStripeService` gains a
+  `plan_change` event that applies the target and records the difference as one
+  `payments` row keyed by the session id. Replaying the session re-applies the
+  same plan; a session that names another purchase is `CONFLICT`.
+- A decrease has no renewal boundary to schedule, so it applies now. The real
+  path keeps the current plan to `current_period_end`; the dialog then states
+  that date and the billing page names the plan kept until it. Both the dialog
+  and the mock Checkout are labelled as a simulation.
 
 ## Tests that must be able to fail
 
@@ -94,7 +110,9 @@ must not touch the schedule or `pending_plan_key`.
 5. A local-write failure after a paid update does not refund.
 6. A decrease creates a schedule, no invoice, no credit, and the dialog shows the date.
 7. An abandoned Checkout keeps a scheduled downgrade.
-8. `amountDue` below the minimum applies with `always_invoice`, never a sub-minimum session.
+8. `amountDue` in `0 < amountDue < 200` applies with `create_prorations` (the residual rides
+   the next invoice), `amountDue <= 0` applies with `always_invoice`, and neither opens a
+   sub-minimum session.
 
 ## PR split
 

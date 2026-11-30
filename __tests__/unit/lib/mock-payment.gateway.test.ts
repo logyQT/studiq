@@ -1,14 +1,42 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
+import type { ChangePlanSelection, PaymentOwner } from '@studiq/server/lib/payment/payment-gateway';
 import {
   MockPaymentGateway,
   type MockStripePort,
 } from '@studiq/server/lib/payment/mock-payment.gateway';
-import { success } from '@studiq/server/lib/service-result';
+import { failure, success } from '@studiq/server/lib/service-result';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 function createPort(): MockStripePort {
   return {
     handleWebhook: vi.fn(),
+  };
+}
+
+const userOwner: PaymentOwner = { type: 'user', userId: 'u-1', accountType: AccountType.STUDENT };
+const orgOwner: PaymentOwner = {
+  type: 'org',
+  orgId: 'org-1',
+  userId: 'u-9',
+  accountType: AccountType.MANAGER,
+};
+
+function planSelection(overrides: Partial<ChangePlanSelection> = {}): ChangePlanSelection {
+  return {
+    owner: userOwner,
+    customerId: '',
+    subscriptionId: 'mock:user:u-1:plus',
+    currentPlanKey: 'plus',
+    targetPlanKey: 'pro',
+    targetPriceId: '',
+    planName: 'StudiQ Pro',
+    currency: 'PLN',
+    currentAmount: 1999,
+    targetAmount: 3999,
+    direction: 'upgrade',
+    resume: false,
+    pendingPlanKey: null,
+    ...overrides,
   };
 }
 
@@ -237,36 +265,7 @@ describe('MockPaymentGateway', () => {
     ).resolves.toEqual({ success: false, error: 'NOT_FOUND' });
   });
 
-  it('reports NOT_FOUND for change plan and cancel (the mock has no subscription)', async () => {
-    await expect(
-      gateway.changePlan({
-        owner: { type: 'user', userId: 'u-1', accountType: AccountType.STUDENT },
-        customerId: 'cus_1',
-        subscriptionId: 'sub_1',
-        currentPlanKey: 'plus',
-        targetPlanKey: 'pro',
-        targetPriceId: 'price_pro',
-        direction: 'upgrade',
-        resume: false,
-        pendingPlanKey: null,
-        idempotencyKey: 'change-key',
-      }),
-    ).resolves.toEqual({ success: false, error: 'NOT_FOUND' });
-
-    await expect(
-      gateway.previewChange({
-        owner: { type: 'user', userId: 'u-1', accountType: AccountType.STUDENT },
-        customerId: 'cus_1',
-        subscriptionId: 'sub_1',
-        currentPlanKey: 'spark',
-        targetPlanKey: 'ace',
-        targetPriceId: 'price_ace',
-        direction: 'upgrade',
-        resume: false,
-        pendingPlanKey: null,
-      }),
-    ).resolves.toEqual({ success: false, error: 'NOT_FOUND' });
-
+  it('reports NOT_FOUND for cancel and release (the mock has no subscription)', async () => {
     await expect(
       gateway.cancelAtPeriodEnd({
         owner: { type: 'user', userId: 'u-1', accountType: AccountType.STUDENT },
@@ -284,5 +283,113 @@ describe('MockPaymentGateway', () => {
         currentPlanKey: 'plus',
       }),
     ).resolves.toEqual({ success: false, error: 'NOT_FOUND' });
+  });
+
+  it('previews an upgrade as the catalog difference, effective now', async () => {
+    const before = Date.now();
+    const result = await gateway.previewChange(planSelection());
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data).toMatchObject({
+      direction: 'upgrade',
+      currentPlanKey: 'plus',
+      targetPlanKey: 'pro',
+      amountDue: 2000,
+      currency: 'PLN',
+      simulated: true,
+      resumesAtPeriodEnd: false,
+      replacesPendingPlanKey: null,
+      blockedBySchedule: false,
+    });
+    expect(new Date(result.data.effectiveAt).getTime()).toBeGreaterThanOrEqual(before);
+  });
+
+  it('prices a downgrade at zero and keeps the real direction', async () => {
+    const result = await gateway.previewChange(
+      planSelection({
+        currentPlanKey: 'pro',
+        targetPlanKey: 'plus',
+        currentAmount: 3999,
+        targetAmount: 1999,
+        direction: 'downgrade',
+      }),
+    );
+
+    expect(result).toMatchObject({
+      success: true,
+      data: { direction: 'downgrade', amountDue: 0, currency: 'PLN' },
+    });
+  });
+
+  it('sends an upgrade to the mock Checkout form for the difference', async () => {
+    const result = await gateway.changePlan({ ...planSelection(), idempotencyKey: 'change-key' });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.status).toBe('payment_required');
+    const url = new URL(result.data.checkoutUrl ?? '');
+    expect(url.pathname).toBe('/checkout');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      kind: 'plan_change',
+      plan_id: 'pro',
+      from: 'plus',
+      amount: '2000',
+      session_id: result.data.sessionId,
+    });
+    expect(url.searchParams.has('org_id')).toBe(false);
+    expect(port.handleWebhook).not.toHaveBeenCalled();
+  });
+
+  it('carries the organization on an organization upgrade', async () => {
+    const result = await gateway.changePlan({
+      ...planSelection({ owner: orgOwner }),
+      idempotencyKey: 'change-key',
+    });
+    if (!result.success) throw new Error('expected a mock Checkout session');
+
+    expect(new URL(result.data.checkoutUrl ?? '').searchParams.get('org_id')).toBe('org-1');
+  });
+
+  it('applies a downgrade at once through the completion command, with no charge', async () => {
+    vi.mocked(port.handleWebhook).mockResolvedValueOnce(success(undefined));
+
+    await expect(
+      gateway.changePlan({
+        ...planSelection({
+          owner: orgOwner,
+          currentPlanKey: 'hub',
+          targetPlanKey: 'team',
+          currentAmount: 29900,
+          targetAmount: 9900,
+          direction: 'downgrade',
+        }),
+        idempotencyKey: 'change-key',
+      }),
+    ).resolves.toEqual(success({ status: 'applied' }));
+
+    expect(port.handleWebhook).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'checkout.session.completed',
+        kind: 'plan_change',
+        plan_id: 'team',
+        from_plan_id: 'hub',
+        amount: 0,
+        org_id: 'org-1',
+      }),
+      AccountType.MANAGER,
+      'u-9',
+    );
+  });
+
+  it('propagates a downgrade completion failure instead of claiming it applied', async () => {
+    vi.mocked(port.handleWebhook).mockResolvedValueOnce(failure('FORBIDDEN'));
+
+    await expect(
+      gateway.changePlan({
+        ...planSelection({ direction: 'downgrade' }),
+        idempotencyKey: 'change-key',
+      }),
+    ).resolves.toEqual(failure('FORBIDDEN'));
   });
 });
