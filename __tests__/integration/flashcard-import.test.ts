@@ -207,18 +207,29 @@ describe('POST /api/v1/flashcards/import/csv (#888)', () => {
 
   it('rolls back the topics and decks when the card insert fails (#1516)', async () => {
     const userClient = await studentClient();
+    const { data: deck, error: deckError } = await db
+      .from('flashcard_decks')
+      .insert({ name: `rollback-deck-${suiteId}`, created_by: student.user.id })
+      .select('id')
+      .single();
+    if (deckError) throw new Error(`[import] rollback deck failed: ${deckError.message}`);
 
     const { error } = await userClient.rpc('import_flashcards', {
       p_cards: [
         { front: 'rolled back', back: 'a', topic: 'Rollback topic', deck: 'Rollback deck' },
+        // A JSON null has no text form: `front` reaches the insert as NULL and
+        // violates the NOT NULL column after the topics and decks were written.
+        { front: null, back: 'a' },
       ],
-      // Not a deck this user owns: the topics and named decks are inserted first,
-      // then the card insert violates flashcards_deck_id_fkey.
-      p_deck_id: crypto.randomUUID(),
+      p_deck_id: deck.id,
     });
 
-    expect(error?.code).toBe('23503');
-    expect(await owned()).toEqual({ cards: [], decks: [], topics: [] });
+    expect(error?.code).toBe('23502');
+    expect(await owned()).toEqual({
+      cards: [],
+      decks: [`rollback-deck-${suiteId}`],
+      topics: [],
+    });
   });
 
   it('imports a file far longer than the dialog preview', async () => {
