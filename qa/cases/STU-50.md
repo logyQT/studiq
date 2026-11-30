@@ -33,9 +33,10 @@ Konto TS.
   „Anna Nowak” immediately, the profile avatar takes the initials „AN”, and „Zapisz” becomes
   disabled because the form now matches the stored name.
 - After a full reload the input, the sidebar and the account avatar still carry „Anna Nowak”.
-  The dashboard (`/app`) greeting is „Cześć, Anna.” — the greeting uses the **first name**
-  only (`hello_greeting`, „Cześć, {name}.”), while the sidebar shows the full name; both show
-  the new name, i.e. it is persisted in `user_metadata.name` rather than cached client-side.
+  The dashboard (`/app`) greeting is „Cześć, Anna.” — the greeting uses all words of the name
+  but the last (`hello_greeting`, „Cześć, {name}.”; this walk is older than #1617, when it
+  used the first word, which is the same for a two-word name), while the sidebar shows the
+  full name; both show the new name, i.e. it is persisted in `user_metadata.name` rather than cached client-side.
 - „A” → toast „Imię i nazwisko jest za krótkie.”; the profile `PUT` answers 422 with
   `VALIDATION_NAME_TOO_SHORT` on the `name` field.
 - „Anna123” → toast „Imię i nazwisko zawiera niedozwolone znaki.”; the `PUT` answers 422 with

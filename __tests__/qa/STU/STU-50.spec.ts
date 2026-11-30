@@ -31,7 +31,7 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * 2. After a full reload the input, the sidebar user menu and the dashboard
  *    greeting still carry the new name, i.e. it is persisted in
  *    `user_metadata.name` (confirmed through `GET /api/v1/auth/me`), not just a
- *    client cache patch. The greeting uses the **first name only** — „Cześć,
+ *    client cache patch. The greeting uses **all words but the last** — „Cześć,
  *    Anna.” for „Anna Nowak” (`AppOverviewPage.hello_greeting`), while the
  *    sidebar shows the full name; the case's „nowa nazwa widoczna w całej
  *    aplikacji” is asserted in both forms.
@@ -219,7 +219,7 @@ test.describe('@case:STU-50 @area:STU @prio:P2 account name change', () => {
     await page.goto('/app');
     await expect(
       page.getByRole('heading', { level: 1, name: `Cześć, ${NEW_FIRST_NAME}.` }),
-      'the dashboard greets the student by their new first name',
+      'the dashboard greets the student by the new name without its last word',
     ).toBeVisible();
     await expect(
       sidebarUserName(page),
