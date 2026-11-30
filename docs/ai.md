@@ -28,7 +28,7 @@ The route stores `{ conversationId, requestContext }` in `AsyncLocalStorage` for
 | ------------------------------------------------------- | --------------------------------------------------------------------- |
 | `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`    | Entry point: auth, entitlement, rate limit, budget, `streamText`      |
 | `packages/server/src/agents/system.ts`                  | Agent Q system prompt                                                 |
-| `packages/server/src/agents/tools/generic/*.tool.ts`    | The seven registered tools                                            |
+| `packages/server/src/agents/tools/generic/*.tool.ts`    | The eight registered tools                                            |
 | `packages/server/src/agents/tools/generic/url-guard.ts` | SSRF guard used by `webfetch`                                         |
 | `packages/server/src/ai/model.ts`                       | The single chat model and the `x-opencode-session` header             |
 | `packages/server/src/lib/conversation-context.ts`       | `AsyncLocalStorage` for conversation id and `RequestContext`          |
@@ -45,17 +45,37 @@ The route stores `{ conversationId, requestContext }` in `AsyncLocalStorage` for
 
 ## Tools
 
-The chat route registers these seven tools:
+The chat route registers these eight tools:
 
-| Tool                  | Behavior                                                                  | Side effect     |
-| --------------------- | ------------------------------------------------------------------------- | --------------- |
-| `ask_user`            | Returns a question object with optional options. Stops the stream.        | Trace row       |
-| `fetch_material`      | Calls `generateText()` with `GENERATE_MATERIAL_PROMPT` to create content. | Nested LLM call |
-| `webfetch`            | Checks the URL with `assertSafeExternalUrl()`, then fetches it.           | Outbound HTTP   |
-| `extract_concepts`    | Returns the `terms` array that the model supplies in the tool input.      | Trace row       |
-| `evaluate_quality`    | No-op placeholder: always returns `{ passed: true }`.                     | Trace row       |
-| `generate_flashcards` | Validates cards with `parseFlashcards()` and returns them.                | Trace row       |
-| `finish`              | Returns chat text or the final flashcard list. Stops the stream.          | Trace row       |
+| Tool                  | Behavior                                                                          | Side effect     |
+| --------------------- | --------------------------------------------------------------------------------- | --------------- |
+| `ask_user`            | Returns a question object with optional options. Stops the stream.                | Trace row       |
+| `fetch_material`      | Calls `generateText()` with `GENERATE_MATERIAL_PROMPT` to create content.         | Nested LLM call |
+| `webfetch`            | Checks the URL with `assertSafeExternalUrl()`, then fetches it.                   | Outbound HTTP   |
+| `extract_concepts`    | Returns the `terms` array that the model supplies in the tool input.              | Trace row       |
+| `evaluate_quality`    | No-op placeholder: always returns `{ passed: true }`.                             | Trace row       |
+| `generate_flashcards` | Validates cards with `parseFlashcards()` and returns them.                        | Trace row       |
+| `generate_notes`      | Validates notes with `parseNotes()` and returns them (copy-only, nothing stored). | Trace row       |
+| `finish`              | Returns chat text or the final flashcard list. Stops the stream.                  | Trace row       |
+
+### Study notes (`generate_notes`)
+
+The model writes the notes in the tool call itself (`title`, ordered `sections[{heading, content}]`,
+optional `keyTerms[{term, definition}]` and `summary`), the same shape as `generate_flashcards`: the
+tool validates and echoes them, it does not call a model. `parseNotes` in `services/ai-utils.ts` is
+tolerant (trims, drops a section with neither a heading nor a body and a term without a name, accepts
+a JSON string) and runs twice: on the call's arguments in the tool, and on its output in the client
+(`notesFromToolOutput` in `lib/ai-notes.ts`), so a stored transcript is read like a fresh one. A call
+that leaves neither a section nor a summary answers `{ type: 'error' }` and the model writes it again.
+
+v1 is **copy-only**: there is no notes table and nothing is persisted. `notes-block.tsx` renders the
+sections, the key terms and the summary, with a copy button (Markdown, labels in the UI language).
+"Make flashcards from these notes" hands the key terms (or the sections, when there are no terms) to
+the existing `FlashcardBlock`, which owns the one save path; nothing is written before the user saves
+there. The raw tool call is hidden once it succeeded and stays visible while it runs and when it fails.
+
+`ChatMessage.result.type` is the union `ChatResultType` (`'flashcards' | 'notes'`); a new kind of
+result is a new member, so the renderer cannot miss it.
 
 ### Design rule: tools never touch the database
 

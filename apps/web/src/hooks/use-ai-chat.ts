@@ -8,6 +8,7 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { parseAiChatErrorCode } from '@/lib/ai-chat-error';
 import { resetChat } from '@/lib/ai-chat-reset';
+import { notesFromToolOutput } from '@/lib/ai-notes';
 import { aiKeys } from '@/lib/query-keys';
 import { countOf, isRecord, recordsOf } from '@/lib/unknown-value';
 
@@ -101,11 +102,20 @@ function toQuestionData(value: unknown): QuestionData | undefined {
   return question;
 }
 
+/** What an assistant message can carry besides text; the renderer switches on it. */
+export type ChatResultType = 'flashcards' | 'notes';
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'tool_call';
   content: string;
-  result?: { type: string; data: unknown; deckName?: string; count?: number; readOnly?: boolean };
+  result?: {
+    type: ChatResultType;
+    data: unknown;
+    deckName?: string;
+    count?: number;
+    readOnly?: boolean;
+  };
   status: 'sending' | 'streaming' | 'complete' | 'error' | 'running';
   error?: string;
   file?: { name: string; mimeType: string; data: string };
@@ -150,9 +160,16 @@ function toolLabel(toolName: string): string {
     extract_concepts: '🔍 Extracting key concepts...',
     evaluate_quality: '✅ Evaluating quality...',
     generate_flashcards: '📇 Generating flashcards...',
+    generate_notes: '📝 Writing notes...',
     finish: '🏁 Finishing up...',
   };
   return labels[toolName] || `🛠️ Using ${toolName}...`;
+}
+
+function toolErrorLabel(toolName: string): string {
+  return toolName === 'generate_notes'
+    ? '❌ The notes could not be written'
+    : `❌ ${toolName} failed`;
 }
 
 function toolResultLabel(toolName: string, output: unknown): string {
@@ -168,14 +185,20 @@ function toolResultLabel(toolName: string, output: unknown): string {
       return o?.passed ? '✅ Quality check passed' : '❌ Quality check failed';
     case 'generate_flashcards':
       return `📇 Generated ${countOf(o?.flashcards)} flashcards`;
+    case 'generate_notes':
+      return `📝 Wrote notes with ${countOf(o?.sections)} sections`;
     default:
       return `🏁 ${toolName} completed`;
   }
 }
 
-function toolStateToStatus(state: string): 'running' | 'complete' {
+/**
+ * `output-error` (a truncated or rejected call) and a tool's own `{ type: 'error' }` are failures.
+ */
+function toolCallStatus(state: string, output: unknown): 'running' | 'complete' | 'error' {
   if (state === 'input-streaming' || state === 'input-available') return 'running';
-  return 'complete';
+  if (state === 'output-error') return 'error';
+  return isRecord(output) && output.type === 'error' ? 'error' : 'complete';
 }
 
 export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAiChatReturn {
@@ -258,7 +281,7 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
         if (part.type.startsWith('tool-')) {
           const toolName = part.type.slice(5);
           const state = part.state || 'output-available';
-          const toolStatus = toolStateToStatus(state);
+          const toolStatus = toolCallStatus(state, part.output);
           const input = part.input;
 
           mapped.push({
@@ -267,9 +290,11 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
             content: '',
             toolName,
             label:
-              toolStateToStatus(state) !== 'complete'
+              toolStatus === 'running'
                 ? toolLabel(toolName)
-                : toolResultLabel(toolName, part.output),
+                : toolStatus === 'error'
+                  ? toolErrorLabel(toolName)
+                  : toolResultLabel(toolName, part.output),
             args: input,
             toolResult: state === 'output-available' ? part.output : undefined,
             status: toolStatus,
@@ -307,6 +332,19 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
               pendingCards = flashcardArray;
               pendingDeckName =
                 typeof outputMap?.deckName === 'string' ? outputMap.deckName : undefined;
+            }
+          }
+
+          if (state === 'output-available' && toolName === 'generate_notes') {
+            const notes = notesFromToolOutput(part.output);
+            if (notes) {
+              mapped.push({
+                id: `${m.id}-notes-${i}`,
+                role: 'assistant',
+                content: '',
+                status: 'complete',
+                result: { type: 'notes', data: notes },
+              });
             }
           }
 
