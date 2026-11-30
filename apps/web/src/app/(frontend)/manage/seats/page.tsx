@@ -44,6 +44,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { ScheduledSeatReductions } from '@/components/manage/scheduled-seat-reductions';
 import { SeatPoolsTable } from '@/components/manage/seat-pools-table';
 import {
   PlanChangeDialog,
@@ -626,18 +627,21 @@ function ManageSeatsContent() {
         </p>
       ))}
 
-      {pools
-        .filter((pool) => pool.pendingQuantity !== null)
-        .map((pool) => (
-          <Alert key={`pending-${pool.id}`}>
-            <AlertDescription>
-              {t('right_size_pending_decrease', {
-                quantity: pool.pendingQuantity ?? 0,
-                date: formatDate(pool.pendingQuantityAt ?? '', locale),
-              })}
-            </AlertDescription>
-          </Alert>
-        ))}
+      <ScheduledSeatReductions
+        reductions={pools.flatMap((pool) =>
+          pool.pendingQuantity === null
+            ? []
+            : [
+                {
+                  id: pool.id,
+                  planLabel: planName(pool.planKey),
+                  paid: pool.total,
+                  target: pool.pendingQuantity,
+                  at: pool.pendingQuantityAt ?? '',
+                },
+              ],
+        )}
+      />
 
       {rightSizePools.map((pool) => (
         <Alert key={pool.id}>

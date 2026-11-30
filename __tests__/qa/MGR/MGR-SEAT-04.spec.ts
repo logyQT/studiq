@@ -29,6 +29,13 @@ import { loadTenant, loginAs, type QaRole, type QaTenant } from '#test/qa/fixtur
  * `__tests__/unit/app/plan-change-dialog.test.ts`, because this run has no
  * renewal date to assert. An increase completes through the mock Checkout form.
  *
+ * The pending state (`pendingQuantity`) is Stripe-only for the same reason: the
+ * mock applies the decrease at once, so no pool here carries a scheduled
+ * reduction and this spec never asserts its notice or its table hint. That
+ * branch names the licence and both counts („StudiQ AI Pro: liczba płatnych
+ * miejsc spadnie z 3 do 1 od …”) and is pinned by
+ * `__tests__/unit/app/seat-pools-pending-reduction.test.ts`.
+ *
  * Acceptance points:
  * 1. `GET /organization/seats/pools` answers `quantity: 3`, `assigned: 1`,
  *    `rightSizeTarget: 1`, `overAssigned: false` — the target is server-side.

@@ -34,6 +34,12 @@ i przydziela miejsca, ale nie zmienia liczby płatnych miejsc.
   przebiegu działa od razu i okno mówi to wprost; Stripe planuje je na koniec okresu i wtedy
   okno podaje datę odnowienia (pokrywa to test jednostkowy okna i test integracyjny).
   Zwiększenie przechodzi przez formularz mock Checkout.
+- **Stan zaplanowanego zmniejszenia** (`pendingQuantity`) jest tylko w Stripe: mock zapisuje
+  zmniejszenie od razu, więc żadna pula w tym przebiegu nie ma zaplanowanej redukcji i ten
+  przypadek nie sprawdza jej banera ani podpowiedzi w tabeli. Ten baner nazywa licencję i obie
+  liczby („{plan}: liczba płatnych miejsc spadnie z 3 do 1 od {data}.”), a podpowiedź przy
+  liczbie wykupionych miejsc brzmi „→ 1 · {data}”; utrwala je test renderowania
+  `__tests__/unit/app/seat-pools-pending-reduction.test.ts`.
 
 ## Steps
 
