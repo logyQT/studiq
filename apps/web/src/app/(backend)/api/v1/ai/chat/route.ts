@@ -11,7 +11,11 @@ import { generateNotesTool } from '@studiq/server/agents/tools/generic/generate-
 import { generateQuestionsTool } from '@studiq/server/agents/tools/generic/generate-questions.tool';
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
 import { chatModel, providerName, reasoningEffort } from '@studiq/server/ai/model';
-import { commandInstruction, commandOfLastMessage } from '@studiq/server/lib/ai/commands';
+import {
+  commandInstruction,
+  commandOfLastMessage,
+  forcedToolOf,
+} from '@studiq/server/lib/ai/commands';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { requireEntitlement } from '@studiq/server/lib/entitlements';
 import { AppError } from '@studiq/server/lib/errors';
@@ -26,6 +30,23 @@ import { type NextRequest, NextResponse } from 'next/server';
 import { isRecord } from '@/lib/unknown-value';
 
 const rateLimiter = createRateLimiter(60_000, 20);
+
+const chatTools = {
+  ask_user: askUserTool,
+  fetch_material: fetchMaterialTool,
+  webfetch: webfetchTool,
+  extract_concepts: extractConceptsTool,
+  evaluate_quality: evaluateQualityTool,
+  generate_flashcards: generateFlashcardsTool,
+  generate_notes: generateNotesTool,
+  generate_questions: generateQuestionsTool,
+  finish: finishTool,
+};
+
+/** A command names its tool as a string (the registry has no imports); this gives it its type. */
+function isChatTool(name: string): name is keyof typeof chatTools {
+  return Object.hasOwn(chatTools, name);
+}
 
 /**
  * The `messages` of the chat request, validated against the UI-message schema the
@@ -91,6 +112,8 @@ async function runAgentChat(ctx: RequestContext, conversationId: string, message
   // from the stored transcript on every request, so a retry behaves like the first send, and the
   // transcript itself still shows what the user typed.
   const command = commandOfLastMessage(messages);
+  const forced = command ? forcedToolOf(command) : null;
+  const forcedTool = forced && isChatTool(forced) ? forced : null;
   if (command) {
     enqueueTrace({
       conversationId,
@@ -110,17 +133,13 @@ async function runAgentChat(ctx: RequestContext, conversationId: string, message
 ${commandInstruction(command)}`
         : systemPrompt,
       messages: await convertToModelMessages(messages),
-      tools: {
-        ask_user: askUserTool,
-        fetch_material: fetchMaterialTool,
-        webfetch: webfetchTool,
-        extract_concepts: extractConceptsTool,
-        evaluate_quality: evaluateQualityTool,
-        generate_flashcards: generateFlashcardsTool,
-        generate_notes: generateNotesTool,
-        generate_questions: generateQuestionsTool,
-        finish: finishTool,
-      },
+      tools: chatTools,
+      // A command that drives a tool forces it on the first step only; a top-level `toolChoice`
+      // would apply to every step and loop until the step cap.
+      prepareStep: ({ stepNumber }) =>
+        forcedTool && stepNumber === 0
+          ? { toolChoice: { type: 'tool' as const, toolName: forcedTool } }
+          : undefined,
       stopWhen: [hasToolCall('finish'), hasToolCall('ask_user'), stepCountIs(30)],
       ...(reasoningEffort ? { providerOptions: { [providerName]: { reasoningEffort } } } : {}),
 

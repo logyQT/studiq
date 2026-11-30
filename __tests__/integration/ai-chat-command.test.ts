@@ -24,6 +24,7 @@ const FAKE_BASE_URL = vi.hoisted(() => {
 
 const sentSchema = z.object({
   messages: z.array(z.object({ role: z.string(), content: z.unknown() })),
+  tool_choice: z.unknown().optional(),
 });
 
 let teacher!: BeforeResult;
@@ -63,12 +64,52 @@ async function ask(transcript: { role: 'user' | 'assistant'; text: string }[]) {
     system: typeof system === 'string' ? system : '',
     lastUser: users.at(-1)?.content,
     requests: llm.journal.list().length,
+    // What the app asked of the model on each request, oldest first.
+    toolChoices: llm.journal.list().map((item) => sentSchema.parse(item.request).tool_choice),
   };
 }
 
 describe('AI chat route: slash commands (#1150)', () => {
   beforeAll(async () => {
     const modules = await loadFakeLlm();
+    // A /quiz turn: the model calls the question tool, then finishes with a sentence.
+    const question = {
+      type: 'mcq',
+      content: 'Where does photosynthesis take place?',
+      answers: [
+        { content: 'Chloroplast', isCorrect: true },
+        { content: 'Mitochondrion', isCorrect: false },
+      ],
+      explanation:
+        'Photosynthesis happens in the chloroplasts because they hold chlorophyll, the pigment that captures light energy and turns it into sugar.',
+    };
+    const quizFixture = {
+      key: 'CMD:quiz',
+      case: 'CMD',
+      match: { lastUserContains: '/quiz', hasTools: true },
+      maxTurns: 50,
+      turns: [
+        {
+          toolCalls: [
+            {
+              id: 'call_questions',
+              name: 'generate_questions',
+              arguments: { task: 'photosynthesis', questions: [question] },
+            },
+          ],
+        },
+        {
+          match: { hasToolResult: true },
+          toolCalls: [
+            {
+              id: 'call_finish',
+              name: 'finish',
+              arguments: { type: 'chat', message: 'Here is your quiz.' },
+            },
+          ],
+        },
+      ],
+    };
     llm = new modules.FakeLlm([
       {
         key: 'CMD:any',
@@ -77,6 +118,7 @@ describe('AI chat route: slash commands (#1150)', () => {
         maxTurns: 50,
         turns: [{ content: 'A model answer.' }],
       },
+      quizFixture,
     ]);
     vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
@@ -137,6 +179,49 @@ describe('AI chat route: slash commands (#1150)', () => {
     ]);
 
     expect(result.system).toContain('osmosis');
+  });
+
+  it('forces the question tool on the first step of /quiz and lets the model choose after', async () => {
+    const result = await ask([{ role: 'user', text: '/quiz photosynthesis, one question' }]);
+
+    expect(result.system).toContain('The user invoked the /quiz command');
+    expect(result.lastUser).toBe('/quiz photosynthesis, one question');
+    expect(result.toolChoices).toHaveLength(2);
+    expect(JSON.stringify(result.toolChoices[0])).toContain('generate_questions');
+    // A top-level `toolChoice` would repeat on every step: the second one is not forced.
+    expect(JSON.stringify(result.toolChoices[1] ?? 'auto')).not.toContain('generate_questions');
+    // The tool ran for real: its answer carries the validated question.
+    expect(result.body).toContain('Where does photosynthesis take place?');
+  });
+
+  it('asks for a topic and forces no tool when /quiz has none', async () => {
+    const result = await ask([{ role: 'user', text: '/quiz' }]);
+
+    expect(result.system).toContain('without a topic or a text');
+    expect(result.toolChoices.map((choice) => JSON.stringify(choice ?? 'auto'))).not.toContain(
+      JSON.stringify({ type: 'function', function: { name: 'generate_questions' } }),
+    );
+  });
+
+  it('turns /summary into an instruction over the conversation, with no tool forced', async () => {
+    const result = await ask([
+      { role: 'user', text: 'Tell me about osmosis' },
+      { role: 'assistant', text: 'Osmosis is the movement of water across a membrane.' },
+      { role: 'user', text: '/summary' },
+    ]);
+
+    expect(result.system).toContain('The user invoked the /summary command without a text');
+    expect(result.system).toContain('the conversation so far');
+    expect(result.toolChoices.map((choice) => JSON.stringify(choice ?? 'auto'))).not.toContain(
+      JSON.stringify({ type: 'function', function: { name: 'generate_questions' } }),
+    );
+  });
+
+  it('summarises pasted text with /summary <text>', async () => {
+    const result = await ask([{ role: 'user', text: '/summary Mitosis has four phases.' }]);
+
+    expect(result.system).toContain('for this text:');
+    expect(result.system).toContain('Mitosis has four phases.');
   });
 
   it.each([
