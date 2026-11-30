@@ -123,14 +123,13 @@ const errorName = (error: unknown) => (error instanceof Error ? error.name : und
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : undefined);
 
 describe('fake-llm against the app model client', () => {
-  it('identifies the client and asks for a streamed reply without usage', async () => {
+  it('identifies the client and asks for a streamed reply with usage', async () => {
     await stream([{ content: 'hi' }]);
     const request = requestSchema.parse(llm.journal.list()[0]?.request);
     expect(request.stream).toBe(true);
     expect(request.tools).toHaveLength(1);
-    // Pinned on purpose: the provider never opts into `include_usage`, so a
-    // streamed turn meters zero tokens. A product change flips this assertion.
-    expect(request.stream_options).toBeUndefined();
+    // Without this option, a provider that reports usage only on request meters 0 tokens (#1213).
+    expect(request.stream_options).toEqual({ include_usage: true });
     expect(seenHeaders[0]?.get('user-agent')).toBe('studiq/0.1');
     expect(seenHeaders[0]?.get('x-opencode-session')).toBeTruthy();
   });
