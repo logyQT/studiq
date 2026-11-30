@@ -6,11 +6,13 @@ import { memo } from 'react';
 import { type DeckTarget, FlashcardBlock } from '@/components/ai/flashcard-block';
 import type { FlashcardData } from '@/components/ai/generated-cards';
 import { NotesBlock } from '@/components/ai/notes-block';
+import { QuestionsBlock } from '@/components/ai/questions-block';
 import { QuestionBlock } from '@/components/ai/question-block';
 import { ToolCallBlock } from '@/components/ai/tool-call-block';
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
 import type { ChatMessage as ChatMessageType } from '@/hooks/use-ai-chat';
 import { notesFromToolOutput } from '@/lib/ai-notes';
+import { questionsFromToolOutput } from '@/lib/ai-questions';
 import { cn } from '@/lib/utils';
 
 interface ChatMessageProps {
@@ -46,15 +48,13 @@ export const ChatMessage = memo(
       return null;
     }
 
-    // The notes block shows what the tool wrote, so the raw call is hidden once it succeeded. While
-    // it runs (writing long notes takes a while) and when it failed, the call stays visible.
-    if (
-      isToolCall &&
-      message.toolName === 'generate_notes' &&
-      message.status === 'complete' &&
-      notesFromToolOutput(message.toolResult)
-    ) {
-      return null;
+    // The notes and questions blocks show what the tool wrote, so the raw call is hidden once it
+    // succeeded. While it runs (writing takes a while) and when it failed, the call stays visible.
+    if (isToolCall && message.status === 'complete') {
+      const shown =
+        (message.toolName === 'generate_notes' && notesFromToolOutput(message.toolResult)) ||
+        (message.toolName === 'generate_questions' && questionsFromToolOutput(message.toolResult));
+      if (shown) return null;
     }
 
     if (isToolCall) {
@@ -136,6 +136,12 @@ export const ChatMessage = memo(
           {result?.type === 'notes' && (
             <NotesBlock notes={parseNotes(result.data)} targetDeck={deckTarget} />
           )}
+
+          {result?.type === 'questions' &&
+            (() => {
+              const generated = questionsFromToolOutput(result.data);
+              return generated ? <QuestionsBlock generated={generated} /> : null;
+            })()}
 
           {isError && message.error && (
             <div className="mt-1 flex items-center gap-1.5 text-xs text-destructive">

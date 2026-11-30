@@ -9,6 +9,7 @@ import { useApiQuery } from '@/hooks/use-api';
 import { parseAiChatErrorCode } from '@/lib/ai-chat-error';
 import { resetChat } from '@/lib/ai-chat-reset';
 import { notesFromToolOutput } from '@/lib/ai-notes';
+import { questionsFromToolOutput } from '@/lib/ai-questions';
 import { aiKeys } from '@/lib/query-keys';
 import { countOf, isRecord, recordsOf } from '@/lib/unknown-value';
 
@@ -107,7 +108,7 @@ function toQuestionData(value: unknown): QuestionData | undefined {
  * `flashcards` (`data` is the cards) or `notes` (`data` is the parsed notes). A new kind of
  * result is a new member here, so the renderer cannot miss it.
  */
-export type ChatResultType = 'flashcards' | 'notes';
+export type ChatResultType = 'flashcards' | 'notes' | 'questions';
 
 export interface ChatMessage {
   id: string;
@@ -163,6 +164,7 @@ function toolLabel(toolName: string): string {
     evaluate_quality: '✅ Evaluating quality...',
     generate_flashcards: '📇 Generating flashcards...',
     generate_notes: '📝 Writing notes...',
+    generate_questions: '❓ Writing questions...',
     finish: '🏁 Finishing up...',
   };
   return labels[toolName] || `🛠️ Using ${toolName}...`;
@@ -183,6 +185,8 @@ function toolResultLabel(toolName: string, output: unknown): string {
       return `📇 Generated ${countOf(o?.flashcards)} flashcards`;
     case 'generate_notes':
       return `📝 Wrote notes with ${countOf(o?.sections)} sections`;
+    case 'generate_questions':
+      return `❓ Wrote ${countOf(o?.questions)} questions`;
     default:
       return `🏁 ${toolName} completed`;
   }
@@ -322,6 +326,18 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
               pendingCards = flashcardArray;
               pendingDeckName =
                 typeof outputMap?.deckName === 'string' ? outputMap.deckName : undefined;
+            }
+          }
+
+          if (state === 'output-available' && toolName === 'generate_questions') {
+            if (questionsFromToolOutput(part.output)) {
+              mapped.push({
+                id: `${m.id}-questions-${i}`,
+                role: 'assistant',
+                content: '',
+                status: 'complete',
+                result: { type: 'questions', data: part.output },
+              });
             }
           }
 
