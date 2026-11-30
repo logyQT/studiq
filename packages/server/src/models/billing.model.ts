@@ -87,7 +87,11 @@ export const CancelSubscriptionSchema = registry.register(
 
 /**
  * `POST /api/v1/billing/reconcile` body (#662 X6). The Checkout Session id from
- * `success_url`; ownership is verified server-side before any activation.
+ * `success_url`; ownership is verified server-side before any activation. The
+ * optional `personal` scope mirrors the other billing actions: a manager who
+ * bought a personal plan change while an organization is active must reconcile
+ * the caller's own row, not the organization's. Omitted keeps the org-first
+ * owner.
  */
 export const ReconcileCheckoutSchema = registry.register(
   'ReconcileCheckoutRequest',
@@ -96,5 +100,6 @@ export const ReconcileCheckoutSchema = registry.register(
       .string()
       .nonempty({ error: ValidationErrorCode.REQUIRED })
       .max(255, { error: ValidationErrorCode.TOO_LONG }),
+    scope: BillingScopeSchema,
   }),
 );

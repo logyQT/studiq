@@ -57,28 +57,15 @@ export class StripeController {
       return controllerResponse.error('BAD_REQUEST');
     }
 
-    const { type, session_id, plan_id, user_id, org_id, kind, quantity, pool_id, target_quantity } =
-      parsed.data;
-
     // The mock webhook is called by the checkout page itself, so it may only
     // ever act on the caller's own account. This is the only place that reads
-    // the body `user_id`; the gateway gets the authenticated id instead.
+    // the body `user_id`; the gateway gets the authenticated id instead. Every
+    // other field is forwarded as parsed, so a new `kind` cannot be silently
+    // stripped between the form and the service.
+    const { user_id, ...event } = parsed.data;
     if (user_id !== ctx.userId) return controllerResponse.error('FORBIDDEN');
 
-    const result = await this.gateway.handleWebhook({
-      kind: 'mock',
-      ctx,
-      event: {
-        type,
-        session_id,
-        plan_id,
-        ...(org_id ? { org_id } : {}),
-        ...(kind === 'pool' && quantity !== undefined ? { kind, quantity } : {}),
-        ...(kind === 'pool_quantity' && pool_id && target_quantity !== undefined
-          ? { kind, pool_id, target_quantity }
-          : {}),
-      },
-    });
+    const result = await this.gateway.handleWebhook({ kind: 'mock', ctx, event });
 
     if (isFailure(result)) return controllerResponse.error(result.error);
 
