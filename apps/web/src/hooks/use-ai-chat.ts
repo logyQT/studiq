@@ -299,6 +299,8 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
           const toolName = part.type.slice(5);
           const state = part.state || 'output-available';
           const toolStatus = toolCallStatus(state, part.output);
+          // A check that did not pass (`evaluate_quality`) keeps its result label but not the green tick.
+          const checkFailed = isRecord(part.output) && part.output.passed === false;
           const input = part.input;
 
           mapped.push({
@@ -314,7 +316,7 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
                   : toolResultLabel(toolName, part.output),
             args: input,
             toolResult: state === 'output-available' ? part.output : undefined,
-            status: toolStatus,
+            status: checkFailed ? 'error' : toolStatus,
           });
 
           if (toolName === 'generate_flashcards') {
