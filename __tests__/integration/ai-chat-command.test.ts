@@ -84,12 +84,20 @@ describe('AI chat route: slash commands (#1150)', () => {
     });
 
     teacher = await before({ role: 'educator', org: `ai-command-org-${Date.now()}` });
-    // A finite daily AI budget, or the route answers USAGE_LIMIT_EXCEEDED before any model call.
-    const { error } = await createServiceClient().rpc('apply_org_plan', {
-      p_org_id: teacher.orgId ?? '',
-      p_plan: 'hub',
-    });
-    if (error) throw new Error(`[setup] plan failed: ${error.message}`);
+    // AI is a per-member licence (#1511): the seat assignment is what grants `ai.chat`, and the
+    // route answers 403 before any model call without it.
+    const service = createServiceClient();
+    const orgId = teacher.orgId ?? '';
+    const { data: pool, error: poolError } = await service
+      .from('org_seat_pools')
+      .insert({ organization_id: orgId, plan_key: 'ai_lite', total: 1 })
+      .select('id')
+      .single();
+    if (poolError) throw new Error(`[setup] seat pool failed: ${poolError.message}`);
+    const { error: seatError } = await service
+      .from('org_seat_assignments')
+      .insert({ organization_id: orgId, pool_id: pool.id, user_id: teacher.user.id });
+    if (seatError) throw new Error(`[setup] seat assignment failed: ${seatError.message}`);
   });
 
   beforeEach(() => {
