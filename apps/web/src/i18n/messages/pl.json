@@ -2637,6 +2637,8 @@
     "command_summary_hint": "[tekst]",
     "command_quiz_description": "Pisze pytania quizowe, które możesz przejrzeć i zapisać w banku",
     "command_quiz_hint": "[temat lub tekst, liczba]",
+    "command_tutor_description": "Sesja z tutorem: jedno pytanie naraz, z oceną odpowiedzi",
+    "command_tutor_hint": "[temat lub tekst]",
     "material_too_large": "Ten plik jest za duży. Limit to 128 KB.",
     "material_unsupported": "Ten typ pliku nie jest jeszcze obsługiwany. Dołącz plik .txt lub .md.",
     "material_not_text": "Ten plik nie jest czytelnym tekstem.",

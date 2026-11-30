@@ -153,14 +153,15 @@ derives it from the transcript, a retry (`regenerate()`, which re-sends the stor
 options) behaves like the first send, and a command applies to its own turn only.
 
 A command is `{ name, descriptionKey, argumentHintKey, policy }`. Names stay English in every locale; the
-description and the hint are keys under `AiChatPage` in both catalogs. A policy is one of two kinds, and
+description and the hint are keys under `AiChatPage` in both catalogs. A policy is one of three kinds, and
 both carry a `template` (`{args}` is replaced by the text after the command) and an `emptyTemplate` (used
 without one):
 
-| Kind     | What the route does                                                                                                 | Commands               |
-| -------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `prompt` | Adds the instruction to the system prompt; the model answers in text                                                | `/explain`, `/summary` |
-| `tool`   | Adds the instruction **and** forces `toolName` on the first step only (`prepareStep`), then the model chooses again | `/quiz`                |
+| Kind      | What the route does                                                                                                                                     | Commands               |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `prompt`  | Adds the instruction to the system prompt; the model answers in text                                                                                    | `/explain`, `/summary` |
+| `tool`    | Adds the instruction **and** forces `toolName` on the first step only (`prepareStep`), then the model chooses again                                     | `/quiz`                |
+| `session` | Adds nothing by itself: the route reads the session off the stored transcript every turn (`lib/ai/tutor.ts`) and picks the prompt and the tools from it | `/tutor`               |
 
 A `tool` policy never uses a top-level `toolChoice` (it would repeat on every step and loop to the step cap),
 and `forceWithoutArgs: false` makes a command that needs a topic ask for it instead of forcing the tool on
@@ -173,6 +174,24 @@ the composer (a text field) the shortcuts do not fire, so `/` starts the command
 
 To add a command: add an entry to `SLASH_COMMANDS`, add its two message keys in `pl` and `en`, and extend
 `__tests__/unit/lib/ai-commands.test.ts` and the cases of `__tests__/integration/ai-chat-command.test.ts`.
+
+## Tutor mode (`/tutor`)
+
+`/tutor [topic or text]` starts a tutoring session (#1148): one question at a time over the material, each answer graded, a
+closing summary after `TUTOR_QUESTIONS` (5). There is **no mode field in the request and no server-side state**: a session is
+what the stored transcript says. It starts at the last user message that begins with `/tutor`, and its progress is the number of
+assistant turns since (`tutorSessionOf`): one turn grades an answer and puts the next question, whether or not the model calls
+`ask_user` for it. A retry (`regenerate()` re-sends the transcript with no options) lands in the same session at the same
+question, which a body-only field would lose. The chat itself is client-only (`useChat`, no persistence), so a page reload
+starts from the greeting and drops the session with the rest of the transcript. A later `/tutor` starts a new session.
+
+- The route uses `tutorSystemPrompt` (the shared base and rules, not the flashcard, note and question paths) plus
+  `tutorInstruction(session)` for this turn, and `activeTools` limits the model to `ask_user` and `evaluate_quality`.
+- Every turn is one of: ask which topic (no material given; that question is not one of the five), put question 1, grade the
+  answer with `evaluate_quality` and put the next question following its next-difficulty hint, or grade the last answer and end
+  with a summary. `ask_user` ends the turn, so the learner answers in the composer.
+- The material is what follows `/tutor`, including the text of an attached file (a second part of the message).
+- Rate limit and the daily token budget are the route's, for every mode. The grading's nested call is metered (#1149).
 
 ## Adding a tool
 

@@ -397,12 +397,17 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
               pendingCards = null;
             }
             const outputMap: Record<string, unknown> | undefined = part.output;
-            if (outputMap?.type === 'question' && outputMap.question) {
-              const existing = mapped[mapped.length - 1];
-              const question = toQuestionData(outputMap.question);
-              if (existing && question) {
-                existing.question = question;
-              }
+            const question = toQuestionData(outputMap?.question);
+            if (outputMap?.type === 'question' && question) {
+              // The card needs a message of its own: `ChatMessage` hides the `ask_user` call row,
+              // so a question attached to it would never render.
+              mapped.push({
+                id: `${part.toolCallId || `${m.id}-tool-${toolName}-${i}`}-question`,
+                role: 'assistant',
+                content: '',
+                status: 'complete',
+                question,
+              });
             }
           }
 

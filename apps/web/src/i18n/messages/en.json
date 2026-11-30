@@ -2656,6 +2656,8 @@
     "command_summary_hint": "[text]",
     "command_quiz_description": "Writes quiz questions you can review and save to a bank",
     "command_quiz_hint": "[topic or text, count]",
+    "command_tutor_description": "A tutoring session: one question at a time, graded as you go",
+    "command_tutor_hint": "[topic or text]",
     "material_too_large": "That file is too large. The limit is 128 KB.",
     "material_unsupported": "That file type is not supported yet. Attach a .txt or .md file.",
     "material_not_text": "That file is not readable text.",

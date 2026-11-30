@@ -1,6 +1,6 @@
 import type { RequestContext } from '@studiq/authz';
 import { partialList, partialObject, partialText } from '@studiq/server/lib/partial-result';
-import { systemPrompt } from '@studiq/server/agents/system';
+import { systemPrompt, tutorSystemPrompt } from '@studiq/server/agents/system';
 import { askUserTool } from '@studiq/server/agents/tools/generic/ask-user.tool';
 import { evaluateQualityTool } from '@studiq/server/agents/tools/generic/evaluate-quality.tool';
 import { extractConceptsTool } from '@studiq/server/agents/tools/generic/extract-concepts.tool';
@@ -16,6 +16,7 @@ import {
   commandOfLastMessage,
   forcedToolOf,
 } from '@studiq/server/lib/ai/commands';
+import { tutorInstruction, tutorSessionOf } from '@studiq/server/lib/ai/tutor';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { requireEntitlement } from '@studiq/server/lib/entitlements';
 import { AppError } from '@studiq/server/lib/errors';
@@ -42,6 +43,9 @@ const chatTools = {
   generate_questions: generateQuestionsTool,
   finish: finishTool,
 };
+
+/** A tutoring session asks and grades: nothing that writes flashcards, notes or question sets. */
+const TUTOR_TOOLS: (keyof typeof chatTools)[] = ['ask_user', 'evaluate_quality'];
 
 /** A command names its tool as a string (the registry has no imports); this gives it its type. */
 function isChatTool(name: string): name is keyof typeof chatTools {
@@ -112,7 +116,10 @@ async function runAgentChat(ctx: RequestContext, conversationId: string, message
   // from the stored transcript on every request, so a retry behaves like the first send, and the
   // transcript itself still shows what the user typed.
   const command = commandOfLastMessage(messages);
-  const forced = command ? forcedToolOf(command) : null;
+  // A tutoring session is read off the whole transcript, not the last message: it lasts over
+  // many turns, and a retry or a reload lands in the same session at the same question.
+  const tutor = tutorSessionOf(messages);
+  const forced = !tutor && command ? forcedToolOf(command) : null;
   const forcedTool = forced && isChatTool(forced) ? forced : null;
   if (command) {
     enqueueTrace({
@@ -127,13 +134,19 @@ async function runAgentChat(ctx: RequestContext, conversationId: string, message
   return conversationStorage.run({ conversationId, requestContext: ctx }, async () => {
     const result = streamText({
       model: chatModel,
-      system: command
-        ? `${systemPrompt}
+      system: tutor
+        ? `${tutorSystemPrompt}
+
+${tutorInstruction(tutor)}`
+        : command
+          ? `${systemPrompt}
 
 ${commandInstruction(command)}`
-        : systemPrompt,
+          : systemPrompt,
       messages: await convertToModelMessages(messages),
       tools: chatTools,
+      // The tutor sees only the tools it needs, so it cannot reach for the flashcard or note paths.
+      activeTools: tutor ? TUTOR_TOOLS : undefined,
       // A command that drives a tool forces it on the first step only; a top-level `toolChoice`
       // would apply to every step and loop until the step cap.
       prepareStep: ({ stepNumber }) =>

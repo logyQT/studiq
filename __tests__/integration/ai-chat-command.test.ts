@@ -25,6 +25,7 @@ const FAKE_BASE_URL = vi.hoisted(() => {
 const sentSchema = z.object({
   messages: z.array(z.object({ role: z.string(), content: z.unknown() })),
   tool_choice: z.unknown().optional(),
+  tools: z.array(z.object({ function: z.object({ name: z.string() }) })).optional(),
 });
 
 let teacher!: BeforeResult;
@@ -32,7 +33,7 @@ let llm!: FakeLlmApi;
 const realFetch = globalThis.fetch;
 
 /** Sends a transcript to the chat route and returns what the model was asked. */
-async function ask(transcript: { role: 'user' | 'assistant'; text: string }[]) {
+async function ask(transcript: { role: 'user' | 'assistant'; text: string; asked?: boolean }[]) {
   mockUser(teacher.user);
   const response = await chatPost(
     createNextRequest(
@@ -44,7 +45,21 @@ async function ask(transcript: { role: 'user' | 'assistant'; text: string }[]) {
           messages: transcript.map((entry, index) => ({
             id: `m${index}`,
             role: entry.role,
-            parts: [{ type: 'text', text: entry.text }],
+            // `asked`: the assistant put its question with `ask_user`, as a tutor does.
+            parts: entry.asked
+              ? [
+                  {
+                    type: 'tool-ask_user',
+                    toolCallId: `call_${index}`,
+                    state: 'output-available',
+                    input: { question: entry.text },
+                    output: {
+                      type: 'question',
+                      question: { id: `q${index}`, question: entry.text },
+                    },
+                  },
+                ]
+              : [{ type: 'text', text: entry.text }],
           })),
         }),
       },
@@ -64,6 +79,8 @@ async function ask(transcript: { role: 'user' | 'assistant'; text: string }[]) {
     system: typeof system === 'string' ? system : '',
     lastUser: users.at(-1)?.content,
     requests: llm.journal.list().length,
+    // The tools the model was offered on the first request.
+    toolNames: (sent.tools ?? []).map((tool) => tool.function.name).toSorted(),
     // What the app asked of the model on each request, oldest first.
     toolChoices: llm.journal.list().map((item) => sentSchema.parse(item.request).tool_choice),
   };
@@ -223,6 +240,94 @@ describe('AI chat route: slash commands (#1150)', () => {
     expect(result.system).toContain('for this text:');
     expect(result.system).toContain('Mitosis has four phases.');
   });
+
+  describe('/tutor (#1148)', () => {
+    it('offers the tutor only what it needs, and starts at question 1', async () => {
+      const result = await ask([{ role: 'user', text: '/tutor Mitosis has four phases.' }]);
+
+      expect(result.toolNames).toEqual(['ask_user', 'evaluate_quality']);
+      expect(result.system).toContain('You are running a tutoring session');
+      expect(result.system).toContain('Mitosis has four phases.');
+      expect(result.system).toContain('Put question 1 of 5');
+      // The tutor does not inherit the flashcard, note and question rules.
+      expect(result.system).not.toContain('generate_flashcards');
+    });
+
+    it('an ordinary chat is offered the whole toolset', async () => {
+      const result = await ask([{ role: 'user', text: 'hello' }]);
+
+      expect(result.toolNames).toContain('generate_flashcards');
+      expect(result.toolNames).toContain('generate_questions');
+      expect(result.system).not.toContain('tutoring session');
+    });
+
+    it('goes on from the stored transcript: the answer is graded, then question 3 follows', async () => {
+      const result = await ask([
+        { role: 'user', text: '/tutor Mitosis has four phases.' },
+        { role: 'assistant', text: 'Q1: Name the first phase.', asked: true },
+        { role: 'user', text: 'Prophase' },
+        { role: 'assistant', text: 'Q2: Which phase aligns the chromosomes?', asked: true },
+        { role: 'user', text: 'Metaphase' },
+      ]);
+
+      expect(result.toolNames).toEqual(['ask_user', 'evaluate_quality']);
+      expect(result.system).toContain('answers question 2');
+      expect(result.system).toContain('question 3 of 5');
+    });
+
+    it('ends with a summary after the last question and asks no more', async () => {
+      const questions = [1, 2, 3, 4, 5].flatMap((n) => [
+        { role: 'assistant' as const, text: `Q${n}?`, asked: true },
+        { role: 'user' as const, text: `answer ${n}` },
+      ]);
+      const result = await ask([{ role: 'user', text: '/tutor Mitosis' }, ...questions]);
+
+      expect(result.system).toContain('closing summary');
+      expect(result.system).toContain('Do not ask another question');
+    });
+  });
+
+  it.each([
+    ['/summary', 'Osmosis is movement of water.'],
+    ['/summary Mitosis has four phases.', 'Mitosis has four phases.'],
+  ])(
+    'recognises %s when a file is attached, as a second part of the message',
+    async (label, expected) => {
+      // An attachment travels as its own text part (#1153): it must not glue onto the command, and the
+      // file's text is what a bare /summary then summarises.
+      mockUser(teacher.user);
+      const response = await chatPost(
+        createNextRequest(
+          'http://localhost/api/v1/ai/chat',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              messages: [
+                {
+                  id: 'm0',
+                  role: 'user',
+                  parts: [
+                    { type: 'text', text: label },
+                    {
+                      type: 'text',
+                      text: 'Material from the attached file "notes.txt":\n\nOsmosis is movement of water.',
+                    },
+                  ],
+                },
+              ],
+            }),
+          },
+          { active_org_id: teacher.orgId ?? '' },
+        ),
+      );
+      await response.text();
+      const sent = sentSchema.parse(llm.journal.list()[0]?.request);
+      const system = sent.messages.find((message) => message.role === 'system')?.content;
+      expect(String(system)).toContain('The user invoked the /summary command');
+      expect(String(system)).toContain(expected);
+    },
+  );
 
   it.each([
     ['an ordinary message', [{ role: 'user' as const, text: 'explain photosynthesis' }]],

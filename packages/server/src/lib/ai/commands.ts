@@ -36,13 +36,23 @@ export interface ToolPolicy {
   emptyTemplate: string;
 }
 
+/**
+ * A command that starts a session which lasts over many turns (`/tutor`, #1148). It adds nothing
+ * to the prompt by itself: the route reads the session off the stored transcript on every turn
+ * (`lib/ai/tutor.ts`) and chooses the prompt and the tools from it.
+ */
+export interface SessionPolicy {
+  kind: 'session';
+  session: 'tutor';
+}
+
 export interface SlashCommand {
   /** The token after the slash. Stays English in every locale. */
   name: string;
   /** Keys under `AiChatPage` in the message catalogs. */
   descriptionKey: string;
   argumentHintKey: string;
-  policy: PromptPolicy | ToolPolicy;
+  policy: PromptPolicy | ToolPolicy | SessionPolicy;
 }
 
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
@@ -100,6 +110,12 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
         'which topic or text the questions should be about. Answer in text; do not call any tool.',
     },
   },
+  {
+    name: 'tutor',
+    descriptionKey: 'command_tutor_description',
+    argumentHintKey: 'command_tutor_hint',
+    policy: { kind: 'session', session: 'tutor' },
+  },
 ];
 
 export interface ParsedSlashCommand {
@@ -139,6 +155,7 @@ export function matchSlashCommands(text: string): readonly SlashCommand[] {
 
 /** The instruction for the model that a parsed command stands for. */
 export function commandInstruction({ command, args }: ParsedSlashCommand): string {
+  if (command.policy.kind === 'session') return '';
   const { template, emptyTemplate } = command.policy;
   return args ? template.replace('{args}', () => args) : emptyTemplate;
 }
@@ -157,6 +174,15 @@ export interface ChatMessageLike {
 }
 
 /**
+ * The text of a message: its text parts, one per line. A message that carries an attachment has the
+ * user's own text and the file's text as separate parts, and joining them with nothing between
+ * would glue the first word of the file to the command (`/summaryMaterial from…`).
+ */
+export function messageText(message: ChatMessageLike): string {
+  return message.parts.map((part) => (part.type === 'text' ? (part.text ?? '') : '')).join('\n');
+}
+
+/**
  * The command of the turn being answered: the one the last message starts with, if that message
  * is the user's. A command applies to its own turn only; the next ordinary message starts a turn
  * with no command.
@@ -166,6 +192,5 @@ export function commandOfLastMessage(
 ): ParsedSlashCommand | null {
   const last = messages.at(-1);
   if (last?.role !== 'user') return null;
-  const text = last.parts.map((part) => (part.type === 'text' ? (part.text ?? '') : '')).join('');
-  return parseSlashCommand(text);
+  return parseSlashCommand(messageText(last));
 }
