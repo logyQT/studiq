@@ -162,6 +162,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | MGR-SEAT-01 | P2 ważny       | Zakup miejsc (symulacja)                                             | —           | MGR – Panel managera organizacji (/manage)        |
 | MGR-SEAT-02 | P2 ważny       | Przydzielenie miejsca członkowi                                      | MGR-SEAT-01 | MGR – Panel managera organizacji (/manage)        |
 | MGR-SEAT-03 | P2 ważny       | Zwolnienie miejsca                                                   | —           | MGR – Panel managera organizacji (/manage)        |
+| MGR-SEAT-04 | P2 ważny       | Dostosowanie liczby płatnych miejsc                                  | MGR-SEAT-02 | MGR – Panel managera organizacji (/manage)        |
 | MGR-SET-01  | P2 ważny       | Branding zablokowany na planie Launch                                | —           | MGR – Panel managera organizacji (/manage)        |
 | MGR-SET-02  | P2 ważny       | Wgranie logo (plan z brandingiem)                                    | —           | MGR – Panel managera organizacji (/manage)        |
 | MGR-SET-03  | P2 ważny       | Logo – niedozwolone pliki                                            | —           | MGR – Panel managera organizacji (/manage)        |

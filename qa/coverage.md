@@ -135,6 +135,7 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | MGR-SEAT-01 | MGR  | P2   | e2e    |                                                                      |
 | MGR-SEAT-02 | MGR  | P2   | e2e    |                                                                      |
 | MGR-SEAT-03 | MGR  | P2   | e2e    |                                                                      |
+| MGR-SEAT-04 | MGR  | P2   | e2e    |                                                                      |
 | MGR-SET-01  | MGR  | P2   | e2e    |                                                                      |
 | MGR-SET-02  | MGR  | P2   | e2e    |                                                                      |
 | MGR-SET-03  | MGR  | P2   | e2e    |                                                                      |
