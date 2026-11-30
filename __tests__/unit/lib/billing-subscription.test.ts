@@ -270,25 +270,9 @@ describe('planChangeFeedback', () => {
   it('maps applied and scheduled to success messages', () => {
     expect(planChangeFeedback({ status: 'applied' })).toEqual({
       messageKey: 'change_plan_applied',
-      tone: 'success',
-      hostedInvoiceUrl: null,
     });
-    expect(planChangeFeedback({ status: 'scheduled' })).toMatchObject({
+    expect(planChangeFeedback({ status: 'scheduled' })).toEqual({
       messageKey: 'change_plan_scheduled',
-      tone: 'success',
-    });
-  });
-
-  it('maps pending_payment to an info message with the hosted invoice', () => {
-    expect(
-      planChangeFeedback({
-        status: 'pending_payment',
-        hostedInvoiceUrl: 'https://invoice.stripe.test/in_3',
-      }),
-    ).toEqual({
-      messageKey: 'change_plan_pending',
-      tone: 'info',
-      hostedInvoiceUrl: 'https://invoice.stripe.test/in_3',
     });
   });
 });

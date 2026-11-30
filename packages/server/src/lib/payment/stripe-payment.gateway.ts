@@ -3,6 +3,7 @@ import type Stripe from 'stripe';
 import { error as logError, warn as logWarn } from '@studiq/server/lib/log';
 import { isRecord, readString } from '@studiq/server/lib/record';
 import { wrapService } from '@studiq/server/lib/observability';
+import { billingPath, personalBillingPath } from '@studiq/server/lib/payment/billing-paths';
 import { checkoutExpiresAt } from '@studiq/server/lib/payment/checkout-timing';
 import {
   checkoutSessionResult,
@@ -62,6 +63,14 @@ export interface StripePaymentGatewayOptions {
 
 const METADATA_PREFIX = 'studiq';
 
+/**
+ * The smallest difference Stripe Checkout can charge in this catalog. The
+ * catalog is PLN-only and Stripe's minimum one-off charge for PLN is 2.00; a
+ * smaller difference rides on the next invoice instead (`create_prorations`),
+ * because Checkout cannot collect it.
+ */
+const MIN_PLAN_DELTA_CHARGE_MINOR = 200;
+
 function ownerId(owner: PaymentOwner): string {
   return owner.type === 'user' ? owner.userId : owner.orgId;
 }
@@ -91,6 +100,37 @@ function ownerMetadata(owner: PaymentOwner): Record<string, string> {
     [`${METADATA_PREFIX}_user_id`]: owner.userId,
     [`${METADATA_PREFIX}_org_id`]: owner.type === 'org' ? owner.orgId : '',
   };
+}
+
+/**
+ * The two phases of a change scheduled at the period boundary: the current
+ * state runs to `end`, the target starts there. Phases replace the whole phase
+ * object, so the owner metadata is carried into both.
+ */
+function schedulePhases(input: {
+  start: number;
+  end: number;
+  current: { priceId: string; quantity: number };
+  target: { priceId: string; quantity: number };
+  metadata: Stripe.Metadata;
+  /** `none` suppresses proration lines, so a decrease charges nothing. */
+  prorationBehavior?: 'none';
+}): Stripe.SubscriptionScheduleUpdateParams.Phase[] {
+  const phase = (
+    startDate: number,
+    endDate: number | null,
+    item: { priceId: string; quantity: number },
+  ): Stripe.SubscriptionScheduleUpdateParams.Phase => ({
+    start_date: startDate,
+    ...(endDate === null ? {} : { end_date: endDate }),
+    items: [{ price: item.priceId, quantity: item.quantity }],
+    ...(input.prorationBehavior === undefined
+      ? {}
+      : { proration_behavior: input.prorationBehavior }),
+    metadata: input.metadata,
+  });
+
+  return [phase(input.start, input.end, input.current), phase(input.end, null, input.target)];
 }
 
 function scheduleIdOf(subscription: Stripe.Subscription): string | null {
@@ -320,6 +360,18 @@ export class StripePaymentGateway implements PaymentGateway {
     }
   }
 
+  /**
+   * Apply an upgrade, schedule a downgrade (#1610).
+   *
+   * An upgrade pays the prorated difference for the remaining days through a
+   * one-off Checkout Session and keeps the billing period: the target price is
+   * applied by the completion path with `proration_behavior: 'none'`, so the
+   * renewal date does not move and the difference is never billed twice. The
+   * preview amount is the single source of that charge.
+   *
+   * A downgrade creates a schedule at `current_period_end` and charges nothing.
+   * Abandoning the upgrade Checkout changes nothing.
+   */
   async changePlan(input: ChangePlanInput): Promise<ServiceResult<ChangePlanResult>> {
     try {
       const live = await this.resolveLivePlanItem(
@@ -332,34 +384,11 @@ export class StripePaymentGateway implements PaymentGateway {
       const { subscription, item, livePriceId, alreadyTarget } = live.data;
 
       // A retry after the webhook already applied the target (or a stale
-      // mirror) must not reset the anchor and charge a second full period.
+      // mirror) must not create a second charge.
       if (alreadyTarget) return success({ status: 'applied' });
 
-      // A pending downgrade schedule would otherwise override this change at its
-      // next phase boundary. Release it before applying the new direction.
-      await this.releaseSchedule(subscription);
-
       if (input.direction === 'upgrade') {
-        const updated = await this.client.subscriptions.update(
-          input.subscriptionId,
-          {
-            items: [{ id: item.id, price: input.targetPriceId }],
-            // Classic billing mode (#662 X1) is what makes this reset legal.
-            // stripe-node types the update form as `{ type: 'now' }` (the API
-            // accepts the same value as `billing_cycle_anchor=now`).
-            billing_cycle_anchor: { type: 'now' },
-            proration_behavior: 'always_invoice',
-            // A 3DS upgrade invoice must not apply the new price before payment.
-            payment_behavior: 'pending_if_incomplete',
-            // A confirmed change resumes a subscription that was scheduled to
-            // cancel; clearing an already-clear flag is a no-op.
-            cancel_at_period_end: false,
-            expand: ['latest_invoice'],
-          },
-          { idempotencyKey: input.idempotencyKey },
-        );
-
-        return this.updateResult(updated);
+        return await this.applyPlanUpgrade(input, subscription, item);
       }
 
       const start = item.current_period_start;
@@ -368,6 +397,11 @@ export class StripePaymentGateway implements PaymentGateway {
         logError('billing.change_plan_missing_period', { subscriptionId: input.subscriptionId });
         return failure('SERVICE_UNAVAILABLE');
       }
+
+      // A pending schedule would otherwise override this change at its next
+      // phase boundary. Only a downgrade releases it here: an upgrade must leave
+      // a scheduled reduction in place until its payment lands.
+      await this.releaseSchedule(subscription);
 
       // The confirmed downgrade also resumes a scheduled cancellation. Clear
       // it before the new schedule so a schedule failure leaves a live
@@ -380,34 +414,176 @@ export class StripePaymentGateway implements PaymentGateway {
 
       const schedule = await this.createSchedule(input);
 
-      // Phases replace the whole phase object, so carry our owner metadata into
-      // both phases instead of letting Stripe unset it on the active one.
-      const metadata = subscription.metadata;
-
       await this.client.subscriptionSchedules.update(
         schedule.id,
         {
-          phases: [
-            {
-              start_date: start,
-              end_date: end,
-              items: [{ price: livePriceId, quantity: 1 }],
-              metadata,
-            },
-            {
-              start_date: end,
-              items: [{ price: input.targetPriceId, quantity: 1 }],
-              metadata,
-            },
-          ],
+          phases: schedulePhases({
+            start,
+            end,
+            current: { priceId: livePriceId, quantity: 1 },
+            target: { priceId: input.targetPriceId, quantity: 1 },
+            // Phases replace the whole phase object, so the owner metadata is
+            // carried into both instead of letting Stripe unset it.
+            metadata: subscription.metadata,
+          }),
         },
         { idempotencyKey: `${input.idempotencyKey}:phases:${schedule.id}` },
       );
 
-      return success({ status: 'scheduled' });
+      return success({
+        status: 'scheduled',
+        effectiveAt: new Date(end * 1000).toISOString(),
+      });
     } catch (error) {
       return stripeFailure(error);
     }
+  }
+
+  /**
+   * The upgrade half of `changePlan`.
+   *
+   * The difference is what `invoices.createPreview` reports for the target
+   * price with `proration_behavior: 'always_invoice'` and **no**
+   * `billing_cycle_anchor`: a reset would also invoice a full new period, which
+   * the probe proved double-charges.
+   *
+   * - At or above Stripe's minimum one-off charge, hosted Checkout collects it
+   *   and nothing moves yet.
+   * - A credit balance covering the difference (`amountDue <= 0`) is consumed
+   *   by applying with `always_invoice`.
+   * - A positive difference below the minimum cannot be collected by Checkout,
+   *   so `create_prorations` rides it on the next invoice. Trade-off: Stripe
+   *   cannot charge under PLN 2.00 in a one-off session, so the residual is an
+   *   unpaid line until that invoice — a cancellation before it drops the
+   *   residual, and the change is then applied for free.
+   */
+  private async applyPlanUpgrade(
+    input: ChangePlanInput,
+    subscription: Stripe.Subscription,
+    item: Stripe.SubscriptionItem,
+  ): Promise<ServiceResult<ChangePlanResult>> {
+    const amountDue = (await this.createDifferencePreview(input, subscription, item)).amount_due;
+
+    if (amountDue >= MIN_PLAN_DELTA_CHARGE_MINOR) {
+      const created = await this.createPlanCheckoutSession(input, item, amountDue);
+      if (isFailure(created)) return created;
+      return success({
+        status: 'payment_required',
+        checkoutUrl: created.data.url,
+        sessionId: created.data.sessionId,
+      });
+    }
+
+    const releasedSchedule = await this.releaseSchedule(subscription);
+    await this.client.subscriptions.update(
+      input.subscriptionId,
+      {
+        items: [{ id: item.id, price: input.targetPriceId }],
+        proration_behavior: amountDue <= 0 ? 'always_invoice' : 'create_prorations',
+        // A confirmed change resumes a subscription that was scheduled to
+        // cancel; clearing an already-clear flag is a no-op.
+        ...(input.resume ? { cancel_at_period_end: false } : {}),
+      },
+      { idempotencyKey: `${input.idempotencyKey}:apply` },
+    );
+
+    return success({ status: 'applied', releasedSchedule });
+  }
+
+  /**
+   * The invoice preview behind the difference. No `billing_cycle_anchor`: the
+   * period is kept, and a reset would also invoice a full new period (the
+   * sandbox probe showed 29.99 today plus 39.99 for the new period). One place,
+   * so the preview a customer confirms and the Checkout Session they pay cannot
+   * describe different amounts.
+   */
+  private async createDifferencePreview(
+    input: PreviewChangeInput,
+    subscription: Stripe.Subscription,
+    item: Stripe.SubscriptionItem,
+  ): Promise<Stripe.Invoice> {
+    return this.client.invoices.createPreview({
+      customer: input.customerId,
+      subscription: input.subscriptionId,
+      subscription_details: {
+        items: [{ id: item.id, price: input.targetPriceId }],
+        proration_behavior: 'always_invoice',
+        // A schedule owns the cancellation behaviour; sending the flag makes
+        // Stripe reject the whole preview. The completion releases the schedule
+        // first, so the amount is unchanged.
+        ...(scheduleIdOf(subscription) ? {} : { cancel_at_period_end: false }),
+      },
+    });
+  }
+
+  /**
+   * The one-off Checkout Session that pays a plan upgrade's prorated
+   * difference. It carries the fence the completion verifies (the live price
+   * and plan the difference was computed against) and nothing here moves the
+   * subscription.
+   */
+  private async createPlanCheckoutSession(
+    input: ChangePlanInput,
+    item: Stripe.SubscriptionItem,
+    amountDue: number,
+  ): Promise<ServiceResult<{ url: string; sessionId: string }>> {
+    const periodEnd = item.current_period_end;
+    if (typeof periodEnd !== 'number') {
+      logError('billing.change_plan_missing_period', { subscriptionId: input.subscriptionId });
+      return failure('SERVICE_UNAVAILABLE');
+    }
+
+    const priced = await ensureDeltaPrice({
+      client: this.client,
+      repository: this.repository,
+      livemode: this.livemode,
+      planKey: input.targetPlanKey,
+      planName: input.planName,
+      currency: input.currency,
+      amount: amountDue,
+      kind: 'plan',
+    });
+    if (isFailure(priced)) return priced;
+
+    const orgParam = input.owner.type === 'org' ? `&org_id=${input.owner.orgId}` : '';
+    // A personal change by a manager reads `/app/billing`, not the organization
+    // dashboard; the scope also tells the reconciler to resolve the own row.
+    const personalPath =
+      input.owner.type === 'user' ? personalBillingPath(input.owner.accountType) : null;
+    const scopeParam = personalPath ? '&scope=personal' : '';
+    const metadata = {
+      ...ownerMetadata(input.owner),
+      // The target key, so the completion and the success page agree on what
+      // was bought.
+      [`${METADATA_PREFIX}_plan_key`]: input.targetPlanKey,
+      [`${METADATA_PREFIX}_livemode`]: String(this.livemode),
+      [`${METADATA_PREFIX}_plan_change`]: 'upgrade',
+      [`${METADATA_PREFIX}_plan_from_key`]: input.currentPlanKey,
+      [`${METADATA_PREFIX}_plan_subscription_id`]: input.subscriptionId,
+      [`${METADATA_PREFIX}_plan_from_price_id`]: item.price.id,
+      [`${METADATA_PREFIX}_plan_target_price_id`]: input.targetPriceId,
+      [`${METADATA_PREFIX}_plan_period_end`]: new Date(periodEnd * 1000).toISOString(),
+    };
+
+    return createDeltaCheckoutSession({
+      client: this.client,
+      customerId: input.customerId,
+      clientReferenceId: ownerId(input.owner),
+      priceId: priced.data,
+      metadata,
+      successUrl: `${this.siteUrl()}/billing/success?session_id={CHECKOUT_SESSION_ID}&kind=plan_change&plan_id=${encodeURIComponent(
+        input.targetPlanKey,
+      )}${orgParam}${scopeParam}`,
+      cancelUrl: `${this.siteUrl()}${personalPath ?? billingPath(input.owner.accountType)}?checkout=canceled`,
+      // The change-plan request carries no locale; the app's default is Polish,
+      // as it is for every provider call that does not receive one.
+      locale: 'pl',
+      idempotencyKey: input.idempotencyKey,
+      // The key is deterministic (subscription, target, period end), so the
+      // Session needs no 30-minute expiry: Stripe's 24-hour default keeps a
+      // replay of that key sending identical parameters.
+      expiresAt: null,
+    });
   }
 
   /**
@@ -435,21 +611,6 @@ export class StripePaymentGateway implements PaymentGateway {
     }
 
     return success({ subscription, item });
-  }
-
-  /**
-   * What a provider update means. Stripe may accept it while the immediate
-   * invoice is unpaid (3DS), so the price or count changes only after
-   * authentication: the caller surfaces the hosted invoice instead of claiming
-   * the change applied.
-   */
-  private updateResult(updated: Stripe.Subscription): ServiceResult<ChangePlanResult> {
-    if (!updated.pending_update) return success({ status: 'applied' });
-
-    const invoice = updated.latest_invoice;
-    const hostedInvoiceUrl =
-      typeof invoice === 'string' ? null : (invoice?.hosted_invoice_url ?? null);
-    return success({ status: 'pending_payment', hostedInvoiceUrl });
   }
 
   /**
@@ -507,10 +668,11 @@ export class StripePaymentGateway implements PaymentGateway {
   /**
    * Read-only preview of the change `changePlan` would apply (#662 Q7).
    *
-   * An upgrade previews the same item, anchor reset and `always_invoice`
-   * proration through `invoices.createPreview`, so Stripe computes the amount
-   * due today. A downgrade schedules at the period end and charges nothing
-   * today, so it makes no invoice call. Nothing is written here.
+   * An upgrade previews the same item and `always_invoice` proration through
+   * `invoices.createPreview` — with **no** `billing_cycle_anchor`, so the period
+   * is kept and only the remaining days' difference is due — so Stripe computes
+   * the amount due today. A downgrade schedules at the period end and charges
+   * nothing today, so it makes no invoice call. Nothing is written here.
    */
   async previewChange(input: PreviewChangeInput): Promise<ServiceResult<ChangePlanPreview>> {
     try {
@@ -567,19 +729,7 @@ export class StripePaymentGateway implements PaymentGateway {
 
       let invoice: Stripe.Invoice;
       try {
-        invoice = await this.client.invoices.createPreview({
-          customer: input.customerId,
-          subscription: input.subscriptionId,
-          subscription_details: {
-            items: [{ id: item.id, price: input.targetPriceId }],
-            proration_behavior: 'always_invoice',
-            billing_cycle_anchor: { type: 'now' },
-            // A schedule owns the cancellation behaviour; sending the flag
-            // makes Stripe reject the whole preview. The confirmed change
-            // releases the schedule first, so the amount is unchanged.
-            ...(scheduleId ? {} : { cancel_at_period_end: false }),
-          },
-        });
+        invoice = await this.createDifferencePreview(input, subscription, item);
       } catch (error) {
         if (scheduleId && isScheduleCancellationRefusal(error)) {
           const end = typeof item.current_period_end === 'number' ? item.current_period_end : null;
@@ -807,7 +957,7 @@ export class StripePaymentGateway implements PaymentGateway {
       cancelUrl: `${this.siteUrl()}/manage/seats?checkout=canceled${orgParam}`,
       locale: input.locale === 'en' ? 'en' : 'pl',
       idempotencyKey: input.idempotencyKey,
-      nowMs: this.now().getTime(),
+      expiresAt: checkoutExpiresAt(this.now().getTime()),
     });
   }
 
@@ -840,29 +990,20 @@ export class StripePaymentGateway implements PaymentGateway {
       idempotencyKey: input.idempotencyKey,
     });
 
-    // Phases replace the phase object, so the owner metadata is carried into
-    // both of them instead of letting Stripe unset it on the active one.
-    const metadata = subscription.metadata;
-
     await this.client.subscriptionSchedules.update(
       schedule.id,
       {
         end_behavior: 'release',
-        phases: [
-          {
-            start_date: start,
-            end_date: end,
-            items: [{ price: item.price.id, quantity: currentQuantity }],
-            proration_behavior: 'none',
-            metadata,
-          },
-          {
-            start_date: end,
-            items: [{ price: item.price.id, quantity: input.targetQuantity }],
-            proration_behavior: 'none',
-            metadata,
-          },
-        ],
+        phases: schedulePhases({
+          start,
+          end,
+          current: { priceId: item.price.id, quantity: currentQuantity },
+          target: { priceId: item.price.id, quantity: input.targetQuantity },
+          // Phases replace the phase object, so the owner metadata is carried
+          // into both instead of letting Stripe unset it on the active one.
+          metadata: subscription.metadata,
+          prorationBehavior: 'none',
+        }),
       },
       { idempotencyKey: `${input.idempotencyKey}:phases:${schedule.id}` },
     );
