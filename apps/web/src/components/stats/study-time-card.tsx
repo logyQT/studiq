@@ -45,7 +45,7 @@ export function StudyTimeCard() {
 
   return (
     <Card>
-      <CardHeader className="flex-row items-center justify-between gap-3 space-y-0">
+      <CardHeader className="flex flex-col items-stretch gap-3 lg:flex-row lg:items-start lg:justify-between">
         <CardTitle className="text-base">{t('study_time_title')}</CardTitle>
         <InsightsRange days={days} onChange={setDays} label={t('study_range_label')} />
       </CardHeader>

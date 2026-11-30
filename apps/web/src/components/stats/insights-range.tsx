@@ -23,7 +23,7 @@ export function InsightsRange({ days, onChange, label }: InsightsRangeProps) {
   const t = useTranslations('StudentInsights');
 
   return (
-    <fieldset className="flex items-center gap-2" aria-label={label}>
+    <fieldset className="flex max-w-full shrink-0 flex-wrap items-center gap-2" aria-label={label}>
       {INSIGHT_RANGES.map((range) => (
         <Button
           key={range}

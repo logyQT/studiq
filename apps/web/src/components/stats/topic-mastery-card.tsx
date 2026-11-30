@@ -33,8 +33,8 @@ export function TopicMasteryCard() {
 
   return (
     <Card>
-      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
-        <div className="space-y-1.5">
+      <CardHeader className="flex flex-col items-stretch gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0 space-y-1.5">
           <CardTitle className="text-base">{t('mastery_title')}</CardTitle>
           <CardDescription>{t('mastery_desc', { days })}</CardDescription>
         </div>
