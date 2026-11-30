@@ -112,9 +112,20 @@ derives it from the transcript, a retry (`regenerate()`, which re-sends the stor
 options) behaves like the first send, and a command applies to its own turn only.
 
 A command is `{ name, descriptionKey, argumentHintKey, policy }`. Names stay English in every locale; the
-description and the hint are keys under `AiChatPage` in both catalogs. Today every policy is a
-`prompt` (`{args}` is replaced by the text after the command, `emptyTemplate` is used without one).
-A command that forces a tool (`/quiz`, #1152) will add a second policy kind; nothing forces a tool yet.
+description and the hint are keys under `AiChatPage` in both catalogs. A policy is one of two kinds, and
+both carry a `template` (`{args}` is replaced by the text after the command) and an `emptyTemplate` (used
+without one):
+
+| Kind     | What the route does                                                                                                 | Commands               |
+| -------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `prompt` | Adds the instruction to the system prompt; the model answers in text                                                | `/explain`, `/summary` |
+| `tool`   | Adds the instruction **and** forces `toolName` on the first step only (`prepareStep`), then the model chooses again | `/quiz`                |
+
+A `tool` policy never uses a top-level `toolChoice` (it would repeat on every step and loop to the step cap),
+and `forceWithoutArgs: false` makes a command that needs a topic ask for it instead of forcing the tool on
+nothing (`/quiz` alone). A forced tool is named as a string and must be one of the route's `chatTools`
+(`isChatTool`). `/summary` summarises the text after it, or the conversation when there is none; the greeting
+chips "Summarize notes" and "Explain a concept" send `/summary` and `/explain` for real.
 
 **Not the global search shortcut.** A bare `/` outside a text field opens the global search. Inside
 the composer (a text field) the shortcuts do not fire, so `/` starts the command menu there.

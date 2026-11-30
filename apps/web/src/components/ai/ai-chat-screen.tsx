@@ -110,11 +110,21 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
   }, [router, pathname]);
 
   const handleSuggestion = (text: string) => {
+    // These two chips are real commands: they go to the model like a typed `/summary` or
+    // `/explain`, instead of a canned reply that promised a feature the chat did not have.
+    const commands: Record<string, string> = {
+      [t('suggestion_3')]: '/summary',
+      [t('suggestion_4')]: '/explain',
+    };
+    const command = commands[text];
+    if (command) {
+      void sendMessage(command);
+      return;
+    }
+
     const responses: Record<string, string> = {
       [t('suggestion_1')]: t('cta_response_study'),
       [t('suggestion_2')]: t('cta_response_flashcards'),
-      [t('suggestion_3')]: t('cta_response_summarize'),
-      [t('suggestion_4')]: t('cta_response_explain'),
     };
     const contextMap: Record<string, string> = {
       [t('suggestion_2')]: 'flashcards',

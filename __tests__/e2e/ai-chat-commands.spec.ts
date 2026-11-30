@@ -160,4 +160,24 @@ test.describe('AI chat slash commands (#1150)', () => {
     expect(sent).toContain(COMMAND);
     expect(sent).not.toContain('one-sentence definition');
   });
+
+  test.describe('greeting chips', () => {
+    for (const [chip, command] of [
+      ['suggestion_3', '/summary'],
+      ['suggestion_4', '/explain'],
+    ] as const) {
+      test(`the ${command} chip sends the real command, not a canned reply`, async ({ page }) => {
+        const bodies = await stubChat(page).then(async (seen) => {
+          await openChat(page);
+          return seen;
+        });
+
+        await page.getByRole('button', { name: t(`AiChatPage.${chip}`) }).click();
+
+        await expect(page.getByText('A stubbed answer.')).toBeVisible();
+        expect(bodies).toHaveLength(1);
+        expect(JSON.stringify(bodies[0])).toContain(command);
+      });
+    }
+  });
 });
