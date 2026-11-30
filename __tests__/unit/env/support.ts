@@ -106,15 +106,43 @@ async function terminate(child: ChildProcess): Promise<void> {
   });
 }
 
+export interface FollowRun {
+  /** Everything the process has printed so far. */
+  output(): RunResult;
+  /** Resolve once `predicate` holds over the output printed so far. */
+  until(predicate: (output: RunResult) => boolean, seen: string): Promise<void>;
+  /** Kill the process tree and resolve with everything it printed. */
+  stop(): Promise<RunResult>;
+}
+
 export interface Harness {
   dir: string;
   registryDir: string;
   stateDir: string;
   env: NodeJS.ProcessEnv;
   run(args: string[], extraEnv?: NodeJS.ProcessEnv): Promise<RunResult>;
+  /** Start a command that must not exit (a follow loop) and inspect it live. */
+  follow(args: string[], extraEnv?: NodeJS.ProcessEnv): FollowRun;
   setStatusFixture(value: unknown): void;
   setRawStatus(text: string): void;
   setListFixture(value: unknown): void;
+  setMigrationListFixture(value: unknown, exitCode?: number): void;
+  /** What `migration list` answers after a successful `migration up`. */
+  setMigrationListAfterFixture(value: unknown): void;
+  /** The `migration up` answer, and the exit code that decides whether it worked. */
+  setMigrationUpFixture(value: unknown, exitCode?: number): void;
+  /** Write `supabase/migrations/<version>_fixture.sql` files under this harness. */
+  writeMigrationFiles(versions: readonly string[]): void;
+  /** Pre-seed `.dev/migrations.json` as an earlier run would have. */
+  writeMigrationsRecord(record: {
+    stackId: string;
+    stackName?: string;
+    checkedAt?: string;
+    versions: readonly string[];
+    remoteOnly?: readonly string[];
+  }): void;
+  /** Make the next `times` `stack status` calls exit 1 before the fixture answers. */
+  failStatusProbe(times: number): void;
   writeRegistryEntry(entry: Record<string, unknown>): void;
   writeRawEntry(name: string, entry: unknown): void;
   bunxCalls(): string;
@@ -149,6 +177,10 @@ const FAKE_BUNX = [
   'if [ "${1:-}" = "supabase" ]; then shift; fi',
   'printf \'%s\\n\' "$*" >> "${FAKE_BUNX_LOG:?}"',
   'if [ "${1:-}" = "stack" ] && [ "${2:-}" = "status" ]; then',
+  '  if [ -n "${FAKE_STACK_STATUS_FAILS_FILE:-}" ] && [ -f "$FAKE_STACK_STATUS_FAILS_FILE" ]; then',
+  '    left=$(cat "$FAKE_STACK_STATUS_FAILS_FILE")',
+  '    if [ "$left" -gt 0 ]; then printf \'%s\' "$((left - 1))" > "$FAKE_STACK_STATUS_FAILS_FILE"; exit 1; fi',
+  '  fi',
   '  if [ -n "${FAKE_STACK_STATUS_FILE:-}" ] && [ -f "$FAKE_STACK_STATUS_FILE" ]; then',
   '    cat "$FAKE_STACK_STATUS_FILE"',
   '    exit "${FAKE_STACK_STATUS_EXIT:-0}"',
@@ -162,6 +194,26 @@ const FAKE_BUNX = [
   '    printf \'{"stacks":[]}\'',
   '  fi',
   '  exit 0',
+  'fi',
+  'if [ "${1:-}" = "migration" ] && [ "${2:-}" = "list" ]; then',
+  '  if [ -n "${FAKE_MIGRATION_LIST_FILE:-}" ] && [ -f "$FAKE_MIGRATION_LIST_FILE" ]; then',
+  '    cat "$FAKE_MIGRATION_LIST_FILE"',
+  '    exit "${FAKE_MIGRATION_LIST_EXIT:-0}"',
+  '  fi',
+  '  printf \'{"migrations":[]}\'',
+  '  exit "${FAKE_MIGRATION_LIST_EXIT:-0}"',
+  'fi',
+  'if [ "${1:-}" = "migration" ] && [ "${2:-}" = "up" ]; then',
+  '  if [ -n "${FAKE_MIGRATION_UP_FILE:-}" ] && [ -f "$FAKE_MIGRATION_UP_FILE" ]; then',
+  '    cat "$FAKE_MIGRATION_UP_FILE"',
+  '  else',
+  '    printf \'{"applied":[],"message":"Migrations applied"}\'',
+  '  fi',
+  '  code="${FAKE_MIGRATION_UP_EXIT:-0}"',
+  '  if [ "$code" = "0" ] && [ -n "${FAKE_MIGRATION_LIST_AFTER_FILE:-}" ] && [ -f "$FAKE_MIGRATION_LIST_AFTER_FILE" ]; then',
+  '    cp "$FAKE_MIGRATION_LIST_AFTER_FILE" "$FAKE_MIGRATION_LIST_FILE"',
+  '  fi',
+  '  exit "$code"',
   'fi',
   'if [ -n "${FAKE_SUPA_STDOUT:-}" ]; then printf \'%s\' "$FAKE_SUPA_STDOUT"; fi',
   'if [ -n "${FAKE_SUPA_APP_URL_FILE:-}" ]; then printf \'%s\\n\' "${APP_URL:-<unset>}" >> "$FAKE_SUPA_APP_URL_FILE"; fi',
@@ -200,9 +252,61 @@ export function createHarness(): Harness {
   const engineLog = join(dir, 'engine.log');
   const statusFile = join(dir, 'stack-status.json');
   const listFile = join(dir, 'stack-list.json');
+  const statusFailsFile = join(dir, 'stack-status-fails.txt');
+  const migrationListFile = join(dir, 'migration-list.json');
+  const migrationListAfterFile = join(dir, 'migration-list-after.json');
+  const migrationUpFile = join(dir, 'migration-up.json');
+  const migrationsDir = join(dir, 'supabase', 'migrations');
+  mkdirSync(migrationsDir, { recursive: true });
   const appUrlFile = join(dir, 'supa-app-url.txt');
   const closers: Array<() => Promise<void> | void> = [];
   const children = new Set<ChildProcess>();
+
+  interface StartedCli {
+    child: ChildProcess;
+    output(): RunResult;
+    closed: Promise<RunResult>;
+  }
+
+  function startCli(args: string[], extraEnv: NodeJS.ProcessEnv): StartedCli {
+    const child = spawn(BUN, [CLI_PATH, ...args], {
+      cwd: dir,
+      env: { ...env, ...extraEnv },
+      // Detached makes the child a process-group leader, so a timeout or
+      // cleanup can SIGKILL the whole tree (CLI + bunx + supabase).
+      detached: true,
+    });
+    children.add(child);
+
+    let stdout = '';
+    let stderr = '';
+    let result: RunResult | null = null;
+    child.stdout.on('data', (chunk: Buffer | string) => {
+      stdout += String(chunk);
+    });
+    child.stderr.on('data', (chunk: Buffer | string) => {
+      stderr += String(chunk);
+    });
+    const closed = new Promise<RunResult>((resolvePromise) => {
+      child.on('error', (error) => {
+        children.delete(child);
+        resolvePromise({
+          status: null,
+          stdout,
+          stderr: `${stderr}spawn error: ${error.message}\n`,
+        });
+      });
+      child.on('close', (code) => {
+        children.delete(child);
+        resolvePromise({ status: code, stdout, stderr });
+      });
+    }).then((settled) => {
+      result = settled;
+      return settled;
+    });
+
+    return { child, output: () => result ?? { status: null, stdout, stderr }, closed };
+  }
 
   const env: NodeJS.ProcessEnv = {
     PATH: `${binDir}:${process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`,
@@ -211,6 +315,13 @@ export function createHarness(): Harness {
     LC_ALL: process.env.LC_ALL,
     STUDIQ_DEV_REGISTRY: registryDir,
     STUDIQ_ENV_STATE_DIR: stateDir,
+    // Hermetic: a real `qa/env.json` in the developer's checkout must not leak
+    // into doctor warnings or a `share --write`.
+    STUDIQ_QA_POINTER: join(dir, 'qa', 'env.json'),
+    // Hermetic: doctor classifies `apps/web/.next/cache`, and `env:dev` leaves
+    // Next telemetry batches in the developer's real one. Point every harness at
+    // its own fixture so the reported layout never depends on the checkout.
+    STUDIQ_WORKTREE_CACHE_DIR: join(dir, 'apps', 'web', '.next', 'cache'),
     // Hermetic by default: the ensure hook must never mint against a real stack
     // that happens to be running on the host. Tests that need Grafana override it.
     GRAFANA_URL: 'http://127.0.0.1:1',
@@ -220,6 +331,14 @@ export function createHarness(): Harness {
     FAKE_ENGINE_LOG: engineLog,
     FAKE_STACK_STATUS_FILE: statusFile,
     FAKE_STACK_LIST_FILE: listFile,
+    FAKE_STACK_STATUS_FAILS_FILE: statusFailsFile,
+    FAKE_MIGRATION_LIST_FILE: migrationListFile,
+    FAKE_MIGRATION_LIST_AFTER_FILE: migrationListAfterFile,
+    FAKE_MIGRATION_UP_FILE: migrationUpFile,
+    // Hermetic: the local migration set is this harness's, never the checkout's.
+    STUDIQ_MIGRATIONS_DIR: migrationsDir,
+    // Hermetic: a failing probe is retried, and the unit tests must not sit through the pauses.
+    STUDIQ_STACK_PROBE_BACKOFF_MS: '0',
     FAKE_SUPA_APP_URL_FILE: appUrlFile,
   };
 
@@ -229,43 +348,39 @@ export function createHarness(): Harness {
     stateDir,
     env,
     run(args, extraEnv = {}) {
-      return new Promise<RunResult>((resolvePromise) => {
-        const child = spawn(BUN, [CLI_PATH, ...args], {
-          cwd: dir,
-          env: { ...env, ...extraEnv },
-          // Detached makes the child a process-group leader, so a timeout or
-          // cleanup can SIGKILL the whole tree (CLI + bunx + supabase).
-          detached: true,
-        });
-        children.add(child);
-
-        // Own timer (instead of spawn's `timeout`) so the whole group dies, not
-        // just `bun`, and so cleanup() cannot race a hung grandchild.
-        const timer = setTimeout(() => killTree(child), 20_000);
-
-        let stdout = '';
-        let stderr = '';
-        child.stdout.on('data', (chunk: Buffer | string) => {
-          stdout += String(chunk);
-        });
-        child.stderr.on('data', (chunk: Buffer | string) => {
-          stderr += String(chunk);
-        });
-        child.on('error', (error) => {
-          clearTimeout(timer);
-          children.delete(child);
-          resolvePromise({
-            status: null,
-            stdout,
-            stderr: `${stderr}spawn error: ${error.message}\n`,
-          });
-        });
-        child.on('close', (code) => {
-          clearTimeout(timer);
-          children.delete(child);
-          resolvePromise({ status: code, stdout, stderr });
-        });
-      });
+      const cli = startCli(args, extraEnv);
+      // Own timer (instead of spawn's `timeout`) so the whole group dies, not
+      // just `bun`, and so cleanup() cannot race a hung grandchild.
+      const timer = setTimeout(() => killTree(cli.child), 20_000);
+      return cli.closed.finally(() => clearTimeout(timer));
+    },
+    follow(args, extraEnv = {}) {
+      const cli = startCli(args, extraEnv);
+      return {
+        output: cli.output,
+        async until(predicate, seen) {
+          // Under the 5 s test timeout on purpose: a wait that lasts longer is
+          // reported as this failure, not as an anonymous vitest timeout.
+          const deadline = Date.now() + 4_000;
+          for (;;) {
+            const output = cli.output();
+            if (predicate(output)) return;
+            if (output.status !== null) {
+              throw new Error(
+                `follow exited (status ${output.status}) before printing ${seen}; stderr so far:\n${output.stderr}`,
+              );
+            }
+            if (Date.now() > deadline) {
+              throw new Error(`follow never printed ${seen}; stderr so far:\n${output.stderr}`);
+            }
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+        },
+        async stop() {
+          await terminate(cli.child);
+          return cli.closed;
+        },
+      };
     },
     setStatusFixture(value) {
       writeFileSync(statusFile, JSON.stringify(value));
@@ -275,6 +390,39 @@ export function createHarness(): Harness {
     },
     setListFixture(value) {
       writeFileSync(listFile, JSON.stringify(value));
+    },
+    setMigrationListFixture(value, exitCode = 0) {
+      writeFileSync(migrationListFile, JSON.stringify(value));
+      env.FAKE_MIGRATION_LIST_EXIT = String(exitCode);
+    },
+    setMigrationListAfterFixture(value) {
+      writeFileSync(migrationListAfterFile, JSON.stringify(value));
+    },
+    setMigrationUpFixture(value, exitCode = 0) {
+      writeFileSync(migrationUpFile, JSON.stringify(value));
+      env.FAKE_MIGRATION_UP_EXIT = String(exitCode);
+    },
+    writeMigrationFiles(versions) {
+      rmSync(migrationsDir, { recursive: true, force: true });
+      mkdirSync(migrationsDir, { recursive: true });
+      for (const version of versions) {
+        writeFileSync(join(migrationsDir, `${version}_fixture.sql`), 'select 1;\n');
+      }
+    },
+    writeMigrationsRecord(record) {
+      mkdirSync(stateDir, { recursive: true });
+      writeFileSync(
+        join(stateDir, 'migrations.json'),
+        JSON.stringify({
+          stackName: 'default',
+          checkedAt: '2026-11-27T10:00:00.000Z',
+          remoteOnly: [],
+          ...record,
+        }),
+      );
+    },
+    failStatusProbe(times) {
+      writeFileSync(statusFailsFile, String(times));
     },
     writeRegistryEntry(entry) {
       mkdirSync(registryDir, { recursive: true });

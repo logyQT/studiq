@@ -7,6 +7,7 @@ import {
   createServiceClient,
   mockUser,
   seedOrgMembership,
+  setOrgPlan,
 } from '#test/integration/helpers';
 import {
   createNextRequest,
@@ -14,6 +15,7 @@ import {
   requiredAt,
 } from '#test/integration/test-utils';
 import { asJson, json } from '#test/helpers/json';
+import { fixtureExplanation } from '#test/helpers/question-text';
 import {
   GET as listQuestions,
   POST as createQuestionPost,
@@ -134,6 +136,7 @@ describe('Item states and versioning (#1171)', () => {
         bankId: targetBank,
         type: 'mcq',
         content: `state-${label}-stem`,
+        explanation: fixtureExplanation(`state-${label}`),
         answers: [
           { content: `state-${label}-correct`, isCorrect: true, orderIndex: 0 },
           { content: `state-${label}-wrong`, isCorrect: false, orderIndex: 1 },
@@ -157,11 +160,17 @@ describe('Item states and versioning (#1171)', () => {
 
   async function createDraftAssignment(): Promise<string> {
     mockUser(teacher.user);
-    const request = createNextRequest('http://localhost/api/v1/teacher/assignments', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: `state-draft-${Date.now().toString(36)}` }),
-    });
+    // Assignment creation is org-scoped since 5e-1: the teacher's active org must ride
+    // the request, as it does on the quiz helpers above.
+    const request = createNextRequest(
+      'http://localhost/api/v1/teacher/assignments',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: `state-draft-${Date.now().toString(36)}` }),
+      },
+      { active_org_id: teacher.orgId ?? '' },
+    );
     const response = await createAssignmentPost(request);
     expect(response.status).toBe(201);
     return (await json<{ data: { id: string } }>(response)).data.id;
@@ -172,6 +181,18 @@ describe('Item states and versioning (#1171)', () => {
     student = await before({ role: 'student' });
     assignmentId = asJson<string>(teacher.created.assignmentId);
     if (!assignmentId || !teacher.orgId) throw new Error('assignment fixture missing');
+
+    // Phase 5d: the quiz writes (create/addQuestions/createAssignment/bulk)
+    // are gated on the `quiz.templates` entitlement. Hub carries the key
+    // cumulatively since #1493, so the `teacher` role's whole-ceiling profile
+    // grants it; the personal Plus plan is belt-and-braces, and the org sits on
+    // `hub` for capacity.
+    await setOrgPlan(teacher.orgId, 'hub');
+    const { error: personalError } = await service
+      .from('profiles')
+      .update({ personal_plan_key: 'plus' })
+      .eq('id', teacher.user.id);
+    expect(personalError, 'put the author on the personal Plus plan').toBeNull();
 
     const { data: memberRole } = await service
       .from('org_roles')
@@ -231,6 +252,7 @@ describe('Item states and versioning (#1171)', () => {
       .ilike('name', 'state-bank-%');
     await cleanupQuestions(teacher.user.id, 'seed-question-');
     await cleanupQuestions(teacher.user.id, 'state-');
+    await service.from('profiles').update({ personal_plan_key: 'free' }).eq('id', teacher.user.id);
     if (teacher.orgId) await cleanupOrganizationDeep(teacher.orgId);
   });
 
@@ -278,6 +300,8 @@ describe('Item states and versioning (#1171)', () => {
     );
     const response = await addQuestionsPost(request, { params });
     expect(response.status).toBe(422);
+    // A code of its own, so the composer can say which refusal it is (#1185).
+    expect((await json<{ error?: string }>(response)).error).toBe('QUESTION_NOT_OPEN');
   });
 
   it('hides a deleted item from authoring and practice, and keeps the versioned row', async () => {
@@ -410,13 +434,18 @@ describe('Item states and versioning (#1171)', () => {
     mockUser(teacher.user);
     const title = `state-copy-${Date.now().toString(36)}`;
     const createRes = await createAssignmentPost(
-      createNextRequest('http://localhost/api/v1/teacher/assignments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, quizId }),
-      }),
+      createNextRequest(
+        'http://localhost/api/v1/teacher/assignments',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title, quizId }),
+        },
+        { active_org_id: teacher.orgId ?? '' },
+      ),
     );
-    expect(createRes.status, await createRes.text()).toBe(422);
+    expect(createRes.status, await createRes.clone().text()).toBe(422);
+    expect((await json<{ error?: string }>(createRes)).error).toBe('QUESTION_NOT_OPEN');
 
     const fromQuizParams = createNextRequestWithParams(
       `http://localhost/api/v1/teacher/quizzes/${quizId}/create-assignment`,
@@ -427,7 +456,8 @@ describe('Item states and versioning (#1171)', () => {
     const fromQuizRes = await createAssignmentFromQuiz(fromQuizParams.request, {
       params: fromQuizParams.params,
     });
-    expect(fromQuizRes.status, await fromQuizRes.text()).toBe(422);
+    expect(fromQuizRes.status, await fromQuizRes.clone().text()).toBe(422);
+    expect((await json<{ error?: string }>(fromQuizRes)).error).toBe('QUESTION_NOT_OPEN');
 
     const { count } = await service
       .from('teacher_assignments')

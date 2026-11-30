@@ -39,29 +39,30 @@ describe('PlanFeatureController', () => {
       const response = await controller.getAll();
 
       expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(500);
     });
   });
 
   describe('create', () => {
     it('creates a plan feature', async () => {
-      const feature = { id: 'f-1', plan_key: 'base', feature_key: 'quiz' };
+      const feature = { id: 'f-1', plan_key: 'free', entitlement_key: 'quiz' };
       mockService.create.mockResolvedValueOnce({ success: true, data: feature });
 
-      const response = await controller.create({ planKey: 'base', featureKey: 'quiz' });
+      const response = await controller.create({ planKey: 'free', entitlementKey: 'quiz' });
 
       expect(response.success).toBe(true);
       expect(response.statusCode).toBe(201);
     });
 
     it('returns 422 on invalid body', async () => {
-      const response = await controller.create({ planKey: '', featureKey: '' });
+      const response = await controller.create({ planKey: '', entitlementKey: '' });
 
       expect(response.success).toBe(false);
       expect(response.statusCode).toBe(422);
     });
 
     it('rejects non-canonical feature keys', async () => {
-      const response = await controller.create({ planKey: 'base', featureKey: 'typo.feature' });
+      const response = await controller.create({ planKey: 'free', entitlementKey: 'typo.feature' });
 
       expect(response.success).toBe(false);
       expect(response.statusCode).toBe(422);
@@ -70,9 +71,10 @@ describe('PlanFeatureController', () => {
     it('returns error on service failure', async () => {
       mockService.create.mockResolvedValueOnce({ success: false, error: 'CONFLICT' });
 
-      const response = await controller.create({ planKey: 'base', featureKey: 'quiz' });
+      const response = await controller.create({ planKey: 'free', entitlementKey: 'quiz' });
 
       expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(409);
     });
   });
 
@@ -99,6 +101,7 @@ describe('PlanFeatureController', () => {
       const response = await controller.delete('550e8400-e29b-41d4-a716-446655440000');
 
       expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(404);
     });
   });
 });

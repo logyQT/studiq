@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { asJson, json } from '#test/helpers/json';
 import { loadTenant, loginAs, type QaRole, type QaTenant } from '#test/qa/fixtures/tenant';
+import { FIXTURE_MODEL_ANSWER } from '#test/helpers/question-text';
 
 /**
  * MGR-REP-01 — reports in the organization (`/manage/reports`).
@@ -190,7 +191,11 @@ async function openSession(
   await loginAs(page, TENANT, role, {
     locale: 'pl',
     activeOrgId: orgId,
-    waitFor: /\/(edu|app|manage)$/,
+    // The landing is permission-based (ADR-0015 §7.1): a seeded member lands on
+    // their area (`/manage` admin, `/edu` class keys, `/app` otherwise) and the
+    // org-less `teacherB` is a first-run staff account, so it lands on `/setup`.
+    // This session only calls the API, so any settled landing will do.
+    waitFor: /\/(edu|app|manage|setup)(\/|$)/,
   });
   return { page, close: () => context.close() };
 }
@@ -224,7 +229,13 @@ async function recreateQuestion(
   }
 
   const created = await page.request.post(QUESTIONS_URL, {
-    data: { bankId, type: 'open', content: questionContent, answers: [] },
+    data: {
+      bankId,
+      type: 'open',
+      content: questionContent,
+      modelAnswer: FIXTURE_MODEL_ANSWER,
+      answers: [],
+    },
   });
   expect(created.status(), `POST ${QUESTIONS_URL}`).toBe(201);
   return (await json<{ data: { id: string } }>(created)).data.id;

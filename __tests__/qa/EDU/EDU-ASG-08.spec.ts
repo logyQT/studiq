@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, tenantUser, type QaTenant } from '#test/qa/fixtures/tenant';
+import { FIXTURE_EXPLANATION, FIXTURE_MODEL_ANSWER } from '#test/helpers/question-text';
 
 /** The publish gate requires a close (R2/R5): a published run must be able to end. */
 const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
@@ -31,7 +32,7 @@ const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
  * Acceptance points (walked on the shared app, Polish UI):
  * 1. The results table lists the submitted attempt with „X/Y”, status „Przesłane”
  *    and an „Oceń” link per student.
- * 2. „Oceń ucznia” shows „Wynik: X/Y”, the closed answers labelled
+ * 2. „Oceń pracę” shows „Wynik: X/Y”, the closed answers labelled
  *    „Poprawna” / „Niepoprawna” with the chosen and the correct answer **text**
  *    (not their UUID, and not the explanation in place of the answer), the open
  *    answer text and „Zobacz przesłane zdjęcie” for the uploaded photo.
@@ -43,13 +44,16 @@ const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
  * 4. „Zapisz ocenę” with valid points + feedback marks the attempt „(ocenione)”,
  *    keeps the inputs, and the results table row flips to „Ocenione” with the
  *    updated score.
+ * 5. The per-question deep link prints the chosen option's text for a choice
+ *    question (#1238) and still says „Brak odpowiedzi” for a question the
+ *    student skipped.
  */
 
 const CASE = 'EDU-ASG-08';
 
 /** Polish copy the case quotes, as rendered by the current product. */
 const COPY = {
-  gradingTitle: 'Oceń ucznia',
+  gradingTitle: 'Oceń pracę',
   backToResults: 'Powrót do wyników',
   graded: 'Ocenione',
   submitted: 'Przesłane',
@@ -59,11 +63,20 @@ const COPY = {
   selectedAnswer: 'Wybrana odpowiedź:',
   correctAnswer: 'Poprawna odpowiedź:',
   studentAnswer: 'Odpowiedź ucznia:',
+  noAnswer: 'Brak odpowiedzi',
   viewImage: 'Zobacz przesłane zdjęcie',
   pointsLabel: 'Punkty (0–1)',
   pointsTooBig: 'Punkty nie mogą przekraczać 1',
   feedbackLabel: 'Informacja zwrotna',
   save: 'Zapisz ocenę',
+  /** The per-question surface (`/results/question/:qId`), reached by deep link. */
+  perQuestionTitle: 'Oceń pytanie',
+  perQuestionPoints: 'Punkty',
+  perQuestionGraded: 'Ocenione: 1 pkt',
+  perQuestionPending: '0 uczniów oczekuje na ocenę',
+  perQuestionAuto: 'Pytanie oceniane automatycznie. Punktów nie można zmienić.',
+  gradeFailed: 'Błąd oceniania',
+  errorBoundary: 'Oops! Something went wrong',
 } as const;
 
 /** 1×1 PNG — the smallest file the image bucket accepts (signature-sniffed). */
@@ -150,6 +163,7 @@ async function createClosedQuestion(
   const created = await postJson<CreatedQuestion>(page, '/api/v1/questions', {
     bankId,
     type: 'mcq',
+    explanation: FIXTURE_EXPLANATION,
     content: questionContent,
     answers: [
       { content: correctContent, isCorrect: true, orderIndex: 0 },
@@ -169,6 +183,7 @@ async function createOpenQuestion(
     bankId,
     type: 'open',
     content: questionContent,
+    modelAnswer: FIXTURE_MODEL_ANSWER,
   });
   expect(created.status, `POST /api/v1/questions (${questionContent})`).toBe(201);
   return created.body.data;
@@ -254,6 +269,7 @@ test.describe('@case:EDU-ASG-08 @area:EDU @prio:P1 assignment grading', () => {
     const closedCorrectContent = `EDU-ASG-08 zamknięte poprawne ${runTag}`;
     const closedWrongContent = `EDU-ASG-08 zamknięte błędne ${runTag}`;
     const openContent = `EDU-ASG-08 otwarte ${runTag}`;
+    const skippedContent = `EDU-ASG-08 pominięte ${runTag}`;
     const openAnswerText = `Odpowiedź ucznia na pytanie otwarte ${runTag}`;
     const feedbackText = `Dobra odpowiedź, uzasadnienie trafne ${runTag}`;
 
@@ -277,11 +293,14 @@ test.describe('@case:EDU-ASG-08 @area:EDU @prio:P1 assignment grading', () => {
       'Odpowiedź błędna',
     );
     const openQuestion = await createOpenQuestion(page, bankId, openContent);
+    // Never answered: the per-question card has to say „Brak odpowiedzi” for it. An open item
+    // stays outside the denominator until a teacher grades it (R16), so the scores below hold.
+    const skippedQuestion = await createOpenQuestion(page, bankId, skippedContent);
 
     const assignment = await publishAssignment(
       page,
       assignmentTitle,
-      [closedCorrect.id, closedWrong.id, openQuestion.id],
+      [closedCorrect.id, closedWrong.id, openQuestion.id, skippedQuestion.id],
       tenant.group!.id,
     );
 
@@ -344,8 +363,9 @@ test.describe('@case:EDU-ASG-08 @area:EDU @prio:P1 assignment grading', () => {
 
     const row = resultRow(page, student.email);
     await expect(row, 'the submitted attempt is listed').toBeVisible();
-    // One point for the correctly answered closed question, three in total.
-    await expect(row.locator('td').nth(2), 'the score before grading').toHaveText('1/3');
+    // One point for the correctly answered closed question; the open item is ungraded and stays
+    // outside the denominator (#1173, R16), so the sheet is out of two until it is graded.
+    await expect(row.locator('td').nth(2), 'the score before grading').toHaveText('1/2');
     await expect(row.getByText(COPY.submitted, { exact: true })).toBeVisible();
     await expect(row.getByText(COPY.graded, { exact: true })).toHaveCount(0);
 
@@ -354,9 +374,9 @@ test.describe('@case:EDU-ASG-08 @area:EDU @prio:P1 assignment grading', () => {
       new RegExp(`/edu/assignments/${assignment.id}/results/${attemptId}$`),
     );
 
-    // ── Step 2: „Oceń ucznia” shows the answers and the uploaded photo ───────
+    // ── Step 2: „Oceń pracę” shows the answers and the uploaded photo ───────
     await expect(page.getByRole('heading', { name: COPY.gradingTitle })).toBeVisible();
-    await expect(content(page).getByText('Wynik: 1/3', { exact: true })).toBeVisible();
+    await expect(content(page).getByText('Wynik: 1/2', { exact: true })).toBeVisible();
 
     // Closed question answered correctly: „Poprawna” + the answer *texts*.
     const correctCard = questionCard(page, closedCorrectContent);
@@ -440,6 +460,9 @@ test.describe('@case:EDU-ASG-08 @area:EDU @prio:P1 assignment grading', () => {
     await saveButton.click();
     expect((await saved).status(), 'PUT the grade').toBe(200);
 
+    // A reload proves the grade persisted, and it re-reads the denominator: the graded open
+    // answer now counts (#1173), so the sheet is out of three.
+    await page.reload();
     await expect(
       content(page).getByText('Wynik: 2/3 (ocenione)', { exact: true }),
       'the score includes the graded open answer',
@@ -484,6 +507,120 @@ test.describe('@case:EDU-ASG-08 @area:EDU @prio:P1 assignment grading', () => {
       1,
     );
     expect(unchanged.score, 'the score is untouched by refused grades').toBe(2);
+
+    // ── Adjacent surface: the per-question deep link (#1230) ─────────────────
+    // One question across the class. The route has no in-app link, so it is
+    // reached by URL; it used to hit the error boundary because the results
+    // list it reads carried no answer rows at all.
+    const perQuestionPath = `/edu/assignments/${assignment.id}/results/question/${openQuestion.id}`;
+    await page.goto(perQuestionPath);
+    await expect(page).toHaveURL(new RegExp(`${perQuestionPath}$`));
+
+    await expect(
+      page.getByRole('heading', { name: COPY.perQuestionTitle, exact: true }),
+      'the grading form renders instead of the error screen',
+    ).toBeVisible();
+    await expect(page.getByText(COPY.errorBoundary, { exact: false })).toHaveCount(0);
+
+    const perQuestionCard = content(page).locator('div.rounded-lg.border');
+    await expect(perQuestionCard, 'one card per submitted attempt').toHaveCount(1);
+    await expect(
+      perQuestionCard.getByText(`${COPY.studentAnswer} ${openAnswerText}`, { exact: true }),
+      'the card carries the answer it grades',
+    ).toBeVisible();
+    await expect(
+      perQuestionCard.getByText(COPY.perQuestionGraded, { exact: true }),
+      'the card shows the grade stored by the per-attempt page',
+    ).toBeVisible();
+    await expect(perQuestionCard.getByText(COPY.perQuestionPoints, { exact: true })).toBeVisible();
+    await expect(perQuestionCard.getByText(COPY.feedbackLabel, { exact: true })).toBeVisible();
+    await expect(
+      content(page).getByText(COPY.perQuestionPending, { exact: true }),
+      'the header counts the graded attempt as done',
+    ).toBeVisible();
+    const backLink = page.getByRole('link', { name: COPY.backToResults });
+    await expect(backLink).toHaveAttribute('href', `/edu/assignments/${assignment.id}/results`);
+
+    // ── A failed save answers with the „Błąd oceniania” toast (#924/#1229) ───
+    const perQuestionPoints = perQuestionCard.locator('input[type="number"]');
+    const perQuestionFeedback = perQuestionCard.locator('textarea');
+    const perQuestionSave = perQuestionCard.getByRole('button', { name: COPY.save, exact: true });
+    const retryFeedback = `Poprawiona informacja zwrotna ${runTag}`;
+
+    await perQuestionPoints.fill('1');
+    await perQuestionFeedback.fill(retryFeedback);
+
+    let failNextSave = true;
+    await page.route(`**${gradingPath}`, async (route) => {
+      if (failNextSave && route.request().method() === 'PUT') {
+        failNextSave = false;
+        await route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ success: false, error: 'INTERNAL_SERVER' }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await perQuestionSave.click();
+    await expect(
+      page.locator('[data-sonner-toast]').filter({ hasText: COPY.gradeFailed }),
+      'a save the server refused is reported, not swallowed',
+    ).toBeVisible();
+
+    // The retry goes through and the stored feedback follows.
+    const retried = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' && new URL(response.url()).pathname === gradingPath,
+    );
+    await perQuestionSave.click();
+    expect((await retried).status(), 'the retried save').toBe(200);
+
+    const afterRetry = await getData<StudentAnswersPayload>(page, gradingPath);
+    expect(
+      afterRetry.quiz_answers.find((a) => a.question_id === openQuestion.id)?.teacher_feedback,
+      'the successful retry persists',
+    ).toBe(retryFeedback);
+
+    // ── Adjacent surface: a choice answer prints its option text (#1238) ─────
+    // The card used to print `text_answer` only, so every answered choice question read
+    // „Brak odpowiedzi” while its row carried the selected option id.
+    const choicePath = `/edu/assignments/${assignment.id}/results/question/${closedCorrect.id}`;
+    await page.goto(choicePath);
+    await expect(page).toHaveURL(new RegExp(`${choicePath}$`));
+
+    const choiceCard = content(page).locator('div.rounded-lg.border');
+    await expect(choiceCard, 'one card per submitted attempt').toHaveCount(1);
+    await expect(
+      choiceCard.getByText(`${COPY.studentAnswer} Odpowiedź poprawna`, { exact: true }),
+      'the card prints the option the student picked',
+    ).toBeVisible();
+    await expect(choiceCard.getByText(COPY.noAnswer, { exact: true })).toHaveCount(0);
+    await expect(content(page), 'the card prints the option text, never its id').not.toContainText(
+      correctOptionId,
+    );
+
+    // ── An auto-graded item takes no manual grade (#1301) ────────────────────
+    await expect(content(page).getByText(COPY.perQuestionAuto, { exact: true })).toBeVisible();
+    await expect(choiceCard.locator('input, textarea'), 'no grading fields').toHaveCount(0);
+    await expect(choiceCard.getByRole('button', { name: COPY.save, exact: true })).toHaveCount(0);
+
+    // ── A question the student skipped still says „Brak odpowiedzi” ──────────
+    const skippedPath = `/edu/assignments/${assignment.id}/results/question/${skippedQuestion.id}`;
+    await page.goto(skippedPath);
+    await expect(page).toHaveURL(new RegExp(`${skippedPath}$`));
+
+    // A skipped open item leaves nothing to grade, so it is not awaiting a grade (#1303).
+    await expect(content(page).getByText(COPY.perQuestionPending, { exact: true })).toBeVisible();
+    const skippedCard = content(page).locator('div.rounded-lg.border');
+    await expect(skippedCard, 'one card per submitted attempt').toHaveCount(1);
+    await expect(skippedCard.getByText(COPY.noAnswer, { exact: true })).toBeVisible();
+    await expect(
+      skippedCard.getByText(COPY.studentAnswer, { exact: false }),
+      'a skipped question has no answer to print',
+    ).toHaveCount(0);
 
     expect(pageErrors, 'uncaught page errors in the teacher session').toEqual([]);
   });

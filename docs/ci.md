@@ -18,6 +18,38 @@ The `main` ruleset requires five contexts:
 added to the ruleset. The check-run name is `pr-triage` because that is the job
 id; the workflow is also named `pr-triage`, so the two match on purpose.
 
+## Merging
+
+`main` also requires an up-to-date head (`strict_required_status_checks_policy`),
+so a merge moves the base and every other open PR is `BEHIND` again. Landing two
+PRs means: update → wait for the five contexts → merge → repeat.
+
+GitHub's native merge queue cannot do this here: it is available only on
+**organization-owned** repositories (public, or private on Enterprise Cloud), and
+this repository is user-owned. The ruleset API rejects a `merge_queue` rule on it
+(`data matches no possible input`) and GraphQL returns `mergeQueue: null`;
+`verify.yml` already handles a `merge_group` run, so moving the repository under
+an organization is the only missing piece.
+
+Until then, `scripts/merge-queue.sh` serializes the same loop locally:
+
+```bash
+bun run merge:queue status   # the queue file and the verdict for each PR
+bun run merge:queue once     # drain the queue, then exit (the CI/agent path)
+bun run merge:queue daemon   # keep draining as the file grows
+bun run merge:queue run 1234 # one PR now
+```
+
+The queue is `.dev/merge-queue.txt` (Git-ignored), one PR number per line in
+landing order; `#` holds an entry. For each PR it merges only when the branch
+rules' own required contexts are green — the list is read from the
+`rules/branches` API, not hardcoded — updating the branch first when it is
+`BEHIND`. It halts on the first conflict, failing check, draft or timeout rather
+than skipping ahead, because landing order can matter. `DRY_RUN=1` reports what
+it would do without merging.
+
+It never bypasses a gate (no `--admin`) and never merges two PRs concurrently.
+
 ## Workflows
 
 | File                               | Trigger                                                | Role                                                          |
@@ -33,8 +65,10 @@ id; the workflow is also named `pr-triage`, so the two match on purpose.
   is deliberately ungated (ADR-0008).
 - `checks` — `format:check`, `lint`, `review:static --rules-only` (the ast-grep
   tautology rules and their tests), `env:check`, `env:scan`, `knip`,
-  `typecheck:all`, then the duplication gate (PR: new clones vs the base
-  branch; nightly: dashboard + trend report, see [Duplication](#duplication)).
+  `typecheck:all`, `review:changed` (shellcheck, actionlint and squawk on the
+  branch's own changed files, see [Changed-file checks](#changed-file-checks)),
+  then the duplication gate (PR: new clones vs the base branch; nightly:
+  dashboard + trend report, see [Duplication](#duplication)).
 - `unit` / `integration` — gated on `scope.app`.
 - `qa-suite` — one runner per shard from `scope.qa_shards`.
 - `ai-suite` — the QA cases that need a model (`__tests__/qa/AI`), run against
@@ -44,11 +78,120 @@ id; the workflow is also named `pr-triage`, so the two match on purpose.
   nightly run and a manual dispatch. One worker: the server's reset and journal
   are global. Files that belong to it alone never start a `qa-suite` shard.
 - `e2e` — always runs the chromium and firefox legs so the required names exist;
-  the steps no-op when `scope.app` is false.
+  the steps no-op when `scope.app` is false. Each leg builds and starts its own
+  app, then Playwright only drives the browser.
 
 CI runs its own Supabase instance per job with the native runtime; see the
 `env:` block and the Supabase steps in `verify.yml`. It is not the local
 `bun dev:up` stack.
+
+## Changed-file checks
+
+Three linters no other gate runs read the file types CodeRabbit used to cover
+([ADR-0012](decisions/0012-pr-size-budget.md)): shell scripts (`shellcheck`),
+workflow YAML (`actionlint`, which also runs `shellcheck` over each `run:`
+block) and migrations (`squawk`).
+
+The scope is the branch's own change: the merge-base diff against the working
+tree, plus untracked files. A file the branch does not touch cannot block it, so
+the gate stays about the change and not the tree. An edited file is linted
+whole, so its existing findings come with it. The base is the commit the run's
+merge commit was built from (`pull_request.base.sha`), not the branch tip: the
+tip can move after the run starts, and a moved tip has no merge base with the
+checked-out commit once that tip is fetched shallow. A run with no base
+(nightly, manual dispatch) skips the step; the required `checks` context still
+reports.
+
+`squawk` reads `.squawk.toml`. Its default rules price locks in downtime and
+treat a dropped or renamed object as a broken client, which assumes a live
+database. This app is pre-market, so those rules are off. The statements that
+fail or mislead in any environment stay on: `ban-drop-database`,
+`ban-char-field`, `prefer-timestamp-tz`, transaction nesting, duplicate column
+assignments and the rest. The config reports nothing over the migrations on
+`main`, so a red run is new code.
+
+The tools are pinned with the release asset's SHA-256 in
+`scripts/check-changed-static.ts` and installed on first use into `.dev/tools`
+(`STUDIQ_TOOL_CACHE` overrides the directory). A version bump changes the
+version, URL and hash together.
+
+```bash
+bun run review:changed               # vs origin/main
+bun run review:changed -- --ref HEAD # uncommitted work
+```
+
+Exit `0` clean, `1` findings, `2` bad usage or a tool that could not run.
+
+## Flaky tests
+
+A test that fails and then passes on retry is a **green leg**, so nothing used to
+record it: the `line` reporter put a count in the job log and artifacts were
+uploaded only `if: failure()`. Every Playwright step now runs
+`--reporter=line,json` and uploads `test-results/` with `always()`, and writes a
+**Flaky tests** table to the job summary — a flaky attempt's trace is in the
+artifact too, because `trace: 'on-first-retry'` writes it for exactly those runs.
+
+Both `PLAYWRIGHT_JSON_OUTPUT_DIR` and `PLAYWRIGHT_JSON_OUTPUT_NAME` are set, and
+that is not redundant: Playwright resolves a bare `..._NAME` against the **config
+file's** directory, so the QA runner (`__tests__/qa/playwright.qa.config.ts`)
+would write its report to `__tests__/qa/test-results/`, where neither the summary
+step nor the upload looks. `..._DIR` is resolved against the working directory.
+
+`bun run flaky` (`scripts/flaky-report.ts`) reads those reports and ranks what
+wobbles. It is built to be called by an agent, so the exit code is the verdict and
+stdout is data:
+
+```bash
+bun run flaky                       # this checkout's test-results/ → JSON verdict
+bun run flaky -- --text             # same, as a table
+bun run flaky -- --runs 20          # last 20 verify runs, downloaded via gh
+bun run flaky -- --runs 20 --branch main   # same, restricted to one branch
+bun run flaky -- --dir path/to/dir  # any directory of reports (combines with --runs)
+bun run flaky -- --summary          # GitHub step summary (what CI runs)
+```
+
+| exit | meaning                                                                    |
+| ---- | -------------------------------------------------------------------------- |
+| `0`  | no flakes in anything it could read                                        |
+| `1`  | at least one flaky test, or a test that **failed** in the reports read     |
+| `2`  | bad usage, or `--runs` could not list or download runs                     |
+| `3`  | no Playwright report found — "clean" would be a lie, so it does not say it |
+
+`--summary` always exits `0`: it displays on a leg that may already be red for an
+unrelated reason, and it must not decide. The table above describes the query
+modes (`--text`, and the default JSON).
+
+"Failed" means the test was still red after every retry **in at least one of the
+reports read** — with `--runs 20`, that can be a run from three weeks ago. The
+payload dates the read: `reports.earliest`/`reports.latest` are the reports'
+`stats.startTime`, and the text and summary modes print the same span. Read
+`failed`/`seenIn` and `lastError` for when, rather than treating `verdict:
+"failing"` as "red right now". For the same reason, a stale `test-results/` left
+by an earlier run is read as current — check the span before believing a verdict.
+
+**No local run produces a report by default** (`test:e2e` keeps the html reporter,
+`test:qa` uses `list`), so a local `bun run flaky` answers `3`: nothing was
+checked. Either read CI (`--runs N`, the better signal — flakes need CI's load) or
+replay the suite with `--reporter=line,json` and
+
+```bash
+PLAYWRIGHT_JSON_OUTPUT_DIR=test-results PLAYWRIGHT_JSON_OUTPUT_NAME=e2e.json \
+  bunx playwright test --reporter=line,json
+```
+
+Each entry carries `flaky`/`failed` counts per `seenIn` runs, the slowest failed
+attempt (the signal that separates a slow-but-legitimate wait from a race) and a
+`reproduce` command with `--repeat-each=5 --retries=0`, since the ledger already
+knows the test is unreliable and the replay is for reproducing the failure. QA
+cases replay through `-c __tests__/qa/playwright.qa.config.ts`; without it the
+root config's `testDir` would not find the spec. Downloads are cached in
+`.tmp/flaky/<runId>/` (only this repo's `playwright-report-*`/`qa-suite-report-*`/
+`ai-suite-report` artifacts, marked complete when the download finishes so a
+partial one is retried), so a repeat call re-reads instead of re-downloading.
+
+Raising the shared action budget (see `playwright/base.ts`) moves the threshold,
+it does not remove flakes — the ledger's counts across runs are what tell you
+whether a spec is genuinely fast with a slow tail or waiting on something real.
 
 ## Duplication
 
@@ -63,10 +206,19 @@ The gate is **new clones only**, so it works on a codebase that already has
 duplication (measured at ~6% when this landed) without a baseline file to
 maintain:
 
-- **Pull request** — `--baseline-from-ref origin/<base> --fail-on-new-clones 0`.
-  jscpd scans the base branch's tree with the same config and fails only on
-  clones whose fingerprint is absent there. At most one duplicated block is
-  reported per new clone, with file, line range and token count.
+- **Pull request** — `scripts/dup-baseline.ts --ref origin/<base>`. The gate
+  scans the base ref's tree (`git worktree`, that tree's own `.jscpd.json`) and
+  the working tree with jscpd in JSON mode, then compares the reports itself. A
+  clone is identified by its **normalised block** (whitespace- and
+  comment-insensitive) and **the files that hold it** — never by a line number,
+  and never by the file pair jscpd reported: jscpd pairs a block shared by
+  several files with whichever two detection meets first, so one edit re-pairs
+  it and `--baseline-from-ref` calls the new pair new. On PR #1398 that produced
+  **9** "new" clones, only 1 of them real. A clone is new iff a file of its pair
+  changed and the base did not already hold that block in both files, which
+  keeps a copy of any existing route (duplicated or not) red while a re-pairing
+  stays quiet. Measured on that PR: **9 → 1**. Exit `0` clean, `1` new clones,
+  `2` the comparison could not run.
 - **Nightly / manual dispatch** — `--dashboard --history --threshold 6.5`. The
   dashboard prints health, size, duplication, complexity and dead code;
   `--history` recomputes the last 30 commits' trend from git, so nothing is
@@ -81,14 +233,16 @@ maintain:
   are matched relative to each scan root (`proxy.ts`, not
   `apps/web/src/proxy.ts`). Without them 19 live files read as dead — 3.4%
   instead of 0.2% — and the health score shows C 64 instead of B 70.
-- **Hooks** — `pre-commit` runs `bun run dup:changed` (working tree vs `HEAD`,
-  baseline kept in Git-ignored `.tmp/`); `pre-push` runs `bun run dup:base`
-  (the same comparison as CI). Hooks are local feedback; the CI step is the
-  actual gate, so `git push --no-verify` still gets caught.
+- **Hooks** — `pre-commit` runs `bun run dup:changed` (working tree vs `HEAD`)
+  and `pre-push` runs `bun run dup:base` (the same comparison as CI against
+  `origin/main`); both are `scripts/dup-baseline.ts --ref <ref>`, so the local
+  verdict and the CI one cannot disagree about what "new" means. Hooks are local
+  feedback; the CI step is the actual gate, so `git push --no-verify` still gets
+  caught.
 
 Locally, `bun run dup` scans the whole configured scope (console report),
-`bun run dup:changed` lists clones that touch uncommitted files, and
-`bun run dup:base` lists new clones vs `origin/main`. `--threshold` is
+`bun run dup:changed` lists clones new against `HEAD`, and `bun run dup:base`
+lists new clones against `origin/main`. `--threshold` is
 deliberately **not** in `.jscpd.json`: it is whole-tree and would fail the
 changed/new-clone runs on the duplication that already exists.
 
@@ -124,11 +278,17 @@ with reviewers), and should be documented here. Never echo it.
 ## Pinned versions
 
 - Bun: `BUN_VERSION` in `verify.yml`, `cache-warm.yml` and `pr-triage.yml`.
+  It is a **canary** (`1.4.5-canary.*`): stable Bun 1.4.5 ships `bun fmt` and
+  `bun check` but not `bun lint`, which the repo's lint gate needs.
   Keeping these in step with the version pinned in `scripts/check-bun-version.ts`
   is **manual**: that script only enforces the local minimum and does not read
   workflow files.
 - Actions: pinned major versions (`actions/checkout@v7`, ...). A new
   third-party action needs a pinned version and a note explaining why.
+- shellcheck `0.11.0`, actionlint `1.7.12`, squawk `2.74.0`:
+  `scripts/check-changed-static.ts` holds each version, release URL and
+  SHA-256 for the Linux and macOS assets. Another platform reports that no
+  build exists rather than downloading an unverified one.
 
 ## Local equivalents
 
@@ -142,6 +302,7 @@ bun run env:check
 bun run env:scan
 bun run knip
 bun run typecheck:all
+bun run review:changed
 bun run dup:base
 ```
 
@@ -153,6 +314,7 @@ bun run dup:base
 | `qa-suite`    | `bun run test:qa`                                                                                    |
 | `ai-suite`    | `bun run mock:llm`, then `bun run test:qa __tests__/qa/AI` (the `LLM_*` values in root `.env.local`) |
 | `pr-triage`   | `bun run pr:size`                                                                                    |
+| flake report  | `bun run flaky` (or `-- --runs 20` for the last CI runs)                                             |
 
 `bun run pr:size` measures committed changes only (`git diff <base>...HEAD`), so
 commit before checking — uncommitted work is invisible to it.

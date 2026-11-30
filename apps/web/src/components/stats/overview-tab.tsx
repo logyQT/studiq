@@ -1,17 +1,67 @@
 'use client';
 
 import type { StateBreakdown } from '@studiq/server/models/flashcard-practice.model';
-import type { ActivityResponse, WeakPointsResponse } from '@studiq/server/models/stats.model';
+import type {
+  ActivityResponse,
+  WeakItem,
+  WeakPointsResponse,
+} from '@studiq/server/models/stats.model';
 import { Card, CardContent, CardHeader, CardTitle, Skeleton, StatCard } from '@studiq/ui';
-import { AlertTriangle, Brain, CalendarDays, CheckCircle2, TrendingUp } from 'lucide-react';
+import { AlertTriangle, Brain, CalendarDays, CheckCircle2, Target, TrendingUp } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { DailyActivityChart } from '@/components/stats/daily-activity-chart';
 import { StateBreakdownChart } from '@/components/stats/state-breakdown-chart';
 import { WeakPointsList } from '@/components/stats/weak-points-list';
+import { PlanLockedCard } from '@/components/shared/plan-locked-card';
 import { useApiQuery } from '@/hooks/use-api';
+import { useEntitlement } from '@/hooks/use-entitlement';
+import { useEntitlements } from '@/hooks/use-entitlements';
 import { flashcardKeys } from '@/lib/query-keys';
-import { summarizeWeeklyActivity } from '@/lib/stats';
+import { summarizeWeeklyActivity, todayReviewCount } from '@/lib/stats';
+
+/**
+ * One weak-points card. The read is a diagnostic (phase 5d): gated on
+ * `stats.insights` and disabled for a free student so no 403 fires on every
+ * visit; the descriptive cards above stay open.
+ */
+function WeakPointsCard({
+  title,
+  items,
+  type,
+  canInsights,
+  entitlementsPending,
+  weakLoading,
+}: {
+  title: string;
+  items: WeakItem[];
+  type: 'deck' | 'topic';
+  canInsights: boolean;
+  entitlementsPending: boolean;
+  weakLoading: boolean;
+}) {
+  const t = useTranslations('AppStatsPage');
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">{title}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {weakLoading || entitlementsPending ? (
+          <Skeleton className="h-32 w-full" />
+        ) : !canInsights ? (
+          <PlanLockedCard
+            title={t('locked_title')}
+            description={t('locked_desc')}
+            cta={t('locked_cta')}
+          />
+        ) : (
+          <WeakPointsList items={items} type={type} />
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 export function OverviewTab() {
   const t = useTranslations('AppStatsPage');
@@ -27,18 +77,27 @@ export function OverviewTab() {
     url: '/api/v1/flashcards/practice/states',
   });
 
+  // The weak-points read is a diagnostic (phase 5d): gated on `stats.insights`
+  // and disabled for a free student so no 403 fires on every visit; the
+  // descriptive cards above stay open.
+  const canInsights = useEntitlement()('stats.insights');
+  const { isPending: entitlementsPending } = useEntitlements();
+
   const { data: weakPoints, isLoading: weakLoading } = useApiQuery<WeakPointsResponse>({
     queryKey: [...flashcardKeys.all, 'stats', 'weak-points'],
     url: '/api/v1/stats/weak-points',
+    enabled: canInsights,
   });
 
   // „Powtórki w tym tygodniu” and „Poprawne” are a fixed last-7-days metric; the range
   // selector only recalcs the chart, so both cards read the same weekly window (#383).
   const weekly = summarizeWeeklyActivity(activity?.items);
+  const todayReviews = todayReviewCount(activity?.items);
+  const dailyGoal = activity?.dailyReviewGoal ?? 0;
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard
           title={t('reviews_this_week')}
           value={activityLoading ? '...' : weekly.reviews}
@@ -56,6 +115,18 @@ export function OverviewTab() {
           value={states?.learning ?? '...'}
           icon={Brain}
           variant="amber"
+        />
+        <StatCard
+          title={t('daily_goal')}
+          value={
+            activityLoading
+              ? '...'
+              : dailyGoal > 0
+                ? `${todayReviews} / ${dailyGoal}`
+                : todayReviews
+          }
+          icon={Target}
+          variant="violet"
         />
         <StatCard
           title={t('state_review')}
@@ -109,31 +180,22 @@ export function OverviewTab() {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">{t('weak_decks')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {weakLoading ? (
-              <Skeleton className="h-32 w-full" />
-            ) : (
-              <WeakPointsList items={weakPoints?.weakDecks ?? []} type="deck" />
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">{t('weak_topics')}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {weakLoading ? (
-              <Skeleton className="h-32 w-full" />
-            ) : (
-              <WeakPointsList items={weakPoints?.weakTopics ?? []} type="topic" />
-            )}
-          </CardContent>
-        </Card>
+        <WeakPointsCard
+          title={t('weak_decks')}
+          items={weakPoints?.weakDecks ?? []}
+          type="deck"
+          canInsights={canInsights}
+          entitlementsPending={entitlementsPending}
+          weakLoading={weakLoading}
+        />
+        <WeakPointsCard
+          title={t('weak_topics')}
+          items={weakPoints?.weakTopics ?? []}
+          type="topic"
+          canInsights={canInsights}
+          entitlementsPending={entitlementsPending}
+          weakLoading={weakLoading}
+        />
       </div>
     </div>
   );

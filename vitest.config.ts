@@ -72,6 +72,7 @@ export default defineConfig(({ mode }) => {
         },
         { find: '@studiq/ui', replacement: path.resolve(__dirname, './packages/ui/src/index.ts') },
         { find: '#test', replacement: path.resolve(__dirname, './__tests__') },
+        { find: /^#root\/(.*)/, replacement: path.resolve(__dirname, './$1') },
         { find: '@', replacement: path.resolve(__dirname, './apps/web/src') },
       ],
     },

@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,8 @@ import {
   appPortBase,
   createHarness,
   firstFreePort,
+  objectField,
+  parseJsonObject,
   REPO_ROOT,
   stackStatusFixture,
   type Harness,
@@ -34,6 +36,12 @@ interface ServeModule {
   runServe(parsed: ParsedCommand): Promise<number>;
 }
 
+/** The registry lease `env:ensure` writes; `serve` adopts its `appPort`. */
+interface AppLease {
+  projectId: string;
+  appPort: number;
+}
+
 // `state.ts` captures DEV_DIR at import time, so point it at a temp dir before
 // loading any `scripts/env` module (the suite must never write the real `.dev/`).
 const stateDir = mkdtempSync(join(tmpdir(), 'studiq-env-ownership-'));
@@ -47,9 +55,27 @@ const fingerprintModule = await loadEnvModule<{
   computeBuildFingerprint(input: { root: string; mode: string; envHash: string }): string;
 }>('lib/fingerprint.ts');
 const stateModule = await loadEnvModule<{
-  readBuildState(): { fingerprint: string; envHash: string; builtAt: string } | null;
-  buildArtifactPresent(): boolean;
+  identityKey(projectRoot: string, branch: string, stackName: string): string;
+  classifyBuildArtifact(expected: {
+    fingerprint: string | null;
+    envHash: string | null;
+  }): 'current' | 'stale' | 'unrecorded' | 'missing' | null;
 }>('lib/state.ts');
+const leaseModule = await loadEnvModule<{
+  leaseProjectId(identityKey: string): string;
+  newLease(input: {
+    projectId: string;
+    projectRoot: string;
+    branch: string;
+    stackName: string;
+    appPort: number;
+    shared: boolean;
+    sharedOwner: string | null;
+    mode: 'dev' | 'prod';
+  }): AppLease;
+  writeLease(lease: AppLease): void;
+}>('lib/lease.ts');
+const repoModule = await loadEnvModule<{ currentBranchRef(): string }>('lib/repo.ts');
 const lifecycleModule = await loadEnvModule<{
   applyStackEnv(env: unknown, extras: { appUrl: string; appEnv: string; stackId?: string }): void;
 }>('lib/stack-lifecycle.ts');
@@ -61,7 +87,22 @@ const webModule = await loadEnvModule<{
     timeoutSeconds: number,
     appPort: number,
   ): Promise<{ ok: boolean; reason: string; http: number }>;
+  readWebPid(): number | null;
+  stopWebServer(): { pid: number | null; stopped: boolean };
 }>('lib/web.ts');
+const healthModule = await loadEnvModule<{
+  probeHttp(url: string, timeoutMs?: number): Promise<number>;
+}>('lib/health.ts');
+const webOwnerModule = await loadEnvModule<{
+  liveServerConflict(input: unknown, action: string): string | null;
+}>('lib/web-owner.ts');
+const locksModule = await loadEnvModule<{
+  worktreeKey(root?: string): string;
+  processStartTime(pid: number): string | null;
+}>('lib/locks.ts');
+const stackModule = await loadEnvModule<{
+  readStackStrict(stackName: string | null): unknown;
+}>('lib/stack.ts');
 
 const baselineEnv: NodeJS.ProcessEnv = { ...process.env };
 const harnesses: Harness[] = [];
@@ -164,11 +205,12 @@ describe('env:reset-db refuses a stack this checkout does not own', () => {
     expect(harness.bunxCalls()).not.toContain('db reset');
   });
 
-  it('resets this checkout’s own stack', async () => {
+  it('resets this checkout’s own stack and records the re-applied migrations', async () => {
     const harness = newHarness();
     harness.setStatusFixture(
       stackStatusFixture({ apiUrl: 'http://127.0.0.1:20041', apiPort: 20041 }),
     );
+    harness.writeMigrationFiles(['20260101000000', '20261125160000']);
 
     const result = await harness.run(['reset-db', '--yes']);
 
@@ -177,8 +219,59 @@ describe('env:reset-db refuses a stack this checkout does not own', () => {
     const calls = harness.bunxCalls();
     expect(calls).toContain('db reset');
     expect(calls).toContain('--remote=');
+    expect(
+      parseJsonObject(readFileSync(join(harness.stateDir, 'migrations.json'), 'utf8')),
+    ).toMatchObject({ versions: ['20260101000000', '20261125160000'], remoteOnly: [] });
   });
 });
+
+/** Run one command and return what it wrote to stdout. */
+async function captureStdout(run: () => Promise<unknown>): Promise<string> {
+  const chunks: string[] = [];
+  const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+    chunks.push(String(chunk));
+    return true;
+  });
+  try {
+    await run();
+  } finally {
+    spy.mockRestore();
+  }
+  return chunks.join('');
+}
+
+/** The per-worktree mutex record a live build leaves behind. */
+function writeBuildMutex(registryDir: string): void {
+  const mutex = join(registryDir, 'build-slots', 'worktrees', locksModule.worktreeKey(REPO_ROOT));
+  mkdirSync(mutex, { recursive: true, mode: 0o700 });
+  writeFileSync(join(mutex, 'pid'), `${process.pid}\n`);
+  writeFileSync(join(mutex, 'start'), `${locksModule.processStartTime(process.pid)}\n`);
+  writeFileSync(join(mutex, 'token'), 'live-build\n');
+  writeFileSync(join(mutex, 'worktree'), `${REPO_ROOT}\n`);
+}
+
+/**
+ * The app-port lease `env:ensure` leaves in the registry.
+ *
+ * It is the only input that can name this checkout's port while `APP_PORT` and
+ * `APP_URL` stay unset, which is the state `serve` reads its contract in.
+ */
+function writeAppLease(appPort: number): void {
+  const stackName = process.env.SUPABASE_STACK ?? '';
+  const branch = repoModule.currentBranchRef();
+  leaseModule.writeLease(
+    leaseModule.newLease({
+      projectId: leaseModule.leaseProjectId(stateModule.identityKey(REPO_ROOT, branch, stackName)),
+      projectRoot: REPO_ROOT,
+      branch,
+      stackName,
+      appPort,
+      shared: false,
+      sharedOwner: null,
+      mode: 'prod',
+    }),
+  );
+}
 
 describe('env:serve refuses another checkout’s stack and keys', () => {
   it('refuses a foreign SUPABASE_WORKDIR before reading the stack', async () => {
@@ -227,12 +320,7 @@ describe('env:serve refuses another checkout’s stack and keys', () => {
     // A current build is recorded for the served environment; the listener
     // facts are injected so no real `next start` runs here.
     vi.spyOn(fingerprintModule, 'computeBuildFingerprint').mockReturnValue('built');
-    vi.spyOn(stateModule, 'readBuildState').mockReturnValue({
-      fingerprint: 'built',
-      envHash: 'env-hash',
-      builtAt: '',
-    });
-    vi.spyOn(stateModule, 'buildArtifactPresent').mockReturnValue(true);
+    vi.spyOn(stateModule, 'classifyBuildArtifact').mockReturnValue('current');
     const start = vi.spyOn(webModule, 'startWebServer').mockReturnValue(process.pid);
     vi.spyOn(webModule, 'waitForWeb').mockResolvedValue({ ok: true, reason: 'ready', http: 200 });
 
@@ -244,5 +332,113 @@ describe('env:serve refuses another checkout’s stack and keys', () => {
     expect(input?.env.NEXT_PUBLIC_SUPABASE_URL).toBe('http://localhost:20041');
     expect(input?.env.NEXT_PUBLIC_SUPABASE_ANON_KEY).toBe('sentinel-anon-key-value');
     expect(input?.env.SUPABASE_SERVICE_ROLE_KEY).toBe('sentinel-service-role-value');
+  });
+
+  it('reports its own write in --json, not the pre-serve file', async () => {
+    const harness = newHarness();
+    harness.setStatusFixture(
+      stackStatusFixture({ apiUrl: 'http://127.0.0.1:20041', apiPort: 20041 }),
+    );
+    applyHarnessEnv(harness);
+    process.env.APP_PORT = String(await firstFreePort(appPortBase()));
+    vi.spyOn(fingerprintModule, 'computeBuildFingerprint').mockReturnValue('built');
+    vi.spyOn(stateModule, 'classifyBuildArtifact').mockReturnValue('current');
+    // The listener facts are injected. `readWebPid` is the same record the
+    // manifest writer derives `serving` from, so the file and the probe agree.
+    vi.spyOn(webModule, 'readWebPid').mockReturnValue(process.pid);
+    vi.spyOn(webModule, 'stopWebServer').mockReturnValue({ pid: process.pid, stopped: true });
+    // The stubbed pid is this checkout's own server, not a foreign one.
+    vi.spyOn(webOwnerModule, 'liveServerConflict').mockReturnValue(null);
+    vi.spyOn(webModule, 'startWebServer').mockReturnValue(process.pid);
+    vi.spyOn(webModule, 'waitForWeb').mockResolvedValue({ ok: true, reason: 'ready', http: 200 });
+    vi.spyOn(healthModule, 'probeHttp').mockResolvedValue(0);
+
+    const stdout = await captureStdout(() => serveModule.runServe(parse(['serve', '--json'])));
+    // The snapshot is both the command's output and the reconciler: a write that
+    // lands only in the `finally` reports the pre-serve file as stale.
+    const snapshot = parseJsonObject(stdout);
+    expect(objectField(snapshot, 'manifest')).toMatchObject({ agrees: true, differences: [] });
+  });
+
+  it('refuses while a build holds this worktree mutex, before reading the stack', async () => {
+    const harness = newHarness();
+    harness.setStatusFixture(
+      stackStatusFixture({ apiUrl: 'http://127.0.0.1:20041', apiPort: 20041 }),
+    );
+    applyHarnessEnv(harness);
+    // A live build owns `.next` and keeps `checkout.lock` free, so the build
+    // record and the fingerprint cannot see it; the mutex is the signal.
+    writeBuildMutex(harness.registryDir);
+    const start = vi.spyOn(webModule, 'startWebServer');
+
+    const failure = await serveModule.runServe(parse(['serve'])).catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ name: 'EnvFailure', exitCode: 6 });
+    if (!(failure instanceof Error)) throw new Error('expected an EnvFailure');
+    expect(failure.message).toContain(`pid ${process.pid}`);
+    expect(start).not.toHaveBeenCalled();
+    // Refused before the stack was read, so no CLI call was made.
+    expect(harness.bunxCalls()).toBe('');
+  });
+
+  it('refuses when a build takes the mutex while the stack is being read', async () => {
+    const harness = newHarness();
+    harness.setStatusFixture(
+      stackStatusFixture({ apiUrl: 'http://127.0.0.1:20041', apiPort: 20041 }),
+    );
+    applyHarnessEnv(harness);
+    process.env.APP_PORT = String(await firstFreePort(appPortBase()));
+    // A current build is recorded, so only the build guard can refuse: without
+    // it this command would start a server over the artifact.
+    vi.spyOn(fingerprintModule, 'computeBuildFingerprint').mockReturnValue('built');
+    vi.spyOn(stateModule, 'classifyBuildArtifact').mockReturnValue('current');
+    const start = vi.spyOn(webModule, 'startWebServer').mockReturnValue(process.pid);
+    vi.spyOn(webModule, 'waitForWeb').mockResolvedValue({ ok: true, reason: 'ready', http: 200 });
+
+    // The race the early guard cannot see: serve passes it, then blocks on the
+    // checkout lock while the build's prelude holds it, and the build takes its
+    // mutex moments after releasing that lock — while serve reads the stack.
+    const realReadStack = stackModule.readStackStrict;
+    const readStack = vi.spyOn(stackModule, 'readStackStrict').mockImplementation((name) => {
+      writeBuildMutex(harness.registryDir);
+      return realReadStack(name);
+    });
+
+    const failure = await serveModule
+      .runServe(parse(['serve', '--quiet']))
+      .catch((error: unknown) => error);
+
+    expect(readStack).toHaveBeenCalled();
+    expect(failure).toMatchObject({ name: 'EnvFailure', exitCode: 6 });
+    if (!(failure instanceof Error)) throw new Error('expected an EnvFailure');
+    expect(failure.message).toContain(`pid ${process.pid}`);
+    expect(start).not.toHaveBeenCalled();
+  });
+});
+
+describe('env:serve names the port its contract adopted', () => {
+  it('blames the leased port, not APP_PORT, when a foreign listener answers', async () => {
+    const harness = newHarness();
+    harness.setStatusFixture(
+      stackStatusFixture({ apiUrl: 'http://127.0.0.1:20041', apiPort: 20041 }),
+    );
+    applyHarnessEnv(harness);
+    const appPort = await firstFreePort(appPortBase());
+    // `serve` adopts the lease only while APP_PORT and APP_URL name nothing.
+    writeAppLease(appPort);
+    // The 200 comes from a listener that is not this checkout's server.
+    vi.spyOn(healthModule, 'probeHttp').mockResolvedValue(200);
+    const start = vi.spyOn(webModule, 'startWebServer');
+
+    const failure = await serveModule.runServe(parse(['serve'])).catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ name: 'EnvFailure', exitCode: 6 });
+    if (!(failure instanceof Error)) throw new Error('expected an EnvFailure');
+    expect(failure.message).toContain(`http://localhost:${appPort}`);
+    // #1362: the source is read before `applyContractEnv` writes APP_PORT/APP_URL,
+    // so the refusal can still name the lease. Read afterwards, every refusal
+    // says APP_PORT — a lease the operator never set.
+    expect(failure.message).toContain('the leased port');
+    expect(start).not.toHaveBeenCalled();
   });
 });

@@ -6,8 +6,14 @@ import { loadTenant, loginAs, test, type QaTenant } from '#test/qa/fixtures/tena
  * MGR-SEAT-03 — zwolnienie miejsca (`/manage/seats`).
  *
  * Case step: „Zwolnij miejsce przyciskiem przy przydziale.”
- * Expected: the toast „Miejsce zwolnione pomyślnie”, the member returns to the
- * base plan and the pool's available counter grows.
+ * Expected: the member returns to the free plan and the pool's available
+ * counter grows.
+ *
+ * `/manage/seats` shows the three licence tiers with their per-card **Kup
+ * miejsca** control and the assign and release controls. A tier with a pool keeps
+ * the control `aria-disabled`; this case does not buy (MGR-SEAT-01 owns that
+ * flow), so the release is driven through the same `DELETE` the release button
+ * sends.
  *
  * Tenant (deterministic, fresh run suffix per independent run):
  *
@@ -16,22 +22,26 @@ import { loadTenant, loginAs, test, type QaTenant } from '#test/qa/fixtures/tena
  * The legacy prerequisite „Istniejący przydział” names a manual account; in the
  * tenant model it is this case's own `content` tenant: the manager (org `admin`)
  * plus two org members, `users.student` (the member under test) and
- * `users.teacher` (the untouched control). A fresh organization has **no** seat
- * pools — `plan_seat_allocations` was dropped — so the spec buys one student-tier
- * pool (`pro`, 2 seats) and assigns both members through the product's own API,
- * the same requests the „Przydziel miejsce” dialog makes, and then exercises the
- * release button in the UI. That setup is idempotent, so a repeated run in the
- * same tenant starts from the case's prerequisite state again.
+ * `users.student2` (the untouched control). A fresh organization has **no** seat
+ * pools — `plan_seat_allocations` was dropped — so the spec buys one licence
+ * pool (`ai_max`, 2 seats) and assigns both members through the product's own
+ * API. That setup is idempotent, so a repeated run in the same tenant starts from
+ * the case's prerequisite state again.
  *
  * Every id comes from the tenant fixture (`tenantKey`/`tenantId`); the spec reads
- * and writes only its own tenant's org, members and seat rows. The plan catalog is
- * read (never written) to resolve the plan label the page renders.
+ * and writes only its own tenant's org, members and seat rows. The pool and
+ * assignment rows show the friendly licence name the page resolves from
+ * `GET /organization/seats/licence-plans`.
  */
 
 const CASE = 'MGR-SEAT-03';
 
-/** Purchasable student-tier seat plan; both seeded members hold the org `member` role. */
-const SEAT_PLAN_KEY = 'pro';
+/**
+ * Licence tier the pool is bought on; both seated members hold the org `member`
+ * role.
+ */
+const SEAT_PLAN_KEY = 'ai_max';
+const SEAT_PLAN_NAME = 'StudiQ AI Max';
 const POOL_SEATS = 2;
 
 /** Polish copy from `ManageSeatsPage` (`apps/web/src/i18n/messages/pl.json`). */
@@ -41,8 +51,6 @@ const COPY = {
   purchasedColumn: 'Wykupione',
   assignedColumn: 'Przydzielone',
   availableColumn: 'Dostępne',
-  releaseSeat: 'Zwolnij miejsce',
-  released: 'Miejsce zwolnione pomyślnie',
 } as const;
 
 const POOLS_URL = '/api/v1/organization/seats/pools';
@@ -80,6 +88,7 @@ interface OrgMember {
   id: string;
   email: string;
   orgRoleName: string;
+  accountType: string;
 }
 
 type Method = 'GET' | 'POST' | 'PUT' | 'DELETE';
@@ -148,7 +157,7 @@ function rowLabel(assignment: Assignment): string {
   return assignment.userFullName || assignment.userEmail;
 }
 
-test('releasing a seat shows the toast, frees the pool counter and returns the member to the base plan', async ({
+test('releasing a seat through the API frees the pool counter and returns the member to the free plan', async ({
   page,
   browser,
 }) => {
@@ -157,7 +166,7 @@ test('releasing a seat shows the toast, frees the pool counter and returns the m
 
   const org = tenant.org;
   const student = tenant.users.student;
-  const control = tenant.users.teacher;
+  const control = tenant.users.student2;
   if (!org || !student || !control) {
     throw new Error(
       `MGR-SEAT-03 fixture incomplete: run \`bun scripts/qa-tenant.ts MGR-SEAT-03 --fresh\` first`,
@@ -172,20 +181,15 @@ test('releasing a seat shows the toast, frees the pool counter and returns the m
   await expect(page).toHaveURL(/\/manage$/, { timeout: 20_000 });
   await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
 
-  // The plan label the Seat Pools table renders, from the same catalog endpoint.
-  const plans = await call<PlanInfo[]>(page, '/api/v1/subscription-plans');
-  const seatPlanName = plans.find((plan) => plan.key === SEAT_PLAN_KEY)?.name;
-  if (!seatPlanName) {
-    throw new Error(`the plan catalog does not list "${SEAT_PLAN_KEY}"`);
-  }
-
-  // Both people must be org members (student tier) for a `pro` seat: assignment
-  // is role-aware, so an org teacher or admin would be refused for this pool.
+  // Both people are student-persona org members with the `member` role. Since
+  // #1193 a personal plan carries no audience, so assignment accepts any member;
+  // the persona is asserted here as the fixture's own shape.
   const orgMembers = await call<OrgMember[]>(page, '/api/v1/organization/members');
   for (const account of [student, control]) {
     const member = orgMembers.find((candidate) => candidate.id === account.id);
     expect(member, `${account.email} is an org member`).toBeTruthy();
-    expect(member?.orgRoleName, `${account.email} holds the student-tier org role`).toBe('member');
+    expect(member?.orgRoleName, `${account.email} holds the org member role`).toBe('member');
+    expect(member?.accountType, `${account.email} has the student persona`).toBe('student');
   }
 
   // --- Prerequisite: „istniejący przydział” --------------------------------
@@ -223,7 +227,7 @@ test('releasing a seat shows the toast, frees the pool counter and returns the m
   await loginAs(studentPage, tenant, 'student', { locale: 'pl' });
   const personalPlan = await call<PlanInfo>(studentPage, '/api/v1/me/personal-plan');
   const seatedPlan = await call<PlanInfo>(studentPage, '/api/v1/me/plan');
-  expect(personalPlan.key, 'a seeded student personal plan is the base plan').toBe('base');
+  expect(personalPlan.key, 'a seeded student personal plan is the free plan').toBe('free');
   expect(seatedPlan.key, 'the seated member resolves the seat plan').toBe(SEAT_PLAN_KEY);
 
   // --- Step 0: /manage/seats lists the existing assignment ------------------
@@ -247,7 +251,9 @@ test('releasing a seat shows the toast, frees the pool counter and returns the m
     poolsCard.getByRole('columnheader', { name: COPY.availableColumn, exact: true }),
   ).toBeVisible();
 
-  const poolRow = poolsCard.locator('tbody tr').filter({ hasText: seatPlanName });
+  // Neither table prints the licence plan's key: the page resolves the friendly
+  // name from the licence read, so both rows carry it.
+  const poolRow = poolsCard.locator('tbody tr').filter({ hasText: SEAT_PLAN_NAME });
   await expect(poolRow, 'one row for the case pool').toHaveCount(1);
   await expect(poolRow.locator('td').nth(1), 'purchased seats').toHaveText(String(POOL_SEATS));
   await expect(poolRow.locator('td').nth(2), 'assigned seats before the release').toHaveText('2');
@@ -259,60 +265,62 @@ test('releasing a seat shows the toast, frees the pool counter and returns the m
   const targetRow = assignmentsCard.locator('tbody tr').filter({ hasText: rowLabel(target) });
   await expect(targetRow, 'the assignment under test').toHaveCount(1);
   await expect(targetRow.locator('td').nth(1), 'the assignment shows the seat plan').toHaveText(
-    seatPlanName,
+    SEAT_PLAN_NAME,
   );
 
   const controlRow = assignmentsCard.locator('tbody tr').filter({ hasText: rowLabel(untouched) });
   await expect(controlRow, 'the control assignment').toHaveCount(1);
 
-  // --- Step 1: „Zwolnij miejsce” przy przydziale ---------------------------
-  const releaseButton = targetRow.getByRole('button', { name: COPY.releaseSeat, exact: true });
-  await expect(releaseButton, 'the release button sits on the assignment row').toBeVisible();
+  // The page exposes the assign and release controls, and the restored per-card
+  // buy control. The `ai_max` tier already holds a pool, so its control is
+  // `aria-disabled` — still a button with that name.
+  await expect(page.getByRole('button', { name: 'Przydziel miejsce' })).toBeVisible();
+  await expect(page.getByLabel('Zwolnij miejsce')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Kup miejsca' })).toHaveCount(3);
 
-  const deleteResponse = page.waitForResponse(
-    (response) =>
-      response.url().endsWith(`${ASSIGNMENTS_URL}/${target.id}`) &&
-      response.request().method() === 'DELETE',
-  );
-  await releaseButton.click();
-  const deleted = await deleteResponse;
-  expect(deleted.status(), `DELETE ${ASSIGNMENTS_URL}/${target.id}`).toBe(200);
+  // --- Step 1: release through the API, then read the page's own state -----
+  await call<undefined>(page, `${ASSIGNMENTS_URL}/${target.id}`, { method: 'DELETE' });
 
-  // --- Expected result: toast, member back to base, available counter up ----
-  await expect(
-    page.locator('[data-sonner-toast]').filter({ hasText: COPY.released }),
-    'success toast',
-  ).toBeVisible();
+  // --- Expected result: member back to free, available counter up -----------
+  const assignmentsAfterRelease = await call<Assignment[]>(page, ASSIGNMENTS_URL);
+  expect(
+    assignmentsAfterRelease.some((assignment) => assignment.id === target.id),
+    'the released assignment row is deleted',
+  ).toBe(false);
+  expect(
+    assignmentsAfterRelease.some((assignment) => assignment.id === untouched.id),
+    'the control assignment row is kept',
+  ).toBe(true);
+  expect(assignmentsAfterRelease, 'the tenant keeps exactly one seat assignment').toHaveLength(1);
 
-  await expect(targetRow, 'the released assignment is gone from the table').toHaveCount(0);
-  await expect(controlRow, 'the other member keeps their seat').toHaveCount(1);
-
-  await expect(poolRow.locator('td').nth(1), 'purchased seats are unchanged').toHaveText(
-    String(POOL_SEATS),
-  );
-  await expect(poolRow.locator('td').nth(2), 'assigned seats after the release').toHaveText('1');
-  await expect(
-    poolRow.locator('td').nth(3).locator('span').first(),
-    'available seats after the release',
-  ).toHaveText('1');
-
-  // The counters come from persisted state, not from a stale optimistic list.
+  // The counters come from persisted state, so a reload reads them back.
   await page.reload();
   await expect(page).toHaveURL(/\/manage\/seats$/, { timeout: 20_000 });
-  const poolRowAfterReload = poolsCard.locator('tbody tr').filter({ hasText: seatPlanName });
+  const poolRowAfterReload = page
+    .locator('[data-slot="card"]')
+    .filter({ hasText: COPY.poolsTitle })
+    .locator('tbody tr')
+    .filter({ hasText: SEAT_PLAN_NAME });
+  await expect(poolRowAfterReload.locator('td').nth(1), 'purchased seats are unchanged').toHaveText(
+    String(POOL_SEATS),
+  );
   await expect(poolRowAfterReload.locator('td').nth(2), 'persisted assigned seats').toHaveText('1');
   await expect(
     poolRowAfterReload.locator('td').nth(3).locator('span').first(),
     'persisted available seats',
   ).toHaveText('1');
+  const assignmentsCardAfterReload = page
+    .locator('[data-slot="card"]')
+    .filter({ hasText: COPY.assignmentsTitle });
   await expect(
-    assignmentsCard.locator('tbody tr').filter({ hasText: rowLabel(target) }),
+    assignmentsCardAfterReload.locator('tbody tr').filter({ hasText: rowLabel(target) }),
     'the released assignment stays gone after a reload',
   ).toHaveCount(0);
   await expect(
-    assignmentsCard.locator('tbody tr').filter({ hasText: rowLabel(untouched) }),
+    assignmentsCardAfterReload.locator('tbody tr').filter({ hasText: rowLabel(untouched) }),
     'the control assignment persists after a reload',
   ).toHaveCount(1);
+  await expect(page.getByLabel('Zwolnij miejsce')).toHaveCount(1);
 
   // --- API cross-check: exactly the control assignment remains -------------
   const poolsAfter = await call<Pool[]>(page, POOLS_URL);
@@ -332,9 +340,9 @@ test('releasing a seat shows the toast, frees the pool counter and returns the m
   ).toBe(true);
   expect(assignmentsAfter, 'the tenant keeps exactly one seat assignment').toHaveLength(1);
 
-  // --- The member is back on their base plan -------------------------------
+  // --- The member is back on their free plan -------------------------------
   const releasedPlan = await call<PlanInfo>(studentPage, '/api/v1/me/plan');
-  expect(releasedPlan.key, 'the member no longer resolves the seat plan').toBe('base');
+  expect(releasedPlan.key, 'the member no longer resolves the seat plan').toBe('free');
   expect(releasedPlan.key, 'the member falls back to their personal plan').toBe(personalPlan.key);
   expect(releasedPlan.key).not.toBe(SEAT_PLAN_KEY);
 

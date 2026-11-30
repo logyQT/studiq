@@ -1,53 +1,30 @@
 'use client';
 
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
-import { Loader2 } from 'lucide-react';
-import { useTranslations } from 'next-intl';
-import { PlanCard } from '@/app/(frontend)/pricing/_components/pricing-content';
+import { UpgradePlans } from '@/components/billing/upgrade-plans';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
+import { useManagerRedirect } from '@/hooks/use-manager-redirect';
 
 export default function AppUpgradePage() {
-  const ut = useTranslations('UpgradePage');
-  const pt = useTranslations('PricingPage');
+  const isManager = useManagerRedirect('/manage');
   const { user } = useAuth();
 
-  const { data: plans, isLoading } = useApiQuery<PlanInfo[]>({
-    queryKey: ['subscription-plans', 'active', 'student'],
-    url: '/api/v1/subscription-plans?for=student',
-  });
-
-  const { data: currentPlan } = useApiQuery<PlanInfo>({
+  const { data: currentPlan, isSuccess: planLoaded } = useApiQuery<PlanInfo>({
     queryKey: ['me', 'personal-plan'],
     url: '/api/v1/me/personal-plan',
-    enabled: !!user,
+    enabled: !!user && !isManager,
   });
+  const hasActivePlan = planLoaded ? currentPlan.priceMonthly > 0 : null;
+
+  if (isManager) return null;
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">{ut('title')}</h1>
-        <p className="text-muted-foreground mt-1">{ut('subtitle')}</p>
-      </div>
-
-      {isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="size-6 animate-spin text-muted-foreground" />
-        </div>
-      ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {(plans ?? []).map((plan) => (
-            <PlanCard
-              key={plan.key}
-              plan={plan}
-              isCurrentPlan={currentPlan?.key === plan.key}
-              user={user}
-              t={pt}
-              accountType="student"
-            />
-          ))}
-        </div>
-      )}
-    </div>
+    <UpgradePlans
+      scope="personal"
+      currentPlanKey={currentPlan?.key}
+      hasActivePlan={hasActivePlan}
+      billingHref="/app/billing"
+    />
   );
 }

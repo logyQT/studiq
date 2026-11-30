@@ -26,6 +26,7 @@ const managerCtx: RequestContext = {
   userId: 'u-9',
   accountType: AccountType.MANAGER,
   activeOrgId: 'org-1',
+  permissionScopes: { 'org.billing.manage': 'organization' },
 };
 
 function activeSubscription(overrides: Partial<ActiveSubscription> = {}): ActiveSubscription {
@@ -34,6 +35,7 @@ function activeSubscription(overrides: Partial<ActiveSubscription> = {}): Active
     status: 'active',
     planKey: 'hub',
     currentPeriodEnd: '2026-12-01T00:00:00.000Z',
+    cancelAtPeriodEnd: false,
     pendingPlanKey: null,
     ...overrides,
   };
@@ -59,7 +61,8 @@ function createRepository(
 ): StripeBillingRepository {
   return asJson<StripeBillingRepository>({
     getPlan: vi.fn(),
-    isOrgAdmin: vi.fn().mockResolvedValue(success(true)),
+    canManageBilling: vi.fn().mockResolvedValue(success(true)),
+    planIsAssignedToOrg: vi.fn().mockResolvedValue(success(true)),
     findCustomer: vi.fn().mockResolvedValue(success({ stripeCustomerId: 'cus_1' })),
     insertCustomer: vi.fn(),
     getCustomerDetails: vi.fn(),
@@ -105,10 +108,9 @@ describe('BillingService.cancelSubscription', () => {
     );
   });
 
-  it('re-checks org admin and uses the organization owner', async () => {
+  it('requires org.billing.manage and uses the organization owner', async () => {
     await service.cancelSubscription(managerCtx, true);
 
-    expect(repository.isOrgAdmin).toHaveBeenCalledWith('org-1', 'u-9');
     expect(gateway.cancelAtPeriodEnd).toHaveBeenCalledWith({
       owner: { type: 'org', orgId: 'org-1', userId: 'u-9', accountType: AccountType.MANAGER },
       customerId: 'cus_1',
@@ -117,15 +119,37 @@ describe('BillingService.cancelSubscription', () => {
     });
   });
 
-  it('refuses a non-admin org caller without touching Stripe', async () => {
-    vi.mocked(repository.isOrgAdmin).mockResolvedValueOnce(success(false));
+  it('uses the personal owner for a caller without org.billing.manage, never the org row', async () => {
+    // The active org alone never makes an org owner: without the key the
+    // subscription actions act on the caller's own row (operator decision
+    // 2026-11-22), so the org subscription is never read or written.
+    const memberCtx: RequestContext = { ...managerCtx, permissionScopes: {} };
 
-    await expect(service.cancelSubscription(managerCtx, true)).resolves.toEqual({
-      success: false,
-      error: 'FORBIDDEN',
-    });
-    expect(repository.findActiveSubscription).not.toHaveBeenCalled();
-    expect(gateway.cancelAtPeriodEnd).not.toHaveBeenCalled();
+    await service.cancelSubscription(memberCtx, true);
+
+    expect(repository.findActiveSubscription).toHaveBeenCalledWith(
+      { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      false,
+    );
+    expect(gateway.cancelAtPeriodEnd).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      }),
+    );
+  });
+
+  it('cancels the caller’s own row in personal mode even when they may bill the org', async () => {
+    await service.cancelSubscription(managerCtx, true, true);
+
+    expect(repository.findActiveSubscription).toHaveBeenCalledWith(
+      { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      false,
+    );
+    expect(gateway.cancelAtPeriodEnd).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      }),
+    );
   });
 
   it('returns NOT_FOUND when there is no active subscription', async () => {
@@ -209,5 +233,17 @@ describe('BillingService.cancelSubscription', () => {
       success: false,
       error: 'NOT_FOUND',
     });
+  });
+
+  it('answers NOT_FOUND on the mock driver for a caller without org.billing.manage (personal owner, no provider action)', async () => {
+    gateway = createGateway('mock');
+    service = new BillingService(gateway, repository);
+    const memberCtx: RequestContext = { ...managerCtx, permissionScopes: {} };
+
+    await expect(service.cancelSubscription(memberCtx, true)).resolves.toEqual({
+      success: false,
+      error: 'NOT_FOUND',
+    });
+    expect(gateway.cancelAtPeriodEnd).not.toHaveBeenCalled();
   });
 });

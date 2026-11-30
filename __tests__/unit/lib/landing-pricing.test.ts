@@ -20,30 +20,39 @@ function plan(key: string, priceMonthly: number, currency = 'PLN'): PlanInfo {
     limits: {},
     sortOrder: 0,
     isActive: true,
-    forAccountType: null,
+    scope: 'personal',
+    seatEligible: false,
   };
 }
 
-const student = [plan('base', 0), plan('spark', 999), plan('ace', 1999), plan('pro', 4999)];
-const manager = [plan('launch', 0), plan('team', 999), plan('hub', 1999), plan('campus', 4999)];
+const personal = [plan('free', 0), plan('plus', 1999), plan('pro', 3999), plan('max', 7999)];
+const organization = [
+  plan('launch', 0),
+  plan('team', 9900),
+  plan('hub', 29900),
+  plan('campus', 69900),
+];
 
 describe('pickLandingPlans', () => {
-  it('picks the free student plan, Ace as Premium and the cheapest paid org plan', () => {
-    const picked = pickLandingPlans(student, manager);
+  it('picks the free personal plan, Plus as the paid tier and the cheapest paid org plan', () => {
+    const picked = pickLandingPlans(personal, organization);
 
-    expect(picked.free?.key).toBe('base');
-    expect(picked.premium?.key).toBe('ace');
+    expect(picked.free?.key).toBe('free');
+    expect(picked.premium?.key).toBe('plus');
     expect(picked.organizationFrom?.key).toBe('team');
+    expect(picked.organizationFrom?.priceMonthly, 'the landing says "from 99 zł"').toBe(9900);
   });
 
   it('never advertises the free organization plan as "from"', () => {
-    expect(pickLandingPlans(student, manager).organizationFrom?.priceMonthly).toBeGreaterThan(0);
+    expect(pickLandingPlans(personal, organization).organizationFrom?.priceMonthly).toBeGreaterThan(
+      0,
+    );
   });
 
-  it('falls back to the cheapest paid student plan when Ace is missing', () => {
-    const picked = pickLandingPlans([plan('base', 0), plan('pro', 4999), plan('spark', 999)], []);
+  it('falls back to the cheapest paid personal plan when Plus is missing', () => {
+    const picked = pickLandingPlans([plan('free', 0), plan('max', 7999), plan('pro', 3999)], []);
 
-    expect(picked.premium?.key).toBe('spark');
+    expect(picked.premium?.key).toBe('pro');
   });
 
   it('returns nulls while the plans are not loaded', () => {
@@ -57,7 +66,7 @@ describe('pickLandingPlans', () => {
 
 describe('formatPlanPrice', () => {
   it('formats in the plan currency, not in dollars', () => {
-    const price = formatPlanPrice(plan('ace', 1999), 'pl');
+    const price = formatPlanPrice(plan('pro', 1999), 'pl');
 
     expect(price).toContain('19,99');
     expect(price).toContain('zł');
@@ -65,11 +74,11 @@ describe('formatPlanPrice', () => {
   });
 
   it('drops the decimals for whole amounts', () => {
-    expect(formatPlanPrice(plan('base', 0), 'pl')).toMatch(/^0\s?zł$/);
+    expect(formatPlanPrice(plan('free', 0), 'pl')).toMatch(/^0\s?zł$/);
   });
 
   it('follows the visitor locale', () => {
-    expect(formatPlanPrice(plan('ace', 1999), 'en')).toContain('19.99');
+    expect(formatPlanPrice(plan('pro', 1999), 'en')).toContain('19.99');
   });
 });
 
@@ -87,6 +96,16 @@ describe('landing pricing messages', () => {
     'pricing_university_feature_analytics',
     'pricing_university_feature_support',
   ] as const;
+
+  it.each([
+    ['pl', pl],
+    ['en', en],
+  ])('names the paid landing column Plus in %s', (_locale, messages) => {
+    const landing = messages.LandingPage as Record<string, string>;
+
+    expect(landing.pricing_premium_name).toBe('Plus');
+    expect(landing.pricing_premium_cta).toContain('Plus');
+  });
 
   it.each([
     ['pl', pl],

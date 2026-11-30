@@ -33,26 +33,33 @@ const managerCtx: RequestContext = {
   userId: 'u-9',
   accountType: AccountType.MANAGER,
   activeOrgId: 'org-1',
+  permissionScopes: { 'org.billing.manage': 'organization' },
 };
 
 const CATALOG: Record<string, CatalogPlan> = {
-  spark: {
-    key: 'spark',
-    name: 'StudiQ Spark',
+  plus: {
+    key: 'plus',
+    name: 'StudiQ Plus',
     priceMonthly: 999,
     currency: 'PLN',
     isActive: true,
-    forAccountType: 'student',
+    scope: 'personal',
     sortOrder: 1,
+    visibility: 'public',
+    billingMode: 'stripe',
+    salesChannels: ['individual'],
   },
-  ace: {
-    key: 'ace',
-    name: 'StudiQ Ace',
+  pro: {
+    key: 'pro',
+    name: 'StudiQ Pro',
     priceMonthly: 2999,
     currency: 'PLN',
     isActive: true,
-    forAccountType: 'student',
+    scope: 'personal',
     sortOrder: 2,
+    visibility: 'public',
+    billingMode: 'stripe',
+    salesChannels: ['individual'],
   },
   hub: {
     key: 'hub',
@@ -60,17 +67,35 @@ const CATALOG: Record<string, CatalogPlan> = {
     priceMonthly: 4999,
     currency: 'PLN',
     isActive: true,
-    forAccountType: 'manager',
+    scope: 'organization',
     sortOrder: 3,
+    visibility: 'public',
+    billingMode: 'stripe',
+    salesChannels: ['individual'],
   },
-  team: {
-    key: 'team',
-    name: 'StudiQ Team',
-    priceMonthly: 5999,
+  campus: {
+    key: 'campus',
+    name: 'StudiQ Campus',
+    priceMonthly: 6999,
     currency: 'PLN',
     isActive: true,
-    forAccountType: 'manager',
+    scope: 'organization',
     sortOrder: 4,
+    visibility: 'public',
+    billingMode: 'stripe',
+    salesChannels: ['individual'],
+  },
+  max: {
+    key: 'max',
+    name: 'StudiQ Max',
+    priceMonthly: 7999,
+    currency: 'PLN',
+    isActive: true,
+    scope: 'personal',
+    sortOrder: 5,
+    visibility: 'public',
+    billingMode: 'stripe',
+    salesChannels: ['individual'],
   },
 };
 
@@ -89,8 +114,9 @@ function activeSubscription(overrides: Partial<ActiveSubscription> = {}): Active
   return {
     stripeSubscriptionId: 'sub_1',
     status: 'active',
-    planKey: 'spark',
+    planKey: 'plus',
     currentPeriodEnd: '2026-12-01T00:00:00.000Z',
+    cancelAtPeriodEnd: false,
     pendingPlanKey: null,
     ...overrides,
   };
@@ -120,7 +146,8 @@ function createRepository(
     getPlan: vi
       .fn()
       .mockImplementation((key: string) => Promise.resolve(success(CATALOG[key] ?? null))),
-    isOrgAdmin: vi.fn().mockResolvedValue(success(true)),
+    canManageBilling: vi.fn().mockResolvedValue(success(true)),
+    planIsAssignedToOrg: vi.fn().mockResolvedValue(success(true)),
     findCustomer: vi.fn().mockResolvedValue(success({ stripeCustomerId: 'cus_1' })),
     insertCustomer: vi.fn(),
     getCustomerDetails: vi.fn(),
@@ -150,7 +177,7 @@ describe('BillingService.changePlan', () => {
   });
 
   it('applies an upgrade now with the anchor reset and idempotency key', async () => {
-    const result = await service.changePlan(studentCtx, 'ace');
+    const result = await service.changePlan(studentCtx, 'pro');
 
     expect(result).toEqual(success({ status: 'applied' }));
     expect(gateway.changePlan).toHaveBeenCalledWith(
@@ -158,39 +185,39 @@ describe('BillingService.changePlan', () => {
         owner: { type: 'user', userId: 'u-1', accountType: AccountType.STUDENT },
         customerId: 'cus_1',
         subscriptionId: 'sub_1',
-        currentPlanKey: 'spark',
-        targetPlanKey: 'ace',
-        targetPriceId: 'price_ace',
+        currentPlanKey: 'plus',
+        targetPlanKey: 'pro',
+        targetPriceId: 'price_pro',
         direction: 'upgrade',
       }),
     );
     const input = firstCall(vi.mocked(gateway.changePlan))[0];
-    expect(input.idempotencyKey).toBe('change-plan:sub_1:ace:price_ace:2026-12-01T00:00:00.000Z');
+    expect(input.idempotencyKey).toBe('change-plan:sub_1:pro:price_pro:2026-12-01T00:00:00.000Z');
     expect(repository.setPendingPlan).toHaveBeenCalledWith('sub_1', null);
   });
 
   it('schedules a downgrade and stores the pending plan marker', async () => {
     vi.mocked(repository.findActiveSubscription).mockResolvedValueOnce(
-      success(activeSubscription({ planKey: 'ace' })),
+      success(activeSubscription({ planKey: 'pro' })),
     );
     vi.mocked(gateway.changePlan).mockResolvedValueOnce(success({ status: 'scheduled' }));
 
-    const result = await service.changePlan(studentCtx, 'spark');
+    const result = await service.changePlan(studentCtx, 'plus');
 
     expect(result).toEqual(success({ status: 'scheduled' }));
     expect(gateway.changePlan).toHaveBeenCalledWith(
       expect.objectContaining({
-        currentPlanKey: 'ace',
-        targetPlanKey: 'spark',
-        targetPriceId: 'price_spark',
+        currentPlanKey: 'pro',
+        targetPlanKey: 'plus',
+        targetPriceId: 'price_plus',
         direction: 'downgrade',
       }),
     );
-    expect(repository.setPendingPlan).toHaveBeenCalledWith('sub_1', 'spark');
+    expect(repository.setPendingPlan).toHaveBeenCalledWith('sub_1', 'plus');
   });
 
   it('rejects the current plan', async () => {
-    await expect(service.changePlan(studentCtx, 'spark')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'plus')).resolves.toEqual({
       success: false,
       error: 'BAD_REQUEST',
     });
@@ -204,36 +231,100 @@ describe('BillingService.changePlan', () => {
     });
 
     vi.mocked(repository.getPlan).mockResolvedValueOnce(
-      success({ ...requiredValue(CATALOG.ace, 'ace plan'), isActive: false }),
+      success({ ...requiredValue(CATALOG.pro, 'pro plan'), isActive: false }),
     );
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'BAD_REQUEST',
     });
     expect(gateway.changePlan).not.toHaveBeenCalled();
   });
 
-  it('rejects a plan from another account family', async () => {
+  it('rejects an organization plan with no org to bill (D34)', async () => {
+    // `hub` is an organization plan; without an org id the answer is FORBIDDEN.
     await expect(service.changePlan(studentCtx, 'hub')).resolves.toEqual({
-      success: false,
-      error: 'FORBIDDEN',
-    });
-
-    await expect(service.changePlan(managerCtx, 'ace')).resolves.toEqual({
       success: false,
       error: 'FORBIDDEN',
     });
     expect(gateway.changePlan).not.toHaveBeenCalled();
   });
 
-  it('re-checks org admin before reading the subscription', async () => {
-    vi.mocked(repository.isOrgAdmin).mockResolvedValueOnce(success(false));
+  it('refuses an unlisted target plan for an organization it is not assigned to (B3)', async () => {
+    vi.mocked(repository.getPlan).mockResolvedValueOnce(
+      success({ ...requiredValue(CATALOG.hub, 'hub plan'), visibility: 'unlisted' }),
+    );
+    vi.mocked(repository.planIsAssignedToOrg).mockResolvedValueOnce(success(false));
 
-    await expect(service.changePlan(managerCtx, 'team')).resolves.toEqual({
+    await expect(service.changePlan(managerCtx, 'hub')).resolves.toEqual({
       success: false,
       error: 'FORBIDDEN',
     });
-    expect(repository.isOrgAdmin).toHaveBeenCalledWith('org-1', 'u-9');
+    expect(repository.planIsAssignedToOrg).toHaveBeenCalledWith('hub', 'org-1');
+    expect(gateway.changePlan).not.toHaveBeenCalled();
+  });
+
+  it('resolves a caller without org.billing.manage to the personal owner (org plans refused, personal targets bought for the user)', async () => {
+    const memberCtx: RequestContext = { ...studentCtx, permissionScopes: {} };
+
+    // An organization plan can never attach to the personal owner, so the
+    // subscription is never read for this target.
+    await expect(service.changePlan(memberCtx, 'campus')).resolves.toEqual({
+      success: false,
+      error: 'FORBIDDEN',
+    });
+    expect(repository.findActiveSubscription).not.toHaveBeenCalled();
+    expect(gateway.changePlan).not.toHaveBeenCalled();
+
+    // A personal plan goes through on the user owner.
+    await service.changePlan(memberCtx, 'max');
+
+    expect(repository.findActiveSubscription).toHaveBeenCalledWith(
+      { type: 'user', userId: 'u-1', accountType: AccountType.STUDENT },
+      false,
+    );
+    expect(gateway.changePlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: { type: 'user', userId: 'u-1', accountType: AccountType.STUDENT },
+      }),
+    );
+  });
+
+  it('changes the organization plan on the org owner by default', async () => {
+    await service.changePlan(managerCtx, 'hub');
+
+    expect(repository.findActiveSubscription).toHaveBeenCalledWith(
+      { type: 'org', orgId: 'org-1', userId: 'u-9', accountType: AccountType.MANAGER },
+      false,
+    );
+    expect(gateway.changePlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: { type: 'org', orgId: 'org-1', userId: 'u-9', accountType: AccountType.MANAGER },
+      }),
+    );
+  });
+
+  it('changes the caller’s own plan in personal mode even when they may bill the org', async () => {
+    // A student persona that holds org.billing.manage (an Admin in this org)
+    // still changes their own personal subscription on a personal surface.
+    const studentAdminCtx: RequestContext = { ...managerCtx, accountType: AccountType.STUDENT };
+    await service.changePlan(studentAdminCtx, 'max', true);
+
+    expect(repository.findActiveSubscription).toHaveBeenCalledWith(
+      { type: 'user', userId: 'u-9', accountType: AccountType.STUDENT },
+      false,
+    );
+    expect(gateway.changePlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: { type: 'user', userId: 'u-9', accountType: AccountType.STUDENT },
+      }),
+    );
+  });
+
+  it('refuses a manager a personal plan, even in personal mode (ADR-0007)', async () => {
+    await expect(service.changePlan(managerCtx, 'max', true)).resolves.toEqual({
+      success: false,
+      error: 'FORBIDDEN',
+    });
     expect(repository.findActiveSubscription).not.toHaveBeenCalled();
     expect(gateway.changePlan).not.toHaveBeenCalled();
   });
@@ -241,7 +332,7 @@ describe('BillingService.changePlan', () => {
   it('returns NOT_FOUND when the owner has no active subscription', async () => {
     vi.mocked(repository.findActiveSubscription).mockResolvedValueOnce(success(null));
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'NOT_FOUND',
     });
@@ -251,7 +342,7 @@ describe('BillingService.changePlan', () => {
   it('returns NOT_FOUND when there is no customer mapping', async () => {
     vi.mocked(repository.findCustomer).mockResolvedValueOnce(success(null));
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'NOT_FOUND',
     });
@@ -260,10 +351,10 @@ describe('BillingService.changePlan', () => {
 
   it('fails closed when the target price does not match the catalog', async () => {
     vi.mocked(repository.findListedPrice).mockResolvedValueOnce(
-      success({ ...listedPrice(requiredValue(CATALOG.ace, 'ace plan')), unitAmount: 1000 }),
+      success({ ...listedPrice(requiredValue(CATALOG.pro, 'pro plan')), unitAmount: 1000 }),
     );
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'SERVICE_UNAVAILABLE',
     });
@@ -273,7 +364,7 @@ describe('BillingService.changePlan', () => {
   it('propagates a gateway failure without writing the marker', async () => {
     vi.mocked(gateway.changePlan).mockResolvedValueOnce(failure('SERVICE_UNAVAILABLE'));
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'SERVICE_UNAVAILABLE',
     });
@@ -283,30 +374,19 @@ describe('BillingService.changePlan', () => {
   it('keeps the provider change when the display marker cannot be written', async () => {
     vi.mocked(repository.setPendingPlan).mockResolvedValueOnce(failure('INTERNAL_SERVER'));
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual(
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual(
       success({ status: 'applied' }),
     );
   });
 
   it('rejects a free target plan', async () => {
     vi.mocked(repository.getPlan).mockResolvedValueOnce(
-      success({ ...requiredValue(CATALOG.ace, 'ace plan'), priceMonthly: 0 }),
+      success({ ...requiredValue(CATALOG.pro, 'pro plan'), priceMonthly: 0 }),
     );
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'BAD_REQUEST',
-    });
-    expect(gateway.changePlan).not.toHaveBeenCalled();
-  });
-
-  it('rejects a plan from another account type within the personal family', async () => {
-    const educatorCtx = { ...studentCtx, accountType: AccountType.EDUCATOR };
-
-    // `ace` is a student plan; an educator cannot buy it.
-    await expect(service.changePlan(educatorCtx, 'ace')).resolves.toEqual({
-      success: false,
-      error: 'FORBIDDEN',
     });
     expect(gateway.changePlan).not.toHaveBeenCalled();
   });
@@ -314,7 +394,7 @@ describe('BillingService.changePlan', () => {
   it('propagates a catalog read failure for the target plan', async () => {
     vi.mocked(repository.getPlan).mockResolvedValueOnce(failure('INTERNAL_SERVER'));
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'INTERNAL_SERVER',
     });
@@ -322,10 +402,10 @@ describe('BillingService.changePlan', () => {
 
   it('returns NOT_FOUND when the current plan disappeared from the catalog', async () => {
     vi.mocked(repository.getPlan)
-      .mockResolvedValueOnce(success(requiredValue(CATALOG.ace, 'ace plan')))
+      .mockResolvedValueOnce(success(requiredValue(CATALOG.pro, 'pro plan')))
       .mockResolvedValueOnce(success(null));
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'NOT_FOUND',
     });
@@ -333,10 +413,10 @@ describe('BillingService.changePlan', () => {
 
   it('fails closed when price and sort order disagree on the direction', async () => {
     vi.mocked(repository.getPlan).mockResolvedValueOnce(
-      success({ ...requiredValue(CATALOG.ace, 'ace plan'), sortOrder: 0 }),
+      success({ ...requiredValue(CATALOG.pro, 'pro plan'), sortOrder: 0 }),
     );
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'SERVICE_UNAVAILABLE',
     });
@@ -346,7 +426,7 @@ describe('BillingService.changePlan', () => {
   it('fails closed when the target price is not mapped', async () => {
     vi.mocked(repository.findListedPrice).mockResolvedValueOnce(success(null));
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'SERVICE_UNAVAILABLE',
     });
@@ -355,7 +435,7 @@ describe('BillingService.changePlan', () => {
   it('propagates a subscription read failure', async () => {
     vi.mocked(repository.findActiveSubscription).mockResolvedValueOnce(failure('INTERNAL_SERVER'));
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'INTERNAL_SERVER',
     });
@@ -364,31 +444,20 @@ describe('BillingService.changePlan', () => {
   it('propagates a customer lookup failure', async () => {
     vi.mocked(repository.findCustomer).mockResolvedValueOnce(failure('INTERNAL_SERVER'));
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'INTERNAL_SERVER',
     });
   });
 
-  it('propagates an org membership read failure', async () => {
-    vi.mocked(repository.isOrgAdmin).mockResolvedValueOnce(failure('INTERNAL_SERVER'));
-
-    await expect(service.changePlan(managerCtx, 'team')).resolves.toEqual({
-      success: false,
-      error: 'INTERNAL_SERVER',
-    });
-    expect(gateway.changePlan).not.toHaveBeenCalled();
-  });
-
-  it('changes an organization plan for an admin', async () => {
+  it('changes an organization plan for a role holding org.billing.manage', async () => {
     vi.mocked(repository.findActiveSubscription).mockResolvedValueOnce(
       success(activeSubscription({ planKey: 'hub', priceId: 'price_hub' })),
     );
     vi.mocked(gateway.changePlan).mockResolvedValueOnce(success({ status: 'applied' }));
 
-    await service.changePlan(managerCtx, 'team');
+    await service.changePlan(managerCtx, 'campus');
 
-    expect(repository.isOrgAdmin).toHaveBeenCalledWith('org-1', 'u-9');
     expect(gateway.changePlan).toHaveBeenCalledWith(
       expect.objectContaining({
         owner: {
@@ -398,7 +467,7 @@ describe('BillingService.changePlan', () => {
           accountType: AccountType.MANAGER,
         },
         currentPlanKey: 'hub',
-        targetPlanKey: 'team',
+        targetPlanKey: 'campus',
         direction: 'upgrade',
       }),
     );
@@ -409,20 +478,20 @@ describe('BillingService.changePlan', () => {
       success({ status: 'pending_payment', hostedInvoiceUrl: 'https://invoice.stripe.com/i/1' }),
     );
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual(
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual(
       success({ status: 'pending_payment', hostedInvoiceUrl: 'https://invoice.stripe.com/i/1' }),
     );
-    expect(repository.setPendingPlan).toHaveBeenCalledWith('sub_1', 'ace');
+    expect(repository.setPendingPlan).toHaveBeenCalledWith('sub_1', 'pro');
   });
 
   it('warns but keeps the provider change when the marker write fails', async () => {
     vi.mocked(repository.setPendingPlan).mockResolvedValueOnce(failure('INTERNAL_SERVER'));
 
-    await service.changePlan(studentCtx, 'ace');
+    await service.changePlan(studentCtx, 'pro');
 
     expect(logWarn).toHaveBeenCalledWith(
       'billing.pending_plan_marker_failed',
-      expect.objectContaining({ subscriptionId: 'sub_1', planKey: 'ace' }),
+      expect.objectContaining({ subscriptionId: 'sub_1', planKey: 'pro' }),
     );
   });
 
@@ -430,22 +499,34 @@ describe('BillingService.changePlan', () => {
     gateway = createGateway('mock');
     service = new BillingService(gateway, repository);
 
-    await expect(service.changePlan(studentCtx, 'ace')).resolves.toEqual({
+    await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'NOT_FOUND',
     });
+  });
+
+  it('answers NOT_FOUND on the mock driver for a caller without org.billing.manage (personal owner, no provider action)', async () => {
+    gateway = createGateway('mock');
+    service = new BillingService(gateway, repository);
+    const memberCtx: RequestContext = { ...managerCtx, permissionScopes: {} };
+
+    await expect(service.changePlan(memberCtx, 'max')).resolves.toEqual({
+      success: false,
+      error: 'NOT_FOUND',
+    });
+    expect(gateway.changePlan).not.toHaveBeenCalled();
   });
 });
 
 describe('changePlanIdempotencyKey', () => {
   it('is derived from the exact mutation identity, not the clock', () => {
-    const key = changePlanIdempotencyKey('sub_1', 'ace', 'price_ace', '2026-12-01');
-    expect(changePlanIdempotencyKey('sub_1', 'ace', 'price_ace', '2026-12-01')).toBe(key);
-    expect(changePlanIdempotencyKey('sub_1', 'ace', 'price_ace', '2026-12-01')).not.toBe(
+    const key = changePlanIdempotencyKey('sub_1', 'pro', 'price_pro', '2026-12-01');
+    expect(changePlanIdempotencyKey('sub_1', 'pro', 'price_pro', '2026-12-01')).toBe(key);
+    expect(changePlanIdempotencyKey('sub_1', 'pro', 'price_pro', '2026-12-01')).not.toBe(
       changePlanIdempotencyKey('sub_1', 'hub', 'price_hub', '2026-12-01'),
     );
-    expect(changePlanIdempotencyKey('sub_1', 'ace', 'price_ace', '2026-12-01')).not.toBe(
-      changePlanIdempotencyKey('sub_1', 'ace', 'price_ace', '2027-01-01'),
+    expect(changePlanIdempotencyKey('sub_1', 'pro', 'price_pro', '2026-12-01')).not.toBe(
+      changePlanIdempotencyKey('sub_1', 'pro', 'price_pro', '2027-01-01'),
     );
   });
 });

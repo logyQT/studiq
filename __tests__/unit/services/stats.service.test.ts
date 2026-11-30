@@ -4,6 +4,18 @@ import { StatsService } from '@studiq/server/services/stats.service';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 
+// The practice denominator counts with the service role, so a sealed item cannot shrink it
+// (#1596). The seam shares the one mock client the fixtures queue on.
+const serviceClient = vi.hoisted(() => ({
+  current: null as ReturnType<typeof mockSupabaseClient> | null,
+}));
+vi.mock('@studiq/server/lib/supabase/service', () => ({
+  createServiceClient: () => {
+    if (!serviceClient.current) throw new Error('the service client is not set in this fixture');
+    return serviceClient.current;
+  },
+}));
+
 /** Narrows a service result to its data, failing the test when the call failed. */
 function expectSuccess<T>(result: ServiceResult<T>): T {
   if (!result.success) throw new Error(`expected success, got ${result.error}`);
@@ -76,6 +88,7 @@ describe('StatsService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
+    serviceClient.current = mock;
   });
 
   describe('getTeacherStats', () => {
@@ -90,7 +103,6 @@ describe('StatsService', () => {
 
       const result = await service.getTeacherStats(ctx);
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result)).toEqual({
         totalQuestions: 1,
         totalFlashcards: 1,
@@ -135,7 +147,6 @@ describe('StatsService', () => {
 
       const result = await service.getTeacherStats(ctx);
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result).subject.byType).toEqual({ mcq: 3, true_false: 1, open: 1 });
       // localeCompare('pl'): Geografia before Historia; the bank missing from the
       // lookup (RLS / left-org edge case) keeps a null name and sorts last.
@@ -166,7 +177,6 @@ describe('StatsService', () => {
 
       const result = await service.getTeacherStats(ctx, { subjectId: 'bank-his' });
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result).subject.byType).toEqual({ mcq: 2, true_false: 1 });
       // Totals and the by-subject overview stay global.
       expect(expectSuccess(result).totalQuestions).toBe(5);
@@ -241,6 +251,7 @@ describe('StatsService', () => {
           id: 'q-1',
           content: 'Który rok uważa się za datę chrztu Polski?',
           type: 'mcq',
+          bankId: 'bank-1',
           correctRate: 0.4,
           totalAnswers: 5,
         },
@@ -257,8 +268,8 @@ describe('StatsService', () => {
       // No active org: the RPC scopes learners to every org the caller shares.
       expect(mock.rpc).toHaveBeenCalledWith('get_teacher_problematic_questions', {
         p_user_id: 'test-user-id',
-        p_organization_id: null,
-        p_bank_id: null,
+        p_organization_id: undefined,
+        p_bank_id: undefined,
       });
     });
 
@@ -311,6 +322,7 @@ describe('StatsService', () => {
           started_at: '2024-01-01',
           config: {},
           assignment_id: null,
+          is_assignment_attempt: false,
         },
         {
           id: 'a-2',
@@ -319,6 +331,7 @@ describe('StatsService', () => {
           started_at: '2024-01-02',
           config: {},
           assignment_id: null,
+          is_assignment_attempt: false,
         },
       ];
       const practice = [
@@ -338,7 +351,6 @@ describe('StatsService', () => {
 
       const result = await service.getStudentStats(ctx);
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result).totalQuizzes).toBe(2);
       expect(expectSuccess(result).avgScore).toBe(70);
       expect(expectSuccess(result).bestScore).toBe(80);
@@ -491,6 +503,7 @@ describe('StatsService', () => {
           started_at: '2024-01-01',
           config: {},
           assignment_id: 'assignment-1',
+          is_assignment_attempt: true,
         },
       ]);
 
@@ -527,6 +540,7 @@ describe('StatsService', () => {
           started_at: '2024-01-01',
           config: {},
           assignment_id: null,
+          is_assignment_attempt: false,
         },
         {
           score: 3,
@@ -535,6 +549,7 @@ describe('StatsService', () => {
           started_at: '2024-01-02',
           config: {},
           assignment_id: 'assignment-visible',
+          is_assignment_attempt: true,
         },
         {
           score: 4,
@@ -543,6 +558,7 @@ describe('StatsService', () => {
           started_at: '2024-01-03',
           config: {},
           assignment_id: 'assignment-hidden',
+          is_assignment_attempt: true,
         },
       ]);
       const assignmentsBuilder = qb([
@@ -577,9 +593,176 @@ describe('StatsService', () => {
       expect(expectSuccess(result).totalQuizzes).toBe(3);
     });
 
+    it('does not turn a deleted assignment attempt into a practice quiz (#1141)', async () => {
+      const attemptsBuilder = qb([
+        {
+          id: 'a-orphan',
+          score: 7,
+          total_questions: 5,
+          total_points: 10,
+          started_at: '2024-01-01',
+          config: {},
+          // What the database holds once the assignment is gone: the FK is
+          // nulled, the durable marker is not.
+          assignment_id: null,
+          is_assignment_attempt: true,
+        },
+        {
+          id: 'a-practice',
+          score: 8,
+          total_questions: 10,
+          started_at: '2024-01-02',
+          config: {},
+          assignment_id: null,
+          is_assignment_attempt: false,
+        },
+      ]);
+      const gradableBuilder = qb(gradableRows('a-practice', 10));
+
+      mock.from
+        .mockReturnValueOnce(attemptsBuilder) // quiz_attempts
+        .mockReturnValueOnce(gradableBuilder) // quiz_attempt_questions
+        .mockReturnValueOnce(qb([])) // flashcard_practice
+        .mockReturnValueOnce(qb([])) // questions
+        .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
+        .mockReturnValueOnce(qb([], null, 0)) // flashcards
+        .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
+
+      const result = await service.getStudentStats(ctx);
+
+      expect(result.success).toBe(true);
+      expect(attemptsBuilder.select).toHaveBeenCalledWith(
+        expect.stringContaining('is_assignment_attempt'),
+      );
+      // The orphan is never sent to the practice denominator lookup.
+      expect(gradableBuilder.in).toHaveBeenCalledWith('attempt_id', ['a-practice']);
+      // It is still a taken quiz (a count is not a result), but its score does
+      // not enter any aggregate: only the practice attempt's 8/10 remains.
+      expect(expectSuccess(result).totalQuizzes).toBe(2);
+      expect(expectSuccess(result).avgScore).toBe(80);
+      expect(expectSuccess(result).bestScore).toBe(80);
+      expect(expectSuccess(result).attemptsOverTime).toEqual([
+        { date: '2024-01-02', score: 8, total: 10, percentage: 80 },
+      ]);
+    });
+
+    it('reports no result for a deleted assignment attempt on its own (#1141)', async () => {
+      mock.from
+        .mockReturnValueOnce(
+          qb([
+            {
+              id: 'a-orphan',
+              score: 7,
+              total_questions: 5,
+              total_points: 10,
+              started_at: '2024-01-01',
+              config: {},
+              assignment_id: null,
+              is_assignment_attempt: true,
+            },
+          ]),
+        )
+        .mockReturnValueOnce(qb([])) // flashcard_practice
+        .mockReturnValueOnce(qb([])) // questions
+        .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
+        .mockReturnValueOnce(qb([], null, 0)) // flashcards
+        .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
+
+      const result = await service.getStudentStats(ctx);
+
+      expect(result.success).toBe(true);
+      expect(expectSuccess(result).totalQuizzes).toBe(1);
+      // No `show_results` survives the deleted assignment, so the score fails
+      // closed rather than being re-derived as a practice percentage.
+      expect(expectSuccess(result).avgScore).toBeNull();
+      expect(expectSuccess(result).bestScore).toBeNull();
+      expect(expectSuccess(result).attemptsOverTime).toEqual([]);
+      expect(mock.from).not.toHaveBeenCalledWith('quiz_attempt_questions');
+    });
+
+    it('scores a legitimate 7 of 10 assignment attempt as 70 (#1141)', async () => {
+      const attemptsBuilder = qb([
+        {
+          id: 'a-1',
+          score: 7,
+          total_questions: 5,
+          total_points: 10,
+          started_at: '2024-01-01',
+          config: {},
+          assignment_id: 'assignment-1',
+          is_assignment_attempt: true,
+        },
+      ]);
+
+      mock.from
+        .mockReturnValueOnce(attemptsBuilder) // quiz_attempts
+        .mockReturnValueOnce(qb([{ id: 'assignment-1', show_results: true }])) // teacher_assignments
+        .mockReturnValueOnce(qb([])) // flashcard_practice
+        .mockReturnValueOnce(qb([])) // questions
+        .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
+        .mockReturnValueOnce(qb([], null, 0)) // flashcards
+        .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
+
+      const result = await service.getStudentStats(ctx);
+
+      expect(result.success).toBe(true);
+      expect(expectSuccess(result).avgScore).toBe(70);
+      expect(expectSuccess(result).bestScore).toBe(70);
+      expect(expectSuccess(result).attemptsOverTime).toEqual([
+        { date: '2024-01-01', score: 7, total: 10, percentage: 70 },
+      ]);
+      // Assignment attempts stay teacher-graded: no closed-question lookup.
+      expect(mock.from).not.toHaveBeenCalledWith('quiz_attempt_questions');
+    });
+
+    it('clamps a percentage above 100 instead of rendering 140 (#1141)', async () => {
+      const attemptsBuilder = qb([
+        {
+          id: 'a-1',
+          score: 7,
+          total_questions: 5,
+          started_at: '2024-01-01',
+          config: {},
+          assignment_id: null,
+          is_assignment_attempt: false,
+        },
+      ]);
+
+      mock.from
+        .mockReturnValueOnce(attemptsBuilder) // quiz_attempts
+        .mockReturnValueOnce(qb(gradableRows('a-1', 5))) // quiz_attempt_questions
+        .mockReturnValueOnce(qb([])) // flashcard_practice
+        .mockReturnValueOnce(qb([])) // questions
+        .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
+        .mockReturnValueOnce(qb([], null, 0)) // flashcards
+        .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
+
+      const result = await service.getStudentStats(ctx);
+
+      expect(result.success).toBe(true);
+      // 7 correct answers over a 5-question denominator is a bad pair, not 140 %.
+      expect(expectSuccess(result).avgScore).toBe(100);
+      expect(expectSuccess(result).bestScore).toBe(100);
+      expect(expectSuccess(result).attemptsOverTime[0]).toEqual({
+        date: '2024-01-01',
+        score: 7,
+        total: 5,
+        percentage: 100,
+      });
+    });
+
     it('fails closed when the hidden-assignment lookup fails (#374)', async () => {
       mock.from
-        .mockReturnValueOnce(qb([{ score: 3, total_questions: 4, assignment_id: 'assignment-1' }]))
+        .mockReturnValueOnce(
+          qb([
+            {
+              score: 3,
+              total_questions: 4,
+              assignment_id: 'assignment-1',
+              is_assignment_attempt: true,
+            },
+          ]),
+        )
         .mockReturnValueOnce(qb(null, { message: 'DB error' }));
 
       const result = await service.getStudentStats(ctx);

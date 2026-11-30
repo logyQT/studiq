@@ -18,18 +18,26 @@ the legacy `teacher-classroom@dev.local` / `student-classroom@dev.local` / `pass
 accounts):
 
 - key: `tenantKey('qa/cases/EDU-ST-04.md', 'EDU-ST-04#<run suffix>', 'qa-shared')`
-- `__tests__/qa/profiles/EDU-ST-04.json` declares the default `content` profile: one
-  organization (`qa-edu-st-04-<suffix>`) with the default group `G1`, its manager,
+- `__tests__/qa/profiles/EDU-ST-04.json` declares
+  `{ "profile": "content", "plan": "hub", "personalPlan": "plus", "personalRole": "teacher" }`:
+  one organization (`qa-edu-st-04-<suffix>`) with the default group `G1`, its manager,
   an `educator` teacher and a `student`.
+- The tenant's own organization sits on the **hub** plan (applied through the seeder's
+  `--plan`, the same `change_org_plan` RPC the billing webhook calls). The case's
+  fixture is the saved-quiz library — the spec builds its quiz through
+  `POST /api/v1/teacher/quizzes`, which phase 5d gates on the `quiz.templates`
+  entitlement. Hub carries `quiz.templates` cumulatively and the `teacher` role resolves the
+  whole ceiling, so the org plan grants the key.
 - `GET /api/v1/stats/teacher/quizzes` aggregates the attempts of the org members
   whose **org role is `member`** — i.e. the tenant's `student`. The manager (admin)
   and the teacher (teacher role) are not part of that population, so the page only
   ever shows this tenant's student's attempts.
-- the tenant's `teacher` is an org member, so `assignment.*` / `quiz.*` resolve to
-  the `own` scope: it may create a bank, questions, a saved quiz and an assignment
-  from that quiz, target `G1` and publish it. Nothing global is written (no admin
-  setting, feature flag, plan, platform stat or singleton row) and no other worker's
-  tenant is read.
+- the tenant's `teacher` is an org member on the system `teacher` role, so the
+  content reads (`assignment.read`, `quiz.read`) resolve to `group` and the writes
+  to `own` (ADR-0015 D29): it may create a bank, questions, a saved quiz and an
+  assignment from that quiz, target `G1` and publish it. Nothing global is written
+  (no admin setting, feature flag, plan, platform stat or singleton row) and no
+  other worker's tenant is read.
 - the spec builds the prerequisite through the product API inside this tenant: two
   true/false questions, a quiz „EDU-ST-04 Test”, an assignment created from that
   quiz with `maxAttempts: 3`, then the student's two attempts — one completed at

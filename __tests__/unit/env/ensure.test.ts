@@ -129,6 +129,12 @@ interface RebuildModule {
 
 const stateDir = mkdtempSync(join(tmpdir(), 'studiq-env-ensure-'));
 process.env.STUDIQ_ENV_STATE_DIR = stateDir;
+// The rebuild and the replacement start read this worktree's build mutex from
+// the registry; keep that off the developer's real one, where a running build
+// would refuse these fixtures.
+const ensureRegistryDir = mkdtempSync(join(tmpdir(), 'studiq-env-ensure-registry-'));
+const savedEnsureRegistry = process.env.STUDIQ_DEV_REGISTRY;
+process.env.STUDIQ_DEV_REGISTRY = ensureRegistryDir;
 
 /**
  * Per-file base for the runs that need a real (bind-checked) app port.
@@ -144,15 +150,23 @@ const APP_PORT_BASE = appPortBase();
 const leaseModule = await loadEnvModule<LeaseModule>('lib/lease.ts');
 const stateModule = await loadEnvModule<{
   identityKey(root: string, branch: string, stack: string): string;
+  writeBuildState(state: { fingerprint: string; envHash: string; builtAt: string }): void;
 }>('lib/state.ts');
 const repoModule = await loadEnvModule<{ currentBranchRef(): string }>('lib/repo.ts');
 const webModule = await loadEnvModule<WebModule>('lib/web.ts');
 const ensureModule = await loadEnvModule<EnsureModule>('commands/ensure.ts');
 const exitModule = await loadEnvModule<ExitModule>('lib/exit.ts');
 const rebuildModule = await loadEnvModule<RebuildModule>('lib/rebuild.ts');
+const locksModule = await loadEnvModule<{
+  worktreeKey(root?: string): string;
+  processStartTime(pid: number): string | null;
+}>('lib/locks.ts');
 
 afterAll(() => {
   rmSync(stateDir, { recursive: true, force: true });
+  rmSync(ensureRegistryDir, { recursive: true, force: true });
+  if (savedEnsureRegistry === undefined) delete process.env.STUDIQ_DEV_REGISTRY;
+  else process.env.STUDIQ_DEV_REGISTRY = savedEnsureRegistry;
 });
 
 const harnesses: Harness[] = [];
@@ -361,6 +375,45 @@ describe('env:ensure never starts a replacement over a surviving server', () => 
     }
   });
 
+  it('refuses to start a replacement while a build holds this worktree mutex', async () => {
+    const mutex = join(
+      ensureRegistryDir,
+      'build-slots',
+      'worktrees',
+      locksModule.worktreeKey(REPO_ROOT),
+    );
+    mkdirSync(mutex, { recursive: true, mode: 0o700 });
+    writeFileSync(join(mutex, 'pid'), `${process.pid}\n`);
+    writeFileSync(join(mutex, 'start'), `${locksModule.processStartTime(process.pid)}\n`);
+    writeFileSync(join(mutex, 'token'), 'live-build\n');
+    writeFileSync(join(mutex, 'worktree'), `${REPO_ROOT}\n`);
+    const stop = vi.spyOn(webModule, 'stopWebServerForReplacement');
+    const start = vi.spyOn(webModule, 'startWebServer');
+
+    try {
+      const failure = await ensureModule
+        .startWebReplacement({
+          appPort: 3999,
+          appUrl: 'http://localhost:3999',
+          env: process.env,
+          webPid: 4242,
+        })
+        .then(() => null)
+        .catch((error: unknown) => error);
+
+      expect(failure).toMatchObject({ name: 'EnvFailure', exitCode: 6 });
+      if (!(failure instanceof Error)) throw new Error('expected an EnvFailure');
+      expect(failure.message).toContain(`pid ${process.pid}`);
+      // Nothing was stopped and no server was started over the build's artifact.
+      expect(stop).not.toHaveBeenCalled();
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      stop.mockRestore();
+      start.mockRestore();
+      rmSync(join(ensureRegistryDir, 'build-slots'), { recursive: true, force: true });
+    }
+  });
+
   it('starts the replacement once the stop really removed the server', async () => {
     const stop = vi
       .spyOn(webModule, 'stopWebServerForReplacement')
@@ -443,6 +496,13 @@ describe('env:ensure rebuilds recoverably', () => {
   it('restores the previous build and restarts the previous server when the build fails', async () => {
     const harness = newHarness();
     const { artifactDir, backupDir } = recoveryPaths(harness);
+    // A claim from the build that is about to be replaced: the restored artifact
+    // must not inherit it (ADR-0014, decision 7).
+    stateModule.writeBuildState({
+      fingerprint: 'previous-build',
+      envHash: 'env-hash',
+      builtAt: '2026-01-01T00:00:00.000Z',
+    });
     let pid: number | null = 4242;
     const starts: number[] = [];
     const deps: RebuildDeps = {
@@ -488,6 +548,7 @@ describe('env:ensure rebuilds recoverably', () => {
 
     expect(readFileSync(join(artifactDir, 'BUILD_ID'), 'utf8')).toBe('old-build');
     expect(existsSync(join(artifactDir, 'partial'))).toBe(false);
+    expect(existsSync(join(stateDir, 'build.json'))).toBe(false);
     expect(readdirSync(backupDir)).toEqual([]);
     expect(starts).toHaveLength(1);
   });
@@ -1138,7 +1199,16 @@ describe('env:ensure keeps a live stack on its derived APP_URL port', () => {
     ]);
 
     expect(result.status, result.stderr).toBe(0);
-    expect(objectField(parseJsonObject(result.stdout), 'ports').app).toBe(3999);
+    const status = parseJsonObject(result.stdout);
+    expect(objectField(status, 'ports').app).toBe(3999);
+    // `ensure` is a state change, so it leaves `.dev/env.json` describing what it
+    // just proved — and its own snapshot reports that file as reconciled. The
+    // final write reuses the stack facts it proved, not a cache record that may
+    // have aged out, so the id survives the exit write.
+    const manifest = parseJsonObject(readFileSync(join(harness.stateDir, 'env.json'), 'utf8'));
+    expect(manifest.schema).toBe(1);
+    expect(objectField(manifest, 'stack').id).toMatch(/^fixture-stack-id-0+$/);
+    expect(objectField(status, 'manifest').agrees).toBe(true);
   });
 
   it('still allows a different --app-port when APP_URL is explicit', async () => {

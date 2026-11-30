@@ -1,6 +1,6 @@
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
-import { isFeatureKey } from '@studiq/server/services/feature.resolver';
+import { isEntitlementKey } from '@studiq/authz';
 
 export const CreateFeatureFlagSchema = registry.register(
   'CreateFeatureFlagRequest',
@@ -11,7 +11,7 @@ export const CreateFeatureFlagSchema = registry.register(
       .nonempty({ error: ValidationErrorCode.REQUIRED })
       .min(1, { error: ValidationErrorCode.TOO_SHORT })
       .max(64, { error: ValidationErrorCode.TOO_LONG })
-      .refine((k) => isFeatureKey(k), {
+      .refine((k) => isEntitlementKey(k), {
         message: ValidationErrorCode.INVALID_INPUT,
         path: ['key'],
       }),
@@ -27,13 +27,6 @@ export const CreateFeatureFlagSchema = registry.register(
       .nullable()
       .default(null),
     isEnabled: z.boolean({ error: ValidationErrorCode.BOOL }).optional().default(true),
-    rolloutPercentage: z
-      .number({ error: ValidationErrorCode.NUMBER })
-      .int({ error: ValidationErrorCode.INTEGER })
-      .min(0, { error: ValidationErrorCode.TOO_SMALL })
-      .max(100, { error: ValidationErrorCode.TOO_BIG })
-      .optional()
-      .default(100),
   }),
 );
 
@@ -46,7 +39,7 @@ export const UpdateFeatureFlagSchema = registry.register(
       .nonempty({ error: ValidationErrorCode.REQUIRED })
       .min(1, { error: ValidationErrorCode.TOO_SHORT })
       .max(64, { error: ValidationErrorCode.TOO_LONG })
-      .refine((k) => isFeatureKey(k), {
+      .refine((k) => isEntitlementKey(k), {
         message: ValidationErrorCode.INVALID_INPUT,
         path: ['key'],
       })
@@ -63,12 +56,6 @@ export const UpdateFeatureFlagSchema = registry.register(
       .optional()
       .nullable(),
     isEnabled: z.boolean({ error: ValidationErrorCode.BOOL }).optional(),
-    rolloutPercentage: z
-      .number({ error: ValidationErrorCode.NUMBER })
-      .int({ error: ValidationErrorCode.INTEGER })
-      .min(0, { error: ValidationErrorCode.TOO_SMALL })
-      .max(100, { error: ValidationErrorCode.TOO_BIG })
-      .optional(),
   }),
 );
 

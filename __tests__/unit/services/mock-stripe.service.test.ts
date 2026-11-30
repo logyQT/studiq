@@ -3,6 +3,7 @@ import type {
   PaymentHistoryInput,
   PaymentHistoryWriter,
 } from '@studiq/server/lib/payment/payment-history.repository';
+import type { SeatPoolPurchaseWriter } from '@studiq/server/lib/payment/seat-pool-purchase.repository';
 import type {
   CatalogPlan,
   StripeBillingRepository,
@@ -13,13 +14,16 @@ import { MockStripeService } from '@studiq/server/services/mock-stripe.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const studentPlan: CatalogPlan = {
-  key: 'spark',
-  name: 'StudiQ Spark',
+  key: 'plus',
+  name: 'StudiQ Plus',
   priceMonthly: 999,
   currency: 'PLN',
   isActive: true,
-  forAccountType: 'student',
+  scope: 'personal',
   sortOrder: 1,
+  visibility: 'public',
+  billingMode: 'stripe',
+  salesChannels: ['individual'],
 };
 const orgPlan: CatalogPlan = {
   key: 'campus',
@@ -27,42 +31,61 @@ const orgPlan: CatalogPlan = {
   priceMonthly: 69900,
   currency: 'PLN',
   isActive: true,
-  forAccountType: 'manager',
+  scope: 'organization',
   sortOrder: 8,
+  visibility: 'public',
+  billingMode: 'stripe',
+  salesChannels: ['individual'],
 };
 const freeStudentPlan: CatalogPlan = {
-  key: 'base',
+  key: 'free',
   name: 'StudiQ Base',
   priceMonthly: 0,
   currency: 'PLN',
   isActive: true,
-  forAccountType: 'student',
+  scope: 'personal',
   sortOrder: 0,
+  visibility: 'public',
+  billingMode: 'stripe',
+  salesChannels: ['individual'],
 };
-const freeManagerPlan: CatalogPlan = {
+const freeOrgPlan: CatalogPlan = {
   key: 'launch',
   name: 'StudiQ Launch',
   priceMonthly: 0,
   currency: 'PLN',
   isActive: true,
-  forAccountType: 'manager',
+  scope: 'organization',
   sortOrder: 3,
+  visibility: 'public',
+  billingMode: 'stripe',
+  salesChannels: ['individual'],
 };
 const inactivePlan: CatalogPlan = { ...studentPlan, key: 'old', isActive: false };
+/** A licence plan: personal scope, sold only as a seat pool (#1511). */
+const poolPlan: CatalogPlan = {
+  ...studentPlan,
+  key: 'ai_lite',
+  name: 'StudiQ AI Lite',
+  priceMonthly: 1999,
+  sortOrder: 9,
+  salesChannels: ['seat_pool'],
+};
 
 const event = {
   type: 'checkout.session.completed',
   session_id: 's-1',
-  plan_id: 'spark',
+  plan_id: 'plus',
 };
 
-type Rules = Pick<StripeBillingRepository, 'getPlan' | 'isOrgAdmin'>;
+type Rules = Pick<StripeBillingRepository, 'getPlan' | 'canManageBilling' | 'planIsAssignedToOrg'>;
 type Entitlements = Pick<EntitlementService, 'applyPlan'>;
 
 describe('MockStripeService', () => {
   let rules: Rules;
   let entitlements: Entitlements;
   let payments: PaymentHistoryWriter;
+  let pools: SeatPoolPurchaseWriter;
   let service: MockStripeService;
 
   function mockPlan(plan: CatalogPlan | null) {
@@ -73,13 +96,17 @@ describe('MockStripeService', () => {
     vi.clearAllMocks();
     rules = {
       getPlan: vi.fn().mockResolvedValue(success(studentPlan)),
-      isOrgAdmin: vi.fn().mockResolvedValue(success(true)),
+      canManageBilling: vi.fn().mockResolvedValue(success(true)),
+      planIsAssignedToOrg: vi.fn().mockResolvedValue(success(true)),
     };
     entitlements = { applyPlan: vi.fn().mockResolvedValue(success(undefined)) };
     payments = {
       record: vi.fn().mockResolvedValue(success({ outcome: 'inserted', existing: null })),
     };
-    service = new MockStripeService(rules, entitlements, payments);
+    pools = {
+      recordPoolPurchase: vi.fn().mockResolvedValue(success({ poolId: 'pool-1' })),
+    };
+    service = new MockStripeService(rules, entitlements, payments, pools);
   });
 
   it('ignores events other than checkout.session.completed', async () => {
@@ -101,27 +128,27 @@ describe('MockStripeService', () => {
       provider: 'mock',
       userId: 'u-1',
       organizationId: null,
-      planKey: 'spark',
-      planName: 'StudiQ Spark',
+      planKey: 'plus',
+      planName: 'StudiQ Plus',
       amount: 999,
       currency: 'PLN',
       sessionId: 's-1',
     } satisfies PaymentHistoryInput);
-    expect(entitlements.applyPlan).toHaveBeenCalledWith({ type: 'user', userId: 'u-1' }, 'spark');
+    expect(entitlements.applyPlan).toHaveBeenCalledWith({ type: 'user', userId: 'u-1' }, 'plus');
   });
 
   it('applies a free plan as a lifecycle change without a payment row', async () => {
     mockPlan(freeStudentPlan);
 
     const result = await service.handleWebhook(
-      { ...event, plan_id: 'base' },
+      { ...event, plan_id: 'free' },
       AccountType.STUDENT,
       'u-1',
     );
 
     expect(result).toEqual(success(undefined));
     expect(payments.record).not.toHaveBeenCalled();
-    expect(entitlements.applyPlan).toHaveBeenCalledWith({ type: 'user', userId: 'u-1' }, 'base');
+    expect(entitlements.applyPlan).toHaveBeenCalledWith({ type: 'user', userId: 'u-1' }, 'free');
   });
 
   describe('organization plans', () => {
@@ -133,13 +160,13 @@ describe('MockStripeService', () => {
       const result = await service.handleWebhook(orgEvent, AccountType.MANAGER, 'u-1');
 
       expect(result).toEqual(success(undefined));
-      expect(rules.isOrgAdmin).toHaveBeenCalledWith('org-1', 'u-1');
+      expect(rules.canManageBilling).toHaveBeenCalledWith('org-1', 'u-1');
       expect(entitlements.applyPlan).toHaveBeenCalledWith(
         { type: 'org', orgId: 'org-1' },
         'campus',
       );
       // Only the organization owner is passed to the entitlement writer: the
-      // manager's personal plan stays the free `launch` tier (#228).
+      // manager's personal plan stays untouched (#228/D2).
       expect(entitlements.applyPlan).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: 'user' }),
         expect.anything(),
@@ -154,8 +181,8 @@ describe('MockStripeService', () => {
       );
     });
 
-    it('applies a free manager plan to the org (QA downgrade fixture)', async () => {
-      mockPlan(freeManagerPlan);
+    it('applies the free organization plan to the org (QA downgrade fixture)', async () => {
+      mockPlan(freeOrgPlan);
 
       const result = await service.handleWebhook(
         { ...orgEvent, plan_id: 'launch' },
@@ -171,7 +198,7 @@ describe('MockStripeService', () => {
       );
     });
 
-    it('requires an org id to complete an org plan purchase', async () => {
+    it('answers FORBIDDEN when an org plan purchase arrives without an org id (D34)', async () => {
       mockPlan(orgPlan);
 
       const result = await service.handleWebhook(
@@ -180,14 +207,28 @@ describe('MockStripeService', () => {
         'u-1',
       );
 
-      expect(result).toEqual(failure('BAD_REQUEST'));
+      expect(result).toEqual(failure('FORBIDDEN'));
       expect(payments.record).not.toHaveBeenCalled();
       expect(entitlements.applyPlan).not.toHaveBeenCalled();
     });
 
-    it('refuses an org the caller does not administer', async () => {
+    it('refuses an unlisted plan for an organization it is not assigned to (B3)', async () => {
+      // The mock completion path shares the checkout rule, so a forged event
+      // cannot pin a contract plan to another organization.
+      mockPlan({ ...orgPlan, visibility: 'unlisted' });
+      vi.mocked(rules.planIsAssignedToOrg).mockResolvedValueOnce(success(false));
+
+      const result = await service.handleWebhook(orgEvent, AccountType.MANAGER, 'u-1');
+
+      expect(result).toEqual(failure('FORBIDDEN'));
+      expect(rules.planIsAssignedToOrg).toHaveBeenCalledWith('campus', 'org-1');
+      expect(payments.record).not.toHaveBeenCalled();
+      expect(entitlements.applyPlan).not.toHaveBeenCalled();
+    });
+
+    it('refuses an org the caller cannot bill (no org.billing.manage there)', async () => {
       mockPlan(orgPlan);
-      vi.mocked(rules.isOrgAdmin).mockResolvedValue(success(false));
+      vi.mocked(rules.canManageBilling).mockResolvedValue(success(false));
 
       const result = await service.handleWebhook(orgEvent, AccountType.MANAGER, 'u-1');
 
@@ -195,19 +236,6 @@ describe('MockStripeService', () => {
       expect(payments.record).not.toHaveBeenCalled();
       expect(entitlements.applyPlan).not.toHaveBeenCalled();
     });
-  });
-
-  it.each([
-    ['a plan from another family', orgPlan],
-    ['a free plan from another family', { ...freeStudentPlan, forAccountType: 'educator' }],
-  ])('rejects %s with FORBIDDEN before the price check', async (_label, plan) => {
-    mockPlan(plan);
-
-    const result = await service.handleWebhook(event, AccountType.STUDENT, 'u-1');
-
-    expect(result).toEqual(failure('FORBIDDEN'));
-    expect(payments.record).not.toHaveBeenCalled();
-    expect(entitlements.applyPlan).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -245,14 +273,14 @@ describe('MockStripeService', () => {
     vi.mocked(payments.record).mockResolvedValue(
       success({
         outcome: 'duplicate',
-        existing: { userId: 'u-1', organizationId: null, planKey: 'spark' },
+        existing: { userId: 'u-1', organizationId: null, planKey: 'plus' },
       }),
     );
 
     const result = await service.handleWebhook(event, AccountType.STUDENT, 'u-1');
 
     expect(result).toEqual(success(undefined));
-    expect(entitlements.applyPlan).toHaveBeenCalledWith({ type: 'user', userId: 'u-1' }, 'spark');
+    expect(entitlements.applyPlan).toHaveBeenCalledWith({ type: 'user', userId: 'u-1' }, 'plus');
   });
 
   it.each([
@@ -260,14 +288,14 @@ describe('MockStripeService', () => {
       'another owner',
       {
         outcome: 'duplicate' as const,
-        existing: { userId: 'victim', organizationId: null, planKey: 'spark' },
+        existing: { userId: 'victim', organizationId: null, planKey: 'plus' },
       },
     ],
     [
       'another plan',
       {
         outcome: 'duplicate' as const,
-        existing: { userId: 'u-1', organizationId: null, planKey: 'ace' },
+        existing: { userId: 'u-1', organizationId: null, planKey: 'pro' },
       },
     ],
     [
@@ -294,5 +322,128 @@ describe('MockStripeService', () => {
     expect(result).toEqual(failure('INTERNAL_SERVER'));
     expect(payments.record).not.toHaveBeenCalled();
     expect(entitlements.applyPlan).not.toHaveBeenCalled();
+  });
+
+  describe('seat pool completion (#1511)', () => {
+    const poolEvent = {
+      ...event,
+      plan_id: 'ai_lite',
+      org_id: 'org-1',
+      kind: 'pool' as const,
+      quantity: 3,
+    };
+
+    it('records price × seats, writes the pool and the mirror, and never applies a plan', async () => {
+      mockPlan(poolPlan);
+
+      const result = await service.handleWebhook(poolEvent, AccountType.MANAGER, 'u-1');
+
+      expect(result).toEqual(success(undefined));
+      expect(payments.record).toHaveBeenCalledWith({
+        provider: 'mock',
+        userId: 'u-1',
+        organizationId: 'org-1',
+        planKey: 'ai_lite',
+        planName: 'StudiQ AI Lite',
+        amount: 1999 * 3,
+        currency: 'PLN',
+        sessionId: 's-1',
+      } satisfies PaymentHistoryInput);
+      expect(pools.recordPoolPurchase).toHaveBeenCalledWith({
+        organizationId: 'org-1',
+        purchaserUserId: 'u-1',
+        planKey: 'ai_lite',
+        quantity: 3,
+        sessionId: 's-1',
+        livemode: false,
+      });
+      expect(entitlements.applyPlan).not.toHaveBeenCalled();
+    });
+
+    it('keeps a replay idempotent without applying a plan', async () => {
+      mockPlan(poolPlan);
+      vi.mocked(payments.record).mockResolvedValueOnce(
+        success({
+          outcome: 'duplicate',
+          existing: { userId: 'u-1', organizationId: 'org-1', planKey: 'ai_lite' },
+        }),
+      );
+
+      const result = await service.handleWebhook(poolEvent, AccountType.MANAGER, 'u-1');
+
+      expect(result).toEqual(success(undefined));
+      expect(pools.recordPoolPurchase).toHaveBeenCalledTimes(1);
+      expect(entitlements.applyPlan).not.toHaveBeenCalled();
+    });
+
+    it('refuses a session id owned by another purchase before the pool write', async () => {
+      mockPlan(poolPlan);
+      vi.mocked(payments.record).mockResolvedValueOnce(
+        success({
+          outcome: 'duplicate',
+          existing: { userId: 'victim', organizationId: 'org-1', planKey: 'ai_lite' },
+        }),
+      );
+
+      const result = await service.handleWebhook(poolEvent, AccountType.MANAGER, 'u-1');
+
+      expect(result).toEqual(failure('CONFLICT'));
+      expect(pools.recordPoolPurchase).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['missing', undefined],
+      ['zero', 0],
+      ['negative', -2],
+      ['fractional', 1.5],
+    ])('rejects a %s seat count', async (_label, quantity) => {
+      mockPlan(poolPlan);
+
+      const result = await service.handleWebhook(
+        { ...poolEvent, quantity },
+        AccountType.MANAGER,
+        'u-1',
+      );
+
+      expect(result).toEqual(failure('BAD_REQUEST'));
+      expect(payments.record).not.toHaveBeenCalled();
+      expect(pools.recordPoolPurchase).not.toHaveBeenCalled();
+    });
+
+    it('refuses a plan that is not sold as a seat pool', async () => {
+      mockPlan(studentPlan);
+
+      const result = await service.handleWebhook(
+        { ...poolEvent, plan_id: 'plus' },
+        AccountType.MANAGER,
+        'u-1',
+      );
+
+      expect(result).toEqual(failure('BAD_REQUEST'));
+      expect(pools.recordPoolPurchase).not.toHaveBeenCalled();
+    });
+
+    it('requires the org the seats are bought for', async () => {
+      mockPlan(poolPlan);
+
+      const result = await service.handleWebhook(
+        { ...poolEvent, org_id: undefined },
+        AccountType.MANAGER,
+        'u-1',
+      );
+
+      expect(result).toEqual(failure('FORBIDDEN'));
+      expect(pools.recordPoolPurchase).not.toHaveBeenCalled();
+    });
+
+    it('requires org.billing.manage in that org', async () => {
+      mockPlan(poolPlan);
+      vi.mocked(rules.canManageBilling).mockResolvedValueOnce(success(false));
+
+      const result = await service.handleWebhook(poolEvent, AccountType.MANAGER, 'u-1');
+
+      expect(result).toEqual(failure('FORBIDDEN'));
+      expect(pools.recordPoolPurchase).not.toHaveBeenCalled();
+    });
   });
 });

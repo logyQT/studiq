@@ -4,34 +4,52 @@ import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 import { firstCall } from '#test/mocks/recorded';
 import { readQuestionKeys } from '@studiq/server/lib/question-keys';
+import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 
 vi.mock('@studiq/server/lib/authz', () => ({
   accessibleFilter: vi.fn().mockResolvedValue({}),
   Permission: {
     QUESTION_READ: 'question.read' as const,
     QUESTION_UPDATE: 'question.update' as const,
+    TOPIC_READ: 'topic.read' as const,
   },
 }));
 
 /**
- * The key seam (#1170): whether a row may carry the key is decided here, and the key itself is
- * read with the service role. Unit tests switch the decision per test and never touch a
- * database.
+ * The key seam (#1170/#1180): whether a row may carry the key is decided here, and the key itself is
+ * read with the service role. Unit tests switch the decision per test, seed the stored key per id
+ * and never touch a database.
  */
-const keyAccess = vi.hoisted(() => ({ canReadQuestionKey: vi.fn(() => false) }));
+const keyAccess = vi.hoisted(() => ({
+  canReadQuestionKey: vi.fn(() => false),
+  byId: new Map<
+    string,
+    { explanation: string | null; modelAnswer: string | null; correctOptionIds: string[] }
+  >(),
+}));
 vi.mock('@studiq/server/lib/question-keys', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@studiq/server/lib/question-keys')>()),
   canReadQuestionKey: keyAccess.canReadQuestionKey,
   readQuestionKeys: vi.fn((ids: readonly string[]) => {
-    const keys = new Map<string, { explanation: string | null; correctOptionIds: string[] }>();
+    const keys = new Map<
+      string,
+      { explanation: string | null; modelAnswer: string | null; correctOptionIds: string[] }
+    >();
     for (const id of ids) {
-      keys.set(id, { explanation: `explanation-${id}`, correctOptionIds: ['ans-2'] });
+      keys.set(
+        id,
+        keyAccess.byId.get(id) ?? {
+          explanation: `explanation-${id}`,
+          modelAnswer: `model-answer-${id}`,
+          correctOptionIds: ['ans-2'],
+        },
+      );
     }
     return Promise.resolve(keys);
   }),
 }));
 
-vi.mock('@studiq/server/services/limits.resolver', () => ({
+vi.mock('@studiq/server/services/limits', () => ({
   limitsResolver: { checkLimit: vi.fn().mockResolvedValue(undefined) },
 }));
 
@@ -113,6 +131,7 @@ describe('QuestionService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
+    keyAccess.byId.clear();
     sealState.seal.ids = new Set();
     sealState.seal.bankId = new Map();
     sealState.seal.closesAt = new Map();
@@ -155,7 +174,6 @@ describe('QuestionService', () => {
         {
           type: 'mcq',
           content: 'Q1',
-          difficulty: 'easy',
           answers: [{ content: 'A1', isCorrect: true, orderIndex: 0 }],
         },
         ctx,
@@ -164,6 +182,24 @@ describe('QuestionService', () => {
       expect(result.success).toBe(true);
       expect(result.data).toBeDefined();
       expect(mock.from).toHaveBeenCalledWith('questions');
+    });
+
+    it('never asks PostgREST for `*` on questions (#1173)', async () => {
+      // `select()` after an insert is `*`, and `*` needs SELECT on the revoked `model_answer`:
+      // the write would answer 403 instead of creating the item.
+      const countChain = chain([], 0);
+      const insertChain = chain({ id: 'q-1' });
+      mock.from.mockReturnValueOnce(countChain);
+      mock.from.mockReturnValueOnce(insertChain);
+      mock.from.mockReturnValueOnce(chain(null));
+
+      await service.create({ type: 'open', content: 'Q1', answers: [] }, ctx);
+
+      expect(countChain.select).toHaveBeenCalledWith(
+        'id',
+        expect.objectContaining({ count: 'exact' }),
+      );
+      expect(insertChain.select).toHaveBeenCalledWith('id');
     });
 
     it('counts only the caller content in the active org (#233)', async () => {
@@ -220,6 +256,7 @@ describe('QuestionService', () => {
       const mockQuestion = { id: 'q-topic', type: 'mcq', content: 'Q1' };
 
       mock.from.mockReturnValueOnce(chain([], 0));
+      mock.from.mockReturnValueOnce(chain([{ id: 't-1' }])); // readable topics
       mock.from.mockReturnValueOnce(chain(mockQuestion));
       mock.from.mockReturnValueOnce(chain(null));
       mock.from.mockReturnValueOnce(chain(null));
@@ -253,6 +290,27 @@ describe('QuestionService', () => {
       expect(mock.from).toHaveBeenCalledWith('question_topic_assignments');
     });
 
+    it('refuses an unreadable topic and writes no question (#1541)', async () => {
+      const writes = chain({ id: 'q-new' });
+      mock.from.mockReturnValueOnce(chain([], 0));
+      mock.from.mockReturnValueOnce(chain([{ id: 't-1' }]));
+      mock.from.mockReturnValue(writes);
+
+      const result = await service.create(
+        {
+          bankId: '00000000-0000-4000-8020-000000000001',
+          type: 'mcq',
+          content: 'Q1',
+          topicIds: ['t-1', 't-x'],
+          answers: [{ content: 'A1', isCorrect: true, orderIndex: 0 }],
+        },
+        ctx,
+      );
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(writes.insert).not.toHaveBeenCalled();
+    });
+
     it('returns INTERNAL_SERVER when insert fails', async () => {
       mock.from.mockReturnValueOnce(chain([], 0));
       mock.from.mockReturnValue({
@@ -267,7 +325,6 @@ describe('QuestionService', () => {
         {
           type: 'mcq',
           content: 'Q1',
-          difficulty: 'easy',
           answers: [{ content: 'A1', isCorrect: true, orderIndex: 0 }],
         },
         ctx,
@@ -295,6 +352,7 @@ describe('QuestionService', () => {
             content: 'Q1',
             question_answers: [],
             explanation: 'explanation-q-1',
+            model_answer: 'model-answer-q-1',
             topics: [],
           },
         ],
@@ -336,12 +394,14 @@ describe('QuestionService', () => {
     it('filters by bankId when provided', async () => {
       const questions = [{ id: 'q-1', content: 'Q1' }];
 
-      mock.from.mockReturnValue(chain(questions));
+      const listChain = chain(questions);
+      mock.from.mockReturnValue(listChain);
 
       const result = await service.list(ctx, { bankId: 'bank-1' });
 
       expect(result.success).toBe(true);
       expect(result.data).toEqual([{ id: 'q-1', content: 'Q1', topics: [] }]);
+      expect(listChain.eq).toHaveBeenCalledWith('bank_id', 'bank-1');
     });
 
     it('flattens topic assignments into topics and drops unreadable ones', async () => {
@@ -450,9 +510,29 @@ describe('QuestionService', () => {
   });
 
   describe('update', () => {
+    // The authoring rules judge the merged item, so every update first reads the stored one. The
+    // stored explanation and model answer are not selectable through the caller's client (#1180,
+    // #1173): they come from the key reader, so the tests seed that copy.
+    const CURRENT = {
+      type: 'mcq',
+      question_answers: [{ id: 'ans-1', content: 'A' }],
+    };
+    const STORED_EXPLANATION =
+      'Cztery jest poprawne, bo dodanie dwóch jedynek daje dokładnie cztery, a nie pięć — to pierwszy krok do dodawania.';
+
+    beforeEach(() => {
+      keyAccess.byId.set('q-1', {
+        explanation: STORED_EXPLANATION,
+        modelAnswer: 'model-answer-q-1',
+        correctOptionIds: [],
+      });
+    });
+
     it('updates question and returns it', async () => {
       const updated = { id: 'q-1', content: 'Updated' };
+      const stored = chain(CURRENT);
 
+      mock.from.mockReturnValueOnce(stored);
       mock.from.mockReturnValueOnce(chain(updated));
       mock.from.mockReturnValueOnce(chain(updated));
 
@@ -460,6 +540,108 @@ describe('QuestionService', () => {
 
       expect(result.success).toBe(true);
       expect(result.data).toBeDefined();
+      // The stored item is read without the explanation: a user-session select of it is refused at
+      // the database boundary (#1180).
+      expect(firstCall(stored.select)[0]).not.toContain('explanation');
+    });
+
+    it('refuses an update that leaves a choice item without a usable explanation (R16)', async () => {
+      // The stored item is legacy (no explanation) and the patch does not resend one: the merged
+      // item is what R16 judges, so the update is a 422 with the field path, not a silent save.
+      keyAccess.byId.set('q-1', {
+        explanation: null,
+        modelAnswer: null,
+        correctOptionIds: [],
+      });
+      mock.from.mockReturnValueOnce(chain({ type: 'mcq', question_answers: [{ content: 'A' }] }));
+
+      const result = await service.update('q-1', { content: 'Updated' }, ctx);
+
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toBe('UNPROCESSABLE_ENTITY');
+        expect(result.details?.[0]?.path).toEqual(['explanation']);
+        expect(result.details?.[0]?.message).toBe(ValidationErrorCode.EXPLANATION_REQUIRED);
+      }
+    });
+
+    it('judges a renamed option against the untouched explanation (R17)', async () => {
+      // The patch only renames an option; the stored explanation is what now quotes it.
+      keyAccess.byId.set('q-1', {
+        explanation:
+          'Warszawa jest stolicą Polski od 1596 roku, więc wybór wynika z historii kraju i z przeniesienia stolicy.',
+        modelAnswer: null,
+        correctOptionIds: [],
+      });
+      mock.from.mockReturnValueOnce(
+        chain({ type: 'mcq', question_answers: [{ id: 'ans-1', content: 'Kraków' }] }),
+      );
+
+      const result = await service.update(
+        'q-1',
+        { answers: [{ content: 'Warszawa jest stolicą Polski', isCorrect: true, orderIndex: 0 }] },
+        ctx,
+      );
+
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.details?.[0]?.message).toBe(ValidationErrorCode.EXPLANATION_QUOTES_OPTION);
+      }
+    });
+
+    it('judges a patch that omits the model answer against the stored one (R16)', async () => {
+      // `model_answer` is revoked from `authenticated`, so a caller cannot resend what it cannot
+      // read: renaming an open item must not demand its answer back.
+      const updated = { id: 'q-1', content: 'Updated' };
+
+      mock.from.mockReturnValueOnce(chain({ type: 'open', question_answers: [] }));
+      mock.from.mockReturnValueOnce(chain(updated));
+      mock.from.mockReturnValueOnce(chain(updated));
+
+      const result = await service.update('q-1', { content: 'Updated' }, ctx);
+
+      expect(result.success).toBe(true);
+      expect(readQuestionKeys).toHaveBeenCalledWith(['q-1']);
+    });
+
+    it('refuses an open-item update that clears the model answer (R16)', async () => {
+      mock.from.mockReturnValueOnce(chain({ type: 'open', question_answers: [] }));
+
+      const result = await service.update('q-1', { modelAnswer: '' }, ctx);
+
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.details?.[0]?.path).toEqual(['modelAnswer']);
+        expect(result.details?.[0]?.message).toBe(ValidationErrorCode.MODEL_ANSWER_REQUIRED);
+      }
+    });
+
+    it('refuses a new unreadable topic before any write (#1541)', async () => {
+      const writes = chain({ id: 'q-1' });
+      mock.from.mockReturnValueOnce(chain(CURRENT));
+      mock.from.mockReturnValueOnce(chain([])); // readable topics
+      mock.from.mockReturnValueOnce(chain([])); // links the question has
+      mock.from.mockReturnValue(writes);
+
+      const result = await service.update('q-1', { content: 'New', topicIds: ['t-x'] }, ctx);
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(writes.update).not.toHaveBeenCalled();
+      expect(writes.delete).not.toHaveBeenCalled();
+      expect(writes.insert).not.toHaveBeenCalled();
+    });
+
+    it('keeps an unreadable topic that the question already has (#1541)', async () => {
+      const writes = chain({ id: 'q-1', question_answers: [], question_topic_assignments: [] });
+      mock.from.mockReturnValueOnce(chain(CURRENT));
+      mock.from.mockReturnValueOnce(chain([]));
+      mock.from.mockReturnValueOnce(chain([{ question_id: 'q-1', topic_id: 't-x' }]));
+      mock.from.mockReturnValue(writes);
+
+      const result = await service.update('q-1', { topicIds: ['t-x'] }, ctx);
+
+      expect(result.success).toBe(true);
+      expect(writes.insert).toHaveBeenCalledWith([{ question_id: 'q-1', topic_id: 't-x' }]);
     });
 
     it('returns FORBIDDEN when question not owned by user', async () => {
@@ -475,11 +657,16 @@ describe('QuestionService', () => {
       const updated = { id: 'q-1', content: 'Updated', type: 'open' };
       const optionsChain = chain(null);
 
+      mock.from.mockReturnValueOnce(chain(CURRENT));
       mock.from.mockReturnValueOnce(chain(updated));
       mock.from.mockReturnValueOnce(optionsChain);
       mock.from.mockReturnValueOnce(chain(updated));
 
-      const result = await service.update('q-1', { type: 'open', answers: [] }, ctx);
+      const result = await service.update(
+        'q-1',
+        { type: 'open', answers: [], modelAnswer: 'Woda paruje, skrapla się i wraca jako opad.' },
+        ctx,
+      );
 
       expect(result.success).toBe(true);
       expect(mock.from).toHaveBeenCalledWith('question_options');
@@ -490,6 +677,7 @@ describe('QuestionService', () => {
     it('updates question with answers replacement', async () => {
       const updated = { id: 'q-1', content: 'Updated' };
 
+      mock.from.mockReturnValueOnce(chain(CURRENT));
       mock.from.mockReturnValueOnce(chain(updated));
       mock.from.mockReturnValueOnce(chain(null));
       mock.from.mockReturnValueOnce(chain(null));
@@ -513,6 +701,7 @@ describe('QuestionService', () => {
       const updated = { id: 'q-1', content: 'Updated' };
       const updateChain = chain(updated);
 
+      mock.from.mockReturnValueOnce(chain(CURRENT));
       mock.from.mockReturnValueOnce(updateChain);
       mock.from.mockReturnValueOnce(chain(updated));
 
@@ -531,6 +720,7 @@ describe('QuestionService', () => {
       const updated = { id: 'q-1', content: 'Updated' };
       const updateChain = chain(updated);
 
+      mock.from.mockReturnValueOnce(chain(CURRENT));
       mock.from.mockReturnValueOnce(updateChain);
       mock.from.mockReturnValueOnce(chain(updated));
 
@@ -607,6 +797,7 @@ describe('QuestionService', () => {
         id: 'q-1',
         content: 'Q1',
         explanation: 'explanation-q-1',
+        model_answer: 'model-answer-q-1',
         question_answers: [
           { id: 'ans-1', content: 'A', order_index: 0, is_correct: false },
           { id: 'ans-2', content: 'B', order_index: 1, is_correct: true },

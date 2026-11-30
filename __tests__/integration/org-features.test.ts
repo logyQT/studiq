@@ -1,5 +1,6 @@
-import { AccountType, type RequestContext } from '@studiq/authz';
-import { LimitsResolver } from '@studiq/server/services/limits.resolver';
+import { AccountType, type RequestContext, SYSTEM_ROLE_TEMPLATES } from '@studiq/authz';
+import { EntitlementResolver } from '@studiq/server/services/entitlement.resolver';
+import postgres from 'postgres';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   useRealSupabase,
@@ -10,6 +11,18 @@ import { createTypedServiceClient } from '#test/integration/test-utils';
 import { createTestUser, type TestUserFixture } from '#test/helpers/test-user';
 
 const suiteId = crypto.randomUUID().slice(0, 8);
+
+/** The local stack's direct connection, for schema-shape assertions PostgREST cannot express. */
+function requireLocalDatabaseUrl(): string {
+  const raw = process.env.SUPABASE_DB_URL;
+  if (!raw) {
+    throw new Error(
+      'org-features needs SUPABASE_DB_URL to assert the legacy table is gone; run the suite ' +
+        'through `bun run env:run -- bun run test:integration`.',
+    );
+  }
+  return raw;
+}
 
 describe(`Org Features (trigger)`, () => {
   const PREFIX = 'of-test-org-';
@@ -56,7 +69,7 @@ describe(`Org Features (trigger)`, () => {
     ]);
   });
 
-  it('seeds permissions for all roles', async () => {
+  it('seeds the system-role permission matrix for all roles', async () => {
     const supabase = createTypedServiceClient();
 
     const { data: roles } = await supabase
@@ -68,95 +81,46 @@ describe(`Org Features (trigger)`, () => {
       (roles ?? []).map((r) => [r.name, r.id]),
     );
 
-    for (const [roleName, expectedScopeFn] of Object.entries({
-      admin: (_name: string): string => 'organization',
-      teacher: (_name: string): string => 'own',
-      member: (name: string): string => (name.endsWith('.read') ? 'group' : 'own'),
-    })) {
+    for (const [roleName, template] of Object.entries(SYSTEM_ROLE_TEMPLATES)) {
       const roleId = roleIds[roleName];
       if (!roleId) throw new Error(`[setup] org role ${roleName} not seeded`);
       const { data: perms } = await supabase
         .from('org_role_permissions')
-        .select('permission_name, scope')
+        .select('permission_key, scope')
         .eq('org_role_id', roleId);
 
-      expect(perms?.length).toBeGreaterThan(0);
-      for (const perm of perms ?? []) {
-        expect(perm.scope).toBe(expectedScopeFn(perm.permission_name));
-      }
+      const actual = Object.fromEntries((perms ?? []).map((p) => [p.permission_key, p.scope]));
+      expect(actual).toEqual(template.permissions);
     }
   });
 
-  it('seeds features for admin role from plan template', async () => {
-    const supabase = createTypedServiceClient();
+  it('writes no legacy role-feature state: the table is gone and the profile is the role layer', async () => {
+    const sql = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
+    try {
+      // ADR-0015 phase 7 (D19/D27): the revoke store was dropped with its four
+      // readers, so a fresh org cannot carry a per-role feature row at all.
+      const [{ table }] = await sql<{ table: string | null }[]>`
+        select to_regclass('public.org_role_features')::text as table
+      `;
+      expect(table).toBeNull();
 
-    const { data: adminRole } = await supabase
-      .from('org_roles')
-      .select('id')
-      .eq('organization_id', orgId)
-      .eq('name', 'admin')
-      .single();
-
-    const { data: features } = await supabase
-      .from('org_role_features')
-      .select('feature_key, is_enabled')
-      .eq('org_role_id', adminRole!.id);
-
-    // Admin should get all features from the default 'launch' plan
-    expect(features?.length).toBeGreaterThanOrEqual(5);
-    expect(features?.every((f) => f.is_enabled)).toBe(true);
-    expect(features?.map((f) => f.feature_key)).toContain('flashcards');
-    expect(features?.map((f) => f.feature_key)).toContain('group.manage');
-    expect(features?.map((f) => f.feature_key)).toContain('member.manage');
-  });
-
-  it('seeds features for teacher role excluding member.manage and role.builder', async () => {
-    const supabase = createTypedServiceClient();
-
-    const { data: teacherRole } = await supabase
-      .from('org_roles')
-      .select('id')
-      .eq('organization_id', orgId)
-      .eq('name', 'teacher')
-      .single();
-
-    const { data: features } = await supabase
-      .from('org_role_features')
-      .select('feature_key, is_enabled')
-      .eq('org_role_id', teacherRole!.id);
-
-    const featureKeys = features?.map((f) => f.feature_key) ?? [];
-    expect(featureKeys).toContain('flashcards');
-    expect(featureKeys).toContain('group.manage');
-    expect(featureKeys).not.toContain('member.manage');
-    expect(featureKeys).not.toContain('role.builder');
-    expect(features?.every((f) => f.is_enabled)).toBe(true);
-  });
-
-  it('seeds features for member role limited to basic features', async () => {
-    const supabase = createTypedServiceClient();
-
-    const { data: memberRole } = await supabase
-      .from('org_roles')
-      .select('id')
-      .eq('organization_id', orgId)
-      .eq('name', 'member')
-      .single();
-
-    const { data: features } = await supabase
-      .from('org_role_features')
-      .select('feature_key, is_enabled')
-      .eq('org_role_id', memberRole!.id);
-
-    const featureKeys = features?.map((f) => f.feature_key) ?? [];
-    // launch plan includes flashcards, quiz, documents
-    expect(featureKeys).toEqual(['flashcards', 'quiz', 'documents']);
-    expect(features?.every((f) => f.is_enabled)).toBe(true);
+      // The surviving half: the role layer is the profile column the trigger
+      // writes, so the absence above is not a vacuously empty schema.
+      const [{ profile }] = await sql<{ profile: string }[]>`
+        select entitlement_profile as profile
+        from public.org_roles
+        where organization_id = ${orgId}
+          and name = 'member'
+      `;
+      expect(profile).toBe('learner');
+    } finally {
+      await sql.end();
+    }
   });
 
   it('derives org limits from plan_limits (no snapshot)', async () => {
     const supabase = createTypedServiceClient();
-    const resolver = new LimitsResolver(() => Promise.resolve(supabase));
+    const resolver = new EntitlementResolver(() => Promise.resolve(supabase));
 
     // The org defaults to the 'launch' plan. Limits are no longer copied into
     // an org_limits snapshot (#229) — they resolve live from the plan template.
@@ -181,7 +145,7 @@ describe(`Org Features (trigger)`, () => {
       accountType: AccountType.STUDENT,
       activeOrgId: orgId,
       orgRoleId: adminRole.id,
-      url: '/api/v1/features/me',
+      url: '/api/v1/me/entitlements',
       method: 'GET',
       groupIds: [],
       permissionScopes: {},
@@ -189,14 +153,15 @@ describe(`Org Features (trigger)`, () => {
 
     // base (personal) = 100/50/10 and launch (org) = 100/50/10, so the values
     // are unchanged — the point is that they resolve from the live plan.
-    await expect(resolver.getEffectiveLimit(ctx, 'max_flashcards')).resolves.toBe(100);
-    await expect(resolver.getEffectiveLimit(ctx, 'max_questions')).resolves.toBe(50);
-    await expect(resolver.getEffectiveLimit(ctx, 'max_decks')).resolves.toBe(10);
+    const { limits } = await resolver.resolveEntitlements(ctx);
+    expect(limits.max_flashcards).toBe(100);
+    expect(limits.max_questions).toBe(50);
+    expect(limits.max_decks).toBe(10);
   });
 
   it('resolves the org plan for a member even when ctx.orgRoleId is null', async () => {
     const supabase = createTypedServiceClient();
-    const resolver = new LimitsResolver(() => Promise.resolve(supabase));
+    const resolver = new EntitlementResolver(() => Promise.resolve(supabase));
 
     // The org_members row — not the ctx role id — decides the org branch, so a
     // member whose ctx lost its role id must still resolve the org plan.
@@ -220,14 +185,15 @@ describe(`Org Features (trigger)`, () => {
       accountType: AccountType.STUDENT,
       activeOrgId: orgId,
       orgRoleId: null,
-      url: '/api/v1/features/me',
+      url: '/api/v1/me/entitlements',
       method: 'GET',
       groupIds: [],
       permissionScopes: {},
     };
 
-    await expect(resolver.getEffectiveLimit(ctx, 'max_flashcards')).resolves.toBe(100);
-    await expect(resolver.getEffectiveLimit(ctx, 'max_questions')).resolves.toBe(50);
-    await expect(resolver.getEffectiveLimit(ctx, 'max_decks')).resolves.toBe(10);
+    const { limits } = await resolver.resolveEntitlements(ctx);
+    expect(limits.max_flashcards).toBe(100);
+    expect(limits.max_questions).toBe(50);
+    expect(limits.max_decks).toBe(10);
   });
 });

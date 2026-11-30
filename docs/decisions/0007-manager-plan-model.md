@@ -43,8 +43,8 @@ and the limits resolver did not honour that decision.
    per-member (`scope: 'user'`) limit keys.
 4. `/me/plan` is unchanged: active organization's plan for a manager, personal
    plan otherwise.
-5. `/pricing/org` badges the current plan from `/me/plan` for managers (and keeps
-   `/me/personal-plan` for students/educators).
+5. `/pricing?audience=organization` badges the current plan from `/me/plan` for
+   managers (and keeps `/me/personal-plan` for students/educators).
 6. `getPersonalPlan` never reports a paid organization plan as a manager's
    personal plan; legacy rows that still hold one resolve to the free manager
    tier.
@@ -103,3 +103,27 @@ preserves the purchase context if a reset is ever wanted.
 - `packages/server/src/services/subscription-plan.service.ts`
 - `apps/web/src/app/(frontend)/pricing/_components/pricing-content.tsx`
 - `docs/limits.md`, `docs/plans/archive/seat-based-licensing.md`
+
+## 2026-11-26 — the plan cleanup restores this decision
+
+B1 (#1193) briefly made the rule above apply to the **organization** ladder
+only, and gave a manager a personal tier from the one Free / Plus / Pro / Max
+ladder. The cleanup reverses that part:
+
+- A manager holds **no** personal plan. `profiles.personal_plan_key` is
+  nullable; `handle_new_user()` mints `free` (`free` / `plus` / `pro` / `max`
+  replaced `base` / `spark` / `ace` / `pro`) only for a student or an educator,
+  and NULL for a manager.
+- `resolveApplicablePlan` refuses a personal plan for `account_type = 'manager'`;
+  a manager buys only an organization plan, for an organization where they hold
+  `org.billing.manage` (the Admin role).
+- The individual pricing and upgrade surfaces print no personal purchase or
+  change action for a manager, and `/app` and `/edu` billing/upgrade send a
+  manager to `/manage`.
+- The organization ladder and `launch` are unchanged: an organization purchase
+  still writes only `organizations.plan`, and `/me/plan` in an active
+  organization still shows the organization's plan for its billing contact.
+- The plan `audience` dimension is gone: the column is dropped, and no reader,
+  writer or checkout reads a plan's persona.
+- Outside every organization a manager resolves no plan, so user-scope limits
+  are `0`. `/me/personal-plan` answers NOT_FOUND because there is no row.

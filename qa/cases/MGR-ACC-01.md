@@ -7,6 +7,11 @@
 - prereqs: none
 - source: StudiQ Dokument Testera v1.3
 
+## Amendment (2026-11-26, B2 #1493)
+
+`/manage/upgrade` lists the four organization plans — Launch / Team / Hub / Campus. One card per
+catalogue row remains the assertion.
+
 ## Prerequisite (verbatim)
 
 M1. W kodzie istnieje tylko strona /manage/billing – brak /manage/account i /manage/upgrade.
@@ -57,7 +62,7 @@ bun scripts/qa-tenant.ts MGR-ACC-01 --fresh   # new org + users per independent 
   a negative assertion instead of a positive one.
 - „Wybierz plan” → `/manage/upgrade`: heading „Rozwiń swój plan” + subtitle „Wybierz
   plan odpowiedni dla Twoich potrzeb”, one card per plan from
-  `/api/v1/subscription-plans?for=manager` (StudiQ Launch / Team / Hub / Campus), each
+  `/api/v1/subscription-plans?scope=organization` (StudiQ Launch / Team / Hub / Campus), each
   with its price, feature list and a CTA. Nothing is clicked there: the CTAs start a
   simulated checkout.
 - „Konto” → `/manage/account`: heading „Konto”, cards „Zdjęcie profilowe”, „Nazwa”
@@ -67,12 +72,22 @@ bun scripts/qa-tenant.ts MGR-ACC-01 --fresh   # new org + users per independent 
   disabled while the fields are empty). This is the screen the case reports missing.
 - „Płatności” → `/manage/billing`: heading „Rozliczenia”, card „Aktualny plan” with the
   „Plan uczelniany” description, the current plan name as a badge (`/api/v1/me/plan`
-  resolves the active organization's plan) and the „Kontakt z handlowcem” mailto link —
+  resolves the active organization's plan; since 6d the badge names every layer of the
+  union, see the 6d note below) and the „Kontakt z handlowcem” mailto link —
   the only action of the simulated billing module.
-- Comparison path (last bullet of the case): the same menu routes by account type. The
-  teacher's „Konto” goes to `/edu/account`, the student's to `/app/account`.
+- Comparison path (last bullet of the case): the same menu uses the caller's area. The
+  teacher's „Konto” goes to `/edu/account`, the student's to `/app/account` (the area
+  comes from the active org's permissions, ADR-0015 §7.1).
 - Environment caveat: the shared app answered `/edu/upgrade` with a redirect to
   `/checkout?plan_id=teacher_license` — the pre-#631 behaviour, i.e. the running build
   predates that fix even though `qa-suite` contains it. The teacher/student leg of this
   case therefore only covers the account screen (the student's `/app/upgrade` renders
   normally, but a per-role asymmetry is not worth encoding).
+
+> **2026-11-25 (6d).** The billing badge now names every layer of `/me/plan`'s
+> union, so a manager's plan reads „StudiQ Launch (organizacja) + StudiQ Free
+> (plan osobisty)” — the personal `free` layer is part of a manager's plan. The
+> spec therefore asserts the org layer's catalogue name as a substring of
+> `[data-plan-union]` instead of pinning the badge's whole text; the walk bullet's
+> „the current plan name as a badge” is that org layer, and its 6d parenthetical
+> records the union.

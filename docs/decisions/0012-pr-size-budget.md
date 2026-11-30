@@ -40,6 +40,10 @@ shell, YAML and SQL checks were only in CodeRabbit.
    `XS`/`S`/`M` boundaries are absolute (10/50/200), so `L` only appears when
    the limit is above 200.
 4. **`scripts/pr` applies the same size label at creation.**
+
+   > **Amended 2026-11-25 (#1386).** `scripts/pr` applies no label. The workflow
+   > in point 3 labels every pull request, so the second label step added nothing.
+
 5. **Advisory first.** Over-budget labels are informational until the repository
    variable `PR_SIZE_ENFORCE=true` is set; then the job fails unless the PR
    carries `size:exception`. The budget is the `PR_SIZE_LIMIT` repository
@@ -80,8 +84,10 @@ shell, YAML and SQL checks were only in CodeRabbit.
 
 ## Follow-ups
 
-- Add shellcheck, actionlint and squawk to the `checks` job (changed-file
-  scoped) or to a local `bun run review` command — tracked in #1100.
+- **Landed in #1100.** shellcheck, actionlint and squawk run on a branch's
+  changed shell files, workflows and migrations, from the `checks` job and
+  from `bun run review:changed`. `.squawk.toml` holds the rule set;
+  [docs/ci.md](../ci.md#changed-file-checks) explains both.
 - Collect ~20 recent CodeRabbit findings and encode the recurring deterministic
   ones as `scripts/check-*.ts` rules; do not add semgrep/ast-grep wholesale.
 - Revisit the limit after a few weeks of data: 400 reviewable lines is the

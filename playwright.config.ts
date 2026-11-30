@@ -1,5 +1,14 @@
 import { devices } from '@playwright/test';
+import { resolveE2eApp } from '#test/helpers/e2e-app-url';
 import { defineSuiteConfig, e2eWorkers } from './playwright/base';
+
+/**
+ * The app this suite tests — this checkout's leased URL, never a hardcoded
+ * `:3000` (#1601). Resolved leniently here: knip's Playwright plugin loads this
+ * config, so the refusal belongs to `globalSetup`, and Playwright starts no
+ * server at all. The `env` tool owns the app lifecycle.
+ */
+const app = resolveE2eApp();
 
 /**
  * See https://playwright.dev/docs/test-configuration.
@@ -20,7 +29,7 @@ export default defineSuiteConfig({
   reporter: 'html',
 
   use: {
-    baseURL: 'http://localhost:3000',
+    baseURL: app?.url,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
   },
@@ -34,20 +43,4 @@ export default defineSuiteConfig({
       ? [{ name: 'webkit', use: { ...devices['Desktop Safari'] } }]
       : []),
   ],
-
-  // Production build, never `bun dev`: the dev server compiles on demand, so a
-  // cold route change can blow past a spec's action timeout, and under parallel
-  // workers it is the difference between a real failure and a timeout. The
-  // build is a no-op (~1 s) when nothing changed.
-  webServer:
-    process.env.E2E_SKIP_WEB_WS === '1'
-      ? []
-      : [
-          {
-            command: 'bun run build && bun run start',
-            url: 'http://localhost:3000',
-            reuseExistingServer: !process.env.CI,
-            timeout: 300 * 1000,
-          },
-        ],
 });

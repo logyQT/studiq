@@ -6,8 +6,15 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
-import { useApiMutation, useApiQuery } from '@/hooks/use-api';
-import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
+import {
+  focusSheetTitle,
+  GradingNavigation,
+  GradingShortcutsPanel,
+  SHEET_TITLE_DESCRIPTION_ID,
+} from '@/components/assignments/grading-navigation';
+import { useApiQuery } from '@/hooks/use-api';
+import { useAssignmentBreadcrumb } from '@/hooks/use-assignment-breadcrumb';
+import { useGradeAnswerMutation } from '@/hooks/use-grade-mutation';
 import {
   type GradeDraft,
   exceedsGradeMax,
@@ -22,7 +29,8 @@ interface StudentAnswers {
   score: number;
   total_questions: number;
   total_points: number | null;
-  graded_at: string | null;
+  /** Derived from the served items (#1069): nothing left for a teacher to grade. */
+  graded: boolean;
   quiz_attempt_questions: Array<{
     question_id: string;
     order_index: number;
@@ -33,6 +41,7 @@ interface StudentAnswers {
       content: string;
       type: string;
       explanation: string | null;
+      model_answer?: string | null;
       question_answers: Array<{
         id: string;
         content: string;
@@ -56,7 +65,16 @@ interface StudentAnswers {
   }>;
 }
 
+/**
+ * One sheet per attempt. The drafts are keyed by question, and every attempt shares the
+ * questions, so a move to another attempt must start with empty state (#1354).
+ */
 export default function StudentGradingClient() {
+  const { studentId } = useParams<{ studentId: string }>();
+  return <GradingSheet key={studentId} />;
+}
+
+function GradingSheet() {
   // The folder segment is `[studentId]`; the value it carries is the attempt id (#1062).
   const { id, studentId } = useParams<{ id: string; studentId: string }>();
   const t = useTranslations('EduGradingPage');
@@ -67,34 +85,9 @@ export default function StudentGradingClient() {
     url: `/api/v1/teacher/assignments/${id}/results/${studentId}`,
   });
 
-  // Same query key as the detail page, so in-app navigation is a cache hit.
-  const { data: assignment } = useApiQuery<{ title: string }>({
-    queryKey: assignmentKeys.detail(id),
-    url: `/api/v1/teacher/assignments/${id}`,
-  });
+  useAssignmentBreadcrumb(id);
 
-  // The assignment title is the breadcrumb label; the raw UUID must never render.
-  useBreadcrumbLabel(id, assignment?.title);
-
-  const gradeMutation = useApiMutation({
-    mutationFn: async ({
-      questionId,
-      points,
-      feedback,
-    }: {
-      questionId: string;
-      points: number;
-      feedback: string;
-    }) => {
-      const res = await fetch(`/api/v1/teacher/assignments/${id}/results/${studentId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questionId, points, feedback }),
-      });
-      if (!res.ok) throw new Error(t('grade_failed'));
-    },
-    invalidateKeys: assignmentKeys.gradingInvalidations(id),
-  });
+  const gradeMutation = useGradeAnswerMutation(id, t('grade_failed'));
 
   const getGrade = (questionId: string) =>
     resolveGradeDraft(
@@ -113,7 +106,16 @@ export default function StudentGradingClient() {
     const g = getGrade(questionId);
     const points = parseGradePoints(g.points);
     if (points === null || exceedsGradeMax(points, maxPoints)) return;
-    await gradeMutation.mutateAsync({ questionId, points, feedback: g.feedback });
+    try {
+      await gradeMutation.mutateAsync({
+        attemptId: studentId,
+        questionId,
+        points,
+        feedback: g.feedback,
+      });
+    } catch {
+      // Handled via gradeMutation.onError
+    }
   };
 
   const getImages = (questionId: string) => {
@@ -144,15 +146,26 @@ export default function StudentGradingClient() {
         </Link>
       </div>
 
+      <GradingNavigation assignmentId={id} attemptId={studentId} />
+
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">{t('title')}</h1>
+          <h1
+            ref={focusSheetTitle}
+            tabIndex={-1}
+            aria-describedby={SHEET_TITLE_DESCRIPTION_ID}
+            className="text-2xl font-bold tracking-tight"
+          >
+            {t('title')}
+          </h1>
           <p className="text-sm text-muted-foreground">
             {t('score', {
               earned: attempt.score,
-              total: attempt.total_points || attempt.total_questions,
+              // `0` is a real denominator (a sheet of ungraded open items, R16); only a missing
+              // value falls back to the question count.
+              total: attempt.total_points ?? attempt.total_questions,
             })}
-            {attempt.graded_at && ` ${t('graded')}`}
+            {attempt.graded && ` ${t('graded')}`}
           </p>
         </div>
       </div>
@@ -217,6 +230,14 @@ export default function StudentGradingClient() {
                 {aq.question.explanation && (
                   <p className="text-xs text-muted-foreground bg-muted/50 p-2 rounded">
                     {t('explanation', { text: aq.question.explanation })}
+                  </p>
+                )}
+
+                {/* An open item has no key to explain, so the grader reads the model answer
+                    instead (#1173, R16). */}
+                {!isAutoGraded && aq.question.model_answer && (
+                  <p className="text-xs text-muted-foreground bg-muted/50 p-2 rounded">
+                    {t('model_answer', { text: aq.question.model_answer })}
                   </p>
                 )}
 
@@ -286,6 +307,8 @@ export default function StudentGradingClient() {
             );
           })}
       </div>
+
+      <GradingShortcutsPanel assignmentId={id} attemptId={studentId} />
     </div>
   );
 }

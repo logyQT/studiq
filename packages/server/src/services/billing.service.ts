@@ -1,25 +1,33 @@
-import { AccountType, type RequestContext } from '@studiq/authz';
+import { Permission, type RequestContext } from '@studiq/authz';
+import { hasPermission } from '@studiq/server/lib/authz';
 import { error as logError, warn as logWarn } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
 import {
   billingReadRepository,
   type BillingReadRepository,
 } from '@studiq/server/lib/payment/billing-read.repository';
-import { billingPath } from '@studiq/server/lib/payment/billing-paths';
+import { billingPath, personalBillingPath } from '@studiq/server/lib/payment/billing-paths';
 import { isCheckoutDisabled } from '@studiq/server/lib/payment/checkout-switch';
 import {
   resolveCheckoutOwner,
+  resolvePlanAssignment,
+  resolvePoolOwner,
   resolvePurchasablePlan,
+  resolvePurchasablePoolPlan,
 } from '@studiq/server/lib/payment/checkout-rules';
 import {
   changePlanIdempotencyKey,
   checkoutExpiresAt,
   checkoutIdempotencyKey,
+  poolCheckoutIdempotencyKey,
 } from '@studiq/server/lib/payment/checkout-timing';
 import type {
   BillingLocale,
+  ChangePlanPreview,
   ChangePlanResult,
+  ChangePlanSelection,
   CheckoutSessionResult,
+  CreateCheckoutSessionInput,
   PaymentDriver,
   PaymentGateway,
   PaymentOwner,
@@ -28,13 +36,16 @@ import type {
 } from '@studiq/server/lib/payment/payment-gateway';
 import { getPaymentGateway } from '@studiq/server/lib/payment/payment-gateway.factory';
 import {
+  type ActiveSubscription,
   type CatalogPlan,
+  type CustomerMapping,
   type StripeBillingRepository,
   stripeBillingRepository,
   validateListedPrice,
 } from '@studiq/server/lib/payment/stripe-repository';
 import { failure, isFailure, success, type ServiceResult } from '@studiq/server/lib/service-result';
 import { getSiteUrl } from '@studiq/server/lib/site-url';
+import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import {
   type SubscriptionPlanService,
   subscriptionPlanService,
@@ -94,9 +105,23 @@ export interface BillingSubscriptionView {
 
 const SUBSCRIBABLE_STATUSES = new Set(['active', 'trialing', 'past_due']);
 
-/** The owner is the authenticated context's, never the request body (#662 §9.2). */
-function ownerFromContext(ctx: RequestContext): PaymentOwner {
-  if (ctx.accountType === AccountType.MANAGER && ctx.activeOrgId) {
+/**
+ * The owner is the authenticated context's, never the request body (#662 §9.2).
+ *
+ * The org owner is chosen only when the caller holds `org.billing.manage` in
+ * the active org (operator decision 2026-11-22, ADR-0015 phase 5b): persona
+ * never decides, so a `student`/`educator` holding Admin or the Billing preset
+ * resolves the org owner, while a manager whose role lacks the key keeps
+ * reading only their personal row — an unprivileged member's personal
+ * subscription inside an org is not displaced. The `org.billing.manage` RLS
+ * branch on `billing_subscriptions` stays the data-plane boundary.
+ *
+ * `personal` is the `/app/billing` and `/edu/billing` surface: it always
+ * selects the caller's own row, even when they may bill the active org. The
+ * flag is a server-side literal, never an owner id from the client.
+ */
+function ownerFromContext(ctx: RequestContext, personal = false): PaymentOwner {
+  if (!personal && ctx.activeOrgId != null && hasPermission(ctx, Permission.ORG_BILLING_MANAGE)) {
     return {
       type: 'org',
       orgId: ctx.activeOrgId,
@@ -144,7 +169,10 @@ export class BillingService {
     gateway: PaymentGateway | GatewayProvider,
     private readonly repository: StripeBillingRepository = stripeBillingRepository,
     private readonly reads: BillingReadRepository = billingReadRepository,
-    private readonly plans: Pick<SubscriptionPlanService, 'getMyPlan'> = subscriptionPlanService,
+    private readonly plans: Pick<
+      SubscriptionPlanService,
+      'getMyPlan' | 'getPersonalPlan'
+    > = subscriptionPlanService,
   ) {
     this.gatewayProvider = typeof gateway === 'function' ? gateway : () => gateway;
   }
@@ -169,7 +197,10 @@ export class BillingService {
 
     // Plan/owner rules are shared with the mock completion path (workstream A),
     // so the two drivers cannot drift on what may be bought or by whom.
-    const purchasable = await resolvePurchasablePlan(this.repository, planKey, ctx.accountType);
+    const purchasable = await resolvePurchasablePlan(this.repository, planKey, {
+      userId: ctx.userId,
+      accountType: ctx.accountType,
+    });
     if (isFailure(purchasable)) return purchasable;
 
     const plan = purchasable.data.plan;
@@ -182,18 +213,131 @@ export class BillingService {
     if (isFailure(ownerResult)) return ownerResult;
     const owner = ownerResult.data;
 
-    let priceId: string | undefined;
-    if (this.gateway.driver === 'stripe') {
-      const priceResult = await this.resolveStripePrice(plan, owner);
-      if (isFailure(priceResult)) return priceResult;
-      priceId = priceResult.data;
-    }
+    // An unlisted contract plan (B3) is refused for every organization except
+    // the one it is pinned to; the owner is the only input that answers it.
+    const assignment = await resolvePlanAssignment(this.repository, plan, owner);
+    if (isFailure(assignment)) return assignment;
+
+    const priceResult = await this.resolveCheckoutPriceId(plan, owner);
+    if (isFailure(priceResult)) return priceResult;
 
     // One clock snapshot for the key and expiry: Stripe rejects a reused key
     // whose parameters differ, so these must never straddle a bucket boundary.
     const nowMs = Date.now();
 
-    return this.gateway.createCheckoutSession({
+    return this.gateway.createCheckoutSession(
+      this.checkoutSessionInput({
+        owner,
+        plan,
+        priceId: priceResult.data,
+        locale,
+        nowMs,
+      }),
+    );
+  }
+
+  /**
+   * Buy `quantity` seats of one licence tier as an organization pool (#1511
+   * §4.1). The plan is personal-scope but bought by the org, so it has its own
+   * rule arm (F5): not `resolvePurchasablePlan`, which refuses a personal plan
+   * for a manager. The org plan must not move, so the webhook never applies this
+   * plan to the organization.
+   *
+   * One live purchase per tier. A second checkout is refused with `CONFLICT`
+   * while a subscription still pays for the tier; a cancelled pool keeps its
+   * row as history (`total = 0`) and is buyable again, and the completion
+   * writes the new quantity into that row.
+   */
+  async startPoolCheckout(
+    ctx: RequestContext,
+    planKey: string,
+    quantity: number,
+    locale: BillingLocale = 'pl',
+  ): Promise<ServiceResult<CheckoutSessionResult>> {
+    if (isCheckoutDisabled()) {
+      logWarn('billing.checkout_disabled', { planKey, userId: ctx.userId, purpose: 'seat_pool' });
+      return failure('SERVICE_UNAVAILABLE');
+    }
+
+    if (!ctx.activeOrgId) return failure('FORBIDDEN');
+
+    const purchasable = await resolvePurchasablePoolPlan(this.repository, planKey);
+    if (isFailure(purchasable)) return purchasable;
+    const plan = purchasable.data;
+
+    const ownerResult = await resolvePoolOwner(
+      this.repository,
+      { userId: ctx.userId, accountType: ctx.accountType },
+      ctx.activeOrgId,
+    );
+    if (isFailure(ownerResult)) return ownerResult;
+    const owner = ownerResult.data;
+    if (owner.type !== 'org') return failure('INTERNAL_SERVER');
+
+    // An unlisted contract plan (B3) is refused for every organization except
+    // the one it is pinned to, exactly as the ordinary checkout does. Without
+    // this a pinned plan would be buyable by any org that manages billing.
+    const assignment = await resolvePlanAssignment(this.repository, plan, owner);
+    if (isFailure(assignment)) return assignment;
+
+    const live = await this.repository.hasLiveSeatPool(
+      owner.orgId,
+      plan.key,
+      this.gateway.livemode,
+    );
+    if (isFailure(live)) return live;
+    if (live.data) return failure('CONFLICT');
+
+    // A pool row that outlived its subscription still carries its assignments
+    // until the cancel revokes them. A re-buy below that count would hit the
+    // table's `total >= assigned` CHECK in the webhook, so refuse it here with
+    // a field error instead of leaving a paid session unapplied.
+    const existing = await this.repository.getSeatPool(owner.orgId, plan.key);
+    if (isFailure(existing)) return existing;
+    if (existing.data && existing.data.assigned > quantity) {
+      return failure('UNPROCESSABLE_ENTITY', [
+        { code: 'custom', message: ValidationErrorCode.TOO_SMALL, path: ['quantity'] },
+      ]);
+    }
+
+    const priceResult = await this.resolveCheckoutPriceId(plan);
+    if (isFailure(priceResult)) return priceResult;
+
+    // One clock snapshot for the key and expiry. The key carries the quantity,
+    // so a retry with a different N is a different Stripe session.
+    const nowMs = Date.now();
+
+    return this.gateway.createCheckoutSession(
+      this.checkoutSessionInput({
+        owner,
+        plan,
+        priceId: priceResult.data,
+        locale,
+        nowMs,
+        quantity,
+        purpose: 'seat_pool',
+      }),
+    );
+  }
+
+  /**
+   * The provider input for both purchase paths. One builder keeps the catalog
+   * snapshot, the single clock and the idempotency rule together: a plan key
+   * collapses retries by owner/plan/bucket, a pool key also carries the paid
+   * seat count.
+   */
+  private checkoutSessionInput(input: {
+    owner: PaymentOwner;
+    plan: CatalogPlan;
+    priceId: string | undefined;
+    locale: BillingLocale;
+    nowMs: number;
+    quantity?: number;
+    purpose?: 'seat_pool';
+  }): CreateCheckoutSessionInput {
+    const { owner, plan, priceId, locale, nowMs, quantity, purpose } = input;
+
+    return {
       owner,
       planKey: plan.key,
       planName: plan.name,
@@ -201,15 +345,36 @@ export class BillingService {
       currency: plan.currency,
       billingCycle: 'monthly',
       priceId,
+      ...(quantity === undefined ? {} : { quantity }),
+      ...(purpose === undefined ? {} : { purpose }),
       locale,
       expiresAt: checkoutExpiresAt(nowMs),
-      idempotencyKey: checkoutIdempotencyKey(owner, plan.key, locale, nowMs),
-    });
+      idempotencyKey:
+        purpose === 'seat_pool'
+          ? poolCheckoutIdempotencyKey(owner, plan.key, locale, quantity ?? 1, nowMs)
+          : checkoutIdempotencyKey(owner, plan.key, locale, nowMs),
+    };
   }
 
   /**
-   * Stripe-only preconditions: no second live subscription for the owner, and a
-   * mapped Price that still charges exactly the catalog amount/currency/month.
+   * A Stripe checkout needs a mapped Price that still charges exactly the
+   * catalog amount/currency/month; the mock adapter has no provider price.
+   * `owner` selects the plan purchase's active-subscription guard; a pool omits
+   * it because `hasLiveSeatPool` is its own duplicate check and the
+   * organization already has a plan row.
+   */
+  private async resolveCheckoutPriceId(
+    plan: CatalogPlan,
+    owner?: PaymentOwner,
+  ): Promise<ServiceResult<string | undefined>> {
+    if (this.gateway.driver !== 'stripe') return success(undefined);
+    if (owner) return this.resolveStripePrice(plan, owner);
+    return this.resolveListedPriceId(plan);
+  }
+
+  /**
+   * Stripe-only preconditions for a plan: no second live subscription for the
+   * owner, and a mapped Price that still charges the catalog amount.
    */
   private async resolveStripePrice(
     plan: CatalogPlan,
@@ -219,6 +384,11 @@ export class BillingService {
     if (isFailure(active)) return active;
     if (active.data) return failure('CONFLICT');
 
+    return this.resolveListedPriceId(plan);
+  }
+
+  /** The mapped monthly Price, validated against the catalog row. */
+  private async resolveListedPriceId(plan: CatalogPlan): Promise<ServiceResult<string>> {
     const listed = await this.repository.findListedPrice(
       plan.key,
       'monthly',
@@ -239,36 +409,48 @@ export class BillingService {
    * The shared billing read model (#662 §7.4).
    *
    * Stripe mode reads `billing_subscriptions` through the caller's session
-   * client, so the own-row/org-manager RLS policies decide visibility. Mock mode
-   * has no subscription row at all: it synthesizes the effective plan
+   * client, so the own-row/`org.billing.manage` RLS policies decide visibility.
+   * Mock mode has no subscription row at all: it synthesizes the effective plan
    * (`/me/plan`) and keeps every provider action disabled, which is exactly
    * what the existing mock QA specs expect.
    *
-   * The plan fields always describe the **effective** entitlement (#971), so
-   * this endpoint cannot disagree with `/me/plan` for a seated student. The
-   * mirror supplies only lifecycle state (status/dates/cancel/pending plan).
+   * The plan fields describe the plan behind the row the read selects: the
+   * effective entitlement in the default org-first mode (#971), so it cannot
+   * disagree with `/me/plan` for a seated student, and the caller's own
+   * `profiles.personal_plan_key` in personal mode, the same answer
+   * `/me/personal-plan` gives. The mirror supplies only lifecycle state
+   * (status/dates/cancel/pending plan).
+   *
+   * `personal` asks for the caller's own row and plan (`/app/billing`,
+   * `/edu/billing`); without it the read keeps the org-first owner and
+   * effective plan of `/manage/billing`.
    */
-  async getSubscription(ctx: RequestContext): Promise<ServiceResult<BillingSubscriptionView>> {
-    const planResult = await this.plans.getMyPlan(ctx);
+  async getSubscription(
+    ctx: RequestContext,
+    personal = false,
+  ): Promise<ServiceResult<BillingSubscriptionView>> {
+    const planResult = personal
+      ? await this.plans.getPersonalPlan(ctx)
+      : await this.plans.getMyPlan(ctx);
 
     // A caller with no plan yet (an incomplete account) still gets a read model;
     // a real database failure must not be hidden behind a synthetic free plan.
     if (isFailure(planResult) && planResult.error !== 'NOT_FOUND') return planResult;
 
-    const effectivePlan = planResult.success ? planResult.data : null;
+    const selectedPlan = planResult.success ? planResult.data : null;
     const base: BillingSubscriptionView = {
       provider: this.gateway.driver,
-      planKey: effectivePlan?.key ?? null,
-      planName: effectivePlan?.name ?? null,
+      planKey: selectedPlan?.key ?? null,
+      planName: selectedPlan?.name ?? null,
       billedPlanKey: null,
       billedPlanName: null,
       entitlementAppliedPlanKey: null,
-      status: effectivePlan ? (effectivePlan.priceMonthly > 0 ? 'active' : 'free') : 'none',
+      status: selectedPlan ? (selectedPlan.priceMonthly > 0 ? 'active' : 'free') : 'none',
       currentPeriodEnd: null,
       cancelAtPeriodEnd: false,
       pendingPlanKey: null,
-      priceMonthly: effectivePlan?.priceMonthly ?? 0,
-      currency: effectivePlan?.currency ?? 'PLN',
+      priceMonthly: selectedPlan?.priceMonthly ?? 0,
+      currency: selectedPlan?.currency ?? 'PLN',
       canManagePortal: false,
       canChangePlan: false,
       canCancel: false,
@@ -280,13 +462,14 @@ export class BillingService {
       return success(base);
     }
 
-    const subscriptionResult = await this.reads.findSubscription(ctx, this.gateway.livemode);
+    const owner = ownerFromContext(ctx, personal);
+    const subscriptionResult = await this.reads.findSubscription(owner, this.gateway.livemode);
     if (isFailure(subscriptionResult)) return subscriptionResult;
 
     const subscription = subscriptionResult.data;
     if (!subscription) return success(base);
 
-    // No effective plan is unusual, but the mirror still knows what Stripe
+    // No selected plan is unusual, but the mirror still knows what Stripe
     // bills, so fall back to the catalog row for display values only.
     let planKey = base.planKey;
     let planName = base.planName;
@@ -294,7 +477,7 @@ export class BillingService {
     let currency = base.currency;
     let billedPlanName: string | null;
 
-    if (!effectivePlan) {
+    if (!selectedPlan) {
       const catalog = await this.repository.getPlan(subscription.planKey);
       if (isFailure(catalog)) return catalog;
       planKey = subscription.planKey;
@@ -302,17 +485,17 @@ export class BillingService {
       priceMonthly = catalog.data?.priceMonthly ?? 0;
       currency = catalog.data?.currency ?? 'PLN';
       billedPlanName = catalog.data?.name ?? null;
-    } else if (effectivePlan.key === subscription.planKey) {
-      billedPlanName = effectivePlan.name;
+    } else if (selectedPlan.key === subscription.planKey) {
+      billedPlanName = selectedPlan.name;
     } else {
-      // The effective plan is a seat/comped plan; resolve the name of the plan
-      // Stripe actually bills for the success-page confirmation.
+      // The selected plan differs from the billed row (a seat/comped plan in
+      // the default read); resolve the name of the plan Stripe actually bills
+      // for the success-page confirmation.
       const catalog = await this.repository.getPlan(subscription.planKey);
       if (isFailure(catalog)) return catalog;
       billedPlanName = catalog.data?.name ?? null;
     }
 
-    const owner = ownerFromContext(ctx);
     const invoiceResult = await this.reads.findLatestHostedInvoiceUrl({
       userId: ctx.userId,
       organizationId: owner.type === 'org' ? owner.orgId : null,
@@ -323,16 +506,10 @@ export class BillingService {
     const status = isBillingReadStatus(subscription.status) ? subscription.status : 'none';
     const subscribable = SUBSCRIBABLE_STATUSES.has(subscription.status);
 
-    // The read-side RLS accepts an org manager (the `member.manage` capability),
-    // while the provider actions below require the stricter `admin` role. Do
-    // not advertise an action the portal/change/cancel endpoints would refuse.
-    let canManage = true;
-    if (owner.type === 'org') {
-      const admin = await this.repository.isOrgAdmin(owner.orgId, ctx.userId);
-      if (isFailure(admin)) return admin;
-      canManage = admin.data;
-    }
-
+    // A visible row is always one the caller may act on: the org row is visible
+    // only through the `org.billing.manage` RLS branch, and the owner is org
+    // exactly when the caller holds that key (`ownerFromContext`); a personal
+    // row is the caller's own.
     return success({
       ...base,
       planKey,
@@ -352,9 +529,9 @@ export class BillingService {
           : null,
       priceMonthly,
       currency,
-      canManagePortal: canManage,
-      canChangePlan: canManage && subscribable,
-      canCancel: canManage && subscribable,
+      canManagePortal: true,
+      canChangePlan: subscribable,
+      canCancel: subscribable,
       hostedInvoiceUrl: invoiceResult.data,
     });
   }
@@ -362,24 +539,23 @@ export class BillingService {
   /**
    * Open the Billing Portal for the authenticated owner (#662 §7.1).
    *
-   * The owner comes from `ctx` only. An organization call re-checks
-   * `org_members` + the `admin` role on every request because `active_org_id`
-   * is a cookie hint, not an authorization. A missing customer mapping is a
-   * clean `NOT_FOUND` ("buy a plan"), never a broken portal.
+   * The owner comes from `ctx` plus the server-side `personal` literal: an
+   * organization owner already required `org.billing.manage` in the active org
+   * inside `ownerFromContext`, so the `active_org_id` cookie hint alone never
+   * authorizes an org call, and `personal` never names an owner id. A missing
+   * customer mapping is a clean `NOT_FOUND` ("buy a plan"), never a broken
+   * portal.
    */
   async createPortalSession(
     ctx: RequestContext,
     locale: BillingLocale = 'pl',
+    personal = false,
   ): Promise<ServiceResult<{ url: string }>> {
-    const owner = ownerFromContext(ctx);
+    const owner = ownerFromContext(ctx, personal);
 
-    if (owner.type === 'org') {
-      const admin = await this.repository.isOrgAdmin(owner.orgId, ctx.userId);
-      if (isFailure(admin)) return admin;
-      if (!admin.data) return failure('FORBIDDEN');
-    }
-
-    const returnUrl = `${getSiteUrl()}${billingPath(ctx.accountType)}`;
+    const returnUrl = `${getSiteUrl()}${
+      personal ? personalBillingPath(ctx.accountType) : billingPath(ctx.accountType)
+    }`;
 
     // The mock has no customer mapping or hosted portal; it returns the local
     // account-type-aware billing page.
@@ -407,29 +583,92 @@ export class BillingService {
   async changePlan(
     ctx: RequestContext,
     targetPlanKey: string,
+    personal = false,
   ): Promise<ServiceResult<ChangePlanResult>> {
-    if (this.gateway.driver === 'mock') return failure('NOT_FOUND');
+    const resolved = await this.resolvePlanChange(ctx, targetPlanKey, personal);
+    if (isFailure(resolved)) return resolved;
+    const { selection, subscription } = resolved.data;
 
-    const targetResult = await resolvePurchasablePlan(
-      this.repository,
-      targetPlanKey,
-      ctx.accountType,
+    const result = await this.gateway.changePlan({
+      ...selection,
+      idempotencyKey: changePlanIdempotencyKey(
+        subscription.stripeSubscriptionId,
+        selection.targetPlanKey,
+        selection.targetPriceId,
+        subscription.currentPeriodEnd,
+      ),
+    });
+    if (isFailure(result)) return result;
+
+    // `pending_plan_key` is a display marker for a scheduled phase or an
+    // upgrade invoice awaiting authentication. The plan key itself still
+    // changes only when the webhook applies the new price.
+    const pendingForNextPeriod =
+      result.data.status === 'scheduled' || result.data.status === 'pending_payment';
+    const marker = await this.repository.setPendingPlan(
+      subscription.stripeSubscriptionId,
+      pendingForNextPeriod ? selection.targetPlanKey : null,
     );
+    if (isFailure(marker)) {
+      // The provider change already succeeded; a failed marker must not invite
+      // a retry that would create a second schedule.
+      logWarn('billing.pending_plan_marker_failed', {
+        subscriptionId: subscription.stripeSubscriptionId,
+        planKey: selection.targetPlanKey,
+      });
+    }
+
+    return success(result.data);
+  }
+
+  /**
+   * The read-only amount/date preview for the same change. It resolves the
+   * request exactly like `changePlan` but performs no mirror write and no
+   * provider mutation; a provider that cannot preview is a failure, never an
+   * estimated amount.
+   */
+  async previewChange(
+    ctx: RequestContext,
+    targetPlanKey: string,
+    personal = false,
+  ): Promise<ServiceResult<ChangePlanPreview>> {
+    const resolved = await this.resolvePlanChange(ctx, targetPlanKey, personal);
+    if (isFailure(resolved)) return resolved;
+
+    return this.gateway.previewChange(resolved.data.selection);
+  }
+
+  /**
+   * The owner, subscription, catalog rows, direction, customer and mapped
+   * target price one plan change needs. Preview and change both call this
+   * function, so a preview can never describe a different change.
+   */
+  private async resolvePlanChange(
+    ctx: RequestContext,
+    targetPlanKey: string,
+    personal: boolean,
+  ): Promise<ServiceResult<{ selection: ChangePlanSelection; subscription: ActiveSubscription }>> {
+    const prepared = await this.prepareProviderAction(ctx, personal);
+    if (isFailure(prepared)) return prepared;
+    const owner = prepared.data;
+
+    const targetResult = await resolvePurchasablePlan(this.repository, targetPlanKey, {
+      userId: ctx.userId,
+      accountType: ctx.accountType,
+    });
     if (isFailure(targetResult)) return targetResult;
 
     const target = targetResult.data.plan;
-    const owner = ownerFromContext(ctx);
 
     // A plan belongs to exactly one family; an organization plan can never be
     // attached to a personal owner (and vice versa), even if a caller guesses
     // the key.
     if (targetResult.data.isOrgPlan !== (owner.type === 'org')) return failure('FORBIDDEN');
 
-    if (owner.type === 'org') {
-      const admin = await this.repository.isOrgAdmin(owner.orgId, ctx.userId);
-      if (isFailure(admin)) return admin;
-      if (!admin.data) return failure('FORBIDDEN');
-    }
+    // The same assignment rule as checkout: an unlisted contract plan is
+    // changeable only by its pinned organization (B3).
+    const assignment = await resolvePlanAssignment(this.repository, target, owner);
+    if (isFailure(assignment)) return assignment;
 
     const activeResult = await this.repository.findActiveSubscription(owner, this.gateway.livemode);
     if (isFailure(activeResult)) return activeResult;
@@ -485,42 +724,20 @@ export class BillingService {
       return failure('SERVICE_UNAVAILABLE');
     }
 
-    const result = await this.gateway.changePlan({
-      owner,
-      customerId: customer.data.stripeCustomerId,
-      subscriptionId: active.stripeSubscriptionId,
-      currentPlanKey: active.planKey,
-      targetPlanKey: target.key,
-      targetPriceId: listed.data!.stripePriceId,
-      direction,
-      idempotencyKey: changePlanIdempotencyKey(
-        active.stripeSubscriptionId,
-        target.key,
-        listed.data!.stripePriceId,
-        active.currentPeriodEnd,
-      ),
-    });
-    if (isFailure(result)) return result;
-
-    // `pending_plan_key` is a display marker for a scheduled phase or an
-    // upgrade invoice awaiting authentication. The plan key itself still
-    // changes only when the webhook applies the new price.
-    const pendingForNextPeriod =
-      result.data.status === 'scheduled' || result.data.status === 'pending_payment';
-    const marker = await this.repository.setPendingPlan(
-      active.stripeSubscriptionId,
-      pendingForNextPeriod ? target.key : null,
-    );
-    if (isFailure(marker)) {
-      // The provider change already succeeded; a failed marker must not invite
-      // a retry that would create a second schedule.
-      logWarn('billing.pending_plan_marker_failed', {
+    return success({
+      selection: {
+        owner,
+        customerId: customer.data.stripeCustomerId,
         subscriptionId: active.stripeSubscriptionId,
-        planKey: target.key,
-      });
-    }
-
-    return success(result.data);
+        currentPlanKey: active.planKey,
+        targetPlanKey: target.key,
+        targetPriceId: listed.data!.stripePriceId,
+        direction,
+        resume: active.cancelAtPeriodEnd,
+        pendingPlanKey: active.pendingPlanKey,
+      },
+      subscription: active,
+    });
   }
 
   /**
@@ -531,29 +748,16 @@ export class BillingService {
   async cancelSubscription(
     ctx: RequestContext,
     cancel: boolean,
+    personal = false,
   ): Promise<ServiceResult<{ cancelAtPeriodEnd: boolean }>> {
-    if (this.gateway.driver === 'mock') return failure('NOT_FOUND');
-
-    const owner = ownerFromContext(ctx);
-
-    if (owner.type === 'org') {
-      const admin = await this.repository.isOrgAdmin(owner.orgId, ctx.userId);
-      if (isFailure(admin)) return admin;
-      if (!admin.data) return failure('FORBIDDEN');
-    }
-
-    const activeResult = await this.repository.findActiveSubscription(owner, this.gateway.livemode);
-    if (isFailure(activeResult)) return activeResult;
-    if (!activeResult.data) return failure('NOT_FOUND');
-
-    const customer = await this.repository.findCustomer(owner, this.gateway.livemode);
-    if (isFailure(customer)) return customer;
-    if (!customer.data) return failure('NOT_FOUND');
+    const prepared = await this.prepareLiveAction(ctx, personal);
+    if (isFailure(prepared)) return prepared;
+    const { owner, subscription, customer } = prepared.data;
 
     const result = await this.gateway.cancelAtPeriodEnd({
       owner,
-      customerId: customer.data.stripeCustomerId,
-      subscriptionId: activeResult.data.stripeSubscriptionId,
+      customerId: customer.stripeCustomerId,
+      subscriptionId: subscription.stripeSubscriptionId,
       cancel,
     });
     if (isFailure(result)) return result;
@@ -562,13 +766,10 @@ export class BillingService {
     // happen; clear the display marker that described it. A `pending_payment`
     // upgrade has no schedule, so its marker stays.
     if (result.data.releasedSchedule) {
-      const marker = await this.repository.setPendingPlan(
-        activeResult.data.stripeSubscriptionId,
-        null,
-      );
+      const marker = await this.repository.setPendingPlan(subscription.stripeSubscriptionId, null);
       if (isFailure(marker)) {
         logWarn('billing.pending_plan_marker_failed', {
-          subscriptionId: activeResult.data.stripeSubscriptionId,
+          subscriptionId: subscription.stripeSubscriptionId,
         });
       }
     }
@@ -584,32 +785,18 @@ export class BillingService {
    */
   async releaseScheduledChange(
     ctx: RequestContext,
+    personal = false,
   ): Promise<ServiceResult<ReleaseScheduledPlanResult>> {
-    if (this.gateway.driver === 'mock') return failure('NOT_FOUND');
+    const prepared = await this.prepareLiveAction(ctx, personal);
+    if (isFailure(prepared)) return prepared;
+    const { owner, subscription, customer } = prepared.data;
 
-    const owner = ownerFromContext(ctx);
-
-    if (owner.type === 'org') {
-      const admin = await this.repository.isOrgAdmin(owner.orgId, ctx.userId);
-      if (isFailure(admin)) return admin;
-      if (!admin.data) return failure('FORBIDDEN');
-    }
-
-    const activeResult = await this.repository.findActiveSubscription(owner, this.gateway.livemode);
-    if (isFailure(activeResult)) return activeResult;
-    const active = activeResult.data;
-    if (!active) return failure('NOT_FOUND');
-
-    const customer = await this.repository.findCustomer(owner, this.gateway.livemode);
-    if (isFailure(customer)) return customer;
-    if (!customer.data) return failure('NOT_FOUND');
-
-    const observedMarker = active.pendingPlanKey;
+    const observedMarker = subscription.pendingPlanKey;
     const result = await this.gateway.releaseScheduledPlan({
       owner,
-      customerId: customer.data.stripeCustomerId,
-      subscriptionId: active.stripeSubscriptionId,
-      currentPlanKey: active.planKey,
+      customerId: customer.stripeCustomerId,
+      subscriptionId: subscription.stripeSubscriptionId,
+      currentPlanKey: subscription.planKey,
     });
     if (isFailure(result)) return result;
 
@@ -617,14 +804,14 @@ export class BillingService {
       // Compare-and-clear on the marker we saw, not an unconditional wipe: a
       // concurrent change-plan may have written a newer scheduled target.
       const marker = await this.repository.clearPendingPlanIfApplied(
-        active.stripeSubscriptionId,
+        subscription.stripeSubscriptionId,
         observedMarker,
       );
       if (isFailure(marker)) {
         // The provider schedule is already gone; a stale display marker must
         // not turn a successful release into a retryable error.
         logWarn('billing.pending_plan_marker_failed', {
-          subscriptionId: active.stripeSubscriptionId,
+          subscriptionId: subscription.stripeSubscriptionId,
         });
       }
     }
@@ -642,17 +829,65 @@ export class BillingService {
     ctx: RequestContext,
     sessionId: string,
   ): Promise<ServiceResult<ReconcileCheckoutResult>> {
-    if (this.gateway.driver === 'mock') return failure('NOT_FOUND');
+    const prepared = await this.prepareProviderAction(ctx);
+    if (isFailure(prepared)) return prepared;
 
-    const owner = ownerFromContext(ctx);
+    return this.gateway.reconcileCheckout({ owner: prepared.data, sessionId });
+  }
 
-    if (owner.type === 'org') {
-      const admin = await this.repository.isOrgAdmin(owner.orgId, ctx.userId);
-      if (isFailure(admin)) return admin;
-      if (!admin.data) return failure('FORBIDDEN');
-    }
+  /**
+   * Owner and driver for a provider action: the owner derivation is the
+   * authority (an org owner holds `org.billing.manage`; `personal` selects the
+   * caller's own row on the personal billing surfaces), and mock mode has no
+   * provider action to take (`NOT_FOUND`, the shape the dashboards already
+   * expect).
+   */
+  private prepareProviderAction(
+    ctx: RequestContext,
+    personal = false,
+  ): Promise<ServiceResult<PaymentOwner>> {
+    const owner = ownerFromContext(ctx, personal);
+    if (this.gateway.driver === 'mock') return Promise.resolve(failure('NOT_FOUND'));
+    return Promise.resolve(success(owner));
+  }
 
-    return this.gateway.reconcileCheckout({ owner, sessionId });
+  /**
+   * The provider action that needs the live subscription: owner and authority
+   * first, then the subscription and its customer mapping (a missing one is a
+   * clean `NOT_FOUND`, "buy a plan", never a broken call).
+   */
+  private async prepareLiveAction(
+    ctx: RequestContext,
+    personal = false,
+  ): Promise<
+    ServiceResult<{
+      owner: PaymentOwner;
+      subscription: ActiveSubscription;
+      customer: CustomerMapping;
+    }>
+  > {
+    const prepared = await this.prepareProviderAction(ctx, personal);
+    if (isFailure(prepared)) return prepared;
+    const owner = prepared.data;
+
+    const live = await this.loadLiveSubscription(owner);
+    if (isFailure(live)) return live;
+
+    return success({ owner, ...live.data });
+  }
+
+  private async loadLiveSubscription(
+    owner: PaymentOwner,
+  ): Promise<ServiceResult<{ subscription: ActiveSubscription; customer: CustomerMapping }>> {
+    const activeResult = await this.repository.findActiveSubscription(owner, this.gateway.livemode);
+    if (isFailure(activeResult)) return activeResult;
+    if (!activeResult.data) return failure('NOT_FOUND');
+
+    const customer = await this.repository.findCustomer(owner, this.gateway.livemode);
+    if (isFailure(customer)) return customer;
+    if (!customer.data) return failure('NOT_FOUND');
+
+    return success({ subscription: activeResult.data, customer: customer.data });
   }
 }
 

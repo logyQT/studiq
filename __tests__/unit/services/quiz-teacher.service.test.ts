@@ -98,7 +98,12 @@ const ctx: RequestContext = {
   activeOrgId: orgId,
   orgRoleId: 'role-id',
   groupIds: [],
-  permissionScopes: {},
+  permissionScopes: {
+    'quiz.read': 'own',
+    'quiz.create': 'own',
+    'quiz.update': 'own',
+    'quiz.delete': 'own',
+  },
 };
 
 describe('QuizTeacherService', () => {
@@ -113,7 +118,7 @@ describe('QuizTeacherService', () => {
 
   describe('create', () => {
     it('creates a quiz successfully', async () => {
-      const dbRow = { id: quizId, name: 'My Quiz', organization_id: orgId };
+      const dbRow = { id: quizId, name: 'My Quiz', organization_id: orgId, created_by: userId };
       mock.from.mockReturnValue(chain(dbRow));
 
       const result = await service.create({ name: 'My Quiz' }, ctx);
@@ -132,11 +137,20 @@ describe('QuizTeacherService', () => {
         description: 'A test quiz',
         organization_id: orgId,
       };
-      mock.from.mockReturnValue(chain(dbRow));
+      const createChain = chain(dbRow);
+      mock.from.mockReturnValue(createChain);
 
       const result = await service.create({ name: 'My Quiz', description: 'A test quiz' }, ctx);
 
       expect(result.success).toBe(true);
+      expect(createChain.insert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organization_id: orgId,
+          created_by: userId,
+          name: 'My Quiz',
+          description: 'A test quiz',
+        }),
+      );
     });
 
     it('returns FORBIDDEN without an active org and never queries (#148)', async () => {
@@ -149,6 +163,25 @@ describe('QuizTeacherService', () => {
   });
 
   describe('list', () => {
+    it('filters to the caller’s own quizzes outside organization scope (2b-6)', async () => {
+      const listChain = chain([]);
+      mock.from.mockReturnValue(listChain);
+
+      const result = await service.list(ctx);
+
+      expect(result.success).toBe(true);
+      expect(listChain.eq).toHaveBeenCalledWith('created_by', userId);
+    });
+
+    it('reads the whole org at organization scope (2b-6)', async () => {
+      const listChain = chain([]);
+      mock.from.mockReturnValue(listChain);
+
+      await service.list({ ...ctx, permissionScopes: { 'quiz.read': 'organization' } });
+
+      expect(listChain.eq).not.toHaveBeenCalledWith('created_by', userId);
+    });
+
     it('returns quizzes for the active org', async () => {
       const quizzes = [{ id: quizId, name: 'My Quiz' }];
       mock.from.mockReturnValue(chain(quizzes));
@@ -193,6 +226,7 @@ describe('QuizTeacherService', () => {
         id: quizId,
         name: 'My Quiz',
         organization_id: orgId,
+        created_by: userId,
         quiz_questions: [{ question_id: 'q-1', order_index: 0, points: 1 }],
       };
       mock.from.mockReturnValue(chain(dbRow));
@@ -217,6 +251,41 @@ describe('QuizTeacherService', () => {
       }
     });
 
+    it('returns FORBIDDEN for a same-org quiz the own scope does not reach (2b-6)', async () => {
+      const dbRow = {
+        id: quizId,
+        name: 'My Quiz',
+        organization_id: orgId,
+        created_by: 'another-user',
+      };
+      mock.from.mockReturnValue(chain(dbRow));
+
+      const result = await service.getById(quizId, ctx);
+
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toBe('FORBIDDEN');
+      }
+    });
+
+    it('reads a same-org quiz at organization scope (2b-6)', async () => {
+      const dbRow = {
+        id: quizId,
+        name: 'My Quiz',
+        organization_id: orgId,
+        created_by: 'another-user',
+        quiz_questions: [],
+      };
+      mock.from.mockReturnValue(chain(dbRow));
+
+      const result = await service.getById(quizId, {
+        ...ctx,
+        permissionScopes: { 'quiz.read': 'organization' },
+      });
+
+      expect(result.success).toBe(true);
+    });
+
     it('returns NOT_FOUND when quiz does not exist', async () => {
       mock.from.mockReturnValue(chain(null));
 
@@ -231,9 +300,16 @@ describe('QuizTeacherService', () => {
 
   describe('update', () => {
     it('updates quiz name and description', async () => {
+      const updated = {
+        id: quizId,
+        name: 'Updated Name',
+        organization_id: orgId,
+        created_by: userId,
+      };
+      const updateChain = chain(updated);
       mock.from
-        .mockReturnValueOnce(chain({ id: quizId, organization_id: orgId }))
-        .mockReturnValue(chain({ id: quizId, name: 'Updated Name', organization_id: orgId }));
+        .mockReturnValueOnce(chain({ id: quizId, organization_id: orgId, created_by: userId }))
+        .mockReturnValue(updateChain);
 
       const result = await service.update(
         quizId,
@@ -242,6 +318,11 @@ describe('QuizTeacherService', () => {
       );
 
       expect(result.success).toBe(true);
+      expect(updateChain.update).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Updated Name', description: 'Updated desc' }),
+      );
+      expect(updateChain.eq).toHaveBeenCalledWith('id', quizId);
+      if (result.success) expect(result.data).toEqual(updated);
     });
 
     it('returns NOT_FOUND for non-existent quiz', async () => {
@@ -258,52 +339,66 @@ describe('QuizTeacherService', () => {
 
   describe('delete', () => {
     it('deletes a quiz', async () => {
+      const deleteChain = chain(null);
       mock.from
-        .mockReturnValueOnce(chain({ id: quizId, organization_id: orgId }))
-        .mockReturnValue(chain(null));
+        .mockReturnValueOnce(chain({ id: quizId, organization_id: orgId, created_by: userId }))
+        .mockReturnValue(deleteChain);
 
       const result = await service.delete(quizId, ctx);
 
       expect(result.success).toBe(true);
       expect(mock.from).toHaveBeenCalledWith('quizzes');
+      expect(deleteChain.delete).toHaveBeenCalled();
+      expect(deleteChain.eq).toHaveBeenCalledWith('id', quizId);
     });
   });
 
   describe('addQuestions', () => {
     it('adds questions to a quiz with sequential indices', async () => {
+      const insertChain = chain([{ question_id: 'q-1', order_index: 5, points: 1 }]);
       mock.from
-        .mockReturnValueOnce(chain({ id: quizId, organization_id: orgId }))
-        .mockReturnValueOnce(chain(null))
+        .mockReturnValueOnce(chain({ id: quizId, organization_id: orgId, created_by: userId }))
+        .mockReturnValueOnce(chain({ order_index: 4 }))
         .mockReturnValueOnce(chain([]))
-        .mockReturnValue(chain([{ question_id: 'q-1', order_index: 0, points: 1 }]));
+        .mockReturnValue(insertChain);
 
-      const result = await service.addQuestions(quizId, { questionIds: ['q-1'] }, ctx);
+      const result = await service.addQuestions(quizId, { questionIds: ['q-1', 'q-2'] }, ctx);
 
       expect(result.success).toBe(true);
+      // Sequential from the current max (4), never from zero.
+      expect(insertChain.insert).toHaveBeenCalledWith([
+        { quiz_id: quizId, question_id: 'q-1', order_index: 5, points: 1 },
+        { quiz_id: quizId, question_id: 'q-2', order_index: 6, points: 1 },
+      ]);
     });
 
     it('skips duplicate questions', async () => {
+      const insertChain = chain([]);
       mock.from
-        .mockReturnValueOnce(chain({ id: quizId, organization_id: orgId }))
+        .mockReturnValueOnce(chain({ id: quizId, organization_id: orgId, created_by: userId }))
         .mockReturnValueOnce(chain(null))
         .mockReturnValueOnce(chain([{ question_id: 'q-1' }]))
-        .mockReturnValue(chain([]));
+        .mockReturnValue(insertChain);
 
       const result = await service.addQuestions(quizId, { questionIds: ['q-1'] }, ctx);
 
       expect(result.success).toBe(true);
+      expect(insertChain.insert).not.toHaveBeenCalled();
     });
   });
 
   describe('removeQuestion', () => {
     it('removes a question from a quiz', async () => {
+      const deleteChain = chain(null);
       mock.from
-        .mockReturnValueOnce(chain({ id: quizId, organization_id: orgId }))
-        .mockReturnValue(chain(null));
+        .mockReturnValueOnce(chain({ id: quizId, organization_id: orgId, created_by: userId }))
+        .mockReturnValue(deleteChain);
 
       const result = await service.removeQuestion(quizId, 'q-1', ctx);
 
       expect(result.success).toBe(true);
+      expect(deleteChain.eq).toHaveBeenCalledWith('quiz_id', quizId);
+      expect(deleteChain.eq).toHaveBeenCalledWith('question_id', 'q-1');
     });
   });
 
@@ -321,7 +416,7 @@ describe('QuizTeacherService', () => {
         quiz_questions: [{ question_id: 'q-1' }],
       };
       mock.from
-        .mockReturnValueOnce(chain({ organization_id: orgId }))
+        .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
         .mockReturnValueOnce(chain(null))
         .mockReturnValueOnce(chain(null))
         .mockReturnValueOnce(chain(null))
@@ -337,15 +432,23 @@ describe('QuizTeacherService', () => {
 
     it('saves quiz with empty questions array', async () => {
       const updated = { id: quizId, name: 'Updated Quiz', quiz_questions: [] };
+      const updateChain = chain(null);
+      const deleteChain = chain(null);
       mock.from
-        .mockReturnValueOnce(chain({ organization_id: orgId }))
-        .mockReturnValueOnce(chain(null))
-        .mockReturnValueOnce(chain(null))
+        .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
+        .mockReturnValueOnce(updateChain)
+        .mockReturnValueOnce(deleteChain)
         .mockReturnValue(chain(updated));
 
       const result = await service.bulkSave(quizId, { ...bulkData, questions: [] }, ctx);
 
       expect(result.success).toBe(true);
+      expect(updateChain.update).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Updated Quiz', description: 'Updated desc' }),
+      );
+      expect(deleteChain.eq).toHaveBeenCalledWith('quiz_id', quizId);
+      // Access, update, delete, select — no fifth call, so nothing was inserted.
+      expect(mock.from).toHaveBeenCalledTimes(4);
     });
 
     it('returns NOT_FOUND when quiz does not exist', async () => {
@@ -359,20 +462,20 @@ describe('QuizTeacherService', () => {
       }
     });
 
-    it('returns FORBIDDEN when org does not match', async () => {
+    it('returns NOT_FOUND for a quiz in a foreign org (D-5e2: 404, not 403 — tenant existence is not leaked)', async () => {
       mock.from.mockReturnValue(chain({ organization_id: 'other-org' }));
 
       const result = await service.bulkSave(quizId, bulkData, ctx);
 
       expect(result.success).toBe(false);
       if (!result.success) {
-        expect(result.error).toBe('FORBIDDEN');
+        expect(result.error).toBe('NOT_FOUND');
       }
     });
 
     it('returns error when update fails', async () => {
       mock.from
-        .mockReturnValueOnce(chain({ organization_id: orgId }))
+        .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
         .mockReturnValueOnce(chainError({ message: 'fail', code: 'XX000' }));
 
       const result = await service.bulkSave(quizId, bulkData, ctx);
@@ -382,7 +485,7 @@ describe('QuizTeacherService', () => {
 
     it('returns error when insert fails', async () => {
       mock.from
-        .mockReturnValueOnce(chain({ organization_id: orgId }))
+        .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
         .mockReturnValueOnce(chain(null))
         .mockReturnValueOnce(chain(null))
         .mockReturnValueOnce(chainError({ message: 'fail', code: 'XX000' }));
@@ -395,11 +498,10 @@ describe('QuizTeacherService', () => {
 
   describe('reorderQuestions', () => {
     it('reorders questions sequentially', async () => {
+      const updateChain = chain(null);
       mock.from
-        .mockReturnValueOnce(chain({ organization_id: orgId }))
-        .mockReturnValueOnce(chain(null))
-        .mockReturnValueOnce(chain(null))
-        .mockReturnValue(chain(null));
+        .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
+        .mockReturnValue(updateChain);
 
       const result = await service.reorderQuestions(
         quizId,
@@ -408,6 +510,19 @@ describe('QuizTeacherService', () => {
       );
 
       expect(result.success).toBe(true);
+      expect(updateChain.update.mock.calls).toEqual([
+        [{ order_index: 0 }],
+        [{ order_index: 1 }],
+        [{ order_index: 2 }],
+      ]);
+      expect(updateChain.eq.mock.calls).toEqual([
+        ['quiz_id', quizId],
+        ['question_id', 'q-1'],
+        ['quiz_id', quizId],
+        ['question_id', 'q-2'],
+        ['quiz_id', quizId],
+        ['question_id', 'q-3'],
+      ]);
     });
 
     it('returns NOT_FOUND when quiz does not exist', async () => {
@@ -434,7 +549,7 @@ describe('QuizTeacherService', () => {
 
     it('returns error when update fails', async () => {
       mock.from
-        .mockReturnValueOnce(chain({ organization_id: orgId }))
+        .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
         .mockReturnValueOnce(chainError({ message: 'fail', code: 'XX000' }));
 
       const result = await service.reorderQuestions(quizId, { questionIds: ['q-1'] }, ctx);
@@ -449,21 +564,34 @@ describe('QuizTeacherService', () => {
         id: quizId,
         name: 'My Quiz',
         organization_id: orgId,
+        created_by: userId,
         quiz_questions: [
           { question_id: 'q-1', order_index: 0, points: 1 },
           { question_id: 'q-2', order_index: 1, points: 2 },
         ],
       };
       const createdAssignment = { id: 'assign-1', title: 'My Quiz', quiz_id: quizId };
+      const assignmentChain = chain(createdAssignment);
+      const linksChain = chain(null);
       mock.from
         .mockReturnValueOnce(chain(quiz))
         .mockReturnValueOnce(chain([{ id: 'q-1' }, { id: 'q-2' }])) // every item is open
-        .mockReturnValueOnce(chain(createdAssignment))
-        .mockReturnValue(chain(null));
+        .mockReturnValueOnce(assignmentChain)
+        .mockReturnValue(linksChain);
 
       const result = await service.createAssignment(quizId, ctx);
 
       expect(result.success).toBe(true);
+      expect(assignmentChain.insert).toHaveBeenCalledWith({
+        organization_id: orgId,
+        created_by: userId,
+        title: 'My Quiz',
+        quiz_id: quizId,
+      });
+      expect(linksChain.insert).toHaveBeenCalledWith([
+        { assignment_id: 'assign-1', question_id: 'q-1', order_index: 0, points: 1 },
+        { assignment_id: 'assign-1', question_id: 'q-2', order_index: 1, points: 2 },
+      ]);
     });
 
     it('refuses a quiz copy when an item is no longer open (#1171)', async () => {
@@ -471,6 +599,7 @@ describe('QuizTeacherService', () => {
         id: quizId,
         name: 'My Quiz',
         organization_id: orgId,
+        created_by: userId,
         quiz_questions: [{ question_id: 'q-1', order_index: 0, points: 1 }],
       };
       mock.from
@@ -481,13 +610,31 @@ describe('QuizTeacherService', () => {
       const result = await service.createAssignment(quizId, ctx);
 
       expect(result.success).toBe(false);
-      if (!result.success) expect(result.error).toBe('UNPROCESSABLE_ENTITY');
+      if (!result.success) expect(result.error).toBe('QUESTION_NOT_OPEN');
       // Refused before anything was created.
       expect(mock.from).toHaveBeenCalledTimes(2);
     });
 
-    it('returns FORBIDDEN when org does not match', async () => {
+    it('returns NOT_FOUND for a quiz in a foreign org (D-5e2: 404, not 403)', async () => {
       const quiz = { id: quizId, name: 'My Quiz', organization_id: 'other-org' };
+      mock.from.mockReturnValue(chain(quiz));
+
+      const result = await service.createAssignment(quizId, ctx);
+
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toBe('NOT_FOUND');
+      }
+    });
+
+    it('returns FORBIDDEN for a same-org quiz the own quiz.update scope does not reach (D-5e2)', async () => {
+      const quiz = {
+        id: quizId,
+        name: 'My Quiz',
+        organization_id: orgId,
+        created_by: 'another-user',
+        quiz_questions: [],
+      };
       mock.from.mockReturnValue(chain(quiz));
 
       const result = await service.createAssignment(quizId, ctx);

@@ -71,6 +71,7 @@ export function DailyActivityChart({ data, goal, range, onRangeChange }: DailyAc
             {goal > 0 && (
               <ReferenceLine
                 y={goal}
+                ifOverflow="extendDomain"
                 stroke="var(--color-goal)"
                 strokeDasharray="4 4"
                 label={{

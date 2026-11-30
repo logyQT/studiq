@@ -1,15 +1,40 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { relative } from 'node:path';
 import { readContractLenient, type Contract } from './contract';
 import { contractWithLease } from './contract-lease';
 import { envPort } from './env-port';
 import { probeHttp } from './health';
 import { shapeStatus, type DiscoveredPorts, type StatusSnapshot } from './json';
+import { buildInProgress, readBuildSlots } from './locks';
+import { readSnapshotStatus } from './build-cache';
+import { manifestReport } from './manifest';
 import { readRegistry, findEntry, registryPathExists } from './registry';
-import { REPO_ROOT, canon, deriveProjectId, sanitizeProjectId } from './repo';
+import {
+  REPO_ROOT,
+  canon,
+  currentBranchName,
+  currentCommit,
+  deriveProjectId,
+  sanitizeProjectId,
+} from './repo';
 import { profileRequiresServe } from '../profiles';
+import {
+  absentMigrations,
+  classifyMigrations,
+  localMigrationVersions,
+  unknownMigrations,
+  type MigrationsReport,
+} from './migrations';
 import { probeStackStatus, readListedStackRuntime, type StackStatus } from './stack';
-import { readBuildState, readStackState, type StackState } from './state';
+import {
+  buildArtifactDir,
+  buildArtifactPresent,
+  classifyRecordedArtifact,
+  failedBuildArtifacts,
+  readBuildState,
+  readMigrationsState,
+  readStackState,
+  type StackState,
+} from './state';
 import { normalizeLocalhost, stripDbCredentials, trimTrailingSlash } from './urls';
 import { readWebPid } from './web';
 
@@ -24,6 +49,13 @@ export interface SnapshotOptions {
   warnings?: string[];
   profile?: string | null;
   cold?: boolean | null;
+  /** A report the caller already proved (ensure), instead of the recorded claim. */
+  migrations?: MigrationsReport;
+  /**
+   * Test seam: the artifact `build.state`/`build.present` describe. Production
+   * uses `apps/web/.next`; the unit tests point this at a temporary directory.
+   */
+  artifactDir?: string;
 }
 
 const EMPTY_PORTS: DiscoveredPorts = {
@@ -149,6 +181,28 @@ export async function collectSnapshot(options: SnapshotOptions = {}): Promise<St
     profile && !profileRequiresServe(profile)
       ? supabaseHttp === 200
       : webHttp >= 200 && webHttp < 400 && supabaseHttp === 200;
+  const record = readBuildState();
+  const artifactDir = options.artifactDir ?? buildArtifactDir();
+  const cacheSnapshot = readSnapshotStatus();
+  warnings.push(...(cacheSnapshot?.warnings ?? []));
+  const buildState = classifyRecordedArtifact(artifactDir);
+  const slots = readBuildSlots();
+  const runtime = statusStack?.runtime ?? listedRuntime;
+  // The status call failed: its id/running answers are unknown, not "absent".
+  // The runtime can still be known when the separate `stack list` answered.
+  const stackProbeFailed = !contract.shared && probeError !== null;
+  const commit = currentCommit();
+  const branch = currentBranchName();
+  // A live probe costs a database connection, so the snapshot reports this
+  // checkout's last proven apply against the local files. The caller that
+  // probes (ensure) passes its own report; doctor probes separately.
+  const migrations =
+    options.migrations ??
+    (contract.shared
+      ? unknownMigrations('the shared stack is owned by another checkout')
+      : statusStack
+        ? classifyMigrations(readMigrationsState(), localMigrationVersions(), statusStack.id)
+        : absentMigrations());
 
   return shapeStatus({
     contract,
@@ -166,12 +220,39 @@ export async function collectSnapshot(options: SnapshotOptions = {}): Promise<St
     },
     web: { pid: webPid, http: webHttp },
     supabaseHttp,
-    buildPresent: existsSync(join(REPO_ROOT, 'apps', 'web', '.next', 'BUILD_ID')),
+    commit,
+    buildPresent: buildArtifactPresent(artifactDir),
+    buildState,
+    buildFailed: failedBuildArtifacts(artifactDir).map((path) => relative(REPO_ROOT, path)),
+    buildSlots: slots,
+    snapshot: cacheSnapshot,
+    migrations,
     profile,
     cold: options.cold ?? state?.cold ?? null,
-    buildFingerprint: readBuildState()?.fingerprint ?? null,
+    buildFingerprint: record?.fingerprint ?? null,
     warnings: [...new Set(warnings)],
     ready: options.ready ?? fallbackReady,
-    runtime: statusStack?.runtime ?? listedRuntime,
+    runtime,
+    // The manifest is the cheap path an agent reads without running anything;
+    // this report is the reconciler. Status never writes the file (ADR-0011 §1).
+    manifest: manifestReport({
+      appPort: contract.appPort,
+      appUrl: contract.appUrl,
+      webPid,
+      stackId: contract.shared
+        ? projectId
+        : stackProbeFailed
+          ? undefined
+          : (statusStack?.id ?? null),
+      // A failed probe is unknown, never "the stack is down". This is the call
+      // (#1360) the file exists to avoid, so its failure cannot be its accuser.
+      stackRunning: contract.shared ? true : stackProbeFailed ? null : statusStack !== null,
+      runtime: stackProbeFailed && listedRuntime === null ? undefined : runtime,
+      buildState,
+      fingerprint: record?.fingerprint ?? null,
+      building: buildInProgress(),
+      branch,
+      commit,
+    }),
   });
 }

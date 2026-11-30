@@ -1,12 +1,13 @@
 import { expect, type Page } from '@playwright/test';
-import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, test, type QaTenant } from '#test/qa/fixtures/tenant';
 
 /**
  * MGR-02 — Menu boczne managera (`/manage`).
  *
  * Prerequisite: a signed-in organization manager. That is the case's own
- * `content` tenant, seeded with a fresh run suffix before every independent run:
+ * `content` tenant on the **Hub** plan (`__tests__/qa/profiles/MGR-02.json`
+ * declares `{ profile: "content", plan: "hub" }`), seeded with a fresh run
+ * suffix before every independent run:
  *
  *   bun scripts/qa-tenant.ts MGR-02 --fresh
  *
@@ -20,11 +21,21 @@ import { loadTenant, loginAs, test, type QaTenant } from '#test/qa/fixtures/tena
  * The case expected „Asystent Q” as the second entry of „Główne” and flagged the
  * known problem that it points at `/manage/ai`, a route the app never had. That
  * defect is fixed: #134/#433 added `/edu/ai` for educators and **dropped the dead
- * manager link** — `POST /api/v1/ai/chat` only admits students and educators, so
- * a manager has no assistant to link to. The intended manager menu is therefore
- * „Główne: Przegląd” and the seven „Administracja” entries below; the spec pins
- * that absence (and the 404 the case asked about) instead of reproducing the old
- * broken link.
+ * manager link** — no manager AI page exists (the manager AI surface is
+ * ADR-0015 phase 6), so a manager has no assistant to link to. The API itself is
+ * entitlement-gated on `ai.chat` (ADR-0015 §7). A manager holds no personal plan
+ * (ADR-0007) and no organization plan carries `ai.chat`, so this tenant carries no
+ * `ai.chat`; the AI licences (organization and per-seat) are #1511 and this case
+ * does not assert them. The intended manager menu is therefore „Główne:
+ * Przegląd” and the seven „Administracja” entries below; the spec pins the
+ * absence of the dead link instead of reproducing it.
+ *
+ * Since phase 6b-2 the `/manage` shell resolves authority client-side
+ * (`AreaGate`), so an unknown subpath is committed before the permission map is
+ * known: `GET /manage/ai` answers **200** and, after hydration, renders the
+ * manager 404 panel with its recovery links. The 200 is the price of that gate —
+ * a real 404 needs a static route inventory in the proxy (ADR-0015 phase 7) —
+ * so the spec pins the panel the user actually sees, not the old status.
  */
 
 const CASE = 'MGR-02';
@@ -110,6 +121,7 @@ test('the manager sidebar has two sections whose entries all open their pages', 
 }) => {
   const tenant: QaTenant = loadTenant(CASE);
   expect(tenant.profile, `${CASE} runs on the content tenant profile`).toBe('content');
+  expect(tenant.plan, `${CASE} needs its tenant org on Hub`).toBe('hub');
   const org = tenant.org;
   if (!org) {
     throw new Error(
@@ -153,7 +165,8 @@ test('the manager sidebar has two sections whose entries all open their pages', 
 
   // The fixed „Asystent Q” problem must stay fixed: no entry (and no label)
   // points at the `/manage/ai` route that does not exist. #134/#433 removed it
-  // because the AI chat API is not available to managers.
+  // because no manager AI page exists; the API gate is the `ai.chat`
+  // entitlement, not the account type.
   const hrefs = await sidebar
     .locator('a')
     .evaluateAll((links) => links.map((link) => link.getAttribute('href')));
@@ -176,13 +189,18 @@ test('the manager sidebar has two sections whose entries all open their pages', 
     await expect(active).toHaveAttribute('href', item.href);
   }
 
-  // --- The 404 the case asked about ----------------------------------------
+  // --- The 404 panel the case asked about ----------------------------------
   // `/manage/ai` is not part of the app (never was); the catcher renders the
-  // manager 404 surface with a way back instead of a crash.
+  // manager 404 surface with a way back instead of a crash. The document answers
+  // 200 because `AreaGate` resolves the area's authority after the shell is
+  // committed — see the header note; the panel is what the user sees.
   const deadRoute = await page.request.get('/manage/ai');
-  expect(deadRoute.status(), 'GET /manage/ai').toBe(404);
+  expect(deadRoute.status(), 'GET /manage/ai').toBe(200);
 
   await page.goto('/manage/ai');
+  // The gate's placeholder stands in until the permission map resolves; wait for
+  // it to leave instead of sleeping, then pin the panel it reveals.
+  await expect(page.locator('[data-slot="area-gate-pending"]')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: '404', exact: true })).toBeVisible();
   await expect(
     page.getByRole('heading', { name: 'Nie znaleziono strony', exact: true }),
@@ -200,16 +218,11 @@ test('the manager sidebar has two sections whose entries all open their pages', 
     ).toHaveAttribute('href', shortcut.href);
   }
 
-  // The reason the menu has no assistant: a manager is not allowed to use the
-  // AI chat API (the route only admits students and educators).
-  const ai = await page.request.post('/api/v1/ai/chat', {
-    data: {
-      messages: [{ id: 'MGR-02', role: 'user', parts: [{ type: 'text', text: 'Cześć' }] }],
-    },
-  });
-  expect(ai.status(), 'POST /api/v1/ai/chat as a manager').toBe(403);
-  const aiBody = await json<{ success: boolean; error?: string }>(ai);
-  expect(aiBody).toMatchObject({ success: false, error: 'FORBIDDEN' });
+  // The menu has no assistant entry because no manager AI page exists (that
+  // surface is ADR-0015 phase 6). The AI API is entitlement-gated on `ai.chat`,
+  // but this tenant carries none: a manager holds no personal plan (ADR-0007)
+  // and no organization plan carries `ai.chat`. The AI licences are #1511, so this case asserts
+  // the menu and leaves the AI gate to SEC-07.
 
   expect(pageErrors, 'uncaught page errors').toEqual([]);
 });

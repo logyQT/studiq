@@ -1,38 +1,40 @@
 import { expect, type Page, test } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
+import { FIXTURE_MODEL_ANSWER } from '#test/helpers/question-text';
 
 /**
  * LIM-02 — the plan limits are enforced at the plan's real cap.
  *
  * The case was written for the legacy manual seed (`test-student@dev.local`,
  * password `pass`) and starts with a **global** `update plan_limits ... where
- * plan_key = 'base'` that lowers the Base limits to 2 so the whole check fits
+ * plan_key = 'free'` that lowers the Free limits to 2 so the whole check fits
  * two records. A QA-suite spec must not mutate the shared plan catalogue: every
- * tenant on the shared database reads `plan_limits`, so lowering Base would
- * change LIM-03 (buy Spark after the lowered Base) and every other case, and it
+ * tenant on the shared database reads `plan_limits`, so lowering Free would
+ * change LIM-03 (buy Plus after the lowered Free) and every other case, and it
  * only "works" until someone resets the DB.
  *
- * The tenant therefore reproduces the same starting point at the real Base cap
+ * The tenant therefore reproduces the same starting point at the real Free cap
  * that `/app/billing` shows:
  *
  *   bun scripts/qa-tenant.ts LIM-02 --fresh   # profile: __tests__/qa/profiles/LIM-02.json
  *
  * `bare`/`student` is the case's TS account: one student, no organization, no
- * group and the free `base` personal plan from `handle_new_user`. Outside an org
+ * group and the free `free` personal plan from `handle_new_user`. Outside an org
  * the personal plan governs the counters (#233), so the spec fills only this
- * student's own decks/cards/banks/questions up to the Base caps (10 / 100 / 5 /
+ * student's own decks/cards/banks/questions up to the Free caps (10 / 100 / 5 /
  * 50) and asserts that the next one is refused — the same enforcement path the
  * manual case exercises with the artificial "2".
  *
  * Walked on the shared app (pl) before writing this test:
  * - deck 11: `POST /api/v1/flashcards/decks` → 429 `USAGE_LIMIT_EXCEEDED`; the
- *   create dialog stays open and an error toast appears ("Nie udało się zapisać
- *   talii"), never a blank screen;
+ *   create dialog stays open and the refusal shows in the form ("Nie udało się
+ *   zapisać talii" plus the API reason), never a blank screen (#1560);
  * - card 101: `POST /api/v1/flashcards` → 429; toast "Nie udało się zapisać";
  * - bank 6: `POST /api/v1/questions/banks` → 429 (the case's "not enforced"
- *   observation is obsolete — #183 fixed `max_question_banks`); toast "Coś poszło
- *   nie tak. Spróbuj ponownie.";
+ *   observation is obsolete — #183 fixed `max_question_banks`); the refusal
+ *   shows in the open dialog ("Nie udało się zapisać banku pytań" plus the API
+ *   reason) (#1560);
  * - question 51: `POST /api/v1/questions` → 429; toast "Nie udało się zapisać
  *   pytania".
  * Every refusal leaves the counter untouched.
@@ -48,6 +50,8 @@ const CASE = 'LIM-02';
 
 const UI = {
   errorToast: '[data-sonner-toast][data-type="error"]',
+  deckSaveFailed: 'Nie udało się zapisać talii',
+  bankSaveFailed: 'Nie udało się zapisać banku pytań',
   newDeck: 'Nowa talia',
   deckNamePlaceholder: 'np. Przygotowanie do egzaminu, Rozdział 1...',
   newCard: 'Nowa Fiszka',
@@ -57,13 +61,15 @@ const UI = {
   bankNamePlaceholder: 'np. Biologia Egzamin',
   newQuestion: 'Utwórz pytanie',
   questionPlaceholder: 'Wpisz swoje pytanie...',
+  explanationPlaceholder:
+    'Wyjaśnij tok rozumowania: dlaczego ta odpowiedź jest poprawna i jaki dystraktor studenci mylą najczęściej...',
   answer1Placeholder: 'Odpowiedź 1',
   answer2Placeholder: 'Odpowiedź 2',
   addAnswer: 'Dodaj odpowiedź',
   create: 'Utwórz',
 } as const;
 
-/** The Base caps, as `/api/v1/me/personal-plan` reports them. */
+/** The Free caps, as `/api/v1/me/personal-plan` reports them. */
 const LIMIT = { decks: 10, flashcards: 100, banks: 5, questions: 50 } as const;
 
 /** Names of the deck/bank that hold the over-limit attempts. */
@@ -153,7 +159,7 @@ function waitForPost(page: Page, pathname: string) {
 }
 
 /**
- * Fill this tenant up to the Base caps through the product API. Only the missing
+ * Fill this tenant up to the Free caps through the product API. Only the missing
  * elements are created, so a retry on the same tenant is a no-op.
  */
 async function fillTenantToBaseCaps(page: Page): Promise<{ deckId: string; bankId: string }> {
@@ -171,7 +177,7 @@ async function fillTenantToBaseCaps(page: Page): Promise<{ deckId: string; bankI
 
   // The bank that will hold the 50 questions, for the same reason.
   let banks = await listBanks(page);
-  expect(banks.hasMore, 'five Base banks fit on one page').toBe(false);
+  expect(banks.hasMore, 'five Free banks fit on one page').toBe(false);
   let questionBank = banks.items.find((bank) => bank.name === QUESTION_BANK);
   if (!questionBank) {
     const created = await page.request.post('/api/v1/questions/banks', {
@@ -192,7 +198,7 @@ async function fillTenantToBaseCaps(page: Page): Promise<{ deckId: string; bankI
     expect(res.status(), `deck ${total + 1} of ${LIMIT.decks} is created`).toBe(201);
   }
   decks = await listDecks(page);
-  expect(decks.total, 'the tenant owns exactly the Base deck quota').toBe(LIMIT.decks);
+  expect(decks.total, 'the tenant owns exactly the Free deck quota').toBe(LIMIT.decks);
 
   // Flashcards: the bulk create the import flow uses.
   let cardCount = (await deckDetail(page, cardDeck.id)).flashcard_count;
@@ -207,7 +213,7 @@ async function fillTenantToBaseCaps(page: Page): Promise<{ deckId: string; bankI
     expect(res.status(), `fill the deck to ${LIMIT.flashcards} flashcards`).toBe(201);
     cardCount = (await deckDetail(page, cardDeck.id)).flashcard_count;
   }
-  expect(cardCount, 'the tenant owns exactly the Base flashcard quota').toBe(LIMIT.flashcards);
+  expect(cardCount, 'the tenant owns exactly the Free flashcard quota').toBe(LIMIT.flashcards);
 
   // Question banks: one at a time, like the UI.
   banks = await listBanks(page);
@@ -221,23 +227,28 @@ async function fillTenantToBaseCaps(page: Page): Promise<{ deckId: string; bankI
     expect(res.status(), `bank ${total + 1} of ${LIMIT.banks} is created`).toBe(201);
   }
   banks = await listBanks(page);
-  expect(banks.items.length, 'the tenant owns exactly the Base bank quota').toBe(LIMIT.banks);
+  expect(banks.items.length, 'the tenant owns exactly the Free bank quota').toBe(LIMIT.banks);
 
   // Questions: one at a time, like the UI.
   let questions = await listQuestions(page, questionBank.id);
   for (let total = questions.length; total < LIMIT.questions; total++) {
     const res = await page.request.post('/api/v1/questions', {
-      data: { bankId: questionBank.id, type: 'open', content: `QA LIM-02 question ${total + 1}` },
+      data: {
+        bankId: questionBank.id,
+        type: 'open',
+        content: `QA LIM-02 question ${total + 1}`,
+        modelAnswer: FIXTURE_MODEL_ANSWER,
+      },
     });
     expect(res.status(), `question ${total + 1} of ${LIMIT.questions} is created`).toBe(201);
   }
   questions = await listQuestions(page, questionBank.id);
-  expect(questions.length, 'the tenant owns exactly the Base question quota').toBe(LIMIT.questions);
+  expect(questions.length, 'the tenant owns exactly the Free question quota').toBe(LIMIT.questions);
 
   return { deckId: cardDeck.id, bankId: questionBank.id };
 }
 
-test.describe('@case:LIM-02 @area:LIM @prio:P1 plan limits at the Base cap', () => {
+test.describe('@case:LIM-02 @area:LIM @prio:P1 plan limits at the Free cap', () => {
   test('the next deck, flashcard, bank and question are refused with a readable error', async ({
     page,
   }) => {
@@ -260,13 +271,13 @@ test.describe('@case:LIM-02 @area:LIM @prio:P1 plan limits at the Base cap', () 
     await loginAs(page, tenant, 'student', { locale: 'pl' });
     await expect(page).toHaveURL(/\/app$/, { timeout: 20_000 });
 
-    // --- Precondition: the case's standalone TS student on Base ----------
+    // --- Precondition: the case's standalone TS student on Free ----------
     const plan = await getJson<{ key: string; limits: Record<string, number> }>(
       page,
       '/api/v1/me/personal-plan',
     );
-    expect(plan.key, 'the tenant student is on the free Base plan').toBe('base');
-    expect(plan.limits, 'the Base caps').toMatchObject({
+    expect(plan.key, 'the tenant student is on the Free plan').toBe('free');
+    expect(plan.limits, 'the Free caps').toMatchObject({
       max_decks: LIMIT.decks,
       max_flashcards: LIMIT.flashcards,
       max_questions: LIMIT.questions,
@@ -298,7 +309,12 @@ test.describe('@case:LIM-02 @area:LIM @prio:P1 plan limits at the Base cap', () 
     await expectRefused(
       page,
       '/api/v1/questions',
-      { bankId, type: 'open', content: 'QA LIM-02 over-limit question' },
+      {
+        bankId,
+        type: 'open',
+        content: 'QA LIM-02 over-limit question',
+        modelAnswer: FIXTURE_MODEL_ANSWER,
+      },
       'question',
     );
 
@@ -324,8 +340,11 @@ test.describe('@case:LIM-02 @area:LIM @prio:P1 plan limits at the Base cap', () 
     let refused = waitForPost(page, '/api/v1/flashcards/decks');
     await dialog.getByRole('button', { name: UI.create, exact: true }).click();
     expect((await refused).status(), 'the UI deck create is refused with 429').toBe(429);
-    await expect(errorToast, 'the over-limit deck shows a readable error toast').toBeVisible();
-    await expect(errorToast, 'the toast carries a message, not an empty box').toHaveText(/\S+/);
+    // #1560: a refused content save keeps the dialog and names the resource in the form.
+    const deckAlert = dialog.getByRole('alert');
+    await expect(deckAlert, 'the over-limit deck shows a readable error in the form').toBeVisible();
+    await expect(deckAlert, 'the error carries a message, not an empty box').toHaveText(/\S+/);
+    await expect(deckAlert, 'the error names the deck').toContainText(UI.deckSaveFailed);
     await expect(dialog, 'the deck dialog stays open — no blank screen').toBeVisible();
     expect((await listDecks(page)).total, 'the UI deck attempt created nothing').toBe(LIMIT.decks);
 
@@ -358,8 +377,11 @@ test.describe('@case:LIM-02 @area:LIM @prio:P1 plan limits at the Base cap', () 
     refused = waitForPost(page, '/api/v1/questions/banks');
     await dialog.getByRole('button', { name: UI.create, exact: true }).click();
     expect((await refused).status(), 'the UI bank create is refused with 429').toBe(429);
-    await expect(errorToast, 'the over-limit bank shows a readable error toast').toBeVisible();
-    await expect(errorToast, 'the toast carries a message, not an empty box').toHaveText(/\S+/);
+    // #1560: the bank form shows the refusal too; its dialog stays open.
+    const bankAlert = dialog.getByRole('alert');
+    await expect(bankAlert, 'the over-limit bank shows a readable error in the form').toBeVisible();
+    await expect(bankAlert, 'the error carries a message, not an empty box').toHaveText(/\S+/);
+    await expect(bankAlert, 'the error names the question bank').toContainText(UI.bankSaveFailed);
     await expect(dialog, 'the bank dialog stays open — no blank screen').toBeVisible();
     expect((await listBanks(page)).items.length, 'the UI bank attempt created nothing').toBe(
       LIMIT.banks,
@@ -372,6 +394,13 @@ test.describe('@case:LIM-02 @area:LIM @prio:P1 plan limits at the Base cap', () 
     dialog = page.getByRole('dialog');
     await expect(dialog, 'the create-question dialog opens').toBeVisible();
     await dialog.getByPlaceholder(UI.questionPlaceholder).fill('QA LIM-02 over-limit question');
+    // The form has to be valid to reach the server: the refusal under test is the plan limit,
+    // not the authoring rule (#1173).
+    await dialog
+      .getByPlaceholder(UI.explanationPlaceholder)
+      .fill(
+        'Ta odpowiedź jest poprawna, bo wynika z treści pytania; pozostałe propozycje opisują inne zjawisko i dlatego nie pasują do polecenia.',
+      );
     await dialog.getByPlaceholder(UI.answer1Placeholder).fill('QA LIM-02 answer A');
     await dialog.getByRole('button', { name: UI.addAnswer, exact: true }).click();
     await dialog.getByPlaceholder(UI.answer2Placeholder).fill('QA LIM-02 answer B');

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
+import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
 
 /** The publish gate requires a close (R2/R5): a published run must be able to end. */
 const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
@@ -39,7 +40,7 @@ const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
  *   and no longer renders a start/continue button.
  * - The list moves the row to „Ukończone (1)” with the score; opening it from the list
  *   again still shows no start button.
- * - `POST /api/v1/assignments/<id>/start` answers 429 `RATE_LIMITED` and creates no new
+ * - `POST /api/v1/assignments/<id>/start` answers 409 `NO_ATTEMPTS_LEFT` and creates no new
  *   attempt — `attempts_used` stays 1 and the newest attempt is still the completed one.
  */
 
@@ -62,6 +63,10 @@ const COPY = {
   completedCard: 'Ukończono',
   score: 'Wynik: 1/1',
   submit: 'Wyślij',
+  confirmSubmitAnyway: 'Wyślij mimo to',
+  confirmBack: 'Wróć',
+  quit: 'Wyjdź',
+  continue: 'Kontynuuj',
   review: 'Zobacz podsumowanie',
   reviewLocked: 'Podsumowanie otwiera się po zakończeniu kartkówki.',
 } as const;
@@ -171,6 +176,7 @@ async function prepareFixture(page: Page, tenant: QaTenant): Promise<Fixture> {
   const question = await postData<QuestionRow>(page, '/api/v1/questions', {
     bankId: bank.id,
     type: 'mcq',
+    explanation: FIXTURE_EXPLANATION,
     content: QUESTION_CONTENT,
     answers: [
       { content: CORRECT_ANSWER, isCorrect: true, orderIndex: 0 },
@@ -266,13 +272,62 @@ test.describe('@case:STU-36 @area:STU @prio:P2 assignment max attempts', () => {
     expect(attemptId, 'the take page carries the attempt id').toBeTruthy();
 
     await expect(page.getByText(QUESTION_CONTENT, { exact: true })).toBeVisible();
+    // An unanswered question is named, and „Wróć” keeps the attempt open (#1353).
+    await page.getByRole('button', { name: COPY.submit, exact: true }).click();
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog.getByRole('button', { name: 'Pytanie 1', exact: true })).toBeVisible();
+    await expect(
+      dialog.getByRole('button', { name: COPY.confirmSubmitAnyway, exact: true }),
+    ).toBeVisible();
+    await dialog.getByRole('button', { name: COPY.confirmBack, exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect((await readAssignment(page, assignment.id)).attempts_used, 'nothing was sent').toBe(0);
+
     await page.getByText(CORRECT_ANSWER, { exact: true }).click();
     await expect(
       page.getByRole('radio', { checked: true }),
       'the answer is selected before submitting',
     ).toHaveCount(1);
 
+    // A selection survives leaving at once, before any pause in the answers (#1547).
+    await page.getByRole('link', { name: COPY.quit }).click();
+    await expect(page).toHaveURL(new RegExp(`/app/assignments/${assignment.id}$`));
+    await page.getByRole('button', { name: COPY.continue, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/take\\?attemptId=${attemptId}`));
+    await expect(
+      page.getByRole('radio', { checked: true }),
+      'the resumed attempt keeps the selection',
+    ).toHaveCount(1);
+
     await page.getByRole('button', { name: COPY.submit, exact: true }).click();
+    // The dialog itself first: an empty count below it also holds when there is no dialog.
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /^Pytanie \d$/ })).toHaveCount(0);
+
+    // Hold the submission. Leaving the page removes the dialog whatever the code does, so only
+    // a dialog that is gone while the take page is still open shows that the limit closed it.
+    const submitPath = `/api/v1/quiz/${attemptId}`;
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    await page.route(`**${submitPath}`, async (route) => {
+      if (route.request().method() === 'POST') await held;
+      await route.continue();
+    });
+    const submission = page.waitForRequest(
+      (request) => request.method() === 'POST' && new URL(request.url()).pathname === submitPath,
+    );
+
+    // The time limit asks nothing: it submits while the confirmation is still open (#1353). The
+    // take page reads the deadline from its URL, so moving it there runs the timer out without
+    // a reload, which would drop the selected answer. The server's close does not move.
+    await page.evaluate(() => {
+      const url = new URL(window.location.href);
+      url.searchParams.set('deadline', new Date().toISOString());
+      window.history.replaceState(null, '', url);
+    });
+    await submission;
+    await expect(dialog, 'the limit closed the dialog').toHaveCount(0);
+    await expect(page, 'still on the take page').toHaveURL(/\/take\?attemptId=/);
+    release();
     await page.waitForURL(new RegExp(`/app/assignments/${assignment.id}$`));
 
     // The attempt is completed and the result card replaces the start action.
@@ -310,10 +365,10 @@ test.describe('@case:STU-36 @area:STU @prio:P2 assignment max attempts', () => {
 
     // --- Step 2b: try to start again through the start endpoint directly --------
     const startResponse = await page.request.post(`/api/v1/assignments/${assignment.id}/start`);
-    expect(startResponse.status(), 'POST start after the limit').toBe(429);
+    expect(startResponse.status(), 'POST start after the limit').toBe(409);
     const startBody = await json<{ success: boolean; error: string }>(startResponse);
     expect(startBody.success).toBe(false);
-    expect(startBody.error).toBe('RATE_LIMITED');
+    expect(startBody.error).toBe('NO_ATTEMPTS_LEFT');
 
     // No attempt was created: the budget and the newest attempt are unchanged.
     const afterRejectedStart = await readAssignment(page, assignment.id);

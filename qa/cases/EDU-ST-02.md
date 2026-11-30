@@ -14,12 +14,18 @@ Po kilku próbach quizów/fiszek studenta SC.
 ## Prereqs / Seed (reconciled with the tenant seeder)
 
 - Tenant: `bun scripts/qa-tenant.ts EDU-ST-02 --fresh`, declared in
-  `__tests__/qa/profiles/EDU-ST-02.json` as `{ "profile": "org-limit", "plan": "campus" }`.
+  `__tests__/qa/profiles/EDU-ST-02.json` as
+  `{ "profile": "org-limit", "plan": "campus", "personalPlan": "pro", "personalRole": "teacher" }`.
 - Organization `qa-edu-st-02-<suffix>` with an admin, two educators (`teacher`,
   `teacher2`) and one student, plus the default group `G1`.
 - The legacy manual accounts (`teacher-classroom@dev.local`,
   `student-classroom@dev.local`, password `pass`) are **not** used; the case's `SC`
   maps to the tenant's `student`.
+- `teacher` creates a quiz through `POST /api/v1/teacher/quizzes` (`quiz.templates`) and
+  the `/edu` group chart is a diagnostic (`stats.insights`). Campus carries the cumulative
+  set and the `teacher` org role resolves the whole ceiling, so both keys come from the org
+  plan; the personal **Pro** plan (`personalPlan: "pro"`) is tenant shape and adds nothing
+  the ceiling lacks.
 - The „kilka prób quizów/fiszek” is built by the spec through the product API on
   every execution, with a per-execution tag:
   - `teacher` creates a deck of four cards, a bank of three multiple-choice
@@ -31,7 +37,7 @@ Po kilku próbach quizów/fiszek studenta SC.
   - `teacher2` is a second educator of the same organization who never creates
     content — that is the „no problematic questions” branch, stable on every run.
 - `plan: campus` is applied to the tenant's **own** organization through the same
-  `apply_org_plan` RPC the billing webhook uses. The page itself is not
+  `change_org_plan` RPC the billing webhook uses. The page itself is not
   plan-gated; the unlimited org plan only keeps repeated executions
   (`--repeat-each`, CI retries on one seeded tenant) from exhausting the
   `max_decks` / `max_question_banks` quotas. No global plan, feature flag, admin
@@ -65,3 +71,7 @@ Po kilku próbach quizów/fiszek studenta SC.
 - The three links sit at the bottom of the page and open `/edu/stats/quizzes`
   („Statystyki testów”), `/edu/flashcards/stats` („Statystyki fiszek”) and
   `/edu/statistics` („Pytania według typu”).
+- Each problematic question is a link on `/edu/stats/results`, `/edu/statistics`
+  and the `/edu` card (#654). It opens the question's bank with the start of the
+  question as the `search` parameter, and the search box holds that text. The spec
+  also checks that the `/edu` group chart shows its whole „100%” tick.

@@ -117,14 +117,17 @@ The project ships helper scripts that wrap `gh` for common workflows:
 scripts/spin feat/my-feature
 ```
 
-This creates a new git worktree beside the repo (grouped by branch prefix)
-with its own branch off `main`. Each worktree gets its own Supabase stack and
-its own app port (CLI-assigned): **one environment per checkout**, so a second
-stack or server for a different stack/profile in the same checkout is refused
-(exit 6) — spin another worktree instead. Move your agent session into it:
+This creates a new git worktree directly in the repo's parent directory, one
+directory per branch with `/` flattened to `-`, and its own branch cut from a
+freshly fetched `origin/main`; the base commit
+is recorded in the worktree's `.spin-base`. Each worktree gets its own Supabase
+stack and its own app port (CLI-assigned): **one environment per checkout**, so
+a second stack or server for a different stack/profile in the same checkout is
+refused (exit 6) — spin another worktree instead. Move your agent session into
+it:
 
 ```bash
-cd ../studiq-worktrees/feat/my-feature
+cd ../feat-my-feature
 ```
 
 #### Committing and pushing
@@ -135,16 +138,25 @@ git commit -m "feat: add new feature"
 git push -u origin feat/my-feature
 ```
 
-The `scripts/pr` script will auto-push the branch if it hasn't been pushed yet.
+`scripts/pr` pushes the current branch each time that you run it. When there are
+new commits, the pre-push hooks check them. If the push fails, the script creates
+no pull request. If the branch has an open pull request, the script prints its URL.
 
 #### Creating a pull request
 
 ```bash
-scripts/pr                          # auto-generate title from commits
+scripts/pr                          # title and body from the commits
 scripts/pr "fix: resolve login bug" # custom title
+scripts/pr --body-file body.md      # body from a file ("-" reads stdin)
+scripts/pr --base feat/parent       # base branch other than main
 scripts/pr --draft                  # create as draft
-scripts/pr --list                   # list open PRs
-scripts/pr --view                   # open PR in browser
+```
+
+To list or open pull requests, use `gh`:
+
+```bash
+gh pr list                          # list open PRs
+gh pr view --web                    # open the PR of this branch in the browser
 ```
 
 #### Full agent workflow (start to finish)
@@ -154,7 +166,7 @@ scripts/pr --view                   # open PR in browser
 scripts/spin feat/my-feature
 
 # 2. Move into the worktree
-cd ../studiq-worktrees/feat/my-feature
+cd ../feat-my-feature
 
 # 3. Install dependencies (first time in a new worktree)
 bun install
@@ -177,10 +189,12 @@ scripts/spin --list                 # see all active worktrees
 scripts/spin feat/my-feature --clean  # remove worktree + delete branch
 ```
 
-Worktrees are created beside the repo as `../<repo>-worktrees/<branch>`, so the
-branch hierarchy stays visible (`feat/my-feature` →
-`../studiq-worktrees/feat/my-feature`). `--clean` only removes worktrees that
-`scripts/spin` created.
+Worktrees are created directly in the repo's parent directory, one per branch
+with `/` flattened to `-` (`feat/my-feature` → `../feat-my-feature`);
+`SPIN_WORKTREE_ROOT=<dir>` relocates that root. `--clean` only removes worktrees that
+`scripts/spin` created: it locates the worktree by its branch registration and
+authorises on the provenance lock, so one that has been moved is still the one
+cleaned.
 
 ### 6. Troubleshooting
 
@@ -202,8 +216,8 @@ keys set up.
 
 #### `gh pr create` fails with "could not determine base repository"
 
-Make sure you are inside the git repository (or a worktree). The `scripts/pr` script
-runs `git rev-parse --show-toplevel` to find the repo root.
+Make sure you are inside the git repository (or a worktree). `scripts/pr` stops if
+you run it outside a git repository.
 
 #### Agent cannot push to a fork
 
@@ -318,13 +332,14 @@ go through the `env` tool):
 
 ```bash
 bun run env:supa status            # human-readable endpoints + service state
-bun run env:supa status --env      # exportable KEY=VALUE (APP_URL exported)
+bun run env:supa status --output-format json | jq .env   # the stack's URLs/keys (APP_URL exported)
 ```
 
 For a named stack, set `SUPABASE_STACK` (e.g. `export SUPABASE_STACK=test`) and
 add `--stack "$SUPABASE_STACK"` to `bun run env:supa status|logs`. The stack
 lifecycle goes through `env:ensure` / `env:down` / `env:reset-db`, which own the
-app-port lease and the build lock; the passthrough refuses `stop --all` /
+app-port lease and the build's slot and worktree mutex; the passthrough refuses
+`stop --all` /
 `restart --all`, `destroy`, `db reset`, `migration down`, `storage rm`, and any
 unscoped or foreign stop/restart. Destroying a stack is a manual,
 ownership-checked `bunx supabase stack destroy --stack <name>`; v1 has no
@@ -555,7 +570,7 @@ Edit files in `supabase/seeds/` to manage test data. These files are committed t
 # 2. Generate migration from the selected stack (default or SUPABASE_STACK)
 STACK=${SUPABASE_STACK:-$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?SUPABASE_STACK=//p' .env.local 2>/dev/null | tail -n1 | tr -d "'\"" | cut -d'#' -f1 | tr -d '[:space:]')}
 if [ -n "$STACK" ]; then
-  DB_URL=$(bun run env:supa status --stack "$STACK" --env | sed -n "s/^DB_URL='\\(.*\\)'$/\\1/p")
+  DB_URL=$(bun run env:supa status --stack "$STACK" --output-format json | jq -r .env.DB_URL)
   # The local Postgres is plaintext, so `--remote` needs sslmode=disable; keep
   # the URL's existing query params.
   case "$DB_URL" in
@@ -577,26 +592,20 @@ git commit -m "migration: migration_name"
 
 ```bash
 git pull
-bun run env:ensure --profile web                      # this branch's Supabase stack (+ web); does NOT migrate a running stack
-
-# Apply new migrations to the selected stack (default or SUPABASE_STACK)
-STACK=${SUPABASE_STACK:-$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?SUPABASE_STACK=//p' .env.local 2>/dev/null | tail -n1 | tr -d "'\"" | cut -d'#' -f1 | tr -d '[:space:]')}
-if [ -n "$STACK" ]; then
-  DB_URL=$(bun run env:supa status --stack "$STACK" --env | sed -n "s/^DB_URL='\\(.*\\)'$/\\1/p")
-  # The local Postgres is plaintext, so `--remote` needs sslmode=disable; keep
-  # the URL's existing query params.
-  case "$DB_URL" in
-    *sslmode=*) ;;
-    *\?*) DB_URL="$DB_URL&sslmode=disable" ;;
-    *) DB_URL="$DB_URL?sslmode=disable" ;;
-  esac
-  bun run env:supa db push --remote="$DB_URL" --yes
-else
-  bun run env:supa db push
-fi
-
-bun run env:reset-db --yes                # (optional) reloads fresh seed data, this branch only
+bun run env:ensure --profile web   # this branch's stack (+ web); applies pending migrations
+bun run env:reset-db --yes         # (optional) reloads fresh seed data, this branch only
 ```
+
+`env:ensure` probes the stack's applied migrations before it seeds or serves, so a
+merge that adds migrations cannot leave the database behind the code (#1186). It
+applies a pending file even when its version is older than the newest applied one.
+`env:status` prints `migrations pending N` from the recorded set without opening a
+database connection, and `env:doctor` probes the default stack live. If the
+database records a version with no local file (a branch switch), restore the file
+or drop the history entry with `bun run env:supa migration repair --status reverted
+<version>`. With nothing pending, `env:ensure` warns and still succeeds (exit 0);
+when pending versions exist too, it refuses until the two sides agree, and the
+next ensure probes again and clears the record once you repair it.
 
 Every worktree/branch gets its own stack and database automatically. If another
 developer/agent already runs the app on the same `APP_PORT`, change it in this
@@ -655,7 +664,7 @@ Run the deterministic gates locally before pushing: `bun run lint`,
 | `bun lint:all`                          | Type-check + lint                                                                |
 | `bun run review:static`                 | Ast-grep tautology rules + rule tests (+ oxlint unless `--rules-only`)           |
 | `gh auth status`                        | Check GitHub CLI authentication                                                  |
-| `scripts/pr`                            | Create a PR from current branch via `gh`                                         |
+| `scripts/pr`                            | Push the current branch and open its PR via `gh`                                 |
 | `scripts/spin <branch>`                 | Create worktree + branch for isolated work                                       |
 
 > `bun run env:supa status|list|db …` targets this branch's **default** stack
@@ -667,7 +676,7 @@ Run the deterministic gates locally before pushing: `bun run lint`,
 > Team member workflow above), and pass it as a remote target:
 >
 > ```bash
-> DB_URL=$(bun run env:supa status --stack "$SUPABASE_STACK" --env | sed -n "s/^DB_URL='\\(.*\\)'$/\\1/p")
+> DB_URL=$(bun run env:supa status --stack "$SUPABASE_STACK" --output-format json | jq -r .env.DB_URL)
 > case "$DB_URL" in
 >   *sslmode=*) ;;
 >   *\?*) DB_URL="$DB_URL&sslmode=disable" ;;
@@ -680,7 +689,7 @@ Run the deterministic gates locally before pushing: `bun run lint`,
 > `db reset`, `migration down`, `storage rm`, and unscoped or foreign
 > stop/restart forms are refused (every stack mutation is refused under
 > `SUPABASE_SHARED=1`). Use `env:ensure` / `env:down` / `env:reset-db`; they own
-> the port lease and build lock.
+> the port lease and the build's slot and worktree mutex.
 
 ---
 

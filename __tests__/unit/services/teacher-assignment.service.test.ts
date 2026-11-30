@@ -1,4 +1,5 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
+import { readAssignmentSnapshots } from '@studiq/server/lib/assignment-snapshot';
 import { TeacherAssignmentService } from '@studiq/server/services/teacher-assignment.service';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { asJson } from '#test/helpers/json';
@@ -16,6 +17,8 @@ vi.mock('@studiq/server/lib/question-keys', async (importOriginal) => ({
 // need its value. Slice 2 moved the link rows and the reader snapshots behind the same service-role
 // seam, so each test declares the links it serves here.
 type AssignmentLink = import('@studiq/server/lib/assignment-snapshot').AssignmentLink;
+/** The `start` payload as far as the sampling tests read it. */
+type AttemptPayload = { questions: Array<{ id: string }> };
 type QuestionSnapshot = import('@studiq/server/lib/assignment-snapshot').QuestionSnapshot;
 
 const linkRows = vi.hoisted(() => ({ rows: [] as AssignmentLink[] }));
@@ -32,10 +35,34 @@ vi.mock('@studiq/server/lib/assignment-snapshot', async (importOriginal) => ({
   writeAssignmentSnapshots: vi.fn(() => Promise.resolve({ success: true, data: 1 })),
 }));
 
+// The retake sample reads the exposure ledger and the student's attempts with the service role
+// (#1174); these tests state the history instead, so no test reaches a real database.
+const attemptHistoryState = vi.hoisted(() => ({
+  served: new Set<string>(),
+  seen: new Set<string>(),
+  exposed: new Set<string>(),
+}));
+vi.mock('@studiq/server/lib/attempt-sample', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@studiq/server/lib/attempt-sample')>()),
+  attemptHistory: vi.fn(() => Promise.resolve({ success: true, data: attemptHistoryState })),
+}));
+
 /** Cross-class exposure is derived from the database in production; these tests state the count. */
 const exposureState = vi.hoisted(() => ({ openItemCount: 0, outsideStudentCount: 0 }));
 vi.mock('@studiq/server/lib/assignment-exposure', () => ({
   assessExposure: vi.fn(() => Promise.resolve({ success: true, data: exposureState })),
+}));
+
+// A deadline edit settles a run whose clock has already run out before deciding on it (#1191); these
+// tests state the row, so the service-role client is the same stub as the user-scoped one.
+const serviceRole: { client: unknown } = vi.hoisted(() => ({ client: undefined }));
+vi.mock('@studiq/server/lib/supabase/service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@studiq/server/lib/supabase/service')>()),
+  createServiceClient: vi.fn(() => serviceRole.client),
+}));
+
+vi.mock('@studiq/server/lib/assignment-preexposure', () => ({
+  assessPreExposure: vi.fn(() => Promise.resolve({ success: true, data: [] })),
 }));
 
 type QueryResult = { data: unknown; error: unknown; count?: number };
@@ -44,6 +71,7 @@ type QueryChain = {
   eq: Mock<(...args: unknown[]) => QueryChain>;
   in: Mock<(...args: unknown[]) => QueryChain>;
   or: Mock<(...args: unknown[]) => QueryChain>;
+  not: Mock<(...args: unknown[]) => QueryChain>;
   order: Mock<(...args: unknown[]) => QueryChain>;
   filter: Mock<(...args: unknown[]) => QueryChain>;
   is: Mock<(...args: unknown[]) => QueryChain>;
@@ -67,6 +95,7 @@ function chain(result: unknown, count?: number) {
     eq: vi.fn(() => c),
     in: vi.fn(() => c),
     or: vi.fn(() => c),
+    not: vi.fn(() => c),
     order: vi.fn(() => c),
     filter: vi.fn(() => c),
     is: vi.fn(() => c),
@@ -132,9 +161,42 @@ function frozen(id: string, content = 'What?') {
   return { id, content, type: 'mcq', question_answers: [] };
 }
 
+/** Links whose snapshot type is `open` for an `open-*` id and `mcq` otherwise (#1295). */
+const typed = (ids: string[]) =>
+  ids.map((id, index) => ({
+    question_id: id,
+    order_index: index,
+    points: 1,
+    taught_item: false,
+    snapshot: { ...frozen(id), type: id.startsWith('open') ? 'open' : 'mcq' },
+    snapshot_version: 1,
+  }));
+const typeOfId = (id: string) => (id.startsWith('open') ? 'open' : 'mcq');
+
 /** The `assignment_questions` rows `readAssignmentSnapshots` reads for a set of ids. */
 function snapshotRows(ids: string[]) {
   return chain(ids.map((id) => ({ question_id: id, snapshot: frozen(id), snapshot_version: 1 })));
+}
+
+/**
+ * The frozen items one assignment published, as `readAssignmentSnapshots` returns them. The
+ * grading status is derived from these types (#1069), so each test states them.
+ */
+function stubSnapshots(entries: Array<[string, 'mcq' | 'open']>) {
+  vi.mocked(readAssignmentSnapshots).mockResolvedValueOnce({
+    success: true,
+    data: new Map(
+      entries.map(([questionId, type]) => [
+        questionId,
+        {
+          id: questionId,
+          content: questionId,
+          type,
+          question_answers: [],
+        } satisfies QuestionSnapshot,
+      ]),
+    ),
+  });
 }
 
 /** Any future close: the publish gate only needs the window to be well-formed. */
@@ -176,8 +238,22 @@ const ctx: RequestContext = {
   activeOrgId: orgId,
   orgRoleId: 'role-id',
   groupIds: [],
+  groupRoles: {},
   permissionScopes: {},
 };
+
+/** A caller whose role holds `assignment.read` at `group` (the seeded Teacher, D29). */
+function withGroupScope(
+  groupRoles: RequestContext['groupRoles'],
+  groupIds: string[] = Object.keys(groupRoles),
+): RequestContext {
+  return {
+    ...ctx,
+    groupIds,
+    groupRoles,
+    permissionScopes: { 'assignment.read': 'group', 'assignment.update': 'own' },
+  };
+}
 
 function withOrgScope(): RequestContext {
   return {
@@ -190,6 +266,36 @@ const owned = () => chain({ id: assignmentId, created_by: userId, organization_i
 const ownedAssignment = () =>
   chain({ id: assignmentId, created_by: userId, organization_id: orgId });
 
+/** A live run: published, opened an hour ago, closing in a day, not closed. */
+function liveRun() {
+  return {
+    id: assignmentId,
+    status: 'published',
+    start_time: new Date(Date.now() - 3_600_000).toISOString(),
+    deadline: new Date(Date.now() + 86_400_000).toISOString(),
+    closed_at: null,
+  };
+}
+
+/** ownership → the stored window → the write, for a deadline edit (#1191). */
+function deadlineFixture(
+  mock: ReturnType<typeof mockSupabaseClient>,
+  run: Record<string, unknown>,
+  updated: unknown = { id: assignmentId },
+) {
+  const write = chain(updated);
+  mock.from.mockReturnValueOnce(owned()).mockReturnValueOnce(chain(run)).mockReturnValueOnce(write);
+  return write;
+}
+
+/** One `assignment_questions` row as the service reads it (#1173, R16): the published snapshot
+ * carries the type, and an open item stays outside the denominator until a teacher grades it. */
+const publishedItem = (questionId: string, points: number, type: 'mcq' | 'open') => ({
+  question_id: questionId,
+  points,
+  snapshot: { id: questionId, content: questionId, type },
+});
+
 describe('TeacherAssignmentService', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
   let service: TeacherAssignmentService;
@@ -197,17 +303,25 @@ describe('TeacherAssignmentService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
+    serviceRole.client = mock;
     service = new TeacherAssignmentService(() => Promise.resolve(mock));
   });
 
-  function expectOwnershipCheck() {
-    expect(mock.from).toHaveBeenNthCalledWith(1, 'teacher_assignments');
+  /** Ownership, then the one read that decides the freeze, then whatever the write returns. */
+  function mockRun(row: Record<string, unknown>, written: Record<string, unknown> = {}) {
+    const write = chain({ id: assignmentId, ...written });
+    mock.from
+      .mockReturnValueOnce(chain({ id: assignmentId, created_by: userId, organization_id: orgId }))
+      .mockReturnValueOnce(chain(row))
+      .mockReturnValue(write);
+    return write;
   }
 
   describe('create', () => {
     it('creates an assignment successfully', async () => {
       const dbRow = { id: assignmentId, title: 'Quiz 1', organization_id: orgId };
-      mock.from.mockReturnValue(chain(dbRow));
+      const createChain = chain(dbRow);
+      mock.from.mockReturnValue(createChain);
 
       const result = await service.create(
         {
@@ -221,9 +335,61 @@ describe('TeacherAssignmentService', () => {
       );
 
       expect(result.success).toBe(true);
+      expect(createChain.insert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organization_id: orgId,
+          created_by: userId,
+          title: 'Quiz 1',
+          shuffle_questions: true,
+          max_attempts: 1,
+        }),
+      );
       if (result.success) {
         expect(result.data).toEqual(dbRow);
       }
+    });
+
+    it('refuses a quiz copy whose item is retired or deleted with a code of its own (#1171, #1185)', async () => {
+      mock.from
+        .mockReturnValueOnce(chain([{ question_id: 'q-1', order_index: 0, points: 1 }]))
+        .mockReturnValueOnce(chain([])) // the item is no longer open
+        .mockReturnValue(chain({ id: assignmentId }));
+
+      const result = await service.create(
+        {
+          title: 'From a quiz',
+          shuffleQuestions: true,
+          shuffleAnswers: false,
+          showResults: false,
+          maxAttempts: 1,
+          quizId: 'quiz-1',
+        },
+        ctx,
+      );
+
+      expect(result).toEqual({ success: false, error: 'QUESTION_NOT_OPEN' });
+      // The quiz rows and the open-items check only: nothing was created.
+      expect(mock.from).toHaveBeenCalledTimes(2);
+    });
+
+    it('returns FORBIDDEN without an active org and never queries (row 11b)', async () => {
+      // The mock resolves, so a removed guard fails the assertions below instead of crashing.
+      mock.from.mockReturnValue(chain({ id: assignmentId }));
+
+      const result = await service.create(
+        {
+          title: 'Quiz 1',
+          shuffleQuestions: true,
+          shuffleAnswers: false,
+          showResults: false,
+          maxAttempts: 1,
+        },
+        { ...ctx, activeOrgId: null },
+      );
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBe('FORBIDDEN');
+      expect(mock.from).not.toHaveBeenCalled();
     });
 
     it('returns INTERNAL_SERVER on DB error', async () => {
@@ -274,6 +440,8 @@ describe('TeacherAssignmentService', () => {
         expect(result.data).toEqual({
           ...assignment,
           exposure: { openItemCount: 0, outsideStudentCount: 0 },
+          // R8: the draft's per-class pre-exposure warning; empty when nothing is burnt.
+          preExposure: [],
         });
     });
 
@@ -288,6 +456,7 @@ describe('TeacherAssignmentService', () => {
         expect(result.data).toEqual({
           ...otherUserAssignment,
           exposure: { openItemCount: 0, outsideStudentCount: 0 },
+          preExposure: [],
         });
     });
 
@@ -338,26 +507,198 @@ describe('TeacherAssignmentService', () => {
   });
 
   describe('list', () => {
-    const assignments = [
+    const listRows = [
       { id: assignmentId, title: 'Quiz 1', created_by: userId, organization_id: orgId },
     ];
 
     it('returns assignments for org scope', async () => {
-      mock.from.mockReturnValue(chain(assignments));
+      const listChain = chain(listRows);
+      mock.from.mockReturnValue(listChain);
 
       const result = await service.list(withOrgScope());
 
       expect(result.success).toBe(true);
-      if (result.success) expect(result.data).toHaveLength(1);
+      if (result.success) expect(result.data).toEqual(listRows);
+      // The org branch scopes the read to the active org, not to the caller.
+      expect(listChain.eq).toHaveBeenCalledWith('organization_id', orgId);
     });
 
     it('returns assignments filtered by owner', async () => {
-      mock.from.mockReturnValue(chain(assignments));
+      const listChain = chain(listRows);
+      mock.from.mockReturnValue(listChain);
 
       const result = await service.list(ctx);
 
       expect(result.success).toBe(true);
-      if (result.success) expect(result.data).toHaveLength(1);
+      if (result.success) expect(result.data).toEqual(listRows);
+      expect(listChain.eq).toHaveBeenCalledWith('created_by', userId);
+    });
+
+    it('widens a group-scope read to the runs authored or targeting a taught class', async () => {
+      const authoredRows = [
+        {
+          id: 'a-authored',
+          title: 'Mine',
+          created_by: userId,
+          organization_id: orgId,
+          created_at: '2026-01-02T00:00:00.000Z',
+        },
+      ];
+      const targetedRows = [
+        {
+          id: 'a-targeted',
+          title: 'Colleague',
+          created_by: 'colleague',
+          organization_id: orgId,
+          created_at: '2026-01-01T00:00:00.000Z',
+        },
+      ];
+      const targets = chain([{ assignment_id: 'a-targeted' }]);
+      const authoredChain = chain(authoredRows);
+      const targetedChain = chain(targetedRows);
+      mock.from
+        .mockReturnValueOnce(targets)
+        .mockReturnValueOnce(authoredChain)
+        .mockReturnValueOnce(targetedChain);
+
+      const result = await service.list(withGroupScope({ 'g-taught': 'teacher' }));
+
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data).toEqual([...authoredRows, ...targetedRows]);
+      // The taught class's runs are resolved from the target table, then merged with
+      // the caller's authored runs inside the active org.
+      expect(targets.in).toHaveBeenCalledWith('group_id', ['g-taught']);
+      expect(authoredChain.eq).toHaveBeenCalledWith('organization_id', orgId);
+      expect(authoredChain.eq).toHaveBeenCalledWith('created_by', userId);
+      expect(targetedChain.eq).toHaveBeenCalledWith('organization_id', orgId);
+      expect(targetedChain.in).toHaveBeenCalledWith('id', ['a-targeted']);
+      // The org conjunct stays: the group arm lives inside the active org.
+    });
+
+    it('fetches targeted runs in URL-sized batches and merges them by id', async () => {
+      const targetedIds = Array.from({ length: 250 }, (_, index) => `a${index}`);
+      const targetedRows = targetedIds.map((id, index) => ({
+        id,
+        title: `Colleague ${id}`,
+        created_by: 'colleague',
+        organization_id: orgId,
+        created_at: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(),
+      }));
+      const authoredOnly = {
+        id: 'authored-only',
+        title: 'Mine',
+        created_by: userId,
+        organization_id: orgId,
+        created_at: '2027-01-01T00:00:00.000Z',
+      };
+      // `a5` arrives in both arms: authored here, targeted in the colleague's rows. The
+      // merge must return it once, from the targeted arm (fetched last).
+      const a5 = targetedRows[5];
+      if (!a5) throw new Error('expected a5 in the targeted rows');
+      const authoredRows = [
+        authoredOnly,
+        { ...a5, created_by: userId, created_at: '2026-06-01T00:00:00.000Z' },
+      ];
+
+      const chunks: string[][] = [];
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'assignment_targets') {
+          return chain(targetedIds.map((assignment_id) => ({ assignment_id })));
+        }
+        let ids: Set<string> | null = null;
+        let author: string | null = null;
+        const rowChain = chain([...authoredRows, ...targetedRows]);
+        rowChain.eq = vi.fn((column: string, value: unknown) => {
+          if (column === 'created_by') author = String(value);
+          return rowChain;
+        });
+        rowChain.in = vi.fn((column: string, values: unknown) => {
+          const idArgument = Array.isArray(values)
+            ? values.filter((value): value is string => typeof value === 'string')
+            : [];
+          chunks.push(idArgument);
+          ids = new Set(idArgument);
+          return rowChain;
+        });
+        rowChain.then = ((onFulfilled, onRejected) =>
+          Promise.resolve({
+            data: [...authoredRows, ...targetedRows].filter(
+              (row) =>
+                (ids === null || ids.has(row.id)) && (author === null || row.created_by === author),
+            ),
+            error: null,
+          }).then(onFulfilled, onRejected)) as QueryChain['then'];
+        return rowChain;
+      });
+
+      const result = await service.list(withGroupScope({ 'g-taught': 'teacher' }));
+
+      expect(result.success).toBe(true);
+      const fetchCount = mock.from.mock.calls.filter(([table]) => table === 'teacher_assignments');
+      expect(fetchCount.length, 'authored arm plus one fetch per chunk').toBeGreaterThan(1);
+      expect(chunks.length, 'the id list is split').toBeGreaterThan(1);
+      for (const ids of chunks) expect(ids.length).toBeLessThanOrEqual(200);
+
+      const merged = result.success ? asJson<Array<{ id: string }>>(result.data) : [];
+      const ids = merged.map((row) => row.id);
+      expect(ids).toHaveLength(new Set(ids).size);
+      expect(new Set(ids)).toEqual(new Set([...targetedIds, authoredOnly.id]));
+
+      const expected = new Map(authoredRows.map((row) => [row.id, row]));
+      for (const row of targetedRows) expected.set(row.id, row);
+      expect(ids).toEqual(
+        [...expected.values()]
+          .toSorted((a, b) => b.created_at.localeCompare(a.created_at))
+          .map((row) => row.id),
+      );
+    });
+
+    it('falls back to the author filter when the caller teaches no class', async () => {
+      const listChain = chain(listRows);
+      mock.from.mockReturnValue(listChain);
+
+      const result = await service.list(withGroupScope({}, []));
+
+      expect(result.success).toBe(true);
+      // Nothing taught: no target query, no `id.in.()` arm, just their own runs.
+      expect(mock.from.mock.calls.map(([table]: [string]) => table)).toEqual([
+        'teacher_assignments',
+      ]);
+      expect(listChain.eq).toHaveBeenCalledWith('created_by', userId);
+      expect(listChain.or).not.toHaveBeenCalled();
+    });
+
+    it('keeps an own-scope caller on the author filter even when they teach a class', async () => {
+      const listChain = chain(listRows);
+      mock.from.mockReturnValue(listChain);
+
+      const result = await service.list({
+        ...ctx,
+        groupIds: ['g-taught'],
+        groupRoles: { 'g-taught': 'teacher' },
+        permissionScopes: { 'assignment.read': 'own' },
+      });
+
+      expect(result.success).toBe(true);
+      expect(mock.from.mock.calls.map(([table]: [string]) => table)).toEqual([
+        'teacher_assignments',
+      ]);
+      expect(listChain.eq).toHaveBeenCalledWith('created_by', userId);
+      expect(listChain.or).not.toHaveBeenCalled();
+    });
+
+    it('does not widen to a class the caller is merely a member of', async () => {
+      const listChain = chain(listRows);
+      mock.from.mockReturnValue(listChain);
+
+      // `ctx.groupIds` contains the class — the membership is real — but the
+      // caller is its `member`, not its teacher (ADR-0015 §4.3).
+      const result = await service.list(withGroupScope({ 'g-member': 'member' }, ['g-member']));
+
+      expect(result.success).toBe(true);
+      expect(mock.from).not.toHaveBeenCalledWith('assignment_targets');
+      expect(listChain.or).not.toHaveBeenCalled();
+      expect(listChain.eq).toHaveBeenCalledWith('created_by', userId);
     });
 
     it('returns empty array when no assignments', async () => {
@@ -370,13 +711,7 @@ describe('TeacherAssignmentService', () => {
     });
 
     it('returns INTERNAL_SERVER on DB error', async () => {
-      mock.from.mockReturnValue({
-        select: vi.fn(() => ({
-          order: vi.fn(() => ({
-            eq: vi.fn().mockResolvedValue({ data: null, error: { message: 'DB error' } }),
-          })),
-        })),
-      });
+      mock.from.mockReturnValue(failingChain({ code: 'XX000', message: 'DB error' }));
 
       const result = await service.list(ctx);
 
@@ -386,21 +721,6 @@ describe('TeacherAssignmentService', () => {
   });
 
   describe('update', () => {
-    it('updates assignment successfully', async () => {
-      const updated = { id: assignmentId, title: 'Updated Title' };
-      mock.from
-        .mockReturnValueOnce(
-          chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
-        )
-        .mockReturnValue(chain(updated));
-
-      const result = await service.update(assignmentId, { title: 'Updated Title' }, ctx);
-
-      expect(result.success).toBe(true);
-      if (result.success) expect(result.data).toEqual(updated);
-      expectOwnershipCheck();
-    });
-
     it('returns NOT_FOUND when ownership check fails', async () => {
       mock.from.mockReturnValueOnce(chain(null));
 
@@ -430,19 +750,231 @@ describe('TeacherAssignmentService', () => {
       expect(result.success).toBe(false);
       if (!result.success) expect(result.error).toBe('INTERNAL_SERVER');
     });
+
+    describe('unseenOnly (R8)', () => {
+      it('refuses to flip the sampling mode on a published run', async () => {
+        mock.from
+          .mockReturnValueOnce(
+            chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
+          )
+          .mockReturnValueOnce(chain({ status: 'published', unseen_only: false }));
+
+        const result = await service.update(assignmentId, { unseenOnly: true }, ctx);
+
+        expect(result.success).toBe(false);
+        if (!result.success) expect(result.error).toBe('ASSESSMENT_LIVE');
+        // Ownership and the mode read only: the refused edit never reaches the write.
+        expect(mock.from).toHaveBeenCalledTimes(2);
+      });
+
+      it('accepts a save that re-sends the mode the run already has', async () => {
+        const updated = { id: assignmentId, title: 'T', unseen_only: true };
+        mock.from
+          .mockReturnValueOnce(
+            chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
+          )
+          .mockReturnValueOnce(chain({ status: 'published', unseen_only: true }))
+          .mockReturnValue(chain(updated));
+
+        const result = await service.update(assignmentId, { title: 'T', unseenOnly: true }, ctx);
+
+        expect(result.success).toBe(true);
+      });
+
+      it('lets a draft choose the mode', async () => {
+        const updated = { id: assignmentId, unseen_only: true };
+        mock.from
+          .mockReturnValueOnce(
+            chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
+          )
+          .mockReturnValueOnce(chain({ status: 'draft', unseen_only: false }))
+          .mockReturnValue(chain(updated));
+
+        const result = await service.update(assignmentId, { unseenOnly: true }, ctx);
+
+        expect(result.success).toBe(true);
+      });
+    });
+
+    describe('sampling rules frozen at publish (#1300)', () => {
+      const stored = {
+        unseen_only: false,
+        allow_same_item_retake: false,
+        attempt_item_count: 2,
+      };
+
+      it.each([
+        ['the unseen-only mode', { unseenOnly: true }],
+        ['the same-item retake flag', { allowSameItemRetake: true }],
+        ['the item count', { attemptItemCount: 5 }],
+        ['the item count back to the whole pool', { attemptItemCount: null }],
+      ])('refuses to change %s on a published run', async (_label, patch) => {
+        mockRun({ status: 'published', ...stored });
+
+        const result = await service.update(assignmentId, patch, ctx);
+
+        expect(result.success).toBe(false);
+        if (!result.success) expect(result.error).toBe('ASSESSMENT_LIVE');
+        // Ownership and the one read only: the refused edit never reaches the write.
+        expect(mock.from).toHaveBeenCalledTimes(2);
+      });
+
+      it('refuses when only one of several sampling fields changes', async () => {
+        mockRun({ status: 'published', ...stored });
+
+        const result = await service.update(
+          assignmentId,
+          { title: 'T', unseenOnly: false, allowSameItemRetake: true, attemptItemCount: 2 },
+          ctx,
+        );
+
+        expect(result.success).toBe(false);
+        if (!result.success) expect(result.error).toBe('ASSESSMENT_LIVE');
+      });
+
+      it('accepts a save that re-sends every stored sampling value', async () => {
+        const write = mockRun({ status: 'published', ...stored });
+
+        const result = await service.update(
+          assignmentId,
+          {
+            title: 'New title',
+            unseenOnly: false,
+            allowSameItemRetake: false,
+            attemptItemCount: 2,
+          },
+          ctx,
+        );
+
+        expect(result.success).toBe(true);
+        expect(write.update).toHaveBeenCalled();
+      });
+
+      it('accepts re-sending the whole pool (a stored null count)', async () => {
+        mockRun({ status: 'published', ...stored, attempt_item_count: null });
+
+        const result = await service.update(assignmentId, { attemptItemCount: null }, ctx);
+
+        expect(result.success).toBe(true);
+      });
+
+      it('does not read the run for a save that names no sampling field', async () => {
+        mock.from
+          .mockReturnValueOnce(
+            chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
+          )
+          .mockReturnValue(chain({ id: assignmentId, title: 'T' }));
+
+        const result = await service.update(assignmentId, { title: 'T' }, ctx);
+
+        expect(result.success).toBe(true);
+        // Ownership, then straight to the write.
+        expect(mock.from).toHaveBeenCalledTimes(2);
+      });
+
+      it('lets a draft change every sampling rule, including clearing the count', async () => {
+        const write = mockRun({ status: 'draft', ...stored });
+
+        const result = await service.update(
+          assignmentId,
+          { unseenOnly: true, allowSameItemRetake: true, attemptItemCount: null },
+          ctx,
+        );
+
+        expect(result.success).toBe(true);
+        expect(write.update).toHaveBeenCalledWith(
+          expect.objectContaining({
+            unseen_only: true,
+            allow_same_item_retake: true,
+            attempt_item_count: null,
+          }),
+        );
+      });
+    });
+
+    describe('deadline (R12/R20, #1191)', () => {
+      it("refuses a live run's deadline at or before now, naming the field", async () => {
+        deadlineFixture(mock, liveRun());
+
+        const result = await service.update(
+          assignmentId,
+          { deadline: new Date(Date.now() - 60_000).toISOString() },
+          ctx,
+        );
+
+        expect(result).toEqual({
+          success: false,
+          error: 'UNPROCESSABLE_ENTITY',
+          details: [
+            {
+              code: 'custom',
+              path: ['deadline'],
+              message: 'VALIDATION_DEADLINE_END_IS_CLOSE',
+            },
+          ],
+        });
+        // Ownership, the window read, and nothing else: the refused edit never reaches the write.
+        expect(mock.from).toHaveBeenCalledTimes(2);
+      });
+
+      it('accepts a live run shrinking to a future instant', async () => {
+        const deadline = new Date(Date.now() + 3_600_000).toISOString();
+        const updated = { id: assignmentId, deadline };
+        const write = deadlineFixture(mock, liveRun(), updated);
+
+        const result = await service.update(assignmentId, { deadline }, ctx);
+
+        expect(result).toEqual({ success: true, data: updated });
+        expect(write.update).toHaveBeenCalledWith(expect.objectContaining({ deadline }));
+      });
+
+      it('accepts a past deadline on a draft, where nothing is live yet', async () => {
+        const deadline = new Date(Date.now() - 60_000).toISOString();
+        const updated = { id: assignmentId, deadline };
+        const write = deadlineFixture(mock, { ...liveRun(), status: 'draft' }, updated);
+
+        const result = await service.update(assignmentId, { deadline }, ctx);
+
+        expect(result).toEqual({ success: true, data: updated });
+        expect(write.update).toHaveBeenCalledWith(expect.objectContaining({ deadline }));
+      });
+
+      it('refuses a deadline at or before the window start', async () => {
+        const startTime = new Date(Date.now() + 86_400_000).toISOString();
+        deadlineFixture(mock, {
+          ...liveRun(),
+          status: 'draft',
+          start_time: startTime,
+          deadline: null,
+        });
+
+        const result = await service.update(assignmentId, { deadline: startTime }, ctx);
+
+        expect(result.success).toBe(false);
+        if (!result.success) {
+          expect(result.error).toBe('UNPROCESSABLE_ENTITY');
+          expect(result.details).toEqual([
+            { code: 'custom', path: ['deadline'], message: 'VALIDATION_INVALID_INPUT' },
+          ]);
+        }
+      });
+    });
   });
 
   describe('delete', () => {
     it('deletes assignment successfully', async () => {
+      const deleteChain = chain(null);
       mock.from
         .mockReturnValueOnce(
           chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
         )
-        .mockReturnValue(chain(null));
+        .mockReturnValue(deleteChain);
 
       const result = await service.delete(assignmentId, ctx);
 
       expect(result.success).toBe(true);
+      expect(deleteChain.delete).toHaveBeenCalled();
+      expect(deleteChain.eq).toHaveBeenCalledWith('id', assignmentId);
     });
 
     it('returns NOT_FOUND when ownership check fails', async () => {
@@ -452,6 +984,44 @@ describe('TeacherAssignmentService', () => {
 
       expect(result.success).toBe(false);
       if (!result.success) expect(result.error).toBe('NOT_FOUND');
+    });
+
+    // The DELETE policy asks `assignment.delete`; a role that may edit a run it
+    // did not author is not therefore allowed to remove it (R4: the service
+    // check is the same key as the policy, so the API and the table agree).
+    it('requires assignment.delete for a run the caller did not author', async () => {
+      const otherCtx: RequestContext = {
+        ...ctx,
+        userId: 'other-user-id',
+        permissionScopes: { 'assignment.update': 'organization' },
+      };
+      mock.from.mockReturnValueOnce(
+        chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
+      );
+
+      const refused = await service.delete(assignmentId, otherCtx);
+
+      expect(refused.success).toBe(false);
+      if (!refused.success) expect(refused.error).toBe('NOT_FOUND');
+    });
+
+    it('lets an org-scope assignment.delete holder remove a run it did not author', async () => {
+      const deleteChain = chain(null);
+      mock.from
+        .mockReturnValueOnce(
+          chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
+        )
+        .mockReturnValue(deleteChain);
+      const otherCtx: RequestContext = {
+        ...ctx,
+        userId: 'other-user-id',
+        permissionScopes: { 'assignment.delete': 'organization' },
+      };
+
+      const result = await service.delete(assignmentId, otherCtx);
+
+      expect(result.success).toBe(true);
+      expect(deleteChain.delete).toHaveBeenCalled();
     });
 
     it('returns INTERNAL_SERVER on DB error', async () => {
@@ -625,6 +1195,23 @@ describe('TeacherAssignmentService', () => {
       if (result.success) expect(result.data).toEqual({ added: 2 });
     });
 
+    it('refuses a retired or deleted question with a code of its own (#1171, #1185)', async () => {
+      mock.from
+        .mockReturnValueOnce(
+          chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
+        )
+        .mockReturnValueOnce(chain({ status: 'draft' })) // not live
+        .mockReturnValueOnce(chain([]))
+        .mockReturnValueOnce(chain([{ id: 'q-1' }])) // q-2 is no longer open
+        .mockReturnValue(chain(null));
+
+      const result = await service.addQuestions(assignmentId, { questionIds: ['q-1', 'q-2'] }, ctx);
+
+      expect(result).toEqual({ success: false, error: 'QUESTION_NOT_OPEN' });
+      // Ownership, status, existing links and the open-items check: nothing was written.
+      expect(mock.from).toHaveBeenCalledTimes(4);
+    });
+
     it('skips already-added questions', async () => {
       mock.from
         .mockReturnValueOnce(
@@ -683,16 +1270,20 @@ describe('TeacherAssignmentService', () => {
 
   describe('removeQuestion', () => {
     it('removes question successfully', async () => {
+      const deleteChain = chain(null);
       mock.from
         .mockReturnValueOnce(
           chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
         )
         .mockReturnValueOnce(chain({ status: 'draft' })) // not live
-        .mockReturnValue(chain(null));
+        .mockReturnValue(deleteChain);
 
       const result = await service.removeQuestion(assignmentId, 'q-1', ctx);
 
       expect(result.success).toBe(true);
+      expect(deleteChain.delete).toHaveBeenCalled();
+      expect(deleteChain.eq).toHaveBeenCalledWith('assignment_id', assignmentId);
+      expect(deleteChain.eq).toHaveBeenCalledWith('question_id', 'q-1');
     });
 
     it('refuses to remove an item from a published assignment (#1171 R13)', async () => {
@@ -953,16 +1544,39 @@ describe('TeacherAssignmentService', () => {
     });
 
     it('clears targets when no groups or students', async () => {
+      const clearChain = chain(null);
       mock.from
         .mockReturnValueOnce(
           chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
         )
         .mockReturnValueOnce(chain({ status: 'draft' })) // the run is still editable
-        .mockReturnValue(chain(null));
+        .mockReturnValue(clearChain);
 
       const result = await service.setTargets(assignmentId, {}, ctx);
 
       expect(result.success).toBe(true);
+      // An empty target list clears the rows and withdraws the run to draft.
+      expect(mock.from).toHaveBeenCalledWith('assignment_targets');
+      expect(clearChain.delete).toHaveBeenCalled();
+      expect(clearChain.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'draft' }));
+    });
+
+    it('refuses to replace a cohort the delete could not remove', async () => {
+      mock.from
+        .mockReturnValueOnce(owned())
+        .mockReturnValueOnce(chain({ status: 'draft' })) // the run is still editable
+        .mockReturnValueOnce(chain([{ id: 't-1' }, { id: 't-2' }])) // rows the caller can see
+        .mockReturnValueOnce(chain([{ id: 't-1' }])) // the DELETE policy admitted only one
+        .mockReturnValue(chain(null));
+
+      const result = await service.setTargets(assignmentId, {}, ctx);
+
+      expect(result).toMatchObject({ success: false, error: 'FORBIDDEN' });
+      // Two `assignment_targets` calls (the count and the delete), no insert.
+      const targetCalls = mock.from.mock.calls.filter(
+        ([table]: [string]) => table === 'assignment_targets',
+      );
+      expect(targetCalls).toHaveLength(2);
     });
 
     it('refuses every target change once the run is published (#1171, R20)', async () => {
@@ -1003,6 +1617,7 @@ describe('TeacherAssignmentService', () => {
     ];
 
     it('returns attempts for assignment', async () => {
+      linkRows.rows = [];
       mock.from
         .mockReturnValueOnce(
           chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
@@ -1012,10 +1627,19 @@ describe('TeacherAssignmentService', () => {
       const result = await service.getResults(assignmentId, ctx);
 
       expect(result.success).toBe(true);
-      if (result.success) expect(result.data).toHaveLength(1);
+      if (result.success) {
+        const data = asJson<{
+          attempts: unknown[];
+          fairness: { respondents: number; minRespondents: number; items: unknown[] };
+        }>(result.data);
+        expect(data.attempts).toHaveLength(1);
+        // R9: the fairness block counts the cohort, and no bound item means no cells.
+        expect(data.fairness).toMatchObject({ respondents: 1, minRespondents: 5, items: [] });
+      }
     });
 
     it('returns empty array when no attempts', async () => {
+      linkRows.rows = [];
       mock.from
         .mockReturnValueOnce(
           chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
@@ -1025,7 +1649,98 @@ describe('TeacherAssignmentService', () => {
       const result = await service.getResults(assignmentId, ctx);
 
       expect(result.success).toBe(true);
-      if (result.success) expect(result.data).toEqual([]);
+      if (result.success) {
+        expect(asJson<{ attempts: unknown[] }>(result.data).attempts).toEqual([]);
+      }
+    });
+
+    it('resolves a choice answer to its published option text (#1238)', async () => {
+      const attempt = {
+        ...attempts[0],
+        quiz_answers: [
+          {
+            question_id: 'q-1',
+            selected_option_id: 'option-a',
+            text_answer: null,
+            teacher_points: null,
+            teacher_feedback: null,
+          },
+          {
+            question_id: 'q-2',
+            selected_option_id: null,
+            text_answer: null,
+            teacher_points: null,
+            teacher_feedback: null,
+          },
+        ],
+      };
+      vi.mocked(readAssignmentSnapshots).mockResolvedValueOnce({
+        success: true,
+        data: new Map([
+          [
+            'q-1',
+            {
+              id: 'q-1',
+              content: 'Which planet is closest?',
+              type: 'mcq',
+              question_answers: [
+                {
+                  id: 'option-a',
+                  content: 'Merkury',
+                  order_index: 0,
+                  match_group: null,
+                  match_side: null,
+                },
+              ],
+            },
+          ],
+        ]),
+      });
+      mock.from
+        .mockReturnValueOnce(
+          chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
+        )
+        .mockReturnValue(chain([attempt]));
+
+      const result = await service.getResults(assignmentId, ctx);
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      const [row] = asJson<{
+        attempts: Array<{ quiz_answers: Array<{ selected_option_content: string | null }> }>;
+      }>(result.data).attempts;
+      expect(row?.quiz_answers[0]?.selected_option_content).toBe('Merkury');
+      expect(row?.quiz_answers[1]?.selected_option_content, 'a skipped answer has no option').toBe(
+        null,
+      );
+    });
+
+    it('lists the auto-graded items, never the open one (#1301)', async () => {
+      linkRows.rows = [];
+      vi.mocked(readAssignmentSnapshots).mockResolvedValueOnce({
+        success: true,
+        data: new Map(
+          ['mcq', 'true_false', 'open'].map((type) => [
+            `q-${type}`,
+            { id: `q-${type}`, content: type, type, question_answers: [] },
+          ]),
+        ),
+      });
+      mock.from
+        .mockReturnValueOnce(
+          chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
+        )
+        .mockReturnValue(chain(attempts));
+
+      const result = await service.getResults(assignmentId, ctx);
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      // The per-question page hides its grading fields for exactly these ids.
+      expect(asJson<{ auto_graded_item_ids: string[] }>(result.data).auto_graded_item_ids).toEqual([
+        'q-mcq',
+        'q-true_false',
+      ]);
     });
 
     it('returns NOT_FOUND when ownership check fails', async () => {
@@ -1165,6 +1880,288 @@ describe('TeacherAssignmentService', () => {
     });
   });
 
+  /** The results-list row of one attempt, as the table reads it. */
+  async function resultsRow(attempt: Record<string, unknown>) {
+    mock.from
+      .mockReturnValueOnce(ownedAssignment())
+      .mockReturnValueOnce(chain([attempt]))
+      .mockReturnValue(chain([]));
+    const result = await service.getResults(assignmentId, ctx);
+    expect(result.success).toBe(true);
+    if (!result.success) throw new Error(result.error);
+    return asJson<{ graded: boolean; pending_grades: number }>(
+      asJson<{ attempts: unknown[] }>(result.data).attempts[0],
+    );
+  }
+
+  describe('derived grading status (#1069)', () => {
+    const completedAt = '2026-11-16T09:00:00.000Z';
+
+    /** One closed item plus one open one, the open answer carrying the grade under test. */
+    const mixedAttempt = (teacherPoints: number | null) => ({
+      id: 'attempt-1',
+      user_id: 'student-1',
+      completed_at: completedAt,
+      graded_at: null,
+      quiz_attempt_questions: [{ question_id: 'q-mcq' }, { question_id: 'q-open' }],
+      quiz_answers: [
+        { question_id: 'q-mcq', selected_option_id: 'o-1', teacher_points: null },
+        { question_id: 'q-open', selected_option_id: null, teacher_points: teacherPoints },
+      ],
+    });
+
+    /** Two open items; `graded_at` is already stamped by the first of them. */
+    const twoOpenAttempt = (points: [number | null, number | null]) => ({
+      id: 'attempt-1',
+      user_id: 'student-1',
+      completed_at: completedAt,
+      graded_at: '2026-11-16T10:00:00.000Z',
+      quiz_attempt_questions: [{ question_id: 'q-open-a' }, { question_id: 'q-open-b' }],
+      quiz_answers: [
+        { question_id: 'q-open-a', selected_option_id: null, teacher_points: points[0] },
+        { question_id: 'q-open-b', selected_option_id: null, teacher_points: points[1] },
+      ],
+    });
+
+    it('reads an all-auto-graded attempt as graded, with no manual grade (#1069)', async () => {
+      stubSnapshots([['q-mcq', 'mcq']]);
+
+      const row = await resultsRow({
+        id: 'attempt-1',
+        user_id: 'student-1',
+        completed_at: completedAt,
+        graded_at: null,
+        quiz_attempt_questions: [{ question_id: 'q-mcq' }],
+        quiz_answers: [{ question_id: 'q-mcq', selected_option_id: 'o-1', teacher_points: null }],
+      });
+
+      expect(row).toMatchObject({ graded: true, pending_grades: 0 });
+    });
+
+    it('keeps a mixed attempt submitted until its open answer is graded (#1069)', async () => {
+      stubSnapshots([
+        ['q-mcq', 'mcq'],
+        ['q-open', 'open'],
+      ]);
+      expect(await resultsRow(mixedAttempt(null))).toMatchObject({
+        graded: false,
+        pending_grades: 1,
+      });
+
+      stubSnapshots([
+        ['q-mcq', 'mcq'],
+        ['q-open', 'open'],
+      ]);
+      expect(await resultsRow(mixedAttempt(2))).toMatchObject({
+        graded: true,
+        pending_grades: 0,
+      });
+    });
+
+    it('stays submitted until the last of two open answers is graded (#1069)', async () => {
+      stubSnapshots([
+        ['q-open-a', 'open'],
+        ['q-open-b', 'open'],
+      ]);
+      // `graded_at` is already stamped: it records the first manual grade, not the status.
+      expect(await resultsRow(twoOpenAttempt([1, null]))).toMatchObject({
+        graded: false,
+        pending_grades: 1,
+      });
+
+      stubSnapshots([
+        ['q-open-a', 'open'],
+        ['q-open-b', 'open'],
+      ]);
+      expect(await resultsRow(twoOpenAttempt([1, 1]))).toMatchObject({
+        graded: true,
+        pending_grades: 0,
+      });
+    });
+
+    it('does not hold the attempt open for a skipped open item (#1069)', async () => {
+      stubSnapshots([
+        ['q-mcq', 'mcq'],
+        ['q-open', 'open'],
+      ]);
+
+      const row = await resultsRow({
+        id: 'attempt-1',
+        user_id: 'student-1',
+        completed_at: completedAt,
+        graded_at: null,
+        quiz_attempt_questions: [{ question_id: 'q-mcq' }, { question_id: 'q-open' }],
+        // The student skipped the open item: there is no answer row to grade.
+        quiz_answers: [{ question_id: 'q-mcq', selected_option_id: 'o-1', teacher_points: null }],
+      });
+
+      expect(row).toMatchObject({ graded: true, pending_grades: 0 });
+    });
+
+    it('is not graded while the attempt is still running (#1069)', async () => {
+      stubSnapshots([['q-mcq', 'mcq']]);
+
+      const row = await resultsRow({
+        id: 'attempt-1',
+        user_id: 'student-1',
+        completed_at: null,
+        graded_at: null,
+        quiz_attempt_questions: [{ question_id: 'q-mcq' }],
+        quiz_answers: [],
+      });
+
+      expect(row).toMatchObject({ graded: false, pending_grades: 0 });
+    });
+
+    it('reports the same state on the grading header (#1069)', async () => {
+      stubSnapshots([['q-open', 'open']]);
+      mock.from
+        .mockReturnValueOnce(ownedAssignment())
+        .mockReturnValueOnce(
+          chain({
+            id: 'attempt-1',
+            assignment_id: assignmentId,
+            user_id: 'student-1',
+            completed_at: completedAt,
+            graded_at: null,
+            quiz_attempt_questions: [{ question_id: 'q-open', order_index: 0 }],
+            quiz_answers: [{ question_id: 'q-open', teacher_points: null }],
+            assignment_answer_images: [],
+          }),
+        )
+        .mockReturnValueOnce(chain([{ question_id: 'q-open', points: 2 }]));
+
+      const result = await service.getStudentAnswers(assignmentId, 'attempt-1', ctx);
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(asJson<{ graded: boolean; pending_grades: number }>(result.data)).toMatchObject({
+          graded: false,
+          pending_grades: 1,
+        });
+      }
+    });
+
+    /**
+     * An open item answered with a photo only: the submission marks it skipped, so it has no
+     * answer row, and the photo is its own record (#1303).
+     */
+    const photoOnlyAttempt = (overrides: Record<string, unknown> = {}) => ({
+      id: 'attempt-1',
+      assignment_id: assignmentId,
+      user_id: 'student-1',
+      score: 0,
+      total_questions: 1,
+      total_points: 0,
+      completed_at: completedAt,
+      graded_at: null,
+      user: null,
+      quiz_attempt_questions: [{ question_id: 'q-open', order_index: 0 }],
+      quiz_answers: [],
+      assignment_answer_images: [{ question_id: 'q-open' }],
+      ...overrides,
+    });
+
+    it('waits for a grade on an open item answered with a photo only (#1303)', async () => {
+      stubSnapshots([['q-open', 'open']]);
+
+      expect(await resultsRow(photoOnlyAttempt())).toMatchObject({
+        graded: false,
+        pending_grades: 1,
+      });
+    });
+
+    it('stops waiting once the photo-only item has points, zero included (#1303)', async () => {
+      stubSnapshots([['q-open', 'open']]);
+
+      const row = await resultsRow(
+        photoOnlyAttempt({ quiz_answers: [{ question_id: 'q-open', teacher_points: 0 }] }),
+      );
+
+      expect(row).toMatchObject({ graded: true, pending_grades: 0 });
+    });
+
+    it('ignores a photo on an auto-graded item and a photo of a running attempt (#1303)', async () => {
+      stubSnapshots([['q-open', 'mcq']]);
+      expect(await resultsRow(photoOnlyAttempt())).toMatchObject({
+        graded: true,
+        pending_grades: 0,
+      });
+
+      stubSnapshots([['q-open', 'open']]);
+      expect(await resultsRow(photoOnlyAttempt({ completed_at: null }))).toMatchObject({
+        graded: false,
+        pending_grades: 0,
+      });
+    });
+
+    it('says the same on the grading header for a photo-only item (#1303)', async () => {
+      stubSnapshots([['q-open', 'open']]);
+      mock.from
+        .mockReturnValueOnce(ownedAssignment())
+        .mockReturnValueOnce(chain(photoOnlyAttempt()))
+        .mockReturnValueOnce(chain([{ question_id: 'q-open', points: 2 }]));
+
+      const result = await service.getStudentAnswers(assignmentId, 'attempt-1', ctx);
+
+      expect(result).toMatchObject({ success: true, data: { graded: false, pending_grades: 1 } });
+    });
+
+    it('exports a photo-only attempt as submitted, and reads the photos for that (#1303)', async () => {
+      stubSnapshots([['q-open', 'open']]);
+      const attempts = chain([photoOnlyAttempt()]);
+      mock.from.mockReturnValueOnce(ownedAssignment()).mockReturnValueOnce(attempts);
+
+      const result = await service.exportAnswers(assignmentId, undefined, ctx);
+
+      expect(result).toMatchObject({ success: true, data: [{ status: 'submitted' }] });
+      // The mock answers whatever is asked: the projection has to name the photos.
+      expect(attempts.select).toHaveBeenCalledWith(
+        expect.stringContaining('assignment_answer_images(question_id)'),
+      );
+    });
+
+    it('exports the derived status, never `graded_at` (#1069)', async () => {
+      stubSnapshots([
+        ['q-mcq', 'mcq'],
+        ['q-open', 'open'],
+      ]);
+      mock.from.mockReturnValueOnce(ownedAssignment()).mockReturnValueOnce(
+        chain([
+          {
+            id: 'attempt-1',
+            score: 5,
+            total_questions: 5,
+            total_points: 5,
+            completed_at: completedAt,
+            graded_at: null,
+            user: null,
+            quiz_attempt_questions: [{ question_id: 'q-mcq' }],
+            quiz_answers: [{ question_id: 'q-mcq', teacher_points: null }],
+          },
+          {
+            id: 'attempt-2',
+            score: 4,
+            total_questions: 5,
+            total_points: 4,
+            completed_at: completedAt,
+            // A first manual grade landed, but the second open item still waits.
+            graded_at: '2026-11-16T10:00:00.000Z',
+            user: null,
+            quiz_attempt_questions: [{ question_id: 'q-open' }],
+            quiz_answers: [{ question_id: 'q-open', teacher_points: null }],
+          },
+        ]),
+      );
+
+      const result = await service.exportAnswers(assignmentId, undefined, ctx);
+
+      expect(result.success).toBe(true);
+      if (result.success)
+        expect(result.data.map((row) => row.status)).toEqual(['graded', 'submitted']);
+    });
+  });
+
   const baseSetup = () => {
     mock.from.mockReturnValueOnce(
       chain({ id: assignmentId, created_by: userId, organization_id: orgId }),
@@ -1183,9 +2180,9 @@ describe('TeacherAssignmentService', () => {
       mock.from
         .mockReturnValueOnce(attempts)
         .mockReturnValueOnce(chain([{ question_id: 'q-open', points: 2 }]))
+        .mockReturnValueOnce(chain([{ question_id: 'q-open' }])) // served
         .mockReturnValueOnce(chain({ id: 'answer-2' }))
         .mockReturnValueOnce(chain(null)) // student_answers update
-        .mockReturnValueOnce(chain([{ question_id: 'q-open', points: 2 }]))
         .mockReturnValueOnce(
           chain([{ question_id: 'q-open', is_correct: false, teacher_points: 2 }]),
         )
@@ -1201,6 +2198,7 @@ describe('TeacherAssignmentService', () => {
       expect(result.success).toBe(true);
       expect(attemptUpdate.update).toHaveBeenCalledWith({
         score: 2,
+        total_points: 2,
         graded_at: anyTimestamp,
       });
       expect(attemptUpdate.eq).toHaveBeenCalledWith('id', 'attempt-2');
@@ -1255,10 +2253,11 @@ describe('TeacherAssignmentService', () => {
 
     it('updates existing answer grade and recomputes the attempt score', async () => {
       const attemptChain = chain({ id: 'attempt-1', user_id: 'student-1' });
-      const questionsChain = chain([
+      const pool = chain([
         { question_id: 'q-mcq', points: 1 },
         { question_id: 'q-open', points: 2 },
       ]);
+      const servedChain = chain([{ question_id: 'q-mcq' }, { question_id: 'q-open' }]);
       const answersChain = chain([
         { question_id: 'q-mcq', is_correct: true, teacher_points: null },
         { question_id: 'q-open', is_correct: true, teacher_points: 2 },
@@ -1268,10 +2267,10 @@ describe('TeacherAssignmentService', () => {
       baseSetup();
       mock.from
         .mockReturnValueOnce(attemptChain)
-        .mockReturnValueOnce(chain([{ question_id: 'q-open', points: 2 }])) // max points
+        .mockReturnValueOnce(pool) // max points
+        .mockReturnValueOnce(servedChain)
         .mockReturnValueOnce(chain({ id: 'answer-1' }))
         .mockReturnValueOnce(chain(null)) // student_answers upsert
-        .mockReturnValueOnce(questionsChain)
         .mockReturnValueOnce(answersChain)
         .mockReturnValueOnce(updateChain);
 
@@ -1283,18 +2282,77 @@ describe('TeacherAssignmentService', () => {
       );
 
       expect(result.success).toBe(true);
-      // 1 auto-graded point + 2 manual points.
+      // 1 auto-graded point + 2 manual points, out of the two items' 3.
       expect(updateChain.update).toHaveBeenCalledWith({
         score: 3,
+        total_points: 3,
         graded_at: anyTimestamp,
       });
+    });
+
+    it.each(['mcq', 'true_false'])(
+      'refuses a manual grade on a %s item before any write (#1301)',
+      async (type) => {
+        const link = { question_id: 'q-auto', points: 2, snapshot: { ...frozen('q-auto'), type } };
+
+        baseSetup();
+        mock.from
+          .mockReturnValueOnce(chain({ id: 'attempt-1', user_id: 'student-1' }))
+          .mockReturnValueOnce(chain([link]))
+          .mockReturnValueOnce(chain([{ question_id: 'q-auto' }]));
+
+        const result = await service.gradeAnswer(
+          assignmentId,
+          'attempt-1',
+          { questionId: 'q-auto', points: 0 },
+          ctx,
+        );
+
+        expect(result).toMatchObject({ success: false, error: 'UNPROCESSABLE_ENTITY' });
+        // Ownership, attempt, assignment items and served set: no answer or score write.
+        expect(mock.from).toHaveBeenCalledTimes(4);
+      },
+    );
+
+    it('grades an item that was published as open (#1301)', async () => {
+      const link = {
+        question_id: 'q-open',
+        points: 2,
+        snapshot: { ...frozen('q-open'), type: 'open' },
+      };
+      const answerUpdate = chain(null);
+
+      baseSetup();
+      mock.from
+        .mockReturnValueOnce(chain({ id: 'attempt-1', user_id: 'student-1' }))
+        .mockReturnValueOnce(chain([link]))
+        .mockReturnValueOnce(chain([{ question_id: 'q-open' }]))
+        .mockReturnValueOnce(chain({ id: 'answer-1' }))
+        .mockReturnValueOnce(answerUpdate)
+        .mockReturnValueOnce(
+          chain([{ question_id: 'q-open', is_correct: true, teacher_points: 2 }]),
+        )
+        .mockReturnValueOnce(chain(null));
+
+      const result = await service.gradeAnswer(
+        assignmentId,
+        'attempt-1',
+        { questionId: 'q-open', points: 2 },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(answerUpdate.update).toHaveBeenCalledWith(
+        expect.objectContaining({ teacher_points: 2 }),
+      );
     });
 
     it('rejects points above the question maximum (#169)', async () => {
       baseSetup();
       mock.from
         .mockReturnValueOnce(chain({ id: 'attempt-1', user_id: 'student-1' }))
-        .mockReturnValueOnce(chain([{ question_id: 'q-open', points: 2 }]));
+        .mockReturnValueOnce(chain([{ question_id: 'q-open', points: 2 }]))
+        .mockReturnValueOnce(chain([{ question_id: 'q-open' }]));
 
       const result = await service.gradeAnswer(
         assignmentId,
@@ -1305,13 +2363,13 @@ describe('TeacherAssignmentService', () => {
 
       expect(result.success).toBe(false);
       if (!result.success) expect(result.error).toBe('UNPROCESSABLE_ENTITY');
-      // Rejected before any write: ownership, attempt, max-points lookup only.
-      expect(mock.from).toHaveBeenCalledTimes(3);
+      // Rejected before any write: ownership, attempt, max-points and served-set lookups only.
+      expect(mock.from).toHaveBeenCalledTimes(4);
     });
 
     it('accepts points equal to the question maximum (#169)', async () => {
       const attemptChain = chain({ id: 'attempt-1', user_id: 'student-1' });
-      const questionsChain = chain([{ question_id: 'q-open', points: 2 }]);
+      const servedChain = chain([{ question_id: 'q-open' }]);
       const answersChain = chain([{ question_id: 'q-open', is_correct: false, teacher_points: 2 }]);
       const updateChain = chain(null);
 
@@ -1319,9 +2377,9 @@ describe('TeacherAssignmentService', () => {
       mock.from
         .mockReturnValueOnce(attemptChain)
         .mockReturnValueOnce(chain([{ question_id: 'q-open', points: 2 }]))
+        .mockReturnValueOnce(servedChain)
         .mockReturnValueOnce(chain({ id: 'answer-1' }))
         .mockReturnValueOnce(chain(null)) // student_answers update
-        .mockReturnValueOnce(questionsChain)
         .mockReturnValueOnce(answersChain)
         .mockReturnValueOnce(updateChain);
 
@@ -1335,15 +2393,172 @@ describe('TeacherAssignmentService', () => {
       expect(result.success).toBe(true);
       expect(updateChain.update).toHaveBeenCalledWith({
         score: 2,
+        total_points: 2,
         graded_at: anyTimestamp,
       });
+    });
+
+    it('puts a graded open item into the denominator (#1173)', async () => {
+      const updateChain = chain(null);
+      const items = [publishedItem('q-closed', 2, 'mcq'), publishedItem('q-open', 1, 'open')];
+
+      baseSetup();
+      mock.from
+        .mockReturnValueOnce(chain({ id: 'attempt-1', user_id: 'student-1' }))
+        .mockReturnValueOnce(chain(items)) // max points
+        .mockReturnValueOnce(chain([{ question_id: 'q-closed' }, { question_id: 'q-open' }]))
+        .mockReturnValueOnce(chain({ id: 'answer-1' }))
+        .mockReturnValueOnce(chain(null)) // student_answers update
+        .mockReturnValueOnce(
+          chain([
+            { question_id: 'q-open', question_type: 'open', is_correct: false, teacher_points: 1 },
+            {
+              question_id: 'q-closed',
+              question_type: 'mcq',
+              is_correct: true,
+              teacher_points: null,
+            },
+          ]),
+        )
+        .mockReturnValueOnce(updateChain);
+
+      const result = await service.gradeAnswer(
+        assignmentId,
+        'attempt-1',
+        { questionId: 'q-open', points: 1 },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      // The two closed points (correct) + the open item the teacher just graded.
+      expect(updateChain.update).toHaveBeenCalledWith(
+        expect.objectContaining({ score: 3, total_points: 3 }),
+      );
+    });
+
+    it('counts an already-graded open item once when the next one is graded (#1173)', async () => {
+      // The attempt's `total_points` already holds the first open grade; deriving the denominator
+      // from it would add that item again and inflate the sheet with every further grade.
+      const updateChain = chain(null);
+      const items = [
+        publishedItem('q-closed', 2, 'mcq'),
+        publishedItem('q-open-1', 1, 'open'),
+        publishedItem('q-open-2', 1, 'open'),
+      ];
+
+      baseSetup();
+      mock.from
+        .mockReturnValueOnce(
+          chain({ id: 'attempt-1', user_id: 'student-1', total_points: 3, graded_at: 'earlier' }),
+        )
+        .mockReturnValueOnce(chain(items))
+        .mockReturnValueOnce(
+          chain([
+            { question_id: 'q-closed' },
+            { question_id: 'q-open-1' },
+            { question_id: 'q-open-2' },
+          ]),
+        )
+        .mockReturnValueOnce(chain({ id: 'answer-2' }))
+        .mockReturnValueOnce(chain(null)) // student_answers update
+        .mockReturnValueOnce(
+          chain([
+            { question_id: 'q-open-1', question_type: 'open', is_correct: true, teacher_points: 1 },
+            { question_id: 'q-open-2', question_type: 'open', is_correct: true, teacher_points: 1 },
+            {
+              question_id: 'q-closed',
+              question_type: 'mcq',
+              is_correct: false,
+              teacher_points: null,
+            },
+          ]),
+        )
+        .mockReturnValueOnce(updateChain);
+
+      const result = await service.gradeAnswer(
+        assignmentId,
+        'attempt-1',
+        { questionId: 'q-open-2', points: 1 },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      // 2 closed + 1 + 1 open, each once.
+      expect(updateChain.update).toHaveBeenCalledWith(
+        expect.objectContaining({ score: 2, total_points: 4 }),
+      );
+    });
+
+    it('scores a partial draw against the served items, not the whole pool (#1298)', async () => {
+      const updateChain = chain(null);
+      const pool = [
+        ...Array.from({ length: 19 }, (_, index) => publishedItem(`q-pool-${index}`, 1, 'mcq')),
+        publishedItem('q-open', 1, 'open'),
+      ];
+      // The attempt drew four closed items and the open one; the other fifteen pool items were
+      // never served, so a manual grade must not widen the denominator to the pool's 20 points.
+      const served = [0, 1, 2, 3].map((index) => ({ question_id: `q-pool-${index}` }));
+      served.push({ question_id: 'q-open' });
+
+      baseSetup();
+      mock.from
+        .mockReturnValueOnce(chain({ id: 'attempt-1', user_id: 'student-1' }))
+        .mockReturnValueOnce(chain(pool)) // max points
+        .mockReturnValueOnce(chain(served))
+        .mockReturnValueOnce(chain({ id: 'answer-open' }))
+        .mockReturnValueOnce(chain(null)) // student_answers update
+        .mockReturnValueOnce(
+          chain([
+            // q-pool-3 was served and skipped: no answer row, still part of the denominator.
+            { question_id: 'q-pool-0', is_correct: true, teacher_points: null },
+            { question_id: 'q-pool-1', is_correct: true, teacher_points: null },
+            { question_id: 'q-pool-2', is_correct: true, teacher_points: null },
+            { question_id: 'q-open', is_correct: false, teacher_points: 1 },
+          ]),
+        )
+        .mockReturnValueOnce(updateChain);
+
+      const result = await service.gradeAnswer(
+        assignmentId,
+        'attempt-1',
+        { questionId: 'q-open', points: 1 },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      // 3 auto-graded points + 1 manual, out of the 5 served items — not the pool's 20.
+      expect(updateChain.update).toHaveBeenCalledWith(
+        expect.objectContaining({ score: 4, total_points: 5 }),
+      );
+    });
+
+    it('rejects grading a pool item the attempt was not served (#1298)', async () => {
+      baseSetup();
+      mock.from
+        .mockReturnValueOnce(chain({ id: 'attempt-1', user_id: 'student-1' }))
+        .mockReturnValueOnce(
+          chain([publishedItem('q-served', 1, 'mcq'), publishedItem('q-unserved', 1, 'open')]),
+        )
+        .mockReturnValueOnce(chain([{ question_id: 'q-served' }]));
+
+      const result = await service.gradeAnswer(
+        assignmentId,
+        'attempt-1',
+        { questionId: 'q-unserved', points: 1 },
+        ctx,
+      );
+
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.error).toBe('NOT_FOUND');
+      expect(mock.from).toHaveBeenCalledTimes(4);
     });
 
     it('rejects a question that is not part of the assignment (#169)', async () => {
       baseSetup();
       mock.from
         .mockReturnValueOnce(chain({ id: 'attempt-1', user_id: 'student-1' }))
-        .mockReturnValueOnce(chain([{ question_id: 'q-open', points: 2 }]));
+        .mockReturnValueOnce(chain([{ question_id: 'q-open', points: 2 }]))
+        .mockReturnValueOnce(chain([{ question_id: 'q-open' }]));
 
       const result = await service.gradeAnswer(
         assignmentId,
@@ -1354,7 +2569,7 @@ describe('TeacherAssignmentService', () => {
 
       expect(result.success).toBe(false);
       if (!result.success) expect(result.error).toBe('NOT_FOUND');
-      expect(mock.from).toHaveBeenCalledTimes(3);
+      expect(mock.from).toHaveBeenCalledTimes(4);
     });
 
     it('clamps legacy teacher points above the maximum when recomputing the score (#169)', async () => {
@@ -1369,14 +2584,9 @@ describe('TeacherAssignmentService', () => {
             { question_id: 'q-other', points: 3 },
           ]),
         )
+        .mockReturnValueOnce(chain([{ question_id: 'q-open' }, { question_id: 'q-other' }]))
         .mockReturnValueOnce(chain({ id: 'answer-1' }))
         .mockReturnValueOnce(chain(null)) // student_answers update
-        .mockReturnValueOnce(
-          chain([
-            { question_id: 'q-open', points: 2 },
-            { question_id: 'q-other', points: 3 },
-          ]),
-        )
         .mockReturnValueOnce(
           chain([
             // Pre-fix row: 5 points on a 2-point question.
@@ -1397,6 +2607,7 @@ describe('TeacherAssignmentService', () => {
       // 5 → clamped to 2, plus the new 1 point on q-other.
       expect(updateChain.update).toHaveBeenCalledWith({
         score: 3,
+        total_points: 5,
         graded_at: anyTimestamp,
       });
     });
@@ -1408,9 +2619,9 @@ describe('TeacherAssignmentService', () => {
       mock.from
         .mockReturnValueOnce(chain({ id: 'attempt-1', user_id: 'student-1' }))
         .mockReturnValueOnce(chain([{ question_id: 'q-mcq', points: 1 }]))
+        .mockReturnValueOnce(chain([{ question_id: 'q-mcq' }]))
         .mockReturnValueOnce(chain({ id: 'answer-1' }))
         .mockReturnValueOnce(chain(null)) // student_answers upsert
-        .mockReturnValueOnce(chain([{ question_id: 'q-mcq', points: 1 }]))
         .mockReturnValueOnce(chain([{ question_id: 'q-mcq', is_correct: true, teacher_points: 0 }]))
         .mockReturnValueOnce(updateChain);
 
@@ -1424,6 +2635,7 @@ describe('TeacherAssignmentService', () => {
       expect(result.success).toBe(true);
       expect(updateChain.update).toHaveBeenCalledWith({
         score: 0,
+        total_points: 1,
         graded_at: anyTimestamp,
       });
     });
@@ -1435,9 +2647,9 @@ describe('TeacherAssignmentService', () => {
       mock.from
         .mockReturnValueOnce(chain({ id: 'attempt-1', user_id: 'student-1' }))
         .mockReturnValueOnce(chain([{ question_id: 'q-1', points: 1 }]))
+        .mockReturnValueOnce(chain([{ question_id: 'q-1' }, { question_id: 'q-gone' }]))
         .mockReturnValueOnce(chain({ id: 'answer-1' }))
         .mockReturnValueOnce(chain(null)) // student_answers upsert
-        .mockReturnValueOnce(chain([{ question_id: 'q-1', points: 1 }]))
         .mockReturnValueOnce(
           chain([
             { question_id: 'q-1', is_correct: false, teacher_points: 1 },
@@ -1456,6 +2668,7 @@ describe('TeacherAssignmentService', () => {
       expect(result.success).toBe(true);
       expect(updateChain.update).toHaveBeenCalledWith({
         score: 1,
+        total_points: 1,
         graded_at: anyTimestamp,
       });
     });
@@ -1467,9 +2680,9 @@ describe('TeacherAssignmentService', () => {
       mock.from
         .mockReturnValueOnce(chain({ id: 'attempt-1', user_id: 'student-1' }))
         .mockReturnValueOnce(chain([{ question_id: 'q-1', points: 5 }]))
+        .mockReturnValueOnce(chain([{ question_id: 'q-1' }]))
         .mockReturnValueOnce(chain(null)) // no existing answer
         .mockReturnValueOnce(chain(null)) // student_answers insert
-        .mockReturnValueOnce(chain([{ question_id: 'q-1', points: 5 }]))
         .mockReturnValueOnce(chain([{ question_id: 'q-1', is_correct: true, teacher_points: 5 }]))
         .mockReturnValueOnce(updateChain);
 
@@ -1483,6 +2696,7 @@ describe('TeacherAssignmentService', () => {
       expect(result.success).toBe(true);
       expect(updateChain.update).toHaveBeenCalledWith({
         score: 5,
+        total_points: 5,
         graded_at: anyTimestamp,
       });
     });
@@ -2390,7 +3604,7 @@ describe('TeacherAssignmentService', () => {
       expect(mock.from).toHaveBeenCalledTimes(2);
     });
 
-    it('returns RATE_LIMITED when max attempts reached', async () => {
+    it('returns NO_ATTEMPTS_LEFT when the budget is spent (#1174)', async () => {
       mock.from
         .mockReturnValueOnce(chain(assignment))
         .mockReturnValueOnce(chain([{ id: 'a-1', completed_at: '2026-07-13T00:00:00Z' }]));
@@ -2398,7 +3612,7 @@ describe('TeacherAssignmentService', () => {
       const result = await service.startAttempt(assignmentId, ctx);
 
       expect(result.success).toBe(false);
-      if (!result.success) expect(result.error).toBe('RATE_LIMITED');
+      if (!result.success) expect(result.error).toBe('NO_ATTEMPTS_LEFT');
     });
 
     it('returns NOT_FOUND when no questions', async () => {
@@ -2467,10 +3681,17 @@ describe('TeacherAssignmentService', () => {
         .mockReturnValueOnce(chain({ id: 'attempt-1' }))
         .mockReturnValue(chain(null));
 
-      const result = await service.startAttempt(assignmentId, ctx);
+      // A constant RNG makes the shuffle deterministic: an RNG near 1 always draws the last remaining item, reversing the order.
+      const random = vi.spyOn(Math, 'random').mockReturnValue(0.999);
+      try {
+        const result = await service.startAttempt(assignmentId, ctx);
 
-      expect(result.success).toBe(true);
-      if (result.success) expect(result.data.questions).toHaveLength(2);
+        expect(result.success).toBe(true);
+        // Two items, served in the shuffled order the constant RNG produces.
+        expect(result.data).toMatchObject({ questions: [{ id: 'q-2' }, { id: 'q-1' }] });
+      } finally {
+        random.mockRestore();
+      }
     });
 
     it('resumes the open attempt instead of inserting a new one (#369)', async () => {
@@ -2593,6 +3814,202 @@ describe('TeacherAssignmentService', () => {
       if (!result.success) expect(result.error).toBe('INTERNAL_SERVER');
       expect(mock.from).toHaveBeenCalledTimes(2);
     });
+
+    /** The item ids the started attempt was served, for a first attempt of `assignmentOverride`. */
+    async function servedIds(assignmentOverride: Record<string, unknown>): Promise<string[]> {
+      mock.from
+        .mockReturnValueOnce(chain({ ...assignment, ...assignmentOverride }))
+        .mockReturnValueOnce(chain([]))
+        .mockReturnValueOnce(chain({ id: 'attempt-1' }))
+        .mockReturnValue(chain(null));
+
+      const result = await service.startAttempt(assignmentId, ctx);
+      expect(result.success, JSON.stringify(result)).toBe(true);
+      if (!result.success) return [];
+      return asJson<AttemptPayload>(result.data).questions.map((question) => question.id);
+    }
+
+    /** The ids a second attempt (a retake) of `assignmentOverride` was served. */
+    async function retakeIds(assignmentOverride: Record<string, unknown>): Promise<string[]> {
+      mock.from
+        .mockReturnValueOnce(chain({ ...assignment, max_attempts: 2, ...assignmentOverride }))
+        .mockReturnValueOnce(chain([{ id: 'a-1', completed_at: '2026-11-01T00:00:00Z' }]))
+        .mockReturnValueOnce(chain({ id: 'attempt-2' }))
+        .mockReturnValue(chain(null));
+
+      const result = await service.startAttempt(assignmentId, ctx);
+      expect(result.success, JSON.stringify(result)).toBe(true);
+      if (!result.success) return [];
+      return asJson<AttemptPayload>(result.data).questions.map((question) => question.id);
+    }
+
+    // The model change (#1172 revisited): exposure is information, not a default exclusion. A
+    // student who studied must still be served the item on a **first** attempt.
+    describe('unseen_only', () => {
+      const twoItems = [
+        { question_id: 'q-1', order_index: 0, points: 1, taught_item: false },
+        { question_id: 'q-2', order_index: 1, points: 1, taught_item: false },
+      ].map((link) => ({ ...link, snapshot: frozen(link.question_id), snapshot_version: 1 }));
+
+      beforeEach(() => {
+        attemptHistoryState.served = new Set();
+        attemptHistoryState.seen = new Set();
+        attemptHistoryState.exposed = new Set();
+      });
+
+      it('serves an item whose key the student already saw on a first attempt (the default)', async () => {
+        linkRows.rows = twoItems;
+        attemptHistoryState.exposed = new Set(['q-1']);
+
+        expect(await servedIds({ unseen_only: false })).toEqual(['q-1', 'q-2']);
+      });
+
+      it('excludes that item when the assessment is unseen-only', async () => {
+        linkRows.rows = twoItems;
+        attemptHistoryState.exposed = new Set(['q-1']);
+
+        expect(await servedIds({ unseen_only: true })).toEqual(['q-2']);
+      });
+
+      it('refuses NO_UNSEEN_ITEMS on an unseen-only run with nothing left', async () => {
+        linkRows.rows = twoItems;
+        attemptHistoryState.exposed = new Set(['q-1', 'q-2']);
+        mock.from
+          .mockReturnValueOnce(chain({ ...assignment, unseen_only: true }))
+          .mockReturnValueOnce(chain([]));
+
+        const result = await service.startAttempt(assignmentId, ctx);
+
+        expect(result.success).toBe(false);
+        if (!result.success) expect(result.error).toBe('NO_UNSEEN_ITEMS');
+      });
+
+      it('keeps a retake disjoint with the flag off: served and answered items stay out', async () => {
+        linkRows.rows = twoItems;
+        attemptHistoryState.served = new Set(['q-1']);
+        attemptHistoryState.seen = new Set(['q-1']);
+        mock.from
+          .mockReturnValueOnce(chain({ ...assignment, unseen_only: false, max_attempts: 2 }))
+          .mockReturnValueOnce(chain([{ id: 'a-1', completed_at: '2026-11-01T00:00:00Z' }]))
+          .mockReturnValueOnce(chain({ id: 'attempt-2' }))
+          .mockReturnValue(chain(null));
+
+        const result = await service.startAttempt(assignmentId, ctx);
+
+        expect(result.success, JSON.stringify(result)).toBe(true);
+        if (result.success) {
+          expect(asJson<AttemptPayload>(result.data).questions.map((q) => q.id)).toEqual(['q-2']);
+        }
+      });
+
+      it('waives the exclusion for a taught item when the run is unseen-only', async () => {
+        linkRows.rows = twoItems.map((link) =>
+          link.question_id === 'q-1' ? { ...link, taught_item: true } : link,
+        );
+        attemptHistoryState.exposed = new Set(['q-1']);
+
+        expect(await servedIds({ unseen_only: true })).toEqual(['q-1', 'q-2']);
+      });
+
+      it('leaves taughtItem inert with the flag off: a retake still skips the served item', async () => {
+        linkRows.rows = twoItems.map((link) =>
+          link.question_id === 'q-1' ? { ...link, taught_item: true } : link,
+        );
+        attemptHistoryState.seen = new Set(['q-1']);
+        mock.from
+          .mockReturnValueOnce(chain({ ...assignment, unseen_only: false, max_attempts: 2 }))
+          .mockReturnValueOnce(chain([{ id: 'a-1', completed_at: '2026-11-01T00:00:00Z' }]))
+          .mockReturnValueOnce(chain({ id: 'attempt-2' }))
+          .mockReturnValue(chain(null));
+
+        const result = await service.startAttempt(assignmentId, ctx);
+
+        expect(result.success, JSON.stringify(result)).toBe(true);
+        if (result.success) {
+          expect(asJson<AttemptPayload>(result.data).questions.map((q) => q.id)).toEqual(['q-2']);
+        }
+      });
+    });
+
+    // #1295: a subset is stratified by item type, on the pool the retake rule leaves eligible.
+    describe('type-balanced samples (#1295)', () => {
+      const ATTEMPTS = 15;
+
+      beforeEach(() => {
+        attemptHistoryState.served = new Set();
+        attemptHistoryState.seen = new Set();
+        attemptHistoryState.exposed = new Set();
+      });
+
+      it('gives every student the pool mix on a first attempt', async () => {
+        linkRows.rows = typed(['q-1', 'q-2', 'q-3', 'q-4', 'open-1', 'open-2', 'open-3', 'open-4']);
+
+        // A plain random slice of 4 from 4 + 4 is 2 + 2 only about half the time; fifteen
+        // attempts in a row are the pool mix by construction.
+        for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+          const ids = await servedIds({ attempt_item_count: 4 });
+          expect(
+            ids.filter((id) => typeOfId(id) === 'open'),
+            ids.join(),
+          ).toHaveLength(2);
+          expect(
+            ids.filter((id) => typeOfId(id) === 'mcq'),
+            ids.join(),
+          ).toHaveLength(2);
+        }
+      });
+
+      it('keeps a retake disjoint from the served items and balanced on what is left', async () => {
+        linkRows.rows = typed(['q-1', 'q-2', 'q-3', 'q-4', 'open-1', 'open-2', 'open-3', 'open-4']);
+        const served = new Set(['q-1', 'q-2', 'open-1', 'open-2']);
+        attemptHistoryState.served = served;
+        attemptHistoryState.seen = served;
+
+        for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
+          const ids = await retakeIds({ attempt_item_count: 2 });
+          expect(
+            ids.filter((id) => served.has(id)),
+            'a fresh sample is disjoint',
+          ).toEqual([]);
+          // What is left is q-3, q-4, open-3 and open-4: one of each type.
+          expect(ids.map(typeOfId).toSorted()).toEqual(['mcq', 'open']);
+        }
+      });
+
+      it('follows the mix of the eligible pool, not of the original one, on a retake', async () => {
+        linkRows.rows = typed(['q-1', 'q-2', 'q-3', 'q-4', 'open-1', 'open-2', 'open-3', 'open-4']);
+        const served = new Set(['q-1', 'q-2', 'q-3']);
+        attemptHistoryState.served = served;
+        attemptHistoryState.seen = served;
+
+        // Left: one mcq and four open items, so the mcq share of the two seats is 0.4 and the
+        // leftover seat is stochastic. Forty attempts observe that share instead of asserting which
+        // way one seat fell: the minority item must reach some students, never all of them.
+        let withMcq = 0;
+        for (let attempt = 0; attempt < 40; attempt += 1) {
+          const ids = await retakeIds({ attempt_item_count: 2 });
+          expect(
+            ids.filter((id) => served.has(id)),
+            'a fresh sample is disjoint',
+          ).toEqual([]);
+          expect(ids).toHaveLength(2);
+          if (ids.some((id) => typeOfId(id) === 'mcq')) withMcq += 1;
+        }
+        expect(withMcq, 'the eligible pool’s minority item is reachable').toBeGreaterThan(0);
+        expect(withMcq, 'a 4 + 4 pool would serve it every time').toBeLessThan(40);
+      });
+
+      it('serves the whole pool, unchanged, when no count is set', async () => {
+        linkRows.rows = typed(['q-1', 'open-1', 'q-2', 'open-2']);
+
+        expect((await servedIds({ attempt_item_count: null })).toSorted()).toEqual([
+          'open-1',
+          'open-2',
+          'q-1',
+          'q-2',
+        ]);
+      });
+    });
   });
 
   describe('exportAnswers', () => {
@@ -2610,6 +4027,8 @@ describe('TeacherAssignmentService', () => {
             email: 'student-classroom@dev.local',
             full_name: 'Classroom Student',
           },
+          quiz_attempt_questions: [{ question_id: 'q-open' }],
+          quiz_answers: [{ question_id: 'q-open', teacher_points: 3 }],
         },
         {
           id: 'attempt-2',
@@ -2623,6 +4042,8 @@ describe('TeacherAssignmentService', () => {
             email: 'second@dev.local',
             full_name: 'Second Student',
           },
+          quiz_attempt_questions: [{ question_id: 'q-open' }],
+          quiz_answers: [{ question_id: 'q-open', teacher_points: null }],
         },
         {
           id: 'attempt-3',
@@ -2632,9 +4053,17 @@ describe('TeacherAssignmentService', () => {
           completed_at: null,
           graded_at: null,
           user: null,
+          quiz_attempt_questions: [],
+          quiz_answers: [],
         },
       ];
 
+      vi.mocked(readAssignmentSnapshots).mockResolvedValueOnce({
+        success: true,
+        data: new Map([
+          ['q-open', { id: 'q-open', content: 'q-open', type: 'open', question_answers: [] }],
+        ]),
+      });
       mock.from.mockReturnValueOnce(ownedAssignment()).mockReturnValueOnce(chain(attempts));
 
       const result = await service.exportAnswers(assignmentId, undefined, ctx);
@@ -2671,7 +4100,7 @@ describe('TeacherAssignmentService', () => {
       expect(mock.from).toHaveBeenCalledTimes(2);
     });
 
-    it('falls back to total_questions when total_points is 0 or null', async () => {
+    it('keeps a 0 denominator and falls back to total_questions only when total_points is null', async () => {
       const attempts = [
         {
           id: 'attempt-1',
@@ -2697,8 +4126,10 @@ describe('TeacherAssignmentService', () => {
 
       const result = await service.exportAnswers(assignmentId, undefined, ctx);
 
+      // `0` is the real denominator of a sheet of open items (R16: ungraded items are excluded),
+      // so only a missing value may fall back to the question count.
       expect(result.success).toBe(true);
-      if (result.success) expect(result.data.map((row) => row.score)).toEqual(['5/8', '3/8']);
+      if (result.success) expect(result.data.map((row) => row.score)).toEqual(['5/0', '3/8']);
     });
 
     it('returns an empty list when there are no attempts', async () => {

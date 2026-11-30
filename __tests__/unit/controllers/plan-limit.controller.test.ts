@@ -37,10 +37,10 @@ describe('PlanLimitController', () => {
     it('returns limits by plan key', async () => {
       mockService.getByPlanKey.mockResolvedValueOnce({ success: true, data: [] });
 
-      const response = await controller.getAll('base');
+      const response = await controller.getAll('free');
 
       expect(response.success).toBe(true);
-      expect(mockService.getByPlanKey).toHaveBeenCalledWith('base');
+      expect(mockService.getByPlanKey).toHaveBeenCalledWith('free');
     });
 
     it('returns error on failure', async () => {
@@ -49,16 +49,17 @@ describe('PlanLimitController', () => {
       const response = await controller.getAll();
 
       expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(500);
     });
   });
 
   describe('create', () => {
     it('creates a limit', async () => {
-      const limit = { id: 'l-1', plan_key: 'base', limit_key: 'max_groups', limit_value: 3 };
+      const limit = { id: 'l-1', plan_key: 'free', limit_key: 'max_groups', limit_value: 3 };
       mockService.create.mockResolvedValueOnce({ success: true, data: limit });
 
       const response = await controller.create({
-        planKey: 'base',
+        planKey: 'free',
         limitKey: 'max_groups',
         limitValue: 3,
       });
@@ -82,12 +83,13 @@ describe('PlanLimitController', () => {
       mockService.create.mockResolvedValueOnce({ success: false, error: 'CONFLICT' });
 
       const response = await controller.create({
-        planKey: 'base',
+        planKey: 'free',
         limitKey: 'max_groups',
         limitValue: 3,
       });
 
       expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(409);
     });
   });
 
@@ -143,6 +145,7 @@ describe('PlanLimitController', () => {
       const response = await controller.delete('550e8400-e29b-41d4-a716-446655440000');
 
       expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(404);
     });
   });
 });

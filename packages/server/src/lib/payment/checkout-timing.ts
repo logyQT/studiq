@@ -25,11 +25,29 @@ export function checkoutIdempotencyKey(
   planKey: string,
   locale: BillingLocale,
   nowMs: number = Date.now(),
+  suffix?: string,
 ): string {
   const ownerKey = owner.type === 'org' ? owner.orgId : owner.userId;
   const purchaser = owner.type === 'org' ? owner.userId : '';
   const bucket = Math.floor(nowMs / CHECKOUT_BUCKET_MS);
-  return `checkout:${owner.type}:${ownerKey}:${purchaser}:${planKey}:${locale}:${bucket}`;
+  const scope = suffix ? `:${suffix}` : '';
+  return `checkout:${owner.type}:${ownerKey}:${purchaser}:${planKey}:${locale}:${bucket}${scope}`;
+}
+
+/**
+ * A seat-pool checkout is the same owner and plan with a paid seat count, so the
+ * count is part of the key: a retry with a different N sends different
+ * `line_items` and Stripe rejects a reused key. The plan checkout key is
+ * unchanged, so a plan retry keeps collapsing onto one session.
+ */
+export function poolCheckoutIdempotencyKey(
+  owner: PaymentOwner,
+  planKey: string,
+  locale: BillingLocale,
+  quantity: number,
+  nowMs: number = Date.now(),
+): string {
+  return checkoutIdempotencyKey(owner, planKey, locale, nowMs, `pool:${quantity}`);
 }
 
 /**

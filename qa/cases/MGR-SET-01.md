@@ -7,6 +7,13 @@
 - prereqs: none
 - source: StudiQ Dokument Testera v1.3
 
+## Amendment (2026-11-27, organization ladder)
+
+The Launch lock state is unchanged. `branding` is the Campus feature: the org ladder is
+Launch / Team / Hub / Campus (four rows), its comparison table lists the capacity rows (students,
+groups) and a branding row that only Campus carries. The lock copy now says branding is available
+on the Campus plan; the API still returns 403 for both branding writes.
+
 ## Prerequisite (verbatim)
 
 M1, WSB Merito (Launch – bez funkcji branding).
@@ -47,8 +54,8 @@ bun scripts/qa-tenant.ts MGR-SET-01 --fresh
 
 ## Expected result
 
-- Zamiast uploadu widoczna karta „Własny branding – Ulepsz plan, aby uzyskać dostęp do własnego brandingu”; brak pola koloru marki.
-- Przycisk prowadzi do /pricing.
+- Zamiast uploadu widoczna karta „Własny branding – Własny branding jest dostępny w planie Campus”; brak pola koloru marki.
+- Przycisk prowadzi do /pricing?audience=organization.
 
 ## Observed during the suite walk (qa-env-8, shared app 3010 / DB 54421)
 
@@ -56,19 +63,27 @@ bun scripts/qa-tenant.ts MGR-SET-01 --fresh
   karty: „Profil uczelni” (Nazwa + „Tylko do odczytu”, Utworzono, Logo) i „Subskrypcja”
   (badge „StudiQ Launch”, „Zarządzane przez administratorów systemowych”).
 - Krok 1 — w sekcji „Logo” zamiast uploadu renderuje się karta z ikoną zamka:
-  **„Własny branding”** / **„Ulepsz plan, aby uzyskać dostęp do własnego brandingu”** oraz
+  **„Własny branding”** / **„Własny branding jest dostępny w planie Campus.”** oraz
   przycisk **„Zobacz plany”**. Nie ma przycisku „Wgraj logo”, napisu „Brak logo”, etykiety
   „Kolor marki”, żadnego `input[type=file]` ani `input[type=color]`. Profil organizacji
   (nazwa, data utworzenia) pozostaje widoczny — blokada dotyczy tylko brandingu.
-- Krok 2 — „Zobacz plany” prowadzi dokładnie do **`/pricing`** („Wybierz Swój Plan”) z
-  trzema kartami typów planów; karta „Organizacja” prowadzi do `/pricing/org`, gdzie
-  „Obecny Plan” to „StudiQ Launch”, a plany **Hub** i **Campus** wymieniają funkcję
-  „Własny branding” (Launch i Team — nie). Ścieżka ulepszenia, o której mówi karta, istnieje.
-- Ta sama sesja potwierdza bramkę po stronie API: `GET /api/v1/features/me` nie zawiera
+- Krok 2 — „Zobacz plany” prowadzi dokładnie do **`/pricing?audience=organization`**
+  („Wybierz swój plan”), z przełącznikiem ustawionym na „Dla organizacji”. Wiersz
+  „StudiQ Launch” jest oznaczony „Twój plan”. „Własny branding” jest funkcją planu Campus:
+  tabela porównania pokazuje pojemność (uczniowie, grupy) oraz wiersz brandingu, który
+  zaznacza tylko Campus. Karta prowadzi do planów po pojemność i funkcje.
+- Ta sama sesja potwierdza bramkę po stronie API: `GET /api/v1/me/entitlements` nie zawiera
   `branding`, `GET /api/v1/me/plan` zwraca `launch` bez `branding`,
   `PUT /api/v1/organization/<id>` z `{"brandColor":"#123456"}` → **403**
   `{"success":false,"error":"FORBIDDEN"}`, a `POST /api/v1/organization/<id>/logo`
   (multipart PNG) → **403** `FORBIDDEN`. `organizations.brand_color` i `logo_url`
   pozostają `null`.
 - Zgodność z oczekiwanym rezultatem: pełna (karta blokady zamiast uploadu, brak pola
-  koloru marki, przycisk → /pricing).
+  koloru marki, przycisk → /pricing?audience=organization).
+
+> **2026-11-25 (6d).** The „Subskrypcja” badge now names every layer of
+> `/me/plan`'s union, so it reads „StudiQ Launch (organizacja) + StudiQ Free (plan
+> osobisty)” — the personal `free` layer is part of a manager's plan. The
+> observation's badge text above is the org layer; the spec asserts it as a
+> substring of `[data-plan-union]`. The `/pricing` walk below is unchanged (a
+> catalogue page, not the badge).

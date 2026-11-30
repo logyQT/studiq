@@ -7,6 +7,32 @@
 - prereqs: none
 - source: StudiQ Dokument Testera v1.3
 
+## Amendment (2026-11-26, B2 #1493)
+
+Seats were frozen at the UI: `/manage/seats` kept the pools and assignments tables and every
+`GET`, and hid the purchase, assign and release entries. **#1511 restores the assign and release
+entries**; the purchase entry returns with the pool checkout (PR3).
+
+## Amendment (2026-11-28, #1511)
+
+A seat pool is a licence now. The three AI tiers (`ai_lite` / `ai_pro` / `ai_max`) are
+`scope='personal'`, sold on the `seat_pool` channel and carry only `seatEligible` keys. The case
+buys **`ai_lite` × 3**.
+
+The page shows a per-card quantity and **Kup miejsca** (`org.billing.manage`). The action starts
+the pool checkout (`POST /api/v1/organization/seats/pools/checkout`); with the mock driver it
+returns `/checkout?kind=pool&…`, the form shows the tier, the price per seat, the seat count and
+the total (3 × 19,99 = **59,97**), and the completion writes the pool. The page reconciles back to
+`/manage/seats` and reads the pool again. A tier with an active purchase keeps **Kup miejsca**
+visible but disabled, with a tooltip that says the licence has an active purchase and that
+changing the seat count comes in a later release (operator decision: a control disabled because
+an action is _not yet_ possible stays visible).
+
+A licence is AI only: `ai.chat` and a daily quota, with no content limit and no non-AI feature.
+The page shows the three licence tier cards and resolves a pool's label from
+`GET /api/v1/organization/seats/licence-plans`, so the pools and assignments rows carry the
+friendly licence name (`StudiQ AI Lite`).
+
 ## Prerequisite (verbatim)
 
 M1.
@@ -44,32 +70,28 @@ bun scripts/qa-tenant.ts MGR-SEAT-01 --fresh
 
 ## Steps
 
-1. Kliknij „Kup miejsca”, wybierz plan i ilość 3, kliknij „Kup”.
-2. Spróbuj ilości 0 oraz ujemnej.
+1. Sprawdź, że strona pokazuje karty trzech licencji AI z cenami, tabele „Pule miejsc”
+   i „Przydziały”, przycisk „Przydziel miejsce” oraz przycisk „Kup miejsca” na każdej
+   karcie. Akcja „Zwolnij miejsce” pojawia się przy przydziale (MGR-SEAT-03).
+2. Na karcie „StudiQ AI Lite” wpisz 3 w polu „Liczba miejsc”. Karta pokazuje cenę
+   za miejsce i sumę 59,97. Kliknij **Kup miejsca**.
+3. Na ekranie płatności symulowanej sprawdź nazwę licencji, cenę za miejsce, liczbę
+   miejsc i sumę 59,97, a następnie wypełnij kartę testową i zapłać.
+4. Po powrocie na `/manage/seats` sprawdź wiersz puli i kontrolkę zakupu tej licencji.
+5. Spróbuj ilości 0 oraz ujemnej przez API produktu: `POST /api/v1/organization/seats/pools`
+   `{"planKey":"ai_lite","quantity":0}` i `{"planKey":"ai_lite","quantity":-2}`.
 
 ## Expected result
 
-- Toast „Miejsca dodane do puli”; pula na liście ma 3 wykupione, 0 przydzielonych, 3 dostępne.
-- Przycisk „Kup” jest nieaktywny bez planu lub przy ilości < 1.
-
-## Observed during the suite walk (qa-env-8, shared app 3010 / DB 54421)
-
-- `/manage/seats` renderuje nagłówek „Licencje miejsc” i dwie karty: „Pule miejsc”
-  (kolumny Plan / Wykupione / Przydzielone / Dostępne) oraz „Przydziały”. Świeża
-  organizacja pokazuje „Brak skonfigurowanych pul miejsc” i „Nie przydzielono jeszcze
-  żadnych miejsc”.
-- „Kup miejsca” otwiera okno „Kup licencje na miejsca” z listą planów („Wybierz plan”:
-  StudiQ Ace / Pro / Creator / Master / Campus), polem „Ilość” (domyślnie `1`) oraz
-  przyciskami „Anuluj” / „Kup”. Bez wybranego planu „Kup” jest nieaktywny; przy ilości
-  0 lub ujemnej również jest nieaktywny i pod polem pojawia się komunikat „Podaj liczbę
-  całkowitą miejsc (co najmniej 1).”. Ilość `1` ponownie aktywuje przycisk.
-- Krok 1 — wybór „StudiQ Ace” i ilości `3`, następnie „Kup” wysyła
-  `POST /api/v1/organization/seats/pools` `{"planKey":"ace","quantity":3}` → **201**
-  `{"success":true,...}`, zamyka okno i pokazuje toast **„Miejsca dodane do puli”**.
-  W tabeli pojawia się wiersz „StudiQ Ace” z wartościami **3 / 0 / 3**. Wartości są
-  liczone po stronie serwera (`total` / `assigned`), a „Dostępne” to `total - assigned`.
-- Krok 2 — dla ilości `0` i `-2` strona nie wysyła żadnego żądania (przycisk jest
-  wyłączony); ten sam limit egzekwuje API: `POST` z `quantity: 0` lub `quantity: -2`
-  → **422** `{"success":false,"error":"UNPROCESSABLE_ENTITY"}` i pula pozostaje 3 / 0.
-- Po odświeżeniu strony pula nadal ma 3 / 0 / 3 — stan jest trzymany w bazie, nie tylko
-  w komponencie.
+- Strona renderuje karty „Licencje AI na miejsca” z ceną za miejsce i dziennym limitem
+  tokenów oraz tabele „Pule miejsc” i „Przydziały”; jest przycisk „Przydziel miejsce”
+  i przycisk „Kup miejsca”. Akcja „Zwolnij miejsce” pojawia się przy przydziale
+  (MGR-SEAT-03).
+- Kliknięcie „Kup miejsca” otwiera `/checkout?kind=pool&…` z nazwą „StudiQ AI Lite”,
+  ceną za miejsce, liczbą miejsc **3** i sumą **59,97**.
+- Po zapłacie strona wraca na `/manage/seats`, a pula na liście ma 3 wykupione,
+  0 przydzielonych, 3 dostępne; wiersz nosi przyjazną nazwę licencji „StudiQ AI Lite”.
+- „Kup miejsca” na kupionej licencji jest widoczne, ale nieaktywne; podpowiedź mówi, że
+  licencja ma aktywny zakup, a zmiana liczby miejsc pojawi się później.
+- `POST` z ilością 0 lub ujemną zwraca **422** `UNPROCESSABLE_ENTITY` i nie zmienia puli
+  (nadal 3 / 0).

@@ -8,10 +8,18 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { SubmitConfirmDialog } from '@/components/assignments/submit-confirm-dialog';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
+import { useQuizDraftAutosave } from '@/hooks/use-quiz-draft-autosave';
 import { ApiError, apiPost } from '@/lib/api';
-import { toSaveAnswersPayload, type SavedAnswer } from '@/lib/quiz-draft';
+import {
+  seedQuizAnswers,
+  seedQuizPhotos,
+  toSaveAnswersPayload,
+  unansweredIndexes,
+  type SavedAnswer,
+} from '@/lib/quiz-draft';
 import { studentAssignmentKeys } from '@/lib/query-keys';
 
 interface AttemptData {
@@ -27,6 +35,8 @@ interface AttemptData {
   }>;
   /** Answers the server already holds: the autosaved draft while in progress (#349). */
   answers?: Record<string, { selected_answer_id: string | null; text_answer: string | null }>;
+  /** question_id → the photos the attempt already has (#1544). */
+  images?: Record<string, string[]>;
 }
 
 interface UploadedPhoto {
@@ -58,11 +68,13 @@ export default function TakeAssignmentPage() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [uploading, setUploading] = useState<Record<string, boolean>>({});
-  // Photos attached to each question in this session, so the student can see what was sent (#338).
+  // Photos attached to each question of this attempt, so the student can see what was sent (#338).
   const [photos, setPhotos] = useState<Record<string, UploadedPhoto[]>>({});
   const [submitting, setSubmitting] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
   const autoSubmitted = useRef(false);
+  const questionCard = useRef<HTMLDivElement>(null);
 
   const deadlineParam = searchParams.get('deadline');
 
@@ -84,6 +96,9 @@ export default function TakeAssignmentPage() {
     queryKey: ['assignment-attempt', attemptId ?? ''],
     url: `/api/v1/quiz/${attemptId}`,
     enabled: !!attemptId,
+    // Leaving the page drops the entry, so „Kontynuuj” reads the attempt again. The payload kept
+    // from before would lack the photos uploaded since (#1544).
+    gcTime: 0,
     // A completed attempt whose assignment hides results answers 403; retrying
     // it only delays the redirect to the assignment page (#374).
     retry: false,
@@ -108,6 +123,13 @@ export default function TakeAssignmentPage() {
   });
   useBreadcrumbLabel(id, assignment?.title);
 
+  const draft = useQuizDraftAutosave({
+    attemptId: attemptId ?? '',
+    questions: attempt?.questions,
+    answers,
+    failureMessage: t('save_failed'),
+  });
+
   // „Kontynuuj” reopens the same attempt, so seed the inputs from whatever the
   // server already holds for it (the autosaved draft, #349) — otherwise the
   // resumed attempt looks empty (#369).
@@ -116,13 +138,14 @@ export default function TakeAssignmentPage() {
     if (!attempt || seededAttemptId.current === attempt.id) return;
     seededAttemptId.current = attempt.id;
 
-    const restored: Record<string, string> = {};
-    for (const [questionId, answer] of Object.entries(attempt.answers ?? {})) {
-      const value = answer.selected_answer_id ?? answer.text_answer;
-      if (value) restored[questionId] = value;
-    }
+    const restored = seedQuizAnswers(attempt.questions, attempt.answers);
+    // The server has this state already: only a change from it is saved.
+    draft.markSaved(attempt.questions, restored);
     setAnswers(restored);
-  }, [attempt]);
+    setPhotos(
+      seedQuizPhotos(attempt.questions, attempt.images, (number) => t('saved_photo', { number })),
+    );
+  }, [attempt, t, draft]);
 
   const submitMutation = useApiMutation<unknown, { attemptId: string; answers: SavedAnswer[] }>({
     mutationFn: (body) =>
@@ -169,6 +192,7 @@ export default function TakeAssignmentPage() {
   const performSubmit = useCallback(async () => {
     if (!attempt || submitting) return;
     setSubmitting(true);
+    draft.stop();
     try {
       await submitMutation.mutateAsync({
         attemptId: attempt.id,
@@ -181,7 +205,7 @@ export default function TakeAssignmentPage() {
     // `answers`, `submitMutation`, `id` and `router` are all read above; the rule mis-infers them
     // as unused because they appear after `await`.
     // eslint-disable-next-line react-hooks/memo-dependencies -- all deps are used by this callback.
-  }, [attempt, answers, submitting, submitMutation, id, router]);
+  }, [attempt, answers, submitting, submitMutation, id, router, draft]);
 
   const handleSubmit = useCallback(async () => {
     try {
@@ -197,9 +221,11 @@ export default function TakeAssignmentPage() {
         router.replace(`/app/assignments/${id}`);
         return;
       }
+      // The attempt is still running, so its answers are saved again.
+      draft.resume();
       toast.error(t('submit_failed'));
     }
-  }, [performSubmit, t, id, router]);
+  }, [performSubmit, t, id, router, draft]);
 
   useEffect(() => {
     if (
@@ -211,6 +237,8 @@ export default function TakeAssignmentPage() {
     ) {
       // Auto-submit before the timeout only once: a failed attempt must not loop.
       autoSubmitted.current = true;
+      // The time limit asks nothing: an open confirmation closes (#1353).
+      setConfirmOpen(false);
       void handleSubmit();
     }
   }, [remainingMs, attempt, submitting, handleSubmit]);
@@ -266,7 +294,12 @@ export default function TakeAssignmentPage() {
         />
       </div>
 
-      <div className="rounded-lg border p-6 space-y-6">
+      <div
+        ref={questionCard}
+        tabIndex={-1}
+        data-question-card=""
+        className="rounded-lg border p-6 space-y-6 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-hidden"
+      >
         <p className="text-lg font-medium">{question.content}</p>
 
         {isMcq && question.question_answers && (
@@ -367,12 +400,21 @@ export default function TakeAssignmentPage() {
         {currentIndex < attempt.questions.length - 1 ? (
           <Button onClick={() => setCurrentIndex((i) => i + 1)}>{t('next')}</Button>
         ) : (
-          <Button onClick={handleSubmit} disabled={submitting}>
+          <Button onClick={() => setConfirmOpen(true)} disabled={submitting}>
             <Check className="w-4 h-4 mr-1" />
             {submitting ? t('submitting') : t('submit')}
           </Button>
         )}
       </div>
+
+      <SubmitConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        unanswered={unansweredIndexes(attempt.questions, answers, photos)}
+        onJump={setCurrentIndex}
+        jumpTargetRef={questionCard}
+        onConfirm={() => void handleSubmit()}
+      />
     </div>
   );
 }

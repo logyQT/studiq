@@ -84,6 +84,17 @@ export class QuestionController {
     return controllerResponse.success(question.data);
   }
 
+  /** R8: the staff ledger of one item — who saw its key, when, and with which classes. */
+  async ledger(id: string, ctx: RequestContext): Promise<ControllerResponse> {
+    // The service resolves the same staff key against the loaded row (ADR-0015 §7).
+    if (!(await can(ctx, Permission.QUESTION_BANK_UPDATE)))
+      return controllerResponse.error('FORBIDDEN');
+    const result = await this.service.exposureLedger(id, ctx);
+    return isFailure(result)
+      ? controllerResponse.error(result.error)
+      : controllerResponse.success(result.data);
+  }
+
   async update(id: string, body: unknown, ctx: RequestContext): Promise<ControllerResponse> {
     const parsed = UpdateQuestionSchema.safeParse(body);
 
@@ -112,7 +123,9 @@ export class QuestionController {
     const question = await this.service.update(id, parsed.data, ctx, bankVisibility);
 
     if (isFailure(question)) {
-      return controllerResponse.error(question.error);
+      // The authoring rules are judged on the merged item inside the service, so their per-field
+      // issues travel with the failure and have to reach the client like a schema 422 does.
+      return controllerResponse.error(question.error, question.details);
     }
 
     return controllerResponse.success(question.data);

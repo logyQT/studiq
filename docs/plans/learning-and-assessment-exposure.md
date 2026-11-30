@@ -1,7 +1,10 @@
 # Learning and assessment: the exposure model
 
-**Status:** draft v3 — corrected after three spec reviews and one doc review (fact-checks against
-`main`, phase slicing, contract determinism). No implementation yet.
+**Status:** v6 — **implemented**. Phases 1–5 shipped on `main` (2026-11-16); phase 6 (study
+surface) is deferred by the operator. v6 amends decision (g), R8 and R9: exposure is recorded and
+reported, **exclusion is opt-in per assessment** (2026-11-16, see "Model amendment"). This document
+stays normative for behaviour, contracts and rules; the phase issues and their merge commits carry
+the implementation record, and the "Phased build" section below names what landed.
 **Related:** #678 (closed — its framing is superseded by this model), #1165 (the concrete database
 leak, phase 1), epic #1169.
 
@@ -48,15 +51,15 @@ not in shelves. Bank names such as "8A — learning" remain a convenience, never
 
 ## Decisions (operator)
 
-| #   | Decision          | Choice                                                                                                   |
-| --- | ----------------- | -------------------------------------------------------------------------------------------------------- |
-| a   | Reservation scope | **Per class**; org-wide only as an explicit per-assessment toggle, behind a blocking warning             |
-| b   | Reveal moment     | **At close**, cohort-wide — not per submission                                                           |
-| c   | Who may reserve   | **Any reader of the bank may include items**; owner notified, managers may override                      |
-| d   | Retakes           | **Fresh sample** from items unseen by that student; same-item retake only as an explicit, flagged choice |
-| e   | Close-out default | **Release to open**; retirement is an explicit option after repeated binding                             |
-| f   | Explanation       | **Required for choice items**, cap **2 040 characters** (8 × today's 255), mechanical authoring checks   |
-| g   | Ledger            | **Record from day one** — from phase 2, when the review first renders a key; phase 3 adds eligibility    |
+| #   | Decision          | Choice                                                                                                                                                                           |
+| --- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a   | Reservation scope | **Per class**; org-wide only as an explicit per-assessment toggle, behind a blocking warning                                                                                     |
+| b   | Reveal moment     | **At close**, cohort-wide — not per submission                                                                                                                                   |
+| c   | Who may reserve   | **Any reader of the bank may include items**; owner notified, managers may override                                                                                              |
+| d   | Retakes           | **Fresh sample** from items unseen by that student; same-item retake only as an explicit, flagged choice                                                                         |
+| e   | Close-out default | **Release to open**; retirement is an explicit option after repeated binding                                                                                                     |
+| f   | Explanation       | **Required for choice items**, cap **2 040 characters** (8 × today's 255), mechanical authoring checks                                                                           |
+| g   | Ledger            | **Record from day one** — from phase 2, when the review first renders a key; phase 3 adds the ledger, the publish warning, fairness and the **opt-in** exclusion (`unseen_only`) |
 
 ## Review-driven amendments (v2)
 
@@ -118,11 +121,47 @@ null` with `graded: boolean`, and an explicit `ungradedCount`. `correct: boolean
 10. **`taughtItem` waives both** the ledger event _and_ a prior answer when computing eligibility; it
     never unseals an item during the window.
 
+## Boundary amendments (v4)
+
+1. **The explanation is key-bearing, not a second artefact.** `questions.explanation` moves behind the
+   same database boundary as `question_options.is_correct` (#1180, phase 3 slice A of #1172):
+   `authenticated` can no longer select it, nor the generated `search_vector` that indexes it. Every
+   render — practice feedback, the authoring form, the staff export, the post-close review — is served
+   server-side from the key reader, which is fed ids from a query the caller was already authorized to
+   run. A client-readable path can no longer show an explanation (R4/R18).
+2. **The key render writes the ledger, by construction.** No explanation reaches a student without the
+   server having read the key for that student, so the read that renders it is also where the
+   `(item, student)` exposure event is written (R8). An item whose review carries no key artefact — no
+   explanation, no model answer, no correct option — burns nothing.
+
+## Model amendment (v6, 2026-11-16)
+
+The phase-3 default excluded every item whose key a student had already met from their graded
+sample. A student who studied was therefore served a shorter sample — or `409 NO_UNSEEN_ITEMS` on a
+**first** attempt. That punishes learning, which is the behaviour the product exists to produce.
+
+The operator's ruling: **exposure is information, not a default exclusion.** "Unseen items only"
+becomes an explicit per-assessment choice (`teacher_assignments.unseen_only`, default `false`).
+
+1. **Off (the default).** A first attempt draws from the whole bound pool; an exposure event from
+   practice or a review does not exclude an item, and `taughtItem` is inert. A retake still draws a
+   **fresh sample** — items this student was served or answered stay out, which is the disjointness
+   R6/R7 require.
+2. **On.** The phase-3 rule, exactly: served, answered and key-rendered items are all excluded,
+   `taughtItem` waives both, and an empty eligible pool is `409 NO_UNSEEN_ITEMS`.
+3. **Unchanged.** The ledger records every key render (R8), the publish warning reports the
+   pre-exposed counts in **both** modes, fairness excludes `taughtItem`, and the seal/reveal rules
+   (R2/R4/R5/R10) are untouched. Hiding items while the window is live, fresh-sample retakes and the
+   private-bank option already cover cheating; a ledger event from studying is not evidence of it.
+4. **Frozen at publish**, like every other sampling rule: a live run's mode decides the samples of
+   the students who have not started yet.
+
 ## Goals
 
 - Students learn from open questions with immediate feedback, explanations and retries.
-- Students are graded on questions they could not pre-learn; that is a property of the system, not
-  of teacher discipline.
+- Students are graded on questions they could not pre-learn **when the assessment asks for it**
+  (`unseen_only`), and the system never hands a key to a student while the window is live. Both are
+  properties of the system, not of teacher discipline.
 - After an assessment, students still learn from it without arming a retake or the next class.
 - Teachers author each question once and keep one source of truth.
 - Every rule is enforceable server-side, with one sentence a teacher and a student both understand.
@@ -151,17 +190,17 @@ members of targeted groups; a **makeup** is a separate assessment.
 
 ## Domain model
 
-| Entity            | Fields (conceptual)                                                                                                                                                 | Notes                                                                                     |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `Bank`            | id, org, owner, name, readers                                                                                                                                       | curation only; **no type**                                                                |
-| `Item`            | id, bank, stem, type (`mcq`/`true_false`/`open`), options, correct option, explanation, modelAnswer, version, status (`open`/`retired`/`deleted`)                   | edits after binding create a new version                                                  |
-| `Assessment`      | id, org, owner, groups[], studentIds[], `opensAt`, `closesAt`, state (`draft`/`scheduled`/`live`/`closed`/`cancelled`), scoring rules, `maxAttempts`, `showResults` | **one window**; publish-once applies from `live`                                          |
-| `AssessmentItem`  | assessment, item, version, flags (`taughtItem`, `withholdFromReview`)                                                                                               | immutable once published                                                                  |
-| `Reservation`     | item, assessment, groups[], studentIds[], effective window                                                                                                          | **derived**: active from `opensAt` to `closesAt` (or explicit release for withheld items) |
-| `Attempt`         | assessment, student, state (`in_progress`/`submitted`/`expired`), started/finished, score, answers                                                                  | one in progress at a time; attempts only in-window                                        |
-| `Answer`          | attempt, item, submitted value, correctness (`correct`/`incorrect`/`ungraded`)                                                                                      | never exposed before reveal                                                               |
-| `ExposureEvent`   | student, item, group(s), `seenCorrect: true`, timestamp                                                                                                             | the **exposure ledger**; written when a key/explanation renders (idempotent)              |
-| `PracticeAttempt` | student, bank/item set, answers, score                                                                                                                              | unlimited, no stakes                                                                      |
+| Entity            | Fields (conceptual)                                                                                                                                                               | Notes                                                                                     |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `Bank`            | id, org, owner, name, readers                                                                                                                                                     | curation only; **no type**                                                                |
+| `Item`            | id, bank, stem, type (`mcq`/`true_false`/`open`), options, correct option, explanation, modelAnswer, version, status (`open`/`retired`/`deleted`)                                 | edits after binding create a new version                                                  |
+| `Assessment`      | id, org, owner, groups[], studentIds[], `opensAt`, `closesAt`, state (`draft`/`scheduled`/`live`/`closed`/`cancelled`), scoring rules, `maxAttempts`, `showResults`, `unseenOnly` | **one window**; publish-once applies from `live`                                          |
+| `AssessmentItem`  | assessment, item, version, flags (`taughtItem`, `withholdFromReview`)                                                                                                             | immutable once published                                                                  |
+| `Reservation`     | item, assessment, groups[], studentIds[], effective window                                                                                                                        | **derived**: active from `opensAt` to `closesAt` (or explicit release for withheld items) |
+| `Attempt`         | assessment, student, state (`in_progress`/`submitted`/`expired`), started/finished, score, answers                                                                                | one in progress at a time; attempts only in-window                                        |
+| `Answer`          | attempt, item, submitted value, correctness (`correct`/`incorrect`/`ungraded`)                                                                                                    | never exposed before reveal                                                               |
+| `ExposureEvent`   | student, item, group(s), `seenCorrect: true`, timestamp                                                                                                                           | the **exposure ledger**; written when a key/explanation renders (idempotent)              |
+| `PracticeAttempt` | student, bank/item set, answers, score                                                                                                                                            | unlimited, no stakes                                                                      |
 
 ### Derived visibility
 
@@ -172,16 +211,20 @@ sealed(item, student) := exists active Reservation r where
     and (student.id ∈ r.students or student.groups ∩ r.groups ≠ ∅)
     and now ∈ [r.opensAt, r.closesAt)          // or r held open by withholdFromReview
 
-eligible(item, student) := not sealed(item, student)
-    and not taughtItem(item, assessment)
-    and no ExposureEvent(item, student)       // any key/explanation shown
-    and no Answer(item, student)              // the student has never been shown it in an attempt
+// `seen` = served by an earlier attempt of this assessment, or answered in any attempt (R6/R7)
+// `exposed` = an ExposureEvent exists (a key/explanation was rendered — R8)
+excludedFromSample(item, student) :=
+    unseenOnly(assessment)
+        ? not taughtItem(item, assessment) and (seen(item, student) or exposed(item, student))
+        : isRetake(student, assessment) and seen(item, student)   // a fresh sample, always
+
+eligible(item, student) := not sealed(item, student) and not excludedFromSample(item, student)
 
 // per assessment, per student
 canStartAttempt := now ∈ [opensAt, closesAt)
     and attemptsUsed < maxAttempts
     and no attempt in_progress
-    and eligibleInventory(student) is not empty
+    and eligibleInventory(student) is not empty    // only `unseen_only` empties it
 
 // attempts exist only inside the window, so close leaves nothing outstanding
 reviewUnlocked(student) := now >= closesAt
@@ -231,18 +274,22 @@ in-progress attempt at close expires, counts as consumed, and cannot be submitte
 attempt is possible; a makeup is a new assessment over items with no exposure event for that student.
 _Test:_ retake after close → `409 ATTEMPTS_CLOSED`; retake sample disjoint from prior attempts.
 
-**R8 — Any key render burns the item for that learner.** An exposure event is written whenever the
-system shows a student a key or explanation — today that is the post-submission review (practice
-quizzes deliver their feedback through it); a future study/practice surface writes the same event.
-One event per (item, student). An item with an event is excluded from that student's graded sample
-unless the teacher marks it `taughtItem`. _Test:_ open a reviewed item → publish warning count → the
-student's sample omits it; a second render does not duplicate the event.
+**R8 — Any key render is recorded; exclusion is the assessment's choice.** An exposure event is
+written whenever the system shows a student a key or explanation — today that is the
+post-submission review (practice quizzes deliver their feedback through it); a future study/practice
+surface writes the same event. One event per (item, student). The event is **reported** — publish
+warning, staff ledger, fairness — and it excludes the item from that student's graded sample **only
+when the assessment sets `unseen_only`**; a first attempt of a default assessment draws from the
+whole bound pool. _Test:_ open a reviewed item → publish warning count in both modes → the student's
+sample omits it only in `unseen_only`; a second render does not duplicate the event.
 
 **R9 — Deliberate pre-exposure is declared, not forbidden.** `taughtItem` grades a taught item: it
-scores, is labelled in results, and is excluded from fairness reporting. It waives **both** the
-ledger event and a prior answer when computing eligibility, and it does **not** unseal the item
-during the window (R2/R4 still apply). _Test:_ `taughtItem` is eligible despite a ledger event or a
-prior submitted answer; the key is still hidden while live.
+scores, is labelled in results, and is excluded from fairness reporting. It applies **inside
+`unseen_only`**, where it waives **both** the ledger event and a prior answer when computing
+eligibility; with the mode off nothing is excluded, so the declaration changes nothing (it stays
+labelled, and fairness still leaves it out). It never unseals the item during the window (R2/R4
+still apply). _Test:_ in an `unseen_only` run, `taughtItem` is eligible despite a ledger event or a
+prior submitted answer, and inert in a default run; the key is still hidden while live.
 
 **R10 — `withholdFromReview` keeps an item sealed after close** until the teacher (or a manager)
 explicitly releases it; item-level withholding outranks the automatic release at `closesAt`, and it
@@ -257,9 +304,13 @@ practice sees the new version.
 **R12 — An assessment has exactly one window and one class set.** A **scheduled** (not yet live)
 assessment can be withdrawn back to draft — no exposure exists yet, so this is the phase-2 repair
 path for a wrong publish. Extending `closesAt` before close is allowed (it delays reveal for everyone);
-reopening after close is not — it requires a new assessment (new window, new snapshot). _Test:_ withdraw a scheduled run → draft,
-publish corrected; extend before close → review remains locked; reopen after close →
-`409 ASSESSMENT_CLOSED`.
+reopening after close is not — it requires a new assessment (new window, new snapshot). A deadline
+edit on a **live** run must keep the close in the future: shortening to a future instant is a normal
+correction, while a close at or before `now` is refused (`422` on `deadline`) because ending the run
+early is the **close** — it writes `closed_at`, expires running attempts and reveals deliberately. A
+clock edit is not a close, and it is never a reopen either. _Test:_ withdraw a scheduled run → draft,
+publish corrected; extend before close → review remains locked; a live run's deadline set to the past
+→ `422`, still sealed; reopen after close → `409 ASSESSMENT_CLOSED`.
 
 **R13 — Items cannot be added to or removed from a live assessment.** _Test:_ composer edit on a live
 assessment → `409 ASSESSMENT_LIVE`.
@@ -267,8 +318,10 @@ assessment → `409 ASSESSMENT_LIVE`.
 **R14 — Students never see that a sealed item exists.** No locked rows. The bank shows
 _"N questions are held for your assessment until <date>"_; the count and the date are explicit, the
 items are not. With several live windows the date is the **latest** close among them; a withheld item
-past its date is shown as "held until released" (never a date that has already passed). _Test:_ student
-bank payload omits the item; the notice count matches the reservation and the latest close.
+past its date is shown as "held until released" (never a date that has already passed). A completed
+practice attempt's review shows the same notice, withholds the held items and keeps the served closed
+denominator. _Test:_ student bank payload omits the item; the notice count matches the reservation
+and the latest close.
 
 **R15 — Export is staff-only and keyed for staff.** A staff export is attributed/watermarked and
 refuses items sealed for a class the exporter cannot see. Student exports never contain keys. _Test:_
@@ -299,6 +352,9 @@ model-answer rules and invalid publish config.
 
 **R20 — Managers may change windows but never unseal a live class.** Overrides shrink or extend
 windows, resolve conflicts and author makeups; they cannot release a live reservation or un-reveal.
+The teacher's own deadline edit stops at the same edge: shrink-to-future is allowed and is **not**
+manager-gated, while ending the run now is Close (`422` on `deadline`), so "may shrink" and "never
+unseal a live class" describe two different operations.
 
 ## Visibility matrix (student)
 
@@ -346,12 +402,15 @@ bank. Submit → `score` + per-item `correct` boolean. Attempts only inside the 
 
 `closesAt` (or an explicit close, which sets `closesAt := now`) → in-progress attempts expire;
 reservations end except withheld items (R10); review unlocks for the whole cohort (R5). Review shows
-key, explanation/model answer, "practise these" links.
+key, explanation/model answer, "practise these" links. Ending a run **early** is `POST …/close` and
+nothing else: a deadline moved to the past on a live run is refused (`422`, field `deadline`), so the
+reveal and the unseal stay on one deliberate, recorded path (R12/R20).
 
 ### 6. Retake
 
-Inside the window, up to `maxAttempts`, a fresh sample of items with no ledger event and no prior
-answer for that student (R7). A same-item retake is possible only when the teacher allowed it and
+Inside the window, up to `maxAttempts`, a fresh sample of items this student was not served and did
+not answer in this assessment (R7); an item whose key they saw elsewhere is excluded only in
+`unseen_only` (R8). A same-item retake is possible only when the teacher allowed it and
 also happens before close; it never withholds review (R6). After close, a makeup is a separate
 assessment.
 
@@ -364,7 +423,8 @@ assessment.
 - **Item edited while sealed:** new version; live assessment keeps its snapshot (R11).
 - **Item retired/deleted:** new binding blocked; a published assessment keeps its frozen version.
 - **Item added to a live assessment:** refused (R13).
-- **Pre-exposed students:** warned at publish; excluded from their samples unless `taughtItem`.
+- **Pre-exposed students:** warned at publish in every mode; excluded from their samples only when
+  the assessment is `unseen_only`, where `taughtItem` is the way back in.
 - **Student withdraws/joins mid-window:** joining adds them to the cohort with an empty ledger; a
   retake samples unseen items for them.
 - **Reserving an item for a class that already has it live:** `409 RESERVATION_CONFLICT` (same item,
@@ -391,7 +451,7 @@ POST   /practice/:bankId/answers   → {answers:[{itemId, value}]}
 POST   /assessments/:id/attempts   → {attemptId, state:'in_progress', items:[{itemId, stem, type,
                                      options:[{id, content}]}]}
                                      409 ATTEMPTS_NOT_OPEN / ATTEMPT_IN_PROGRESS / NO_ATTEMPTS_LEFT /
-                                     NO_UNSEEN_ITEMS
+                                     NO_UNSEEN_ITEMS (unseen_only, or a retake whose pool is spent)
 GET    /attempts/current           → 200 {attemptId, assessmentId, items} (same shape as start) | 404
 POST   /attempts/:id/submit        → {score: {earned, possible} | null, ungradedCount,
                                       results:[{itemId, graded: boolean, correct: boolean | null}]}
@@ -403,6 +463,9 @@ GET    /assessments/:id/attempts/:id/review → a specific submitted attempt; sa
                                      {attemptId, score: {earned, possible} | null, ungradedCount,
                                       items:[{itemId, graded, correct: boolean | null,
                                               explanation?, modelAnswer?, correctOption?}]}
+                                     `attemptId`, `score` and `ungradedCount` all describe that one
+                                     attempt; `items` is the whole cohort reveal, so an item outside
+                                     the attempt's sample carries `correct: null` (#1257)
 POST   /assessments/:id/retake     → fresh sample; 409 NO_UNSEEN_ITEMS / ATTEMPTS_CLOSED / NO_ATTEMPTS_LEFT
 POST   /assessments/:id/close      → sets closedAt := now, expires in-progress attempts, ends reservations
                                      (withheld items stay sealed); 409 ASSESSMENT_CLOSED /
@@ -410,15 +473,21 @@ POST   /assessments/:id/close      → sets closedAt := now, expires in-progress
 POST   /assessments/:id/cancel     → closes a scheduled/live run; state `cancelled`; 409 ASSESSMENT_CLOSED
 POST   /assessments/:id/withdraw   → scheduled → draft (no exposure yet); 409 ASSESSMENT_LIVE / ASSESSMENT_ALREADY_PUBLISHED
 POST   /assessments/:id/extend     → {closesAt} before close; 409 ASSESSMENT_CLOSED; re-opens nobody's review
-PUT    /assessments/:id            → 409 ASSESSMENT_LIVE when items/window change after publish
+PUT    /assessments/:id            → 409 ASSESSMENT_LIVE when items/window change after publish;
+                                     a live run's `deadline` must stay in the future (422 on the
+                                     field — ending early is Close), 422 when it lands before the start
 POST   /assessments/:id/items/:itemId/release → releases a withholdFromReview item; 409 RELEASE_NOT_WITHHELD
 POST   /assessments/:id/publish    → validates classes/window/maxAttempts; 422 invalid, 409
                                      EXPOSURE_ACK_REQUIRED / ASSESSMENT_ALREADY_PUBLISHED / ASSESSMENT_CANCELLED
 POST   /assessments/:id/override   → manager: extend/shrink window, resolve RESERVATION_CONFLICT;
                                      cannot unseal a live class or un-reveal
 PUT    /items/:id                  → 422 for explanation/model-answer rules (per-field paths)
-GET    /quiz/:attemptId                   → practice-quiz review; renders the key, so it writes the
-                                     same exposure event (and the existing assignment review path does too)
+GET    /quiz/:attemptId                   → practice-quiz attempt and review; a completed attempt renders the key, so it
+                                     writes the same exposure event (and the existing assignment review path does too)
+                                     {…, questions, answers, heldCount?, heldUntil?, gradable_questions?}
+                                     a sealed item is withheld from `questions`; the notice follows R14. A running
+                                     attempt carries the held pair and still resumes; its completed review also
+                                     carries `gradable_questions`, the served closed denominator (#1209)
 GET    /items/:id/ledger           → staff: exposure events + pre-exposed counts
 ```
 
@@ -431,7 +500,9 @@ Errors (every refusal carries one of these in `error`): `404` sealed-or-nonexist
 
 Aggregates in review are **counts only** — `graded`, `correct`, `ungraded` per item, over submitted
 attempts in the cohort, suppressed below **5 respondents**. Never option-level distributions (that
-would be the key). Bank payloads for students carry `heldCount` and `heldUntil` (R14), never item ids.
+would be the key). Bank payloads for students carry `heldCount` and `heldUntil` (R14), never item ids;
+a practice attempt carries the same pair while it runs, and its completed review also carries the
+served graded denominator.
 
 An injectable clock (`now`) is part of the MVP contract so window boundaries are testable.
 
@@ -484,8 +555,10 @@ Purpose: feel the model and the rules; prove the contracts; not a production bui
 2. A direct data read cannot return `is_correct` to a student **at all** for a reader-facing path —
    the phase 1 column revoke is unconditional, before any seal-aware projection (see #1165).
 3. Review is unreachable before close; at close it unlocks for the whole cohort.
-4. Retakes never repeat an item the student has seen, unless explicitly allowed and flagged.
-5. Publish blocks on cross-class exposure and warns about pre-exposed items.
+4. Retakes never repeat an item the student already met **in that assessment**, unless explicitly
+   allowed and flagged.
+5. Publish blocks on cross-class exposure and reports pre-exposed items; whether they are excluded
+   is the assessment's `unseen_only` choice.
 6. Editing a bound item never changes a live assessment.
 7. Reveal happens at the single assessment close, cohort-wide.
 8. Explanation (choice) and model answer (open) are required and pass the mechanical checks.
@@ -500,19 +573,31 @@ shippable PR sequence within the 400-line budget, and 1 → 2 → 3 is a real de
 1. **Database boundary** (#1170, independent): revoke the key column, author-scoped writes, one
    server-side key reader, reader-safe projections/export; fix the classmates'-answers row policy
    (#1165). _Migration first, app in the same release._
+   **Shipped:** `abeba7b6`. The explanation follows the same boundary in `09536749` (phase 3), so
+   `is_correct`, `explanation`, `model_answer` and `search_vector` are all server-served.
 2. **Items in time** (#1171): open/retired/deleted items, per-group/per-student reservations from window open,
    frozen snapshots, publish-once, **durable close**, sealed items absent from practice/browse/export,
    close-time reveal, withheld items + release, blocking cross-class acknowledgement, held notices,
    and withdraw-to-draft for a scheduled run (publish-once applies from live). **Exposure events start here** (the review is the first
    surface that renders a key). _Migrations first, app in the same release._
+   **Shipped:** `204c3e44`, `4a23c4b7`, `a0b6f099` (items + frozen snapshot), `35868a33`, `3160f6c5`
+   (sealing, held notice, publish gate), `dae6765a`, `1456dcb8`, `2460dec6`, `29357546` (close,
+   reveal, withheld items, ledger writes).
 3. **Exposure ledger** (#1172): eligibility per student (ledger + prior answers), `taughtItem` waiver,
-   pre-exposed warnings and fairness flags. Recording already exists from phase 2.
+   pre-exposed warnings and fairness flags. Recording already exists from phase 2, and since v6 the
+   eligibility half is opt-in per assessment (`unseen_only`, default off).
+   **Shipped:** `09536749` (explanation boundary + practice renders recorded), `1fbc5b50`
+   (eligibility + `taughtItem`), `cea27d05` (publish warning + staff ledger), `a4b7d7c1` (fairness).
 4. **Explanation/model answer** (#1173): required for choice items, 2 040 cap, mechanical checks,
    model answer for open, review rendering.
+   **Shipped:** `18cbcdfe` (review rendering, ungraded out of the denominator), `2b9446af` (authoring
+   rules, model answer, import/export).
 5. **Lifecycle extras** (#1174): cancel, window extension, manager override, in-window attempt rules,
    fresh-sample retakes (and same-item retake flag), per-attempt review, makeup semantics.
+   **Shipped:** `fd866dc7` (cancel), `35dbee7c` (extend + manager override), `f383a441`
+   (fresh-sample retakes + budget), `c4f751cf` (per-attempt review).
 6. **Study surface** (#1175, needs-design): open items + explanations without an attempt; writes the
-   same exposure event. Not blocking 1–5.
+   same exposure event. Not blocking 1–5. **Deferred by the operator (2026-11-15).**
 
 ## Residual risk
 
@@ -521,7 +606,7 @@ shippable PR sequence within the 400-line budget, and 1 → 2 → 3 is a real de
 - Per-class reservation (decision a) still allows cross-class leakage; the blocking acknowledgement
   and the org-wide toggle make it a decision rather than an accident.
 - Inventory is the real cost: a class needs several times the items of one quiz for fresh-sample
-  retakes and unseen sampling.
+  retakes.
 - Aggregates are suppressed below 5 respondents, so small classes may see no statistics at all.
 
 ## Open questions

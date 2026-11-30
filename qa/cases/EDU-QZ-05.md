@@ -7,6 +7,10 @@
 - prereqs: none
 - source: StudiQ Dokument Testera v1.3
 
+## Amendment (2026-11-26, B2 #1493)
+
+Hub carries `quiz.templates` cumulatively since #1493, and the `teacher` org role resolves the whole ceiling (`entitlement_profile: 'all'`), so the `quiz.templates` gate passes through the org plan. The teacher's personal Plus plan (`personalPlan: "plus", personalRole: "teacher"`) adds the portable `ai.chat`.
+
 ## Prerequisite (verbatim)
 
 Quiz z pytaniami.
@@ -25,9 +29,14 @@ The case was written against the legacy manual seed (`teacher-classroom@dev.loca
 `pass`, organization „Classroom”, quizy „Historia — Średniowiecze” / „Geografia i Nauka —
 Odkrycia”). The suite version uses the case's own tenant and never the legacy accounts.
 
-- Profile: `content` (`__tests__/qa/profiles/EDU-QZ-05.json`) — one organization, one default
-  group `G1`, and one account per account type: `manager` (org `admin`), `teacher` (account
-  type `educator`, org `member` — the „TC” analogue that owns the quiz), `student`.
+- Profile: `content` on the **hub** plan (`__tests__/qa/profiles/EDU-QZ-05.json` declares
+  `{ "profile": "content", "plan": "hub", "personalPlan": "plus", "personalRole": "teacher" }`).
+  Hub carries `quiz.templates` cumulatively since #1493 and the `teacher` role resolves the whole
+  ceiling, so the saved-quiz library's `quiz.templates` entitlement (phase 5d) comes from the org
+  plan; the personal Plus plan adds the portable `ai.chat`. The teacher passes the write
+  gates — one organization, one default group `G1`, and one account per account type:
+  `manager` (org `admin`), `teacher` (account type `educator`, org `member` — the „TC”
+  analogue that owns the quiz), `student`.
 - Seed: `bun scripts/qa-tenant.ts EDU-QZ-05 --fresh` — a fresh run suffix per independent
   run, so every run gets its own org/group/users from
   `tenantKey('qa/cases/EDU-QZ-05.md', 'EDU-QZ-05#<suffix>', 'qa-shared')` +
@@ -35,7 +44,9 @@ Odkrycia”). The suite version uses the case's own tenant and never the legacy 
 - The active organization is required: quizzes are strictly org-scoped
   (`quizzes.organization_id` is NOT NULL and `POST /api/v1/teacher/quizzes` rejects a caller
   without a verified active org), and the route only admits account type `educator`, which is
-  exactly the tenant's `teacher`.
+  exactly the tenant's `teacher`. 2026-11-20 (phase 2b-6 correction): the route no longer
+  admits by account type — it is key-gated on `quiz.create` in the controller, which the
+  tenant's `teacher` role holds, so the outcome the sentence describes still stands.
 - Prerequisite „Quiz z pytaniami” is built by the spec through the same product endpoints the
   UI calls, as the tenant teacher: bank „EDU-QZ-05 bank” with three multiple-choice questions
   („EDU-QZ-05 pytanie 1..3”, 1 pkt each) and quiz „EDU-QZ-05 quiz” holding those three

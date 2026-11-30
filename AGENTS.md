@@ -37,7 +37,7 @@ studiq/
 │   ├── ui/        # `@studiq/ui` — shared shadcn/ui components
 │   └── tsconfig/  # Shared tsconfig base (`base.json`)
 ├── __tests__/     # Root-level tests: unit/, integration/, e2e/, helpers/, mocks/, setup.ts
-├── supabase/      # migrations/, schemas/, seeds/, templates/, config.toml
+├── supabase/      # migrations/, seeds/, templates/, config.toml
 ├── rules/         # ast-grep tautology rules for `bun run review:static` (sgconfig.yml)
 ├── scripts/       # Dev workflow scripts (spin, pr, import + migration guards)
 ├── docs/          # Project documentation
@@ -99,32 +99,36 @@ This is enforced by the QA pipeline: `qa-fix.py` re-checks assignees at dispatch
 
 ## Commands
 
-`package.json` at the repo root is the **source of truth** — if anything below disagrees with it, trust `package.json`.
+`package.json` at the repo root is the **source of truth** — if anything below disagrees with it, trust `package.json`. Two rows are abbreviated: `format` and `format:check` prepend `bun scripts/check-bun-version.ts`, and `test:integration` and `test:e2e` run under `varlock run --inject vars --`.
 
-| Command                            | What it does                                                                                                                                                   |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bun run env:ensure --profile web` | **The blessed path** — idempotent stack + build + serve (production); `--json` is the agent contract. Other profiles: `db`, `api`, `mail`, `full`, `qa`, `e2e` |
-| `bun run env:serve`                | Serve an existing production build (refuses a stale/missing build)                                                                                             |
-| `bun run env:dev`                  | **Human-only** web HMR (`next dev`) through the tool. Agents never run this; they build + serve (`dev:web` is the raw shortcut)                                |
-| `bun run dev:web`                  | Raw `@studiq/web` dev server (no env handling); human-only, same server as `env:dev`                                                                           |
-| `bun run dev:admin`                | Raw `@studiq/admin` HMR on `127.0.0.1:4000` (varlock-injected); `env` has no admin equivalent                                                                  |
-| `bun run env:build`                | Explicit production build of `@studiq/web` (serialized by a registry-level build lock)                                                                         |
-| `bun run env:status`               | Web/Supabase health, PIDs, stack id/endpoints (`--json` = stable machine shape)                                                                                |
-| `bun run env:down`                 | Stop this checkout's web server; `env:down --all` also stops **this branch's** Supabase stack (data kept)                                                      |
-| `bun run env:reset-db`             | Destructive `supabase db reset` for **this branch's** stack (`--yes`)                                                                                          |
-| `bun run env:doctor`               | Explain missing / owned / colliding state (exit 1 on a real conflict)                                                                                          |
-| `bun run env:observability`        | `status`/`ensure` `[--force]`: validate or mint the Grafana MCP token (read-only by default)                                                                   |
-| `bun run env:ports`                | Print a free `APP_PORT` (`--json`); Supabase ports are assigned per stack                                                                                      |
-| `bun run env:logs`                 | Follow `.dev/web.log` + this stack's logs (`--no-follow` for the last 100)                                                                                     |
+| Command                            | What it does                                                                                                                                                                                                   |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run env:ensure --profile web` | **The blessed path** — idempotent stack + build + serve (production); `--json` is the agent contract. Other profiles: `db`, `api`, `mail`, `full`, `qa`, `e2e`                                                 |
+| `bun run env:serve`                | Serve an existing production build (refuses a stale/missing build)                                                                                                                                             |
+| `bun run env:dev`                  | **Human-only** web HMR (`next dev`) through the tool. Agents never run this; they build + serve (`dev:web` is the raw shortcut)                                                                                |
+| `bun run dev:web`                  | Raw `@studiq/web` dev server (no env handling); human-only, same server as `env:dev`                                                                                                                           |
+| `bun run dev:admin`                | Raw `@studiq/admin` HMR on `127.0.0.1:4000` (varlock-injected); `env` has no admin equivalent                                                                                                                  |
+| `bun run env:build`                | Explicit production build (memory-derived build slot + one build per worktree; ADR-0014). `--app admin` builds the panel, `--no-slot` claims no slot (CI/Playwright), `--no-lock` bypasses admission and warns |
+| `bun run env:status`               | Web/Supabase health, PIDs, stack id/endpoints (`--json` = stable machine shape)                                                                                                                                |
+| `bun run env:down`                 | Stop this checkout's web server; `env:down --all` also stops **this branch's** Supabase stack (data kept)                                                                                                      |
+| `bun run env:reset-db`             | Destructive `supabase db reset` for **this branch's** stack (`--yes`)                                                                                                                                          |
+| `bun run env:doctor`               | Explain missing / owned / colliding state (exit 1 on a real conflict)                                                                                                                                          |
+| `bun run env:observability`        | `status`/`ensure` `[--force]`: validate or mint the Grafana MCP token (read-only by default)                                                                                                                   |
+| `bun run env:ports`                | Print a free `APP_PORT` (`--json`); Supabase ports are assigned per stack                                                                                                                                      |
+| `bun run env:logs`                 | Follow `.dev/web.log` + this stack's logs (`--no-follow` for the last 100)                                                                                                                                     |
 
 | `bun run env:setup` | **Human-only**, idempotent scaffold of `.env.local` (mode 600); `--vault` scaffolds the optional primary-checkout ref file; never a value |
 | `bun run env:verify` | Read-only, agent-safe schema/values check (key **names** only); `--full` adds vault refs + provider status |
+| `bun run env:share` | `[--write] [--force] [--json]` — write the URL-only `qa/env.json` pointer other worktrees read (one app, many agents) |
 
 | `bun run env:supa` | `bunx supabase …` with `APP_URL` exported (guarded passthrough) |
-| `bun run build` / `bun run start` | Production build / start for web (`build:admin`, `start:admin` for admin) |
-| `bun run lint` | `bun scripts/check-bun-version.ts && bun lint --no-script apps/web/src packages __tests__ && bun scripts/check-import-paths.ts && bun scripts/check-migration-timestamps.ts && bun scripts/check-adr-numbering.ts && bun scripts/check-hardcoded-urls.ts && bun scripts/check-suppressions-empty.ts && bun scripts/check-env-inventory.ts` — **whole-repo** Bun native linter (apps, packages, tests) + import-path guard + migration-timestamp guard + ADR-numbering guard (four-digit `NNNN-slug.md`, unique, gapless, title matches number, intra-directory links resolve) + hardcoded-local-URL guard + suppression-ledger guard + env-inventory guard (`.env.schema` vs `process.env.*`, no stray values files). **Contains no typecheck step.** Does not include `apps/admin/src` (use `lint:admin`). |
+| `bun run env:run` | `bun run env:run -- <command> [args…]` — run one command with this checkout's app/stack contract exported (QA seeder/runner, integration tests) |
+| `bun run build` / `bun run start` | Production build / start for web. **`build` now fails without a grant** — its `prebuild` hook is the ADR-0014 guard; use `bun run env:build` (`build:admin` is guarded the same way, `start:admin` is unchanged) |
+| `bun run lint` | `bun scripts/check-bun-version.ts && bun lint --no-script apps/web/src packages __tests__ && bun scripts/check-import-paths.ts && bun scripts/check-migration-timestamps.ts && bun scripts/check-adr-numbering.ts && bun scripts/check-hardcoded-urls.ts && bun scripts/check-build-entrypoints.ts && bun scripts/check-suppressions-empty.ts && bun scripts/check-env-inventory.ts` — **whole-repo** Bun native linter (apps, packages, tests) + import-path guard + migration-timestamp guard + ADR-numbering guard (four-digit `NNNN-slug.md`, unique, gapless, title matches number, intra-directory links resolve) + hardcoded-local-URL guard + build-entrypoint guard (a workflow `run:` step or Playwright `webServer.command` may not call `next build` or a bare `bun run build`; ADR-0014 decision 6) + suppression-ledger guard + env-inventory guard (`.env.schema` vs `process.env.*`, no stray values files). **Contains no typecheck step.** Does not include `apps/admin/src` (use `lint:admin`). |
 | `bun run lint:all` | `bun run typecheck:all && bun run lint` — all typechecks + lint in one command |
 | `bun run review:static` | `bun scripts/review-static.ts` — the deterministic review gate: oxlint over app/package/test scopes plus the ast-grep tautology rules in `sgconfig.yml` and their `__tests__/rules/` tests. `-- --changed origin/main` scopes **oxlint** to the diff (what `studiq-review` runs); the ast-grep rules always scan the whole tree. A bare `--changed` is a usage error. |
+| `bun run review:changed` | `bun scripts/check-changed-static.ts` — shellcheck (shell scripts), actionlint (workflow files, including a shellcheck of their `run:` blocks) and squawk (migrations, rule set in `.squawk.toml`) over the branch's own changed files. Tools are pinned with their SHA-256 and installed on first use into `.dev/tools`. `-- --ref HEAD` checks uncommitted work; exit `0` clean, `1` findings, `2` could not run. |
+| `bun run mutate` | `bun scripts/mutate.ts` — the mutation gate: one exact edit to a tracked file, the one named test, revert (verified by exit code **and** diff), reported as `KILLED`/`SURVIVED`/`ERROR` (`--json` = NDJSON, `--spec` = a PR's table). Refuses a dirty tree, a test file, an untracked/ignored file, and a path outside the worktree. Method: `.agents/skills/mutation-gate/SKILL.md`. |
 | `bun run knip` | `knip --treat-config-hints-as-errors --no-progress` — dead-code / unused-dependency gate (documented policy suppressions in `knip.ts`, each with a reason). Also runs in both lefthook hooks and the `checks` CI job. **Not** part of `bun run lint`. |
 | `bun run check:lockfile-age` | `bun scripts/check-lockfile-age.ts` — fails a `bun.lock` diff that adds a package version published less than 7 days ago. Runs in the `checks` CI job on PRs, **before** `bun install`; deliberately not part of `lint` (it needs the network and the hooks must work offline). Backstops Dependabot's `cooldown`, which cannot see transitive resolutions. |
 | `bun run knip:report` | `knip --reporter compact` — human-readable report (one line per file); `knip:files` / `knip:deps` / `knip:exports` filter to one issue group |
@@ -144,12 +148,79 @@ This is enforced by the QA pipeline: `qa-fix.py` re-checks assignees at dispatch
 | `bun run test:coverage` | `vitest run --coverage` |
 | `bun run test:e2e` | `playwright test` — runs `__tests__/e2e/` specs |
 | `bun run pr:size` | `scripts/pr-triage.ts` — reviewable line count (committed changes only) vs `origin/main`, with tests, Markdown docs, generated files, the lockfile and vendored files excluded; `--json` for machines, `--limit` overrides the 400-line budget, `--enforce` exits 1 over it |
+| `bun run merge:queue` | `scripts/merge-queue.sh` — serialized landing for a strict up-to-date base: `once` / `daemon` / `run <pr>` / `status` over `.dev/merge-queue.txt`. Merges only when the branch rules' own required contexts are green, updates a `BEHIND` branch first, halts on the first conflict/failing check/draft/timeout, never uses `--admin`. The native GitHub merge queue is unavailable on a user-owned repo — [docs/ci.md](docs/ci.md#merging) |
+| `bun run flaky` | `scripts/flaky-report.ts` — flaky-test ledger over Playwright JSON reports (see [docs/ci.md](docs/ci.md#flaky-tests)). Agent contract: exit `0` clean, `1` flaky/failing, `2` bad usage, `3` no report found; stdout is the JSON verdict. `-- --text` for a table, `-- --runs N` for the last N `verify` runs via `gh`, `-- --summary` for the GitHub step summary CI writes |
+| `bun scripts/bench/cache-equality.ts` | ADR-0014 §5, re-runnable: cold vs seeded build equality (three production builds, ~90 s). Needs the stack up and `bun run env:down` first; `--json` for machines |
 
 > **Footgun — bare `bun test` is NOT Vitest.** `bun test` starts **Bun's built-in test runner**, which scans the whole repo (including integration tests that need live Supabase) and reports differently. Always use `bun run test` / `bun run test:unit`. Bare `bun <script>` shorthand does work for other scripts (e.g. `bun test:unit`).
 
-Git hooks (lefthook) enforce this on every commit/push: **pre-commit** runs format-on-staged + `bun run lint` + `bun run knip` + `bun run dup:changed` + `bun run typecheck:all`; **pre-push** runs the merge-conflict check, `format:check`, `lint`, `knip`, `dup:base`, `typecheck:all`, `test:unit`. The staged-file formatter and `bun run lint` check the **same** scope, so a commit can never pass the hook and fail the script (or vice versa). `knip` is a hard gate in both hooks (no advisory `|| true`): every suppression in `knip.ts` is policy with a reason, and `--treat-config-hints-as-errors` fails a stale entry — remove it in the same change that removes the finding it covers. `dup:changed` compares the working tree with `HEAD` and `dup:base` compares new clones with `origin/main`; both tolerate the ~6% duplication that already exists, so they never ask you to fix old code. Hooks are local feedback, not the gate: CI runs the same comparison, so a `--no-verify` push is still caught.
+Git hooks (lefthook) enforce this on every commit/push: **pre-commit** runs a **format check** and a **lint check** on the staged files, then `bun run lint` + `bun run knip` + `bun run dup:changed` + `bun run typecheck:all`; **pre-push** runs the merge-conflict check, `format:check`, `lint`, `knip`, `dup:base`, `typecheck:all`, `test:unit`. The staged checks **do not rewrite or re-stage** files (#1505): a failure stops the commit and names the command that fixes it (`bun run format` for formatting, `bun run lint --fix` for lint), and the author stages the result — the index cannot change under a commit. The staged check covers the **same** scope as `bun run lint`, so a commit cannot pass the hook and fail the script (or vice versa). `knip` is a hard gate in both hooks (no advisory `|| true`): every suppression in `knip.ts` is policy with a reason, and `--treat-config-hints-as-errors` fails a stale entry — remove it in the same change that removes the finding it covers. `dup:changed` compares the working tree with `HEAD` and `dup:base` compares new clones with `origin/main`; both tolerate the ~6% duplication that already exists, so they never ask you to fix old code. Hooks are local feedback, not the gate: CI runs the same comparison, so a `--no-verify` push is still caught.
 
 CI workflow configuration, repository variables and required checks: **[docs/ci.md](docs/ci.md)**.
+
+### The build path (what a build prints, and how it fails)
+
+Only `bun run env:build` (and `env:ensure`'s rebuild) reaches `next build` with
+output worth reading. Everything reached through `bun run …` fails before
+`next build` starts; a raw build bypasses it, and only works from `apps/web`
+(see the local-dev note below).
+
+- **What a build prints.** A start line before the spawn —
+  `build: building apps/web (slot 1, after 0.0s)`, or `(no-slot)`/`(no-lock)` —
+  then one of two finishes: `Build complete (apps/web, slot) in 12.4s` with up to
+  10 warning lines above it, or the last 40 lines of the failed build on stderr
+  followed by `env: build failed (exit 4); full log: .dev/env.log`. The `after`
+  value is the wait for a build slot, and this start line is the observable copy
+  of it. A clean build is three to five lines, not two; a build with warnings
+  shows them.
+- **Informational lines.** Besides the start and finish, a successful build may
+  print `build: no cgroup limit; using host MemAvailable`, and — on a worktree
+  with no cache — `build: seed skipped: …` and `build: snapshot skipped: …`,
+  including on the `Build is already current.` short-circuit. The prebuild
+  guard's `build: admitted apps/web (slot 1, launcher pid …, after N.Ns)` is not
+  re-printed by a successful build and is not appended to `.dev/env.log`; it
+  appears in a failed build's tail.
+- **`.dev/env.log`** is this checkout's env/build log: the env command lines,
+  every warning from a successful build, and the full output of a failed one.
+  ANSI is stripped before anything is written or re-printed, so it reads with
+  `cat`/`rg` (it is not part of `env:logs`, which follows the stack and
+  `.dev/web.log`).
+- **Exit codes on the build path**: `4` build failed — and `env:serve` refusing a
+  non-current artifact also exits `4`, because "nothing servable" is a start
+  failure, not a conflict; `5` timed out, `6` a **build-admission** refusal (no
+  grant, a running web server, another checkout's stack) or a process group that
+  the cleanup could not confirm ended (below), `7` waited out the slot
+  budget, `8` the `supabase stack status` probe never answered (three attempts): the stack's state is **unknown**, not absent, so retry and do not restart or reseed it (`env:build`, `env:serve` and `env:run` say `could not read the Supabase stack status`, never `no running Supabase stack`); `2` is bad usage. A failed build's re-printed tail never contains Bun's
+  `Exited with code N` lifecycle line: it says `code 0` next to a compiler error.
+- **Exit `6` after a process group cleanup.** The system can still answer `EPERM`
+  for a build's process group after `SIGKILL`, so a process can possibly still
+  write to `.next`. This happens in the cleanup after the command's own build,
+  which then keeps its build slot (if it claimed one), and in the reclaim of a
+  stale slot, where the new build does not start. A later reclaim tries to stop
+  the group only while its recorded identity still matches: if the group still
+  answers `EPERM`, no new build starts; if the identity does not match, the
+  reclaim takes the slot and does not signal the group. When the group can
+  possibly write to this checkout's `.next`, `env:ensure` does not restore the
+  previous build and starts no web server; it keeps the backup, and the message
+  names it.
+- **A queue is not a hang.** A build waiting for a slot prints
+  `build: waiting for a slot (1 of 1 busy, 1 waiting), 0:42 elapsed, 29:18 left`
+  every 30 s. The wait is capped at 30 minutes and then exits `7`.
+- **`env:ensure` and `env:build` differ on a running server.** `env:ensure`
+  rebuilds and restarts with the server up (it stops it, builds, starts the
+  replacement, and rolls back on failure). `env:build` refuses with
+  `the web server is running; run 'env:down' first` — but only when it would
+  build: with a current artifact it prints `Build is already current.` and exits
+  `0` without touching the server. Run `env:down` first, or use `env:ensure`.
+- **`cold=true`** in `env:ensure`'s output means the Supabase stack was started
+  from scratch on that run, so the first request pays the boot cost. It is a
+  session fact: `env:status --json`'s `cold` reports what the last `ensure`
+  recorded, never whether a stack is cold right now.
+- **The admission warning's stack reserve.** Every running stack reserves memory
+  in the admission test (one slot for a native stack, two for Docker), so the
+  build cap shrinks as more worktrees bring their stacks up.
+  `capacity 19.5 GB − (1 × 3.9 GB + reserve 15.6 GB) = 0.0 GB < MIN_FREE 4.5 GB`
+  is that arithmetic, not a build failure.
 
 ### Local dev (one command)
 
@@ -159,6 +230,70 @@ bun run env:ensure --profile web           # this branch's stack + build + serve
 bun run env:status --json                  # health/stack id/endpoints; stable agent contract
 bun run env:down                           # stop this checkout's web; `--all` also stops the stack
 ```
+
+`env:status --json` is the machine contract; the fields an agent reads (a served
+run, trimmed):
+
+```json
+{
+  "ready": true,
+  "worktree": "/workspaces/feat-env-build-cache",
+  "branch": "refs/heads/feat/env-build-cache",
+  "commit": "93ab8a71",
+  "web": { "url": "http://localhost:3007", "pid": 12345, "http": 200 },
+  "cold": false,
+  "build": {
+    "present": true,
+    "state": "current",
+    "fingerprint": "53033aa53013…",
+    "failed": [],
+    "slots": { "busy": 0, "cap": 1, "stale": 0, "waiting": 0, "degraded": false, "detail": null }
+  },
+  "snapshot": {
+    "id": "20261117T213849Z-39e24f82",
+    "sizeBytes": 296738414,
+    "fileCount": 39,
+    "commit": "a86f133b08a7",
+    "ageDays": 0.1,
+    "behindCommits": 0,
+    "turbopack": ["v16.4.5-4e5335a0"],
+    "warnings": []
+  },
+  "warnings": []
+}
+```
+
+`build.state` is `current`, `stale`, `unrecorded` or `missing` (`null` when the
+fingerprint cannot be computed), `build.failed` lists `.next.failed-*`
+leftovers, and `snapshot: null` means no snapshot has been published. `manifest`
+reconciles `.dev/env.json` with that same probe: `present`, `schema`,
+`writtenAt`, `agrees` (`null` when the file is absent or unreadable),
+`differences` and `error`.
+
+> **Read `.dev/env.json` first.** Every command that changes state (`ensure`,
+> `build`, `serve`, `dev`, `down`) writes this file on every exit path — including
+> a refusal or a failure — so an agent can learn this checkout's state without
+> running anything: one small file, no subprocess, no `supabase` call. It holds
+> the worktree/branch/commit (and whether this is the primary checkout), the app
+> URL and **leased** port plus whether a server is serving it, the stack's
+> id/name/runtime, `build.state` (the same four answers above), the build slots,
+> `building` (pid/start/slot while a build holds this worktree's mutex, `null`
+> otherwise — and always `null` for `--no-slot`/`--no-lock` builds, which hold no
+> mutex) and the command for each intent under `next`. It is **derived**: never
+> hand-maintain it, and it is **never authoritative** — `bun run env:status` is,
+> and it reports the file as `stale` (with the differences) when the two disagree.
+> It never contains a key, a token or a database URL. **If it is missing, no
+> command has recorded state here yet: run `bun run env:ensure --profile web`.**
+>
+> `writtenAt` is the **last write, not the last change**: a refusal or a no-op
+> still rewrites the document, so a later timestamp bounds freshness but does not
+> prove anything changed. `env:status` reconciles the app port/url/pid, the stack
+> id/runtime/running, `build.state`/fingerprint, `building`, and `checkout.branch`
+> and `checkout.commit`. It deliberately does **not** reconcile the machine-wide
+> `slots` (another worktree's build moves them), `stack.name` or `build.builtAt`
+> (identity and age, not state). It also does not cover `.next.failed-*`
+> leftovers: a failed build moves its artifact aside, and only `env:status`'s
+> `build.failed` names them.
 
 > **One values file: root `.env.local`.** It is the only hand-edited env file
 > (Git-ignored; never commit it) and it is optional for a single checkout —
@@ -173,12 +308,40 @@ bun run env:down                           # stop this checkout's web; `--all` a
 > `supabase stack` backend (`[experimental] stack = true`): the CLI assigns ports
 > (20000-32767) and keeps a separate database per project root, branch and
 > optional `SUPABASE_STACK` name. Only `APP_PORT` can collide between checkouts —
-> set it in `.env.local` (`bun run env:ports` prints a free one). A branch switch
+> set it in `.env.local` (`bun run env:ports` prints a free one). When the
+> configured port is taken, **`env:ensure`** leases the next free one instead of
+> failing (it leased 3006 while other checkouts held 3000–3005) and records it;
+> `env:serve` then serves that leased port — with no lease it uses `APP_PORT` and
+> refuses a port another server answers on (exit 6). `env:status` reports the
+> leased port when `APP_PORT`/`APP_URL` are unset; `env:ports` prints the next
+> candidate. A branch switch
 > creates/resumes its own stack; moving/renaming the checkout creates a new one.
 > `bun run env:down --all` stops the stack and keeps its data; add
 > `--stack "$SUPABASE_STACK"` for a named stack. Deleting a stack is a manual
 > operation (`bunx supabase stack destroy --stack <name>`, ownership checked
 > first) — there is no v1 command for it.
+>
+> **A fresh stack reports config drift.** `env:doctor` prints
+> `stack config drift: restart the stack to apply config.toml changes` on a stack
+> `env:ensure` just created; it settles after the stack's first restart. It is not
+> a conflict and never changes doctor's exit code.
+>
+> **A stack does not follow a merge, so `env` reconciles migrations (#1186).** The
+> CLI applies migrations when it creates a database, never again: a stack started
+> before a merge keeps the old schema and the symptom is a 500 in an unrelated
+> feature. `env:ensure` probes the applied set, applies pending migrations on this
+> checkout's own stack (`migration up --include-all`, so a version older than the
+> newest applied one still applies), and records the proven set in
+> `.dev/migrations.json`; a shared stack is reported, never mutated. `env:status`
+> compares a clean record with the local files (no database connection) and prints
+> `pending N`; a record that claims drift costs the next ensure a probe, so a
+> `migration repair` is noticed. `env:doctor` probes the default stack live. Local
+> versions the database does not record are `pending`; versions the database
+> records with no local file are `drift`. With nothing pending, a drift warns and
+> `ensure` continues (exit 0); with pending versions too, `ensure` refuses before
+> it applies anything and names the repair. `env:status --json` and
+> `env:doctor --json` carry a `migrations` object (state, pending, remoteOnly,
+> checkedAt, source), and `env:reset-db` rewrites the record.
 >
 > **One environment per checkout.** One stack and one web server: a second
 > `ensure`/`serve` for a different stack or profile, or on the same app port, is
@@ -188,6 +351,14 @@ bun run env:down                           # stop this checkout's web; `--all` a
 > every stack on the machine), and never stop/reset a stack you did not start.
 > Agents must use `bun run env:build` + `bun run env:serve` (or
 > `bun run env:ensure --profile web`), not `next dev`; `env:dev` is human-only.
+> A `bun run build` with no grant fails before `next build` starts: `env:build` in
+> one of its three modes is the only thing that mints the single-use grant the
+> `prebuild` guard consumes. The hook covers every `bun run` route; **a raw build
+> (`cd apps/web && bunx next build`) never runs `prebuild` and bypasses
+> admission entirely.** From the repo root it exits 1 and leaves a stray root
+> `.next/`; only the `apps/web` form builds. The lint guard only stops
+> _automation_ (workflows, Playwright) from drifting back to it; it cannot catch
+> a person typing the command.
 >
 > **What the cutover deleted:** `scripts/dev` and the `dev:*` wrappers that called it (`dev:up`, `dev:serve`,
 > `dev:status`, `dev:down`, `dev:reset-db`, `dev:build`, `dev:logs`, `dev:doctor`, `dev:ports`, `dev:prepull`).
@@ -195,6 +366,22 @@ bun run env:down                           # stop this checkout's web; `--all` a
 > the live surface, not this paragraph: the grep excludes Markdown, so it cannot match this line or the
 > historical names above, and it must return nothing —
 > `rg -n 'scripts/dev|dev:(up|serve|status|down|reset-db|build|logs|doctor|ports|prepull)' package.json scripts apps packages supabase .github -g '!*.md'`.
+>
+> **The Turbopack cache is seeded per worktree (ADR-0014).** `scripts/spin` copies
+> the local snapshot into the new worktree's `.next/cache` after `bun install`
+> (`--no-seed-cache` or `STUDIQ_CACHE_SEED=0` opts out), and `env build` seeds a
+> worktree whose cache is missing. Snapshots live in
+> `${STUDIQ_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/studiq}` and are published
+> only by a clean primary checkout whose `HEAD` is `origin/main`; every other
+> checkout seeds and builds cold. `STUDIQ_CACHE_MAX_MB` caps one snapshot (`0`
+> disables the cap) and `STUDIQ_CACHE_RESERVE_MB` is the free space a copy must
+> leave. `env status` and `env doctor` report the snapshot, its age and the
+> recorded commit distance; a seed is always best-effort and never blocks a
+> worktree. On a fresh worktree these three lines are the normal cold case, not
+> a broken cache:
+> `build: snapshot skipped: not the primary checkout`,
+> `build: seed skipped: no published snapshot`,
+> `snapshot    none (no published snapshot; every worktree builds cold)`.
 
 - **`.env.schema` stays value-free.** It declares shapes, sensitivity and ownership only — never a
   real value, never a default that carries a secret. The vendored Varlock skill's schema checklist and
@@ -206,18 +393,20 @@ bun run env:down                           # stop this checkout's web; `--all` a
 
 - **`scripts/env` is the implementation** (`cli.ts` + `commands/` + `lib/`); the `env:*` package scripts are thin wrappers. Local defaults: web `APP_PORT=3000`; Supabase ports are assigned by the CLI and discovered from `supabase stack status --output-format json` (no port math). `env:status --json` reports the stack's `projectId` as a display label (`stack-<id>`), never as stack identity.
 - **Stack identity is the CLI's**: project root + current git branch + `SUPABASE_STACK` name (blank = the branch's default stack). `scratch`/test stacks can run side by side with `SUPABASE_STACK=test bun run env:ensure --profile api`.
-- **`bun run env:status --json`** reports `stackId`, `branch`, endpoints and the app/web health. Bare `bunx supabase ...` targets the branch's **default** stack. For a named stack, set `SUPABASE_STACK` (e.g. `export SUPABASE_STACK=test`) and pass `--stack "$SUPABASE_STACK"` to `status`/`start`/`stop`/`logs`. Database commands do not accept `--stack`; read the URL first: `DB_URL=$(bunx supabase status --stack "$SUPABASE_STACK" --env | sed -n "s/^DB_URL='\(.*\)'$/\1/p")`, then use `--remote="$DB_URL" --yes` (or use `bun run env:reset-db`, which does this).
-- **Direct CLI commands** use the passthrough `bun run env:supa <args…>`: it exports `APP_URL` (so `supabase/config.toml`'s `env(APP_URL)` resolves), guards destructive/stop-capable subcommands, and runs `bunx supabase` from the repo root. Values come from the process environment or root `.env.local`; the CLI reads no directory-level values file.
+- **`bun run env:status --json`** reports `stackId`, `branch`, endpoints and the app/web health. Bare `bunx supabase ...` targets the branch's **default** stack. For a named stack, set `SUPABASE_STACK` (e.g. `export SUPABASE_STACK=test`) and pass `--stack "$SUPABASE_STACK"` to `status`/`start`/`stop`/`logs`. Database commands do not accept `--stack`; read the URL first: `DB_URL=$(bunx supabase status --stack "$SUPABASE_STACK" --output-format json | jq -r .env.DB_URL)`, then use `--remote="$DB_URL" --yes` (or use `bun run env:reset-db`, which does this).
+- **Direct CLI commands** use the passthrough `bun run env:supa <args…>`: it exports `APP_URL` (so `supabase/config.toml`'s `env(APP_URL)` resolves), guards destructive/stop-capable subcommands, and runs `bunx supabase` from the repo root. Values come from the process environment or root `.env.local`; the CLI reads no directory-level values file. A command that needs the **contract** rather than the CLI — the QA seeder, `bun run test:qa`, integration tests — goes through `bun run env:run -- <command> [args…]`, which exports the app/stack contract and `QA_APP_URL` to that one child, never starts or stops a stack, and refuses the Supabase CLI (exit 2) because `env:supa` owns those guards.
 - **CI is stack mode**: `verify.yml` sets `SUPABASE_EXPERIMENTAL_STACK=1`, `SUPABASE_RUNTIME=native` and the CLI assigns ports per runner (no fixed `SUPABASE_*_PORT` contract). CI keeps calling `supabase stack` directly and does not depend on the `env` tool.
 - **⚠️ TEMPORARY — auth e-mail template workaround (do not build on this)**: stack projects in CLI 3.x cannot serve `content_path` templates. `supabase/config.toml` therefore keeps `content_path = ""` (stack boots and uses Supabase defaults), and the CI QA job injects the branded files through `SUPABASE_AUTH_EMAIL_TEMPLATE_RECOVERY_CONTENT_PATH` / `...CONFIRMATION_CONTENT_PATH`. This keeps **one config gated by env**; it is a workaround, not a design. Remove it when stack can serve templates. If the stack backend is deprecated first, restore the literal `content_path` values and go back to manual local provisioning. `AUT-01/02/06/12` depend on the branded `/auth/callback?token_hash=…` links; locally run those against a non-stack/shared stack, not a stack-mode project.
-- **Ownership/build lock**: the runtime registry outside the repo (`${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/studiq-dev-$(id -u)`, override `STUDIQ_DEV_REGISTRY`) holds the cross-checkout build lock, the app-port lease and shared-mode ownership. The directory must be private and owned by you: the tool refuses a symlink or an existing directory it does not own, forces mode `700`, and ignores untrusted entries on read. `supabase stop --all`, `pkill` and unscoped `docker rm` are never used.
+- **Ownership/build slots**: the runtime registry outside the repo (`${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/studiq-dev-$(id -u)`, override `STUDIQ_DEV_REGISTRY`) holds the build slots and the per-worktree build mutex, the app-port lease and shared-mode ownership. The directory must be private and owned by you: the tool refuses a symlink or an existing directory it does not own, forces mode `700`, and ignores untrusted entries on read. `supabase stop --all`, `pkill` and unscoped `docker rm` are never used.
 - **`SUPABASE_SHARED=1`** runs the app/tests against a stack another checkout owns (shared QA). `env:ensure` never starts/stops/destroys/reseeds, and `env:down --all` / `env:reset-db` / `--seed` are refused. `.env.local` (or the process environment) must provide `SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`.
-- **Root `.env.local` is the only required hand-edited values file.** The value-consuming `env:*` commands run under `varlock run --inject vars --`, which resolves `APP_PORT`/`APP_URL` and the stack's URLs/keys from `.env.local`/the optional vault/`supabase stack status`, then exports them to the web/Supabase child processes; `status`/`ports`/`doctor`/`setup`/`verify` are unwrapped by design. A user-provided key is never overwritten, and no generated values file is written into the checkout. Schema: [`.env.schema`](.env.schema); validator/injector: `varlock` (`bun run env:check`, `bun run env:scan`); `env:verify` never prints a value (help is a CLI subcommand, not an `env:*` wrapper).
+- **One app, N agents: the owner shares a pointer.** The checkout that runs `env:ensure --profile web` is the owner; every other worktree runs specs against it instead of starting its own stack. The owner runs `bun run env:share --write` (refuses in shared mode or on a non-answering env) which writes `qa/env.json` — **URLs only** (`appUrl`, `supabaseUrl`, `mailpitUrl`, plus the stack id, branch and commit), mode 600. A consumer copies that file into its own checkout, sets `SUPABASE_SHARED=1` in `.env.local`, and copies the anon + service-role keys from the owner (the pointer never carries a key). The QA specs, `db-admin`, `mailpit`, the seeder and the Playwright `baseURL` all read the pointer; `env:doctor` warns when it points at a different app than this checkout's contract or at a stack that is not in the registry. Replacing a pointer that names a different app needs `--force`.
+- **Root `.env.local` is the only required hand-edited values file.** The value-consuming `env:*` commands run under `varlock run --inject vars --`, which resolves `APP_PORT`/`APP_URL` and the stack's URLs/keys from `.env.local`/the optional vault/`supabase stack status`, then exports them to the web/Supabase child processes; `status`/`ports`/`doctor`/`setup`/`verify`/`share` are unwrapped by design (`share` writes the URL-only QA pointer from the checked stack and never carries a key). A user-provided key is never overwritten, and no generated values file is written into the checkout. Schema: [`.env.schema`](.env.schema); validator/injector: `varlock` (`bun run env:check`, `bun run env:scan`); `env:verify` never prints a value (help is a CLI subcommand, not an `env:*` wrapper).
 - **`.env.vault` is opt-in, not required.** A fresh checkout runs from `.env.local` alone. The vault is only for provider refs that cannot come from the local stack: **LLM inference** (`LLM_API_KEY`, optionally `LLM_BASE_URL`/`LLM_PROVIDER`) and **Stripe** (`STRIPE_SECRET_KEY`, plus `STRIPE_WEBHOOK_SECRET` only for webhook testing). Everything else stays in `.env.local` or is discovered from the stack. A human creates it with `bun run env:setup --vault` (comments/empty refs, mode 600) and fills the refs; refs are varlock resolver calls (`op(...)`, `bwp(...)`, `infisical(...)`). It lives in the **primary checkout**, Git-ignored, resolved through `STUDIQ_ENV_VAULT` (default `<primary>/.env.vault`), and is passed with `varlock run --path` **only when present**. Wording: `.env.local` is the only _values_ file; `.env.vault` is the optional _vault pointer_.
-- **`env:ensure` is fast and idempotent**: no `bun install`, no unconditional `next build`, no `supabase db reset`, and no unconditional tenant seeds — the profile decides (`qa`/`e2e` seed by default, the rest do not; `--no-seed` opts out). Cold time is dominated by the first `supabase stack start` (artifact pull). Supabase starts **lean** with `supabase stack start --eager -x studio,realtime,functions,analytics,pooler` (capability names); a profile's table is the source of truth. Builds are held by the registry build lock (`DEV_BUILD_MEMORY_MB=4096`).
+- **`env:ensure` is fast and idempotent**: no `bun install`, no unconditional `next build`, no `supabase db reset`, and no unconditional tenant seeds — the profile decides (`qa`/`e2e` seed by default, the rest do not; `--no-seed` opts out). Cold time is dominated by the first `supabase stack start` (artifact pull). Supabase starts **lean** with `supabase stack start --eager -x studio,realtime,functions,analytics,pooler` (capability names); a profile's table is the source of truth. Builds are admitted through the registry's memory-derived build slots, one per worktree (`DEV_BUILD_MEMORY_MB=4096` caps the build's heap; `STUDIQ_BUILD_MIN_FREE_MB` sets the memory floor).
 - **Destructive/explicit steps are separate**: `bun run env:reset-db --yes` (drops and re-seeds **this branch's** DB) and `bun run env:build` (production build; stop the web server first). Tenant seeding is `env:ensure --profile qa|e2e` (profile default) or an explicit `--seed`; there are no seed markers or run ids in v1.
+- **A build record is a claim about an artifact, not a fingerprint.** Every wrapper build (`env build` with a slot, `--no-slot` and `--no-lock`, and `env ensure`'s rebuild) deletes `.dev/build.json` immediately before it spawns — after admission, so a queue timeout keeps the previous artifact's true claim — and only a successful slot/`--no-slot` build whose **tree did not move while it ran** writes it back; `--no-lock` never does, and an `apps/admin` build neither reads nor writes it. A moved fingerprint is a recording problem, never a build failure (#1365): `env:ensure` still exits 0 and serves that build, nothing records it, and `env status` reports `unrecorded` — a later `env:serve` **refuses** it (`unrecorded (no build record covers it: …)`), and `bun run env:build` records it, after which `serve` starts it. On a nonzero or timed-out exit the wrapper moves `apps/web/.next` aside to `apps/web/.next.failed-<timestamp>` and removes the record **before releasing its slot**; the reclaim path does the same for this checkout when the launcher died and leaves a foreign worktree to its own next build. A successful build deletes that leftover (one is kept only until the tree builds again) and `env status` lists it under `build.failed` meanwhile. `env status` and `env serve` accept an artifact as `current` only when the fingerprint matches, the record exists, and `.next/BUILD_ID` is not newer than the record's `builtAt`; the other answers are reported distinctly, in text and in `--json` (`build.state`): `stale` (the tree or the inlined env moved), `unrecorded` (no record describes this artifact — a raw `next build` moves `.next/BUILD_ID` past the record's `builtAt` and the mtime rule catches it, a `--no-lock` build writes none, and a build whose tree moved while it ran is deliberately not recorded even though it is served) and `missing`. `env serve` refuses all four non-current answers — including `null`/`unknown`, when the fingerprint cannot be computed — and names `env:build`; `env build` rebuilds them. `env status` never reads the stack's keys, so it judges the **tree** against the record's own `envHash`: it can say `current` while `serve` refuses `stale` because only the inlined environment moved.
 - **The shared QA stack is protected**: the tool never leases or suggests the shared QA app port (`:3010`, excluded from the app-port candidates), and shared mode is opt-in via `SUPABASE_SHARED=1` (see above), where it never mutates the shared stack.
-- **`apps/admin` is out of scope** for the `env` tool: use the standalone `bun run dev:admin` shortcut (or the workspace's own `bun run --filter @studiq/admin dev`) plus `build:admin`/`start:admin`. An `env` admin command is deferred; admin binds loopback only and has no app-specific env file.
+- **`apps/admin` has no lifecycle command of its own, but it is not outside the build guard.** Use the standalone `bun run dev:admin` shortcut (or the workspace's own `bun run --filter @studiq/admin dev`) plus `env:build --app admin`/`start:admin`. Admin's build takes the same slot and the same `prebuild` guard as web; it has no fingerprint and no build record of its own (ADR-0014, decision 6). Admin binds loopback only and has no app-specific env file.
 
 | Variable                        | Source                                                                                                                    |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
@@ -259,16 +448,28 @@ Add the commit hash to that file in the same PR when you land a formatting-only 
 
 These scripts help devs (and agents) work with feature branches and isolated worktrees:
 
-| Script                            | What it does                                                        |
-| --------------------------------- | ------------------------------------------------------------------- |
-| `scripts/switch-branch [branch]`  | Stash WIP → switch branch → pull → pop stash. Only stashes if dirty |
-| `scripts/switch-branch -c <name>` | Create a new branch from main, then switch to it                    |
-| `scripts/spin <branch>`           | Create a feature branch + git worktree beside the checkout          |
-| `scripts/spin --list`             | List all active worktrees                                           |
-| `scripts/spin <branch> --clean`   | Remove worktree and delete branch                                   |
-| `scripts/pr [title]`              | Create a PR from current branch via `gh` CLI                        |
-| `scripts/pr --draft`              | Create a draft PR                                                   |
-| `scripts/pr --list`               | List open PRs for this repo                                         |
+| Script                                  | What it does                                                                                       |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `scripts/switch-branch [branch]`        | Stash WIP → switch branch → pull → pop stash. Only stashes if dirty                                |
+| `scripts/switch-branch -c <name>`       | Create a new branch from main, then switch to it                                                   |
+| `scripts/spin <branch>`                 | Create `../<branch>` (slashes flattened) + branch off fetched `origin/main`, stamping `.spin-base` |
+| `scripts/spin --list`                   | List all active worktrees and the base each one was cut from                                       |
+| `scripts/spin <branch> --clean`         | Remove worktree and delete branch; refuses when it has uncommitted changes                         |
+| `scripts/spin <branch> --clean --force` | Remove it even with uncommitted changes (git-ignored files are removed either way)                 |
+| `scripts/pr [title]`                    | Push the current branch and open its PR. If the branch has an open PR, print its URL               |
+| `scripts/pr --base <branch>`            | Create the PR against a base other than `main`; the base must exist on `origin`                    |
+| `scripts/pr --draft`                    | Create a draft PR                                                                                  |
+| `scripts/pr --body-file <file>`         | Read the PR body from a file (`-` reads stdin)                                                     |
+
+`scripts/pr` runs `git push -u` each time. When there are new commits, the
+pre-push hooks check them. If the push fails, it creates no PR. Without a title or `--body-file`,
+`gh pr create --fill` takes the missing text from the commits. The script does
+not run on `main`, and it rejects an option that it does not know.
+
+`scripts/spin` records the full base SHA in `<worktree>/.spin-base` (git-ignored).
+It is the branch's intended fork point even after `origin/main` moves; read it
+when comparing the branch with its base, and `scripts/spin --list` prints the
+short SHA for every worktree that has one.
 
 #### Multi-worktree workflow
 
@@ -279,7 +480,7 @@ Use worktrees to run parallel tasks (e.g. multiple agents, or an app server + te
 scripts/spin feat/quiz-ui
 
 # Move your session into it
-cd ../studiq-worktrees/feat/quiz-ui
+cd ../feat-quiz-ui
 
 # Do work, commit, push
 git add -A && git commit -m "feat: add quiz UI"
@@ -292,7 +493,9 @@ scripts/pr
 scripts/spin feat/quiz-ui --clean
 ```
 
-Each worktree gets its own branch and working directory. Agents must not run `next dev` (`env:dev` is human-only and OOMs under agents); to check the app in a browser, use `bun run env:build` + `bun run env:serve` (or `bun run env:ensure --profile web`) — builds are cheap and cached. The main checkout stays untouched. Worktrees are created beside the repo, preserving the branch hierarchy: `feat/quiz-ui` → `../studiq-worktrees/feat/quiz-ui`.
+**Stop a worktree's environment before removing the worktree.** A running web server outlives the directory and keeps its port. `scripts/spin <branch> --clean` does this itself; before `git worktree remove` or any other removal, run `bun run env:down --all --yes` inside the worktree (plain `bun run env:down` when it uses a shared stack). A named stack needs its own `--stack <name>` run.
+
+Each worktree gets its own branch and working directory. Agents must not run `next dev` (`env:dev` is human-only and OOMs under agents); to check the app in a browser, use `bun run env:build` + `bun run env:serve` (or `bun run env:ensure --profile web`) — builds are cheap and cached. The main checkout stays untouched. Worktrees are created directly in the repo's parent directory, one per branch with `/` flattened to `-`: `feat/quiz-ui` → `../feat-quiz-ui`. `SPIN_WORKTREE_ROOT=<absolute dir>` relocates that root (e.g. `/tmp/builds/feat-quiz-ui`), for a harness or operator that keeps checkouts elsewhere.
 
 ### Running a single test
 
@@ -400,7 +603,7 @@ export type CreateFooInput = z.infer<typeof CreateFooSchema>;
 - Permission checks (all from `@studiq/server/lib/authz`):
   - `await check(ctx, Permission.XXX, resource)` — throws `AppError('FORBIDDEN')` on mismatch
   - `await accessibleFilter(ctx, Permission.XXX, resourceType)` / `buildQueryFilter(ctx, Permission.XXX)` — RLS-safe filters for list queries
-  - `hasPermission(ctx, Permission.XXX)` / `checkPermission(ctx, Permission.XXX, resource)` — synchronous ctx-only variants
+  - `hasPermission(ctx, Permission.XXX)` — synchronous ctx-only variant (a content write cannot hold `group`: sharing grants read, #961)
 
 ### Admin app notes
 
@@ -479,6 +682,9 @@ Prometheus (metrics) and Loki (logs); Grafana runs at `:7001`.
   records carry the active `trace_id` for Loki ↔ Tempo correlation, and **falls
   back to `console` whenever the logs pipeline is inactive** (`OTEL_SDK_DISABLED=true`
   or before `instrumentation.ts` registers the provider) so errors are never lost.
+  `logs` and `SeverityNumber` come from `@opentelemetry/api`, the registry
+  `NodeSDK` registers; `@opentelemetry/api-logs` is a separate legacy registry
+  whose records never reach the exporter (#1110).
   Do not invent `@/lib/logger` or add a second logging abstraction
 - Agent step/tool traces are persisted via `enqueueTrace` (`@studiq/server/lib/trace-queue`) → `agent-trace.service`
 - Config: `otel-collector-config.yml`, `tempo.yml`, `loki-config.yml`,
@@ -508,13 +714,13 @@ Next.js 16 uses `proxy.ts` — **do NOT rename it to `middleware.ts`**:
 
 Rules live in `packages/server/src/config/routes.config.ts` (`routeRules`) — evaluated in order, for UI paths only: the proxy returns for `/api/*` before `routeRules` is consulted, so an API rule could never run and none is declared.
 
-1. If the user is logged in and `redirectIfAuthenticatedByAccountType` / `redirectIfAuthenticated` matches → redirect by account type
+1. If the user is logged in and `redirectIfAuthenticated` matches → redirect to the neutral `/dashboard` landing (never an area: which area is home is the active org's permissions, which the proxy cannot read)
 2. If `requireAuth` + no session → redirect to `/login?next=…`
-3. If `allowedAccountTypes` + account type mismatch → redirect to the account-type dashboard
+3. If `allowedAccountTypes` + account type mismatch → redirect to `/dashboard` (only the onboarding exceptions declare a persona: `/setup/org` MANAGER, `/setup` EDUCATOR)
 
 API auth is per handler. `withAuth()` in the route file is the only gate (the proxy skips `/api/*`); the handlers that are deliberately open are declared in `PUBLIC_API` in the same `routes.config.ts`, and `__tests__/unit/proxy/api-auth-inventory.test.ts` fails on an undeclared open handler, on a declaration that no longer matches a route, or on a route rule that claims an API path. `subscription-plans` is the public pricing catalogue (`listPublic`/`getByKey`, no session). `stripe/webhook` is public because Stripe cannot send a session (signature-verified under the `stripe` driver); the mock driver still authenticates the caller itself (`withAuth`) and must keep doing so. A new route outside the declared set is public unless it calls `withAuth()`.
 
-UI dashboards: `/manage` (MANAGER), `/edu` (EDUCATOR), `/app` (STUDENT). Login/register redirect logged-in users by account type. The system admin panel is the **separate `apps/admin` app** (port 4000), not a route in `apps/web`.
+UI dashboards: `/manage`, `/edu`, `/app` are **auth-only** — a link is navigation, the API is the boundary (ADR-0015 §7.1). `apps/web/src/lib/dashboard-home.ts#resolveDashboardArea(permissions)` is the one place that picks the area (any `org.*` → `/manage`; else `group.manage`/`group.invite`/`group.member.manage` → `/edu`; else `/app`), called from the client-side landing (`/dashboard`), the org switch, the user menu, the account panel, entity-not-found and `stripe-checkout-redirect`'s billing link; `/setup` and `billing/success` return to the landing instead of naming an area. Login/register redirect logged-in users to `/dashboard`. The system admin panel is the **separate `apps/admin` app** (port 4000), not a route in `apps/web`.
 
 ---
 
@@ -529,14 +735,15 @@ UI dashboards: `/manage` (MANAGER), `/edu` (EDUCATOR), `/app` (STUDENT). Login/r
 - Server helpers (`@studiq/server/lib/authz`):
   - `can(ctx, permission, resource?)` / `check(ctx, permission, resource)` — async resource-aware checks (`check` throws `FORBIDDEN`) — **this is what controllers and services use**
   - `accessibleFilter(ctx, permission, resourceType)` / `buildQueryFilter(ctx, permission)` — RLS-safe query filters
-  - `hasPermission(ctx, permission)` / `checkPermission(ctx, permission, resource)` — synchronous ctx-only variants
-- Frontend: **`usePermission()` (`apps/web/src/hooks/use-permission.ts`) is the single source of truth for permission gating** — it returns a checker for one permission (`permission('deck.update', { createdBy })`) backed by `/api/v1/permissions/me`. Feature flags: `useFeature()` (`apps/web/src/hooks/use-feature.ts`) backed by `/api/v1/features/me` (`feature('ai.chat')`)
+  - `hasPermission(ctx, permission)` — synchronous ctx-only variant (a content write cannot hold `group`: sharing grants read, #961)
+- Frontend: **`usePermission()` (`apps/web/src/hooks/use-permission.ts`) is the single source of truth for permission gating** — it returns a checker for one permission (`permission('deck.update', { createdBy })`) backed by `/api/v1/me/permissions`. Entitlements: `useEntitlement()` (`apps/web/src/hooks/use-entitlement.ts`) backed by `/api/v1/me/entitlements` (`entitlement('ai.chat')`). Both endpoints echo the `orgId` they resolved for, and both query keys are partitioned by it — `['permissions', orgId]` / `['entitlements', orgId]`, with `'personal'` when there is no active org — so an org switch cannot serve the previous org's answer. Drop both (plus `['me','plan']`, `['ai']` and `['question-reports']`) through `invalidateAuthority()` (`apps/web/src/lib/query-cache.ts`) on an org switch, a role save/delete, a seat change and a checkout.
 
 ---
 
 ## i18n
 
 - `next-intl` with `getRequestConfig` pulling locale from the `NEXT_LOCALE` cookie (defaults `'pl'`) — config in `apps/web/src/i18n/request.ts` and `apps/admin/src/i18n/request.ts`
+- To verify both locales there is no header switcher: `LanguageSwitcher` renders in the footer (`apps/web/src/components/layout/Footer.tsx`), and the cookie can be set directly — `NEXT_LOCALE=pl` or `NEXT_LOCALE=en`.
 - Messages in `apps/web/src/i18n/messages/{locale}.json` (admin: `apps/admin/src/i18n/messages/{locale}.json`) — nested per component/page
 - ICU message format for plurals
 - Server error codes are returned as `APP_ERRORS` codes (e.g. `ERROR_FORBIDDEN`); message files carry `ERROR_*` keys for most of them
@@ -552,6 +759,10 @@ UI dashboards: `/manage` (MANAGER), `/edu` (EDUCATOR), `/app` (STUDENT). Login/r
 - `useApiMutation<TData, TVars>({ mutationFn, invalidateKeys?, optimisticUpdate?, onMutate?, onError?, onSettled? })` — wraps `useMutation`, auto-invalidates keys on success and supports optimistic snapshots
 - `apiGet`, `apiPost`, `apiPut`, `apiDelete`, `apiUploadFile` — raw fetch wrappers in `apps/web/src/lib/api.ts`
 - Query keys in `apps/web/src/lib/query-keys.ts` — hierarchical `as const` assertions
+
+### Disabled versus hidden controls
+
+A control that is disabled because an action is **not yet** possible stays visible and disabled, with a tooltip that states the reason and when it becomes possible. Hide a control only when the action will **never** be possible for that caller (a permission they lack, a state that cannot change). A disabled button does not fire pointer events, so keep the control focusable (an `aria-disabled` button that ignores clicks) or wrap it in a focusable element inside `TooltipTrigger asChild`, and use the `Tooltip` from `@studiq/ui`.
 
 ---
 
@@ -578,10 +789,13 @@ UI dashboards: `/manage` (MANAGER), `/edu` (EDUCATOR), `/app` (STUDENT). Login/r
 
 - **Mock**: `vi.mock('@studiq/server/lib/supabase/server')` is registered in `__tests__/setup.ts` — unit tests override via the `mockSupabaseClient()` helper
 - **Mock helper**: `__tests__/helpers/supabase-mock.ts`
-- **Playwright wait budgets** come from `playwright/base.ts` (`defineSuiteConfig`), merged into both the e2e and QA runners: 3 s per action and per `expect`, 6 s per navigation (a document load through the proxy's session refresh plus the dashboard redirect, measured at p99 2.2 s under load; CI's 4-vCPU runner exceeded 3 s). The per-test `timeout` (Playwright's 30 s in e2e, 90 s in QA) is a whole-flow budget, not a wait budget — a step that genuinely needs longer (a 5 s autosave debounce, a poll across several API round trips) overrides that single call with `{ timeout: … }` and a comment.
+- **Playwright wait budgets** come from `playwright/base.ts` (`defineSuiteConfig`), merged into both the e2e and QA runners: 4 s per action and per `expect`, 6 s per navigation (a document load through the proxy's session refresh plus the dashboard redirect, measured at p99 2.2 s under load; CI's 4-vCPU runner exceeded 3 s). The per-test `timeout` (Playwright's 30 s in e2e, 90 s in QA) is a whole-flow budget, not a wait budget — a step that genuinely needs longer (a 5 s autosave debounce, a poll across several API round trips) overrides that single call with `{ timeout: … }` and a comment.
+- **Flakes are recorded, not discovered by memory**: every Playwright step writes a JSON report and uploads it whether the leg was green or red, and `bun run flaky` ranks what wobbled across runs ([docs/ci.md](docs/ci.md#flaky-tests)). Ask it before "hunting for flaky tests" by reading logs.
 - Tests run sequentially within files (`sequence.concurrent: false`); file-level parallelism is on (`fileParallelism: true`)
 - Coverage targets `packages/server/src/**/*.ts` (excludes `routes.config.ts`)
+- **A test must be able to fail before it counts.** When you add or strengthen a test, prove it: apply the change it claims to catch and watch it go red. `bun run mutate -- --file <source> --find "<exact line>" --replace "<broken line>" --test <test file> --name "<exact title>"` does one mutation, runs that one test, reverts, and reports `KILLED` / `SURVIVED` / `ERROR` (`--spec` for a PR's table, `--json` for NDJSON). A test you cannot make fail is not yet a test — it is a claim. `SURVIVED` on a fix means the fix is unproven; a `-t` filter that matches nothing is `ERROR`, never a survivor. Method, recipes and the authoring/review/pruning intents: `.agents/skills/mutation-gate/SKILL.md`
 - **Load testing**: `scripts/load-test/` — `seed.ts` provisions accounts via the Supabase Admin API; `bots.ts` drives concurrent role-based journeys (`--shards` spreads them over CPU cores). See `scripts/load-test/README.md`
+- **QA cases**: `__tests__/qa/<AREA>/<ID>.spec.ts` (one spec per case ID) with a tenant profile in `__tests__/qa/profiles/<ID>.json`; `bun run test:qa`, seeded by `bun scripts/qa-tenant.ts`. Adding, mutating or pruning one: `.agents/skills/studiq-qa-case/SKILL.md`
 
 ---
 
@@ -596,6 +810,7 @@ UI dashboards: `/manage` (MANAGER), `/edu` (EDUCATOR), `/app` (STUDENT). Login/r
 | Shared backend                                                 | `@studiq/server/*` → `packages/server/src/*`              | `import { withAuth } from '@studiq/server/lib/with-auth'`                                   |
 | Inside a package (`packages/*`)                                | relative (`./`, `../`) — **within the same package only** | `import { PermissionScope } from './permissions'`                                           |
 | Test-internal (files importing other files under `__tests__/`) | `#test/` → `__tests__/`                                   | `import { before } from '#test/helpers/test-user'`                                          |
+| Root config from a unit test (relative imports are banned)     | `#root/` → repo root                                      | `import config from '#root/playwright.config'`                                              |
 
 - Mixed test files (importing both app + test code): `@/` (or `@studiq/*`) for app modules, `#test/` for test modules — never `./` or `../`.
 - Applies to static imports, side-effect imports (`import './x'`), dynamic imports (`import('./x')`) and `require()`.
@@ -621,11 +836,19 @@ UI dashboards: `/manage` (MANAGER), `/edu` (EDUCATOR), `/app` (STUDENT). Login/r
 - **Avatar routes**: `/api/v1/avatar/user/[seed]` and `/api/v1/avatar/org/[seed]` are public (DiceBear). `@dicebear/core` is server-only.
 - **New API endpoints**: wrap every handler in `withAuth()` — the proxy skips `/api/*`, so a route without `withAuth` is public. A deliberately public route must be declared in `PUBLIC_API` (`packages/server/src/config/routes.config.ts`); `__tests__/unit/proxy/api-auth-inventory.test.ts` fails otherwise.
 - **New UI routes**: add a `RouteRule` to `packages/server/src/config/routes.config.ts` if the route needs auth, account-type restrictions, or a logged-in redirect.
-- **New DB tables**: add a migration in `supabase/migrations/` (unique timestamp prefix — `bun run lint` enforces it) and schema in `supabase/schemas/`
+- **New DB tables**: add a migration in `supabase/migrations/` (unique timestamp prefix — `bun run lint` enforces it)
 - **Payment posture uses `APP_ENV`, never `NODE_ENV`** — production is the default; `PAYMENT_DRIVER=mock` is a boot error there (no override), production rejects test keys and needs an `https://` non-localhost site URL. Dev/test/QA must set `APP_ENV` explicitly. See `packages/server/src/lib/app-env.ts` and `docs/deployment.md`.
 - **Supabase `eq(col, null)` is not `IS NULL`** — `.eq('organization_id', ctx.activeOrgId)` with `activeOrgId === null` serialises to `organization_id=eq.null`, which Postgres rejects on a `uuid` column (`22P02`, surfacing as a 500 — #148). For NOT NULL org columns guard first (`if (!ctx.activeOrgId) return failure('FORBIDDEN')`); for nullable-org personal content apply the org filter only when set (`if (ctx.activeOrgId) query = query.eq(...)`), matching `accessibleFilter`'s `own` scope.
 - **No barrel files**: Every import uses direct file paths (e.g. `@studiq/server/services/flashcard.service` not `@studiq/server/services`). Bun lint's `oxc/no-barrel-file` rule enforces this. Sole exception: a package entrypoint (`packages/<name>/src/index.ts`) must re-export its public surface — `oxc/no-barrel-file` is disabled for those two files.
 - **Root `tsconfig.json`** excludes `apps/admin` (it has its own config and `typecheck:admin` script) — a hand-run root `bun check` must stay at zero errors; use the per-workspace scripts for app code.
+
+---
+
+## Writing Style
+
+Write all prose, comments, and replies in ASD-STE100 Simplified Technical English: use active voice, simple present tense, one word per meaning, and short literal sentences with no metaphors or filler.
+
+This rule applies to issues, PR bodies, review comments, commit bodies, docs, and agent replies. UI strings follow the i18n rules and the product voice.
 
 ---
 
@@ -634,7 +857,7 @@ UI dashboards: `/manage` (MANAGER), `/edu` (EDUCATOR), `/app` (STUDENT). Login/r
 A tautology is anything that restates something already true instead of adding information: a comment that repeats the code, a label that repeats the value, a test that asserts itself, a component that re-wraps a component. **If deleting it loses no information, delete it.** Tautologies are not neutral filler — they inflate diffs, rot into lies, and bury the real signal in review.
 
 - **Comments explain _why_, never _what_.** `// increment counter` above `counter++`, `// fetch the user` above `getUser()`, `// return result` above `return result` — noise. The same goes for diff narration: `// removed the old path`, `// was handled upstream`, `// now uses X` describe a commit, not the code, and go stale the moment someone reads the file without the diff in front of them. Git history is the changelog; the file should read as if it had always been this way. A comment earns its place only by recording a constraint, workaround or trade-off a reader cannot infer from the code.
-- **Tests assert behaviour, not themselves.** `expect(1).toBe(1)`, `expect(v).toBe(v)`, a test whose only assertion is that a mock was called, a test whose only content is its name — none of these can fail for the reason they claim to guard. A test must pin an outcome the _production_ code could plausibly break: an observable result, an error code, a persisted row, a rendered state. Ask "what real change would turn this red?" — if the answer is "nothing", delete it. A purity check is legitimate, but bind the first result (`const first = f(x); expect(f(x)).toBe(first)`), do not compare two identical calls.
+- **Tests assert behaviour, not themselves.** `expect(1).toBe(1)`, `expect(v).toBe(v)`, a test whose only assertion is that a mock was called, a test whose only content is its name — none of these can fail for the reason they claim to guard. A test must pin an outcome the _production_ code could plausibly break: an observable result, an error code, a persisted row, a rendered state. Ask "what real change would turn this red?" — if the answer is "nothing", delete it. `bun run mutate` answers it mechanically: apply a plausible regression to the production line, run the one named test, revert (`.agents/skills/mutation-gate/SKILL.md`). A purity check is legitimate, but bind the first result (`const first = f(x); expect(f(x)).toBe(first)`), do not compare two identical calls.
 - **Labels and UI copy carry meaning or they go.** A field label identical to its placeholder, a "Status: Active" badge beside text that already says Active, a "Saved" toast on a save with no failure mode, a heading restated in the paragraph under it — redundant chrome, not clarity. Label only when it distinguishes (unit, scope, consequence), and let each fact appear once.
 - **Components compose, they do not re-name.** A wrapper that only forwards props, a `<Card>` that renders another `<Card>`, a "Layout" that adds one matching `<div>`, an "EmptyState" that is just its own title — each adds an indirection layer, a file, an import and a future migration for zero behaviour. Introduce a component when it owns behaviour, layout or accessibility semantics reused in more than one place; otherwise inline it.
 

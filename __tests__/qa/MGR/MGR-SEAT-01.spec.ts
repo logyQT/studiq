@@ -17,19 +17,33 @@ import { loadTenant, loginAs, test, type QaTenant } from '#test/qa/fixtures/tena
  * test never touches another tenant's seats, a global plan, a feature flag or a
  * singleton row.
  *
- * The purchase itself is the simulated flow the product defines: there is no
- * payment step, `POST /api/v1/organization/seats/pools` adds the quantity to the
- * plan's pool (or creates it) and the page re-reads the pools. A fresh org has
- * no pools — `plan_seat_allocations` and its trigger seeding were dropped in
+ * Seats are organization-funded AI licences since #1511: a pool is a licence on
+ * one AI tier (`ai_lite`/`ai_pro`/`ai_max`), each plan `scope='personal'`, sold
+ * on the `seat_pool` channel and carrying only `seatEligible` keys. `/manage/seats`
+ * shows the three tiers and a per-card quantity with **Kup miejsca**
+ * (`org.billing.manage`). PR3 connects that control to the pool checkout: the
+ * mock driver returns `/checkout?kind=pool&…`, the form posts the pool
+ * completion, and the page reconciles back to `/manage/seats`.
+ *
+ * The case buys **Lite × 3 through the mock checkout form**. A fresh org has no
+ * pools — `plan_seat_allocations` and its trigger seeding were dropped in
  * `20260915000003_drop_plan_seat_allocations.sql` — so the pool the case reads
- * back is exactly the one this test bought.
+ * back is exactly the one this test bought. A tier with an active purchase
+ * keeps its buy control visible but disabled (changing the seat count comes in
+ * a later release), which the case also asserts.
  *
  * Asserted behaviour (the case's expected result):
- * - „Kup” is inert without a plan and for a quantity below 1 (0 and negative);
- *   the dialog explains the minimum and no write is sent.
- * - Buying 3 of a plan shows the „Miejsca dodane do puli” toast and the pool row
- *   reads 3 purchased / 0 assigned / 3 available, also after a reload.
- * - The API enforces the same floor: quantity 0 or -1 is a 422, not a pool.
+ * - The page renders the three licence tiers with their prices, the „Pule
+ *   miejsc” and „Przydziały” tables, „Przydziel miejsce” and „Kup miejsca”.
+ * - Buying three Lite seats opens the mock checkout with the tier price, the
+ *   seat count and the total (3 × 19,99 = 59,97), and completing it returns to
+ *   `/manage/seats` with the pool row reading 3 purchased / 0 assigned / 3
+ *   available under the friendly licence name.
+ * - The bought tier's „Kup miejsca” is disabled and its tooltip says the
+ *   licence has an active purchase and that changing the count comes in a
+ *   later release.
+ * - The API still enforces the same floor: quantity 0 or -1 is a 422, not a
+ *   pool.
  */
 
 const CASE = 'MGR-SEAT-01';
@@ -37,19 +51,43 @@ const CASE = 'MGR-SEAT-01';
 const SEATS_PATH = '/manage/seats';
 const POOLS_API = '/api/v1/organization/seats/pools';
 
-/** Pool the test buys in; the label is the dialog's own option copy. */
-const PLAN_KEY = 'ace';
-const PLAN_LABEL = 'StudiQ Ace';
+/**
+ * The licence tier the test buys. The page resolves the tier's friendly name
+ * from `GET /api/v1/organization/seats/licence-plans`, so a pool row shows
+ * `StudiQ AI Lite`, not the key.
+ */
+const PLAN_KEY = 'ai_lite';
+const PLAN_NAME = 'StudiQ AI Lite';
 const QUANTITY = 3;
+
+/** 3 × 19,99 PLN, formatted the way the page renders it. */
+const TOTAL = '59,97';
 
 const COPY = {
   heading: 'Licencje miejsc',
-  purchaseSeats: 'Kup miejsca',
-  dialogTitle: 'Kup licencje na miejsca',
-  purchase: 'Kup',
-  cancel: 'Anuluj',
-  purchased: 'Miejsca dodane do puli',
-  quantityInvalid: 'Podaj liczbę całkowitą miejsc (co najmniej 1).',
+  tiersTitle: 'Licencje AI na miejsca',
+  poolsTitle: 'Pule miejsc',
+  assignmentsTitle: 'Przydziały',
+  assignSeat: 'Przydziel miejsce',
+  buySeats: 'Kup miejsca',
+  quantity: 'Liczba miejsc',
+  lockedTip: 'Ta licencja ma aktywny zakup',
+  checkoutTitle: 'Dokończ płatność',
+  summaryTitle: 'Podsumowanie zamówienia',
+  cardNumber: 'Numer karty',
+  expiry: 'MM/RR',
+  cvc: 'CVC',
+  cardName: 'Imię i nazwisko na karcie',
+  success: /Płatność udana/,
+  purchaseSuccess: 'Miejsca kupione.',
+} as const;
+
+/** The simulated card the case uses (a Stripe test number, never charged). */
+const CARD = {
+  number: '4242424242424242',
+  expiry: '1230',
+  cvc: '123',
+  name: 'Test Manager',
 } as const;
 
 interface Pool {
@@ -69,7 +107,7 @@ async function listPools(page: Page): Promise<Pool[]> {
 
 /** The „Pule miejsc” card, so pool rows never mix with the assignments table. */
 function poolsCard(page: Page): Locator {
-  return page.locator('[data-slot="card"]').filter({ hasText: 'Pule miejsc' });
+  return page.locator('[data-slot="card"]').filter({ hasText: COPY.poolsTitle });
 }
 
 function poolRows(page: Page): Locator {
@@ -81,38 +119,12 @@ async function expectPoolRow(
   row: Locator,
   expected: { total: number; assigned: number; available: number },
 ): Promise<void> {
-  // The plan label comes from the shared plan catalog, which the case does not
-  // pin: assert the row has a plan name and the three numeric columns.
-  await expect(row.locator('td').nth(0)).not.toBeEmpty();
   await expect(row.locator('td').nth(1)).toHaveText(String(expected.total));
   await expect(row.locator('td').nth(2)).toHaveText(String(expected.assigned));
   await expect(row.locator('td').nth(3)).toHaveText(String(expected.available));
 }
 
-async function openPurchaseDialog(page: Page): Promise<Locator> {
-  await page.getByRole('button', { name: COPY.purchaseSeats, exact: true }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByText(COPY.dialogTitle, { exact: true })).toBeVisible();
-  return dialog;
-}
-
-function buyButton(dialog: Locator): Locator {
-  return dialog.getByRole('button', { name: COPY.purchase, exact: true });
-}
-
-async function selectPlan(page: Page, dialog: Locator): Promise<void> {
-  await dialog.getByRole('combobox').click();
-  await page.getByRole('option', { name: PLAN_LABEL, exact: true }).click();
-}
-
-function quantityInput(dialog: Locator): Locator {
-  return dialog.locator('input[type="number"]');
-}
-
-test('a manager buys three seats and the purchase dialog refuses quantities below one', async ({
-  page,
-}) => {
+test('the manager buys three Lite seats through the mock checkout form', async ({ page }) => {
   const tenant: QaTenant = loadTenant(CASE);
   expect(tenant.profile, `${CASE} runs on the content tenant profile`).toBe('content');
   const org = tenant.org;
@@ -126,59 +138,67 @@ test('a manager buys three seats and the purchase dialog refuses quantities belo
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
-  /** POSTs the page itself sends; the dialog must not write for invalid input. */
-  let purchaseWrites = 0;
-  page.on('request', (request) => {
-    if (request.method() === 'POST' && new URL(request.url()).pathname === POOLS_API) {
-      purchaseWrites += 1;
-    }
-  });
-
   // --- Prerequisite: the tenant's manager, signed in, on the seats page -----
   await loginAs(page, tenant, 'manager', { locale: 'pl', waitFor: /\/manage/ });
   await page.goto(SEATS_PATH);
   await expect(page).toHaveURL(new RegExp(`${SEATS_PATH}$`), { timeout: 20_000 });
   await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
   await expect(page.getByRole('heading', { name: COPY.heading, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: COPY.tiersTitle, exact: true })).toBeVisible();
+  await expect(page.getByText(COPY.poolsTitle, { exact: true })).toBeVisible();
+  await expect(page.getByText(COPY.assignmentsTitle, { exact: true })).toBeVisible();
 
-  // A fresh org starts without seat pools; the test buys the only pool it reads.
-  expect((await listPools(page)).filter((pool) => pool.planKey === PLAN_KEY)).toEqual([]);
+  const liteCard = page.locator('section#licence-tiers li').filter({ hasText: PLAN_NAME });
+  for (const [name, price] of [
+    ['StudiQ AI Lite', /19,99/],
+    ['StudiQ AI Pro', /39,99/],
+    ['StudiQ AI Max', /79,99/],
+  ] as const) {
+    const card = page.locator('section#licence-tiers li').filter({ hasText: name });
+    await expect(card, `the ${name} tier card`).toHaveCount(1);
+    await expect(card).toContainText(price);
+  }
+  await expect(liteCard.getByRole('button', { name: COPY.buySeats })).toBeEnabled();
+  await expect(page.getByRole('button', { name: COPY.assignSeat })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // The read path the page renders answers, and a fresh org has no pool yet.
+  expect(await listPools(page)).toEqual([]);
   await expect(poolRows(page)).toHaveCount(0);
 
-  // --- Step 1: „Kup miejsca”, pick a plan and 3, click „Kup” ----------------
-  let dialog = await openPurchaseDialog(page);
+  // --- Step 1: buy three Lite seats through the mock checkout form ----------
+  await liteCard.getByLabel(COPY.quantity).fill(String(QUANTITY));
+  await expect(liteCard).toContainText(TOTAL);
+  await liteCard.getByRole('button', { name: COPY.buySeats }).click();
 
-  // Expected result: „Kup” is inert without a plan (the dialog opens with 1).
-  await expect(buyButton(dialog)).toBeDisabled();
-
-  await selectPlan(page, dialog);
-  await expect(buyButton(dialog), '„Kup” with a plan and quantity 1').toBeEnabled();
-  await quantityInput(dialog).fill(String(QUANTITY));
-
-  const purchase = page.waitForResponse(
-    (response) =>
-      response.request().method() === 'POST' && new URL(response.url()).pathname === POOLS_API,
-  );
-  await buyButton(dialog).click();
-  const purchased = await purchase;
-  expect(purchased.status(), `POST ${POOLS_API}`).toBe(201);
-  expect(await purchased.json()).toMatchObject({
-    success: true,
-    data: { planKey: PLAN_KEY, total: QUANTITY, assigned: 0 },
-  });
-
-  // Expected result: toast „Miejsca dodane do puli”.
-  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/\/checkout\?.*kind=pool/, { timeout: 20_000 });
+  // The mock checkout title is a `CardTitle` (`data-slot="card-title"`), not a
+  // heading; the exact text still proves the pool checkout form rendered.
   await expect(
-    page.locator('[data-sonner-toast]').filter({ hasText: COPY.purchased }).first(),
-  ).toBeVisible();
-  await expect(
-    page.locator('[data-sonner-toast]').filter({ hasText: /Nie udało się/ }),
-    'no failure toast',
-  ).toHaveCount(0);
+    page.locator('[data-slot="card-title"]').filter({ hasText: COPY.checkoutTitle }),
+  ).toHaveText(COPY.checkoutTitle);
+  // The tier and the total render in the order summary; the payment card's
+  // description carries the tier name too, so scope the text to that card.
+  const summaryCard = page.locator('[data-slot="card"]').filter({ hasText: COPY.summaryTitle });
+  await expect(summaryCard).toContainText(PLAN_NAME);
+  await expect(summaryCard).toContainText(TOTAL);
+
+  await page.getByLabel(COPY.cardNumber).fill(CARD.number);
+  await page.getByLabel(COPY.expiry).fill(CARD.expiry);
+  await page.getByLabel(COPY.cvc).fill(CARD.cvc);
+  await page.getByLabel(COPY.cardName).fill(CARD.name);
+  await page.getByRole('button', { name: /Zapłać/ }).click();
+
+  await expect(page.getByText(COPY.success)).toBeVisible({ timeout: 10_000 });
+  // The mock form returns with `purchased=pool`, and the page reconciles it at
+  // once and replaces the URL, so the durable proof is the reconcile toast.
+  await expect(page.getByText(COPY.purchaseSuccess)).toBeVisible({ timeout: 15_000 });
+  await expect(page).toHaveURL(new RegExp(`${SEATS_PATH}$`), { timeout: 20_000 });
 
   // Expected result: the pool row is 3 purchased / 0 assigned / 3 available.
+  await expect(page.getByRole('heading', { name: COPY.heading, exact: true })).toBeVisible();
   await expect(poolRows(page)).toHaveCount(1);
+  await expect(poolRows(page).first().locator('td').nth(0)).toHaveText(PLAN_NAME);
   await expectPoolRow(poolRows(page).first(), {
     total: QUANTITY,
     assigned: 0,
@@ -189,62 +209,21 @@ test('a manager buys three seats and the purchase dialog refuses quantities belo
   expect(pools).toHaveLength(1);
   expect(pools[0]).toMatchObject({ planKey: PLAN_KEY, total: QUANTITY, assigned: 0 });
 
-  // The pool is server state, so it survives a reload.
-  await page.reload();
-  await expect(page.getByRole('heading', { name: COPY.heading, exact: true })).toBeVisible();
-  await expect(poolRows(page)).toHaveCount(1);
-  await expectPoolRow(poolRows(page).first(), {
-    total: QUANTITY,
-    assigned: 0,
-    available: QUANTITY,
-  });
+  // A bought tier stays visible, disabled, and explains why (operator decision
+  // 2): changing the seat count arrives later.
+  const lockedBuy = liteCard.getByRole('button', { name: COPY.buySeats });
+  await expect(lockedBuy).toHaveAttribute('aria-disabled', 'true');
+  await lockedBuy.hover();
+  await expect(page.getByRole('tooltip')).toContainText(COPY.lockedTip);
 
   // --- Step 2: quantities 0 and negative are refused ------------------------
-  const writesBeforeInvalidInput = purchaseWrites;
-  dialog = await openPurchaseDialog(page);
-  await expect(buyButton(dialog), '„Kup” without a plan').toBeDisabled();
-
-  await selectPlan(page, dialog);
-  const quantity = quantityInput(dialog);
-
-  await quantity.fill('0');
-  await expect(buyButton(dialog), '„Kup” for quantity 0').toBeDisabled();
-  await expect(dialog.getByRole('alert')).toHaveText(COPY.quantityInvalid);
-
-  await quantity.fill('-2');
-  await expect(buyButton(dialog), '„Kup” for a negative quantity').toBeDisabled();
-  await expect(dialog.getByRole('alert')).toHaveText(COPY.quantityInvalid);
-
-  // 1 is the floor and re-enables the button — the guard is about < 1, not a
-  // permanently disabled control.
-  await quantity.fill('1');
-  await expect(buyButton(dialog), '„Kup” for quantity 1').toBeEnabled();
-  await expect(dialog.getByRole('alert')).toHaveCount(0);
-
-  await dialog.getByRole('button', { name: COPY.cancel, exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  expect(purchaseWrites, 'cancelling and invalid quantities send no purchase').toBe(
-    writesBeforeInvalidInput,
-  );
-
-  // The pool the case bought is unchanged by the rejected attempts.
-  await expect(poolRows(page)).toHaveCount(1);
-  await expectPoolRow(poolRows(page).first(), {
-    total: QUANTITY,
-    assigned: 0,
-    available: QUANTITY,
-  });
-
-  // --- The API enforces the same floor as the disabled button ---------------
   for (const invalidQuantity of [0, -2]) {
     const res = await page.request.post(POOLS_API, {
       data: { planKey: PLAN_KEY, quantity: invalidQuantity },
     });
     expect(res.status(), `POST ${POOLS_API} with quantity ${invalidQuantity}`).toBe(422);
-    expect(await res.json()).toMatchObject({
-      success: false,
-      error: 'UNPROCESSABLE_ENTITY',
-    });
+    const body = await json<{ success: boolean; error: string }>(res);
+    expect(body).toMatchObject({ success: false, error: 'UNPROCESSABLE_ENTITY' });
   }
 
   const untouched = await listPools(page);

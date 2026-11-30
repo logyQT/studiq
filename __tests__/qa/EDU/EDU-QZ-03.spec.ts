@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
+import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
 
 /**
  * EDU-QZ-03 — reordering questions and editing their points in the quiz editor
@@ -15,8 +16,11 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * organization `qa-edu-qz-03-<suffix>` with a manager, the teacher and the student
  * plus the default group `G1`. The spec creates the quiz itself (bank + three
  * questions + quiz) through the product API with a per-execution tag, so repeated
- * runs against the same tenant stay independent. Nothing global (admin setting,
- * feature flag, plan, platform stat, singleton row) and no other tenant is
+ * runs against the same tenant stay independent. Hub carries `quiz.templates` cumulatively
+ * since #1493 and the `teacher` role resolves the whole ceiling, so the quiz writes pass the
+ * phase 5d gate; the personal Plus plan adds the portable `ai.chat`. Nothing global (admin
+ * setting, feature
+ * flag, plan, platform stat, singleton row) and no other tenant is
  * touched.
  *
  * Acceptance points (walked on the shared app, worker qa-env-7, Polish UI):
@@ -101,6 +105,7 @@ async function createQuiz(
     const question = await postJson<{ id: string }>(page, '/api/v1/questions', {
       bankId: bank.body.data.id,
       type: 'mcq',
+      explanation: FIXTURE_EXPLANATION,
       content,
       answers: [
         { content: 'tak', isCorrect: true, orderIndex: 0 },

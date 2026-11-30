@@ -6,6 +6,7 @@ import { gradableQuestionCounts } from '@studiq/server/lib/gradable-questions';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
+import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import {
   MIN_PROBLEM_QUESTION_ANSWERS,
@@ -24,12 +25,13 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
 /**
- * Single rounding rule for per-attempt percentages. `avgScore` in
- * `getStudentStats` keeps its own expression on purpose — reusing this helper
- * there would change its rounding and shift existing values by ±1.
+ * Single rounding rule for per-attempt percentages, clamped to 0–100. `avgScore`
+ * in `getStudentStats` keeps its own expression on purpose — reusing this helper
+ * there would change its rounding and shift existing values by ±1 — but is
+ * clamped the same way. A bad denominator can never render 140 %.
  */
 function percentageOf(attempt: { score: number | null }, total: number): number {
-  return Math.round(((attempt.score ?? 0) / total) * 100);
+  return Math.min(100, Math.max(0, Math.round(((attempt.score ?? 0) / total) * 100)));
 }
 
 /**
@@ -171,10 +173,10 @@ export class StatsService {
     const { data: problematicQuestions, error: problematicQuestionsError } = await supabase.rpc(
       'get_teacher_problematic_questions',
       {
-        // Explicit NULLs (never omitted): the RPC keys on their presence.
+        // `undefined` omits an argument whose SQL default is already NULL.
         p_user_id: ctx.userId,
-        p_organization_id: ctx.activeOrgId,
-        p_bank_id: subjectId ?? null,
+        p_organization_id: ctx.activeOrgId ?? undefined,
+        p_bank_id: subjectId,
       },
     );
 
@@ -204,13 +206,16 @@ export class StatsService {
   async getStudentStats(ctx: RequestContext): Promise<ServiceResult<StudentStatsResponse>> {
     const supabase = await this.clientFactory();
 
-    // quiz_attempts, flashcard_practice and flashcard_review_state carry no
-    // organization_id of their own (they're pure user-activity logs keyed by
-    // user_id/flashcard_id), so these three stay unscoped by org — a user in
-    // multiple orgs will see their activity from all of them combined here.
+    // quiz_attempts, flashcard_practice and flashcard_review_state are pure user-activity
+    // logs keyed by user_id (flashcard_id for practice), so these stay unscoped by org — a user
+    // in multiple orgs will see their activity from all of them combined here. (quiz_attempts
+    // does carry organization_id since 20261028100000, but it is stamped from the assignment
+    // and is not the scope of a personal read: the filter below is the caller's own user_id.)
     const { data: attempts, error: attemptsError } = await supabase
       .from('quiz_attempts')
-      .select('id, score, total_questions, total_points, started_at, config, assignment_id')
+      .select(
+        'id, score, total_questions, total_points, started_at, config, assignment_id, is_assignment_attempt',
+      )
       .eq('user_id', ctx.userId)
       .order('started_at', { ascending: false });
 
@@ -225,18 +230,33 @@ export class StatsService {
     );
     if (isFailure(hidden)) return hidden;
 
-    const scoredAttempts = dbRows(attempts).filter(
-      (attempt) => !attempt.assignment_id || !hidden.data.has(attempt.assignment_id),
-    );
+    // An attempt is an assignment attempt because of the durable
+    // `is_assignment_attempt` marker, never because `assignment_id` is set:
+    // deleting the assignment nulls the FK, and the attempt must not turn into a
+    // practice quiz (#1141, #657). A marker-true attempt with no surviving
+    // assignment has no `show_results` left to honour, so it fails closed like
+    // the dashboard: it stays taken (`totalQuizzes`) but contributes no result.
+    const scoredAttempts = dbRows(attempts).filter((attempt) => {
+      if (!attempt.is_assignment_attempt) return true;
+      if (!attempt.assignment_id) return false;
+      return !hidden.data.has(attempt.assignment_id);
+    });
 
     // A practice score is correct answers over the *closed* questions only
     // (#329): `total_questions` counts open answers that can never be graded, so
     // dividing by it makes this page disagree with the review headline for the
     // same attempt (#619). Assignment attempts stay teacher-graded in points and
     // never enter this lookup.
+    //
+    // The count reads with the service role: a sealed item's `questions` row is hidden from the
+    // caller (R1), so the caller's client would drop the whole attempt from the aggregate while
+    // its score stays (#1596). The ids above came from `.eq('user_id', ctx.userId)`, so ownership
+    // is already established; only counts leave this call.
     const gradable = await gradableQuestionCounts(
-      supabase,
-      scoredAttempts.filter((attempt) => !attempt.assignment_id).map((attempt) => attempt.id),
+      createServiceClient(),
+      scoredAttempts
+        .filter((attempt) => !attempt.is_assignment_attempt)
+        .map((attempt) => attempt.id),
     );
     if (isFailure(gradable)) return gradable;
 
@@ -244,7 +264,7 @@ export class StatsService {
     // attempt with no closed question has no denominator at all, so it is left
     // out of the score aggregates instead of being faked as 0 %.
     const gradedAttempts = scoredAttempts.flatMap((attempt) => {
-      const total = attempt.assignment_id
+      const total = attempt.is_assignment_attempt
         ? attemptTotal(attempt)
         : (gradable.data.get(attempt.id) ?? 0);
       return total > 0 ? [{ attempt, total }] : [];
@@ -290,13 +310,23 @@ export class StatsService {
 
     const totalQuizzes = dbRows(attempts).length;
     // `null` = no attempt had a gradable denominator, so there is no result to
-    // report. The UI renders `—` instead of a fabricated 0 % (#619).
+    // report. The UI renders `—` instead of a fabricated 0 % (#619). Clamped so a
+    // score above its own max cannot report more than 100 %.
     const avgScore =
       gradedAttempts.length > 0
-        ? Math.round(
-            (gradedAttempts.reduce((sum, { attempt, total }) => sum + attempt.score / total, 0) /
-              gradedAttempts.length) *
-              100,
+        ? Math.min(
+            100,
+            Math.max(
+              0,
+              Math.round(
+                (gradedAttempts.reduce(
+                  (sum, { attempt, total }) => sum + attempt.score / total,
+                  0,
+                ) /
+                  gradedAttempts.length) *
+                  100,
+              ),
+            ),
           )
         : null;
     // Highest per-attempt percentage. Unfinished attempts score 0, so they can
@@ -344,13 +374,14 @@ export class StatsService {
   /**
    * Aggregated quiz performance for the caller's active organization.
    *
-   * `quiz_attempts` has no `organization_id` column, so the scope must be
-   * applied here: resolve the org's student members (`member` role) and
-   * aggregate their attempts. Without an active org (or without a verified
-   * membership — `withAuth` only sets `activeOrgId`/`orgRoleId` when the caller
-   * is actually a member) there is no class to report on, so the list is empty
-   * rather than falling back to every attempt in the deployment. RLS ("Own or
-   * same-org quiz attempts") enforces the same-org floor independently.
+   * The attempt rows are tenant-stamped (`quiz_attempts.organization_id`, set by the trigger
+   * from the assignment since 20261028100000), and the SELECT policy "Own or staff quiz
+   * attempts" enforces the floor: the caller's own rows, or same-org rows when the caller
+   * covers `stats.read`/`assignment.read`/`assignment.update` at group-or-wider scope or
+   * authored the run (D-5e3). The org's student members (`member` role) are resolved here so
+   * the aggregate is the class population; a caller whose own-scope `stats.read` does not
+   * cover `group` (the system Member) reads no other learner's attempt and gets an empty
+   * list rather than every attempt in the deployment.
    *
    * All attempts are aggregated, not just completed ones — `quiz_attempts` rows
    * are created when a quiz is started (`completed_at` stays null until submit),

@@ -7,6 +7,7 @@ import {
   check,
   Permission,
   resolveGroupResourceIds,
+  shareAudienceToAuthorize,
 } from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
 import type {
@@ -18,11 +19,14 @@ import type {
 } from '@studiq/server/models/question-bank.model';
 import {
   applyAccessFilter,
+  EMPTY_PAGE,
+  listFilters,
   pageParams,
   pageQuery,
   pickDefined,
-  readPage,
+  readPageWithTotal,
 } from '@studiq/server/lib/query-list';
+import { planShareLinks } from '@studiq/server/lib/share-links';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
 import { heldNotice, sealFor } from '@studiq/server/lib/question-seal';
@@ -30,10 +34,15 @@ import { createClient } from '@studiq/server/lib/supabase/server';
 import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { groupService } from '@studiq/server/services/group.service';
-import { limitsResolver } from '@studiq/server/services/limits.resolver';
+import { limitsResolver } from '@studiq/server/services/limits';
 
 /** `.in()` values travel in the request URL; ids are checked in chunks (matching the rest). */
 const ID_CHUNK = 200;
+
+/** A bank write reads its row with the share links, so the audience guard sees what is stored. */
+type QuestionBankWriteRow = Database['public']['Tables']['question_banks']['Row'] & {
+  bank_groups: { group_id: string }[] | null;
+};
 
 export class QuestionBankService {
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
@@ -95,40 +104,38 @@ export class QuestionBankService {
     const supabase = await this.clientFactory();
 
     const filter = await accessibleFilter(ctx, Permission.QUESTION_BANK_READ, 'question_bank');
-    if (isImpossibleFilter(filter)) return success({ items: [], nextCursor: null, hasMore: false });
-
-    let query = applyAccessFilter(
-      supabase.from('question_banks').select('*, bank_groups(group_id)'),
-      filter,
-    );
-
-    if (queryParams?.owner === 'mine') {
-      query = query.eq('created_by', ctx.userId);
-    }
+    if (isImpossibleFilter(filter)) return success(EMPTY_PAGE);
 
     // Explicit group filter (#595): an extra AND after RBAC, so an unknown/foreign group id
     // can only narrow the result — never widen it.
+    let groupBankIds: string[] | undefined;
     if (queryParams?.groups?.length) {
-      const groupBankIds = await resolveGroupResourceIds('question_bank', queryParams.groups);
-      if (groupBankIds.length === 0)
-        return success({ items: [], nextCursor: null, hasMore: false });
-      query = query.in('id', groupBankIds);
+      groupBankIds = await resolveGroupResourceIds('question_bank', queryParams.groups);
+      if (groupBankIds.length === 0) return success(EMPTY_PAGE);
     }
 
-    if (queryParams?.q) {
-      query = query.ilike('name', `%${queryParams.q}%`);
-    }
+    const applyFilters = listFilters(filter, {
+      userId: ctx.userId,
+      params: queryParams,
+      groupIds: groupBankIds,
+      searchColumns: ['name'],
+    });
 
     const paging = pageParams(queryParams, { sortBy: 'created_at', limit: 24 });
-    query = pageQuery(query, paging);
-
-    const page = await readPage(query, {
-      ...paging,
-      map: (item) => ({
-        ...item,
-        groupIds: dbRows(item.bank_groups).map((g) => g.group_id),
-      }),
-    });
+    const page = await readPageWithTotal(
+      pageQuery(
+        applyFilters(supabase.from('question_banks').select('*, bank_groups(group_id)')),
+        paging,
+      ),
+      applyFilters(supabase.from('question_banks').select('id', { count: 'exact', head: true })),
+      {
+        ...paging,
+        map: (item) => ({
+          ...item,
+          groupIds: dbRows(item.bank_groups).map((g) => g.group_id),
+        }),
+      },
+    );
     if (isFailure(page)) return page;
 
     const counts = await this.questionCounts(page.data.items.map((item) => item.id));
@@ -216,14 +223,32 @@ export class QuestionBankService {
     if (isFailure(loaded)) return loaded;
     const bank = loaded.data;
 
-    const requestedGroupIds = data.groupIds !== undefined ? [...new Set(data.groupIds)] : null;
-    if (requestedGroupIds !== null && requestedGroupIds.length > 0) {
-      // The link must belong to the CONTENT's org, not the caller's current UI org.
-      // NULL-org content (legacy personal rows) falls back to the active org.
+    // Share links only exist while the bank is group-visible; the link set follows the
+    // RESULTING visibility, so a partial body cannot desynchronise the two. The rules
+    // and the "group with zero links" answer live in `planShareLinks`, shared with
+    // decks and topics.
+    const share = planShareLinks({
+      sentVisibility: data.visibility,
+      sentGroupIds: data.groupIds,
+      storedVisibility: bank.visibility,
+    });
+    if (share.groupWithoutLinks) return failure('UNPROCESSABLE_ENTITY');
+    const requestedGroupIds = share.groupIds;
+
+    // A share change is a teacher decision, on every audience change: an added,
+    // removed or replaced group all need the caller to teach the groups involved.
+    const storedGroupIds = dbRows(bank.bank_groups).map((row) => row.group_id);
+    const audienceToAuthorize = shareAudienceToAuthorize(
+      storedGroupIds,
+      requestedGroupIds ?? storedGroupIds,
+    );
+    // The link must belong to the CONTENT's org, not the caller's current UI org.
+    // NULL-org content (legacy personal rows) falls back to the active org.
+    if (audienceToAuthorize) {
       const contentOrgId = bank.organization_id ?? ctx.activeOrgId ?? null;
       const canShare = await groupService.canShareContentToGroups(
         ctx,
-        requestedGroupIds,
+        audienceToAuthorize,
         contentOrgId,
       );
       if (isFailure(canShare)) return failure(canShare.error);
@@ -417,10 +442,10 @@ export class QuestionBankService {
     id: string,
     ctx: RequestContext,
     permission: string,
-  ): Promise<ServiceResult<Database['public']['Tables']['question_banks']['Row']>> {
+  ): Promise<ServiceResult<QuestionBankWriteRow>> {
     const { data: existing, error } = await supabase
       .from('question_banks')
-      .select('*')
+      .select('*, bank_groups(group_id)')
       .eq('id', id)
       .maybeSingle();
 

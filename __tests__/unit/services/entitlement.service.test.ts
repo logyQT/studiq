@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 interface FakePlanRow {
   key: string;
-  for_account_type: string | null;
+  scope: string;
   price_monthly: number;
   is_active: boolean;
   sort_order: number;
@@ -88,18 +88,48 @@ function createFakeAdmin(options: FakeAdminOptions = {}) {
 }
 
 const PLANS: FakePlanRow[] = [
-  { key: 'base', for_account_type: 'student', price_monthly: 0, is_active: true, sort_order: 1 },
-  { key: 'lite', for_account_type: 'educator', price_monthly: 0, is_active: true, sort_order: 2 },
-  { key: 'launch', for_account_type: 'manager', price_monthly: 0, is_active: true, sort_order: 3 },
-  { key: 'spark', for_account_type: 'student', price_monthly: 999, is_active: true, sort_order: 4 },
   {
-    key: 'guide',
-    for_account_type: 'educator',
-    price_monthly: 1999,
+    key: 'free',
+    scope: 'personal',
+    price_monthly: 0,
+    is_active: true,
+    sort_order: 1,
+  },
+  {
+    key: 'launch',
+    scope: 'organization',
+    price_monthly: 0,
     is_active: true,
     sort_order: 5,
   },
-  { key: 'hub', for_account_type: 'manager', price_monthly: 9999, is_active: true, sort_order: 6 },
+  {
+    key: 'plus',
+    scope: 'personal',
+    price_monthly: 1999,
+    is_active: true,
+    sort_order: 2,
+  },
+  {
+    key: 'pro',
+    scope: 'personal',
+    price_monthly: 3999,
+    is_active: true,
+    sort_order: 3,
+  },
+  {
+    key: 'max',
+    scope: 'personal',
+    price_monthly: 7999,
+    is_active: true,
+    sort_order: 4,
+  },
+  {
+    key: 'hub',
+    scope: 'organization',
+    price_monthly: 29900,
+    is_active: true,
+    sort_order: 7,
+  },
 ];
 
 const USER: EntitlementOwner = { type: 'user', userId: 'u-1' };
@@ -116,7 +146,7 @@ describe('EntitlementService', () => {
     vi.restoreAllMocks();
   });
 
-  it('writes an organization plan only through apply_org_plan', async () => {
+  it('writes an organization plan only through change_org_plan', async () => {
     const { admin, updates, rpc } = createFakeAdmin({ plans: PLANS });
     const service = new EntitlementService(() => admin);
 
@@ -125,7 +155,7 @@ describe('EntitlementService', () => {
       data: undefined,
     });
 
-    expect(rpc).toHaveBeenCalledWith('apply_org_plan', { p_org_id: 'org-1', p_plan: 'hub' });
+    expect(rpc).toHaveBeenCalledWith('change_org_plan', { p_org_id: 'org-1', p_plan: 'hub' });
     expect(updates).toHaveLength(0);
   });
 
@@ -133,11 +163,11 @@ describe('EntitlementService', () => {
     const { admin, updates } = createFakeAdmin({ plans: PLANS });
     const service = new EntitlementService(() => admin);
 
-    await expect(service.applyPlan(USER, 'spark')).resolves.toMatchObject({ success: true });
+    await expect(service.applyPlan(USER, 'plus')).resolves.toMatchObject({ success: true });
     expect(updates).toEqual([
       {
         table: 'profiles',
-        values: { personal_plan_key: 'spark' },
+        values: { personal_plan_key: 'plus' },
         column: 'id',
         value: 'u-1',
       },
@@ -156,8 +186,21 @@ describe('EntitlementService', () => {
     expect(updates).toHaveLength(0);
     expect(rpc).not.toHaveBeenCalled();
     expect(consoleError).toHaveBeenCalledWith(
-      expect.stringContaining('billing.manager_plan_to_profile'),
+      expect.stringContaining('billing.org_plan_to_profile'),
     );
+  });
+
+  it('rejects the free organization plan (launch) written to a profile too — scope, not price, decides (D32)', async () => {
+    const { admin, updates, rpc } = createFakeAdmin({ plans: PLANS });
+    const service = new EntitlementService(() => admin);
+
+    await expect(service.applyPlan(USER, 'launch')).resolves.toEqual({
+      success: false,
+      error: 'FORBIDDEN',
+    });
+
+    expect(updates).toHaveLength(0);
+    expect(rpc).not.toHaveBeenCalled();
   });
 
   it('rejects an unknown plan instead of writing it', async () => {
@@ -173,8 +216,9 @@ describe('EntitlementService', () => {
 
   describe('downgradeToFree', () => {
     it.each([
-      ['spark', 'base'],
-      ['guide', 'lite'],
+      ['plus', 'free'],
+      ['pro', 'free'],
+      ['max', 'free'],
     ])('downgrades a %s personal plan to the %s free tier', async (previous, expected) => {
       const { admin, updates } = createFakeAdmin({ plans: PLANS });
       const service = new EntitlementService(() => admin);
@@ -186,30 +230,30 @@ describe('EntitlementService', () => {
       expect(updates[0]?.values).toEqual({ personal_plan_key: expected });
     });
 
-    it('downgrades an organization to launch via apply_org_plan', async () => {
+    it('downgrades an organization to launch via change_org_plan', async () => {
       const { admin, rpc } = createFakeAdmin({ plans: PLANS });
       const service = new EntitlementService(() => admin);
 
       await expect(service.downgradeToFree(ORG, 'hub')).resolves.toMatchObject({
         success: true,
       });
-      expect(rpc).toHaveBeenCalledWith('apply_org_plan', {
+      expect(rpc).toHaveBeenCalledWith('change_org_plan', {
         p_org_id: 'org-1',
         p_plan: 'launch',
       });
     });
 
-    it('falls back to the account family when the previous plan is gone', async () => {
+    it('falls back to the free personal plan of the same scope when the previous plan is gone', async () => {
       const { admin, updates } = createFakeAdmin({ plans: PLANS });
       const service = new EntitlementService(() => admin);
 
       await expect(service.downgradeToFree(USER, 'retired-plan')).resolves.toMatchObject({
         success: true,
       });
-      expect(updates[0]?.values).toEqual({ personal_plan_key: 'base' });
+      expect(updates[0]?.values).toEqual({ personal_plan_key: 'free' });
     });
 
-    it('fails closed when no free plan exists for the family', async () => {
+    it('fails closed when no free plan exists for the scope', async () => {
       const { admin, updates } = createFakeAdmin({
         plans: PLANS.filter((plan) => plan.key !== 'launch'),
       });
@@ -253,14 +297,14 @@ describe('EntitlementService', () => {
       const { admin, rpc } = createFakeAdmin({ plans: PLANS, rpcData: true });
       const service = new EntitlementService(() => admin);
 
-      await expect(service.applyPlanFenced(USER, 'spark', fence)).resolves.toEqual({
+      await expect(service.applyPlanFenced(USER, 'plus', fence)).resolves.toEqual({
         success: true,
         data: 'applied',
       });
       expect(rpc).toHaveBeenCalledWith('apply_entitlement_fenced', {
         p_owner_type: 'user',
         p_owner_id: 'u-1',
-        p_plan: 'spark',
+        p_plan: 'plus',
         p_subscription_id: 'sub_1',
         p_event_created: 1_700_000_700,
         p_snapshot_generation: 3,
@@ -271,13 +315,13 @@ describe('EntitlementService', () => {
       const { admin } = createFakeAdmin({ plans: PLANS, rpcData: false });
       const service = new EntitlementService(() => admin);
 
-      await expect(service.applyPlanFenced(USER, 'spark', fence)).resolves.toEqual({
+      await expect(service.applyPlanFenced(USER, 'plus', fence)).resolves.toEqual({
         success: true,
         data: 'stale',
       });
     });
 
-    it('rejects a manager plan before calling the fence (ADR-0007)', async () => {
+    it('rejects an organization-scope plan before calling the fence (ADR-0007/D32)', async () => {
       const { admin, rpc } = createFakeAdmin({ plans: PLANS, rpcData: true });
       const service = new EntitlementService(() => admin);
 
@@ -292,14 +336,14 @@ describe('EntitlementService', () => {
       const { admin, rpc } = createFakeAdmin({ plans: PLANS, rpcData: true });
       const service = new EntitlementService(() => admin);
 
-      await expect(service.downgradeToFreeFenced(USER, 'spark', fence)).resolves.toEqual({
+      await expect(service.downgradeToFreeFenced(USER, 'plus', fence)).resolves.toEqual({
         success: true,
         data: 'applied',
       });
       expect(rpc).toHaveBeenCalledWith('apply_entitlement_fenced', {
         p_owner_type: 'user',
         p_owner_id: 'u-1',
-        p_plan: 'base',
+        p_plan: 'free',
         p_subscription_id: 'sub_1',
         p_event_created: 1_700_000_700,
         p_snapshot_generation: 3,

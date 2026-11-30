@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getUsageMock = vi.fn<(...args: unknown[]) => unknown>();
 
-vi.mock('@studiq/server/services/limits.resolver', () => ({
+vi.mock('@studiq/server/services/limits', () => ({
   AI_TOKENS_LIMIT_KEY: 'max_ai_tokens_per_day',
   limitsResolver: {
     getUsage: (...args: unknown[]) => getUsageMock(...args),
@@ -27,7 +27,7 @@ const mockCtx: RequestContext = {
 const usage = {
   current: 1200,
   limit: 200000,
-  plan: 'ace',
+  plan: 'pro',
   resetsAt: '2026-10-26T00:00:00.000Z',
 };
 

@@ -20,9 +20,9 @@ vi.mock('@studiq/server/controllers/organization.controller', () => ({
   },
 }));
 
-const requireFeatureMock = vi.fn<(...args: unknown[]) => unknown>();
-vi.mock('@studiq/server/lib/features', () => ({
-  requireFeature: (...args: unknown[]) => requireFeatureMock(...args),
+const requireEntitlementMock = vi.fn<(...args: unknown[]) => unknown>();
+vi.mock('@studiq/server/lib/entitlements', () => ({
+  requireEntitlement: (...args: unknown[]) => requireEntitlementMock(...args),
 }));
 
 let mockCtx: Record<string, unknown>;
@@ -65,8 +65,13 @@ function imageForm(type = 'image/png', name = 'logo.png'): FormData {
 describe('POST /api/v1/organization/[id]/logo (#271)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockCtx = { userId: USER_ID, activeOrgId: ORG_ID, orgRoleId: 'role-manager' };
-    requireFeatureMock.mockResolvedValue(undefined);
+    mockCtx = {
+      userId: USER_ID,
+      activeOrgId: ORG_ID,
+      orgRoleId: 'role-manager',
+      permissionScopes: { 'org.settings.manage': 'organization' },
+    };
+    requireEntitlementMock.mockResolvedValue(undefined);
     // #281 reads the current row before uploading; these #271 cases start from
     // an org without a logo so the cleanup is a no-op.
     getByIdMock.mockResolvedValue({

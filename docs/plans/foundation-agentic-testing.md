@@ -72,8 +72,9 @@ Status: COMPLETE (helper built + all API-flow suites migrated; DB drift repaired
     (migration `20260710000001` corrected + new `20260717000002` corrective migration)
   - `handle_new_organization` trigger restored seat-pool seeding (`20260714000003` updated)
   - `bulk_create_flashcards` schema file updated to match migration `20260711000002`
-  - Plan config (`launch.max_groups`=3, `base` limits=-1) lives in `seeds/00_plans.sql`
-    (no standalone migration — plan system is seed-managed)
+  - Plan config (`launch.max_groups`=3, `base` limits=-1) lives in
+    `20261125170000_plan_catalog_owned_by_migrations.sql` since #1494 (the catalogue is
+    migration-owned; `supabase/seeds/00_plans.sql` seeds no plan data)
   - Test bodies updated: `bankId` in questions POST, `deckId` in flashcard bulk create,
     `question_options` in rpc-questions assertions
 
@@ -139,7 +140,7 @@ Status: COMPLETE
 - [x] B7 Split `/api/v1/permissions/me` → `/permissions/me` (permissions only) + `/features/me` (features + rollout; `X-Feature-Rollout` header)
 - [x] B8 Unify `@/lib/access.ts` + `@/lib/rbac.ts` → one `@/lib/authz`; delete `rbac.ts` — N+1 fixed: `buildQueryFilter`/`checkPermission`/`hasPermission` now resolve from with-auth's batched `ctx.permissionScopes` (zero per-permission DB queries); access.ts group queries stay async
 - [x] B9 Admin Rollout Control — surfaces verified complete + hardened: global toggle + rollout % (`/admin/feature-flags`), plan matrix (`/admin/subscription-plans`), user overrides (`/admin/user-overrides`), per-flag kill switch ("Stop now" = `is_enabled=false`); added canonical-key enforcement (admin create/update models now reject non-`FEATURES` keys → no silent dead rows)
-- [x] B10 Fix broken admin: removed `/admin/permissions` (matrix read dropped `role_permissions`; canonical source is `DEFAULT_ROLE_PERMISSIONS`), deleted dead `/admin/logs` + `error_logs` table (zero writers; OTEL spans are the error surface), dropped `/admin/ai` dead link; sidebar + i18n cleaned
+- [x] B10 Fix broken admin: removed `/admin/permissions` (matrix read dropped `role_permissions`; canonical source is `SYSTEM_ROLE_TEMPLATES` in `packages/authz/src/lib/org-roles.ts`), deleted dead `/admin/logs` + `error_logs` table (zero writers; OTEL spans are the error surface), dropped `/admin/ai` dead link; sidebar + i18n cleaned
 - [x] Verify: lint clean (`tsc` + biome + import-path guard), unit **961/961**, integration **558/558** green (single run; `seats` 1-test failure = documented 3× copy stress flake, 30/30 in isolation); authz union/scope tests in `__tests__/unit/lib/authz.test.ts`, FeatureResolver precedence + rollout covered in service unit tests
 
 ---
@@ -241,18 +242,18 @@ handlers and frontend pages below are in place.
 
 Route handlers:
 
-| Route                             | Controller                        | Methods                         |
-| --------------------------------- | --------------------------------- | ------------------------------- |
-| `/api/v1/feature-flags`           | `featureFlagController`           | GET (list), POST (create)       |
-| `/api/v1/feature-flags/[key]`     | `featureFlagController`           | GET (one), PUT (update), DELETE |
-| `/api/v1/plan-features`           | `planFeatureController`           | GET, POST                       |
-| `/api/v1/plan-features/[id]`      | `planFeatureController`           | GET, DELETE                     |
-| `/api/v1/plan-limits`             | `planLimitController`             | GET, POST                       |
-| `/api/v1/plan-limits/[id]`        | `planLimitController`             | GET, PUT, DELETE                |
-| `/api/v1/user-overrides`          | `userOverrideController`          | GET, POST                       |
-| `/api/v1/user-overrides/[id]`     | `userOverrideController`          | GET, PUT, DELETE                |
-| `/api/v1/subscription-plans`      | `subscriptionPlanAdminController` | GET, POST                       |
-| `/api/v1/subscription-plans/[id]` | `subscriptionPlanAdminController` | GET, PUT, DELETE                |
+| Route                             | Controller                        | Methods                   |
+| --------------------------------- | --------------------------------- | ------------------------- |
+| `/api/v1/feature-flags`           | `featureFlagController`           | GET (list), POST (create) |
+| `/api/v1/feature-flags/[key]`     | `featureFlagController`           | GET (one), PUT (update)   |
+| `/api/v1/plan-features`           | `planFeatureController`           | GET, POST                 |
+| `/api/v1/plan-features/[id]`      | `planFeatureController`           | GET, DELETE               |
+| `/api/v1/plan-limits`             | `planLimitController`             | GET, POST                 |
+| `/api/v1/plan-limits/[id]`        | `planLimitController`             | GET, PUT, DELETE          |
+| `/api/v1/user-overrides`          | `userOverrideController`          | GET, POST                 |
+| `/api/v1/user-overrides/[id]`     | `userOverrideController`          | GET, PUT, DELETE          |
+| `/api/v1/subscription-plans`      | `subscriptionPlanAdminController` | GET, POST                 |
+| `/api/v1/subscription-plans/[id]` | `subscriptionPlanAdminController` | GET, PUT, DELETE          |
 
 **Auth for admin API routes**: No `withAuth` wrapper — `apps/admin` is
 internal, has no app-level auth and is not deployed (ADR-0009).

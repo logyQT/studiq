@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { EXIT_PROBE_FAILED, EnvFailure } from './exit';
 import { REPO_ROOT, canon, currentBranchRef, isThisCheckout } from './repo';
 import { normalizeLocalhost, stripDbCredentials, trimTrailingSlash } from './urls';
 
@@ -51,6 +52,8 @@ export interface StackEnv {
   publishableKey: string | null;
   secretKey: string | null;
   mailUrl: string | null;
+  /** Mailpit's SMTP port; the CLI reports it only under `endpoints`. */
+  mailSmtpPort: number | null;
   studioUrl: string | null;
 }
 
@@ -208,6 +211,7 @@ function parseEnv(parsed: JsonObject): StackEnv {
     publishableKey: asString(env.PUBLISHABLE_KEY),
     secretKey: asString(env.SECRET_KEY),
     mailUrl: asString(env.MAILPIT_URL),
+    mailSmtpPort: endpointPort(asObject(parsed.endpoints) ?? {}, 'mail.smtp') || null,
     studioUrl: asString(env.STUDIO_URL),
   };
 }
@@ -227,10 +231,41 @@ function parseServices(parsed: JsonObject): string[] {
   return serviceNames(parsed.services);
 }
 
-interface StackReadResult {
+export interface StackReadResult {
   read: StackRead | null;
   /** Spawn/timeout failure of the CLI itself; null means the CLI answered. */
   error: string | null;
+}
+
+/** Attempts at the status probe before it is reported as failed (#1360). */
+const PROBE_ATTEMPTS = 3;
+
+/**
+ * Base pause before the second attempt (it doubles for the third). Overridable so
+ * the hermetic unit tests do not sit through real pauses.
+ */
+function probeBackoffMs(): number {
+  const raw = Number(process.env.STUDIQ_STACK_PROBE_BACKOFF_MS);
+  return Number.isFinite(raw) && raw >= 0 ? raw : 500;
+}
+
+function sleepSync(ms: number): void {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * `stack status` is read-only, so a spawn failure, timeout or non-zero exit is
+ * retried: under build contention the CLI can miss its window while the stack is
+ * up and healthy (#1360). A stopped stack exits 0 and never reaches a retry.
+ */
+function runStatusProbe(stackName: string | null): SpawnResult {
+  const args = stackArgs('status', stackName);
+  let result = runSupabase(args);
+  for (let attempt = 1; !result.ok && attempt < PROBE_ATTEMPTS; attempt += 1) {
+    sleepSync(probeBackoffMs() * 2 ** (attempt - 1));
+    result = runSupabase(args);
+  }
+  return result;
 }
 
 /**
@@ -239,8 +274,8 @@ interface StackReadResult {
  * empty endpoints, no API URL), so an absent stack and a broken CLI stay
  * distinguishable.
  */
-function readStackWithError(stackName: string | null): StackReadResult {
-  const { ok, stdout, error } = runSupabase(stackArgs('status', stackName));
+export function readStackWithError(stackName: string | null): StackReadResult {
+  const { ok, stdout, error } = runStatusProbe(stackName);
   if (!ok) return { read: null, error };
   const parsed = parseJsonObject(stdout);
   if (!parsed) {
@@ -281,8 +316,76 @@ export function readStack(stackName: string | null): StackRead | null {
   return readStackWithError(stackName).read;
 }
 
+/**
+ * The failure a command reports when the status probe never answered. It is not
+ * `no running stack`: the stack may be up and healthy, so the message tells an
+ * agent to retry instead of restarting or reseeding it (#1360).
+ */
+export function stackProbeFailure(error: string): EnvFailure {
+  return new EnvFailure(
+    EXIT_PROBE_FAILED,
+    `could not read the Supabase stack status after ${PROBE_ATTEMPTS} attempts (${error}); this does not show the stack is gone, retry before restarting or reseeding it`,
+  );
+}
+
+/**
+ * Like {@link readStack}, but a probe that never answered throws
+ * {@link stackProbeFailure} instead of reading as an absent stack. `null` means
+ * the CLI answered and there is no running stack.
+ */
+export function readStackStrict(stackName: string | null): StackRead | null {
+  const { read, error } = readStackWithError(stackName);
+  if (error !== null) throw stackProbeFailure(error);
+  return read;
+}
+
 export function readStackStatus(stackName: string | null): StackStatus | null {
   return readStack(stackName)?.status ?? null;
+}
+
+/**
+ * Port overrides the CLI honours on create and resume. A database command that
+ * targets a stack by URL must drop them: with a pinned port the CLI treats the
+ * URL as a local stack and looks for the wrong database.
+ */
+export const PORT_VARIABLES = [
+  'SUPABASE_API_PORT',
+  'SUPABASE_DB_PORT',
+  'SUPABASE_STUDIO_PORT',
+  'SUPABASE_MAIL_PORT',
+  'SUPABASE_LOCAL_SMTP_PORT',
+  'SUPABASE_LOCAL_SMTP_SMTP_PORT',
+  'SUPABASE_LOCAL_SMTP_POP3_PORT',
+  'SUPABASE_ANALYTICS_PORT',
+  'SUPABASE_EDGE_INSPECTOR_PORT',
+  'SUPABASE_POOLER_PORT',
+  'SUPABASE_SHADOW_PORT',
+  'SUPABASE_DB_SHADOW_PORT',
+  'SUPABASE_DB_POOLER_PORT',
+] as const;
+
+function withSslModeDisabled(url: string): string {
+  if (url.includes('sslmode=')) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}sslmode=disable`;
+}
+
+/**
+ * Run a database command against this checkout's stack.
+ *
+ * Database commands accept no `--stack`: a provided DB URL is the target, and
+ * without one the CLI's implicit local target applies. The URL carries the
+ * stack's password, so it is passed as one argv element and must never be
+ * logged (child output goes through `redactSecrets`).
+ */
+export function runDatabaseCommand(
+  args: string[],
+  options: { dbUrl: string | null; timeoutMs?: number },
+): SpawnResult {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const name of PORT_VARIABLES) delete env[name];
+  const full = [...args];
+  if (options.dbUrl) full.push(`--remote=${withSslModeDisabled(options.dbUrl)}`);
+  return runSupabase(full, { env, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) });
 }
 
 export interface ListedStack {

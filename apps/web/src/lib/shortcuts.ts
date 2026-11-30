@@ -1,5 +1,11 @@
 export type ShortcutArea = 'app' | 'edu' | 'manage';
 
+/** Fired by the user-menu entry; `GlobalShortcuts` listens and opens the dialog. */
+export const OPEN_SHORTCUTS_EVENT = 'studiq:open-shortcuts';
+
+/** The deck screen's "new flashcard" key; the dialog row reads it from here. */
+export const DECK_NEW_CARD_KEY = 'n';
+
 export interface NavShortcut {
   /** Two keys pressed one after the other, e.g. `g d`. */
   sequence: string;
@@ -95,9 +101,43 @@ export function modifierLabels(apple: boolean): { ctrl: string; alt: string } {
   return apple ? { ctrl: '⌘', alt: '⌥' } : { ctrl: 'Ctrl', alt: 'Alt' };
 }
 
+/**
+ * The flashcard session route types. The page and the shortcuts dialog read the same list, so the
+ * dialog can show the session keys exactly where the session handler listens for them.
+ */
+export const STUDY_SESSION_TYPES = ['review', 'new', 'cram'] as const;
+
+/** The study session path (`/app/study/session/{review|new|cram}`), where Space, Enter, 1-4 and P act. */
+export function isStudySessionPath(pathname: string | null | undefined): boolean {
+  const parts = (pathname ?? '').split('/');
+  if (parts.length !== 5) return false;
+  const [, area, study, session, type] = parts;
+  return (
+    area === 'app' &&
+    study === 'study' &&
+    session === 'session' &&
+    typeof type === 'string' &&
+    (STUDY_SESSION_TYPES as readonly string[]).includes(type)
+  );
+}
+
 /** Pages where the keyboard is already busy (the study session uses Space and 1-4). */
 export function sequencesDisabled(pathname: string | null | undefined): boolean {
   return (pathname ?? '').startsWith('/app/study/session');
+}
+
+/**
+ * Deck id for a deck detail page (`/{app|edu}/flashcards/{id}`), otherwise `null`. The static
+ * `stats` page sits in the same segment and is not a deck, so the `n` shortcut cannot create a
+ * card there.
+ */
+export function deckIdFromPath(pathname: string | null | undefined): string | null {
+  const parts = (pathname ?? '').split('/');
+  if (parts.length !== 4) return null;
+  const [, area, section, deckId] = parts;
+  if ((area !== 'app' && area !== 'edu') || section !== 'flashcards') return null;
+  if (deckId === 'stats') return null;
+  return deckId || null;
 }
 
 export interface SequenceMatcher {

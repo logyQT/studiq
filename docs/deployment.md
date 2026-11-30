@@ -273,32 +273,35 @@ Preconditions:
 - This release's migrations are applied to the production database **before**
   `--live` (it writes `stripe_prices`, which those migrations create). Deploying
   schema is separate from deploying the app binary.
-- The production `subscription_plans` rows carry the approved ladder. The seed
-  (`supabase/seeds/00_plans.sql`) is for a **new, empty** project only: it
-  deletes and re-inserts the catalog and will hit FKs once accounts exist. For
-  an existing catalog, run this UPDATE and confirm it returns exactly 9 rows:
+- The approved ladder is applied by the plan-catalogue migration
+  (`20261127090000_org_team_tier.sql` for the four personal plans and the four
+  organization plans); the catalogue is migration-owned since #1494 and
+  `supabase/seeds/00_plans.sql` no longer writes plan rows. After the migration
+  is applied, confirm the live ladder with this read-only query — it returns the
+  6 paid plans only while their amounts match. **Pass condition: exactly 6 rows.**
+  The migration inserts those 6 paid keys, so fewer rows means the migration did
+  not apply (or a price differs from the ladder) — stop and fix the catalog
+  before continuing; an empty result is not a timing artefact:
 
   ```sql
-  UPDATE public.subscription_plans AS p
-  SET price_monthly = v.amount, updated_at = now()
-  FROM (VALUES
-    ('spark', 999), ('ace', 1999), ('pro', 3999),
-    ('guide', 1999), ('creator', 3999), ('master', 7999),
+  SELECT p.key, p.price_monthly
+  FROM public.subscription_plans AS p
+  JOIN (VALUES
+    ('plus', 1999), ('pro', 3999), ('max', 7999),
     ('team', 9900), ('hub', 29900), ('campus', 69900)
-  ) AS v(key, amount)
-  WHERE p.key = v.key
-  RETURNING p.key, p.price_monthly;
+  ) AS v(key, amount) ON v.key = p.key AND p.price_monthly = v.amount
+  ORDER BY p.sort_order;
   ```
 
 Steps:
 
 0. Apply this release's migrations to the production database (for a Supabase
-   project: `bunx supabase db push --remote --yes`), then run the catalog UPDATE
-   above in the same window. Do not leave the catalog and the live Prices
-   mismatched between steps.
+   project: `bunx supabase db push --remote --yes`), then run the read-only
+   catalog query above in the same window. Do not leave the catalog and the live
+   Prices mismatched between steps.
 1. `bun scripts/stripe-bootstrap.ts --check` in the production secret environment
    (read-only: it reads `subscription_plans` and makes no Stripe calls). Confirm
-   the 9 amounts and the tax-code line. Any additional active paid plan (a
+   the 5 amounts and the tax-code line. Any additional active paid plan (a
    legacy catalog row) must be deactivated first.
 2. `bun scripts/stripe-bootstrap.ts --live`. It requires `--live`, a live
    `rk_live_`/`sk_live_` key, `APP_ENV=production`, an `https://` non-localhost
@@ -307,10 +310,10 @@ Steps:
    tax-inclusive Prices and the portal configuration, and prints
    `STRIPE_PORTAL_CONFIGURATION_ID=bpc_…`.
 3. Verify before deploying:
-   - 9 active `stripe_prices` rows with `livemode = true` whose amounts match the
+   - 5 active `stripe_prices` rows with `livemode = true` whose amounts match the
      catalog;
    - every StudiQ Product (`metadata.studiq_plan_key`) carries the tax code;
-   - every Price referenced by those 9 rows has `tax_behavior = 'inclusive'`;
+   - every Price referenced by those 5 rows has `tax_behavior = 'inclusive'`;
    - the printed portal configuration is active, `livemode`, and belongs to this
      account.
 4. Create the live Dashboard webhook endpoint
@@ -421,8 +424,9 @@ set the variable and restart/redeploy to apply it.
 
 **Rate limits.** Checkout creation, change-plan, cancel and
 release-scheduled-plan each have their own per-process, per-user bucket
-(10/min each, so 40/min combined); reconcile has 20/min. A scaled-out
-deployment still needs a shared counter for a hard quota.
+(10/min each); the change-plan preview and reconcile have 20/min each, so the
+billing surface allows 80/min combined. A scaled-out deployment still needs a
+shared counter for a hard quota.
 
 **Alert on** (Loki/Grafana; records carry `trace_id` when OTel is enabled):
 
@@ -464,15 +468,24 @@ deployment still needs a shared counter for a hard quota.
 
 1. Connect your GitHub repository to Vercel
 2. Add environment variables in Vercel project settings
-3. Set the build command to `bun run build`
+3. Set the build command to `bunx next build`
 4. Set the output directory to `.next`
+
+> **Build admission is local-only.** `bun run build` runs the ADR-0014
+> `prebuild` guard, which demands a single-use grant that only `env build` mints
+> — and `env build --no-slot` resolves a local stack contract a deploy platform
+> does not have. A deploy therefore calls `bunx next build` directly: the
+> documented bypass, with no slot, no grant and no admission. Do not add a
+> deploy-mode grant.
 
 ### Supabase Configuration
 
 1. Create a project at [supabase.com](https://supabase.com)
 2. Link the checkout: `bunx supabase link --project-ref <ref>`
 3. Run migrations: `bunx supabase db push --remote --yes`
-4. Seed production data if needed
+4. Apply data changes through migrations; do not run `supabase/seeds/` in
+   production. It holds test fixtures only (#1502). Production data steps are
+   migrations (the plan catalogue) and `bun scripts/stripe-bootstrap.ts`.
 5. Configure auth settings:
    - Site URL
    - Redirect URLs
@@ -486,38 +499,42 @@ where the `stripe-signature` header is verified over the raw body; in `mock` mod
 it authenticates the caller and acts on that caller's own account only.
 
 The billing **owner is the authenticated user** (`ctx.userId`) for personal plans
-and the **active organization** (`ctx.activeOrgId`) for organization plans — with
-one exception: `create-checkout-session` accepts an `orgId`, because a manager can
-buy for a non-active organization. That id is only a hint; the server re-checks
-`org_members` and the `admin` role before using it. The client never supplies a
-customer id, subscription id, price id or amount.
+and the **active organization** (`ctx.activeOrgId`) when the caller holds
+`org.billing.manage` there (phase 5b: the permission decides, never the account
+type or a role name) — with one exception: `create-checkout-session` accepts an
+`orgId`, because a caller who may bill that organization can buy for a
+non-active organization. That id is only a hint; the server re-checks
+`org.billing.manage` **in the target org** (the `has_permission` RPC) before
+using it. The client never supplies a customer id, subscription id, price id
+or amount.
 
-| Method | Endpoint                                 | Body                           | Notes                                                                                                                                                          |
-| ------ | ---------------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET`  | `/api/v1/billing/subscription`           | —                              | Shared read model: effective plan, billed plan, status, period, cancel/pending flags, portal/change/cancel capability, invoice URL                             |
-| `POST` | `/api/v1/stripe/create-checkout-session` | `{ planKey, orgId?, locale? }` | Returns `{ url }`: hosted Stripe Checkout, or the local mock form. `orgId` is required for manager plans and must be a uuid                                    |
-| `GET`  | `/api/v1/stripe/portal?locale=pl\|en`    | —                              | Returns `{ url }` for the hosted Billing Portal; `404` when the owner has no Stripe customer mapping                                                           |
-| `POST` | `/api/v1/billing/change-plan`            | `{ planKey }`                  | Upgrade applies now (anchor reset + unused-time credit); downgrade schedules at the period boundary. No entitlement write                                      |
-| `POST` | `/api/v1/billing/cancel`                 | `{ cancel: boolean }`          | `true` = cancel at period end, `false` = reactivate. No entitlement write                                                                                      |
-| `POST` | `/api/v1/billing/release-scheduled-plan` | —                              | “Keep current plan”: releases a scheduled downgrade and clears the display marker. No entitlement write; returns `{ released: false }` when no schedule exists |
-| `POST` | `/api/v1/billing/reconcile`              | `{ sessionId }`                | Success-page reconcile: verifies session ownership, reuses the idempotent activation path, activate-only                                                       |
-| `POST` | `/api/v1/stripe/webhook`                 | raw Stripe event               | `stripe` mode: public + signature-verified. `mock` mode: `withAuth`, caller's own account only                                                                 |
+| Method | Endpoint                                 | Body                           | Notes                                                                                                                                                                              |
+| ------ | ---------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/api/v1/billing/subscription`           | —                              | Shared read model: effective plan, billed plan, status, period, cancel/pending flags, portal/change/cancel capability, invoice URL                                                 |
+| `POST` | `/api/v1/stripe/create-checkout-session` | `{ planKey, orgId?, locale? }` | Returns `{ url }`: hosted Stripe Checkout, or the local mock form. `orgId` is required for organization plans, must be a uuid, and the caller must hold `org.billing.manage` in it |
+| `GET`  | `/api/v1/stripe/portal?locale=pl\|en`    | —                              | Returns `{ url }` for the hosted Billing Portal; `404` when the owner has no Stripe customer mapping                                                                               |
+| `POST` | `/api/v1/billing/change-plan`            | `{ planKey }`                  | Upgrade applies now (anchor reset + unused-time credit); downgrade schedules at the period boundary. No entitlement write                                                          |
+| `POST` | `/api/v1/billing/change-plan/preview`    | `{ planKey }`                  | Read-only amount due today and effective date for the same change. No mirror write and no provider mutation; a scheduled change is reported as replaced                            |
+| `POST` | `/api/v1/billing/cancel`                 | `{ cancel: boolean }`          | `true` = cancel at period end, `false` = reactivate. No entitlement write                                                                                                          |
+| `POST` | `/api/v1/billing/release-scheduled-plan` | —                              | “Keep current plan”: releases a scheduled downgrade and clears the display marker. No entitlement write; returns `{ released: false }` when no schedule exists                     |
+| `POST` | `/api/v1/billing/reconcile`              | `{ sessionId }`                | Success-page reconcile: verifies session ownership, reuses the idempotent activation path, activate-only                                                                           |
+| `POST` | `/api/v1/stripe/webhook`                 | raw Stripe event               | `stripe` mode: public + signature-verified. `mock` mode: `withAuth`, caller's own account only                                                                                     |
 
 ### Billing read model
 
 ```jsonc
 {
   "provider": "mock | stripe",
-  "planKey": "spark", // effective entitlement (/me/plan); may be a seat plan
-  "planName": "StudiQ Spark",
-  "billedPlanKey": "spark", // what Stripe actually bills
-  "billedPlanName": "StudiQ Spark",
-  "entitlementAppliedPlanKey": "spark", // written by the fenced webhook; null until it runs
+  "planKey": "plus", // effective entitlement (/me/plan); may be a seat plan
+  "planName": "StudiQ Plus",
+  "billedPlanKey": "plus", // what Stripe actually bills
+  "billedPlanName": "StudiQ Plus",
+  "entitlementAppliedPlanKey": "plus", // written by the fenced webhook; null until it runs
   "status": "active | trialing | past_due | unpaid | canceled | incomplete | incomplete_expired | paused | free | none",
   "currentPeriodEnd": "2026-12-01T00:00:00.000Z",
   "cancelAtPeriodEnd": false,
   "pendingPlanKey": null, // display-only marker for a scheduled downgrade
-  "priceMonthly": 999, // minor units
+  "priceMonthly": 1999, // minor units
   "currency": "PLN",
   "canManagePortal": true,
   "canChangePlan": true,
@@ -546,6 +563,58 @@ Entitlements (`organizations.plan`, `profiles.personal_plan_key`) are written
 **only** by `EntitlementService`, on the fenced path used by webhook activation
 and `POST /api/v1/billing/reconcile`.
 
+## Sales-led contract plans (unlisted)
+
+A contract plan is an ordinary plan marked `visibility = unlisted` (B3, #1495).
+The admin panel is the only writer:
+
+1. **Plans → Create Plan**: set `scope` to `Organization`, `Visibility` to
+   `Unlisted`, and a `Billing` mode. Use `Invoice` or `None` for a plan with no
+   Stripe price; use `Self-serve (Stripe)` only when a private price exists in
+   `stripe_prices`. Fill entitlements and limits from the existing catalogs — a
+   key that is not in `entitlement_catalog` is a code change, not a plan.
+2. Save, then reopen the plan. The **Assigned organizations** section lists the
+   organizations that may hold it. **Adding an organization assigns the plan and
+   moves the organization onto it in one step** (`assign_plan_to_org`), so the
+   contract grants its limits immediately. The plan must have
+   `scope = 'organization'`; assigning an organization to a personal plan is
+   refused with "An organization's plan must be an organization plan."
+3. The assigned organization's managers see the plan as their current plan on
+   `/manage/billing`. It never appears on `/pricing`, the upgrade grids, the
+   seats picker or the public `GET /api/v1/subscription-plans` list, and
+   `GET /api/v1/subscription-plans/<key>` answers `404` for it. The anonymous
+   database read is filtered too: the `anon` policies on `subscription_plans`,
+   `plan_entitlements` and `plan_limits` require a public, active plan, so the
+   publishable key returns no row for a contract plan or its rows. A signed-in
+   caller can still read the catalogue table directly, including an unlisted
+   plan — the pre-existing property D34 records; the service reads are filtered
+   for them and no page lists the plan.
+4. **To end a contract**, move the organization to another plan first (the
+   `/orgs` plan picker, `PUT /api/v1/organizations/<id>/plan`, backed by
+   `change_org_plan`), then remove the pin. Removing the pin while the
+   organization is still on the plan answers `409 CONFLICT`, and the panel shows
+   that message.
+5. The `/orgs` picker lists every **organization** plan, including unlisted
+   ones, because `organizations.plan` is the organization ceiling and a personal
+   plan there would grant personal entitlements to the organization. Selecting
+   an unlisted plan the organization is not assigned to is refused by the
+   database and shows the "assign the organization on the plan first" message;
+   an unknown plan shows a not-found message. A legacy row on another scope
+   stays visible as read-only text.
+6. Checkout (`POST /api/v1/stripe/create-checkout-session`) and plan change
+   (`POST /api/v1/billing/change-plan`) refuse an `invoice`/`none` plan with
+   `400`, and refuse an unlisted plan for an organization that is not assigned
+   with `403`.
+
+Deleting the plan still fails while an organization or an assignment
+references it (`409`). Seats need a bespoke **personal** seat-licence plan
+(`scope = 'personal'`, `visibility = 'unlisted'`). It is **not** pinned: the pin
+and the move are organization-plan concepts, `assign_plan_to_org` refuses a
+personal plan, and no reader consults `plan_assignments` for one. The seats
+picker reads the public list, so it does not offer the plan yet; the operator
+bootstraps the pool manually — see
+[plans/extendability.md](plans/extendability.md#seats-in-a-contract-plan).
+
 ## Production Considerations
 
 - **HTTPS** — Vercel provides automatic HTTPS
@@ -568,8 +637,8 @@ dropped harmlessly. See [observability-debugging.md](./observability-debugging.m
 ## Build and Deploy
 
 ```bash
-# Build locally
-bun run build
+# Build locally (admission is local-only; a deploy platform uses `bunx next build`)
+bun run env:build
 
 # Start production server locally
 bun start
@@ -577,6 +646,8 @@ bun start
 # Deploy to Vercel (if CLI is installed)
 vercel --prod
 ```
+
+The production admin server must start through `bun run env:run -- bun run start:admin` (or an equivalent that exports this checkout's stack contract): a bare `bun run start:admin` has no `NEXT_PUBLIC_SUPABASE_URL`/key in its environment and answers 500 with `supabaseKey is required`.
 
 ## Database Migrations
 

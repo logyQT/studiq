@@ -1,4 +1,4 @@
-import { AccountType, type RequestContext } from '@studiq/authz';
+import type { RequestContext } from '@studiq/authz';
 import { wrapService } from '@studiq/server/lib/observability';
 import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -11,17 +11,19 @@ import type { Database } from '../types/database';
 interface MemberRow {
   user_id: string;
   org_role_id: string;
-  org_roles: { name: string; display_name: string | null };
-  profiles: { email: string; full_name: string | null; created_at: string | null };
+  org_roles: { name: string; display_name: string | null; entitlement_profile: string };
+  profiles: {
+    email: string;
+    full_name: string | null;
+    created_at: string | null;
+    account_type: string;
+  };
 }
 
 type GroupMembership = { id: string; name: string; role: string };
 
-/**
- * One response shape for both `listMembers` branches (educator/group-scoped and
- * organization-wide), so their fields cannot drift.
- */
-function toMemberRows(
+/** One response shape for the member list, so its fields cannot drift. */
+export function toMemberRows(
   rows: MemberRow[],
   organizationId: string,
   groupsByUserId: Record<string, GroupMembership[]>,
@@ -34,8 +36,15 @@ function toMemberRows(
       id: row.user_id,
       email: profile.email,
       full_name: profile.full_name,
+      /** The persona seat assignment validates against (D33); NOT NULL. */
+      accountType: profile.account_type,
       orgRoleName: roleName,
       orgRoleDisplayName: orgRole.display_name ?? roleName,
+      // The role's entitlement profile (`all`/`learner`/`none`), which is what
+      // "is this holder a learner" means (ADR-0015 §5.3). The name is
+      // user-editable and a custom role carries any name, so a surface that
+      // classifies members must read this field, never `orgRoleName`.
+      entitlementProfile: orgRole.entitlement_profile,
       orgRoleId: row.org_role_id,
       organization_id: organizationId,
       created_at: profile.created_at,
@@ -70,33 +79,12 @@ export class OrganizationMemberService {
       return failure('FORBIDDEN');
     }
 
-    let memberUserIds: string[] | undefined;
-
-    if (ctx.accountType === AccountType.EDUCATOR) {
-      const { groupService } = await import('@studiq/server/services/group.service');
-      const groupResult = await groupService.getUserGroupIds(ctx);
-      if (!groupResult.success) return failure(groupResult.error);
-      const groupIds = groupResult.data;
-      if (groupIds.length === 0) return success([]);
-
-      const { data: gmData } = await supabase
-        .from('group_members')
-        .select('user_id')
-        .in('group_id', groupIds);
-      memberUserIds = [...new Set((gmData ?? []).map((gm) => gm.user_id))];
-      if (memberUserIds.length === 0) return success([]);
-    }
-
     let query = supabase
       .from('org_members')
       .select(
-        'user_id, org_role_id, org_roles!inner(name, display_name), profiles!inner(id, email, full_name, created_at)',
+        'user_id, org_role_id, org_roles!inner(name, display_name, entitlement_profile), profiles!inner(id, email, full_name, created_at, account_type)',
       )
       .eq('organization_id', ctx.activeOrgId);
-
-    if (memberUserIds) {
-      query = query.in('user_id', memberUserIds);
-    }
 
     if (roleFilter) {
       query = query.eq('org_roles.name', roleFilter);
@@ -161,6 +149,16 @@ export class OrganizationMemberService {
     if (roleError) return toDbFailure(roleError);
     if (!role) return failure('FORBIDDEN');
 
+    // §4.4 "grant only what you hold": the new role must be one the caller may
+    // assign (org.admin holder, or every target-role key covered). The UPDATE
+    // policy's WITH CHECK enforces the same predicate at the table (R4 twin);
+    // the wrapper runs as the signed-in caller on this user client.
+    const { data: mayAssign, error: assignError } = await supabase.rpc(
+      'rls_caller_may_assign_org_role',
+      { p_role_id: newOrgRoleId },
+    );
+    if (assignError || !mayAssign) return failure('FORBIDDEN');
+
     const { data: updated, error } = await supabase
       .from('org_members')
       .update({ org_role_id: newOrgRoleId })
@@ -188,7 +186,7 @@ export class OrganizationMemberService {
     // group_members rows for this org are removed by the
     // cleanup_group_members_on_org_member_delete trigger (no FK exists — see
     // #249). Do not add a duplicate DELETE here: it would be filtered by the
-    // group.manage RLS policy while removal is gated on member.manage.
+    // `group.manage` permission policy while removal is gated on `org.member.manage`.
     const { data: removed, error } = await supabase
       .from('org_members')
       .delete()

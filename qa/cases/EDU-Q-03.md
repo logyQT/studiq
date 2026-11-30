@@ -19,6 +19,9 @@ Bank „Fizyka”.
 ## Expected result
 
 - Powstają dwie opcje „Prawda” i „Fałsz”; zapisane pytanie ma typ P/F.
+- Filtr typu lub wyszukiwanie, które ukrywają wszystkie pytania, nazywają ukrywający je warunek
+  („Nie znaleziono pytań dla …”) i oferują „Wyczyść filtry”, które zeruje wyszukiwanie i filtr.
+- Bank bez pytań nadal pokazuje „Brak pytań w tym banku. Utwórz swoje pierwsze pytanie!”.
 
 ## QA tenant fixture (reconciled)
 

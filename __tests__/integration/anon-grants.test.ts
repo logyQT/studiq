@@ -6,7 +6,32 @@ import { asJson } from '#test/helpers/json';
 // browser) could read AND write most public tables through PostgREST without a
 // login. Only the public pricing data may be visible to an unauthenticated caller.
 
-const PUBLIC_TABLES = ['plan_features', 'plan_limits', 'subscription_plans'];
+// `entitlement_catalog` joined the public set in phase 4a: `PlanInfo.seatEligible`
+// embeds it from `plan_entitlements` on every plan read. `entitlement_flags`
+// joined in #1484: the public plan list drops a kill-switched surface key, so the
+// anonymous read needs the flag truth.
+const PUBLIC_TABLES = [
+  'entitlement_catalog',
+  'entitlement_flags',
+  'plan_entitlements',
+  'plan_limits',
+  'subscription_plans',
+];
+
+/** The eleven-plan matrix owned by `20261128090000_ai_seat_licences.sql`. */
+const MATRIX_PLAN_KEYS = [
+  'free',
+  'plus',
+  'pro',
+  'max',
+  'launch',
+  'team',
+  'hub',
+  'campus',
+  'ai_lite',
+  'ai_pro',
+  'ai_max',
+];
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -31,6 +56,41 @@ describe('anon role grants (#191)', () => {
     expect(error).toBeNull();
   });
 
+  // A grant without a policy is a half-state: the embed stops raising 42501 but
+  // returns nothing, so the anonymous plan payload reports `seatEligible: false`
+  // for every plan while a signed-in caller sees the catalog's own flags.
+  it('anon reads entitlement_catalog rows, not just the privilege', async () => {
+    const { data, error } = await anon.from('entitlement_catalog').select('key, seat_eligible');
+    expect(error).toBeNull();
+    expect((data ?? []).length, 'the anonymous catalog payload is not empty').toBeGreaterThan(0);
+  });
+
+  // Same half-state as the catalog: without a policy the grant raises nothing
+  // but returns no rows, so the anonymous pricing list would fail closed on
+  // every surface key and silently stop selling them (#1484).
+  it('anon reads entitlement_flags rows, not just the privilege', async () => {
+    const { data, error } = await anon.from('entitlement_flags').select('key, is_enabled');
+    expect(error).toBeNull();
+    expect((data ?? []).length, 'the anonymous flag payload is not empty').toBeGreaterThan(0);
+  });
+
+  // #1511: the three AI licence plans are `public`, so an anonymous client
+  // reads them with the rest of the price list — a price list, not a secret. No
+  // anonymous surface sells a licence: `/pricing` and `getByKey` filter to the
+  // `individual` channel. The matrix keys are asserted by name, not by count:
+  // another suite's temporary active plan may be visible here while it runs.
+  it('anon reads the eleven public plans, including the seat licences, and no unlisted row', async () => {
+    const { data, error } = await anon
+      .from('subscription_plans')
+      .select('key, visibility, is_active')
+      .order('key');
+
+    expect(error).toBeNull();
+    const rows: Array<{ key: string; visibility: string; is_active: boolean }> = data ?? [];
+    expect(rows.map((row) => row.key)).toEqual(expect.arrayContaining(MATRIX_PLAN_KEYS));
+    expect(rows.filter((row) => row.visibility !== 'public')).toEqual([]);
+  });
+
   it.each([
     'question_banks',
     'quizzes',
@@ -40,7 +100,6 @@ describe('anon role grants (#191)', () => {
     'org_roles',
     'org_role_permissions',
     'user_daily_activity',
-    'feature_flags',
     'profiles',
     'invitations',
     'payments',
@@ -106,7 +165,7 @@ describe('anon role grants (#191)', () => {
       },
     ],
     [
-      'apply_org_plan',
+      'change_org_plan',
       {
         p_org_id: '00000000-0000-4000-8000-00000000000e',
         p_plan: 'launch',
@@ -135,28 +194,30 @@ describe('anon role grants (#191)', () => {
     // Role-authority helpers (#191 B1-B5) are internal; only the rls_caller_*
     // wrappers may be executed by `authenticated`.
     [
-      'has_org_feature',
-      {
-        p_actor: '00000000-0000-4000-8001-000000000009',
-        p_organization_id: '00000000-0000-4000-8000-00000000000e',
-        p_feature: 'member.manage',
-      },
-    ],
-    [
-      'is_org_manager',
-      {
-        p_actor: '00000000-0000-4000-8001-000000000009',
-        p_organization_id: '00000000-0000-4000-8000-00000000000e',
-      },
-    ],
-    [
       'can_assign_org_role',
       {
         p_actor: '00000000-0000-4000-8001-000000000009',
         p_role_id: '00000000-0000-4000-8000-00000000000e',
       },
     ],
-    ['rls_caller_is_org_manager', { p_organization_id: '00000000-0000-4000-8000-00000000000e' }],
+    // 2b-5: the actor-parameterized capability twins are internal too — only
+    // the rls_caller_* wrappers may be executed by `authenticated`.
+    [
+      'has_permission',
+      {
+        p_actor: '00000000-0000-4000-8001-000000000009',
+        p_organization_id: '00000000-0000-4000-8000-00000000000e',
+        p_permission: 'org.invitation.manage',
+      },
+    ],
+    [
+      'has_group_permission',
+      {
+        p_actor: '00000000-0000-4000-8001-000000000009',
+        p_group_id: '00000000-0000-4000-8000-00000000000f',
+        p_permission: 'group.invite',
+      },
+    ],
   ])('anon cannot execute the %s RPC', async (fn, args) => {
     const response = await anon.rpc(fn, args);
     expect(response.error?.code).toBe('42501');

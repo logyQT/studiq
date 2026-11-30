@@ -8,6 +8,7 @@ import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
+import { assertTopicsLinkable, readableTopicIds } from '@studiq/server/lib/topic-access';
 import type {
   BatchCopyInput,
   BatchDeleteInput,
@@ -19,7 +20,7 @@ import type {
   FlashcardListQueryInput,
   UpdateFlashcardInput,
 } from '@studiq/server/models/flashcard.model';
-import { limitsResolver } from '@studiq/server/services/limits.resolver';
+import { limitsResolver } from '@studiq/server/services/limits';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
@@ -42,11 +43,24 @@ export interface FlashcardListPage {
 export class FlashcardService {
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
 
+  /**
+   * Refuses, with `USAGE_LIMIT_EXCEEDED`, to add `adding` flashcards that would take the
+   * caller past the plan's `max_flashcards`. Create, bulk create and CSV import ask
+   * this before they write anything.
+   */
+  async checkCapacity(
+    supabase: SupabaseClient<Database>,
+    ctx: RequestContext,
+    adding = 1,
+  ): Promise<void> {
+    const owned = await this.countOwned(supabase, ctx);
+    await limitsResolver.checkLimit(ctx, 'max_flashcards', owned, adding);
+  }
+
   async create(data: CreateFlashcardInput, ctx: RequestContext): Promise<ServiceResult<unknown>> {
     const supabase = await this.clientFactory();
 
-    const flashcardCount = await this.countOwned(supabase, ctx);
-    await limitsResolver.checkLimit(ctx, 'max_flashcards', flashcardCount);
+    await this.checkCapacity(supabase, ctx);
 
     let deckVisibility: Database['public']['Enums']['visibility_type'] | undefined;
     if (data.deckId) {
@@ -54,6 +68,9 @@ export class FlashcardService {
       if (isFailure(deck)) return deck;
       deckVisibility = deck.data.visibility;
     }
+
+    const refused = await this.assertTopicsLinkable(supabase, data.topicIds ?? [], ctx);
+    if (refused) return refused;
 
     const { data: flashcard, error } = await supabase
       .from('flashcards')
@@ -91,8 +108,7 @@ export class FlashcardService {
     const supabase = await this.clientFactory();
     const cardCount = data.cards.length;
 
-    const bulkFlashcardCount = await this.countOwned(supabase, ctx);
-    await limitsResolver.checkLimit(ctx, 'max_flashcards', bulkFlashcardCount, cardCount);
+    await this.checkCapacity(supabase, ctx, cardCount);
 
     let bulkDeckVisibilities: string[] = [];
     if (data.deckId) {
@@ -105,6 +121,9 @@ export class FlashcardService {
       if (!deck) return failure('NOT_FOUND');
       await check(ctx, Permission.DECK_UPDATE, deck);
     }
+
+    const refused = await this.assertTopicsLinkable(supabase, data.topicIds ?? [], ctx);
+    if (refused) return refused;
 
     const visibility = bulkDeckVisibilities.includes('group') ? 'group' : 'personal';
 
@@ -215,22 +234,45 @@ export class FlashcardService {
   ): Promise<ServiceResult<unknown>> {
     const supabase = await this.clientFactory();
 
-    const denied = await this.assertCardWritable(supabase, id, ctx, Permission.FLASHCARD_UPDATE);
+    // Suspension is a per-user preference (suspended_cards), so a suspend-only body
+    // only needs read access. Anything that edits the card itself — including a mixed
+    // body and a no-op PUT — keeps the card.update gate, so a reader can never borrow
+    // this path to mutate content. Mirrors `flashcard-deck.service.update`.
+    const touchesCardContent =
+      data.front !== undefined ||
+      data.back !== undefined ||
+      data.visibility !== undefined ||
+      data.topicIds !== undefined ||
+      data.deckId !== undefined;
+
+    const denied = await this.assertCardWritable(
+      supabase,
+      id,
+      ctx,
+      touchesCardContent || data.suspended === undefined
+        ? Permission.FLASHCARD_UPDATE
+        : Permission.FLASHCARD_READ,
+    );
     if (denied) return denied;
 
-    const updateFields: Database['public']['Tables']['flashcards']['Update'] = {};
-    if (data.front) updateFields.front = data.front;
-    if (data.back) updateFields.back = data.back;
+    const refused = await this.assertTopicsLinkable(supabase, data.topicIds ?? [], ctx, [id]);
+    if (refused) return refused;
 
-    const { data: flashcard, error } = await supabase
-      .from('flashcards')
-      .update(updateFields)
-      .eq('id', id)
-      .select()
-      .single();
+    if (touchesCardContent) {
+      const updateFields: Database['public']['Tables']['flashcards']['Update'] = {};
+      if (data.front) updateFields.front = data.front;
+      if (data.back) updateFields.back = data.back;
 
-    if (error && error.code !== 'PGRST116') return toDbFailure(error);
-    if (!flashcard) return failure('NOT_FOUND');
+      const { data: flashcard, error } = await supabase
+        .from('flashcards')
+        .update(updateFields)
+        .eq('id', id)
+        .select()
+        .single();
+
+      if (error && error.code !== 'PGRST116') return toDbFailure(error);
+      if (!flashcard) return failure('NOT_FOUND');
+    }
 
     if (data.topicIds !== undefined) {
       await supabase.from('flashcard_topic_assignments').delete().eq('flashcard_id', id);
@@ -249,6 +291,37 @@ export class FlashcardService {
         .update({ deck_id: data.deckId ?? null })
         .eq('id', id);
       if (dError) return toDbFailure(dError);
+    }
+
+    if (data.suspended === true) {
+      const { error } = await supabase
+        .from('suspended_cards')
+        .upsert(
+          { user_id: ctx.userId, flashcard_id: id, reason: 'manual' },
+          { onConflict: 'user_id, flashcard_id', ignoreDuplicates: true },
+        );
+      if (error) return toDbFailure(error);
+    } else if (data.suspended === false) {
+      const { error: unsuspendError } = await supabase
+        .from('suspended_cards')
+        .delete()
+        .eq('user_id', ctx.userId)
+        .eq('flashcard_id', id);
+      if (unsuspendError) return toDbFailure(unsuspendError);
+
+      // Restore is the only early exit from a rest, and it also restores a resting
+      // (not suspended) card: full reset of the ladder for this caller (#1063).
+      const { error: resetError } = await supabase
+        .from('flashcard_review_state')
+        .update({
+          sm2_lapse_count: 0,
+          leech_stage: 0,
+          is_leech: false,
+          leech_rest_until: null,
+        })
+        .eq('user_id', ctx.userId)
+        .eq('flashcard_id', id);
+      if (resetError) return toDbFailure(resetError);
     }
 
     const { data: updatedFlashcard } = await supabase
@@ -293,6 +366,21 @@ export class FlashcardService {
     const deck = await this.loadTargetDeck(supabase, data.targetDeckId, ctx);
     if (isFailure(deck)) return deck;
 
+    // Every read that can fail the copy comes before the insert: an error after it would
+    // leave a card behind, and a retry would make a second one.
+    const { data: topicAssignments, error: topicFetchError } = await supabase
+      .from('flashcard_topic_assignments')
+      .select('topic_id')
+      .eq('flashcard_id', id);
+
+    if (topicFetchError) return toDbFailure(topicFetchError);
+
+    // The copy takes only the topics the caller can read (#1541). It does not refuse: the
+    // caller asked for the card, not for a particular topic.
+    const sourceTopicIds = dbRows(topicAssignments).map((a) => a.topic_id);
+    const readable = await readableTopicIds(supabase, sourceTopicIds, ctx);
+    if (isFailure(readable)) return readable;
+
     const { data: newFlashcard, error: insertError } = await supabase
       .from('flashcards')
       .insert({
@@ -308,18 +396,10 @@ export class FlashcardService {
 
     if (insertError) return toDbFailure(insertError);
 
-    const { data: topicAssignments, error: topicFetchError } = await supabase
-      .from('flashcard_topic_assignments')
-      .select('topic_id')
-      .eq('flashcard_id', id);
-
-    if (topicFetchError) return toDbFailure(topicFetchError);
-
-    if (dbRows(topicAssignments).length > 0) {
-      const newTopicAssignments = dbRows(topicAssignments).map((a) => ({
-        flashcard_id: newFlashcard.id,
-        topic_id: a.topic_id,
-      }));
+    const newTopicAssignments = sourceTopicIds
+      .filter((topicId) => readable.data.has(topicId))
+      .map((topicId) => ({ flashcard_id: newFlashcard.id, topic_id: topicId }));
+    if (newTopicAssignments.length > 0) {
       await supabase.from('flashcard_topic_assignments').insert(newTopicAssignments);
     }
 
@@ -354,6 +434,12 @@ export class FlashcardService {
 
     const loaded = await this.loadBatchFor(supabase, data.ids, ctx, Permission.FLASHCARD_UPDATE);
     if (isFailure(loaded)) return loaded;
+
+    // Before any write: `set` deletes the old links first. `remove` links nothing.
+    if (op !== 'remove') {
+      const refused = await this.assertTopicsLinkable(supabase, topicIds, ctx, data.ids);
+      if (refused) return refused;
+    }
 
     if (op === 'add' && topicIds.length > 0) {
       const existing = await supabase
@@ -427,6 +513,21 @@ export class FlashcardService {
     const deck = await this.loadTargetDeck(supabase, data.targetDeckId, ctx);
     if (isFailure(deck)) return deck;
 
+    // Read before the insert, for the same reason as in `copy`.
+    const { data: topicAssignments, error: topicFetchError } = await supabase
+      .from('flashcard_topic_assignments')
+      .select('flashcard_id, topic_id')
+      .in('flashcard_id', data.ids);
+
+    if (topicFetchError) return toDbFailure(topicFetchError);
+
+    const readable = await readableTopicIds(
+      supabase,
+      [...new Set(dbRows(topicAssignments).map((a) => a.topic_id))],
+      ctx,
+    );
+    if (isFailure(readable)) return readable;
+
     const cardsToInsert = originalRows.map((fc) => ({
       front: fc.front,
       back: fc.back,
@@ -445,19 +546,15 @@ export class FlashcardService {
     const inserted = dbRows(newFlashcards);
     if (inserted.length === 0) return failure('NOT_FOUND');
 
-    const { data: topicAssignments } = await supabase
-      .from('flashcard_topic_assignments')
-      .select('flashcard_id, topic_id')
-      .in('flashcard_id', data.ids);
-
-    if (topicAssignments && topicAssignments.length > 0) {
+    if (dbRows(topicAssignments).length > 0) {
       const oldToNew = new Map(
         originalRows.flatMap((fc, i) => {
           const copy = inserted[i];
           return copy ? [[fc.id, copy.id] as const] : [];
         }),
       );
-      const newAssignments = topicAssignments
+      const newAssignments = dbRows(topicAssignments)
+        .filter((a) => readable.data.has(a.topic_id))
         .map((a) => ({
           flashcard_id: oldToNew.get(a.flashcard_id),
           topic_id: a.topic_id,
@@ -536,6 +633,29 @@ export class FlashcardService {
       await check(ctx, permission, card);
     }
     return success(cards);
+  }
+
+  /** The flashcard side of `assertTopicsLinkable`: `cardIds` keep the topics they have. */
+  private assertTopicsLinkable(
+    supabase: SupabaseClient<Database>,
+    topicIds: string[],
+    ctx: RequestContext,
+    cardIds: string[] = [],
+  ): Promise<ServiceResult<never> | null> {
+    return assertTopicsLinkable(supabase, topicIds, ctx, {
+      itemIds: cardIds,
+      readLinks: async (unreadable) => {
+        const { data, error } = await supabase
+          .from('flashcard_topic_assignments')
+          .select('flashcard_id, topic_id')
+          .in('flashcard_id', cardIds)
+          .in('topic_id', unreadable);
+        if (error) return toDbFailure(error);
+        return success(
+          dbRows(data).map((link) => ({ itemId: link.flashcard_id, topicId: link.topic_id })),
+        );
+      },
+    });
   }
 
   /**

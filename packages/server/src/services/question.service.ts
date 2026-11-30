@@ -9,21 +9,27 @@ import {
   type QuestionKeyResource,
   withAnswerKey,
 } from '@studiq/server/lib/question-keys';
+import { questionTextIssues } from '@studiq/server/lib/question-explanation';
 import { OPTION_READER_COLUMNS } from '@studiq/server/lib/question-view';
 import { sealedIdFilter, sealFor } from '@studiq/server/lib/question-seal';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
+import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
+import { assertTopicsLinkable } from '@studiq/server/lib/topic-access';
 import type {
   CreateQuestionInput,
   QuestionListQuery,
   UpdateQuestionInput,
 } from '@studiq/server/models/question.model';
-import { limitsResolver } from '@studiq/server/services/limits.resolver';
+import { limitsResolver } from '@studiq/server/services/limits';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
+
+/** How many ledger rows one staff read returns; the count stays exact. */
+const EXPOSURE_LEDGER_LIMIT = 200;
 
 /** Shape of the `question_topic_assignments(topic_id, topics(id, name))` embed. */
 type QuestionTopicLink = {
@@ -116,6 +122,10 @@ export class QuestionService {
     const questionCount = await this.countOwned(supabase, ctx);
     await limitsResolver.checkLimit(ctx, 'max_questions', questionCount);
 
+    // Before the insert: a refused topic must not leave a question behind (#1541).
+    const refused = await assertTopicsLinkable(supabase, data.topicIds ?? [], ctx);
+    if (refused) return refused;
+
     // `questions.visibility` is the two-value `visibility_type` enum. The bank's
     // visibility arrives as a plain string; anything but `group` means the
     // personal default this insert always used.
@@ -128,12 +138,15 @@ export class QuestionService {
         type: data.type,
         content: data.content,
         explanation: data.explanation ?? null,
+        model_answer: data.modelAnswer ?? null,
         created_by: ctx.userId,
         organization_id: ctx.activeOrgId,
         visibility,
         bank_id: data.bankId,
       })
-      .select()
+      // Explicit columns: `select()` means `*`, and `*` needs SELECT on `model_answer`, which
+      // `authenticated` does not have (#1173) — the insert would come back as a 403.
+      .select('id')
       .single();
 
     if (qError) return toDbFailure(qError);
@@ -277,6 +290,7 @@ export class QuestionService {
       return {
         ...question,
         explanation: key?.explanation ?? null,
+        model_answer: key?.modelAnswer ?? null,
         question_answers: question.question_answers.map((option) => ({
           ...option,
           is_correct: key?.correctOptionIds.includes(option.id) ?? false,
@@ -308,6 +322,86 @@ export class QuestionService {
     return success(item);
   }
 
+  /**
+   * The exposure ledger of one item (#1172, R8): which students the system showed its key or
+   * explanation to, when, and which classes they shared with the run — plus the pre-exposed count.
+   *
+   * The staff key permission is the ledger's permission: whoever may read the key may audit who saw
+   * it. The answer is a list of events, never a key field. Reads are bounded to the caller's
+   * organisation, because a shared item's events span tenants and the ledger names students.
+   */
+  async exposureLedger(id: string, ctx: RequestContext): Promise<ServiceResult<unknown>> {
+    const supabase = await this.clientFactory();
+
+    const { data: question, error } = await supabase
+      .from('questions')
+      .select('id, created_by, organization_id')
+      .eq('id', id)
+      .neq('status', 'deleted')
+      .maybeSingle();
+    if (error) return toDbFailure(error);
+    if (!question) return failure('NOT_FOUND');
+    // A question of another org is indistinguishable from a missing one (ADR-0015 §7.1);
+    // a personal question (organization_id NULL) stays reachable for its author.
+    if (question.organization_id && question.organization_id !== ctx.activeOrgId) {
+      return failure('NOT_FOUND');
+    }
+    if (!canReadQuestionKey(ctx, question)) return failure('FORBIDDEN');
+
+    const service = createServiceClient();
+    const base = service
+      .from('exposure_events')
+      .select('student_id, group_ids, seen_correct, created_at', { count: 'exact' })
+      .eq('question_id', id)
+      .order('created_at', { ascending: false })
+      .limit(EXPOSURE_LEDGER_LIMIT);
+    const scoped = ctx.activeOrgId
+      ? base.eq('organization_id', ctx.activeOrgId)
+      : base.is('organization_id', null);
+
+    const { data: events, error: eventError, count } = await scoped;
+    if (eventError) return toDbFailure(eventError);
+
+    const rows = dbRows(events);
+    const studentIds = [...new Set(rows.map((event) => event.student_id))];
+    const people = new Map<string, { id: string; full_name: string | null; email: string }>();
+    if (studentIds.length > 0) {
+      const { data: profiles, error: profileError } = await service
+        .from('profiles')
+        .select('id, full_name, email')
+        .in('id', studentIds);
+      if (profileError) return toDbFailure(profileError);
+      for (const profile of dbRows(profiles)) people.set(profile.id, profile);
+    }
+
+    // The event carries ids; the reader needs the class names, and a UUID is not a name.
+    const groupIds = [...new Set(rows.flatMap((event) => event.group_ids))];
+    const groups: Array<{ id: string; name: string }> = [];
+    if (groupIds.length > 0) {
+      const { data: groupRows, error: groupError } = await service
+        .from('groups')
+        .select('id, name')
+        .in('id', groupIds);
+      if (groupError) return toDbFailure(groupError);
+      groups.push(...dbRows(groupRows));
+    }
+
+    return success({
+      itemId: id,
+      // One event per (student, item), so the row count is the number of students.
+      preExposedCount: count ?? rows.length,
+      groups,
+      events: rows.map((event) => ({
+        studentId: event.student_id,
+        studentName: people.get(event.student_id)?.full_name ?? null,
+        studentEmail: people.get(event.student_id)?.email ?? null,
+        seenCorrect: event.seen_correct,
+        createdAt: event.created_at,
+        groupIds: event.group_ids,
+      })),
+    });
+  }
+
   async update(
     id: string,
     data: UpdateQuestionInput,
@@ -316,10 +410,51 @@ export class QuestionService {
   ): Promise<ServiceResult<unknown>> {
     const supabase = await this.clientFactory();
 
+    // R16/R17 are rules about the item, not about the patch: an update that renames an option can
+    // make an untouched explanation illegal, and one that does not resend the explanation still
+    // has to be judged against the stored one. The check therefore runs on the merged item, after
+    // proving the caller authors it, and answers the same per-field issues a create does.
+    const current = await this.loadTextState(supabase, id, ctx);
+    if (isFailure(current)) return current;
+
+    const type = data.type ?? current.data.type;
+    const issues = questionTextIssues({
+      type,
+      explanation: data.explanation !== undefined ? data.explanation : current.data.explanation,
+      // A stored model answer is judged against the key reader's copy when the patch omits it,
+      // otherwise renaming an open item would demand its answer back. `loadTextState` proved the
+      // caller authors this item, which is what makes that service-role read safe.
+      modelAnswer:
+        data.modelAnswer !== undefined
+          ? data.modelAnswer
+          : type === 'open'
+            ? current.data.modelAnswer
+            : undefined,
+      options: data.answers ? data.answers.map((answer) => answer.content) : current.data.options,
+    });
+    if (issues.length > 0) return failure('UNPROCESSABLE_ENTITY', issues);
+
+    const refused = await assertTopicsLinkable(supabase, data.topicIds ?? [], ctx, {
+      itemIds: [id],
+      readLinks: async (unreadable) => {
+        const { data: links, error } = await supabase
+          .from('question_topic_assignments')
+          .select('question_id, topic_id')
+          .eq('question_id', id)
+          .in('topic_id', unreadable);
+        if (error) return toDbFailure(error);
+        return success(
+          dbRows(links).map((link) => ({ itemId: link.question_id, topicId: link.topic_id })),
+        );
+      },
+    });
+    if (refused) return refused;
+
     const updateFields: Database['public']['Tables']['questions']['Update'] = {};
     if (data.type) updateFields.type = data.type;
     if (data.content) updateFields.content = data.content;
     if (data.explanation !== undefined) updateFields.explanation = data.explanation;
+    if (data.modelAnswer !== undefined) updateFields.model_answer = data.modelAnswer;
 
     let updateQuery = supabase
       .from('questions')
@@ -333,7 +468,8 @@ export class QuestionService {
     // .eq('organization_id', null) serialises to `eq.null` → 22P02 → 500 (#148).
     if (ctx.activeOrgId) updateQuery = updateQuery.eq('organization_id', ctx.activeOrgId);
 
-    const { data: question, error: qError } = await updateQuery.select().single();
+    // `select('id')` for the same reason as `create`: a bare `select()` is `*` (#1173).
+    const { data: question, error: qError } = await updateQuery.select('id').single();
 
     if (qError && qError.code !== 'PGRST116') return toDbFailure(qError);
     if (!question || (Array.isArray(question) && question.length === 0))
@@ -398,6 +534,48 @@ export class QuestionService {
   }
 
   /**
+   * The author's stored item, in the shape the authoring rules judge: type, explanation and option
+   * texts. Scoped to the caller exactly like the write, so a foreign item is `FORBIDDEN` here and
+   * not only at the update.
+   *
+   * `explanation` and `model_answer` are not readable through the caller's own client (#1180,
+   * #1173), so they come from the key reader — the row just proved the caller authors this item,
+   * which is what makes a service-role read of it safe.
+   */
+  private async loadTextState(
+    supabase: SupabaseClient<Database>,
+    id: string,
+    ctx: RequestContext,
+  ): Promise<
+    ServiceResult<{
+      type: Database['public']['Enums']['question_type'];
+      explanation: string | null;
+      modelAnswer: string | null;
+      options: string[];
+    }>
+  > {
+    let query = supabase
+      .from('questions')
+      .select(`type, question_answers:question_options(${OPTION_READER_COLUMNS})`)
+      .eq('id', id)
+      .eq('created_by', ctx.userId)
+      .neq('status', 'deleted');
+    if (ctx.activeOrgId) query = query.eq('organization_id', ctx.activeOrgId);
+
+    const { data, error } = await query.maybeSingle();
+    if (error) return toDbFailure(error);
+    if (!data) return failure('FORBIDDEN');
+
+    const key = (await readQuestionKeys([id])).get(id);
+    return success({
+      type: data.type,
+      explanation: key?.explanation ?? null,
+      modelAnswer: key?.modelAnswer ?? null,
+      options: dbRows(data.question_answers).map((option) => option.content),
+    });
+  }
+
+  /**
    * Count the caller's questions for the limit check (#233): inside an org the
    * count is scoped to content owned by the caller **in that org**, so
    * personal-space questions never consume the org plan's capacity.
@@ -408,7 +586,9 @@ export class QuestionService {
   ): Promise<number> {
     let query = supabase
       .from('questions')
-      .select('*', { count: 'exact', head: true })
+      // A `*` projection needs SELECT on every column, including the revoked `model_answer`
+      // (#1173); the count only needs a column the reader may see.
+      .select('id', { count: 'exact', head: true })
       .eq('created_by', ctx.userId)
       .neq('status', 'deleted');
 

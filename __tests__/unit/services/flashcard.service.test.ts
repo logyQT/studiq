@@ -22,12 +22,13 @@ vi.mock('@studiq/server/lib/authz', () => {
       FLASHCARD_READ: 'flashcard.read',
       FLASHCARD_UPDATE: 'flashcard.update',
       FLASHCARD_DELETE: 'flashcard.delete',
+      TOPIC_READ: 'topic.read',
       DECK_UPDATE: 'deck.update',
     },
   };
 });
 
-vi.mock('@studiq/server/services/limits.resolver', () => ({
+vi.mock('@studiq/server/services/limits', () => ({
   limitsResolver: { checkLimit: vi.fn().mockResolvedValue(undefined) },
 }));
 
@@ -89,6 +90,15 @@ function chain(result: unknown, count?: number): FakeQueryBuilder<ChainResult> {
   return c;
 }
 
+/** A read the database refuses. */
+function failingRead() {
+  const failed = { data: null, error: { code: 'XX000', message: 'connection reset' } };
+  const builder = chain(null);
+  const promise = Promise.resolve(failed);
+  // On the builder itself: its chain methods return it, so a copy would be left behind.
+  return Object.assign(builder, { then: promise.then.bind(promise) });
+}
+
 describe('FlashcardService', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
   const ctx: RequestContext = {
@@ -127,13 +137,17 @@ describe('FlashcardService', () => {
       const mockFlashcard = { id: 'fc-1', front: 'Q', back: 'A' };
       const orgCtx = { ...ctx, activeOrgId: 'uni-1' };
 
+      const insertChain = chain(mockFlashcard);
       mock.from.mockReturnValueOnce(chain([], 0));
-      mock.from.mockReturnValue(chain(mockFlashcard));
+      mock.from.mockReturnValue(insertChain);
 
       const result = await service.create({ front: 'Q', back: 'A' }, orgCtx);
 
       expect(result.success).toBe(true);
       expect(expectSuccess(result)).toEqual(mockFlashcard);
+      expect(insertChain.insert).toHaveBeenCalledWith(
+        expect.objectContaining({ organization_id: 'uni-1', created_by: ctx.userId }),
+      );
     });
 
     it('counts only the caller content in the active org (#233)', async () => {
@@ -176,29 +190,6 @@ describe('FlashcardService', () => {
   });
 
   describe('bulkCreate', () => {
-    it('inserts multiple flashcards and returns them', async () => {
-      const flashcards = [
-        { id: 'fc-1', front: 'Q1', back: 'A1' },
-        { id: 'fc-2', front: 'Q2', back: 'A2' },
-      ];
-
-      mock.from.mockReturnValueOnce(chain([], 0));
-      mock.rpc.mockResolvedValue({ data: flashcards, error: null });
-
-      const result = await service.bulkCreate(
-        {
-          cards: [
-            { front: 'Q1', back: 'A1' },
-            { front: 'Q2', back: 'A2' },
-          ],
-        },
-        ctx,
-      );
-
-      expect(result.success).toBe(true);
-      expect(expectSuccess(result)).toEqual(flashcards);
-    });
-
     it('counts only the caller content in the active org on the bulk path (#233)', async () => {
       const flashcards = [{ id: 'fc-1', front: 'Q1', back: 'A1' }];
       const countChain = chain([], 0);
@@ -231,6 +222,7 @@ describe('FlashcardService', () => {
       ];
 
       mock.from.mockReturnValueOnce(chain([], 0));
+      mock.from.mockReturnValueOnce(chain([{ id: 't-1' }]));
       mock.rpc.mockResolvedValue({ data: flashcards, error: null });
 
       const result = await service.bulkCreate(
@@ -267,24 +259,34 @@ describe('FlashcardService', () => {
 
     it('filters by topicIds when provided', async () => {
       const flashcards = [{ id: 'fc-1', front: 'Q', back: 'A' }];
+      const listChain = chain(flashcards);
 
-      mock.from.mockReturnValue(chain(flashcards));
+      mock.from.mockReturnValue(listChain);
 
       const result = await service.list(ctx, { topicIds: ['t-1'] });
 
       expect(result.success).toBe(true);
       expect(expectSuccess(result).items).toEqual(flashcards);
+      // The filter is what narrows the rows, and the `!inner` projection is what makes it bind.
+      expect(listChain.filter).toHaveBeenCalledWith(
+        'flashcard_topic_assignments.topic_id',
+        'eq',
+        't-1',
+      );
+      expect(listChain.select).toHaveBeenCalledWith(expect.stringContaining('!inner') as unknown);
     });
 
     it('filters by deckIds when provided', async () => {
       const flashcards = [{ id: 'fc-1', front: 'Q', back: 'A' }];
+      const listChain = chain(flashcards);
 
-      mock.from.mockReturnValue(chain(flashcards));
+      mock.from.mockReturnValue(listChain);
 
       const result = await service.list(ctx, { deckIds: ['d-1'] });
 
       expect(result.success).toBe(true);
       expect(expectSuccess(result).items).toEqual(flashcards);
+      expect(listChain.filter).toHaveBeenCalledWith('deck_id', 'eq', 'd-1');
     });
   });
 
@@ -314,14 +316,19 @@ describe('FlashcardService', () => {
     it('updates flashcard and returns it', async () => {
       const updated = { id: 'fc-1', front: 'Updated', back: 'A' };
 
+      const updateChain = chain(updated);
       mock.from.mockReturnValueOnce(chain(updated));
-      mock.from.mockReturnValueOnce(chain(updated));
+      mock.from.mockReturnValueOnce(updateChain);
       mock.from.mockReturnValue(chain(updated));
 
       const result = await service.update('fc-1', { front: 'Updated' }, ctx);
 
       expect(result.success).toBe(true);
       expect(expectSuccess(result)).toBeDefined();
+      expect(updateChain.update).toHaveBeenCalledWith(
+        expect.objectContaining({ front: 'Updated' }),
+      );
+      expect(updateChain.eq).toHaveBeenCalledWith('id', 'fc-1');
     });
 
     it('returns NOT_FOUND when flashcard does not exist', async () => {
@@ -336,44 +343,58 @@ describe('FlashcardService', () => {
     it('updates topic assignments when topicIds provided', async () => {
       const updated = { id: 'fc-1', front: 'Updated', back: 'A' };
 
+      const clearChain = chain(null);
+      const assignChain = chain(null);
       mock.from.mockReturnValueOnce(chain(updated));
+      mock.from.mockReturnValueOnce(chain([{ id: 't-1' }]));
       mock.from.mockReturnValueOnce(chain(updated));
-      mock.from.mockReturnValueOnce(chain(null));
-      mock.from.mockReturnValueOnce(chain(null));
+      mock.from.mockReturnValueOnce(clearChain);
+      mock.from.mockReturnValueOnce(assignChain);
       mock.from.mockReturnValue(chain(updated));
 
       const result = await service.update('fc-1', { front: 'Updated', topicIds: ['t-1'] }, ctx);
 
       expect(result.success).toBe(true);
       expect(expectSuccess(result)).toBeDefined();
+      // Reassignment is a full replace: clear first, then write the new links.
+      expect(clearChain.delete).toHaveBeenCalled();
+      expect(clearChain.eq).toHaveBeenCalledWith('flashcard_id', 'fc-1');
+      expect(assignChain.insert).toHaveBeenCalledWith([{ flashcard_id: 'fc-1', topic_id: 't-1' }]);
     });
 
     it('updates deck_id when deckId provided', async () => {
       const updated = { id: 'fc-1', front: 'Updated', back: 'A' };
 
+      const deckChain = chain(null);
       mock.from.mockReturnValueOnce(chain(updated));
       mock.from.mockReturnValueOnce(chain(updated));
-      mock.from.mockReturnValueOnce(chain(null));
+      mock.from.mockReturnValueOnce(deckChain);
       mock.from.mockReturnValue(chain(updated));
 
       const result = await service.update('fc-1', { front: 'Updated', deckId: 'd-1' }, ctx);
 
       expect(result.success).toBe(true);
       expect(expectSuccess(result)).toBeDefined();
+      expect(deckChain.update).toHaveBeenCalledWith({ deck_id: 'd-1' });
+      expect(deckChain.eq).toHaveBeenCalledWith('id', 'fc-1');
     });
 
     it('clears topic assignments when topicIds is empty array', async () => {
       const updated = { id: 'fc-1', front: 'Updated', back: 'A' };
 
+      const clearChain = chain(null);
       mock.from.mockReturnValueOnce(chain(updated));
       mock.from.mockReturnValueOnce(chain(updated));
-      mock.from.mockReturnValueOnce(chain(null));
+      mock.from.mockReturnValueOnce(clearChain);
       mock.from.mockReturnValue(chain(updated));
 
       const result = await service.update('fc-1', { topicIds: [] }, ctx);
 
       expect(result.success).toBe(true);
       expect(expectSuccess(result)).toBeDefined();
+      // An empty list clears the links: the delete runs even though nothing is inserted.
+      expect(clearChain.delete).toHaveBeenCalled();
+      expect(clearChain.eq).toHaveBeenCalledWith('flashcard_id', 'fc-1');
     });
   });
 
@@ -490,12 +511,16 @@ describe('FlashcardService', () => {
     it('deletes flashcard successfully', async () => {
       const existing = { id: 'fc-1', front: 'Q', back: 'A' };
 
+      const deleteChain = chain(null);
       mock.from.mockReturnValueOnce(chain(existing));
-      mock.from.mockReturnValue(chain(null));
+      mock.from.mockReturnValue(deleteChain);
 
       const result = await service.delete('fc-1', ctx);
 
       expect(result.success).toBe(true);
+      expect(deleteChain.delete).toHaveBeenCalled();
+      expect(deleteChain.eq).toHaveBeenCalledWith('id', 'fc-1');
+      expect(vi.mocked(check)).toHaveBeenCalledWith(ctx, 'flashcard.delete', existing);
     });
 
     it('returns NOT_FOUND when flashcard does not exist', async () => {
@@ -505,6 +530,191 @@ describe('FlashcardService', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('NOT_FOUND');
+    });
+  });
+
+  describe('topic links (#1515)', () => {
+    const card = { id: 'fc-1', front: 'Q', back: 'A' };
+
+    it('copies a card with only the topics the caller can read (#1541)', async () => {
+      const links = chain(null);
+      mock.from.mockReturnValueOnce(chain(card));
+      mock.from.mockReturnValueOnce(chain({ id: 'd-1', visibility: 'personal' }));
+      mock.from.mockReturnValueOnce(chain([{ topic_id: 't-1' }, { topic_id: 't-x' }]));
+      mock.from.mockReturnValueOnce(chain([{ id: 't-1' }]));
+      mock.from.mockReturnValueOnce(chain({ id: 'fc-new' }));
+      mock.from.mockReturnValueOnce(links);
+      mock.from.mockReturnValue(chain({ id: 'fc-new' }));
+
+      const result = await service.copy('fc-1', { targetDeckId: 'd-1' }, ctx);
+
+      expect(result.success).toBe(true);
+      expect(links.insert).toHaveBeenCalledWith([{ flashcard_id: 'fc-new', topic_id: 't-1' }]);
+    });
+
+    it('batch copies cards with only the topics the caller can read (#1541)', async () => {
+      const links = chain(null);
+      mock.from.mockReturnValueOnce(chain([card]));
+      mock.from.mockReturnValueOnce(chain({ id: 'd-1', visibility: 'personal' }));
+      mock.from.mockReturnValueOnce(
+        chain([
+          { flashcard_id: 'fc-1', topic_id: 't-1' },
+          { flashcard_id: 'fc-1', topic_id: 't-x' },
+        ]),
+      );
+      mock.from.mockReturnValueOnce(chain([{ id: 't-1' }]));
+      mock.from.mockReturnValueOnce(chain([{ id: 'fc-new' }]));
+      mock.from.mockReturnValue(links);
+
+      const result = await service.batchCopy({ ids: ['fc-1'], targetDeckId: 'd-1' }, ctx);
+
+      expect(result.success).toBe(true);
+      expect(links.insert).toHaveBeenCalledWith([{ flashcard_id: 'fc-new', topic_id: 't-1' }]);
+    });
+
+    it.each(['copy', 'batchCopy'] as const)(
+      '%s creates no card when the topic access read fails',
+      async (method) => {
+        const steps = [
+          chain(method === 'copy' ? card : [card]),
+          chain({ id: 'd-1', visibility: 'personal' }),
+          chain([{ flashcard_id: 'fc-1', topic_id: 't-1' }]),
+          failingRead(),
+        ];
+        const rest = chain([{ id: 'fc-new' }]);
+        for (const step of steps) mock.from.mockReturnValueOnce(step);
+        mock.from.mockReturnValue(rest);
+
+        const result =
+          method === 'copy'
+            ? await service.copy('fc-1', { targetDeckId: 'd-1' }, ctx)
+            : await service.batchCopy({ ids: ['fc-1'], targetDeckId: 'd-1' }, ctx);
+
+        expect(result.success).toBe(false);
+        // A retry after this error must not find a first copy already made. Every query is
+        // checked: an insert before the failed read would sit on an earlier one.
+        expect([...steps, rest].flatMap((query) => query.insert.mock.calls)).toEqual([]);
+        expect(mock.from).toHaveBeenCalledTimes(4);
+      },
+    );
+
+    it('batchCopy creates no card when the topic link read fails (#1541)', async () => {
+      const steps = [chain([card]), chain({ id: 'd-1', visibility: 'personal' }), failingRead()];
+      const rest = chain([{ id: 'fc-new' }]);
+      for (const step of steps) mock.from.mockReturnValueOnce(step);
+      mock.from.mockReturnValue(rest);
+
+      const result = await service.batchCopy({ ids: ['fc-1'], targetDeckId: 'd-1' }, ctx);
+
+      // Carrying on would copy the cards without their topics and report success.
+      expect(result).toMatchObject({ success: false, error: 'INTERNAL_SERVER' });
+      expect([...steps, rest].flatMap((query) => query.insert.mock.calls)).toEqual([]);
+      expect(mock.from).toHaveBeenCalledTimes(3);
+    });
+
+    it('refuses create with an unreadable topic and writes nothing', async () => {
+      const cards = chain([], 0);
+      mock.from.mockReturnValueOnce(cards);
+      mock.from.mockReturnValueOnce(chain([]));
+      // Anything after the lookup resolves, so the assertions below are what fail.
+      mock.from.mockReturnValue(cards);
+
+      const result = await service.create({ front: 'Q', back: 'A', topicIds: ['t-x'] }, ctx);
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(cards.insert).not.toHaveBeenCalled();
+      expect(mock.from).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses the whole bulk create when one topic is unreadable', async () => {
+      mock.from.mockReturnValueOnce(chain([], 0));
+      mock.from.mockReturnValueOnce(chain([{ id: 't-1' }]));
+      mock.rpc.mockResolvedValue({ data: [card], error: null });
+
+      const result = await service.bulkCreate(
+        { cards: [{ front: 'Q', back: 'A' }], topicIds: ['t-1', 't-x'] },
+        ctx,
+      );
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+
+    it('refuses an update that adds an unreadable topic, before any write', async () => {
+      const writes = chain(null);
+      mock.from.mockReturnValueOnce(chain(card));
+      mock.from.mockReturnValueOnce(chain([]));
+      mock.from.mockReturnValueOnce(chain([]));
+      mock.from.mockReturnValue(writes);
+
+      const result = await service.update('fc-1', { front: 'New', topicIds: ['t-x'] }, ctx);
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      // The card, the topic lookup and the existing links: no query after them.
+      expect(mock.from).toHaveBeenCalledTimes(3);
+    });
+
+    it('keeps an unreadable topic that the card already carries', async () => {
+      const writes = chain(card);
+      mock.from.mockReturnValueOnce(chain(card));
+      mock.from.mockReturnValueOnce(chain([]));
+      mock.from.mockReturnValueOnce(chain([{ flashcard_id: 'fc-1', topic_id: 't-x' }]));
+      mock.from.mockReturnValue(writes);
+
+      const result = await service.update('fc-1', { topicIds: ['t-x'] }, ctx);
+
+      expect(result.success).toBe(true);
+      expect(writes.insert).toHaveBeenCalledWith([{ flashcard_id: 'fc-1', topic_id: 't-x' }]);
+    });
+
+    it('refuses batch add of an unreadable topic and inserts no link', async () => {
+      const writes = chain([]);
+      mock.from.mockReturnValueOnce(chain([card]));
+      mock.from.mockReturnValueOnce(chain([]));
+      mock.from.mockReturnValueOnce(chain([]));
+      mock.from.mockReturnValue(writes);
+
+      const result = await service.batchTopics(
+        { ids: ['fc-1'], operation: 'add', topicIds: ['t-x'] },
+        ctx,
+      );
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(writes.insert).not.toHaveBeenCalled();
+    });
+
+    it('lets the caller remove a topic that they cannot read', async () => {
+      const removal = chain(null);
+      mock.from.mockReturnValueOnce(chain([card]));
+      mock.from.mockReturnValue(removal);
+
+      const result = await service.batchTopics(
+        { ids: ['fc-1'], operation: 'remove', topicIds: ['t-x'] },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(removal.delete).toHaveBeenCalled();
+      expect(removal.in).toHaveBeenCalledWith('topic_id', ['t-x']);
+      // The card read and the delete: removing asks for no topic access.
+      expect(mock.from).toHaveBeenCalledTimes(2);
+    });
+
+    it('refuses batch set when only some cards carry the topic, before the delete', async () => {
+      const writes = chain(null);
+      mock.from.mockReturnValueOnce(chain([card, { ...card, id: 'fc-2' }]));
+      mock.from.mockReturnValueOnce(chain([]));
+      mock.from.mockReturnValueOnce(chain([{ flashcard_id: 'fc-1', topic_id: 't-x' }]));
+      mock.from.mockReturnValue(writes);
+
+      const result = await service.batchTopics(
+        { ids: ['fc-1', 'fc-2'], operation: 'set', topicIds: ['t-x'] },
+        ctx,
+      );
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(writes.delete).not.toHaveBeenCalled();
+      expect(writes.insert).not.toHaveBeenCalled();
     });
   });
 });

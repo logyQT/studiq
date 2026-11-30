@@ -62,6 +62,8 @@ export const questionKeys = {
   all: ['questions'] as const,
   list: (filters?: Record<string, string | undefined>) => ['questions', 'list', filters] as const,
   detail: (id: string) => ['questions', id] as const,
+  /** The staff view of one item's exposure ledger (#1172, R8). */
+  ledger: (id: string) => ['questions', id, 'ledger'] as const,
   banks: {
     all: ['questions', 'banks'] as const,
     paginated: (filters?: Record<string, string | undefined>, orgId?: string | null) =>
@@ -70,14 +72,19 @@ export const questionKeys = {
   },
 };
 
+// The authority payloads are resolved from the `active_org_id` cookie, so their
+// cache entries must be partitioned by org: invalidation alone leaves a window
+// where the previous org's answer renders under the new org (ADR-0015 §7.1).
+// `personal` is a real key segment, never `undefined`/`null` — a keyed query
+// must not be indistinguishable from a disabled one (#1125).
 export const permissionKeys = {
   all: ['permissions'] as const,
-  me: ['permissions', 'me'] as const,
+  org: (orgId: string | null | undefined) => ['permissions', orgId ?? 'personal'] as const,
 };
 
-export const featureKeys = {
-  all: ['features'] as const,
-  me: ['features', 'me'] as const,
+export const entitlementKeys = {
+  all: ['entitlements'] as const,
+  org: (orgId: string | null | undefined) => ['entitlements', orgId ?? 'personal'] as const,
 };
 
 export const aiKeys = {
@@ -170,6 +177,7 @@ export const statusKeys = {
 // prevents an org switch from serving the previous org's status/invoice (#135).
 export const billingKeys = {
   all: ['billing'] as const,
-  subscription: (orgId?: string | null) => ['billing', 'subscription', orgId ?? null] as const,
+  subscription: (orgId?: string | null, scope?: 'personal' | null) =>
+    ['billing', 'subscription', orgId ?? null, scope ?? 'owner'] as const,
   seatPools: (orgId?: string | null) => ['organization', 'seats', 'pools', orgId ?? null] as const,
 };

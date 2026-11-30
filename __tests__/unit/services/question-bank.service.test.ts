@@ -1,13 +1,13 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
 import { AppError } from '@studiq/server/lib/errors';
 import { groupService } from '@studiq/server/services/group.service';
-import { limitsResolver } from '@studiq/server/services/limits.resolver';
+import { limitsResolver } from '@studiq/server/services/limits';
 import { QuestionBankService } from '@studiq/server/services/question-bank.service';
 import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 
-vi.mock('@studiq/server/services/limits.resolver', () => ({
+vi.mock('@studiq/server/services/limits', () => ({
   limitsResolver: { checkLimit: vi.fn().mockResolvedValue(undefined) },
 }));
 
@@ -43,6 +43,7 @@ interface FakeQueryBuilder<T> {
   order: Mock;
   limit: Mock;
   or: Mock;
+  ilike: Mock;
   single: Mock;
   maybeSingle: Mock;
   then: Promise<QueryResult<T>>['then'];
@@ -64,6 +65,7 @@ function qb<T>(data: T, error: DbError | null = null, count?: number): FakeQuery
     order: vi.fn(),
     limit: vi.fn(),
     or: vi.fn(),
+    ilike: vi.fn(),
     single: vi.fn().mockResolvedValue(result),
     maybeSingle: vi.fn().mockResolvedValue(result),
     then: promise.then.bind(promise),
@@ -80,6 +82,7 @@ function qb<T>(data: T, error: DbError | null = null, count?: number): FakeQuery
     b.order,
     b.limit,
     b.or,
+    b.ilike,
   ]) {
     method.mockImplementation(() => b);
   }
@@ -96,9 +99,9 @@ describe('QuestionBankService', () => {
     url: '',
     method: 'GET',
     activeOrgId: 'org-1',
-    orgRoleId: null,
+    orgRoleId: 'role-1',
     groupIds: [],
-    permissionScopes: {},
+    permissionScopes: { 'question_bank.read': 'own', 'question_bank.update': 'own' },
   };
 
   beforeEach(() => {
@@ -381,58 +384,210 @@ describe('QuestionBankService', () => {
       expect(result.error).toBe('INTERNAL_SERVER');
     });
 
-    it('clears group links for an empty groupIds list without calling the guard', async () => {
+    // #1566: the bank follows the same shape rule as a deck and a topic. A group-visible
+    // bank cannot drop its last link in place; the unshare is the visibility flip below.
+    it('rejects an empty groupIds list on a group bank and keeps the link', async () => {
+      const existing = { id: 'b-1', name: 'Bank', created_by: ctx.userId, visibility: 'group' };
+      mock.from.mockReturnValueOnce(qb(existing)); // existence read
+
+      const result = await service.update('b-1', { groupIds: [] }, ctx);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('UNPROCESSABLE_ENTITY');
+      expect(groupService.canShareContentToGroups).not.toHaveBeenCalled();
+      expect(mock.from).not.toHaveBeenCalledWith('bank_groups');
+    });
+
+    it('clears the links when a partial update switches the bank to personal', async () => {
+      const existing = {
+        id: 'b-1',
+        name: 'Bank',
+        created_by: ctx.userId,
+        organization_id: 'org-1',
+        visibility: 'group',
+        bank_groups: [{ group_id: 'g-1' }],
+      };
+      const cleared = {
+        id: 'b-1',
+        name: 'Bank',
+        created_by: ctx.userId,
+        visibility: 'personal',
+        bank_groups: [],
+      };
+      mock.from.mockReturnValueOnce(qb(existing)); // existence read
+      mock.from.mockReturnValueOnce(qb(existing)); // question_banks update
+      mock.from.mockReturnValueOnce(qb(undefined)); // questions cascade read
+      const deleteLinks = qb(undefined); // delete links
+      mock.from.mockReturnValueOnce(deleteLinks);
+      mock.from.mockReturnValueOnce(qb(cleared)); // getById
+
+      const result = await service.update('b-1', { visibility: 'personal' }, ctx);
+
+      expect(result.success).toBe(true);
+      expect(deleteLinks.delete).toHaveBeenCalled();
+      expect(deleteLinks.eq).toHaveBeenCalledWith('bank_id', 'b-1');
+      expect(result.data).toEqual(
+        expect.objectContaining({ visibility: 'personal', groupIds: [] }),
+      );
+      // #1562: the flip drops the stored link, so its group's teacher has to approve it.
+      expect(groupService.canShareContentToGroups).toHaveBeenCalledWith(ctx, ['g-1'], 'org-1');
+    });
+
+    it('rejects switching a personal bank to group without a list', async () => {
+      const existing = { id: 'b-1', name: 'Bank', created_by: ctx.userId, visibility: 'personal' };
+      mock.from.mockReturnValueOnce(qb(existing)); // existence read
+
+      const result = await service.update('b-1', { visibility: 'group' }, ctx);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('UNPROCESSABLE_ENTITY');
+      expect(mock.from).toHaveBeenCalledTimes(1);
+    });
+
+    it('switches a personal bank to group and writes the sent links', async () => {
+      const existing = {
+        id: 'b-1',
+        name: 'Bank',
+        created_by: ctx.userId,
+        organization_id: 'org-1',
+        visibility: 'personal',
+      };
+      const shared = { ...existing, visibility: 'group', bank_groups: [{ group_id: 'g-1' }] };
+      mock.from.mockReturnValueOnce(qb(existing)); // existence read
+      mock.from.mockReturnValueOnce(qb(existing)); // question_banks update
+      mock.from.mockReturnValueOnce(qb(undefined)); // questions cascade read
+      mock.from.mockReturnValueOnce(qb(undefined)); // delete links
+      const insertLinks = qb(undefined); // insert links
+      mock.from.mockReturnValueOnce(insertLinks);
+      mock.from.mockReturnValueOnce(qb(shared)); // getById
+
+      const result = await service.update('b-1', { visibility: 'group', groupIds: ['g-1'] }, ctx);
+
+      expect(result.success).toBe(true);
+      expect(groupService.canShareContentToGroups).toHaveBeenCalledWith(ctx, ['g-1'], 'org-1');
+      expect(insertLinks.insert).toHaveBeenCalledWith([{ bank_id: 'b-1', group_id: 'g-1' }]);
+      expect(result.data).toEqual(
+        expect.objectContaining({ visibility: 'group', groupIds: ['g-1'] }),
+      );
+    });
+
+    it('refuses removing a stored group the caller does not teach', async () => {
       const existing = {
         id: 'b-1',
         name: 'Bank',
         created_by: ctx.userId,
         visibility: 'group',
+        bank_groups: [{ group_id: 'g-1' }],
       };
-      const cleared = { id: 'b-1', name: 'Bank', created_by: ctx.userId, groupIds: [] };
+      mock.from.mockReturnValueOnce(qb(existing)); // existence read
+      vi.mocked(groupService.canShareContentToGroups).mockResolvedValue({
+        success: true,
+        data: false,
+      });
+
+      const result = await service.update('b-1', { visibility: 'personal' }, ctx);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('FORBIDDEN');
+      expect(groupService.canShareContentToGroups).toHaveBeenCalledWith(ctx, ['g-1'], 'org-1');
+      expect(mock.from).toHaveBeenCalledTimes(1);
+      expect(mock.from).not.toHaveBeenCalledWith('bank_groups');
+    });
+
+    it('keeps the stored links when the body omits the share fields', async () => {
+      const existing = {
+        id: 'b-1',
+        name: 'Bank',
+        created_by: ctx.userId,
+        visibility: 'group',
+        bank_groups: [{ group_id: 'g-1' }],
+      };
+      mock.from.mockReturnValueOnce(qb(existing)); // existence read
+      mock.from.mockReturnValueOnce(qb(undefined)); // update row
+      mock.from.mockReturnValueOnce(qb(existing)); // getById
+
+      const result = await service.update('b-1', { name: 'Renamed' }, ctx);
+
+      expect(result.success).toBe(true);
+      expect(mock.from).not.toHaveBeenCalledWith('bank_groups');
+      expect(groupService.canShareContentToGroups).not.toHaveBeenCalled();
+    });
+
+    it('treats a re-sent identical share as unchanged and does not guard it', async () => {
+      const existing = {
+        id: 'b-1',
+        name: 'Bank',
+        created_by: ctx.userId,
+        visibility: 'group',
+        bank_groups: [{ group_id: 'g-1' }],
+      };
       mock.from.mockReturnValueOnce(qb(existing)); // existence read
       mock.from.mockReturnValueOnce(qb(undefined)); // delete links
-      mock.from.mockReturnValueOnce(qb(cleared)); // getById
+      mock.from.mockReturnValueOnce(qb(undefined)); // insert links
+      mock.from.mockReturnValueOnce(qb(existing)); // getById
 
-      const result = await service.update('b-1', { groupIds: [] }, ctx);
+      const result = await service.update('b-1', { groupIds: ['g-1'] }, ctx);
 
       expect(result.success).toBe(true);
       expect(groupService.canShareContentToGroups).not.toHaveBeenCalled();
-      expect(mock.from).toHaveBeenCalledWith('bank_groups');
     });
   });
 
   describe('list filters (#595)', () => {
-    it('resolves group ids through bank_groups and narrows the list query', async () => {
+    it('resolves group ids through bank_groups and narrows the page and its count', async () => {
+      const groupQb = qb([{ bank_id: 'b-1' }]);
       const pageQb = qb([{ id: 'b-1', name: 'Bank' }]);
-      mock.from.mockReturnValueOnce(pageQb); // question_banks query builder
-      mock.from.mockReturnValueOnce(qb([{ bank_id: 'b-1' }])); // bank_groups
+      const countQb = qb(null, null, 1);
+      mock.from.mockReturnValueOnce(groupQb); // bank_groups
+      mock.from.mockReturnValueOnce(pageQb); // list page
+      mock.from.mockReturnValueOnce(countQb); // total count
 
       const result = await service.list(ctx, { groups: ['g-1'] });
 
       expect(result.success).toBe(true);
       expect(mock.from).toHaveBeenCalledWith('bank_groups');
+      // Both queries carry the group filter, so `total` matches the visible set.
       expect(pageQb.in).toHaveBeenCalledWith('id', ['b-1']);
+      expect(countQb.in).toHaveBeenCalledWith('id', ['b-1']);
     });
 
-    it('returns an empty page without running the bank query when no bank matches the groups', async () => {
-      const pageQb = qb([]);
-      mock.from.mockReturnValueOnce(pageQb); // question_banks query builder
-      mock.from.mockReturnValueOnce(qb([])); // bank_groups → no linked banks
+    it('returns an empty page with total 0 when no row matches the groups', async () => {
+      mock.from.mockReturnValueOnce(qb([])); // bank_groups → no linked rows
 
       const result = await service.list(ctx, { groups: ['g-1'] });
 
       expect(result.success).toBe(true);
-      expect(result.data).toEqual({ items: [], nextCursor: null, hasMore: false });
-      expect(pageQb.in).not.toHaveBeenCalled();
+      expect(result.data).toEqual({ items: [], nextCursor: null, hasMore: false, total: 0 });
+      expect(mock.from).toHaveBeenCalledTimes(1);
+    });
+
+    /**
+     * An impossible RBAC scope is a filter that cannot match, so it must answer
+     * the same empty page as every other non-match — `total` included, or the
+     * count line disappears on exactly the path that has nothing to count.
+     */
+    it('keeps the page shape when the RBAC scope can match nothing', async () => {
+      const result = await service.list({
+        ...ctx,
+        activeOrgId: null,
+        permissionScopes: { 'question_bank.read': 'group' },
+      });
+
+      expect(result.success).toBe(true);
+      expect(result.data).toEqual({ items: [], nextCursor: null, hasMore: false, total: 0 });
+      expect(mock.from).not.toHaveBeenCalled();
     });
 
     it('composes owner=mine with the RBAC filter and skips the group lookup', async () => {
       const pageQb = qb([]);
+      const countQb = qb(null, null, 0);
       mock.from.mockReturnValueOnce(pageQb);
+      mock.from.mockReturnValueOnce(countQb);
 
       await service.list(ctx, { owner: 'mine' });
 
       expect(pageQb.eq).toHaveBeenCalledWith('created_by', ctx.userId);
+      expect(countQb.eq).toHaveBeenCalledWith('created_by', ctx.userId);
       expect(mock.from).not.toHaveBeenCalledWith('bank_groups');
     });
   });

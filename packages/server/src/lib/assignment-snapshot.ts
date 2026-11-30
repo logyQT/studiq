@@ -32,12 +32,15 @@ export interface QuestionSnapshot {
   snapshot_version?: number | null;
 }
 
-/** The published key: one explanation and the option ids that were correct at publish. */
+/**
+ * The published key: the explanation (choice items), the model answer (open items) and the option
+ * ids that were correct at publish.
+ */
 export type QuestionSnapshotKey = QuestionKey;
 
 /** The link columns every assignment read may select (never `snapshot_key`, never `*`). */
 export const ASSIGNMENT_QUESTION_COLUMNS =
-  'id, assignment_id, question_id, order_index, points, snapshot, snapshot_version, withhold_from_review, released_at';
+  'id, assignment_id, question_id, order_index, points, snapshot, snapshot_version, withhold_from_review, released_at, taught_item';
 
 /** The live item projected for a snapshot write. */
 const OPTION_SELECT = 'id, content, order_index, match_group, match_side';
@@ -113,6 +116,8 @@ export interface AssignmentLink {
   points: number;
   snapshot: QuestionSnapshot | null;
   snapshot_version: number | null;
+  /** R9: the teacher declared this item taught, so a prior exposure does not exclude it. */
+  taught_item: boolean;
 }
 
 /**
@@ -126,7 +131,7 @@ export async function readAssignmentLinks(
   const supabase = createServiceClient();
   const { data, error } = await supabase
     .from('assignment_questions')
-    .select('question_id, order_index, points, snapshot, snapshot_version')
+    .select('question_id, order_index, points, snapshot, snapshot_version, taught_item')
     .eq('assignment_id', assignmentId)
     .order('order_index', { ascending: true });
 
@@ -176,6 +181,8 @@ export function snapshotKeyFromJson(value: unknown): QuestionSnapshotKey | null 
     : [];
   return {
     explanation: typeof value.explanation === 'string' ? value.explanation : null,
+    // Absent in a snapshot published before #1173: the review says so instead of rendering nothing.
+    modelAnswer: typeof value.modelAnswer === 'string' ? value.modelAnswer : null,
     correctOptionIds,
   };
 }
@@ -260,6 +267,7 @@ export async function writeAssignmentSnapshots(
         },
         snapshot_key: {
           explanation: key?.explanation ?? null,
+          modelAnswer: key?.modelAnswer ?? null,
           correctOptionIds: key?.correctOptionIds ?? [],
         },
         snapshot_version: question.version,
@@ -271,6 +279,26 @@ export async function writeAssignmentSnapshots(
   }
 
   return success(written);
+}
+
+/**
+ * The items one attempt was served (`quiz_attempt_questions`), as a set. The pool can be larger
+ * than the draw (`attempt_item_count`, R7), so anything that describes *this attempt* — its review
+ * headline (#1257) or its score denominator (#1298) — reads this, never the assignment's links.
+ */
+export async function readServedQuestionIds(
+  supabase: SupabaseClient<Database>,
+  attemptId: string,
+): Promise<ServiceResult<Set<string>>> {
+  const { data, error } = await supabase
+    .from('quiz_attempt_questions')
+    .select('question_id')
+    .eq('attempt_id', attemptId);
+
+  if (error) return toDbFailure(error);
+  return success(
+    new Set(dbRows(data).flatMap((row) => (row.question_id ? [row.question_id] : []))),
+  );
 }
 
 /**

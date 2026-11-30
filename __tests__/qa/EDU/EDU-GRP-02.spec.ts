@@ -15,14 +15,14 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * The legacy seed names its people M1/S1/T1 and group `O1G1`. Automation uses
  * the case's own tenant instead: the `org-limit` profile is the seeded shape that
  * holds an educator with the real org `teacher` role — the entitlement that
- * carries `group.manage` (EDU-GRP-01's „T1, plan Lite”) — plus `users.student`,
+ * carries `group.manage` (EDU-GRP-01's „T1”) — plus `users.student`,
  * a second teacher, and two `invitee` accounts that exist but are **not** org
  * members. Those invitees are the control for „Dostępni są wyłącznie członkowie
  * tej organizacji”: the roster picker must never offer them.
  *
  * The tenant seeder's default group `G1` belongs to the manager, so the educator
  * cannot manage it — the case's group is created by the educator through the
- * product API (the EDU-GRP-01 prerequisite), which makes `canManage` true and
+ * product API (the EDU-GRP-01 prerequisite), which leaves `manageVia` set and
  * gives the spec a group whose roster it fully owns. The same roster endpoint
  * `/manage/groups` and `/edu/groups` use resets that group to an empty roster, so
  * every run starts from the „Wybierz osoby…” state instead of depending on a
@@ -81,7 +81,8 @@ interface GroupSummary {
   created_at: string;
   memberCount: number;
   teacherCount: number;
-  canManage: boolean;
+  /** The key the API resolved for this row — what each control is gated on. */
+  manageVia: 'group.manage' | 'group.member.manage' | null;
 }
 
 interface OrgMember {
@@ -197,7 +198,7 @@ async function ensureOwnedEmptyGroup(page: Page, name: string): Promise<GroupSum
     ).toBe(true);
   }
 
-  expect(group.canManage, `the educator created ${name} and may manage it`).toBe(true);
+  expect(group.manageVia, `the educator created ${name} and may manage it`).not.toBeNull();
   return group;
 }
 

@@ -2,16 +2,17 @@
 
 > Canonical reference for plan entitlements and quota resolution (#232).
 > Historical design: [`plans/archive/org-features-and-limits.md`](plans/archive/org-features-and-limits.md).
-> Last updated: 2026-10-25.
+> Last updated: 2026-11-28 (AI seat licences: a sales-channel axis and three licence plans, #1511).
 
 ## Summary
 
-A plan is a **template**: `plan_features` and `plan_limits` rows keyed by
+A plan is a **template**: `plan_entitlements` and `plan_limits` rows keyed by
 `plan_key`. Users and orgs _point at_ a plan (`profiles.personal_plan_key`,
 `organizations.plan`); they never get a private copy of its limits.
 
-- **Features** are snapshotted per org role into `org_role_features` at org
-  creation and re-synced by `apply_org_plan()` on a plan change.
+- **Features** resolve live: `organizations.plan` → `plan_entitlements` for the
+  org layer, and `org_roles.entitlement_profile` for the role layer. There is no
+  per-role feature store (D27).
 - **Limits** are **never copied**. Every check reads the relevant plan's
   `plan_limits` row live.
 - There is **no** `org_limits` table (dropped in #229), no per-org limit
@@ -20,32 +21,89 @@ A plan is a **template**: `plan_features` and `plan_limits` rows keyed by
   `PUT /api/v1/plan-limits/[id]`) takes effect on the **next request for every
   existing org and user on that plan** — no backfill, no restart, no per-org
   snapshot to refresh. The same is true of changing `organizations.plan`.
+- A plan can also be **`unlisted`** (B3, #1495): a sales-led contract that every
+  public read hides and that only its assigned organizations may hold. It is the
+  same template — the entitlement and limit rows are ordinary
+  `plan_entitlements`/`plan_limits` rows, and no per-org row exists. Its
+  `billing_mode` (`stripe`, `invoice` or `none`) decides whether checkout may
+  sell it, and `plan_assignments` pins it to organizations. See
+  [plans/extendability.md](plans/extendability.md#adding-a-sales-led-contract-plan-unlisted).
+- **`sales_channels`** says where a plan is sold (#1511): `individual` (the plan
+  and organization checkout) or `seat_pool` (an organization seat licence). A
+  plan can be sold through both. Every buyer surface applies one channel filter
+  **on top of** `visibility`; the values are closed in `SALES_CHANNELS`
+  (`@studiq/authz`) and by a CHECK on the column. See
+  [plans/extendability.md](plans/extendability.md#adding-a-sales-channel).
+- The three **AI seat licences** — `ai_lite` / `ai_pro` / `ai_max` at
+  19.99 / 39.99 / 79.99 zł per seat per month — are `public` plans sold only on
+  the `seat_pool` channel. Each carries `ai.chat` and one daily quota. A seat
+  licence grants its own keys; the org plan does not filter it (ADR-0015 D38).
 
 ## Data model
 
-| Table / column                                                          | Meaning                                                                                                                           |
-| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `subscription_plans`                                                    | Plan catalog (`key`, name, price, `for_account_type`).                                                                            |
-| `plan_features (plan_key, feature_key)`                                 | Feature template for a plan.                                                                                                      |
-| `plan_limits (plan_key, limit_key, limit_value)`                        | Limit template for a plan. `-1` = unlimited.                                                                                      |
-| `profiles.personal_plan_key`                                            | Personal plan (seed default `base`; managers default to the free `launch` tier). An organization purchase never writes it (#228). |
-| `organizations.plan`                                                    | Organization plan (seed default `launch`).                                                                                        |
-| `org_role_features (org_role_id, feature_key, is_enabled)`              | Per-org-role feature snapshot.                                                                                                    |
-| `org_seat_pools` / `org_seat_assignments`                               | Opt-in per-user seat; the pool's `plan_key` is the seat plan.                                                                     |
-| `user_feature_overrides (user_id, feature_key, is_enabled, expires_at)` | Strongest feature layer; expired rows are ignored.                                                                                |
-| `feature_flags (key, is_enabled, rollout_percentage)`                   | Global kill switch + rollout gate.                                                                                                |
+| Table / column                                                          | Meaning                                                                                                                                                                                                                                                                  |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `subscription_plans`                                                    | Plan catalog (`key`, name, price, `scope`). A plan carries no persona dimension: the same keys form one personal ladder and one organization ladder.                                                                                                                     |
+| `plan_entitlements (plan_key, entitlement_key)`                         | Feature template for a plan.                                                                                                                                                                                                                                             |
+| `plan_limits (plan_key, limit_key, limit_value)`                        | Limit template for a plan. `-1` = unlimited.                                                                                                                                                                                                                             |
+| `profiles.personal_plan_key`                                            | Personal plan, nullable. A student or an educator starts on the free plan; a manager holds none (ADR-0007) and buys only for an organization. An organization purchase never writes it (#228).                                                                           |
+| `organizations.plan`                                                    | Organization plan (catalogue default `launch`).                                                                                                                                                                                                                          |
+| `org_seat_pools` / `org_seat_assignments`                               | A pool of N seat licences; the pool's `plan_key` FKs a `scope='personal'` plan sold on the `seat_pool` channel, whose keys are all `seatEligible` (D15/D33, #1511). `org_seat_assignments` is one member occupying one licence; a seat grants the plan's own keys (D38). |
+| `user_feature_overrides (user_id, feature_key, is_enabled, expires_at)` | Strongest feature layer; expired rows are ignored.                                                                                                                                                                                                                       |
+| `entitlement_flags (key, is_enabled)`                                   | Global kill switch only; a missing row fails closed (D8).                                                                                                                                                                                                                |
 
-The `base` / `launch` defaults come from the seed
-(`supabase/seeds/00_plans.sql` → `ALTER TABLE … SET DEFAULT`), not from the
-original table migrations.
+The `free` / `launch` defaults and the nullable manager plan come from the
+plan-catalogue migrations (`20261125170000_plan_catalog_owned_by_migrations.sql`,
+`20261126170000_plan_key_rename_manager_plan.sql`,
+`20261127090000_org_team_tier.sql` and `20261128090000_ai_seat_licences.sql`),
+not from the original table migrations. The current matrix is
+`20261128090000_ai_seat_licences.sql`: Free / Plus / Pro / Max on `free` /
+`plus` / `pro` / `max`, Launch / Team / Hub / Campus, and the three AI licences.
+The organization ladder is cumulative — Launch carries `flashcards` + `quiz`,
+Team adds `quiz.templates`, Hub adds `stats.insights`, Campus adds `branding` —
+with 5/3, 25/10, 100/40 and 1 000/100 members/groups. No organization plan
+carries `max_ai_tokens_per_day` (AI is an organization licence), and an
+organization plan is never a seat pool: a pool is a licence of a personal plan.
 
-Feature keys: `FEATURES` in
-`packages/server/src/services/feature.resolver.ts` (`ai.chat`, `flashcards`,
-`quiz`, `quiz.builder`, `documents`, `org.manage`, `group.manage`,
-`member.manage`, `role.builder`, `advanced.stats`, `branding`).
+| Plan      | Channel     | Entitlements | `max_ai_tokens_per_day` | Price / seat / month |
+| --------- | ----------- | ------------ | ----------------------- | -------------------- |
+| `ai_lite` | `seat_pool` | `ai.chat`    | 100 000                 | 19.99 zł             |
+| `ai_pro`  | `seat_pool` | `ai.chat`    | 300 000                 | 39.99 zł             |
+| `ai_max`  | `seat_pool` | `ai.chat`    | 1 000 000               | 79.99 zł             |
+
+The tiers differ in quota only. A licence plan carries **one** `plan_limits`
+row on purpose: a missing row is `0`, and `max(org, seat, personal)` ignores it
+(ADR-0015 D38). The quota is daily; the licence is billed monthly.
+
+Feature keys: `ENTITLEMENTS` in
+`packages/authz/src/entitlements.ts` (`ai.chat`, `flashcards`,
+`quiz`, `quiz.templates`, `stats.insights`, `branding`). The four legacy
+management markers (`org.manage`, `group.manage`, `member.manage`,
+`role.builder`) left the catalog in phase 2b-7 — authority is permissions only
+(ADR-0015 §4.1). `documents` is on the roadmap but has no surface yet, so it is
+absent in v1 — excluded from the catalog, plans and pricing until it ships;
+re-entry is data-only (catalog metadata, a flag row and the plan rows), not a
+resolver change (ADR-0015 §5.1, open catalog).
+
+> **2026-11-23 (phase 5d, register row 12).** The two keys are renamed and now
+> enforced: `quiz.builder` → **`quiz.templates`** gates the saved-quiz library
+> writes on `/api/v1/teacher/quizzes` (`POST`, `PUT`/`DELETE [id]`,
+> `POST [id]/questions`, `POST [id]/create-assignment`, `PUT [id]/bulk`); the
+> reads (`GET` list/detail) and the ad-hoc assignment path
+> (`/edu/assignments/new` without `?quizId`, `POST /api/v1/teacher/assignments`)
+> stay open — and
+> `advanced.stats` → **`stats.insights`** gates the diagnostic stats reads
+> (`/api/v1/stats/student/insights`, `/api/v1/stats/weak-points`,
+> `/api/v1/stats/teacher/groups`, `/api/v1/stats/teacher/activity`,
+> `/api/v1/stats/teacher/feed`); the descriptive stats reads
+> (`stats/student/overview`, `stats/activity`, `stats/student`,
+> `stats/teacher`, `stats/teacher/quizzes`) stay free. The line is descriptive
+> (what happened) free, diagnostic (why / what to do) paid. Enforcement is
+> API + UI only (`requireEntitlement` + the plan card): entitlements are plan
+> data, not authority, so there is deliberately no RLS twin (ADR-0015 §7).
 
 Limit keys: `LIMITS` in
-`packages/server/src/services/limit.catalog.ts` — the single source of truth
+`packages/authz/src/limits.ts` — the single source of truth
 for both the resolver and the DB rows:
 
 | Scope                     | Keys                                                                                                                       |
@@ -56,103 +114,117 @@ for both the resolver and the DB rows:
 ## Plan-template propagation
 
 `handle_new_organization()` — org creation
-(`supabase/migrations/20261024151122_drop_org_limits.sql`):
+(`supabase/migrations/20261122120000_org_plan_writer_removed.sql`):
 
-1. creates the `admin` / `teacher` / `member` system roles;
+1. creates the `admin` / `teacher` / `member` system roles with their
+   `entitlement_profile` (`all`, `all`, `learner`);
 2. seeds their RBAC permissions;
-3. copies `plan_features` for the org's plan into `org_role_features`:
-   admin = all; teacher = all except `member.manage` / `role.builder`;
-   member = `flashcards`, `quiz`, `ai.chat`, `documents`, `branding`.
+3. writes no entitlements and no limits: both org layers resolve live from
+   `organizations.plan`.
 
-It copies **no limits** and creates **no seat pools** (pools are created
-on demand since Phase B.5).
+It creates **no seat pools** (pools are created on demand since Phase B.5).
 
-`apply_org_plan(org_id, plan)` — plan change:
+`change_org_plan(org_id, plan)` — plan change:
 
-1. updates `organizations.plan`;
-2. deletes from every role any feature the new plan does not include
-   (`org.manage` is kept — it marks an org admin);
-3. adds the new plan's features to the system roles (existing rows and
-   `is_enabled` toggles are preserved via `ON CONFLICT DO NOTHING`).
+1. validates the org and the plan, then updates `organizations.plan`;
+2. nothing else — the org layer is derived live from
+   `plan_entitlements`/`plan_limits`, so there is no feature snapshot to
+   re-sync.
 
-Limits need no step: the next check already reads the new plan's rows.
-
-Because features are snapshotted, editing `plan_features` does **not** change
-existing orgs until `apply_org_plan()` runs; editing `plan_limits` does.
-Personal plans are never snapshotted — features and limits both resolve from
-the template on every request.
+Editing `plan_entitlements` therefore changes existing orgs on the next
+resolution, exactly as editing `plan_limits` does. The role layer is the
+`org_roles.entitlement_profile` value; a plan change does not rewrite it, and
+there is no other per-role feature state to reconcile.
 
 ## Feature resolution
 
-`FeatureResolver.resolveFeatures(ctx)` —
-`packages/server/src/services/feature.resolver.ts`
+`EntitlementResolver.resolveEntitlements(ctx)` —
+`packages/server/src/services/entitlement.resolver.ts` (ADR-0015 §6.1; the
+only reader of the plan/role/seat/override/flag tables, memoized once per
+request on the ctx). Resolution order:
 
-1. **Plan entitlement**
-   - No `activeOrgId` → skip to the personal fallback.
-   - Seated (`org_seat_assignments` via `getSeatPlanKey`): start from the role's
-     `org_role_features` (if any), then add the seat plan's `plan_features`.
-     Strip `org.manage`, `member.manage`, `role.builder` unless the role already
-     has `org.manage`.
-   - Not seated, role has `org_role_features` rows: those rows are
-     authoritative (a missing key is off).
-   - Not seated, role has no rows (custom role): `organizations.plan` →
-     `plan_features`.
-2. **Personal plan** — always applied on top of the entitlement above:
-   `profiles.personal_plan_key` → `plan_features`. A plan the member pays for
+1. **Verified membership** — `active_org_id` is a cookie; only a real
+   `org_members` row makes it an org context.
+2. **Plan entitlement** (profile layer, ADR-0015 §5.3)
+   - `org_roles.entitlement_profile`: `all` → the org plan ceiling, `learner` →
+     `flashcards`, `quiz`, `ai.chat`, `branding` ∩ ceiling, `none` → nothing.
+   - Seated (`org_seat_assignments` via `getSeatPlanKey`): the seat plan's
+     `plan_entitlements` are granted as its own purchase — the org ceiling does
+     not filter them (ADR-0015 D38, #1511). `addPool` and the
+     `seatEligible ⇒ scope: 'personal'` invariant keep a seat from carrying an
+     org-scope key. The role layer is `profile + seat`; there is no revoke
+     subtraction (phase 7, D27).
+3. **Personal plan** — applied on top of the entitlement above:
+   `profiles.personal_plan_key` → `plan_entitlements`. A plan the member pays for
    personally is never shadowed by an org on a lower tier — a student on StudiQ
-   Pro inside a free `launch` org keeps `ai.chat`.
-   Inside an org the personal layer only adds _personal-use_ features: the
-   org-scoped keys (`org.manage`, `group.manage`, `member.manage`,
-   `role.builder`, `branding`) are dropped unless the org layer above already
-   entitled them — the role's `org_role_features` rows, the seat plan, or, for a
-   role with no rows (custom role), the org plan. A free `lite` educator plan
-   therefore cannot hand a `member` role group management. Manager plans are
-   organization plans mirrored onto the buyer (#228), so a manager's
-   `personal_plan_key` adds nothing in an org
-   (`personalPlanApplies()`, `packages/server/src/services/personal-plan.ts`).
-3. **User overrides** — active `user_feature_overrides` rows add/remove keys.
-   Rows with `expires_at` in the past stay in the table for audit but are
-   ignored.
-4. **Rollout** — `feature_flags.rollout_percentage < 100` gates
-   deterministically per `(key, user_id)`.
-5. **Kill switch** — `feature_flags.is_enabled = false` removes the key for
-   everyone.
+   Pro inside a free `launch` org keeps `ai.chat`. Inside an org the personal
+   layer only adds `personalPortable` keys (D3): a personal plan cannot hand a
+   `member` role an org-scoped entitlement such as `branding`. Inside a verified
+   org a personal plan whose own `scope='organization'` never applies — that is
+   the legacy org-buyer mirror (#228, D34); the plan's `scope` is read from the
+   batched `plan_entitlements` embed, so the rule costs no extra query.
+4. **User overrides** — an active `user_feature_overrides` row is the final word
+   on its key in both directions (D26). Rows with `expires_at` in the past stay
+   in the table for audit but are ignored.
+5. **Kill switch** — `entitlement_flags.is_enabled = false` removes a surface
+   key for everyone; a **missing row fails closed** (D8). Baseline keys
+   (`flashcards`, `quiz`) are never gated (D9), and keys an active override owns
+   are skipped (D26).
+6. **Quota-0 exclusion** — an entitlement whose quota limit resolves to `0` is
+   not effective, so the API and the UI agree.
 
 ## Limit resolution
 
-`LimitsResolver.getEffectiveLimit(ctx, limitKey)` —
-`packages/server/src/services/limits.resolver.ts`
+`getEffectiveLimit(ctx, limitKey)` — `packages/server/src/services/limits.ts`,
+a wrapper over the single resolver's composed `limits`
+(`packages/server/src/services/entitlement.resolver.ts`, `composeLimits`).
 
-**Rule (#233):** org-scope capacity (`scope: 'org'`) always comes from the
-organization's plan — no seat and no personal plan can widen it. Per-member keys
-(`scope: 'user'`) take the most permissive layer: a seat governs for the seated
-member (Q3), otherwise the higher of the member's personal plan and the org plan
-wins, so an org on the free tier never undercuts a plan the member bought. A
-manager's personal plan is excluded inside an org — it mirrors an org purchase
-(#228). A missing `plan_limits` row is `0` (blocked) in every path.
+> **2026-11-21 (phase 3b, ADR-0015 §6.2):** the seat is no longer exclusive
+> (#233 Q1/Q3 reversed for user-scope keys): per-member keys now take
+> `max(org, seat, personal)` with `-1` short-circuiting, so a `free` seat in a
+> `hub` org keeps the hub flashcard allowance (5000) instead of the seat's 100.
+> `max_ai_tokens_per_day` now comes from the personal plan: no organization plan
+> carries an AI quota (#1493). Membership is
+> verified before the seat plan is consulted, so a forged `active_org_id`
+> plus a stale seat row resolves the personal plan (user keys) / `0` (org
+> keys), never the seat's values. The resolution is batched — one
+> `plan_entitlements` and one `plan_limits` read per resolution — at most
+> seven queries in total.
 
-| Context                                          | `scope: 'user'` keys | `scope: 'org'` keys            |
-| ------------------------------------------------ | -------------------- | ------------------------------ |
-| No active org                                    | personal plan        | `0` (no org capacity to grant) |
-| Active org, seated                               | seat plan            | org plan                       |
-| Active org, unseated verified member             | personal ∪ org plan  | org plan                       |
-| Active org, manager (personal plan is a mirror)  | org plan             | org plan                       |
-| Active org id without membership (forged cookie) | personal plan        | `0`                            |
-| Plan lacks the key                               | `0` + `warn()`       | `0` + `warn()`                 |
+**Rule (#233, org scope unchanged):** org-scope capacity (`scope: 'org'`) always
+comes from the verified organization's plan — no seat and no personal plan can
+widen it. Per-member keys (`scope: 'user'`) take the most permissive layer:
+`max(org, seat, personal)`, so an org on the free tier never undercuts a plan
+the member bought. A personal plan whose `scope='organization'` is excluded
+inside an org — it is the legacy org-buyer mirror (#228, D34). A missing
+`plan_limits` row is `0` (blocked) in every path; for a **seat** it is a silent
+`0`, because a licence plan carries one quota row by design (ADR-0015 D38).
+
+| Context                                          | `scope: 'user'` keys                          | `scope: 'org'` keys            |
+| ------------------------------------------------ | --------------------------------------------- | ------------------------------ |
+| No active org                                    | personal plan                                 | `0` (no org capacity to grant) |
+| Active org, seated verified member               | max(org, seat, personal)                      | org plan                       |
+| Active org, unseated verified member             | max(org, personal)                            | org plan                       |
+| Active org, organization-scope personal plan     | max(org, seat) (personal excluded)            | org plan                       |
+| Active org id without membership (forged cookie) | personal plan                                 | `0`                            |
+| Plan lacks the key                               | `0` + `warn()` (org/personal); `0` for a seat | `0` + `warn()`                 |
 
 `ctx.activeOrgId` comes from a client cookie, so the resolver verifies the
-`org_members` row before treating it as a tenant scope: a spoofed org id has no
-row and falls back to the personal plan (user keys) or `0` (org keys).
+`org_members` row before treating it as a tenant scope — and before reading the
+seat plan: a spoofed org id has no row and falls back to the personal plan
+(user keys) or `0` (org keys), ignoring any stale seat row.
 
-**Managers (#228):** a manager has no paid personal plan — their
-`profiles.personal_plan_key` is the free `launch` tier. In a verified org a
-manager therefore resolves limits from the org plan only — their personal key is
-a mirror of an org plan, never a second entitlement (#228; a seat still governs
-per-member keys); the free personal tier applies only when there is no active
-org. A manager carrying a paid org plan in `personal_plan_key` from an old
-purchase cannot widen any org's limits.
+**Managers (ADR-0007):** a manager is an organization buyer and holds no
+personal plan: `profiles.personal_plan_key` is NULL, `handle_new_user()` mints
+`free` only for a student or an educator, and the checkout refuses a personal
+plan for a manager. A manager buys and changes only an organization plan, for an
+organization where they hold `org.billing.manage` (the Admin role). Limits come
+from the org plan, plus a seat if one is assigned; outside every organization a
+manager resolves no plan, so user-scope limits are `0`. A legacy personal plan
+left on a manager profile is inert inside an org (an organization-scope plan is
+excluded) and is not reachable by a new purchase.
 
-`LimitsResolver.checkOrgLimit(orgId, limitKey, count, increment, client?)`
+`checkOrgLimit(orgId, limitKey, count, increment, client?)`
 resolves **only** the org's plan and treats a missing `plan_limits` row as `0`
 (blocked). An unknown organization throws `NOT_FOUND` (404). It is used before
 the caller is a member — invite accept (`max_students`, with the service-role
@@ -171,31 +243,41 @@ already count per user.
 `packages/server/src/services/subscription-plan.service.ts`
 
 The plan page must show the plan the caller's limits and features are actually
-resolved from, so it follows the same precedence as the resolvers:
+resolved from, so `key` follows the same precedence as the resolvers — all three
+layers now membership-verified through the single resolver (phase 3b):
 
-1. **Seated student/educator in the active org** → the seat plan
-   (`getSeatPlanKey` → `org_seat_pools.plan_key`). The page then shows that
-   plan's `plan_features` / `plan_limits`, matching the seat's per-member limit
-   resolution (#233) and the seat feature upgrade (#270).
-2. **Manager in the active org** → `organizations.plan`, falling back to the
-   manager's personal plan when the org has no plan row. Managers are the org's
-   billing contact, so they keep seeing the org subscription (#181). An
+1. **Seated student/educator in a verified org** → the seat plan
+   (`org_seat_assignments` → `org_seat_pools.plan_key`). The seat feature
+   upgrade (#270) is unchanged.
+2. **A caller holding `org.billing.manage` in a verified org** →
+   `organizations.plan` (phase 4a/5b: the key, not the persona, is the org's
+   billing contact, so they keep seeing the org subscription — #181). An
    organization purchase changes only `organizations.plan`: it never writes the
-   buyer's `personal_plan_key` (#228), so the fallback is the manager's own free
-   `launch` tier, not the org plan they just bought.
+   buyer's `personal_plan_key` (#228), so the buyer's personal plan stays the
+   free tier outside an organization. Inside a verified org personal never
+   applies and `organizations.plan` is NOT NULL, so there is no personal
+   fallback on this path.
 3. **Everyone else (or no active org)** → `profiles.personal_plan_key`. An
    unseated member's `active_org_id` membership never replaces their personal
    plan on this page (#181).
 
-Plan display is a single plan, not the effective union/max: an unseated
-member's limits come from the org plan while this page shows their personal
-plan, and a seated member's features are `org role features ∪ seat plan
-features`, so the displayed plan can be narrower than enforcement in those
-mixes (#181/#270).
+> **2026-11-21 (phase 3b, D28):** `key` keeps the single-plan value above, but
+> `features` and `limits` are now the **effective** resolved set/limits
+> (`max(org, seat, personal)` for user-scope keys), and the response carries the
+> additive `sources` array naming every layer that contributed. A forged
+> `active_org_id` with a stale seat row resolves the personal plan here too.
+> The current-plan card on `/app/billing` and `/edu/billing` names one plan, so
+> it renders that plan's **catalogue** row for `key` (features and limits), not
+> this effective union; it shows no lists while the catalogue is unavailable.
 
-`/pricing/org` badges its "current plan" from the same precedence (#228): a
-manager reads `/api/v1/me/plan` (the active org's plan), while
-students/educators keep reading `/api/v1/me/personal-plan`.
+Plan display is still a single `key`, not the union: an unseated member's
+limits can come from the org plan while this page shows their personal plan
+(#181/#270).
+
+The organization ladder on `/pricing?audience=organization` badges its "current
+plan" from the same precedence (#228, D34): a member who may bill the active org
+(`org.billing.manage`) reads `/api/v1/me/plan` (the active org's plan), while
+everyone else keeps reading `/api/v1/me/personal-plan`.
 
 Value semantics:
 
@@ -207,22 +289,75 @@ Value semantics:
 
 Enforcement points:
 
-| Limit key                   | Checked in                                    |
-| --------------------------- | --------------------------------------------- |
-| `max_flashcards`            | `flashcard.service` (create + bulk)           |
-| `max_decks`                 | `flashcard-deck.service`                      |
-| `max_questions`             | `question.service`                            |
-| `max_question_banks`        | `question-bank.service` (create + bulk)       |
-| `max_quiz_attempts_per_day` | `quiz.service`                                |
-| `max_groups`                | `group.service` (`checkOrgLimit`)             |
-| `max_students`              | `invitation.service` accept (`checkOrgLimit`) |
-| `max_ai_tokens_per_day`     | `/api/v1/ai/chat` via `getUsage`              |
+| Limit key                   | Checked in                                                                                                |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `max_flashcards`            | `flashcard.service` (create + bulk)                                                                       |
+| `max_decks`                 | `flashcard-deck.service`                                                                                  |
+| `max_questions`             | `question.service`                                                                                        |
+| `max_question_banks`        | `question-bank.service` (create + bulk)                                                                   |
+| `max_quiz_attempts_per_day` | `quiz.service`                                                                                            |
+| `max_groups`                | `group.service` (`checkOrgLimit`)                                                                         |
+| `max_students`              | `invitation.service` accept (`checkOrgLimit`)                                                             |
+| `max_ai_tokens_per_day`     | `/api/v1/ai/chat` via `getUsage` — the same surface also requires the `ai.chat` entitlement (ADR-0015 §7) |
 
 `getUsage(ctx, key)` returns `{ current, limit, plan, resetsAt }`; `current` is
-today's `user_daily_activity.ai_input_tokens + ai_output_tokens`, `plan` is the
-caller's `profiles.personal_plan_key` (for a manager the free `launch` tier
-unless a legacy purchase row is still present), and `resetsAt` is the next UTC
+today's `user_daily_activity.ai_input_tokens + ai_output_tokens`, `limit` is the
+resolved per-member value (below), `plan` is the resolution's effective primary
+(the verified org plan, else the personal plan), and `resetsAt` is the next UTC
 midnight.
+
+### AI token accounting (`max_ai_tokens_per_day`)
+
+`getEffectiveLimit` composes the per-member ceiling: `max(org, seat, personal)`
+with `-1` short-circuiting. A missing `plan_limits` row is `0`; a seat can only
+raise the org value, never lower it. A licence plan reads its quota without the
+"missing limit" warning (D38).
+
+The AI quotas are per member per day:
+
+| Source         | `max_ai_tokens_per_day` |
+| -------------- | ----------------------- |
+| `free`         | 0                       |
+| `plus`         | 100 000                 |
+| `pro`          | 250 000                 |
+| `max`          | 500 000                 |
+| `ai_lite` seat | 100 000                 |
+| `ai_pro` seat  | 300 000                 |
+| `ai_max` seat  | 1 000 000               |
+
+The layers compose with `max`, so a Plus member on an `ai_pro` seat resolves
+300 000; neither layer can lower the other.
+
+After a stream finishes, `trackTokenUsage` calls
+`public.reserve_ai_tokens(p_day, p_input_tokens, p_output_tokens, p_limit)`
+(ADR-0015 R29). The function:
+
+- derives the actor from `auth.uid()` **inside** the function, so a caller can
+  only meter itself (raising `28000` when there is no actor);
+- is `security definer` with `set search_path = ''`, executable by
+  `authenticated` only, and `user_daily_activity` accepts **no client write**:
+  `INSERT`, `UPDATE` and `DELETE` are revoked from `authenticated` (and `anon`),
+  so a direct PostgREST write fails with `42501`. The two stats triggers are
+  `security definer` too, and together with this RPC they are the only
+  user-client writers of the table. `service_role` keeps its grants for test
+  cleanup. The counter is therefore metered by the RPC and cannot be reset by
+  writing the row;
+- records the increment in **one** statement — a single `insert … on conflict …
+do update` that always adds to the day's committed row. Two concurrent
+  reservations serialize on the row, so neither increment is lost (R29). The
+  write does **not** refuse past the ceiling: by then the stream has been
+  served, and a refused write would leave the stored total just below the limit,
+  so the pre-stream `getUsage` gate could never trip again. One stream may
+  overshoot the ceiling by its own token count — that is the quota's precision,
+  not a bug. `p_limit = -1` is unlimited;
+- returns `accepted`, `input_total`, `output_total`.
+
+`accepted` means "this write stayed within the ceiling" (`-1` reports `true`);
+it is informational. A `false` is typed state, logged and never an error: the
+stream has already been served, and the user-facing gate is the pre-stream
+`getUsage` check in `/api/v1/ai/chat`, which reads the same two columns — so the
+**next** request trips because the stored total is now truthful and `>= limit`.
+The service performs no read-modify-write and reads no activity row itself.
 
 Client caches can lag server enforcement: `useApiQuery` defaults to
 `staleTime: Infinity`, so the UI may keep showing an old count/quota until it
@@ -230,27 +365,41 @@ refetches. Resolution itself is immediate.
 
 ## Where to change plan data
 
-- **Templates** — `supabase/seeds/00_plans.sql`. `bun run env:reset-db --yes` rewrites
-  `plan_features` / `plan_limits`, discarding runtime edits.
+- **Templates** — `supabase/migrations/20261128090000_ai_seat_licences.sql`
+  (the single home since #1494; the seed never writes a plan row). It re-asserts
+  the whole eleven-plan matrix and deletes no plan. `bun run env:reset-db --yes`
+  re-applies the matrix from the migrations, discarding runtime edits.
 - **Runtime** — admin app: `GET/POST /api/v1/plan-limits`,
   `PUT/DELETE /api/v1/plan-limits/[id]` (id, not plan key). For
   `plan-features` the routes are `GET/POST /api/v1/plan-features` and
   `DELETE /api/v1/plan-features/[id]` (no update — remove and re-add). The
   admin UI at `/subscription-plans` currently shows limits read-only.
-- **Org plan** — `apply_org_plan(org_id, plan)` (service-role only); changing
-  `organizations.plan` on its own also changes limits immediately, but skips
-  the feature re-sync.
+- **Org plan** — `change_org_plan(org_id, plan)` (service-role only) moves
+  `organizations.plan`; changing the column directly has the same effect.
 
 ## Tests
 
 - `__tests__/integration/limits-resolution.test.ts` — limits follow
-  `organizations.plan` changes made **without** `apply_org_plan()`, a spoofed
+  `organizations.plan` changes made **without** `change_org_plan()`, a spoofed
   `active_org_id` cookie does not grant org capacity, and the #233 precedence
   matrix (personal plan never raises org capacity).
+- `__tests__/integration/change-org-plan.test.ts` — the plan RPC moves only
+  `organizations.plan` and leaves the role-permission layer untouched.
 - `__tests__/integration/plan-limit-catalog.test.ts` — every active plan
   defines every required limit key (#233 fail-closed catalog guard).
 - `__tests__/integration/limit-count-scope.test.ts` — org-context content
   counts exclude personal-space content (#233).
 - `__tests__/integration/plan-limit-enforcement.test.ts` /
   `plan-limits.test.ts` — HTTP enforcement paths.
-- `__tests__/integration/org-features.test.ts` — seat/role feature resolution.
+- `__tests__/integration/org-features.test.ts` — role/seat resolution and the
+  phase-7 dropped-surface invariant.
+- `__tests__/integration/reserve-ai-tokens.test.ts` — the shipped
+  `reserve_ai_tokens` with a real signed-in session: a concurrent burst (both
+  increments stored, exactly one reports the ceiling), the single-call
+  overshoot, `-1` unlimited, the null-actor raise, and the DELETE revoke.
+- `__tests__/integration/ai-seat-licence.test.ts` — the seat licence resolves
+  `ai.chat` and the tier quota for its assigned member only, and an assignment
+  row in another org grants nothing (#1511).
+- `__tests__/integration/plan-catalog.test.ts` — the eleven-plan matrix,
+  including each plan's channel and the three licences; a double replay leaves
+  the same matrix.

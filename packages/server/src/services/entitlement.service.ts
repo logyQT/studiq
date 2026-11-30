@@ -10,9 +10,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 /**
  * The identity half of `PaymentOwner` (#662 §6.6).
  *
- * Entitlements are keyed by `(kind, id)` only: the account type is a property
- * of the **catalog plan** (`for_account_type`), not of the write, so the
- * webhook never has to look an auth user up just to apply a plan.
+ * Entitlements are keyed by `(kind, id)` only: the plan's scope is a property
+ * of the **catalog plan**, not of the write, so the webhook never has
+ * to look an auth user up just to apply a plan.
  */
 export type EntitlementOwner = { type: 'user'; userId: string } | { type: 'org'; orgId: string };
 
@@ -33,28 +33,27 @@ export type EntitlementApplyOutcome = 'applied' | 'stale';
 
 export interface EntitlementPlan {
   key: string;
-  forAccountType: string | null;
+  scope: string;
   priceMonthly: number;
   isActive: boolean;
 }
-
-/** `for_account_type` of the plan catalog; `manager` is the organization family. */
-const ORGANIZATION_PLAN_FAMILY = 'manager';
 
 /**
  * The only writer of plan entitlements (#662 §6.6).
  *
  * Both entitlement columns are source-of-truth state, not derived history:
  *
- * - organization → `rpc('apply_org_plan')`, which moves `organizations.plan`
- *   and re-syncs the `org_role_features` snapshot (service-role only);
+ * - organization → `rpc('change_org_plan')`, which moves `organizations.plan`
+ *   and nothing else (service-role only). The org layer is derived live:
+ *   `plan_entitlements`/`plan_limits` plus `org_roles.entitlement_profile`
+ *   (ADR-0015 D19/D31);
  * - user → `profiles.personal_plan_key`, write-locked for `authenticated`
  *   (migration 20261022000001), so it is written with the service-role client.
  *
  * Writes are **absolute** (`set to X`), which is what makes replays and
  * duplicate deliveries harmless. ADR-0007 adds one guard: a paid organization
- * plan must never be written to a profile, because a manager's personal plan is
- * the free manager tier (`launch`) and applies only outside an organization.
+ * plan must never be written to a profile, because a manager holds no personal
+ * plan and buys only for an organization.
  */
 export class EntitlementService {
   constructor(
@@ -70,10 +69,10 @@ export class EntitlementService {
     if (isFailure(planResult)) return planResult;
 
     if (owner.type === 'org') {
-      // organizations.plan alone changes nothing: features and limits are
-      // snapshots, so the DB function moves the plan and re-syncs them.
+      // The plan move is the whole write: features and limits resolve live
+      // from `organizations.plan`, so there is no snapshot to re-sync.
       const admin = this.createAdminClient();
-      const { error } = await admin.rpc('apply_org_plan', {
+      const { error } = await admin.rpc('change_org_plan', {
         p_org_id: owner.orgId,
         p_plan: planKey,
       });
@@ -123,12 +122,13 @@ export class EntitlementService {
   }
 
   /**
-   * Downgrade to the free plan of the previous plan's family (`base` for
-   * students, `lite` for educators, `launch` for organizations/managers).
+   * Downgrade to the free plan of the previous plan's scope: `free` for every
+   * personal plan, `launch` for an organization (D34).
    *
-   * The family comes from the catalog row of the plan being left, never from
+   * The scope comes from the catalog row of the plan being left, never from
    * the caller's claims: a `customer.subscription.deleted` payload does not
    * carry an account type, and the catalog is the single source of truth.
+   * The personal and organization ladders each carry one free plan.
    */
   async downgradeToFree(
     owner: EntitlementOwner,
@@ -153,8 +153,9 @@ export class EntitlementService {
   }
 
   /**
-   * Validate a catalog plan before it is written: it must exist, and a paid
-   * organization plan must never be written to a profile (ADR-0007).
+   * Validate a catalog plan before it is written: it must exist, and an
+   * organization-scope plan must never be written to a profile (ADR-0007,
+   * D32: `scope='organization'`, no price condition — `launch` included).
    */
   private async resolveWritablePlan(
     owner: EntitlementOwner,
@@ -169,11 +170,11 @@ export class EntitlementService {
       return failure('BAD_REQUEST');
     }
 
-    // ADR-0007: a manager plan is an organization plan. Writing it to a profile
-    // would widen that manager's limits in every organization they belong to,
-    // so reject + alert instead of silently corrupting the entitlement.
+    // ADR-0007: an organization plan written to a profile would widen that
+    // user's limits in every organization they belong to, so reject + alert
+    // instead of silently corrupting the entitlement.
     if (owner.type === 'user' && this.isOrganizationPlan(plan)) {
-      logError('billing.manager_plan_to_profile', {
+      logError('billing.org_plan_to_profile', {
         planKey,
         userId: owner.userId,
       });
@@ -184,47 +185,48 @@ export class EntitlementService {
   }
 
   private isOrganizationPlan(plan: EntitlementPlan): boolean {
-    return plan.forAccountType === ORGANIZATION_PLAN_FAMILY && plan.priceMonthly > 0;
+    return plan.scope === 'organization';
   }
 
   private async resolveFreePlan(
     owner: EntitlementOwner,
     previousPlanKey: string | null,
   ): Promise<ServiceResult<EntitlementPlan>> {
-    let family: string | null = null;
+    let scope: string | null = null;
 
     if (previousPlanKey) {
       const previous = await this.getPlan(previousPlanKey);
       if (isFailure(previous)) return previous;
-      family = previous.data?.forAccountType ?? null;
+      scope = previous.data?.scope ?? null;
     }
 
     // Fallback only when the previous plan row disappeared: an organization
-    // always uses the manager family; a user defaults to the student tier.
-    if (!family) family = owner.type === 'org' ? ORGANIZATION_PLAN_FAMILY : 'student';
+    // downgrades to the free organization plan; a user to the free personal
+    // plan.
+    if (!scope) {
+      scope = owner.type === 'org' ? 'organization' : 'personal';
+    }
 
     const admin = this.createAdminClient();
-    // The catalog has at most one active free plan per family, but filter in
-    // JS instead of `.eq('for_account_type', null)` — Supabase would serialize
-    // a null filter as `= null` (the #148 footgun).
+    // One active free plan per scope. Read both and pick the scope in JS.
     const { data, error } = await admin
       .from('subscription_plans')
-      .select('key, for_account_type, price_monthly, is_active, sort_order')
+      .select('key, scope, price_monthly, is_active, sort_order')
       .eq('price_monthly', 0)
       .eq('is_active', true)
       .order('sort_order', { ascending: true });
 
     if (error) return toDbFailure(error);
 
-    const freePlan = dbRows(data).find((row) => row.for_account_type === family);
+    const freePlan = dbRows(data).find((row) => row.scope === scope);
     if (!freePlan) {
-      logError('billing.free_plan_missing', { family, ownerType: owner.type });
+      logError('billing.free_plan_missing', { scope, ownerType: owner.type });
       return failure('NOT_FOUND');
     }
 
     return success({
       key: freePlan.key,
-      forAccountType: freePlan.for_account_type,
+      scope: freePlan.scope,
       priceMonthly: freePlan.price_monthly ?? 0,
       isActive: freePlan.is_active ?? true,
     });
@@ -234,7 +236,7 @@ export class EntitlementService {
     const admin = this.createAdminClient();
     const { data, error } = await admin
       .from('subscription_plans')
-      .select('key, for_account_type, price_monthly, is_active')
+      .select('key, scope, price_monthly, is_active')
       .eq('key', planKey)
       .maybeSingle();
 
@@ -243,7 +245,7 @@ export class EntitlementService {
 
     return success({
       key: data.key,
-      forAccountType: data.for_account_type,
+      scope: data.scope,
       priceMonthly: data.price_monthly ?? 0,
       isActive: data.is_active ?? true,
     });

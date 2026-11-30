@@ -1,4 +1,5 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
+import { EntitlementResolver } from '@studiq/server/services/entitlement.resolver';
 import { invitationService } from '@studiq/server/services/invitation.service';
 import type { Database } from '@studiq/server/types/database';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
@@ -6,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { asJson } from '#test/helpers/json';
 import {
   cleanupOrganizationDeep,
+  seedGroupMembership,
   seedOrganization,
   seedOrgMembership,
 } from '#test/integration/helpers';
@@ -28,7 +30,16 @@ import { createTypedServiceClient } from '#test/integration/test-utils';
 const PASSWORD = 'Rls191Test!';
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
-const PUBLIC_TABLES = ['plan_features', 'plan_limits', 'subscription_plans'];
+// `entitlement_catalog` joined the public set in phase 4a: `PlanInfo.seatEligible`
+// embeds it from `plan_entitlements` on every plan read. `entitlement_flags`
+// joined in #1484: the public plan list drops a kill-switched surface key.
+const PUBLIC_TABLES = [
+  'entitlement_catalog',
+  'entitlement_flags',
+  'plan_entitlements',
+  'plan_limits',
+  'subscription_plans',
+];
 
 const tag = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -55,6 +66,24 @@ async function signIn(email: string): Promise<SupabaseClient<Database>> {
   const { error } = await client.auth.signInWithPassword({ email, password: PASSWORD });
   if (error) throw new Error(`signIn failed for ${email}: ${error.message}`);
   return client;
+}
+
+/** Resolve one caller's effective entitlements through its own RLS-bound session. */
+async function entitlementsFor(
+  session: SupabaseClient<Database>,
+  ctx: Pick<RequestContext, 'userId' | 'activeOrgId' | 'orgRoleId'>,
+): Promise<string[]> {
+  const resolver = new EntitlementResolver(() => Promise.resolve(session));
+  const resolved = await resolver.resolveEntitlements({
+    ...ctx,
+    accountType: AccountType.STUDENT,
+    traceId: 'rls-tenant-isolation',
+    url: '',
+    method: 'GET',
+    groupIds: [],
+    permissionScopes: {},
+  });
+  return resolved.entitlements;
 }
 
 /** `seedOrganization()` result, whose rows are untyped in helpers.ts. */
@@ -199,6 +228,13 @@ describe('RLS tenant isolation (#191)', () => {
       order_index: 0,
       points: 1,
     });
+
+    // The run targets the student: since 5e-2 (D-5e2-2) a Member reads a run
+    // only when it targets them (or they authored it / hold assignment.read),
+    // so the positive control below needs the target row.
+    await service
+      .from('assignment_targets')
+      .insert({ assignment_id: assignment.id, student_id: data.studentId });
 
     const { data: attempt, error: attemptError } = await service
       .from('quiz_attempts')
@@ -491,7 +527,7 @@ describe('RLS tenant isolation (#191)', () => {
 
     // Catalog data is readable by any signed-in user.
     const { data: flags, error: flagsError } = await studentSession
-      .from('feature_flags')
+      .from('entitlement_flags')
       .select('id');
     expect(flagsError).toBeNull();
     expect(flags?.length).toBeGreaterThan(0);
@@ -724,7 +760,7 @@ describe('RLS tenant isolation (#191)', () => {
     });
     expect(adminTargetError?.code).toBe('42501');
 
-    // ...nor mint any other invite (no member.manage, member role is not teacher).
+    // ...nor mint any other invite (no invitation authority on the member role).
     const { error: memberTargetError } = await studentSession.from('invitations').insert({
       email: `rls191-b1-member-${tag}@dev.local`,
       organization_id: orgA.orgId,
@@ -744,19 +780,58 @@ describe('RLS tenant isolation (#191)', () => {
     });
     expect(spoofError?.code).toBe('42501');
 
-    // The teacher flow may invite students (member role) only.
+    // 2b-5: the teacher flow is a CLASS invite now. An org invite is refused
+    // for a teacher (the teacher-role-name exception is deleted), while a
+    // class invite for a class they teach goes through `group.invite`.
+    const { data: taughtGroup, error: taughtGroupError } = await service
+      .from('groups')
+      .insert({ organization_id: orgA.orgId, name: `taught-${tag}` })
+      .select('id')
+      .single();
+    expect(taughtGroupError).toBeNull();
+    await seedGroupMembership({ groupId: taughtGroup!.id, userId: teacherId, role: 'teacher' });
+
+    const { error: teacherOrgError } = await teacherSession.from('invitations').insert({
+      email: `rls191-b1-teacher-${tag}@dev.local`,
+      organization_id: orgA.orgId,
+      inviter_id: teacherId,
+      target_org_role_id: orgA.memberRoleId,
+      expires_at: expiry,
+    });
+    expect(teacherOrgError?.code).toBe('42501');
+
     const { data: teacherInvite, error: teacherInviteError } = await teacherSession
       .from('invitations')
       .insert({
-        email: `rls191-b1-teacher-${tag}@dev.local`,
+        email: `rls191-b1-teacher-class-${tag}@dev.local`,
         organization_id: orgA.orgId,
         inviter_id: teacherId,
         target_org_role_id: orgA.memberRoleId,
+        group_id: taughtGroup!.id,
+        target_group_role: 'member',
         expires_at: expiry,
       })
       .select('id, token')
       .single();
     expect(teacherInviteError).toBeNull();
+
+    // ...and not for a class they do not teach (a second, untaught group).
+    const { data: otherGroup, error: otherGroupError } = await service
+      .from('groups')
+      .insert({ organization_id: orgA.orgId, name: `untaught-${tag}` })
+      .select('id')
+      .single();
+    expect(otherGroupError).toBeNull();
+    const { error: teacherOtherClassError } = await teacherSession.from('invitations').insert({
+      email: `rls191-b1-teacher-other-${tag}@dev.local`,
+      organization_id: orgA.orgId,
+      inviter_id: teacherId,
+      target_org_role_id: orgA.memberRoleId,
+      group_id: otherGroup!.id,
+      target_group_role: 'member',
+      expires_at: expiry,
+    });
+    expect(teacherOtherClassError?.code).toBe('42501');
 
     const { error: teacherAdminError } = await teacherSession.from('invitations').insert({
       email: `rls191-b1-teacher-admin-${tag}@dev.local`,
@@ -930,7 +1005,7 @@ describe('RLS tenant isolation (#191)', () => {
   it('seat pools/assignments: members read their own seat but cannot write (B4)', async () => {
     const { data: pool, error: poolCreateError } = await service
       .from('org_seat_pools')
-      .insert({ organization_id: orgA.orgId, plan_key: 'hub', total: 5, assigned: 0 })
+      .insert({ organization_id: orgA.orgId, plan_key: 'ai_pro', total: 5, assigned: 0 })
       .select('id')
       .single();
     expect(poolCreateError).toBeNull();
@@ -945,7 +1020,7 @@ describe('RLS tenant isolation (#191)', () => {
 
     const { error: memberPoolError } = await studentSession.from('org_seat_pools').insert({
       organization_id: orgA.orgId,
-      plan_key: 'campus',
+      plan_key: 'ai_max',
       total: 3,
       assigned: 0,
     });
@@ -969,7 +1044,7 @@ describe('RLS tenant isolation (#191)', () => {
     // Managers can still create pools.
     const { error: managerPoolError } = await adminSession.from('org_seat_pools').insert({
       organization_id: orgA.orgId,
-      plan_key: 'campus',
+      plan_key: 'ai_lite',
       total: 3,
       assigned: 0,
     });
@@ -995,7 +1070,7 @@ describe('RLS tenant isolation (#191)', () => {
 
     const { error: permError } = await studentSession.from('org_role_permissions').insert({
       org_role_id: orgA.memberRoleId,
-      permission_name: 'deck.update',
+      permission_key: 'deck.update',
       scope: 'organization',
     });
     expect(permError?.code).toBe('42501');
@@ -1028,7 +1103,11 @@ describe('RLS tenant isolation (#191)', () => {
     });
     expect(selfJoinError?.code).toBe('42501');
 
-    // Teachers hold group.manage and still manage rosters.
+    // A teacher of this group manages its roster. `group.member.manage` at
+    // `group` scope reaches only classes the caller teaches (ADR-0015 §4.3), so
+    // the row is what decides — a Teacher-role holder who does not teach this
+    // class is refused just below.
+    await seedGroupMembership({ groupId: group!.id, userId: teacherId, role: 'teacher' });
     const { error: teacherGroupError } = await teacherSession.from('group_members').insert({
       group_id: group!.id,
       user_id: studentId,
@@ -1036,8 +1115,26 @@ describe('RLS tenant isolation (#191)', () => {
     });
     expect(teacherGroupError).toBeNull();
 
-    // Managers hold member.manage: they may create roles, but a system role's
-    // identity is immutable (the manager helper keys on the `admin` name).
+    // The same Teacher role on a class it does not teach: `group` scope is not
+    // an org-wide roster grant.
+    const { data: otherGroup } = await service
+      .from('groups')
+      .insert({
+        organization_id: orgA.orgId,
+        name: `rls191-group-other-${tag}`,
+        description: null,
+        is_default: false,
+      })
+      .select('id')
+      .single();
+    const { error: teacherOtherGroupError } = await teacherSession.from('group_members').insert({
+      group_id: otherGroup!.id,
+      user_id: studentId,
+      role: 'member',
+    });
+    expect(teacherOtherGroupError?.code).toBe('42501');
+
+    // Admins may create roles, but a system role's identity is immutable.
     const { error: managerRoleError } = await adminSession.from('org_roles').insert({
       organization_id: orgA.orgId,
       name: `rls191-custom-manager-${tag}`,
@@ -1055,11 +1152,11 @@ describe('RLS tenant isolation (#191)', () => {
     expect(renameSystemError?.code).toBe('42501');
   });
 
-  it('a seated custom role cannot resolve manager authority (RLS mirrors FeatureResolver)', async () => {
-    // A custom role from the role builder has ZERO org_role_features rows, so
-    // the org-plan fallback used to grant every plan capability. FeatureResolver
-    // strips ADMIN_ONLY_FEATURES (org.manage/member.manage/role.builder) for a
-    // seated non-admin role; RLS must not be wider (review-1-r2 B1).
+  it('a seated custom role resolves the seat plan, not management authority (RLS mirrors FeatureResolver)', async () => {
+    // A custom role is on the `none` profile, so the org-plan fallback used to
+    // grant every plan capability. Under D38 the seat grants its own keys: the
+    // AI Max licence carries `ai.chat` only, and the org ceiling does not
+    // filter it (review-1-r2 B1).
     const seatedEmail = `rls191-seated-custom-${tag}@dev.local`;
     const unseatedEmail = `rls191-unseated-custom-${tag}@dev.local`;
 
@@ -1076,16 +1173,18 @@ describe('RLS tenant isolation (#191)', () => {
       .single();
     expect(customRoleError).toBeNull();
 
-    const { count: roleFeatureCount } = await service
-      .from('org_role_features')
-      .select('id', { count: 'exact', head: true })
-      .eq('org_role_id', customRole!.id);
-    expect(roleFeatureCount).toBe(0);
-
     const seatedCustomId = await createUser(seatedEmail, 'student', 'seated-custom');
     const unseatedCustomId = await createUser(unseatedEmail, 'student', 'unseated-custom');
 
     try {
+      // The seat licence is the purchase: it grants its own keys without the
+      // org ceiling filtering them (D38).
+      const { error: planError } = await service
+        .from('organizations')
+        .update({ plan: 'hub' })
+        .eq('id', orgA.orgId);
+      expect(planError).toBeNull();
+
       for (const userId of [seatedCustomId, unseatedCustomId]) {
         await seedOrgMembership({
           organizationId: orgA.orgId,
@@ -1096,7 +1195,7 @@ describe('RLS tenant isolation (#191)', () => {
 
       const { data: pool, error: poolError } = await service
         .from('org_seat_pools')
-        .insert({ organization_id: orgA.orgId, plan_key: 'master', total: 5, assigned: 0 })
+        .insert({ organization_id: orgA.orgId, plan_key: 'ai_max', total: 5, assigned: 0 })
         .select('id')
         .single();
       expect(poolError).toBeNull();
@@ -1111,23 +1210,25 @@ describe('RLS tenant isolation (#191)', () => {
       const unseatedSession = await signIn(unseatedEmail);
       const seatedSession = await signIn(seatedEmail);
 
-      // Control: a NON-seated custom role keeps today's plan entitlements.
-      const { data: unseatedManager } = await unseatedSession.rpc('rls_caller_is_org_manager', {
-        p_organization_id: orgA.orgId,
+      // Control: a NON-seated custom role is on the `none` profile, so it holds
+      // no plan entitlement at all (ADR-0015 §5.3, D6).
+      const unseatedEntitlements = await entitlementsFor(unseatedSession, {
+        userId: unseatedCustomId,
+        activeOrgId: orgA.orgId,
+        orgRoleId: customRole!.id,
       });
-      expect(unseatedManager).toBe(true);
+      expect(unseatedEntitlements).toEqual([]);
 
-      const { data: unseatedGroupManage } = await unseatedSession.rpc(
-        'rls_caller_has_org_feature',
-        { p_organization_id: orgA.orgId, p_feature: 'group.manage' },
-      );
-      expect(unseatedGroupManage).toBe(true);
-
-      // A seat must not add management authority the app withholds.
-      const { data: seatedManager } = await seatedSession.rpc('rls_caller_is_org_manager', {
-        p_organization_id: orgA.orgId,
+      // The `none` profile grants nothing, so the AI Max licence's own key
+      // (`ai.chat`) can only arrive through the seat, and it is not intersected
+      // with the Hub ceiling (D38).
+      const seatedEntitlements = await entitlementsFor(seatedSession, {
+        userId: seatedCustomId,
+        activeOrgId: orgA.orgId,
+        orgRoleId: customRole!.id,
       });
-      expect(seatedManager).toBe(false);
+      expect(seatedEntitlements).toEqual(['ai.chat']);
+      expect(seatedEntitlements).not.toContain('branding');
 
       // Peer promotion is filtered out by the org_members UPDATE policy.
       const { data: promoted, error: promoteError } = await seatedSession
@@ -1164,17 +1265,12 @@ describe('RLS tenant isolation (#191)', () => {
         user_id: seatedCustomId,
       });
       expect(selfSeatError?.code).toBe('42501');
-
-      // The system admin role is untouched by the seat carve-out.
-      const { data: adminManager } = await adminSession.rpc('rls_caller_is_org_manager', {
-        p_organization_id: orgA.orgId,
-      });
-      expect(adminManager).toBe(true);
     } finally {
       await service.from('org_seat_assignments').delete().eq('organization_id', orgA.orgId);
       await service.from('org_seat_pools').delete().eq('organization_id', orgA.orgId);
       await service.from('org_members').delete().in('user_id', [seatedCustomId, unseatedCustomId]);
       await service.from('org_roles').delete().eq('id', customRole!.id);
+      await service.from('organizations').update({ plan: 'launch' }).eq('id', orgA.orgId);
       for (const userId of [seatedCustomId, unseatedCustomId]) {
         await service.auth.admin.deleteUser(userId).catch(() => {});
       }
@@ -1182,19 +1278,25 @@ describe('RLS tenant isolation (#191)', () => {
   });
 
   it('a seated custom role resolves the SEAT plan, not the org plan (review-2-r3 B1)', async () => {
-    // Zero-`org_role_features` custom role in a `launch` org (group.manage) with
-    // a `pro` seat (advanced.stats, NO group.manage). FeatureResolver resolves a
-    // seated actor against the seat plan only, so RLS must agree; before the r4
-    // fix the org-plan fallback still granted group.manage through PostgREST.
+    // A `none`-profile custom role in a `hub` org with an AI Max seat. The
+    // resolver must use the seat plan for the seated actor; before the r4 fix
+    // the org-plan fallback still granted the org plan through PostgREST. The
+    // seat grants its own `ai.chat` (D38), and `none` alone grants nothing, so
+    // the key can only arrive through the seat.
     const seatedEmail = `rls191-seat-plan-${tag}@dev.local`;
     const controlEmail = `rls191-seat-plan-control-${tag}@dev.local`;
 
-    const { data: orgPlan } = await service
+    const { data: orgPlanBefore } = await service
       .from('organizations')
       .select('plan')
       .eq('id', orgA.orgId)
       .single();
-    expect(orgPlan?.plan).toBe('launch');
+    expect(orgPlanBefore?.plan).toBe('launch');
+    const { error: planError } = await service
+      .from('organizations')
+      .update({ plan: 'hub' })
+      .eq('id', orgA.orgId);
+    expect(planError).toBeNull();
 
     const { data: customRole, error: customRoleError } = await service
       .from('org_roles')
@@ -1223,7 +1325,7 @@ describe('RLS tenant isolation (#191)', () => {
 
       const { data: pool, error: poolError } = await service
         .from('org_seat_pools')
-        .insert({ organization_id: orgA.orgId, plan_key: 'pro', total: 1, assigned: 0 })
+        .insert({ organization_id: orgA.orgId, plan_key: 'ai_max', total: 1, assigned: 0 })
         .select('id')
         .single();
       expect(poolError).toBeNull();
@@ -1246,20 +1348,16 @@ describe('RLS tenant isolation (#191)', () => {
       const seatedSession = await signIn(seatedEmail);
       const controlSession = await signIn(controlEmail);
 
-      // `pro` has no group.manage, `launch` does: RLS must follow the seat plan.
-      const { data: seatedGroupManage } = await seatedSession.rpc('rls_caller_has_org_feature', {
-        p_organization_id: orgA.orgId,
-        p_feature: 'group.manage',
+      // Resolution must follow the seat plan: the `none` profile grants
+      // nothing, so the licence's own `ai.chat` can only arrive through the
+      // seat branch (D38), and the org-scope `branding` stays denied.
+      const seatedEntitlements = await entitlementsFor(seatedSession, {
+        userId: seatedId,
+        activeOrgId: orgA.orgId,
+        orgRoleId: customRole!.id,
       });
-      expect(seatedGroupManage).toBe(false);
-
-      // ...and it must be reading the seat plan, not just denying everything:
-      // `pro` has advanced.stats, `launch` does not.
-      const { data: seatedAdvancedStats } = await seatedSession.rpc('rls_caller_has_org_feature', {
-        p_organization_id: orgA.orgId,
-        p_feature: 'advanced.stats',
-      });
-      expect(seatedAdvancedStats).toBe(true);
+      expect(seatedEntitlements).toEqual(['ai.chat']);
+      expect(seatedEntitlements).not.toContain('branding');
 
       // The app denies group creation for this user; PostgREST must too.
       const { error: groupInsertError } = await seatedSession
@@ -1284,20 +1382,16 @@ describe('RLS tenant isolation (#191)', () => {
       expect(groupsReadError).toBeNull();
       expect(readableGroups?.length ?? 0).toBeGreaterThan(0);
 
-      // Unseated custom roles keep the org-plan fallback.
-      const { data: controlGroupManage } = await controlSession.rpc('rls_caller_has_org_feature', {
-        p_organization_id: orgA.orgId,
-        p_feature: 'group.manage',
+      // An unseated custom role is on the `none` profile and holds nothing.
+      const controlEntitlements = await entitlementsFor(controlSession, {
+        userId: controlId,
+        activeOrgId: orgA.orgId,
+        orgRoleId: customRole!.id,
       });
-      expect(controlGroupManage).toBe(true);
+      expect(controlEntitlements).toEqual([]);
 
-      const { data: controlAdvancedStats } = await controlSession.rpc(
-        'rls_caller_has_org_feature',
-        { p_organization_id: orgA.orgId, p_feature: 'advanced.stats' },
-      );
-      expect(controlAdvancedStats).toBe(false);
-
-      // Losing the seat restores the org-plan fallback for the same user.
+      // Losing the seat leaves the same user with nothing: the seat plan, not
+      // the org plan, was the only entitlement source.
       const { error: unassignError } = await service
         .from('org_seat_assignments')
         .delete()
@@ -1305,16 +1399,18 @@ describe('RLS tenant isolation (#191)', () => {
         .eq('user_id', seatedId);
       expect(unassignError).toBeNull();
 
-      const { data: unseatedGroupManage } = await seatedSession.rpc('rls_caller_has_org_feature', {
-        p_organization_id: orgA.orgId,
-        p_feature: 'group.manage',
+      const afterUnseat = await entitlementsFor(seatedSession, {
+        userId: seatedId,
+        activeOrgId: orgA.orgId,
+        orgRoleId: customRole!.id,
       });
-      expect(unseatedGroupManage).toBe(true);
+      expect(afterUnseat).toEqual([]);
     } finally {
       await service.from('org_seat_assignments').delete().eq('organization_id', orgA.orgId);
       await service.from('org_seat_pools').delete().eq('organization_id', orgA.orgId);
       await service.from('org_members').delete().in('user_id', [seatedId, controlId]);
       await service.from('org_roles').delete().eq('id', customRole!.id);
+      await service.from('organizations').update({ plan: 'launch' }).eq('id', orgA.orgId);
       for (const userId of [seatedId, controlId]) {
         await service.auth.admin.deleteUser(userId).catch(() => {});
       }
@@ -1332,7 +1428,7 @@ describe('RLS tenant isolation (#191)', () => {
     try {
       const { data: pool, error: poolError } = await service
         .from('org_seat_pools')
-        .insert({ organization_id: orgA.orgId, plan_key: 'pro', total: 5, assigned: 0 })
+        .insert({ organization_id: orgA.orgId, plan_key: 'ai_max', total: 5, assigned: 0 })
         .select('id')
         .single();
       expect(poolError).toBeNull();
@@ -1424,74 +1520,41 @@ describe('RLS tenant isolation (#191)', () => {
     expect(memberError?.code).toBe('23514');
   });
 
-  it('internal role-authority RPCs are service-role only, RLS wrappers work (function ACL)', async () => {
-    for (const [fn, invoke] of [
-      [
-        'has_org_feature',
-        () =>
-          studentSession.rpc('has_org_feature', {
-            p_actor: studentId,
-            p_organization_id: orgA.orgId,
-            p_feature: 'member.manage',
-          }),
-      ],
-      [
-        'is_org_manager',
-        () =>
-          studentSession.rpc('is_org_manager', {
-            p_actor: studentId,
-            p_organization_id: orgA.orgId,
-          }),
-      ],
-      [
-        'can_assign_org_role',
-        () =>
-          studentSession.rpc('can_assign_org_role', {
-            p_actor: studentId,
-            p_role_id: orgA.adminRoleId,
-          }),
-      ],
-    ] as const) {
-      const { data, error } = await invoke();
-      expect(error?.code, `${fn} must not be executable by authenticated`).toBe('42501');
-      expect(data).toBeNull();
-    }
+  it('internal role-authority RPCs are service-role only, the assign wrapper works (function ACL)', async () => {
+    // The actor-parameterized capability twins are internal: only the
+    // `rls_caller_*` wrapper may be executed by `authenticated`.
+    const { data: actorParam, error: actorParamError } = await studentSession.rpc(
+      'can_assign_org_role',
+      { p_actor: studentId, p_role_id: orgA.adminRoleId },
+    );
+    expect(actorParamError?.code).toBe('42501');
+    expect(actorParam).toBeNull();
 
-    // The wrappers ARE granted and reflect the caller's role.
-    const { data: studentManager } = await studentSession.rpc('rls_caller_is_org_manager', {
-      p_organization_id: orgA.orgId,
-    });
-    expect(studentManager).toBe(false);
-    const { data: adminManager } = await adminSession.rpc('rls_caller_is_org_manager', {
-      p_organization_id: orgA.orgId,
-    });
-    expect(adminManager).toBe(true);
-
+    // The wrapper IS granted and reflects the caller's role.
     const { data: studentCanAssign } = await studentSession.rpc('rls_caller_can_assign_org_role', {
       p_role_id: orgA.adminRoleId,
     });
     expect(studentCanAssign).toBe(false);
+    // 2b-5: the teacher-role-name exception is deleted — a Teacher may not
+    // grant even the member role through an org invite any more (the
+    // classroom path is a class invite gated on `group.invite`).
     const { data: teacherCanAssignMember } = await teacherSession.rpc(
       'rls_caller_can_assign_org_role',
       { p_role_id: orgA.memberRoleId },
     );
-    expect(teacherCanAssignMember).toBe(true);
+    expect(teacherCanAssignMember).toBe(false);
     const { data: teacherCanAssignAdmin } = await teacherSession.rpc(
       'rls_caller_can_assign_org_role',
       { p_role_id: orgA.adminRoleId },
     );
     expect(teacherCanAssignAdmin).toBe(false);
-
-    const { data: teacherGroupManage } = await teacherSession.rpc('rls_caller_has_org_feature', {
-      p_organization_id: orgA.orgId,
-      p_feature: 'group.manage',
-    });
-    expect(teacherGroupManage).toBe(true);
-    const { data: studentGroupManage } = await studentSession.rpc('rls_caller_has_org_feature', {
-      p_organization_id: orgA.orgId,
-      p_feature: 'group.manage',
-    });
-    expect(studentGroupManage).toBe(false);
+    // The manager half now resolves from `org.invitation.manage`, which the
+    // Admin role holds at organization scope.
+    const { data: adminCanAssignMember } = await adminSession.rpc(
+      'rls_caller_can_assign_org_role',
+      { p_role_id: orgA.memberRoleId },
+    );
+    expect(adminCanAssignMember).toBe(true);
   });
 
   it('a signed-in user with no organization can still use personal flashcards', async () => {
@@ -1536,7 +1599,7 @@ describe('RLS tenant isolation (#191)', () => {
     expect(anonError?.code).toBe('42501');
 
     // authenticated cannot execute the service-role-only plan function.
-    const { error: planError } = await studentSession.rpc('apply_org_plan', {
+    const { error: planError } = await studentSession.rpc('change_org_plan', {
       p_org_id: orgA.orgId,
       p_plan: 'hub',
     });

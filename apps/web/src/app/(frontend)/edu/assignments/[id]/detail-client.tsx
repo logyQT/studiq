@@ -27,6 +27,7 @@ import {
   CardTitle,
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -52,10 +53,11 @@ import { useParams, useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { AssignmentNotFound } from '@/components/edu/assignment-not-found';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { useOrgs } from '@/hooks/use-orgs';
-import { ApiError, apiPost, apiPut } from '@/lib/api';
+import { ApiError, apiPatch, apiPost, apiPut } from '@/lib/api';
 import { translateErrorCode } from '@/lib/error-messages';
 import { createPendingSave, publishWithPendingTargets } from '@/lib/assignment-publish';
 import { dbToDatetimeLocal } from '@/lib/datetime';
@@ -65,7 +67,7 @@ interface AssignmentDetail {
   id: string;
   title: string;
   description: string | null;
-  status: 'draft' | 'published';
+  status: 'draft' | 'published' | 'cancelled';
   deadline: string | null;
   start_time: string | null;
   quiz_id: string | null;
@@ -79,10 +81,19 @@ interface AssignmentDetail {
   total_points: number;
   /** R3: this run holds its items from every student in the organisation. */
   seal_org_wide: boolean;
+  /** R8: this run leaves out items a student has already seen. Off is the default. */
+  unseen_only: boolean;
   /** Written by the durable close (R7/R12); a later clock change does not reopen it. */
   closed_at: string | null;
   /** Cross-class forecast, computed for a draft only (the composer is the only reader). */
   exposure?: { openItemCount: number; outsideStudentCount: number };
+  /** R8: per targeted class, what it has already seen a key for. Draft only, counts only. */
+  preExposure?: Array<{
+    groupId: string | null;
+    studentId: string | null;
+    seenItemCount: number;
+    seenStudentCount: number;
+  }>;
   created_at: string;
   assignment_targets?: Array<{ group_id: string | null; student_id: string | null }>;
   assignment_questions: Array<{
@@ -93,6 +104,8 @@ interface AssignmentDetail {
     /** R10: kept back from the cohort review until released. */
     withhold_from_review: boolean;
     released_at: string | null;
+    /** R9: graded even though the class already saw the key. */
+    taught_item: boolean;
     question: {
       id: string;
       content: string;
@@ -140,14 +153,100 @@ function arrayMove<T>(arr: T[], from: number, to: number): T[] {
   return copy;
 }
 
+interface ExposureLedger {
+  itemId: string;
+  preExposedCount: number;
+  groups: Array<{ id: string; name: string }>;
+  events: Array<{
+    studentId: string;
+    studentName: string | null;
+    seenCorrect: boolean;
+    createdAt: string;
+    groupIds: string[];
+  }>;
+}
+
+/**
+ * The staff view of one item's exposure ledger (R8): who already saw the key, when, and in which
+ * class. It renders no key material — the teacher reading it is deciding whether to declare the
+ * item taught, not reviewing it.
+ */
+function ExposureLedgerDialog({ questionId }: { questionId: string }) {
+  const t = useTranslations('EduAssignmentDetailPage');
+  const [open, setOpen] = useState(false);
+  const { data, isLoading } = useApiQuery<ExposureLedger>({
+    queryKey: questionKeys.ledger(questionId),
+    url: `/api/v1/questions/${questionId}/ledger`,
+    enabled: open,
+  });
+  const groupNames = new Map((data?.groups ?? []).map((group) => [group.id, group.name]));
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <Button variant="ghost" size="sm" className="shrink-0" onClick={() => setOpen(true)}>
+        {t('ledger')}
+      </Button>
+      <DialogContent aria-describedby={undefined} className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{t('ledger')}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            {t('ledger_count', { count: data?.preExposedCount ?? 0 })}
+          </p>
+          {isLoading ? (
+            <div className="h-16 bg-muted animate-pulse rounded" />
+          ) : (data?.events.length ?? 0) === 0 ? (
+            <p className="text-sm">{t('ledger_empty')}</p>
+          ) : (
+            <ul className="space-y-2 max-h-80 overflow-y-auto">
+              {data?.events.map((event) => {
+                const classes = event.groupIds.flatMap((groupId) => {
+                  const name = groupNames.get(groupId);
+                  return name ? [name] : [];
+                });
+                const detail = [
+                  ...(event.seenCorrect ? [t('ledger_saw_answer')] : []),
+                  ...classes,
+                ].join(' · ');
+
+                return (
+                  <li
+                    key={`${event.studentId}-${event.createdAt}`}
+                    className="rounded-md border p-2 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium">
+                        {event.studentName ?? t('unknown_student')}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {new Date(event.createdAt).toLocaleString()}
+                      </span>
+                    </div>
+                    {detail && <p className="text-xs text-muted-foreground">{detail}</p>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function SortableQuestionRow({
   question,
   index,
   onRemove,
+  onToggleTaught,
+  taughtLabel,
 }: {
   question: AssignmentDetail['assignment_questions'][number];
   index: number;
   onRemove: () => void;
+  onToggleTaught: (taught: boolean) => void;
+  taughtLabel: string;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: question.id,
@@ -183,6 +282,15 @@ function SortableQuestionRow({
       <span className="text-sm text-muted-foreground shrink-0 whitespace-nowrap">
         {question.points} pts
       </span>
+      <label className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
+        <input
+          type="checkbox"
+          checked={question.taught_item}
+          onChange={(event) => onToggleTaught(event.target.checked)}
+        />
+        {taughtLabel}
+      </label>
+      <ExposureLedgerDialog questionId={question.question_id} />
       <button
         type="button"
         className="text-muted-foreground hover:text-destructive transition-colors shrink-0"
@@ -265,6 +373,9 @@ export default function AssignmentDetailClient() {
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [extendOpen, setExtendOpen] = useState(false);
+  const [extendDeadline, setExtendDeadline] = useState('');
 
   const deleteMutation = useApiMutation<void, void>({
     mutationFn: async () => {
@@ -287,9 +398,20 @@ export default function AssignmentDetailClient() {
     invalidateKeys: [assignmentKeys.detail(id), assignmentKeys.all],
   });
 
+  const cancelMutation = useApiMutation<unknown, void>({
+    mutationFn: () => apiPost<unknown>(`/api/v1/teacher/assignments/${id}/cancel`, undefined),
+    invalidateKeys: [assignmentKeys.detail(id), assignmentKeys.all],
+  });
+
+  const extendMutation = useApiMutation<unknown, { closesAt: string }>({
+    mutationFn: (vars) =>
+      apiPost<unknown>(`/api/v1/teacher/assignments/${id}/extend`, { closesAt: vars.closesAt }),
+    invalidateKeys: [assignmentKeys.detail(id), assignmentKeys.all],
+  });
+
   const withholdMutation = useApiMutation<unknown, { questionId: string; withheld: boolean }>({
     mutationFn: (vars) =>
-      apiPut<unknown>(`/api/v1/teacher/assignments/${id}/questions/${vars.questionId}/review`, {
+      apiPut<unknown>(`/api/v1/teacher/assignments/${id}/questions/${vars.questionId}/flags`, {
         withheld: vars.withheld,
       }),
     invalidateKeys: [assignmentKeys.detail(id)],
@@ -303,6 +425,18 @@ export default function AssignmentDetailClient() {
         `/api/v1/teacher/assignments/${id}/questions/${questionId}/release`,
         undefined,
       ),
+    invalidateKeys: [assignmentKeys.detail(id)],
+    onError: (error) =>
+      toast.error(translateErrorCode(tErrors, error instanceof ApiError ? error.code : null)),
+  });
+
+  // R9: a taught item is graded even though the class already saw it. Declared on a draft, where
+  // the publish warning shows what was pre-exposed; the flag is frozen at publish.
+  const taughtMutation = useApiMutation<unknown, { questionId: string; taught: boolean }>({
+    mutationFn: (vars) =>
+      apiPatch<unknown>(`/api/v1/teacher/assignments/${id}/questions/${vars.questionId}/flags`, {
+        taught: vars.taught,
+      }),
     invalidateKeys: [assignmentKeys.detail(id)],
     onError: (error) =>
       toast.error(translateErrorCode(tErrors, error instanceof ApiError ? error.code : null)),
@@ -414,6 +548,30 @@ export default function AssignmentDetailClient() {
       );
     }
     setCloseOpen(false);
+  };
+
+  const handleCancel = async () => {
+    try {
+      await cancelMutation.mutateAsync(undefined);
+      void refetch();
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError ? translateErrorCode(tErrors, error.code) : t('cancel_failed'),
+      );
+    }
+    setCancelOpen(false);
+  };
+
+  const handleExtend = async () => {
+    try {
+      await extendMutation.mutateAsync({ closesAt: new Date(extendDeadline).toISOString() });
+      void refetch();
+      setExtendOpen(false);
+    } catch (error) {
+      toast.error(
+        error instanceof ApiError ? translateErrorCode(tErrors, error.code) : t('extend_failed'),
+      );
+    }
   };
 
   const addQuestionsMutation = useApiMutation<unknown, { questionIds: string[] }>({
@@ -544,11 +702,12 @@ export default function AssignmentDetailClient() {
   }
 
   if (!assignment) {
-    return <div className="p-6 text-center text-muted-foreground">{t('not_found')}</div>;
+    return <AssignmentNotFound />;
   }
 
   const isDraft = assignment.status === 'draft';
   const isPublished = assignment.status === 'published';
+  const isCancelled = assignment.status === 'cancelled';
   const isLiveRun =
     isPublished && (!assignment.start_time || new Date(assignment.start_time) <= new Date());
   const isClosed =
@@ -559,6 +718,13 @@ export default function AssignmentDetailClient() {
   const questions = localQuestions ?? [];
   const exposure = assignment.exposure;
   const exposureOpen = (exposure?.openItemCount ?? 0) > 0 && !sealOrgWide;
+
+  // R8: only the classes that actually lost items need a line; a zero is not information.
+  const preExposed = (assignment.preExposure ?? []).filter((target) => target.seenItemCount > 0);
+  const targetLabel = (target: { groupId: string | null; studentId: string | null }) =>
+    target.groupId
+      ? (groupOptions.find((group) => group.value === target.groupId)?.label ?? '')
+      : (studentOptions.find((student) => student.value === target.studentId)?.label ?? '');
   // Publish validates all of this server-side; the composer states it up front so the button
   // cannot silently do nothing.
   // An audience and at least one item are what the composer can require up front; the deadline is
@@ -580,14 +746,22 @@ export default function AssignmentDetailClient() {
             <h1 className="text-2xl font-bold tracking-tight">{assignment.title}</h1>
             <span
               className={`text-xs font-medium px-2 py-0.5 rounded-full ${
-                isClosed
-                  ? 'bg-gray-100 text-gray-700 dark:bg-gray-900/30 dark:text-gray-400'
-                  : isPublished
-                    ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-                    : 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'
+                isCancelled
+                  ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+                  : isClosed
+                    ? 'bg-gray-100 text-gray-700 dark:bg-gray-900/30 dark:text-gray-400'
+                    : isPublished
+                      ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
+                      : 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400'
               }`}
             >
-              {isClosed ? t('closed') : isPublished ? t('published') : t('draft')}
+              {isCancelled
+                ? t('cancelled')
+                : isClosed
+                  ? t('closed')
+                  : isPublished
+                    ? t('published')
+                    : t('draft')}
             </span>
             {assignment.quiz_id && (
               <Link
@@ -602,7 +776,7 @@ export default function AssignmentDetailClient() {
             <p className="text-sm text-muted-foreground mt-2">{assignment.description}</p>
           )}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           {isDraft && (
             <>
               <Link href={`/edu/assignments/${id}/edit`}>
@@ -614,6 +788,15 @@ export default function AssignmentDetailClient() {
                 <Trash2 className="w-4 h-4 mr-1" /> {t('delete')}
               </Button>
             </>
+          )}
+          {/* A published run's window can still be corrected (#1191): the deadline may move, the
+              item set may not (R13), and ending it now stays the Close action. */}
+          {isPublished && !isClosed && !isCancelled && (
+            <Link href={`/edu/assignments/${id}/edit`}>
+              <Button variant="outline" size="sm">
+                <Edit className="w-4 h-4 mr-1" /> {t('edit')}
+              </Button>
+            </Link>
           )}
           {isPublished && (
             <Link href={`/edu/assignments/${id}/results`}>
@@ -640,8 +823,27 @@ export default function AssignmentDetailClient() {
             </Button>
           )}
           {isPublished && isLiveRun && !isClosed && (
-            <Button variant="outline" size="sm" onClick={() => setCloseOpen(true)}>
-              {t('close')}
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setExtendDeadline(
+                    assignment.deadline ? dbToDatetimeLocal(assignment.deadline) : '',
+                  );
+                  setExtendOpen(true);
+                }}
+              >
+                {t('extend')}
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setCloseOpen(true)}>
+                {t('close')}
+              </Button>
+            </>
+          )}
+          {isPublished && !isClosed && (
+            <Button variant="destructive" size="sm" onClick={() => setCancelOpen(true)}>
+              {t('cancel')}
             </Button>
           )}
         </div>
@@ -707,6 +909,10 @@ export default function AssignmentDetailClient() {
                         removeQuestionMutation.mutate(aq.question_id);
                         setLocalQuestions((prev) => (prev ?? []).filter((q) => q.id !== aq.id));
                       }}
+                      onToggleTaught={(taught) =>
+                        taughtMutation.mutate({ questionId: aq.question_id, taught })
+                      }
+                      taughtLabel={t('taught_item')}
                     />
                   ))}
                 </SortableContext>
@@ -728,6 +934,11 @@ export default function AssignmentDetailClient() {
                     {aq.withhold_from_review && (
                       <Badge variant="secondary" className="shrink-0">
                         {aq.released_at ? t('released_to_review') : t('held_back')}
+                      </Badge>
+                    )}
+                    {aq.taught_item && (
+                      <Badge variant="secondary" className="shrink-0">
+                        {t('taught_item')}
                       </Badge>
                     )}
                   </div>
@@ -758,6 +969,7 @@ export default function AssignmentDetailClient() {
                         {t('release')}
                       </Button>
                     ) : null}
+                    <ExposureLedgerDialog questionId={aq.question_id} />
                     <span className="text-sm text-muted-foreground">
                       {t('pts', { count: aq.points })}
                     </span>
@@ -1084,6 +1296,34 @@ export default function AssignmentDetailClient() {
                 </div>
               </div>
 
+              {preExposed.length > 0 && (
+                <div
+                  role="note"
+                  data-testid="pre-exposure-warning"
+                  className="space-y-1 rounded-md border px-3 py-2 text-sm"
+                >
+                  <p className="font-medium">{t('pre_exposure_title')}</p>
+                  <ul className="list-disc space-y-1 pl-5">
+                    {preExposed.map((target) => (
+                      <li key={target.groupId ?? target.studentId}>
+                        {t('pre_exposure_row', {
+                          target: targetLabel(target),
+                          items: target.seenItemCount,
+                          students: target.seenStudentCount,
+                        })}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="text-xs text-muted-foreground">
+                    {t(
+                      assignment.unseen_only
+                        ? 'pre_exposure_hint_excluded'
+                        : 'pre_exposure_hint_kept',
+                    )}
+                  </p>
+                </div>
+              )}
+
               {exposureOpen && (
                 <div
                   role="note"
@@ -1175,6 +1415,59 @@ export default function AssignmentDetailClient() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <AlertDialog open={cancelOpen} onOpenChange={setCancelOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('cancel_confirm_title')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('cancel_confirm_desc')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={cancelMutation.isPending}>
+              {t('common_cancel')}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={cancelMutation.isPending}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleCancel();
+              }}
+              className="bg-destructive text-destructive-foreground"
+            >
+              {cancelMutation.isPending ? t('cancelling') : t('cancel')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <Dialog open={extendOpen} onOpenChange={setExtendOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('extend_title')}</DialogTitle>
+            <DialogDescription>{t('extend_hint')}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="extend-deadline">{t('extend_new_deadline')}</Label>
+            <Input
+              id="extend-deadline"
+              type="datetime-local"
+              value={extendDeadline}
+              onChange={(e) => setExtendDeadline(e.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExtendOpen(false)}>
+              {t('common_cancel')}
+            </Button>
+            <Button
+              disabled={extendMutation.isPending || !extendDeadline}
+              onClick={() => void handleExtend()}
+            >
+              {extendMutation.isPending ? t('extending') : t('extend')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>

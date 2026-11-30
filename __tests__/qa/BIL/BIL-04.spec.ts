@@ -3,7 +3,8 @@ import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
 
 /**
- * BIL-04 — a manager buys the organization plan from `/pricing/org`.
+ * BIL-04 — a manager buys the organization plan from the organization ladder of
+ * `/pricing` (`/pricing?audience=organization`).
  *
  * The case was written against the legacy manual seed (`manager@dev.local`,
  * organization „WSB Merito”, password `pass`); the suite version uses this
@@ -19,15 +20,15 @@ import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
  * Walk observation (shared app, pl): the concern the case asks to verify — „the
  * simulated webhook changes only the buyer's personal plan
  * (`profiles.personal_plan_key`), never the organization plan” — does **not**
- * reproduce. For an organization plan the mock webhook requires the caller to be
- * an admin of the target org and calls `apply_org_plan`, which moves
- * `organizations.plan` and re-syncs the feature snapshots; the buyer's personal
+ * reproduce. For an organization plan the mock webhook requires the caller to
+ * hold `org.billing.manage` in the target org and calls `change_org_plan`, which
+ * moves
+ * `organizations.plan` only (the org layer is derived live); the buyer's personal
  * plan is deliberately left on the free `launch` tier (#228). After buying Hub
- * the organization reads `hub`, `/manage/settings` shows „Wgraj logo” and
- * „Kolor marki” instead of the „Własny branding” lock card, and `/manage/roles`
- * shows „Nowa rola” instead of the „Kreator ról nie jest dostępny w Twoim planie”
- * lock card. That is the behavior the case calls expected, so the spec asserts
- * it.
+ * the organization reads `hub` and its capacity rises (100 members, 40 groups);
+ * its cumulative feature set adds the saved quiz library and insights, while
+ * branding stays a Campus feature, so `/manage/settings` keeps the „Własny
+ * branding” lock card naming Campus. That is the behavior the case now asserts.
  *
  * The purchase is a one-way entitlement write on the tenant's own organization,
  * so the assertions capture the state before the checkout and assert the state
@@ -45,10 +46,10 @@ import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
 const CASE = 'BIL-04';
 
 const UI = {
-  pricingTitle: 'Wybierz Swój Plan',
+  pricingTitle: 'Wybierz swój plan',
   hubName: 'StudiQ Hub',
+  hubRowName: 'Hub',
   hubCta: 'Wybierz Hub',
-  currentPlan: 'Obecny Plan',
   summary: 'Podsumowanie zamówienia',
   targetOrg: 'Dla',
   total: 'Razem',
@@ -60,12 +61,12 @@ const UI = {
   success: /Płatność udana! Przekierowywanie/,
   successPageTitle: 'Zakup udany!',
   brandingLockedTitle: 'Własny branding',
-  brandingLockedDesc: 'Ulepsz plan, aby uzyskać dostęp do własnego brandingu',
+  brandingLockedDesc: 'Własny branding jest dostępny w planie Campus.',
   uploadLogo: 'Wgraj logo',
   brandColor: 'Kolor marki',
   roleLockedTitle: 'Kreator ról nie jest dostępny w Twoim planie',
   newRole: 'Nowa rola',
-  notAdminTitle: 'Tylko administrator organizacji może kupić plan',
+  notBillingTitle: 'Tylko osoba zarządzająca płatnościami organizacji może kupić plan',
   plansBack: 'Wróć do planów',
 } as const;
 
@@ -83,6 +84,7 @@ interface PlanInfo {
   key: string;
   name: string;
   features: string[];
+  limits: Record<string, number>;
 }
 
 interface PaymentItem {
@@ -98,8 +100,8 @@ interface OrganizationDetail {
   plan: string;
 }
 
-interface FeaturesResponse {
-  features: string[];
+interface EntitlementsResponse {
+  entitlements: string[];
 }
 
 async function readPlan(page: Page): Promise<PlanInfo> {
@@ -108,16 +110,16 @@ async function readPlan(page: Page): Promise<PlanInfo> {
   return (await json<{ data: PlanInfo }>(res)).data;
 }
 
-async function readPersonalPlan(page: Page): Promise<PlanInfo> {
+/** A manager holds no personal plan (ADR-0007): the read answers NOT_FOUND. */
+async function expectNoPersonalPlan(page: Page, message: string): Promise<void> {
   const res = await page.request.get('/api/v1/me/personal-plan');
-  expect(res.status(), 'GET /api/v1/me/personal-plan').toBe(200);
-  return (await json<{ data: PlanInfo }>(res)).data;
+  expect(res.status(), message).toBe(404);
 }
 
 async function readFeatures(page: Page): Promise<string[]> {
-  const res = await page.request.get('/api/v1/features/me');
-  expect(res.status(), 'GET /api/v1/features/me').toBe(200);
-  return (await json<{ data: FeaturesResponse }>(res)).data.features;
+  const res = await page.request.get('/api/v1/me/entitlements');
+  expect(res.status(), 'GET /api/v1/me/entitlements').toBe(200);
+  return (await json<{ data: EntitlementsResponse }>(res)).data.entitlements;
 }
 
 async function readOrganization(page: Page, orgId: string): Promise<OrganizationDetail> {
@@ -133,7 +135,7 @@ async function readPayments(page: Page): Promise<PaymentItem[]> {
 }
 
 test.describe('BIL-04 — organization plan purchase', () => {
-  test('buys Hub for the organization and unlocks branding and the role builder', async ({
+  test('buys Hub for the organization and unlocks the saved quiz library and insights', async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -152,13 +154,13 @@ test.describe('BIL-04 — organization plan purchase', () => {
     await loginAs(page, tenant, 'manager', { locale: 'pl' });
     await expect(page).toHaveURL(/\/manage$/, { timeout: 20_000 });
 
-    const personalPlanBefore = await readPersonalPlan(page);
+    await expectNoPersonalPlan(page, 'the manager holds no personal plan before the purchase');
     const paymentsBefore = await readPayments(page);
     const orgBefore = await readOrganization(page, orgId);
     expect(orgBefore.name, 'the checkout targets the tenant organization').toBe(tenant.org!.name);
 
-    // --- Step 1: pick Hub on /pricing/org --------------------------------
-    // The card's CTA sends the *active* organization id, which the page resolves
+    // --- Step 1: pick Hub on the organization ladder ----------------------
+    // The row's CTA sends the *active* organization id, which the page resolves
     // from `/api/v1/me/orgs`; clicking before that query settles would post an
     // empty `orgId` and the checkout would refuse it. Wait for the membership
     // list and for the network to go quiet (the resolved org is rendered into
@@ -168,19 +170,17 @@ test.describe('BIL-04 — organization plan purchase', () => {
         new URL(response.url()).pathname === '/api/v1/me/orgs' && response.status() === 200,
       { timeout: 20_000 },
     );
-    await page.goto('/pricing/org');
+    await page.goto('/pricing?audience=organization');
     await expect(page.getByRole('heading', { name: UI.pricingTitle, exact: true })).toBeVisible();
     await orgsLoaded;
     await page.waitForLoadState('networkidle');
 
-    const hubCard = page.locator('[data-slot="card"]').filter({ hasText: UI.hubName });
-    await expect(hubCard, 'one Hub plan card').toHaveCount(1);
-    await expect(hubCard, 'the Hub card shows the organization plan name').toContainText(
-      UI.hubName,
-    );
-    await expect(hubCard, 'the Hub card shows the monthly price').toContainText(/299\s*zł/);
-    const hubCta = hubCard.getByRole('button', { name: UI.hubCta, exact: true });
-    await expect(hubCta, 'the Hub card offers its purchase button').toBeVisible();
+    const hubRow = page.locator('#pricing-plans li').filter({ has: page.locator('h3#hub') });
+    await expect(hubRow, 'one Hub plan row').toHaveCount(1);
+    await expect(hubRow.locator('h3#hub'), 'the Hub row names the plan').toHaveText(UI.hubRowName);
+    await expect(hubRow, 'the Hub row shows the monthly price').toContainText(/299\s*zł/);
+    const hubCta = hubRow.getByRole('button', { name: UI.hubCta, exact: true });
+    await expect(hubCta, 'the Hub row offers its purchase button').toBeVisible();
     await hubCta.click();
 
     // --- Step 1 (cont.): the checkout belongs to this organization --------
@@ -254,20 +254,21 @@ test.describe('BIL-04 — organization plan purchase', () => {
     expect(planAfter.key, 'the active organization plan is Hub').toBe('hub');
     expect(planAfter.name, 'Hub is the plan the summary showed').toBe(UI.hubName);
 
+    // The tier change buys capacity and the cumulative feature set: Hub carries
+    // the saved quiz library and insights, and branding stays a Campus feature.
     const featuresAfter = await readFeatures(page);
-    expect(featuresAfter, 'Hub unlocks branding').toContain('branding');
-    expect(featuresAfter, 'Hub unlocks the role builder').toContain('role.builder');
+    expect(featuresAfter.toSorted(), 'Hub adds the saved quiz library and insights').toEqual([
+      'flashcards',
+      'quiz',
+      'quiz.templates',
+      'stats.insights',
+    ]);
+    expect(planAfter.limits.max_students, 'Hub raises the member capacity').toBe(100);
+    expect(planAfter.limits.max_groups, 'Hub raises the group capacity').toBe(40);
 
-    // The organization purchase must not touch the buyer's personal plan: a
-    // manager's personal plan is the free tier and applies only outside an org.
-    const personalPlanAfter = await readPersonalPlan(page);
-    expect(personalPlanAfter.key, 'the organization purchase leaves the personal plan alone').toBe(
-      personalPlanBefore.key,
-    );
-    expect(personalPlanAfter.name, 'the personal plan name is unchanged').toBe(
-      personalPlanBefore.name,
-    );
-    expect(personalPlanAfter.key, 'the manager did not buy a personal plan').not.toBe('hub');
+    // The organization purchase must not give the buyer a personal plan: a
+    // manager holds none at all (ADR-0007).
+    await expectNoPersonalPlan(page, 'the organization purchase left the manager without one');
 
     // The purchase is recorded once, at the catalogue price, for this tenant.
     const paymentsAfter = await readPayments(page);
@@ -287,28 +288,28 @@ test.describe('BIL-04 — organization plan purchase', () => {
       currency: 'PLN',
     });
 
-    // --- Step 2: /manage/settings shows the branding controls -------------
+    // --- Step 2: /manage/settings keeps branding locked -------------------
     await page.goto('/manage/settings');
     await expect(
       page.getByText(UI.brandingLockedTitle, { exact: true }),
-      'the branding lock card is gone',
-    ).toHaveCount(0);
+      'the branding lock card stays: this Hub org is below the Campus tier',
+    ).toBeVisible();
     await expect(
       page.getByText(UI.brandingLockedDesc, { exact: true }),
-      'no upgrade prompt for branding',
-    ).toHaveCount(0);
+      'the lock names the Campus tier',
+    ).toBeVisible();
     await expect(
       page.getByRole('button', { name: UI.uploadLogo, exact: true }),
-      'the logo upload is available',
-    ).toBeVisible();
+      'the logo upload stays unavailable',
+    ).toHaveCount(0);
     await expect(
       page.getByText(UI.brandColor, { exact: true }),
-      'the brand colour picker is available',
-    ).toBeVisible();
+      'the brand colour picker stays unavailable',
+    ).toHaveCount(0);
     await expect(
-      page.getByText(UI.hubName, { exact: true }),
-      'the subscription shows Hub',
-    ).toBeVisible();
+      page.locator('[data-plan-union]'),
+      'the subscription names Hub first (the personal layer follows)',
+    ).toContainText(UI.hubName);
 
     // --- Step 2 (cont.): /manage/roles shows the role builder -------------
     await page.goto('/manage/roles');
@@ -327,9 +328,10 @@ test.describe('BIL-04 — organization plan purchase', () => {
     ).toBeVisible();
   });
 
-  test('a non-admin member cannot buy the organization plan', async ({ page }) => {
-    // Adjacent regression for the same surface: the organization checkout is an
-    // admin-only action, both in the UI and in the webhook that grants it.
+  test('a teacher without billing authority cannot buy the organization plan', async ({ page }) => {
+    // Adjacent regression for the same surface: the organization checkout is a
+    // billing-authority action, both in the UI (`canBill` on the `/me/orgs` row)
+    // and in the webhook that grants it (`org.billing.manage` in the target org).
     test.setTimeout(120_000);
 
     const tenant = loadTenant(CASE);
@@ -351,16 +353,16 @@ test.describe('BIL-04 — organization plan purchase', () => {
       'the checkout still shows what was asked for',
     ).toBeVisible();
     await expect(
-      page.getByText(UI.notAdminTitle, { exact: true }),
-      'a teacher is told only an admin can buy the plan',
+      page.getByText(UI.notBillingTitle, { exact: true }),
+      'a teacher is told only billing authority can buy the plan',
     ).toBeVisible();
     await expect(
       page.getByLabel(UI.cardNumber, { exact: true }),
-      'no card form for a non-admin',
+      'no card form without billing authority',
     ).toHaveCount(0);
     await expect(
       page.getByRole('button', { name: UI.pay }),
-      'no „Zapłać” button for a non-admin',
+      'no „Zapłać” button without billing authority',
     ).toHaveCount(0);
     await expect(
       page.getByRole('button', { name: UI.plansBack, exact: true }),

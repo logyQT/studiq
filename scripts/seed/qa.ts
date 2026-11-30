@@ -9,6 +9,7 @@
  *   bun scripts/qa-tenant.ts ONB-04 --profile bare --role manager --fresh
  *   bun scripts/qa-tenant.ts ONB-10 --profile org-limit --fresh
  *   bun scripts/qa-tenant.ts MGR-ROL-02 --plan hub --fresh
+ *   bun scripts/qa-tenant.ts STU-47 --plan hub --personal-plan plus --fresh
  *
  * Security runs (see `qa/security/ROE.md`) must seed their own local stack:
  *
@@ -48,9 +49,22 @@
  * between cases.
  *
  * `--plan <key>` puts the tenant's own organization on that plan through the same
- * `apply_org_plan` RPC the billing webhook calls, so a case whose prerequisite is
- * a paid entitlement (e.g. `role.builder` on Hub) gets it inside its own tenant
- * instead of depending on the global plan catalogue or another org's purchase.
+ * `change_org_plan` RPC the billing webhook calls. Since #1493 an organization
+ * plan carries its tier's cumulative features and limits, so this sets both the
+ * organization's limits and its feature ceiling.
+ *
+ * `--personal-plan <key>` sets `profiles.personal_plan_key` for the tenant's
+ * users (the profile field `personalPlan` does the same for the case's own
+ * manifest). No organization plan carries `ai.chat`, and a `member` role
+ * resolves only the learner profile, so a key the org layer does not grant comes
+ * from the member's personal plan (`personalPortable`); a case that needs
+ * `ai.chat`, `quiz.templates` or `stats.insights` inside an org declares `plus`,
+ * `pro` or `pro` here. `--personal-role manager|teacher|student` narrows the write to that
+ * one tenant account; without it every seeded **non-manager** account gets the
+ * plan. A manager owns no personal plan (ADR-0007), so `manager` is refused
+ * here and in `applyPersonalPlan` instead of writing the forbidden column. The
+ * key must exist and be `scope='personal'`; anything else fails the seed instead
+ * of silently granting nothing. This is fixture data, not a product change.
  *
  * Profiles:
  * - `content` (default) — org + manager/teacher/student + a default group.
@@ -64,9 +78,9 @@
  *   invitee accounts that are **not** org members, so they accept the pending
  *   invitations through `/app/join`.
  * - `two-org` — one manager who administers two organizations (`MGR-03`), with
- *   different member counts (3 vs 2, one teacher vs none), two groups each and one
- *   pending invitation each. Seeded up front like every other profile so the spec
- *   never seeds while the suite is running.
+ *   different member counts (3 vs 2, two staff vs one, one learner each), two groups
+ *   each and one pending invitation each. Seeded up front like every other profile so
+ *   the spec never seeds while the suite is running.
  *
  * Every independent run of a first-run case needs a brand-new account: the run
  * itself creates the org. `--fresh` (or an explicit `--run <suffix>`) folds a run
@@ -200,11 +214,18 @@ interface MemberSpec {
  *   `members` — explicit roster; replaces the default manager/teacher/student
  *   `groups`  — group names, the first is the default group
  *   `solo`    — one account that belongs to no organization at all
+ *   `groupTeachers` — member key → the groups that member teaches. The graph
+ *   enrols every member as a plain `member` of the default group only, and no
+ *   endpoint lets a caller join a class they neither teach nor created
+ *   (`group.member.manage` at `group` scope needs a `teacher` row, and a class
+ *   has no self-service join), so a case that needs a teacher on a second group
+ *   declares it here rather than writing the row from the spec.
  */
 interface ProfileShape {
   members?: MemberSpec[];
   groups?: string[];
   solo?: MemberSpec;
+  groupTeachers?: Record<string, string[]>;
   /**
    * Several organizations that do **not** share an owner (`SEC-04`: two admins,
    * each a member of only their own org). Each org gets its own deterministic key.
@@ -212,10 +233,18 @@ interface ProfileShape {
   orgs?: { owner: MemberSpec; members?: MemberSpec[] }[];
 }
 
-type ProfileEntry = string | ({ profile?: string; role?: string; plan?: string } & ProfileShape);
+type ProfileEntry =
+  | string
+  | ({
+      profile?: string;
+      role?: string;
+      plan?: string;
+      personalPlan?: string;
+      personalRole?: 'manager' | 'teacher' | 'student';
+    } & ProfileShape);
 
 const USAGE =
-  'usage: bun scripts/qa-tenant.ts <CASEID>|--all [--areas STU,LIM,NFR] [--profile content|bare|org-limit] [--role teacher|manager|student] [--plan <key>] [--fresh] [--run <suffix>] [--attempts 3] [--repeats 1] [--dedicated] [--json] [--reset]';
+  'usage: bun scripts/qa-tenant.ts <CASEID>|--all [--areas STU,LIM,NFR] [--profile content|bare|org-limit] [--role teacher|manager|student] [--plan <key>] [--personal-plan <key>] [--personal-role manager|teacher|student] [--fresh] [--run <suffix>] [--attempts 3] [--repeats 1] [--dedicated] [--json] [--reset]';
 
 /**
  * The CI seed contract: `__tests__/qa/profiles/<CASE>.json` declares the tenant shape
@@ -244,12 +273,23 @@ function declaredPlan(entry: ProfileEntry | undefined): string | undefined {
   return typeof entry === 'string' ? undefined : entry?.plan;
 }
 
+function declaredPersonalPlan(entry: ProfileEntry | undefined): string | undefined {
+  return typeof entry === 'string' ? undefined : entry?.personalPlan;
+}
+
+function declaredPersonalRole(
+  entry: ProfileEntry | undefined,
+): 'manager' | 'teacher' | 'student' | undefined {
+  return typeof entry === 'string' ? undefined : entry?.personalRole;
+}
+
 function declaredShape(entry: ProfileEntry | undefined): ProfileShape {
   if (typeof entry === 'string' || !entry) return {};
   return {
     members: entry.members,
     groups: entry.groups,
     solo: entry.solo,
+    groupTeachers: entry.groupTeachers,
     orgs: entry.orgs,
   };
 }
@@ -360,6 +400,8 @@ async function seedTwoOrg(
   fileSuffix = '',
   quiet = false,
   jsonOnly = false,
+  personalPlan?: string | null,
+  personalRole?: 'manager' | 'teacher' | 'student' | null,
 ) {
   const base = `${tenantKey(`qa/cases/${caseId}.md`, `${caseId}#${runSuffix}`, 'qa-shared')}::${runSuffix}`;
   const keyA = `${base}::org-a`;
@@ -447,7 +489,15 @@ async function seedTwoOrg(
       groups,
       student: seeded.members[0],
       inviteEmail: invite.email,
-      counts: { total: 1 + members.length, teachers: teacher ? 1 : 0, students: 1 },
+      // The `/manage` cards classify by the org role's `entitlement_profile`, not by
+      // its name (phase 6b-2): the admin owner (`all`) and the promoted `teacher`
+      // (`all`) are Wykładowcy, and only `member` (`learner`) is a Student. The
+      // expectations are derived here so the spec never restates the rule.
+      counts: {
+        total: 1 + members.length,
+        teachers: 1 + (teacher ? 1 : 0),
+        students: members.length - (teacher ? 1 : 0),
+      },
     };
   }
 
@@ -487,29 +537,53 @@ async function seedTwoOrg(
       )[0]
     : undefined;
 
+  const tenantUsers: Record<string, { id: string; email: string; password: string }> = {
+    manager: { id: manager.id, email: manager.email, password: manager.password },
+    studentA: { id: studentA.id, email: studentA.email, password: studentA.password },
+    teacherA: { id: teacherA.id, email: teacherA.email, password: teacherA.password },
+    studentB: { id: studentB.id, email: studentB.email, password: studentB.password },
+    ...(soloAccount
+      ? {
+          [solo!.key]: {
+            id: soloAccount.id,
+            email: soloAccount.email,
+            password: soloAccount.password,
+          },
+        }
+      : {}),
+  };
+
+  // `personalRole` names the role, not the tenant key: a two-org tenant spells
+  // its student and teacher keys `studentA` / `teacherA`, and a solo account has
+  // its own key. The content and org-limit shapes use the plain role names.
+  const personalRoleKeys: Record<'manager' | 'teacher' | 'student', string[]> = {
+    manager: ['manager'],
+    teacher: ['teacher', 'teacherA'],
+    student: ['student', 'studentA'],
+  };
+  const personalTargets = personalRole ? personalRoleKeys[personalRole] : Object.keys(tenantUsers);
+
+  await applyPersonalPlan(
+    db,
+    caseId,
+    Object.entries(tenantUsers)
+      .filter(([key]) => personalTargets.includes(key))
+      .map(([, user]) => user.id),
+    personalPlan,
+    personalRole,
+  );
+
   const tenant = {
     case: caseId,
     profile: 'two-org',
     runSuffix: runSuffix || null,
     key: base,
+    personalPlan: personalPlan ?? null,
+    personalRole: personalRole ?? null,
     manager,
     orgA,
     orgB,
-    users: {
-      manager: { id: manager.id, email: manager.email, password: manager.password },
-      studentA: { id: studentA.id, email: studentA.email, password: studentA.password },
-      teacherA: { id: teacherA.id, email: teacherA.email, password: teacherA.password },
-      studentB: { id: studentB.id, email: studentB.email, password: studentB.password },
-      ...(soloAccount
-        ? {
-            [solo!.key]: {
-              id: soloAccount.id,
-              email: soloAccount.email,
-              password: soloAccount.password,
-            },
-          }
-        : {}),
-    },
+    users: tenantUsers,
     // `org` mirrors org A so generic tooling (and `loadTenant`) still sees a tenant.
     org: { id: orgA.id, name: orgA.name },
     group: { id: tenantId(keyA, 'group:default'), name: `O1G1-${runSuffix}` },
@@ -532,6 +606,10 @@ interface CaseOptions {
   profile?: string;
   role?: string;
   plan?: string;
+  /** A paid surface inside the org comes from the member's personal plan. */
+  personalPlan?: string;
+  /** Narrow `personalPlan` to one seeded account; omitted = every account. */
+  personalRole?: 'manager' | 'teacher' | 'student';
   /** Shared batch suffix; one batch = one suite run. */
   runSuffix: string;
   /** `''` for the base file, `.r<repeat>e<retry>` for every other attempt. */
@@ -547,10 +625,11 @@ interface CaseOptions {
 }
 
 /**
- * Puts the tenant's own organization on a plan through the same `apply_org_plan`
- * RPC the billing webhook calls. A paid entitlement is part of the case's
- * prerequisite, not a global plan change: the RPC only touches this tenant's
- * organization (plan, role-feature snapshot, limits).
+ * Puts the tenant's own organization on a plan through the same
+ * `change_org_plan` RPC the billing webhook calls. A paid entitlement is part
+ * of the case's prerequisite, not a global plan change: the RPC only touches
+ * this tenant's organization plan, and the org layer (features and limits)
+ * resolves live from it.
  */
 async function applyPlan(
   db: ReturnType<typeof createSeedDb>,
@@ -559,8 +638,94 @@ async function applyPlan(
   plan: string | null | undefined,
 ): Promise<void> {
   if (!plan) return;
-  const { error } = await db.rpc('apply_org_plan', { p_org_id: orgId, p_plan: plan });
-  if (error) throw new Error(`seed ${caseId}: apply_org_plan(${plan}) ${error.message}`);
+  const { error } = await db.rpc('change_org_plan', { p_org_id: orgId, p_plan: plan });
+  if (error) throw new Error(`seed ${caseId}: change_org_plan(${plan}) ${error.message}`);
+}
+
+/**
+ * Put the tenant's users on a personal plan. Since #1493 an organization plan
+ * carries no paid surface, so a case whose prerequisite is `ai.chat`,
+ * `quiz.templates` or `stats.insights` inside an org buys it on the personal
+ * layer. The catalogue decides: a missing key or an organization-scope key is a
+ * seed error, never a silent no-op.
+ */
+async function applyPersonalPlan(
+  db: ReturnType<typeof createSeedDb>,
+  caseId: string,
+  userIds: readonly string[],
+  planKey: string | null | undefined,
+  personalRole?: 'manager' | 'teacher' | 'student' | null,
+): Promise<void> {
+  if (!planKey) return;
+  if (userIds.length === 0) {
+    throw new Error(`seed ${caseId}: personal plan ${planKey} matched no tenant user`);
+  }
+
+  const { data: plan, error: planError } = await db
+    .from('subscription_plans')
+    .select('key, scope, is_active')
+    .eq('key', planKey)
+    .maybeSingle();
+  if (planError) {
+    throw new Error(`seed ${caseId}: read personal plan ${planKey} ${planError.message}`);
+  }
+  if (!plan) throw new Error(`seed ${caseId}: personal plan "${planKey}" does not exist`);
+  if (plan.scope !== 'personal') {
+    throw new Error(
+      `seed ${caseId}: "${planKey}" is a ${plan.scope} plan; --personal-plan needs a personal plan`,
+    );
+  }
+
+  const { data: profiles, error: profileError } = await db
+    .from('profiles')
+    .select('id, account_type')
+    .in('id', [...userIds]);
+  if (profileError) {
+    throw new Error(
+      `seed ${caseId}: read profiles for personal plan ${planKey} ${profileError.message}`,
+    );
+  }
+  const rows = profiles ?? [];
+  if (rows.length !== userIds.length) {
+    throw new Error(
+      `seed ${caseId}: personal plan ${planKey} found ${rows.length} of ${userIds.length} profiles`,
+    );
+  }
+
+  // A manager owns no personal plan (ADR-0007). The default target set leaves
+  // the manager out; an explicit selection that still reaches one is an error,
+  // never a silent write to the forbidden column.
+  const targets = personalRole ? rows : rows.filter((row) => row.account_type !== 'manager');
+  if (targets.some((row) => row.account_type === 'manager')) {
+    throw new Error(
+      `seed ${caseId}: a manager holds no personal plan, so ${planKey} cannot target one`,
+    );
+  }
+  const targetIds = targets.map((row) => row.id);
+  if (targetIds.length === 0) {
+    throw new Error(`seed ${caseId}: personal plan ${planKey} matched no non-manager tenant user`);
+  }
+
+  const { error: writeError } = await db
+    .from('profiles')
+    .update({ personal_plan_key: planKey })
+    .in('id', targetIds);
+  if (writeError) {
+    throw new Error(`seed ${caseId}: set personal plan ${planKey} ${writeError.message}`);
+  }
+
+  const { data: written, error: readError } = await db
+    .from('profiles')
+    .select('id, personal_plan_key')
+    .in('id', targetIds);
+  if (readError) {
+    throw new Error(`seed ${caseId}: verify personal plan ${planKey} ${readError.message}`);
+  }
+  if ((written ?? []).length !== targetIds.length) {
+    throw new Error(
+      `seed ${caseId}: personal plan ${planKey} covered ${(written ?? []).length} of ${targetIds.length} profiles`,
+    );
+  }
 }
 
 async function seedCase(db: ReturnType<typeof createSeedDb>, caseId: string, opts: CaseOptions) {
@@ -568,6 +733,8 @@ async function seedCase(db: ReturnType<typeof createSeedDb>, caseId: string, opt
   const profile = (opts.profile ?? declaredProfile(entry)) as Profile;
   const role = opts.role ?? declaredRole(entry) ?? 'teacher';
   const plan = opts.plan ?? declaredPlan(entry);
+  const personalPlan = opts.personalPlan ?? declaredPersonalPlan(entry);
+  const personalRole = opts.personalRole ?? declaredPersonalRole(entry);
   const runSuffix = opts.runSuffix;
   const shape = declaredShape(entry);
 
@@ -582,6 +749,17 @@ async function seedCase(db: ReturnType<typeof createSeedDb>, caseId: string, opt
     throw new Error('cannot combine --plan with the bare profile (no organization exists yet)');
   }
   if (plan && !/^[a-z][a-z0-9_]*$/.test(plan)) throw new Error(`invalid plan "${plan}"`);
+  if (personalPlan && !/^[a-z][a-z0-9_]*$/.test(personalPlan)) {
+    throw new Error(`invalid personal plan "${personalPlan}"`);
+  }
+  if (personalRole && !['manager', 'teacher', 'student'].includes(personalRole)) {
+    throw new Error(`invalid personal role "${personalRole}"`);
+  }
+  if (personalPlan && personalRole === 'manager') {
+    throw new Error(
+      `seed ${caseId}: a manager holds no personal plan (ADR-0007); ${personalPlan} cannot target one`,
+    );
+  }
   if (!existsSync(join(CASES, `${caseId}.md`))) {
     throw new Error(`unknown case ${caseId}: qa/cases/${caseId}.md is missing`);
   }
@@ -594,7 +772,10 @@ async function seedCase(db: ReturnType<typeof createSeedDb>, caseId: string, opt
   const groupId = tenantId(key, 'group:default');
   const accounts = {
     manager: buildAccount(key, 'manager', 'manager', { name: 'QA manager' }),
-    teacher: buildAccount(key, 'teacher', 'educator', { name: 'QA teacher' }),
+    teacher: buildAccount(key, 'teacher', 'educator', {
+      name: 'QA teacher',
+      orgRole: 'teacher',
+    }),
     teacher2: buildAccount(key, 'teacher2', 'educator', {
       name: 'QA teacher 2',
       orgRole: 'teacher',
@@ -635,7 +816,20 @@ async function seedCase(db: ReturnType<typeof createSeedDb>, caseId: string, opt
     return account;
   }
 
-  function writeTenant(tenant: Record<string, unknown>): void {
+  async function writeTenant(tenant: Record<string, unknown>): Promise<void> {
+    const tenantUsers = tenant.users as
+      Record<string, { id: string; email: string; password: string }> | undefined;
+    await applyPersonalPlan(
+      db,
+      caseId,
+      Object.entries(tenantUsers ?? {})
+        .filter(([key]) => !personalRole || key === personalRole)
+        .map(([, user]) => user.id),
+      personalPlan,
+      personalRole,
+    );
+    tenant.personalPlan = personalPlan ?? null;
+    tenant.personalRole = personalRole ?? null;
     mkdirSync(OUT, { recursive: true });
     writeFileSync(tenantFile(caseId, fileSuffix), JSON.stringify(tenant, null, 2));
 
@@ -703,6 +897,8 @@ async function seedCase(db: ReturnType<typeof createSeedDb>, caseId: string, opt
       fileSuffix,
       opts.quiet,
       opts.jsonOnly,
+      personalPlan,
+      personalRole,
     );
     return;
   }
@@ -725,7 +921,7 @@ async function seedCase(db: ReturnType<typeof createSeedDb>, caseId: string, opt
     );
     await db.from('org_members').delete().eq('user_id', seeded.owner.id);
 
-    writeTenant({
+    await writeTenant({
       case: caseId,
       profile,
       role,
@@ -811,7 +1007,7 @@ async function seedCase(db: ReturnType<typeof createSeedDb>, caseId: string, opt
     const [primaryOrg] = seededOrgs;
     if (!primaryOrg) throw new Error(`seed ${key}: the orgs profile seeded no organization`);
 
-    writeTenant({
+    await writeTenant({
       case: caseId,
       profile,
       runSuffix: runSuffix || null,
@@ -884,6 +1080,59 @@ async function seedCase(db: ReturnType<typeof createSeedDb>, caseId: string, opt
         password: account.password,
       };
     });
+
+    // `groupTeachers` names a group by its declared name; ids follow the same
+    // `group:default` / `group:<index+2>` scheme the extraGroups above use.
+    const groupIdsByName = new Map<string, string>([
+      [defaultGroupName, groupId],
+      ...extraGroupNames.map((name, index): [string, string] => [
+        name,
+        tenantId(key, `group:${index + 2}`),
+      ]),
+    ]);
+    const teacherRows = Object.entries(shape.groupTeachers ?? {}).flatMap(
+      ([memberKey, groupNames]) => {
+        const user = shapeUsers[memberKey];
+        if (!user) {
+          throw new Error(`seed ${key}: groupTeachers names ${memberKey}, which is not a member`);
+        }
+        return groupNames.map((name) => {
+          const targetId = groupIdsByName.get(name);
+          if (!targetId) {
+            throw new Error(
+              `seed ${key}: groupTeachers names ${name}, which the profile does not declare`,
+            );
+          }
+          return {
+            group_id: targetId,
+            user_id: user.id,
+            role: 'teacher' as const,
+          };
+        });
+      },
+    );
+    if (teacherRows.length > 0) {
+      // The default group may already carry this member's row (the org teacher is
+      // promoted there by `seedTenantGraph`), and a re-seed of the same tenant
+      // finds the previous run's rows. Both are keyed by `(group_id, user_id)`, not
+      // by the synthetic id, so the pair is removed first and re-inserted as a
+      // teacher — the same net state a hand-run "make them teach it" produces.
+      const uniquePairs = [
+        ...new Map(teacherRows.map((row) => [`${row.group_id}:${row.user_id}`, row])).values(),
+      ];
+      for (const row of uniquePairs) {
+        const { error: clearError } = await db
+          .from('group_members')
+          .delete()
+          .eq('group_id', row.group_id)
+          .eq('user_id', row.user_id);
+        if (clearError)
+          throw new Error(`seed ${key}: group_members(teachers clear) ${clearError.message}`);
+      }
+      const { error: teacherError } = await db.from('group_members').insert(uniquePairs);
+      if (teacherError)
+        throw new Error(`seed ${key}: group_members(teachers) ${teacherError.message}`);
+    }
     if (shape.solo) {
       const solo = seededAccount(
         await ensureAccounts(
@@ -901,7 +1150,7 @@ async function seedCase(db: ReturnType<typeof createSeedDb>, caseId: string, opt
       shapeUsers[shape.solo.key] = { id: solo.id, email: solo.email, password: solo.password };
     }
 
-    writeTenant({
+    await writeTenant({
       case: caseId,
       profile,
       runSuffix: runSuffix || null,
@@ -967,7 +1216,7 @@ async function seedCase(db: ReturnType<typeof createSeedDb>, caseId: string, opt
     }
   }
 
-  writeTenant({
+  await writeTenant({
     case: caseId,
     profile,
     runSuffix: runSuffix || null,
@@ -986,9 +1235,17 @@ export async function runQaSeed(): Promise<void> {
   const caseArg = args.find(
     (arg, index) =>
       !arg.startsWith('--') &&
-      !['--profile', '--role', '--run', '--plan', '--areas', '--attempts', '--repeats'].includes(
-        args[index - 1] ?? '',
-      ),
+      ![
+        '--profile',
+        '--role',
+        '--run',
+        '--plan',
+        '--personal-plan',
+        '--personal-role',
+        '--areas',
+        '--attempts',
+        '--repeats',
+      ].includes(args[index - 1] ?? ''),
   );
   const jsonOnly = flag(args, 'json');
   const reset = resetRequested(args);
@@ -1129,6 +1386,9 @@ export async function runQaSeed(): Promise<void> {
           profile: option(args, 'profile'),
           role: option(args, 'role'),
           plan: option(args, 'plan'),
+          personalPlan: option(args, 'personal-plan'),
+          personalRole: option(args, 'personal-role') as
+            'manager' | 'teacher' | 'student' | undefined,
           runSuffix: attemptRunSuffix(runSuffix, repeat, retry),
           fileSuffix: spec.fileSuffix,
           quiet: spec.quiet,

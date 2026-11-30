@@ -8,7 +8,7 @@ import {
 import type { ControllerResponse } from '@studiq/server/lib/controller-response';
 import { failure, success } from '@studiq/server/lib/service-result';
 import type { TransferQuestion } from '@studiq/server/models/question-transfer.model';
-import { limitsResolver } from '@studiq/server/services/limits.resolver';
+import { limitsResolver } from '@studiq/server/services/limits';
 import { questionService } from '@studiq/server/services/question.service';
 import { questionBankService } from '@studiq/server/services/question-bank.service';
 import { QuestionTransferService } from '@studiq/server/services/question-transfer.service';
@@ -25,7 +25,7 @@ vi.mock('@studiq/server/lib/authz', () => ({
     QUESTION_BANK_UPDATE: 'question_bank.update',
   },
 }));
-vi.mock('@studiq/server/services/limits.resolver', () => ({
+vi.mock('@studiq/server/services/limits', () => ({
   limitsResolver: { checkLimit: vi.fn().mockResolvedValue(undefined) },
 }));
 vi.mock('@studiq/server/services/question.service', () => ({
@@ -128,9 +128,13 @@ const ctx: RequestContext = {
 /** The same caller with no organisation selected in the app. */
 const personalCtx: RequestContext = { ...ctx, activeOrgId: null };
 
+const TEACHING =
+  'Warszawa jest stolicą od 1596 roku, gdy przeniesiono tu stolicę z Krakowa, i pozostaje nią do dziś.';
+
 const q = (over: Partial<TransferQuestion> = {}): TransferQuestion => ({
   type: 'mcq',
   content: 'Q',
+  explanation: TEACHING,
   topics: [],
   answers: [
     { content: 'A', isCorrect: true },
@@ -149,7 +153,8 @@ const listed = (rows: unknown[], total = rows.length) => {
 const row = (over: Record<string, unknown> = {}) => ({
   type: 'mcq',
   content: 'Q',
-  explanation: null,
+  explanation: TEACHING,
+  model_answer: null,
   topics: [],
   question_answers: [
     { content: 'A', is_correct: true, order_index: 0 },
@@ -174,14 +179,22 @@ describe('QuestionTransferService.exportBank', () => {
           {
             type: 'mcq',
             content: 'Q1',
-            explanation: 'because',
+            explanation: TEACHING,
+            model_answer: null,
             topics: [{ name: 'Mechanika' }],
             question_answers: [
               { content: 'B', is_correct: false, order_index: 1 },
               { content: 'A', is_correct: true, order_index: 0 },
             ],
           },
-          { type: 'open', content: 'Q2', explanation: null, topics: [], question_answers: [] },
+          {
+            type: 'open',
+            content: 'Q2',
+            explanation: null,
+            model_answer: 'Woda paruje, skrapla się w chmury i wraca na ziemię jako opad.',
+            topics: [],
+            question_answers: [],
+          },
         ],
       }),
     );
@@ -195,14 +208,20 @@ describe('QuestionTransferService.exportBank', () => {
         {
           type: 'mcq',
           content: 'Q1',
-          explanation: 'because',
+          explanation: TEACHING,
           topics: ['Mechanika'],
           answers: [
             { content: 'A', isCorrect: true },
             { content: 'B', isCorrect: false },
           ],
         },
-        { type: 'open', content: 'Q2', topics: [], answers: [] },
+        {
+          type: 'open',
+          content: 'Q2',
+          modelAnswer: 'Woda paruje, skrapla się w chmury i wraca na ziemię jako opad.',
+          topics: [],
+          answers: [],
+        },
       ],
       notReimportable: 0,
     });
@@ -262,12 +281,22 @@ describe('QuestionTransferService.exportBank', () => {
     expect(questionService.listBankQuestions).not.toHaveBeenCalled();
   });
 
-  it('refuses a student export before reading the bank (R15)', async () => {
+  it('lets a STUDENT caller holding the bank key export (the persona no longer decides)', async () => {
+    // Changed behaviour (register row 5): the staff check below is the whole
+    // gate, so a student with `question_bank.update` on the bank exports like
+    // any other key holder.
+    listed([row()], 1);
+
     const result = await service.exportBank({ ...ctx, accountType: AccountType.STUDENT }, 'bank-1');
 
-    expect(result).toMatchObject({ success: false, error: 'EXPORT_FORBIDDEN' });
-    expect(questionBankService.getById).not.toHaveBeenCalled();
-    expect(questionService.listBankQuestions).not.toHaveBeenCalled();
+    expect(result.success).toBe(true);
+    expect(questionBankService.getById).toHaveBeenCalledWith(
+      'bank-1',
+      expect.objectContaining({
+        accountType: AccountType.STUDENT,
+      }),
+    );
+    expect(questionService.listBankQuestions).toHaveBeenCalledWith('bank-1');
   });
 
   it('refuses a caller without the staff key permission on the bank (R15)', async () => {
@@ -277,6 +306,18 @@ describe('QuestionTransferService.exportBank', () => {
     vi.mocked(can).mockResolvedValueOnce(false);
 
     const result = await service.exportBank(ctx, 'bank-1');
+
+    expect(result).toMatchObject({ success: false, error: 'EXPORT_FORBIDDEN' });
+    expect(questionService.listBankQuestions).not.toHaveBeenCalled();
+  });
+
+  it('refuses a STUDENT without the bank key with EXPORT_FORBIDDEN as well', async () => {
+    vi.mocked(questionBankService.getById).mockResolvedValue(
+      success({ name: 'B', created_by: 'someone-else', organization_id: 'org-1' }),
+    );
+    vi.mocked(can).mockResolvedValueOnce(false);
+
+    const result = await service.exportBank({ ...ctx, accountType: AccountType.STUDENT }, 'bank-1');
 
     expect(result).toMatchObject({ success: false, error: 'EXPORT_FORBIDDEN' });
     expect(questionService.listBankQuestions).not.toHaveBeenCalled();

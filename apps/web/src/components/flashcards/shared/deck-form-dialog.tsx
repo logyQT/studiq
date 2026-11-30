@@ -1,60 +1,32 @@
 'use client';
 
 import {
-  Button,
   Card,
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
   Input,
-  Label,
-  MultiSelect,
-  RadioGroup,
-  RadioGroupItem,
   Textarea,
 } from '@studiq/ui';
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { sharingFieldsCopy } from '@/components/flashcards/shared/sharing-fields';
+import { ContentShareSection } from '@/components/shared/content-share-section';
+import type { ContentFormDialogProps } from '@/components/shared/content-form-dialog-props';
+import { ContentFormFooter } from '@/components/shared/content-form-footer';
 import { DIALOG_GRADIENT_HEX } from '@/lib/color-utils';
+import { contentFormPayload } from '@/lib/share-fields';
 
-interface GroupOption {
-  id: string;
-  name: string;
-}
+type DeckFormDialogProps = ContentFormDialogProps;
 
-interface DeckFormDialogProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  initialValues?: {
-    name: string;
-    description: string;
-    visibility?: 'personal' | 'group';
-    groupIds?: string[];
-  } | null;
-  onSubmit: (data: {
-    name: string;
-    description: string;
-    visibility?: 'personal' | 'group';
-    groupIds?: string[];
-  }) => void;
-  title: string;
-  description: string;
-  nameLabel: string;
-  namePlaceholder: string;
-  descriptionLabel: string;
-  descriptionPlaceholder: string;
-  cancelLabel: string;
-  submitLabel: string;
-  groups?: GroupOption[];
-  visibilityLabel?: string;
-  visibilityPersonalLabel?: string;
-  visibilityGroupLabel?: string;
-  groupsPlaceholder?: string;
-  groupsEmptyText?: string;
-  groupsRequiredText?: string;
-}
+type FormBodyProps = Omit<
+  ContentFormDialogProps,
+  'open' | 'onOpenChange' | 'title' | 'description' | 'bodyKey'
+> & {
+  gradient: { from: string; to: string };
+  onCancel: () => void;
+};
 
 function FormBody({
   gradient,
@@ -74,43 +46,23 @@ function FormBody({
   groupsPlaceholder,
   groupsEmptyText,
   groupsRequiredText,
-}: {
-  gradient: { from: string; to: string };
-  initialValues?: {
-    name: string;
-    description: string;
-    visibility?: 'personal' | 'group';
-    groupIds?: string[];
-  } | null;
-  nameLabel: string;
-  namePlaceholder: string;
-  descriptionLabel: string;
-  descriptionPlaceholder: string;
-  cancelLabel: string;
-  submitLabel: string;
-  onSubmit: (data: {
-    name: string;
-    description: string;
-    visibility?: 'personal' | 'group';
-    groupIds?: string[];
-  }) => void;
-  onCancel: () => void;
-  groups?: GroupOption[];
-  visibilityLabel?: string;
-  visibilityPersonalLabel?: string;
-  visibilityGroupLabel?: string;
-  groupsPlaceholder?: string;
-  groupsEmptyText?: string;
-  groupsRequiredText?: string;
-}) {
+  error,
+}: FormBodyProps) {
   const [formData, setFormData] = useState(
     initialValues ?? { name: '', description: '', visibility: 'personal' as const, groupIds: [] },
   );
   const [visibility, setVisibility] = useState(formData.visibility ?? 'personal');
   const [groupIds, setGroupIds] = useState<string[]>(formData.groupIds ?? []);
+  const id = useId();
   // A group-visible deck must share to at least one group, otherwise it is visible only
   // to its creator (#139). `groups` guard keeps the dialog usable without the group feature.
   const groupsMissing = !!groups && visibility === 'group' && groupIds.length === 0;
+  const share = {
+    visibility,
+    onVisibilityChange: setVisibility,
+    groupIds,
+    onGroupIdsChange: setGroupIds,
+  };
 
   return (
     <>
@@ -135,15 +87,21 @@ function FormBody({
               </svg>
             </div>
             <div className="flex-1 space-y-3">
-              <label className="sr-only">{nameLabel}</label>
+              <label htmlFor={`${id}-name`} className="sr-only">
+                {nameLabel}
+              </label>
               <Input
+                id={`${id}-name`}
                 value={formData.name}
                 onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
                 placeholder={namePlaceholder}
-                className="text-lg font-bold tracking-tight h-auto py-0 px-0 border-0 border-b rounded-none focus-visible:ring-0 focus-visible:border-primary"
+                className="text-lg font-bold tracking-tight h-auto py-0 px-0 border-0 border-b rounded-none focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-primary"
               />
-              <label className="sr-only">{descriptionLabel}</label>
+              <label htmlFor={`${id}-description`} className="sr-only">
+                {descriptionLabel}
+              </label>
               <Textarea
+                id={`${id}-description`}
                 value={formData.description}
                 onChange={(e) =>
                   setFormData((prev) => ({
@@ -153,62 +111,35 @@ function FormBody({
                 }
                 placeholder={descriptionPlaceholder}
                 rows={2}
-                className="text-sm text-muted-foreground resize-none px-0 border-0 border-b rounded-none focus-visible:ring-0 focus-visible:border-primary"
+                className="text-sm text-muted-foreground resize-none px-0 border-0 border-b rounded-none focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-primary"
               />
             </div>
           </div>
         </Card>
-        {groups && (
-          <div className="mt-4 space-y-3">
-            <div className="space-y-2">
-              <Label className="text-sm font-medium">{visibilityLabel}</Label>
-              <RadioGroup
-                value={visibility}
-                onValueChange={(v: 'personal' | 'group') => setVisibility(v)}
-                className="flex gap-4"
-              >
-                <div className="flex items-center gap-2">
-                  <RadioGroupItem value="personal" id="visibility-personal" />
-                  <Label htmlFor="visibility-personal" className="text-sm cursor-pointer">
-                    {visibilityPersonalLabel}
-                  </Label>
-                </div>
-                <div className="flex items-center gap-2">
-                  <RadioGroupItem value="group" id="visibility-group" />
-                  <Label htmlFor="visibility-group" className="text-sm cursor-pointer">
-                    {visibilityGroupLabel}
-                  </Label>
-                </div>
-              </RadioGroup>
-            </div>
-            {visibility === 'group' && (
-              <div className="space-y-1.5">
-                <MultiSelect
-                  options={groups.map((g) => ({ label: g.name, value: g.id }))}
-                  selected={groupIds}
-                  onChange={setGroupIds}
-                  placeholder={groupsPlaceholder}
-                  emptyText={groupsEmptyText}
-                />
-                {groupsMissing && groupsRequiredText && (
-                  <p className="text-xs text-destructive">{groupsRequiredText}</p>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+        <ContentShareSection
+          idPrefix="visibility"
+          value={share}
+          groups={groups}
+          copy={sharingFieldsCopy({
+            visibilityLabel,
+            visibilityPersonalLabel,
+            visibilityGroupLabel,
+            groupsPlaceholder,
+            groupsEmptyText,
+            groupsRequiredText,
+          })}
+          error={error}
+        />
       </div>
-      <DialogFooter>
-        <Button variant="outline" onClick={onCancel}>
-          {cancelLabel}
-        </Button>
-        <Button
-          disabled={groupsMissing}
-          onClick={() => onSubmit({ ...formData, visibility, groupIds })}
-        >
-          {submitLabel}
-        </Button>
-      </DialogFooter>
+      <ContentFormFooter
+        cancelLabel={cancelLabel}
+        submitLabel={submitLabel}
+        onCancel={onCancel}
+        submitDisabled={groupsMissing}
+        onSubmit={() =>
+          onSubmit(contentFormPayload(initialValues, { ...formData, visibility, groupIds }))
+        }
+      />
     </>
   );
 }
@@ -233,6 +164,8 @@ export function DeckFormDialog({
   groupsPlaceholder,
   groupsEmptyText,
   groupsRequiredText,
+  error,
+  bodyKey,
 }: DeckFormDialogProps) {
   const gradient = DIALOG_GRADIENT_HEX;
 
@@ -244,6 +177,7 @@ export function DeckFormDialog({
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         <FormBody
+          key={bodyKey}
           gradient={gradient}
           initialValues={initialValues}
           nameLabel={nameLabel}
@@ -261,6 +195,7 @@ export function DeckFormDialog({
           groupsPlaceholder={groupsPlaceholder}
           groupsEmptyText={groupsEmptyText}
           groupsRequiredText={groupsRequiredText}
+          error={error}
         />
       </DialogContent>
     </Dialog>

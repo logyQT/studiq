@@ -38,6 +38,10 @@ const assignmentPoints = vi.hoisted(() => ({
   fail: false,
 }));
 
+// The practice-review seal intersects the caller's seal with the ids the attempt was served
+// (#1595); a fixture that names an answer also serves that item.
+const servedQuestionIds = vi.hoisted(() => new Set<string>());
+
 // `readAssignmentSnapshots` also reads with the service role now; each assignment test declares
 // the frozen items it serves here.
 const assignmentSnapshots = vi.hoisted(() => ({
@@ -62,6 +66,11 @@ vi.mock('@studiq/server/lib/assignment-snapshot', async (importOriginal) => {
     ),
     readAssignmentSnapshots: vi.fn(() =>
       Promise.resolve({ success: true as const, data: new Map(assignmentSnapshots.rows) }),
+    ),
+    // The practice-review seal intersects the caller's seal with these ids; an unheld fixture
+    // serves exactly the items its question rows name, so the held branch stays out.
+    readServedQuestionIds: vi.fn(() =>
+      Promise.resolve({ success: true as const, data: new Set(servedQuestionIds) }),
     ),
     readAssignmentPoints: vi.fn(() =>
       Promise.resolve(
@@ -99,6 +108,30 @@ vi.mock('@studiq/server/lib/assignment-snapshot', async (importOriginal) => {
 vi.mock('@studiq/server/lib/exposure-ledger', () => ({
   recordExposure: vi.fn(() => Promise.resolve({ success: true as const, data: 0 })),
   recordReviewExposure: vi.fn(() => Promise.resolve({ success: true as const, data: 0 })),
+}));
+
+// The practice-review seal reads the assignment tables with the service role; these fixtures are
+// unheld, and the held notice itself is pinned by the integration suite (#1209).
+vi.mock('@studiq/server/lib/question-seal', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@studiq/server/lib/question-seal')>()),
+  sealFor: vi.fn(() =>
+    Promise.resolve({
+      success: true as const,
+      data: { ids: new Set<string>(), bankId: new Map(), closesAt: new Map() },
+    }),
+  ),
+}));
+
+// `list` and the held branch of `getById` count the denominator with the service role, so a sealed
+// item cannot shrink it (#1209). Both seams share the one mock client the fixtures queue on.
+const serviceClient = vi.hoisted(() => ({
+  current: null as SupabaseClient<Database> | null,
+}));
+vi.mock('@studiq/server/lib/supabase/service', () => ({
+  createServiceClient: () => {
+    if (!serviceClient.current) throw new Error('the service client is not set in this fixture');
+    return serviceClient.current;
+  },
 }));
 
 type QueryResult = { data: unknown; error: unknown };
@@ -357,7 +390,9 @@ describe('QuizAttemptService', () => {
     assignmentPoints.points = new Map();
     assignmentPoints.fail = false;
     assignmentSnapshots.rows = [];
+    servedQuestionIds.clear();
     mock = mockSupabaseClient();
+    serviceClient.current = mock;
     service = new QuizAttemptService(() => Promise.resolve(mock));
   });
 
@@ -398,9 +433,27 @@ describe('QuizAttemptService', () => {
     it('withholds the score of a hidden assignment attempt (#374)', async () => {
       mock.from.mockReturnValueOnce(
         qb([
-          { id: 'a-1', user_id: ctx.userId, score: 3, assignment_id: 'assignment-hidden' },
-          { id: 'a-2', user_id: ctx.userId, score: 2, assignment_id: 'assignment-visible' },
-          { id: 'a-3', user_id: ctx.userId, score: 1, assignment_id: null },
+          {
+            id: 'a-1',
+            user_id: ctx.userId,
+            score: 3,
+            assignment_id: 'assignment-hidden',
+            is_assignment_attempt: true,
+          },
+          {
+            id: 'a-2',
+            user_id: ctx.userId,
+            score: 2,
+            assignment_id: 'assignment-visible',
+            is_assignment_attempt: true,
+          },
+          {
+            id: 'a-3',
+            user_id: ctx.userId,
+            score: 1,
+            assignment_id: null,
+            is_assignment_attempt: false,
+          },
         ]),
       );
       mock.from.mockReturnValueOnce(qb([{ attempt_id: 'a-1', questions: { type: 'mcq' } }]));
@@ -421,8 +474,49 @@ describe('QuizAttemptService', () => {
       ]);
     });
 
+    it("withholds a deleted assignment's attempt instead of turning it into practice (#1141)", async () => {
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            id: 'a-orphan',
+            user_id: ctx.userId,
+            score: 7,
+            assignment_id: null,
+            is_assignment_attempt: true,
+          },
+          {
+            id: 'a-practice',
+            user_id: ctx.userId,
+            score: 2,
+            assignment_id: null,
+            is_assignment_attempt: false,
+          },
+        ]),
+      );
+      mock.from.mockReturnValueOnce(qb([{ attempt_id: 'a-practice', questions: { type: 'mcq' } }]));
+
+      const result = await service.list(ctx);
+
+      expect(result.success).toBe(true);
+      // No assignment row survives, so there is no `show_results` to honour and
+      // the orphan's score is withheld; the practice attempt is untouched.
+      expect(result.data).toEqual([
+        expect.objectContaining({ id: 'a-orphan', score: null }),
+        expect.objectContaining({ id: 'a-practice', score: 2 }),
+      ]);
+    });
+
     it('fails closed when the assignment lookup fails (#374)', async () => {
-      mock.from.mockReturnValueOnce(qb([{ id: 'a-1', score: 3, assignment_id: 'assignment-1' }]));
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            id: 'a-1',
+            score: 3,
+            assignment_id: 'assignment-1',
+            is_assignment_attempt: true,
+          },
+        ]),
+      );
       mock.from.mockReturnValueOnce(qb([]));
       mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
 
@@ -612,6 +706,7 @@ describe('QuizAttemptService', () => {
         {
           id: 'q-1',
           explanation: 'explanation-q-1',
+          model_answer: null,
           question_answers: [
             { id: 'ans-1', is_correct: true },
             { id: 'ans-2', is_correct: false },
@@ -655,8 +750,23 @@ describe('QuizAttemptService', () => {
       };
 
       mock.from.mockReturnValueOnce(qb(attempt));
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            order_index: 0,
+            question_id: 'q-1',
+            questions: { id: 'q-1', question_answers: [{ id: 'ans-1' }] },
+          },
+          {
+            order_index: 1,
+            question_id: 'q-2',
+            questions: { id: 'q-2', type: 'open', question_answers: [] },
+          },
+        ]),
+      );
       mock.from.mockReturnValueOnce(qb([]));
-      mock.from.mockReturnValueOnce(qb([]));
+      servedQuestionIds.add('q-1');
+      servedQuestionIds.add('q-2');
 
       const result = await service.getById('a-1', ctx);
 
@@ -684,8 +794,17 @@ describe('QuizAttemptService', () => {
       };
 
       mock.from.mockReturnValueOnce(qb(attempt));
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            order_index: 0,
+            question_id: 'q-1',
+            questions: { id: 'q-1', question_answers: [{ id: 'ans-1' }] },
+          },
+        ]),
+      );
       mock.from.mockReturnValueOnce(qb([]));
-      mock.from.mockReturnValueOnce(qb([]));
+      servedQuestionIds.add('q-1');
 
       const result = await service.getById('a-1', ctx);
 
@@ -706,7 +825,15 @@ describe('QuizAttemptService', () => {
       };
 
       mock.from.mockReturnValueOnce(qb(attempt));
-      mock.from.mockReturnValueOnce(qb([]));
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            order_index: 0,
+            question_id: 'q-1',
+            questions: { id: 'q-1', question_answers: [{ id: 'ans-1' }] },
+          },
+        ]),
+      );
       mock.from.mockReturnValueOnce(
         qb([
           {
@@ -717,6 +844,7 @@ describe('QuizAttemptService', () => {
           },
         ]),
       );
+      servedQuestionIds.add('q-1');
 
       const result = await service.getById('a-1', ctx);
 
@@ -734,7 +862,15 @@ describe('QuizAttemptService', () => {
       };
 
       mock.from.mockReturnValueOnce(qb(attempt));
-      mock.from.mockReturnValueOnce(qb([]));
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            order_index: 0,
+            question_id: 'q-1',
+            questions: { id: 'q-1', question_answers: [{ id: 'ans-1' }] },
+          },
+        ]),
+      );
       mock.from.mockReturnValueOnce(
         qb([
           {
@@ -745,6 +881,7 @@ describe('QuizAttemptService', () => {
           },
         ]),
       );
+      servedQuestionIds.add('q-1');
 
       const result = await service.getById('a-1', ctx);
 
@@ -866,6 +1003,7 @@ describe('QuizAttemptService', () => {
       mock.from.mockReturnValueOnce(qb(attempt));
       setAssignmentSnapshot({ id: 'q-1', options: ['ans-1', 'ans-2'] });
       mock.from.mockReturnValueOnce(qb([]));
+      mock.from.mockReturnValueOnce(qb([])); // saved photos
 
       const result = await service.getById('a-1', ctx);
 
@@ -874,6 +1012,55 @@ describe('QuizAttemptService', () => {
         'q-1': { selected_answer_id: 'ans-1', text_answer: null },
       });
       expect(mock.from).not.toHaveBeenCalledWith('teacher_assignments');
+    });
+
+    it('serves the saved photos of a running assignment attempt, per question (#1544)', async () => {
+      const attempt = {
+        id: 'a-1',
+        user_id: ctx.userId,
+        assignment_id: 'assignment-1',
+        completed_at: null,
+      };
+      const images = qb([
+        { question_id: 'q-1', image_url: 'https://x/1.png' },
+        { question_id: 'q-2', image_url: 'https://x/2.png' },
+        { question_id: 'q-1', image_url: 'https://x/3.png' },
+        { question_id: null, image_url: 'https://x/orphan.png' },
+      ]);
+
+      mock.from.mockReturnValueOnce(qb(attempt));
+      setAssignmentSnapshot({ id: 'q-1', options: [] });
+      mock.from.mockReturnValueOnce(qb([]));
+      mock.from.mockReturnValueOnce(images);
+
+      const result = await service.getById('a-1', ctx);
+
+      expect(expectSuccess(result).images).toEqual({
+        'q-1': ['https://x/1.png', 'https://x/3.png'],
+        'q-2': ['https://x/2.png'],
+      });
+      expect(mock.from).toHaveBeenCalledWith('assignment_answer_images');
+      // Only this attempt's rows: the attempt read before it proved whose it is.
+      expect(images.eq).toHaveBeenCalledWith('attempt_id', 'a-1');
+    });
+
+    it('reads no photos for a practice attempt (#1544)', async () => {
+      mock.from.mockReturnValueOnce(qb({ id: 'a-1', user_id: ctx.userId, completed_at: null }));
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            order_index: 0,
+            question_id: 'q-1',
+            questions: { id: 'q-1', question_answers: [] },
+          },
+        ]),
+      );
+      mock.from.mockReturnValueOnce(qb([]));
+
+      const result = await service.getById('a-1', ctx);
+
+      expect(expectSuccess(result).images).toEqual({});
+      expect(mock.from).not.toHaveBeenCalledWith('assignment_answer_images');
     });
   });
 
@@ -895,7 +1082,6 @@ describe('QuizAttemptService', () => {
       );
 
       expect(result.success).toBe(true);
-      expect(result.data).toBeDefined();
       expect(expectSuccess(result).score).toBe(1);
       // Practice quizzes must not look up assignment points.
       expect(mock.from).not.toHaveBeenCalledWith('assignment_questions');
@@ -962,7 +1148,8 @@ describe('QuizAttemptService', () => {
       );
 
       expect(result.success).toBe(true);
-      expect(expectSuccess(result).score).toBe(0);
+      // R16: an open item is ungraded, so a sheet of open items has no score at all.
+      expect(expectSuccess(result).score).toBeNull();
       expect(mock.rpc).toHaveBeenCalledWith('submit_quiz_attempt', {
         p_attempt_id: 'a-1',
         p_user_id: ctx.userId,

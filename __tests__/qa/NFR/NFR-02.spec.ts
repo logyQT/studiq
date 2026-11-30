@@ -89,8 +89,8 @@ const CHROME: Record<
 
 /** User-menu actions. Language and theme are setting rows (a select / a switch), not items. */
 const MENU: Record<Locale, string[]> = {
-  pl: ['Wybierz plan', 'Konto', 'Płatności', 'Powiadomienia', 'Wyloguj się'],
-  en: ['Upgrade', 'Account', 'Billing', 'Notifications', 'Logout'],
+  pl: ['Wybierz plan', 'Konto', 'Płatności', 'Powiadomienia', 'Skróty klawiszowe', 'Wyloguj się'],
+  en: ['Upgrade', 'Account', 'Billing', 'Notifications', 'Keyboard shortcuts', 'Logout'],
 };
 
 /** Accessible names of the setting rows: „<label>: <current endonym>” and the theme group. */
@@ -315,7 +315,7 @@ async function expectDeckCounts(page: Page, locale: Locale): Promise<void> {
  * Recreate one deck with exactly `count` flashcards through the product API.
  * Deleting first makes a re-run on an already-seeded tenant deterministic (the
  * CI seeds one tenant per spec without a fresh suffix) and keeps the student's
- * Base limits untouched: three decks, eight cards.
+ * Free limits untouched: three decks, eight cards.
  */
 async function resetDeck(page: Page, name: string, count: number): Promise<void> {
   const listResponse = await page.request.get(`${DECKS_URL}?limit=100`);

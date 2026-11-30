@@ -22,10 +22,10 @@ const ctx: RequestContext = {
 
 const view: BillingSubscriptionView = {
   provider: 'mock',
-  planKey: 'spark',
-  planName: 'StudiQ Spark',
-  billedPlanKey: 'spark',
-  billedPlanName: 'StudiQ Spark',
+  planKey: 'plus',
+  planName: 'StudiQ Plus',
+  billedPlanKey: 'plus',
+  billedPlanName: 'StudiQ Plus',
   entitlementAppliedPlanKey: null,
   status: 'active',
   currentPeriodEnd: null,
@@ -43,6 +43,7 @@ function createMockBilling() {
   return {
     getSubscription: vi.fn(),
     changePlan: vi.fn(),
+    previewChange: vi.fn(),
     cancelSubscription: vi.fn(),
     reconcileCheckout: vi.fn(),
     releaseScheduledChange: vi.fn(),
@@ -66,7 +67,26 @@ describe('BillingController', () => {
       const response = await controller.getSubscription(ctx);
 
       expect(response).toEqual({ success: true, statusCode: 200, data: view });
-      expect(billing.getSubscription).toHaveBeenCalledWith(ctx);
+      expect(billing.getSubscription).toHaveBeenCalledWith(ctx, false);
+    });
+
+    it('reads the caller’s own row when the request names the personal scope', async () => {
+      billing.getSubscription.mockResolvedValueOnce(success(view));
+
+      await controller.getSubscription(ctx, { scope: 'personal' });
+
+      expect(billing.getSubscription).toHaveBeenCalledWith(ctx, true);
+    });
+
+    it('rejects an unknown scope on the subscription read with 422', async () => {
+      const response = await controller.getSubscription(ctx, { scope: 'organization' });
+
+      expect(response).toMatchObject({
+        success: false,
+        statusCode: 422,
+        error: 'UNPROCESSABLE_ENTITY',
+      });
+      expect(billing.getSubscription).not.toHaveBeenCalled();
     });
 
     it('maps a service failure to its status code', async () => {
@@ -107,10 +127,25 @@ describe('BillingController', () => {
     it('delegates only the target plan key', async () => {
       billing.changePlan.mockResolvedValueOnce(success({ status: 'scheduled' }));
 
-      const response = await controller.changePlan(ctx, { planKey: 'ace' });
+      const response = await controller.changePlan(ctx, { planKey: 'pro' });
 
       expect(response).toEqual({ success: true, statusCode: 200, data: { status: 'scheduled' } });
-      expect(billing.changePlan).toHaveBeenCalledWith(ctx, 'ace');
+      expect(billing.changePlan).toHaveBeenCalledWith(ctx, 'pro', false);
+    });
+
+    it('selects the caller’s own subscription when the change body names the personal scope', async () => {
+      billing.changePlan.mockResolvedValueOnce(success({ status: 'applied' }));
+
+      await controller.changePlan(ctx, { planKey: 'pro', scope: 'personal' });
+
+      expect(billing.changePlan).toHaveBeenCalledWith(ctx, 'pro', true);
+    });
+
+    it('rejects an unknown scope on the change body with 422', async () => {
+      const response = await controller.changePlan(ctx, { planKey: 'pro', scope: 'organization' });
+
+      expect(response).toMatchObject({ success: false, statusCode: 422 });
+      expect(billing.changePlan).not.toHaveBeenCalled();
     });
 
     it('maps forbidden and not-found failures', async () => {
@@ -121,9 +156,61 @@ describe('BillingController', () => {
       });
 
       billing.changePlan.mockResolvedValueOnce({ success: false, error: 'NOT_FOUND' });
-      await expect(controller.changePlan(ctx, { planKey: 'ace' })).resolves.toMatchObject({
+      await expect(controller.changePlan(ctx, { planKey: 'pro' })).resolves.toMatchObject({
         success: false,
         statusCode: 404,
+      });
+    });
+  });
+
+  describe('previewChange', () => {
+    const preview = {
+      direction: 'upgrade' as const,
+      currentPlanKey: 'spark',
+      targetPlanKey: 'ace',
+      amountDue: 3999,
+      currency: 'PLN',
+      effectiveAt: '2026-11-26T00:00:00.000Z',
+      resumesAtPeriodEnd: false,
+      replacesPendingPlanKey: null,
+      blockedBySchedule: false,
+    };
+
+    it('returns 422 without a plan key', async () => {
+      const response = await controller.previewChange(ctx, {});
+
+      expect(response).toMatchObject({
+        success: false,
+        statusCode: 422,
+        error: 'UNPROCESSABLE_ENTITY',
+      });
+      expect(billing.previewChange).not.toHaveBeenCalled();
+    });
+
+    it('delegates the target plan key and returns the preview', async () => {
+      billing.previewChange.mockResolvedValueOnce(success(preview));
+
+      const response = await controller.previewChange(ctx, { planKey: 'ace' });
+
+      expect(response).toEqual({ success: true, statusCode: 200, data: preview });
+      expect(billing.previewChange).toHaveBeenCalledWith(ctx, 'ace', false);
+    });
+
+    it('selects the caller’s own subscription when the body names the personal scope', async () => {
+      billing.previewChange.mockResolvedValueOnce(success(preview));
+
+      await controller.previewChange(ctx, { planKey: 'ace', scope: 'personal' });
+
+      expect(billing.previewChange).toHaveBeenCalledWith(ctx, 'ace', true);
+    });
+
+    it('maps a service failure to its status code', async () => {
+      billing.previewChange.mockResolvedValueOnce({ success: false, error: 'SERVICE_UNAVAILABLE' });
+
+      await expect(controller.previewChange(ctx, { planKey: 'ace' })).resolves.toMatchObject({
+        success: false,
+        statusCode: 503,
+        error: 'SERVICE_UNAVAILABLE',
       });
     });
   });
@@ -135,7 +222,22 @@ describe('BillingController', () => {
       const response = await controller.releaseScheduledPlan(ctx);
 
       expect(response).toEqual({ success: true, statusCode: 200, data: { released: true } });
-      expect(billing.releaseScheduledChange).toHaveBeenCalledWith(ctx);
+      expect(billing.releaseScheduledChange).toHaveBeenCalledWith(ctx, false);
+    });
+
+    it('selects the caller’s own subscription when the release query names the personal scope', async () => {
+      billing.releaseScheduledChange.mockResolvedValueOnce(success({ released: true }));
+
+      await controller.releaseScheduledPlan(ctx, { scope: 'personal' });
+
+      expect(billing.releaseScheduledChange).toHaveBeenCalledWith(ctx, true);
+    });
+
+    it('rejects an unknown scope on the release query with 422', async () => {
+      const response = await controller.releaseScheduledPlan(ctx, { scope: 'organization' });
+
+      expect(response).toMatchObject({ success: false, statusCode: 422 });
+      expect(billing.releaseScheduledChange).not.toHaveBeenCalled();
     });
 
     it('maps a forbidden failure', async () => {
@@ -218,7 +320,7 @@ describe('BillingController', () => {
     it('delegates cancel and reactivate', async () => {
       billing.cancelSubscription.mockResolvedValueOnce(success({ cancelAtPeriodEnd: true }));
       await controller.cancelSubscription(ctx, { cancel: true });
-      expect(billing.cancelSubscription).toHaveBeenCalledWith(ctx, true);
+      expect(billing.cancelSubscription).toHaveBeenCalledWith(ctx, true, false);
 
       billing.cancelSubscription.mockResolvedValueOnce(success({ cancelAtPeriodEnd: false }));
       const response = await controller.cancelSubscription(ctx, { cancel: false });
@@ -227,7 +329,25 @@ describe('BillingController', () => {
         statusCode: 200,
         data: { cancelAtPeriodEnd: false },
       });
-      expect(billing.cancelSubscription).toHaveBeenCalledWith(ctx, false);
+      expect(billing.cancelSubscription).toHaveBeenCalledWith(ctx, false, false);
+    });
+
+    it('selects the caller’s own subscription when the cancel body names the personal scope', async () => {
+      billing.cancelSubscription.mockResolvedValueOnce(success({ cancelAtPeriodEnd: true }));
+
+      await controller.cancelSubscription(ctx, { cancel: true, scope: 'personal' });
+
+      expect(billing.cancelSubscription).toHaveBeenCalledWith(ctx, true, true);
+    });
+
+    it('rejects an unknown scope on the cancel body with 422', async () => {
+      const response = await controller.cancelSubscription(ctx, {
+        cancel: true,
+        scope: 'organization',
+      });
+
+      expect(response).toMatchObject({ success: false, statusCode: 422 });
+      expect(billing.cancelSubscription).not.toHaveBeenCalled();
     });
 
     it('maps forbidden failures', async () => {

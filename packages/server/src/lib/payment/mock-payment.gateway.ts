@@ -1,12 +1,14 @@
 import type {
   CancelAtPeriodEndInput,
   ChangePlanInput,
+  ChangePlanPreview,
   ChangePlanResult,
   CreateCheckoutSessionInput,
   CreatePortalSessionInput,
   PaymentGateway,
   PaymentWebhookEnvelope,
   PortalSessionResult,
+  PreviewChangeInput,
   ReconcileCheckoutInput,
   ReconcileCheckoutResult,
   ReleaseScheduledPlanInput,
@@ -56,6 +58,17 @@ export class MockPaymentGateway implements PaymentGateway {
     const sessionId = crypto.randomUUID();
     const orgParam = input.owner.type === 'org' ? `&org_id=${input.owner.orgId}` : '';
 
+    if (input.purpose === 'seat_pool') {
+      return Promise.resolve(
+        success({
+          url: `${this.siteUrl()}/checkout?kind=pool&session_id=${sessionId}&plan_id=${input.planKey}&quantity=${
+            input.quantity ?? 1
+          }${orgParam}`,
+          sessionId,
+        }),
+      );
+    }
+
     return Promise.resolve(
       success({
         url: `${this.siteUrl()}/checkout?session_id=${sessionId}&plan_id=${input.planKey}${orgParam}`,
@@ -73,6 +86,10 @@ export class MockPaymentGateway implements PaymentGateway {
   }
 
   changePlan(_input: ChangePlanInput): Promise<ServiceResult<ChangePlanResult>> {
+    return Promise.resolve(failure('NOT_FOUND'));
+  }
+
+  previewChange(_input: PreviewChangeInput): Promise<ServiceResult<ChangePlanPreview>> {
     return Promise.resolve(failure('NOT_FOUND'));
   }
 

@@ -44,13 +44,14 @@ const managerCtx: RequestContext = {
   userId: 'u-9',
   accountType: AccountType.MANAGER,
   activeOrgId: 'org-1',
+  permissionScopes: { 'org.billing.manage': 'organization' },
 };
 
 function planInfo(overrides: Partial<PlanInfo> = {}): PlanInfo {
   return {
     id: 'plan-1',
-    key: 'spark',
-    name: 'StudiQ Spark',
+    key: 'plus',
+    name: 'StudiQ Plus',
     description: null,
     priceMonthly: 999,
     priceYearly: 0,
@@ -58,21 +59,28 @@ function planInfo(overrides: Partial<PlanInfo> = {}): PlanInfo {
     features: [],
     limits: {},
     sortOrder: 1,
+    visibility: 'public',
+    billingMode: 'stripe',
+    salesChannels: ['individual'],
     isActive: true,
-    forAccountType: 'student',
+    scope: 'personal',
+    seatEligible: false,
     ...overrides,
   };
 }
 
 function catalogPlan(overrides: Partial<CatalogPlan> = {}): CatalogPlan {
   return {
-    key: 'spark',
-    name: 'StudiQ Spark',
+    key: 'plus',
+    name: 'StudiQ Plus',
     priceMonthly: 999,
     currency: 'PLN',
     isActive: true,
-    forAccountType: 'student',
+    scope: 'personal',
     sortOrder: 1,
+    visibility: 'public',
+    billingMode: 'stripe',
+    salesChannels: ['individual'],
     ...overrides,
   };
 }
@@ -80,8 +88,8 @@ function catalogPlan(overrides: Partial<CatalogPlan> = {}): CatalogPlan {
 function subscriptionRow(overrides: Partial<SubscriptionReadRow> = {}): SubscriptionReadRow {
   return {
     stripeSubscriptionId: 'sub_1',
-    planKey: 'spark',
-    entitlementAppliedPlanKey: 'spark',
+    planKey: 'plus',
+    entitlementAppliedPlanKey: 'plus',
     status: 'active',
     currentPeriodEnd: '2026-12-01T00:00:00.000Z',
     cancelAtPeriodEnd: false,
@@ -110,7 +118,8 @@ function createRepository(
 ): StripeBillingRepository {
   return asJson<StripeBillingRepository>({
     getPlan: vi.fn().mockResolvedValue(success(catalogPlan())),
-    isOrgAdmin: vi.fn().mockResolvedValue(success(true)),
+    canManageBilling: vi.fn().mockResolvedValue(success(true)),
+    planIsAssignedToOrg: vi.fn().mockResolvedValue(success(true)),
     findCustomer: vi.fn().mockResolvedValue(success({ stripeCustomerId: 'cus_1' })),
     insertCustomer: vi.fn(),
     getCustomerDetails: vi.fn(),
@@ -131,9 +140,13 @@ function createReads(overrides: Partial<BillingReadRepository> = {}): BillingRea
   });
 }
 
-function createPlans(result: ServiceResult<PlanInfo> = success(planInfo())) {
-  return asService<Pick<SubscriptionPlanService, 'getMyPlan'>>({
+function createPlans(
+  result: ServiceResult<PlanInfo> = success(planInfo()),
+  personalResult: ServiceResult<PlanInfo> = result,
+) {
+  return asService<Pick<SubscriptionPlanService, 'getMyPlan' | 'getPersonalPlan'>>({
     getMyPlan: vi.fn().mockResolvedValue(result),
+    getPersonalPlan: vi.fn().mockResolvedValue(personalResult),
   });
 }
 
@@ -141,7 +154,7 @@ describe('BillingService.getSubscription', () => {
   let gateway: PaymentGateway;
   let repository: StripeBillingRepository;
   let reads: BillingReadRepository;
-  let plans: Pick<SubscriptionPlanService, 'getMyPlan'>;
+  let plans: Pick<SubscriptionPlanService, 'getMyPlan' | 'getPersonalPlan'>;
   let service: BillingService;
 
   beforeEach(() => {
@@ -162,8 +175,8 @@ describe('BillingService.getSubscription', () => {
     expect(result).toEqual(
       success({
         provider: 'mock',
-        planKey: 'spark',
-        planName: 'StudiQ Spark',
+        planKey: 'plus',
+        planName: 'StudiQ Plus',
         billedPlanKey: null,
         billedPlanName: null,
         entitlementAppliedPlanKey: null,
@@ -187,14 +200,14 @@ describe('BillingService.getSubscription', () => {
 
   it('marks a free mock plan as free', async () => {
     gateway = createGateway('mock');
-    plans = createPlans(success(planInfo({ key: 'base', name: 'StudiQ Base', priceMonthly: 0 })));
+    plans = createPlans(success(planInfo({ key: 'free', name: 'StudiQ Base', priceMonthly: 0 })));
     service = new BillingService(gateway, repository, reads, plans);
 
     const result = await service.getSubscription(studentCtx);
 
     expect(result).toMatchObject({
       success: true,
-      data: { provider: 'mock', status: 'free', planKey: 'base', priceMonthly: 0 },
+      data: { provider: 'mock', status: 'free', planKey: 'free', priceMonthly: 0 },
     });
   });
 
@@ -227,7 +240,7 @@ describe('BillingService.getSubscription', () => {
       success: true,
       data: {
         provider: 'stripe',
-        planKey: 'spark',
+        planKey: 'plus',
         status: 'active',
         currentPeriodEnd: null,
         canManagePortal: false,
@@ -236,7 +249,10 @@ describe('BillingService.getSubscription', () => {
         hostedInvoiceUrl: null,
       },
     });
-    expect(reads.findSubscription).toHaveBeenCalledWith(studentCtx, false);
+    expect(reads.findSubscription).toHaveBeenCalledWith(
+      { type: 'user', userId: 'u-1', accountType: AccountType.STUDENT },
+      false,
+    );
     expect(reads.findLatestHostedInvoiceUrl).not.toHaveBeenCalled();
   });
 
@@ -256,11 +272,11 @@ describe('BillingService.getSubscription', () => {
     expect(result).toEqual(
       success({
         provider: 'stripe',
-        planKey: 'spark',
-        planName: 'StudiQ Spark',
-        billedPlanKey: 'spark',
-        billedPlanName: 'StudiQ Spark',
-        entitlementAppliedPlanKey: 'spark',
+        planKey: 'plus',
+        planName: 'StudiQ Plus',
+        billedPlanKey: 'plus',
+        billedPlanName: 'StudiQ Plus',
+        entitlementAppliedPlanKey: 'plus',
         status: 'active',
         currentPeriodEnd: '2026-12-01T00:00:00.000Z',
         cancelAtPeriodEnd: false,
@@ -303,13 +319,13 @@ describe('BillingService.getSubscription', () => {
     reads = createReads({
       findSubscription: vi
         .fn()
-        .mockResolvedValue(success(subscriptionRow({ planKey: 'spark', pendingPlanKey: 'spark' }))),
+        .mockResolvedValue(success(subscriptionRow({ planKey: 'plus', pendingPlanKey: 'plus' }))),
     });
     service = new BillingService(gateway, repository, reads, plans);
 
     await expect(service.getSubscription(studentCtx)).resolves.toMatchObject({
       success: true,
-      data: { planKey: 'spark', pendingPlanKey: null },
+      data: { planKey: 'plus', pendingPlanKey: null },
     });
   });
 
@@ -352,26 +368,31 @@ describe('BillingService.getSubscription', () => {
   it('shows the effective (seat) plan while lifecycle state comes from the mirror', async () => {
     plans = createPlans(
       success(
-        planInfo({ key: 'ace', name: 'StudiQ Ace', priceMonthly: 4999, forAccountType: 'manager' }),
+        planInfo({
+          key: 'pro',
+          name: 'StudiQ Pro',
+          priceMonthly: 4999,
+          scope: 'organization',
+        }),
       ),
     );
     reads = createReads({
-      findSubscription: vi.fn().mockResolvedValue(success(subscriptionRow({ planKey: 'spark' }))),
+      findSubscription: vi.fn().mockResolvedValue(success(subscriptionRow({ planKey: 'plus' }))),
     });
     service = new BillingService(gateway, repository, reads, plans);
 
     await expect(service.getSubscription(studentCtx)).resolves.toMatchObject({
       success: true,
       data: {
-        planKey: 'ace',
-        planName: 'StudiQ Ace',
-        billedPlanKey: 'spark',
-        billedPlanName: 'StudiQ Spark',
+        planKey: 'pro',
+        planName: 'StudiQ Pro',
+        billedPlanKey: 'plus',
+        billedPlanName: 'StudiQ Plus',
         priceMonthly: 4999,
         status: 'active',
       },
     });
-    expect(repository.getPlan).toHaveBeenCalledWith('spark');
+    expect(repository.getPlan).toHaveBeenCalledWith('plus');
   });
 
   it('falls back to the catalog row when the caller has no effective plan', async () => {
@@ -379,24 +400,24 @@ describe('BillingService.getSubscription', () => {
     reads = createReads({
       findSubscription: vi
         .fn()
-        .mockResolvedValue(success(subscriptionRow({ planKey: 'ace', status: 'active' }))),
+        .mockResolvedValue(success(subscriptionRow({ planKey: 'pro', status: 'active' }))),
     });
     vi.mocked(repository.getPlan).mockResolvedValueOnce(
-      success(catalogPlan({ key: 'ace', name: 'StudiQ Ace', priceMonthly: 4999 })),
+      success(catalogPlan({ key: 'pro', name: 'StudiQ Pro', priceMonthly: 4999 })),
     );
     service = new BillingService(gateway, repository, reads, plans);
 
     await expect(service.getSubscription(studentCtx)).resolves.toMatchObject({
       success: true,
       data: {
-        planKey: 'ace',
-        planName: 'StudiQ Ace',
-        billedPlanKey: 'ace',
-        billedPlanName: 'StudiQ Ace',
+        planKey: 'pro',
+        planName: 'StudiQ Pro',
+        billedPlanKey: 'pro',
+        billedPlanName: 'StudiQ Pro',
         priceMonthly: 4999,
       },
     });
-    expect(repository.getPlan).toHaveBeenCalledWith('ace');
+    expect(repository.getPlan).toHaveBeenCalledWith('pro');
   });
 
   it('leaves the billed name null when the billed catalogue row is missing', async () => {
@@ -409,7 +430,7 @@ describe('BillingService.getSubscription', () => {
 
     await expect(service.getSubscription(studentCtx)).resolves.toMatchObject({
       success: true,
-      data: { billedPlanKey: 'spark', billedPlanName: null },
+      data: { billedPlanKey: 'plus', billedPlanName: null },
     });
   });
 
@@ -435,7 +456,10 @@ describe('BillingService.getSubscription', () => {
 
     await service.getSubscription(managerCtx);
 
-    expect(reads.findSubscription).toHaveBeenCalledWith(managerCtx, false);
+    expect(reads.findSubscription).toHaveBeenCalledWith(
+      { type: 'org', orgId: 'org-1', userId: 'u-9', accountType: AccountType.MANAGER },
+      false,
+    );
     expect(reads.findLatestHostedInvoiceUrl).toHaveBeenCalledWith({
       userId: 'u-9',
       organizationId: 'org-1',
@@ -443,17 +467,101 @@ describe('BillingService.getSubscription', () => {
     });
   });
 
-  it('does not advertise org actions to a non-admin org manager', async () => {
+  it('resolves a caller without org.billing.manage to their personal row, never the org one', async () => {
     reads = createReads({
       findSubscription: vi.fn().mockResolvedValue(success(subscriptionRow())),
     });
-    vi.mocked(repository.isOrgAdmin).mockResolvedValueOnce(success(false));
     service = new BillingService(gateway, repository, reads, plans);
+    // A manager whose role lacks the key: no org owner, so the read is scoped
+    // to their own row (RLS would hide the org row anyway).
+    const memberCtx: RequestContext = { ...managerCtx, permissionScopes: {} };
+
+    await service.getSubscription(memberCtx);
+
+    expect(reads.findSubscription).toHaveBeenCalledWith(
+      { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      false,
+    );
+    expect(reads.findLatestHostedInvoiceUrl).toHaveBeenCalledWith({
+      userId: 'u-9',
+      organizationId: null,
+      stripeSubscriptionId: 'sub_1',
+    });
+  });
+
+  it('reads the caller’s own row in personal mode even when they may bill the org', async () => {
+    reads = createReads({
+      findSubscription: vi.fn().mockResolvedValue(success(subscriptionRow())),
+    });
+    service = new BillingService(gateway, repository, reads, plans);
+
+    // `/app/billing` and `/edu/billing` are the personal surfaces: the same
+    // manager who reads the org row by default reads only their own row here.
+    await service.getSubscription(managerCtx, true);
+
+    expect(reads.findSubscription).toHaveBeenCalledWith(
+      { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      false,
+    );
+    expect(reads.findLatestHostedInvoiceUrl).toHaveBeenCalledWith({
+      userId: 'u-9',
+      organizationId: null,
+      stripeSubscriptionId: 'sub_1',
+    });
+  });
+
+  it('names the personal plan on the personal surface and the org plan by default', async () => {
+    const orgPlan = planInfo({
+      key: 'launch',
+      name: 'Launch',
+      priceMonthly: 0,
+      scope: 'organization',
+    });
+    const personalPlan = planInfo({ key: 'plus', name: 'StudiQ Plus', priceMonthly: 1999 });
+    plans = createPlans(success(orgPlan), success(personalPlan));
+    reads = createReads({
+      findSubscription: vi.fn().mockResolvedValue(success(subscriptionRow())),
+    });
+    service = new BillingService(gateway, repository, reads, plans);
+
+    // A manager holding org.billing.manage with a paid personal plan must see
+    // that plan on `/app/billing`, never the organization's.
+    await expect(service.getSubscription(managerCtx, true)).resolves.toMatchObject({
+      success: true,
+      data: {
+        planKey: 'plus',
+        planName: 'StudiQ Plus',
+        priceMonthly: 1999,
+        status: 'active',
+      },
+    });
+    expect(plans.getPersonalPlan).toHaveBeenCalledWith(managerCtx);
+    expect(plans.getMyPlan).not.toHaveBeenCalled();
 
     await expect(service.getSubscription(managerCtx)).resolves.toMatchObject({
       success: true,
-      data: { canManagePortal: false, canChangePlan: false, canCancel: false },
+      data: { planKey: 'launch', planName: 'Launch', priceMonthly: 0 },
     });
+    expect(plans.getMyPlan).toHaveBeenCalledWith(managerCtx);
+  });
+
+  it('resolves a student holding org.billing.manage to the org row', async () => {
+    reads = createReads({
+      findSubscription: vi.fn().mockResolvedValue(success(subscriptionRow())),
+    });
+    service = new BillingService(gateway, repository, reads, plans);
+    const billingStudentCtx: RequestContext = {
+      ...studentCtx,
+      activeOrgId: 'org-1',
+      permissionScopes: { 'org.billing.manage': 'organization' },
+    };
+
+    await service.getSubscription(billingStudentCtx);
+
+    expect(reads.findSubscription).toHaveBeenCalledWith(
+      { type: 'org', orgId: 'org-1', userId: 'u-1', accountType: AccountType.STUDENT },
+      false,
+    );
   });
 
   it('propagates an RLS/read failure', async () => {
@@ -507,7 +615,7 @@ describe('BillingService.createPortalSession', () => {
       locale: 'pl',
     });
     expect(repository.findCustomer).not.toHaveBeenCalled();
-    expect(repository.isOrgAdmin).not.toHaveBeenCalled();
+    expect(repository.canManageBilling).not.toHaveBeenCalled();
   });
 
   it('returns the educator billing page for an educator', async () => {
@@ -522,7 +630,7 @@ describe('BillingService.createPortalSession', () => {
     );
   });
 
-  it('never treats a seated educator as an organization owner', async () => {
+  it('resolves an educator in an org without org.billing.manage to a personal owner', async () => {
     const educatorCtx = {
       ...studentCtx,
       accountType: AccountType.EDUCATOR,
@@ -531,7 +639,7 @@ describe('BillingService.createPortalSession', () => {
 
     await service.createPortalSession(educatorCtx);
 
-    expect(repository.isOrgAdmin).not.toHaveBeenCalled();
+    expect(repository.canManageBilling).not.toHaveBeenCalled();
     expect(gateway.createPortalSession).toHaveBeenCalledWith(
       expect.objectContaining({
         owner: { type: 'user', userId: 'u-1', accountType: AccountType.EDUCATOR },
@@ -540,12 +648,48 @@ describe('BillingService.createPortalSession', () => {
     );
   });
 
-  it('resolves a manager without an organization as a personal owner', async () => {
+  it('resolves an educator holding org.billing.manage (Billing preset) to the org owner', async () => {
+    const billingEducatorCtx: RequestContext = {
+      ...studentCtx,
+      accountType: AccountType.EDUCATOR,
+      activeOrgId: 'org-1',
+      permissionScopes: { 'org.billing.manage': 'organization' },
+    };
+
+    await service.createPortalSession(billingEducatorCtx, 'en');
+
+    expect(repository.findCustomer).toHaveBeenCalledWith(
+      { type: 'org', orgId: 'org-1', userId: 'u-1', accountType: AccountType.EDUCATOR },
+      false,
+    );
+    expect(gateway.createPortalSession).toHaveBeenCalledWith({
+      owner: { type: 'org', orgId: 'org-1', userId: 'u-1', accountType: AccountType.EDUCATOR },
+      customerId: 'cus_1',
+      returnUrl: 'https://studiq.test/edu/billing',
+      locale: 'en',
+    });
+  });
+
+  it('opens the caller’s own portal and returns to the personal page in personal mode', async () => {
+    await service.createPortalSession(managerCtx, 'pl', true);
+
+    expect(repository.findCustomer).toHaveBeenCalledWith(
+      { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      false,
+    );
+    expect(gateway.createPortalSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+        returnUrl: 'https://studiq.test/app/billing',
+      }),
+    );
+  });
+
+  it('resolves a manager without an organization as a personal owner, key or not', async () => {
     const managerWithoutOrg = { ...managerCtx, activeOrgId: null };
 
     await service.createPortalSession(managerWithoutOrg);
 
-    expect(repository.isOrgAdmin).not.toHaveBeenCalled();
     expect(gateway.createPortalSession).toHaveBeenCalledWith(
       expect.objectContaining({
         owner: { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
@@ -554,10 +698,27 @@ describe('BillingService.createPortalSession', () => {
     );
   });
 
-  it('re-checks org admin and resolves the organization customer', async () => {
+  it('resolves a manager whose role lacks org.billing.manage to a personal owner', async () => {
+    // The active org alone never makes an org owner: without the key the
+    // caller keeps their personal row (the operator decision of 2026-11-22).
+    const shallowManagerCtx: RequestContext = { ...managerCtx, permissionScopes: {} };
+
+    await service.createPortalSession(shallowManagerCtx);
+
+    expect(repository.findCustomer).toHaveBeenCalledWith(
+      { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      false,
+    );
+    expect(gateway.createPortalSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      }),
+    );
+  });
+
+  it('resolves the organization customer for an org.billing.manage holder', async () => {
     await service.createPortalSession(managerCtx, 'en');
 
-    expect(repository.isOrgAdmin).toHaveBeenCalledWith('org-1', 'u-9');
     expect(repository.findCustomer).toHaveBeenCalledWith(
       { type: 'org', orgId: 'org-1', userId: 'u-9', accountType: AccountType.MANAGER },
       false,
@@ -567,26 +728,6 @@ describe('BillingService.createPortalSession', () => {
       customerId: 'cus_1',
       returnUrl: 'https://studiq.test/manage/billing',
       locale: 'en',
-    });
-  });
-
-  it('refuses a non-admin organization caller without touching Stripe', async () => {
-    vi.mocked(repository.isOrgAdmin).mockResolvedValueOnce(success(false));
-
-    await expect(service.createPortalSession(managerCtx)).resolves.toEqual({
-      success: false,
-      error: 'FORBIDDEN',
-    });
-    expect(repository.findCustomer).not.toHaveBeenCalled();
-    expect(gateway.createPortalSession).not.toHaveBeenCalled();
-  });
-
-  it('propagates an org membership read failure', async () => {
-    vi.mocked(repository.isOrgAdmin).mockResolvedValueOnce(failure('INTERNAL_SERVER'));
-
-    await expect(service.createPortalSession(managerCtx)).resolves.toEqual({
-      success: false,
-      error: 'INTERNAL_SERVER',
     });
   });
 

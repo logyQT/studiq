@@ -5,29 +5,34 @@ import { ArrowLeft, Check, ImageIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useState } from 'react';
-import { useApiMutation, useApiQuery } from '@/hooks/use-api';
-import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
-import { type GradeDraft, parseGradePoints, resolveGradeDraft } from '@/lib/grading';
-import { assignmentKeys } from '@/lib/query-keys';
+import * as React from 'react';
+import { usePerQuestionGrading } from '@/hooks/use-grading-actions';
+import { awaitsGrade, type GradeDraft, parseGradePoints, resolveGradeDraft } from '@/lib/grading';
 
 interface ResultsData {
   id: string;
   user_id: string;
   score: number;
   total_questions: number;
+  /** Null while the attempt is running: nothing of it can be graded yet. */
+  completed_at: string | null;
   user: {
     id: string;
     full_name: string | null;
   } | null;
-  quiz_answers: Array<{
+  /**
+   * Optional on purpose: this is a wire payload, and an answer embed that stops
+   * arriving must leave an empty card, never crash the page (#1230).
+   */
+  quiz_answers?: Array<{
     question_id: string;
-    selected_answer_id: string | null;
-    is_correct: boolean;
+    text_answer: string | null;
+    /** The published option's text; the answer row itself carries only `selected_option_id`. */
+    selected_option_content?: string | null;
     teacher_points: number | null;
     teacher_feedback: string | null;
   }>;
-  assignment_answer_images: Array<{
+  assignment_answer_images?: Array<{
     question_id: string;
     image_url: string;
   }>;
@@ -36,44 +41,21 @@ interface ResultsData {
 export default function PerQuestionGradingClient() {
   const { id, qId } = useParams<{ id: string; qId: string }>();
   const t = useTranslations('EduPerQuestionGradingPage');
-  const [grades, setGrades] = useState<Record<string, Partial<GradeDraft>>>({});
+  const [grades, setGrades] = React.useState<Record<string, Partial<GradeDraft>>>({});
 
-  const { data: results, isLoading } = useApiQuery<ResultsData[]>({
-    queryKey: assignmentKeys.results(id),
-    url: `/api/v1/teacher/assignments/${id}/results`,
-  });
+  const {
+    resultsQuery: { isLoading },
+    attempts,
+    autoGradedItemIds,
+    gradeMutation,
+  } = usePerQuestionGrading<ResultsData>(id, t('grade_failed'));
 
-  // Same query key as the detail page, so in-app navigation is a cache hit.
-  const { data: assignment } = useApiQuery<{ title: string }>({
-    queryKey: assignmentKeys.detail(id),
-    url: `/api/v1/teacher/assignments/${id}`,
-  });
+  const attemptOf = (studentId: string) => attempts?.find((r) => r.user_id === studentId);
 
-  // The assignment title is the breadcrumb label; the raw UUID must never render.
-  useBreadcrumbLabel(id, assignment?.title);
+  const answerOf = (attempt: ResultsData | undefined) =>
+    attempt?.quiz_answers?.find((a) => a.question_id === qId);
 
-  const gradeMutation = useApiMutation({
-    mutationFn: async ({
-      attemptId,
-      points,
-      feedback,
-    }: {
-      attemptId: string;
-      points: number;
-      feedback: string;
-    }) => {
-      const res = await fetch(`/api/v1/teacher/assignments/${id}/results/${attemptId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questionId: qId, points, feedback }),
-      });
-      if (!res.ok) throw new Error(t('grade_failed'));
-    },
-    invalidateKeys: assignmentKeys.gradingInvalidations(id),
-  });
-
-  const getSavedGrade = (studentId: string) =>
-    results?.find((r) => r.user_id === studentId)?.quiz_answers.find((a) => a.question_id === qId);
+  const getSavedGrade = (studentId: string) => answerOf(attemptOf(studentId));
 
   const getGrade = (studentId: string) =>
     resolveGradeDraft(getSavedGrade(studentId), grades[studentId]);
@@ -82,17 +64,30 @@ export default function PerQuestionGradingClient() {
     const g = getGrade(studentId);
     const points = parseGradePoints(g.points);
     // The grading route addresses an attempt; this view has no attempt dimension.
-    const attemptId = results?.find((r) => r.user_id === studentId)?.id;
+    const attemptId = attemptOf(studentId)?.id;
     if (points === null || !attemptId) return;
-    await gradeMutation.mutateAsync({ attemptId, points, feedback: g.feedback });
+    try {
+      await gradeMutation.mutateAsync({
+        attemptId,
+        questionId: qId,
+        points,
+        feedback: g.feedback,
+      });
+    } catch {
+      // Handled via gradeMutation.onError
+    }
   };
 
-  const getStudentAnswer = (studentId: string) => {
-    const attempt = results?.find((r) => r.user_id === studentId);
-    if (!attempt) return null;
-    const answer = attempt.quiz_answers.find((a) => a.question_id === qId);
-    const images = attempt.assignment_answer_images.filter((img) => img.question_id === qId);
-    return { answer, images, userName: attempt.user?.full_name ?? t('unknown') };
+  const getStudentAnswer = (attempt: ResultsData) => {
+    const answer = answerOf(attempt);
+    return {
+      answer,
+      // A choice answer prints its option's text; an open one its written answer. A skipped
+      // question has neither, so the card says so (#1238).
+      answerText: answer?.selected_option_content || answer?.text_answer || null,
+      images: (attempt.assignment_answer_images ?? []).filter((img) => img.question_id === qId),
+      userName: attempt.user?.full_name ?? t('unknown'),
+    };
   };
 
   if (isLoading) {
@@ -106,16 +101,25 @@ export default function PerQuestionGradingClient() {
     );
   }
 
-  const studentsWithOpen =
-    results?.filter((r) =>
-      r.quiz_answers.some((a) => a.question_id === qId && a.teacher_points === null),
+  const isAutoGraded = autoGradedItemIds.includes(qId);
+  const pending =
+    attempts?.filter(
+      (attempt) =>
+        !!attempt.completed_at &&
+        awaitsGrade(
+          answerOf(attempt),
+          (attempt.assignment_answer_images ?? []).some((image) => image.question_id === qId),
+        ),
     ) ?? [];
 
   return (
     <div className="p-6 space-y-6 max-w-4xl">
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Link href={`/edu/assignments/${id}/results`} className="hover:text-foreground">
-          <ArrowLeft className="w-4 h-4 inline mr-1" />
+      <div>
+        <Link
+          href={`/edu/assignments/${id}/results`}
+          className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="w-4 h-4" />
           {t('back')}
         </Link>
       </div>
@@ -123,27 +127,33 @@ export default function PerQuestionGradingClient() {
       <div className="sticky top-0 bg-background z-10 pb-4 border-b">
         <h1 className="text-2xl font-bold tracking-tight">{t('title')}</h1>
         <p className="text-sm text-muted-foreground">
-          {t('need_grading', { count: studentsWithOpen.length })}
+          {isAutoGraded ? t('auto_graded') : t('need_grading', { count: pending.length })}
         </p>
       </div>
 
       <div className="space-y-4">
-        {results?.map((attempt) => {
-          const studentData = getStudentAnswer(attempt.user_id);
-          if (!studentData?.answer) return null;
+        {attempts?.map((attempt) => {
+          const studentData = getStudentAnswer(attempt);
           const grade = getGrade(attempt.user_id);
           const isValidPoints = parseGradePoints(grade.points) !== null;
+          const gradedPoints = studentData.answer?.teacher_points ?? null;
 
           return (
             <div key={attempt.user_id} className="rounded-lg border p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <p className="font-medium text-sm">{studentData.userName}</p>
-                {studentData.answer.teacher_points !== null && (
+                {gradedPoints !== null && (
                   <span className="text-xs text-green-600 font-medium">
-                    {t('graded_points', { points: studentData.answer.teacher_points })}
+                    {t('graded_points', { points: gradedPoints })}
                   </span>
                 )}
               </div>
+
+              {studentData.answerText ? (
+                <p className="text-sm">{t('student_answer', { text: studentData.answerText })}</p>
+              ) : (
+                <p className="text-xs text-muted-foreground">{t('no_answer')}</p>
+              )}
 
               {studentData.images.length > 0 && (
                 <div className="flex flex-wrap gap-2">
@@ -158,46 +168,53 @@ export default function PerQuestionGradingClient() {
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-1">
-                  <Label className="text-xs">{t('points')}</Label>
-                  <Input
-                    type="number"
-                    min={0}
-                    step={1}
-                    placeholder="0"
-                    value={grade.points}
-                    onChange={(e) =>
-                      setGrades((prev) => ({
-                        ...prev,
-                        [attempt.user_id]: { ...prev[attempt.user_id], points: e.target.value },
-                      }))
-                    }
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs">{t('feedback')}</Label>
-                  <Textarea
-                    placeholder={t('feedback_placeholder')}
-                    value={grade.feedback}
-                    onChange={(e) =>
-                      setGrades((prev) => ({
-                        ...prev,
-                        [attempt.user_id]: { ...prev[attempt.user_id], feedback: e.target.value },
-                      }))
-                    }
-                  />
-                </div>
-              </div>
+              {!isAutoGraded && (
+                <>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-1">
+                      <Label className="text-xs">{t('points')}</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        step={1}
+                        placeholder="0"
+                        value={grade.points}
+                        onChange={(e) =>
+                          setGrades((prev) => ({
+                            ...prev,
+                            [attempt.user_id]: { ...prev[attempt.user_id], points: e.target.value },
+                          }))
+                        }
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">{t('feedback')}</Label>
+                      <Textarea
+                        placeholder={t('feedback_placeholder')}
+                        value={grade.feedback}
+                        onChange={(e) =>
+                          setGrades((prev) => ({
+                            ...prev,
+                            [attempt.user_id]: {
+                              ...prev[attempt.user_id],
+                              feedback: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
 
-              <Button
-                size="sm"
-                onClick={() => handleGrade(attempt.user_id)}
-                disabled={gradeMutation.isPending || !isValidPoints}
-              >
-                <Check className="w-3 h-3 mr-1" />
-                {gradeMutation.isPending ? t('saving') : t('save')}
-              </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => handleGrade(attempt.user_id)}
+                    disabled={gradeMutation.isPending || !isValidPoints}
+                  >
+                    <Check className="w-3 h-3 mr-1" />
+                    {gradeMutation.isPending ? t('saving') : t('save')}
+                  </Button>
+                </>
+              )}
             </div>
           );
         })}

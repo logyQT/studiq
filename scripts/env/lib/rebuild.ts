@@ -9,9 +9,9 @@ import {
 } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { logBuildOutput, runProductionBuild, type BuildResult } from './build';
-import { EXIT_CONFLICT, EXIT_START_FAILED, EXIT_TIMEOUT, EnvFailure } from './exit';
-import { pidAlive } from './locks';
+import { reportBuildFailure, runProductionBuild, type BuildResult } from './build';
+import { EXIT_CONFLICT, EXIT_START_FAILED, EnvFailure } from './exit';
+import { buildInProgress, buildInProgressFailure, pidAlive, UnconfirmedGroupError } from './locks';
 import { writeStderrLine } from './output';
 import { REPO_ROOT } from './repo';
 import { DEV_DIR, removeBuildState } from './state';
@@ -471,7 +471,17 @@ function moveArtifactAside(deps: RebuildRecoveryDeps, backup: string): string | 
   return backup;
 }
 
+/**
+ * Put the previous artifact back and forget any claim about it.
+ *
+ * The invalidation is the first step on purpose: a record that cannot be
+ * removed aborts before `.next` is touched, and a restored artifact must never
+ * inherit the interrupted run's "this build is current" claim (ADR-0014,
+ * decision 7). Every caller restores the *previous* build, whose own record no
+ * longer exists — the failed run deleted it before it spawned.
+ */
 function restoreArtifact(deps: RebuildRecoveryDeps, backup: string): void {
+  removeBuildState();
   rmSync(deps.artifactDir, { recursive: true, force: true });
   renameSync(backup, deps.artifactDir);
 }
@@ -645,6 +655,25 @@ async function failWithRecovery(input: {
 }
 
 /**
+ * Fail a rebuild while a process can possibly still write `.next`: do not restore the
+ * previous build and do not start a web server. The handover record is removed, because
+ * the next command would restore the backup from it (`recoverHandover`). The backup stays.
+ */
+function failBlocked(
+  backup: string | null,
+  previousPid: number | null,
+  cause: UnconfirmedGroupError,
+): never {
+  removeHandover();
+  let message = `${cause.message}; the previous build was not restored and no web server was started`;
+  if (previousPid !== null) message += '; the previous web server stays stopped';
+  if (backup !== null) {
+    message += `; the previous build is kept at ${backup}. Restore it only after no process can write to .next`;
+  }
+  throw new EnvFailure(cause.exitCode, message, { cause });
+}
+
+/**
  * Abort a rebuild whose serve fence refused: the environment was taken away
  * (lease released or moved, stack stopped) while the build ran, so starting a
  * server would serve an environment another process now owns. The previous
@@ -682,7 +711,7 @@ function failFenced(deps: RebuildRecoveryDeps, backup: string | null, cause: unk
  * second ensure in this checkout refuses instead of stopping the same server or
  * backing up the same artifact (the checkout lock is free for the build). The
  * previous build is then moved aside and the build runs under the existing
- * build lock. Any failure restores that build (and restarts the previous server
+ * build slot. Any failure restores that build (and restarts the previous server
  * when it was serving); only a fully successful build/start discards the backup
  * and releases the record.
  *
@@ -702,6 +731,15 @@ export async function rebuildWithRecovery(
   // Claim before the stop: nothing is mutated until this rebuild owns the
   // handover, and a rebuild that already owns it makes this one refuse.
   const claimed = claimHandover(deps, previousPid);
+  // The claim keeps a *later* build out (it sees the in-flight handover), and
+  // this read-only check keeps this rebuild from moving `.next` out from under a
+  // build that started before the claim. The mutex is not taken here:
+  // `runProductionBuild` takes it below and a directory mutex is not reentrant.
+  const build = buildInProgress();
+  if (build !== null) {
+    removeHandover();
+    throw buildInProgressFailure(build);
+  }
   if (previousPid !== null) deps.stopForReplacement();
 
   let backup: string | null;
@@ -725,27 +763,39 @@ export async function rebuildWithRecovery(
   try {
     result = await deps.build(request.envHash);
   } catch (error) {
+    if (error instanceof UnconfirmedGroupError && error.concernsCheckout()) {
+      return failBlocked(backup, previousPid, error);
+    }
     // A thrown build (not a `{ ok: false }` result) would otherwise skip
     // recovery entirely and leave the previous build stranded in the backup.
+    // The build's own exit code is kept: a slot wait that expires is `7`, not a
+    // generic start failure.
     return failWithRecovery({
       deps,
       request,
       previousPid,
       backup,
-      code: EXIT_START_FAILED,
-      message: `build failed (${error instanceof Error ? error.message : String(error)})`,
+      code: error instanceof EnvFailure ? error.exitCode : EXIT_START_FAILED,
+      // An `EnvFailure` already says what failed (a refused admission, a
+      // fingerprint that could not be read before building); prefixing it with
+      // "build failed" is how a run that never spawned a compiler reads as a
+      // failed build.
+      message:
+        error instanceof EnvFailure
+          ? error.message
+          : `build failed (${error instanceof Error ? error.message : String(error)})`,
       cause: error,
     });
   }
   if (!result.ok || result.timedOut) {
-    logBuildOutput(result.output);
+    const failure = reportBuildFailure(result, 'web');
     return failWithRecovery({
       deps,
       request,
       previousPid,
       backup,
-      code: result.timedOut ? EXIT_TIMEOUT : EXIT_START_FAILED,
-      message: result.timedOut ? 'timed out waiting for the build lock' : 'build failed',
+      code: failure.code,
+      message: failure.message,
     });
   }
 

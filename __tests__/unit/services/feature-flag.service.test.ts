@@ -54,6 +54,7 @@ describe('FeatureFlagService', () => {
 
       expect(result.success).toBe(true);
       expect(result.data).toEqual(flags);
+      expect(mock.from).toHaveBeenCalledWith('entitlement_flags');
     });
 
     it('returns error on DB failure', async () => {
@@ -94,7 +95,6 @@ describe('FeatureFlagService', () => {
         key: 'quiz',
         name: 'Quiz',
         is_enabled: true,
-        rollout_percentage: 100,
       };
       mock.from.mockReturnValueOnce(qb(flag));
 
@@ -129,25 +129,6 @@ describe('FeatureFlagService', () => {
       mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
 
       const result = await service.update('ff-1', { name: 'Quiz Updated' });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('INTERNAL_SERVER');
-    });
-  });
-
-  describe('delete', () => {
-    it('deletes a feature flag', async () => {
-      mock.from.mockReturnValueOnce(qb(undefined));
-
-      const result = await service.delete('ff-1');
-
-      expect(result.success).toBe(true);
-    });
-
-    it('returns error on DB failure', async () => {
-      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
-
-      const result = await service.delete('ff-1');
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('INTERNAL_SERVER');

@@ -1,4 +1,4 @@
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -23,6 +23,134 @@ function newHarness(): Harness {
   harnesses.push(harness);
   return harness;
 }
+
+function writeMigrationRecord(
+  harness: Harness,
+  stackId: string,
+  versions: string[],
+  remoteOnly: string[] = [],
+): void {
+  writeFileSync(
+    join(harness.stateDir, 'migrations.json'),
+    JSON.stringify({
+      stackId,
+      stackName: 'default',
+      checkedAt: '2026-11-27T10:00:00.000Z',
+      versions,
+      remoteOnly,
+    }),
+  );
+}
+
+describe('env:status migrations', () => {
+  it('reports a local version the recorded set does not cover as pending', async () => {
+    const harness = newHarness();
+    const fixture = stackStatusFixture({ apiUrl: 'http://127.0.0.1:1', apiPort: 20041 });
+    harness.setStatusFixture(fixture);
+    harness.writeMigrationFiles(['20260101000000', '20261125160000']);
+    writeMigrationRecord(harness, String(objectField(fixture, 'identity').id), ['20260101000000']);
+
+    const result = await harness.run(['status', '--json']);
+
+    expect(result.status).toBe(0);
+    expect(parseJsonObject(result.stdout).migrations).toMatchObject({
+      state: 'pending',
+      pending: ['20261125160000'],
+      source: 'record',
+    });
+
+    const human = await harness.run(['status']);
+    expect(human.stdout).toContain("migrations  pending 1 — run 'bun run env:ensure'");
+  });
+
+  it('reports current when the record covers exactly the local set', async () => {
+    const harness = newHarness();
+    const fixture = stackStatusFixture({ apiUrl: 'http://127.0.0.1:1', apiPort: 20041 });
+    harness.setStatusFixture(fixture);
+    harness.writeMigrationFiles(['20260101000000', '20261125160000']);
+    writeMigrationRecord(harness, String(objectField(fixture, 'identity').id), [
+      '20260101000000',
+      '20261125160000',
+    ]);
+
+    const result = await harness.run(['status', '--json']);
+
+    expect(parseJsonObject(result.stdout).migrations).toMatchObject({ state: 'current' });
+  });
+
+  it('reports a record written on another stack as unknown', async () => {
+    const harness = newHarness();
+    const fixture = stackStatusFixture({ apiUrl: 'http://127.0.0.1:1', apiPort: 20041 });
+    harness.setStatusFixture(fixture);
+    harness.writeMigrationFiles(['20260101000000']);
+    writeMigrationRecord(harness, 'another-stack-id', ['20260101000000']);
+
+    const result = await harness.run(['status', '--json']);
+    const report = objectField(parseJsonObject(result.stdout), 'migrations');
+
+    expect(report.state).toBe('unknown');
+    expect(report.reason).toContain('another stack');
+  });
+
+  it('advises a repair, not an ensure, when pending and remote-only versions coexist', async () => {
+    const harness = newHarness();
+    const fixture = stackStatusFixture({ apiUrl: 'http://127.0.0.1:1', apiPort: 20041 });
+    harness.setStatusFixture(fixture);
+    harness.writeMigrationFiles(['20260101000000', '20261125160000']);
+    writeMigrationRecord(
+      harness,
+      String(objectField(fixture, 'identity').id),
+      ['20260101000000'],
+      ['20260901000000'],
+    );
+
+    const human = await harness.run(['status']);
+
+    // `env:ensure` refuses this state until the repair runs, so pointing at it
+    // alone would send the reader in a circle.
+    expect(human.stdout).toContain('migrations  pending 1, drift 1 — repair first');
+    expect(human.stdout).toContain(
+      "'bun run env:supa migration repair --status reverted <version>'",
+    );
+    expect(human.stdout).toContain("then run 'bun run env:ensure'");
+  });
+
+  it('names the repair on a drift-only record', async () => {
+    const harness = newHarness();
+    const fixture = stackStatusFixture({ apiUrl: 'http://127.0.0.1:1', apiPort: 20041 });
+    harness.setStatusFixture(fixture);
+    harness.writeMigrationFiles(['20260101000000']);
+    writeMigrationRecord(
+      harness,
+      String(objectField(fixture, 'identity').id),
+      ['20260101000000'],
+      ['20260901000000'],
+    );
+
+    const human = await harness.run(['status']);
+
+    expect(human.stdout).toContain(
+      'migrations  drift 1 (the database has versions with no local file)',
+    );
+    expect(human.stdout).toContain('bun run env:supa migration repair --status reverted <version>');
+  });
+
+  it('names the shared stack owner instead of an ensure that cannot help', async () => {
+    const harness = newHarness();
+
+    const human = await harness.run(['status'], {
+      SUPABASE_SHARED: '1',
+      SUPABASE_URL: 'http://127.0.0.1:1',
+      APP_PORT: '3000',
+    });
+
+    expect(human.stdout).toContain(
+      'migrations  unknown (the shared stack is owned by another checkout)',
+    );
+    expect(human.stdout).toContain('its owner applies migrations');
+    expect(human.stdout).not.toContain("run 'bun run env:ensure'");
+  });
+});
 
 describe('env:status --json', () => {
   it('reports a stopped checkout without crashing and without secrets', async () => {
@@ -352,6 +480,55 @@ describe('env:status --json', () => {
     const status = parseJsonObject(result.stdout);
     expect(status.owner).toBeNull();
     expect(status.mode).toBeNull();
+  });
+
+  it('reports build slots from the registry and never recomputes the cap', async () => {
+    const harness = newHarness();
+    harness.setStatusFixture(stoppedStackFixture());
+    const slots = join(harness.registryDir, 'build-slots');
+    mkdirSync(join(slots, '1'), { recursive: true });
+    writeFileSync(join(slots, '1', 'pid'), `${process.pid}\n`);
+    writeFileSync(join(slots, '1', 'pgid'), '0\n');
+    mkdirSync(join(slots, '2'), { recursive: true });
+    writeFileSync(join(slots, '2', 'pid'), '999999999\n');
+    mkdirSync(join(slots, 'waiters', 'waiter-a'), { recursive: true });
+    writeFileSync(join(slots, 'capacity'), '3\n');
+    writeFileSync(
+      join(slots, 'memory.json'),
+      JSON.stringify({ degraded: true, detail: 'cannot measure memory on linux: missing' }),
+    );
+
+    const json = await harness.run(['status', '--json']);
+    expect(json.status).toBe(0);
+    const build = objectField(parseJsonObject(json.stdout), 'build');
+    expect(build.slots).toEqual({
+      busy: 1,
+      cap: 3,
+      stale: 1,
+      waiting: 1,
+      degraded: true,
+      detail: 'cannot measure memory on linux: missing',
+    });
+
+    // The stale record is reported, never reclaimed by a read-only command.
+    const text = await harness.run(['status']);
+    expect(text.status).toBe(0);
+    expect(text.stdout).toContain(
+      'slots       1 of 3 busy, 1 stale, 1 waiting (memory gate degraded)',
+    );
+    expect(existsSync(join(slots, '2'))).toBe(true);
+  });
+
+  it('reports build slots as unknown, never zero, before any build has run', async () => {
+    const harness = newHarness();
+    harness.setStatusFixture(stoppedStackFixture());
+
+    const json = await harness.run(['status', '--json']);
+    expect(json.status).toBe(0);
+    expect(objectField(parseJsonObject(json.stdout), 'build').slots).toBeNull();
+
+    const text = await harness.run(['status']);
+    expect(text.stdout).toContain('slots       unknown');
   });
 
   it('rejects unknown flags with exit code 2', async () => {

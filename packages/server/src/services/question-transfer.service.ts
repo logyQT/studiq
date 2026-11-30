@@ -1,5 +1,4 @@
 import type { RequestContext } from '@studiq/authz';
-import { AccountType } from '@studiq/authz';
 import { can, check, Permission } from '@studiq/server/lib/authz';
 import { AppError } from '@studiq/server/lib/errors';
 import { error as logError } from '@studiq/server/lib/log';
@@ -16,7 +15,7 @@ import {
   type TransferQuestion,
   TransferQuestionSchema,
 } from '@studiq/server/models/question-transfer.model';
-import { limitsResolver } from '@studiq/server/services/limits.resolver';
+import { limitsResolver } from '@studiq/server/services/limits';
 import { questionService } from '@studiq/server/services/question.service';
 import { questionBankService } from '@studiq/server/services/question-bank.service';
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
@@ -39,12 +38,13 @@ export class QuestionTransferService {
   /**
    * Every question of a bank the caller may read, in the shape both file formats use.
    *
-   * Export follows read **and** the staff key permission (R15): reading a bank means having all
+   * Export follows read **and** the bank key permission (R15): reading a bank means having all
    * of it, answer key included, so the bank is listed by its id rather than through the narrower
-   * `question.read` scope. A student never exports a key, and a caller without
-   * `question_bank.update` on this bank is refused with `EXPORT_FORBIDDEN` rather than silently
-   * losing the key column. A bank above `EXPORT_MAX_QUESTIONS` is refused (422) instead of being
-   * cut off. `notReimportable` counts the questions the importer would reject (the data is
+   * `question.read` scope. The persona decides nothing here — a caller without
+   * `question_bank.update` on this bank (any account type, a student included) is refused with
+   * `EXPORT_FORBIDDEN` rather than silently losing the key column. A bank above
+   * `EXPORT_MAX_QUESTIONS` is refused (422) instead of being cut off.
+   * `notReimportable` counts the questions the importer would reject (the data is
    * exported as it is).
    */
   async exportBank(
@@ -53,8 +53,6 @@ export class QuestionTransferService {
   ): Promise<
     ServiceResult<{ bankName: string; questions: RawTransferQuestion[]; notReimportable: number }>
   > {
-    if (ctx.accountType === AccountType.STUDENT) return failure('EXPORT_FORBIDDEN');
-
     // The bank lookup applies the read permission, so a foreign or unknown bank is NOT_FOUND.
     const bank = await questionBankService.getById(bankId, ctx);
     if (!bank.success) return failure(bank.error);
@@ -89,6 +87,7 @@ export class QuestionTransferService {
         type: row.type,
         content: row.content,
         ...(row.explanation ? { explanation: row.explanation } : {}),
+        ...(row.model_answer ? { modelAnswer: row.model_answer } : {}),
         topics: row.topics.map((topic) => topic.name),
         answers: answers.map((a) => ({ content: a.content, isCorrect: a.is_correct })),
       };
@@ -139,7 +138,8 @@ export class QuestionTransferService {
     // caller is not a member of a stale/forged id).
     let owned = supabase
       .from('questions')
-      .select('*', { count: 'exact', head: true })
+      // `*` would need SELECT on the revoked `model_answer` (#1173); the count needs one column.
+      .select('id', { count: 'exact', head: true })
       .eq('created_by', ctx.userId)
       .neq('status', 'deleted');
     owned = organizationId
@@ -166,6 +166,7 @@ export class QuestionTransferService {
         type: question.type,
         content: question.content,
         explanation: question.explanation ?? null,
+        model_answer: question.modelAnswer ?? null,
         created_by: ctx.userId,
         organization_id: organizationId,
         visibility: bank.visibility,

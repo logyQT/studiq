@@ -21,34 +21,28 @@ import { loadTenant, loginAs, type QaRole } from '#test/qa/fixtures/tenant';
  * gives `qa-bil-02-<suffix>` (`tenantKey('qa/cases/BIL-02.md', 'BIL-02#<suffix>',
  * 'qa-shared')` + `tenantId` for every org/user/group id). The tenant's `student` is
  * an org member without a seat assignment, so `/api/v1/me/personal-plan` resolves
- * their **personal** plan — `profiles.personal_plan_key`, default `base`. The
+ * their **personal** plan — `profiles.personal_plan_key`, default `free`. The
  * tenant's `teacher` is an educator account with no seat assignment either, so
- * `/api/v1/me/plan` falls back to the same personal plan — `lite`, the educator free
- * tier the `handle_new_user` trigger writes for `account_type = educator`. That is
- * the „plan Base” / „plan Lite” the case's two legs start from.
+ * `/api/v1/me/plan` falls back to the same personal plan — `free`, the one free
+ * tier `handle_new_user` writes for every persona since #1193. That is the
+ * „StudiQ Free” plan both legs start from.
  *
  * Walk observation (shared app, pl): both pages render the same shell — heading
  * „Rozwiń swój plan”, subtitle „Wybierz plan odpowiedni dla Twoich potrzeb”, then one
- * four-column grid of plan cards. `/app/upgrade` shows exactly the student catalogue
- * (StudiQ Base, Spark, Ace, Pro), `/edu/upgrade` exactly the educator catalogue
- * (StudiQ Lite, Guide, Creator, Master). In both, the current plan's card carries the
- * „Obecny Plan” badge and every other card a purchase/selection button
- * („Przejdź na Spark”, „Wybierz Ace”, „Wybierz Pro” / „Przejdź na Guide”,
- * „Wybierz Creator”, „Wybierz Master”). „Przejdź na Spark” opens
- * `/checkout?session_id=…&plan_id=spark`. A student opening `/edu/upgrade` is
- * redirected to `/app`, an educator opening `/app/upgrade` to `/edu`. The behavior
- * matches the case exactly; no defect to report.
+ * four-column grid of plan cards. `/app/upgrade` and `/edu/upgrade` both show the one
+ * individual catalogue (StudiQ Free, Plus, Pro, Max). In both, the current plan's
+ * card carries the „Obecny Plan” badge and every other card a purchase/selection
+ * button („Wybierz Plus”, „Wybierz Pro”, „Wybierz Maks”). „Wybierz Plus” opens
+ * `/checkout?session_id=…&plan_id=plus`. `/app` and `/edu` are auth-only areas
+ * (ADR-0015 §7.1), so a student opening `/edu/upgrade` keeps the URL and sees the
+ * same ladder; persona no longer filters a personal purchase.
  *
  * Asserted behaviour (the case's expected result):
- * - the student page lists the student plans, the educator page the educator plans,
- *   each in the catalogue's order and with the catalogue's names;
- * - the current plan (Base / Lite) is marked with exactly one „Obecny Plan” badge;
+ * - both pages list the one individual ladder in the catalogue's order, with the
+ *   catalogue's names;
+ * - the current plan (Free) is marked with exactly one „Obecny Plan” badge;
  * - every other plan exposes its purchase/selection button, enabled;
- * - each page shows only its own account type's plans;
  * - the purchase button really starts a checkout for that plan.
- *
- * Adjacent regression that matters for this surface: the two plan pages are gated by
- * account type, so neither dashboard can render the other one's plans.
  *
  * Read-only shared data: the plan catalogue (`subscription_plans`, `plan_limits`) is
  * global; the spec reads it through the API and asserts the page renders it. Nothing
@@ -74,33 +68,22 @@ const UPGRADE_COPY = {
 
 const CURRENT_BADGE = pricingCopy('current_plan_badge');
 
-/** The student plans the case names, in catalogue order. */
-const STUDENT_PLAN_NAMES = ['StudiQ Base', 'StudiQ Spark', 'StudiQ Ace', 'StudiQ Pro'] as const;
-/** The educator plans the case names, in catalogue order. */
-const EDUCATOR_PLAN_NAMES = [
-  'StudiQ Lite',
-  'StudiQ Guide',
-  'StudiQ Creator',
-  'StudiQ Master',
-] as const;
+/** The individual plans the case names, in catalogue order. */
+const PLAN_NAMES = ['StudiQ Free', 'StudiQ Plus', 'StudiQ Pro', 'StudiQ Max'] as const;
 
 /** Plan key → the purchase/selection label `PlanCard` renders for it. */
 const PLAN_CTA: Record<string, string> = {
-  base: pricingCopy('cta_free'),
-  spark: pricingCopy('cta_spark'),
-  ace: pricingCopy('cta_ace'),
+  free: pricingCopy('cta_free'),
+  plus: pricingCopy('cta_plus'),
   pro: pricingCopy('cta_pro'),
-  lite: pricingCopy('cta_free'),
-  guide: pricingCopy('cta_guide'),
-  creator: pricingCopy('cta_creator'),
-  master: pricingCopy('cta_master'),
+  max: pricingCopy('cta_max'),
 };
 
 interface PlanInfo {
   key: string;
   name: string;
   priceMonthly: number;
-  forAccountType: string | null;
+  scope: string;
 }
 
 interface ApiEnvelope<T> {
@@ -119,12 +102,12 @@ function account(role: QaRole) {
   return { tenant, user };
 }
 
-/** The plan catalogue for one account type, as the page's own API returns it. */
-async function fetchPlans(page: Page, accountType: 'student' | 'educator'): Promise<PlanInfo[]> {
-  const response = await page.request.get(`/api/v1/subscription-plans?for=${accountType}`);
-  expect(response.status(), `GET /api/v1/subscription-plans?for=${accountType}`).toBe(200);
+/** The individual plan catalogue, as the page's own API returns it. */
+async function fetchPlans(page: Page): Promise<PlanInfo[]> {
+  const response = await page.request.get('/api/v1/subscription-plans?scope=personal');
+  expect(response.status(), 'GET /api/v1/subscription-plans?scope=personal').toBe(200);
   const body = await json<ApiEnvelope<PlanInfo[]>>(response);
-  expect(body.success, `plans response for ${accountType}`).toBe(true);
+  expect(body.success, 'the plans response').toBe(true);
   return body.data;
 }
 
@@ -165,23 +148,21 @@ async function expectUpgradeShell(page: Page): Promise<void> {
  * single „Obecny Plan” badge, and a working purchase/selection control on every other
  * plan.
  */
-async function expectPlanGrid(
-  page: Page,
-  plans: PlanInfo[],
-  expectedNames: readonly string[],
-  currentPlan: PlanInfo,
-): Promise<void> {
+async function expectPlanGrid(page: Page, plans: PlanInfo[], currentPlan: PlanInfo): Promise<void> {
   expect(
     plans.map((plan) => plan.name),
-    'the page renders the catalogue for this account type',
-  ).toEqual([...expectedNames]);
+    'the page renders the individual catalogue',
+  ).toEqual([...PLAN_NAMES]);
+  for (const plan of plans) {
+    expect(plan.scope, `plan ${plan.key} is personal-scope`).toBe('personal');
+  }
 
-  await expect(planCards(page)).toHaveCount(expectedNames.length);
+  await expect(planCards(page)).toHaveCount(PLAN_NAMES.length);
   await expect
     .poll(async () => planCards(page).locator('[data-slot="card-title"]').allInnerTexts(), {
       message: 'plan cards keep the catalogue order',
     })
-    .toEqual([...expectedNames]);
+    .toEqual([...PLAN_NAMES]);
 
   // Exactly one plan is marked current, and it is the one the plan API resolves.
   await expect(page.getByText(CURRENT_BADGE, { exact: true })).toHaveCount(1);
@@ -205,7 +186,7 @@ async function expectPlanGrid(
 }
 
 test.describe('@case:BIL-02 @area:BIL @prio:P2 upgrade pages', () => {
-  test('a student sees the student plans and Base is marked as the current plan', async ({
+  test('a student sees the individual plans and Free is marked as the current plan', async ({
     page,
   }) => {
     const { tenant } = account('student');
@@ -219,40 +200,30 @@ test.describe('@case:BIL-02 @area:BIL @prio:P2 upgrade pages', () => {
     await expect(page).toHaveURL(/\/app$/);
     await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
 
-    const plans = await fetchPlans(page, 'student');
-    for (const plan of plans) {
-      expect(plan.forAccountType, `plan ${plan.key} belongs to students`).toBe('student');
-    }
+    const plans = await fetchPlans(page);
     const currentPlan = await fetchCurrentPlan(page, '/api/v1/me/personal-plan');
-    expect(currentPlan.key, 'the seeded student starts on the free Base plan').toBe('base');
+    expect(currentPlan.key, 'the seeded student starts on the Free plan').toBe('free');
 
     // --- Step 1: /app/upgrade -------------------------------------------------
     await page.goto('/app/upgrade');
     await expectUpgradeShell(page);
-    await expectPlanGrid(page, plans, STUDENT_PLAN_NAMES, currentPlan);
-
-    // A student page must not leak the educator catalogue.
-    for (const name of EDUCATOR_PLAN_NAMES) {
-      await expect(page.getByText(name, { exact: true }), `${name} must stay hidden`).toHaveCount(
-        0,
-      );
-    }
+    await expectPlanGrid(page, plans, currentPlan);
 
     // The purchase button starts a checkout for that very plan.
-    await planCard(page, 'StudiQ Spark')
-      .getByRole('button', { name: PLAN_CTA.spark, exact: true })
+    await planCard(page, 'StudiQ Plus')
+      .getByRole('button', { name: PLAN_CTA.plus, exact: true })
       .click();
     await page.waitForURL(/\/checkout\?/, { timeout: 20_000 });
-    expect(new URL(page.url()).searchParams.get('plan_id'), 'the checkout targets Spark').toBe(
-      'spark',
+    expect(new URL(page.url()).searchParams.get('plan_id'), 'the checkout targets Plus').toBe(
+      'plus',
     );
     await expect(page.getByText('Podsumowanie zamówienia', { exact: true })).toBeVisible();
-    await expect(page.getByText('StudiQ Spark', { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('StudiQ Plus', { exact: true }).first()).toBeVisible();
 
     expect(pageErrors, 'uncaught page errors').toEqual([]);
   });
 
-  test('an educator sees the educator plans and Lite is marked as the current plan', async ({
+  test('an educator sees the same individual plans and Free is marked as the current plan', async ({
     page,
   }) => {
     const { tenant } = account('teacher');
@@ -266,52 +237,41 @@ test.describe('@case:BIL-02 @area:BIL @prio:P2 upgrade pages', () => {
     await expect(page).toHaveURL(/\/edu$/);
     await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
 
-    const plans = await fetchPlans(page, 'educator');
-    for (const plan of plans) {
-      expect(plan.forAccountType, `plan ${plan.key} belongs to educators`).toBe('educator');
-    }
+    const plans = await fetchPlans(page);
     // Unseated educator: `/me/plan` falls back to the personal plan the trigger wrote.
     const currentPlan = await fetchCurrentPlan(page, '/api/v1/me/plan');
-    expect(currentPlan.key, 'the seeded educator starts on the free Lite plan').toBe('lite');
+    expect(currentPlan.key, 'the seeded educator starts on the Free plan').toBe('free');
 
     // --- Step 2: /edu/upgrade ------------------------------------------------
     await page.goto('/edu/upgrade');
     await expectUpgradeShell(page);
-    await expectPlanGrid(page, plans, EDUCATOR_PLAN_NAMES, currentPlan);
-
-    // An educator page must not leak the student catalogue.
-    for (const name of STUDENT_PLAN_NAMES) {
-      await expect(page.getByText(name, { exact: true }), `${name} must stay hidden`).toHaveCount(
-        0,
-      );
-    }
+    await expectPlanGrid(page, plans, currentPlan);
 
     expect(pageErrors, 'uncaught page errors').toEqual([]);
   });
 
-  test('each plan page is gated to its own account type', async ({ page, browser, baseURL }) => {
+  test('each upgrade page loads for either account type and shows the same ladder', async ({
+    page,
+  }) => {
     const { tenant } = account('student');
 
-    // A student cannot open the educator plan page: the proxy sends them home.
+    // Area routes are auth-only (ADR-0015 §7.1): a student may open the educator
+    // upgrade page and keeps the URL. Persona no longer filters the ladder (#1193).
     await loginAs(page, tenant, 'student', { locale: 'pl' });
     await expect(page).toHaveURL(/\/app$/);
     await page.goto('/edu/upgrade');
-    await page.waitForURL(/\/app$/, { timeout: 20_000 });
-    await expect(page.getByRole('heading', { level: 1, name: UPGRADE_COPY.title })).toHaveCount(0);
+    await expect(page).toHaveURL(/\/edu\/upgrade$/);
+    await expectUpgradeShell(page);
+    await expect(planCards(page), 'the individual catalogue renders for the route').toHaveCount(
+      PLAN_NAMES.length,
+    );
 
-    // An educator cannot open the student plan page either.
-    const context = await browser.newContext({ baseURL: baseURL ?? 'http://localhost:3010' });
-    try {
-      const educatorPage = await context.newPage();
-      await loginAs(educatorPage, tenant, 'teacher', { locale: 'pl' });
-      await expect(educatorPage).toHaveURL(/\/edu$/);
-      await educatorPage.goto('/app/upgrade');
-      await educatorPage.waitForURL(/\/edu$/, { timeout: 20_000 });
-      await expect(
-        educatorPage.getByRole('heading', { level: 1, name: UPGRADE_COPY.title }),
-      ).toHaveCount(0);
-    } finally {
-      await context.close();
-    }
+    // A personal plan is purchasable from either area: the checkout no longer
+    // refuses a plan by the caller's persona.
+    await planCard(page, 'StudiQ Plus')
+      .getByRole('button', { name: PLAN_CTA.plus, exact: true })
+      .click();
+    await page.waitForURL(/\/checkout\?/, { timeout: 20_000 });
+    expect(new URL(page.url()).searchParams.get('plan_id')).toBe('plus');
   });
 });

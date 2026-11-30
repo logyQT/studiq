@@ -1,21 +1,16 @@
 'use client';
 
-import { Badge, Button, Input } from '@studiq/ui';
+import { Button, Checkbox, Input } from '@studiq/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { Check, ExternalLink, Layers, Loader2, Pencil, Trash2 } from 'lucide-react';
+import { Check, ExternalLink, Layers, Loader2, Pencil } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { toast } from 'sonner';
+import { GeneratedCards, type FlashcardData } from '@/components/ai/generated-cards';
+import { describeSaveFailure, planTopicGroups, saveCards } from '@/lib/ai-chat-flashcard-topics';
 import { apiPost } from '@/lib/api';
-import { flashcardKeys } from '@/lib/query-keys';
-import { cn } from '@/lib/utils';
-
-export interface FlashcardData {
-  front: string;
-  back: string;
-  topic?: string;
-}
+import { flashcardKeys, topicKeys } from '@/lib/query-keys';
 
 /** Deck the generated cards are saved into, when the chat was opened from a deck. */
 export interface DeckTarget {
@@ -48,11 +43,23 @@ export function FlashcardBlock({
   const deckBasePath = pathname.startsWith('/edu') ? '/edu' : '/app';
   const [saving, setSaving] = useState(false);
   const [savedDeckId, setSavedDeckId] = useState<string | null>(null);
-  const [name, setName] = useState(deckName || t('flashcard_deck_name'));
+  const [name, setName] = useState(deckName?.trim() || t('flashcard_deck_name'));
   const [removedIndices, setRemovedIndices] = useState<Set<number>>(new Set());
 
-  const visibleCards = flashcards.filter((_, i) => !removedIndices.has(i));
+  const [keepTopics, setKeepTopics] = useState(true);
+  const keepTopicsId = useId();
+  /** Cards that a save confirmed. The next save skips them. */
+  const [savedIndices, setSavedIndices] = useState<ReadonlySet<number>>(new Set<number>());
+  /** The deck of a failed save that has cards, or can have them. The next save uses it. */
+  const [keptDeckId, setKeptDeckId] = useState<string | null>(null);
+
+  const unsavedCount = flashcards.filter(
+    (_, i) => !removedIndices.has(i) && !savedIndices.has(i),
+  ).length;
   const removedCount = removedIndices.size;
+  const topicNames = planTopicGroups(flashcards, removedIndices, []).flatMap(
+    (group) => group.name ?? [],
+  );
 
   const toggleRemove = (index: number) => {
     setRemovedIndices((prev) => {
@@ -67,34 +74,50 @@ export function FlashcardBlock({
   };
 
   const handleSave = async () => {
-    if (visibleCards.length === 0) return;
+    if (unsavedCount === 0) return;
     setSaving(true);
+    const saved = new Set(savedIndices);
+    let deckId = targetDeck?.id ?? keptDeckId;
     try {
-      let deckId = targetDeck?.id;
-      const createdNewDeck = !deckId;
       if (!deckId) {
         const deck = await apiPost<{ id: string }>('/api/v1/flashcards/decks', { name });
+        if (!deck.id) throw new Error('No deck ID returned');
         deckId = deck.id;
-        if (!deckId) throw new Error('No deck ID returned');
       }
 
-      await apiPost<unknown>('/api/v1/flashcards/batch/create', {
-        cards: visibleCards.map((c) => ({ front: c.front, back: c.back })),
+      const { topicCount, topicsFailed } = await saveCards({
         deckId,
+        cards: flashcards,
+        skipped: new Set([...removedIndices, ...saved]),
+        keepTopics,
+        onSaved: (indices) => {
+          for (const index of indices) saved.add(index);
+          setSavedIndices(new Set(saved));
+        },
       });
 
       setSavedDeckId(deckId);
-      // Deck and card lists are cached with `staleTime: Infinity`; without this
-      // the deck the user returns to keeps showing the old card count.
-      void queryClient.invalidateQueries({ queryKey: flashcardKeys.all });
-      toast.success(
-        createdNewDeck
-          ? t('flashcard_deck_created', { count: visibleCards.length })
-          : t('flashcard_saved', { count: visibleCards.length }),
-      );
-    } catch {
-      toast.error(t('flashcard_save_failed'));
+      if (topicsFailed) {
+        toast.warning(t('flashcard_topics_failed'));
+      } else if (topicCount > 0) {
+        toast.success(t('flashcard_saved_with_topics', { count: saved.size, topics: topicCount }));
+      } else {
+        toast.success(
+          targetDeck
+            ? t('flashcard_saved', { count: saved.size })
+            : t('flashcard_deck_created', { count: saved.size }),
+        );
+      }
+    } catch (error) {
+      const { messageKey, keepDeck } = describeSaveFailure(error, saved.size, deckId !== null);
+      // A deck without cards is not reused: the next save creates one with the current name.
+      if (keepDeck) setKeptDeckId(deckId);
+      toast.error(t(messageKey, { count: saved.size }));
     } finally {
+      // Deck, card and topic lists are cached with `staleTime: Infinity`, and a
+      // failed save may still have written some of them.
+      void queryClient.invalidateQueries({ queryKey: flashcardKeys.all });
+      void queryClient.invalidateQueries({ queryKey: topicKeys.all });
       setSaving(false);
     }
   };
@@ -102,131 +125,120 @@ export function FlashcardBlock({
   if (loading) {
     const skeletonCount = count || 6;
     return (
-      <div className="space-y-3 mt-2 animate-pulse">
-        <div className="h-4 w-48 bg-muted rounded" />
+      <div className="mt-2 animate-pulse space-y-3">
+        <div className="h-4 w-48 rounded bg-muted" />
         <div className="grid grid-cols-2 gap-2">
           {Array.from({ length: skeletonCount }).map((_, i) => (
-            <div key={i} className="rounded-lg border bg-background/60 p-2.5 space-y-2">
-              <div className="h-3 w-3/4 bg-muted rounded" />
-              <div className="h-3 w-1/2 bg-muted rounded" />
-              <div className="h-2 w-1/3 bg-muted rounded" />
+            <div key={i} className="space-y-2 rounded-lg border bg-background/60 p-2.5">
+              <div className="h-3 w-3/4 rounded bg-muted" />
+              <div className="h-3 w-1/2 rounded bg-muted" />
+              <div className="h-2 w-1/3 rounded bg-muted" />
             </div>
           ))}
         </div>
-        <div className="h-8 w-full bg-muted rounded-md" />
+        <div className="h-8 w-full rounded-md bg-muted" />
       </div>
     );
   }
 
+  const deckLink = (id: string) => (
+    <a
+      href={`${deckBasePath}/flashcards/${id}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+    >
+      {t('open_deck')}
+      <ExternalLink className="h-3 w-3" />
+    </a>
+  );
+
   if (savedDeckId) {
     return (
-      <div className="rounded-lg border border-green-500/30 bg-green-500/10 p-3 mt-2 space-y-2">
+      <div className="mt-2 space-y-2 rounded-lg border border-green-500/30 bg-green-500/10 p-3">
         <div className="flex items-center gap-2 text-xs text-green-600 dark:text-green-400">
           <Check className="h-4 w-4 shrink-0" />
-          <span>{t('flashcard_saved', { count: visibleCards.length })}</span>
+          <span>{t('flashcard_saved', { count: savedIndices.size })}</span>
         </div>
-        <a
-          href={`${deckBasePath}/flashcards/${savedDeckId}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
-        >
-          {t('open_deck')}
-          <ExternalLink className="h-3 w-3" />
-        </a>
+        {deckLink(savedDeckId)}
       </div>
     );
   }
 
   return (
-    <div className="space-y-3 mt-2">
-      {/* Deck name + count */}
-      <div className="space-y-2">
-        <div className="flex items-center gap-2">
-          <Layers className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-          <span className="text-xs font-medium text-muted-foreground">
-            {readOnly
-              ? t('flashcards_preview', { count: flashcards.length })
-              : t('flashcards_generated', { count: flashcards.length })}
-          </span>
-          {readOnly && (
-            <span className="text-[10px] text-muted-foreground/40 italic ml-auto">
-              awaiting approval
-            </span>
-          )}
-          {removedCount > 0 && (
-            <span className="text-xs text-muted-foreground/60">({removedCount} removed)</span>
-          )}
-        </div>
-        {!readOnly &&
-          (targetDeck ? (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Layers className="h-3 w-3 text-muted-foreground/60 shrink-0" />
-              <span className="truncate">
-                {t('flashcard_saving_to_deck', { deck: targetDeck.name })}
+    <div className="mt-2 space-y-3">
+      <GeneratedCards
+        cards={flashcards}
+        label={
+          readOnly
+            ? t('flashcards_preview', { count: flashcards.length })
+            : t('flashcards_generated', { count: flashcards.length })
+        }
+        note={
+          <>
+            {readOnly && (
+              <span className="ml-auto text-[10px] text-muted-foreground/40 italic">
+                awaiting approval
               </span>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2">
-              <Pencil className="h-3 w-3 text-muted-foreground/60 shrink-0" />
-              <Input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="h-7 text-xs"
-                placeholder={t('flashcard_deck_name')}
-              />
-            </div>
-          ))}
-      </div>
-
-      {/* Scrollable card grid */}
-      <div className="max-h-112 overflow-y-auto -mx-1 px-1">
-        <div className="grid grid-cols-2 gap-2">
-          {flashcards.map((card, i) => (
-            <div
-              key={i}
-              className={cn(
-                'group relative rounded-lg border bg-background/60 p-2.5 text-xs transition-opacity',
-                removedIndices.has(i) && 'opacity-30',
+            )}
+            {removedCount > 0 && (
+              <span className="text-xs text-muted-foreground/60">({removedCount} removed)</span>
+            )}
+          </>
+        }
+        removed={removedIndices}
+        tools={
+          !readOnly && (
+            <div className="space-y-2">
+              {targetDeck ? (
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Layers className="h-3 w-3 shrink-0 text-muted-foreground/60" />
+                  <span className="truncate">
+                    {t('flashcard_saving_to_deck', { deck: targetDeck.name })}
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <Pencil className="h-3 w-3 shrink-0 text-muted-foreground/60" />
+                  <Input
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    disabled={keptDeckId !== null}
+                    className="h-7 text-xs"
+                    placeholder={t('flashcard_deck_name')}
+                  />
+                </div>
               )}
-            >
-              {/* Delete toggle */}
-              <button
-                type="button"
-                onClick={() => toggleRemove(i)}
-                className={cn(
-                  'absolute top-1.5 right-1.5 rounded-md p-1 transition-colors',
-                  removedIndices.has(i)
-                    ? 'text-green-500 hover:text-green-600 bg-green-500/10'
-                    : 'text-muted-foreground/40 hover:text-destructive hover:bg-destructive/10 opacity-0 group-hover:opacity-100',
-                )}
-                title={removedIndices.has(i) ? t('keep_card') : t('remove_card')}
-              >
-                {removedIndices.has(i) ? (
-                  <Check className="h-3 w-3" />
-                ) : (
-                  <Trash2 className="h-3 w-3" />
-                )}
-              </button>
-
-              {/* Card content */}
-              <div className="font-medium pr-5">{card.front}</div>
-              <div className="text-muted-foreground mt-0.5">{card.back}</div>
-              {card.topic && (
-                <Badge variant="secondary" className="mt-1 text-[10px] px-1.5 py-0">
-                  {card.topic}
-                </Badge>
+              {topicNames.length > 0 && (
+                <div className="flex items-start gap-2 text-xs">
+                  <Checkbox
+                    id={keepTopicsId}
+                    checked={keepTopics}
+                    onCheckedChange={(checked) => setKeepTopics(checked === true)}
+                    disabled={saving}
+                    className="mt-px"
+                  />
+                  <div className="min-w-0">
+                    <label htmlFor={keepTopicsId} className="font-medium">
+                      {t('flashcard_keep_topics', { count: topicNames.length })}
+                    </label>
+                    <p className="wrap-break-word text-muted-foreground">{topicNames.join(', ')}</p>
+                  </div>
+                </div>
               )}
             </div>
-          ))}
-        </div>
-      </div>
+          )
+        }
+        onToggleCard={toggleRemove}
+        toggleLabels={{ remove: t('remove_card'), keep: t('keep_card') }}
+      />
 
-      {/* Save button */}
+      {keptDeckId && deckLink(keptDeckId)}
+
       {!readOnly && (
         <Button
           onClick={handleSave}
-          disabled={saving || visibleCards.length === 0}
+          disabled={saving || unsavedCount === 0}
           size="sm"
           variant="secondary"
           className="w-full"
@@ -237,8 +249,8 @@ export function FlashcardBlock({
             <Layers className="mr-2 h-3 w-3" />
           )}
           {targetDeck
-            ? t('flashcard_save_into_deck', { count: visibleCards.length })
-            : t('flashcard_save_deck', { count: visibleCards.length })}
+            ? t('flashcard_save_into_deck', { count: unsavedCount })
+            : t('flashcard_save_deck', { count: unsavedCount })}
         </Button>
       )}
     </div>

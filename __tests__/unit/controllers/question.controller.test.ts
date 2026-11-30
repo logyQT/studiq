@@ -39,6 +39,7 @@ function createMockQuestionService() {
     getById: vi.fn(),
     update: vi.fn(),
     delete: vi.fn(),
+    exposureLedger: vi.fn(),
   });
 }
 
@@ -92,6 +93,8 @@ describe('QuestionController', () => {
         bankId: VALID_BANK_ID,
         type: 'mcq',
         content: 'What is 2+2?',
+        explanation:
+          'Cztery jest poprawne, bo dodanie dwóch jedynek daje dokładnie cztery, a nie pięć — to pierwszy krok do zrozumienia dodawania.',
         answers: [{ content: '4', isCorrect: true }],
       };
       const created = { id: 'q-1', ...body };
@@ -119,6 +122,8 @@ describe('QuestionController', () => {
           bankId: VALID_BANK_ID,
           type: 'mcq',
           content: 'Q',
+          explanation:
+            'Cztery jest poprawne, bo dodanie dwóch jedynek daje dokładnie cztery, a nie pięć — to pierwszy krok do zrozumienia dodawania.',
           answers: [{ content: 'A', isCorrect: true }],
         },
         mockCtx,
@@ -133,6 +138,8 @@ describe('QuestionController', () => {
         type: 'mcq',
         content: 'Q',
         bankId,
+        explanation:
+          'Cztery jest poprawne, bo dodanie dwóch jedynek daje dokładnie cztery, a nie pięć — to pierwszy krok do zrozumienia dodawania.',
         answers: [{ content: 'A', isCorrect: true }],
       };
       const created = { id: 'q-1', content: 'Q', bank_id: bankId };
@@ -293,6 +300,48 @@ describe('QuestionController', () => {
       const response = await controller.delete('q-1', mockCtx);
 
       expect(response).toEqual({ success: false, statusCode: 403, error: 'FORBIDDEN' });
+    });
+  });
+
+  describe('ledger permission gate (ADR-0015 §7, phase 2b-6)', () => {
+    const inOrg = { ...mockCtx, activeOrgId: 'org-1', orgRoleId: 'role-1' };
+
+    it('a caller inside an org without question_bank.update is 403', async () => {
+      const response = await controller.ledger('q-1', { ...inOrg, permissionScopes: {} });
+      expect(response).toEqual({ success: false, statusCode: 403, error: 'FORBIDDEN' });
+      expect(mockService.exposureLedger).not.toHaveBeenCalled();
+    });
+
+    it.each(['own', 'organization'] as const)(
+      'a caller holding question_bank.update at %s scope passes the gate',
+      async (scope) => {
+        mockService.exposureLedger.mockResolvedValueOnce(success([]));
+        const response = await controller.ledger('q-1', {
+          ...inOrg,
+          permissionScopes: { 'question_bank.update': scope },
+        });
+        expect(response).toEqual({ success: true, statusCode: 200, data: [] });
+      },
+    );
+
+    // #961: a content write cannot hold `group`, so a surviving row is no grant.
+    it('a stored group content write is refused', async () => {
+      const response = await controller.ledger('q-1', {
+        ...inOrg,
+        permissionScopes: { 'question_bank.update': 'group' },
+      });
+      expect(response).toEqual({ success: false, statusCode: 403, error: 'FORBIDDEN' });
+      expect(mockService.exposureLedger).not.toHaveBeenCalled();
+    });
+
+    it('a student-persona holder of the key is allowed (D13)', async () => {
+      mockService.exposureLedger.mockResolvedValueOnce(success([]));
+      const response = await controller.ledger('q-1', {
+        ...inOrg,
+        accountType: AccountType.STUDENT,
+        permissionScopes: { 'question_bank.update': 'organization' },
+      });
+      expect(response).toEqual({ success: true, statusCode: 200, data: [] });
     });
   });
 });

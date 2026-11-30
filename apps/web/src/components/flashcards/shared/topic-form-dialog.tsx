@@ -2,21 +2,19 @@
 
 import type { Topic } from '@studiq/server/models/topic.model';
 import {
-  Button,
   Card,
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
   Input,
-  Label,
-  MultiSelect,
-  RadioGroup,
-  RadioGroupItem,
 } from '@studiq/ui';
 import type { useTranslations } from 'next-intl';
+import { useId } from 'react';
+import { sharingFieldsCopy } from '@/components/flashcards/shared/sharing-fields';
+import { ContentShareSection } from '@/components/shared/content-share-section';
+import { ContentFormFooter } from '@/components/shared/content-form-footer';
 import { DIALOG_GRADIENT_HEX } from '@/lib/color-utils';
 
 interface GroupOption {
@@ -38,6 +36,9 @@ interface TopicFormDialogProps {
   onCancel: () => void;
   t: ReturnType<typeof useTranslations>;
   groups?: GroupOption[];
+  groupsRequiredText?: string;
+  /** Why the last save was refused; the dialog stays open with the fields intact. */
+  error?: string;
 }
 
 export function TopicFormDialog({
@@ -50,8 +51,15 @@ export function TopicFormDialog({
   onCancel,
   t,
   groups,
+  groupsRequiredText,
+  error,
 }: TopicFormDialogProps) {
   const gradient = DIALOG_GRADIENT_HEX;
+  const id = useId();
+  // A group-visible topic must share to at least one group, the same rule the deck form
+  // enforces (#1561). The server answers 422; the dialog must not offer the state.
+  const groupsMissing =
+    !!groups && formData.visibility === 'group' && (formData.groupIds ?? []).length === 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -82,59 +90,46 @@ export function TopicFormDialog({
                 </svg>
               </div>
               <div className="flex-1">
-                <label className="sr-only">{t('topic_name_label')}</label>
+                <label htmlFor={`${id}-name`} className="sr-only">
+                  {t('topic_name_label')}
+                </label>
                 <Input
+                  id={`${id}-name`}
                   value={formData.name}
                   onChange={(e) => onFormDataChange({ ...formData, name: e.target.value })}
                   placeholder={t('topic_name_placeholder')}
-                  className="text-lg font-bold tracking-tight h-auto py-0 px-0 border-0 border-b rounded-none focus-visible:ring-0 focus-visible:border-primary"
+                  className="text-lg font-bold tracking-tight h-auto py-0 px-0 border-0 border-b rounded-none focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-primary"
                 />
               </div>
             </div>
           </Card>
-          {groups && (
-            <div className="mt-4 space-y-3">
-              <div className="space-y-2">
-                <Label className="text-sm font-medium">{t('visibility_label')}</Label>
-                <RadioGroup
-                  value={formData.visibility ?? 'personal'}
-                  onValueChange={(v: 'personal' | 'group') =>
-                    onFormDataChange({ ...formData, visibility: v })
-                  }
-                  className="flex gap-4"
-                >
-                  <div className="flex items-center gap-2">
-                    <RadioGroupItem value="personal" id="topic-visibility-personal" />
-                    <Label htmlFor="topic-visibility-personal" className="text-sm cursor-pointer">
-                      {t('visibility_personal')}
-                    </Label>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <RadioGroupItem value="group" id="topic-visibility-group" />
-                    <Label htmlFor="topic-visibility-group" className="text-sm cursor-pointer">
-                      {t('visibility_group')}
-                    </Label>
-                  </div>
-                </RadioGroup>
-              </div>
-              {formData.visibility === 'group' && (
-                <MultiSelect
-                  options={groups.map((g) => ({ label: g.name, value: g.id }))}
-                  selected={formData.groupIds ?? []}
-                  onChange={(ids) => onFormDataChange({ ...formData, groupIds: ids })}
-                  placeholder={t('groups_placeholder')}
-                  emptyText={t('groups_empty')}
-                />
-              )}
-            </div>
-          )}
+          <ContentShareSection
+            idPrefix="topic-visibility"
+            value={{
+              visibility: formData.visibility ?? 'personal',
+              onVisibilityChange: (visibility) => onFormDataChange({ ...formData, visibility }),
+              groupIds: formData.groupIds ?? [],
+              onGroupIdsChange: (groupIds) => onFormDataChange({ ...formData, groupIds }),
+            }}
+            groups={groups}
+            copy={sharingFieldsCopy({
+              visibilityLabel: t('visibility_label'),
+              visibilityPersonalLabel: t('visibility_personal'),
+              visibilityGroupLabel: t('visibility_group'),
+              groupsPlaceholder: t('groups_placeholder'),
+              groupsEmptyText: t('groups_empty'),
+              groupsRequiredText,
+            })}
+            error={error}
+          />
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onCancel}>
-            {t('common_cancel')}
-          </Button>
-          <Button onClick={onSubmit}>{editing ? t('common_update') : t('common_create')}</Button>
-        </DialogFooter>
+        <ContentFormFooter
+          cancelLabel={t('common_cancel')}
+          submitLabel={editing ? t('common_update') : t('common_create')}
+          onCancel={onCancel}
+          submitDisabled={groupsMissing}
+          onSubmit={onSubmit}
+        />
       </DialogContent>
     </Dialog>
   );

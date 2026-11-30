@@ -1,6 +1,7 @@
 import { expect, test, type APIResponse, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
+import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
 
 /** The publish gate requires a close (R2/R5): a published run must be able to end. */
 const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
@@ -23,13 +24,15 @@ const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
  *
  * gives `qa-edu-asg-07-<suffix>` (`tenantKey('qa/cases/EDU-ASG-07.md',
  * 'EDU-ASG-07#<suffix>', 'qa-shared')` + `tenantId` for every org/user/group id).
- * The tenant's `teacher` is an educator and an org member, so it may create its own
- * assignments (`assignment.*` = `own`); `teacher_assignments` is scoped by
- * `organization_id`, and `getResults` is gated by `created_by`, so the results list
- * only ever contains this tenant's attempts. The `student` is an org member and a
- * `G1` member, i.e. the assignment's group target. Nothing global is written: the
- * bank, question, assignment, target and the student's attempt all live in this
- * tenant and are created through the product API.
+ * The tenant's `teacher` holds `assignment.read` at `group` and the writes at `own`
+ * (ADR-0015 D29, phase 6e): it may create its own assignments and list the org's runs
+ * that target a class it teaches. `getResults` stays author-gated (`created_by`), so
+ * the results list only ever contains this tenant's attempts, and the
+ * `teacher_assignments` SELECT policy is one rule for "may read this run" —
+ * author / targeted / `assignment.read` (5e-2, D-5e2-2). The `student` is an org
+ * member and a `G1` member, i.e. the assignment's group target. Nothing global is
+ * written: the bank, question, assignment, target and the student's attempt all live
+ * in this tenant and are created through the product API.
  *
  * Entry point: the case's „W szczegółach kliknij «Wyniki» / «Zobacz wyniki»”. The
  * detail page renders both — a „Wyniki” link in the header and the „Zobacz wyniki”
@@ -41,15 +44,17 @@ const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
  * 2. With no completions the body is the single cell
  *    „Żaden uczeń nie ukończył jeszcze tej kartkówki”.
  * 3. After the targeted student completes the assignment the row shows their name
- *    and e-mail, the score `1/1`, the status „Przesłane” (completed, not graded),
- *    the completion date in the page's locale (`dd.MM.yyyy` in `pl`) and the
- *    „Oceń” action.
- * 4. „Oceń” opens the per-student grading page („Oceń ucznia”) for that attempt.
+ *    and e-mail, the score `1/1`, the status „Ocenione”, the completion date in
+ *    the page's locale (`dd.MM.yyyy` in `pl`) and the „Oceń” action.
+ * 4. „Oceń” opens the per-student grading page („Oceń pracę”) for that attempt.
  *
- * The status vocabulary itself is part of the surface: „Ocenione” needs a graded
- * open answer and „W trakcie” a running attempt, neither of which the case's
- * single prerequisite („SC ukończył kartkówkę”) provides, so the spec asserts the
- * state the prerequisite creates instead of inventing extra fixtures.
+ * The status vocabulary itself is part of the surface, and it is derived from the
+ * attempt's served items (#1069): the case's item is true/false, so it is graded
+ * automatically and the attempt needs no manual grade — „Ocenione” the moment it
+ * is submitted, with `graded_at` still null. „Przesłane” is reserved for an
+ * attempt whose open answer is still waiting, and „W trakcie” for a running one;
+ * neither is what the case's single prerequisite („SC ukończył kartkówkę”)
+ * creates, so the spec asserts the state it does create.
  */
 
 const CASE = 'EDU-ASG-07';
@@ -66,9 +71,9 @@ const COPY = {
   backToAssignment: 'Powrót do kartkówki',
   viewResults: 'Zobacz wyniki',
   empty: 'Żaden uczeń nie ukończył jeszcze tej kartkówki',
-  submitted: 'Przesłane',
+  graded: 'Ocenione',
   grade: 'Oceń',
-  gradingTitle: 'Oceń ucznia',
+  gradingTitle: 'Oceń pracę',
 } as const;
 
 const COLUMNS = ['Uczeń', 'E-mail', 'Wynik', 'Status', 'Ukończono', 'Akcje'] as const;
@@ -94,6 +99,9 @@ interface ResultRow {
   total_questions: number;
   total_points: number | null;
   completed_at: string | null;
+  /** Derived from the served items (#1069); `graded_at` records the last manual grade only. */
+  graded: boolean;
+  pending_grades: number;
   graded_at: string | null;
   user: { id: string; email: string; full_name: string | null };
 }
@@ -136,6 +144,7 @@ async function createPublishedAssignment(
       data: {
         bankId: bank.id,
         type: 'true_false',
+        explanation: FIXTURE_EXPLANATION,
         content: QUESTION_CONTENT,
         answers: [
           { content: CORRECT_ANSWER, isCorrect: true, orderIndex: 0 },
@@ -285,14 +294,20 @@ test.describe('@case:EDU-ASG-07 @area:EDU @prio:P2 assignment results', () => {
     const resultsResponse = await page.request.get(
       `/api/v1/teacher/assignments/${assignmentId}/results`,
     );
-    const rows = await expectApi<ResultRow[]>(resultsResponse, 'GET …/results');
+    // #1172 folded the fairness block into the same payload: the list is `attempts`.
+    const { attempts: rows } = await expectApi<{ attempts: ResultRow[] }>(
+      resultsResponse,
+      'GET …/results',
+    );
     expect(rows, 'exactly the one completed attempt').toHaveLength(1);
     const [attempt] = rows;
     if (!attempt) throw new Error(`${CASE} the results table lists no attempt`);
     expect(attempt.user.email, 'the row belongs to the tenant student').toBe(student.email);
     expect(attempt.user.full_name, 'the attempt carries the student name').toBeTruthy();
     expect(attempt.completed_at, 'the attempt is completed').toBeTruthy();
-    expect(attempt.graded_at, 'the attempt is not graded yet').toBeNull();
+    expect(attempt.graded, 'an auto-graded attempt needs no manual grade').toBe(true);
+    expect(attempt.pending_grades, 'nothing waits for the teacher').toBe(0);
+    expect(attempt.graded_at, 'no manual grade was ever saved').toBeNull();
 
     const row = resultsTable(page).locator('tbody tr').filter({ hasText: student.email });
     await expect(row, 'one row for the student').toHaveCount(1);
@@ -301,7 +316,7 @@ test.describe('@case:EDU-ASG-07 @area:EDU @prio:P2 assignment results', () => {
     await expect(cells.nth(0), 'Uczeń').toHaveText(attempt.user.full_name!);
     await expect(cells.nth(1), 'E-mail').toHaveText(student.email);
     await expect(cells.nth(2), 'Wynik').toHaveText(`${attempt.score}/${attempt.total_points}`);
-    await expect(cells.nth(3), 'Status').toHaveText(COPY.submitted);
+    await expect(cells.nth(3), 'Status').toHaveText(COPY.graded);
     // The page formats the completion date with the UI locale (`pl` → dd.MM.yyyy).
     // `toLocaleDateString('pl')` drops the leading zero on single-digit days
     // and months (e.g. „1.11.2026”), so the pattern must allow one or two.
