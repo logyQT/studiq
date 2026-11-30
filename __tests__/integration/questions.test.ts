@@ -13,6 +13,7 @@ import {
   cleanupOrganizationByName,
   cleanupQuestions,
   createServiceClient,
+  mockSignedInUser,
   mockUser,
 } from '#test/integration/helpers';
 import {
@@ -598,7 +599,8 @@ describe(`Questions Integration`, () => {
     it('converts an mcq question to open and clears its options', async () => {
       const { id } = await createQuestion('Convert Me');
 
-      mockUser(educator.user);
+      // The option write needs the author's own session (#1647).
+      await mockSignedInUser(educator.user);
       const { request, params } = createNextRequestWithParams(
         `http://localhost/api/v1/questions/${id}`,
         { id },
