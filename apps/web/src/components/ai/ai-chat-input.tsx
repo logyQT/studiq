@@ -12,7 +12,7 @@ import { matchSlashCommands, type SlashCommand } from '@studiq/server/lib/ai/com
 import { ArrowUp, FileText, Mic, Plus, Square, Upload, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTranslations } from 'next-intl';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AiCommandMenu, type RenderedMenuIds } from '@/components/ai/ai-command-menu';
 import { useAutoResize } from '@/hooks/use-auto-resize';
 import { cn } from '@/lib/utils';
@@ -45,6 +45,12 @@ export function AiChatInput({
   const [menuIds, setMenuIds] = useState<RenderedMenuIds>({ list: undefined, active: undefined });
   // An input method (Japanese, Chinese, ...) uses Enter and the arrows to pick a candidate.
   const composing = useRef(false);
+
+  // A dismissal is for the text it was made on. Once the text is anything else (cleared, edited),
+  // typing the same text again opens the menu again instead of being locked out for good.
+  useEffect(() => {
+    if (dismissedFor !== null && dismissedFor !== text) setDismissedFor(null);
+  }, [dismissedFor, text]);
 
   const commands = matchSlashCommands(text);
   const menuOpen = commands.length > 0 && dismissedFor !== text;
