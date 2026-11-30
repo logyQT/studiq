@@ -1,13 +1,13 @@
 'use client';
 
-import { Check, Loader2 } from 'lucide-react';
+import { AlertCircle, Check, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { CollapsibleToggle } from '@/components/shared/collapsible-toggle';
 
 interface ToolCallBlockProps {
   toolName: string;
   label: string;
-  status: 'running' | 'complete';
+  status: 'running' | 'complete' | 'error';
   args?: unknown;
   result?: unknown;
   durationMs?: number;
@@ -22,7 +22,6 @@ export function ToolCallBlock({
   durationMs,
 }: ToolCallBlockProps) {
   const [expanded, setExpanded] = useState(false);
-  const isRunning = status === 'running';
 
   return (
     <div className="mt-1 rounded-md border border-border/50 bg-muted/20 text-xs">
@@ -31,8 +30,10 @@ export function ToolCallBlock({
         open={expanded}
         onToggle={() => setExpanded(!expanded)}
         icon={
-          isRunning ? (
+          status === 'running' ? (
             <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+          ) : status === 'error' ? (
+            <AlertCircle className="h-3 w-3 shrink-0 text-destructive" />
           ) : (
             <Check className="h-3 w-3 shrink-0 text-green-600 dark:text-green-400" />
           )
