@@ -4,6 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@studiq/server/lib/supabase/service', () => ({ createServiceClient: vi.fn() }));
 
+/** A `group_members` row, keyed by the columns the read filters on. */
+const member = (user_id: string, group_id: string, role = 'member', organizationId = 'org-1') => ({
+  user_id,
+  group_id,
+  role,
+  'groups.organization_id': organizationId,
+});
+
 interface Rows {
   assignment: {
     organization_id: string | null;
@@ -13,18 +21,23 @@ interface Rows {
     deadline?: string | null;
   } | null;
   targets: Array<{ group_id: string | null; student_id: string | null }>;
-  members: Array<{ user_id: string; group_id: string }>;
+  members: ReturnType<typeof member>[];
   orgMembers: string[];
   /** A table whose read fails. */
   failing?: string;
 }
 
-/** A service client that answers each table from `rows`, whatever the filters. */
+/** A service client that answers from `rows`. Of the `eq` filters, only the roster's apply. */
 function client(rows: Rows) {
-  const answers: Record<string, (ids: string[]) => unknown> = {
+  const answers: Record<string, (ids: string[], filters: [string, string][]) => unknown> = {
     teacher_assignments: () => rows.assignment,
     assignment_targets: () => rows.targets,
-    group_members: () => rows.members,
+    group_members: (_ids, filters) =>
+      rows.members.filter((row) =>
+        filters.every(([column, value]) =>
+          Object.entries(row).some(([key, held]) => key === column && held === value),
+        ),
+      ),
     groups: (ids) => ids.map((id) => ({ id, name: `Group ${id}` })),
     org_members: (ids) =>
       ids.filter((id) => rows.orgMembers.includes(id)).map((user_id) => ({ user_id })),
@@ -35,13 +48,17 @@ function client(rows: Rows) {
   const from = (table: string) => {
     queried.push(table);
     let ids: string[] = [];
+    const filters: [string, string][] = [];
     const result = () =>
       rows.failing === table
         ? { data: null, error: { code: 'XX000', message: 'connection reset' } }
-        : { data: answers[table]?.(ids) ?? null, error: null };
+        : { data: answers[table]?.(ids, filters) ?? null, error: null };
     const query = {
       select: () => query,
-      eq: () => query,
+      eq: (column: string, value: string) => {
+        filters.push([column, value]);
+        return query;
+      },
       order: () => query,
       range: () => query,
       in: (column: string, values: string[]) => {
@@ -70,11 +87,12 @@ const classRows = (): Rows => ({
     { group_id: null, student_id: 'direct' },
   ],
   members: [
-    { user_id: 'anna', group_id: 'g-1' },
-    { user_id: 'both', group_id: 'g-1' },
-    { user_id: 'both', group_id: 'g-2' },
-    { user_id: 'teacher', group_id: 'g-2' },
-    { user_id: 'gone', group_id: 'g-2' },
+    member('anna', 'g-1'),
+    member('both', 'g-1'),
+    member('both', 'g-2'),
+    // The author as a `member`: the role filter keeps this row, so only the author rule drops it.
+    member('teacher', 'g-2'),
+    member('gone', 'g-2'),
   ],
   orgMembers: ['anna', 'both', 'direct', 'teacher'],
 });
@@ -128,6 +146,26 @@ describe('readNotStarted (#1340)', () => {
     ]);
   });
 
+  it('leaves out a co-teacher of a targeted group', async () => {
+    const rows = classRows();
+    rows.members.push(member('co-teacher', 'g-1', 'teacher'));
+    rows.orgMembers.push('co-teacher');
+    client(rows);
+
+    expect((await missing())?.map((student) => student.userId)).toEqual(['anna', 'both', 'direct']);
+  });
+
+  it('takes nobody from a targeted group of another organisation', async () => {
+    const rows = classRows();
+    rows.targets.push({ group_id: 'g-foreign', student_id: null });
+    // A member of both organisations, so the organisation membership check lets them through.
+    rows.members.push(member('outsider', 'g-foreign', 'member', 'org-2'));
+    rows.orgMembers.push('outsider');
+    client(rows);
+
+    expect((await missing())?.map((student) => student.userId)).toEqual(['anna', 'both', 'direct']);
+  });
+
   it('says the run is over from its close or its deadline, not from the list', async () => {
     expect(await closedBy({ deadline: '2999-01-01T00:00:00Z' })).toBe(false);
     expect(await closedBy({ deadline: '2000-01-01T00:00:00Z' })).toBe(true);
@@ -146,7 +184,7 @@ describe('readNotStarted (#1340)', () => {
     client({
       ...classRows(),
       targets: [{ group_id: 'g-2', student_id: null }],
-      members: [{ user_id: 'teacher', group_id: 'g-2' }],
+      members: [member('teacher', 'g-2')],
     });
 
     expect(await read()).toMatchObject({ students: [], targeted: 0 });
