@@ -32,13 +32,14 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * 3. Paying records the change: `/me/personal-plan` is `pro`, the payment row is
  *    2000 minor units for `pro`, and the organization stays on `launch`.
  *
- * Walk: pending — the coordinator owns the served app and runs this spec; the
- * copy above is the shipped pl catalogue.
+ * Walk: 2026-11-30, commit 31f406618, served at http://localhost:3001 with
+ * PAYMENT_DRIVER=mock — green (10.3 s, then 8.8 s from a fresh tenant).
  *
  * Mutation (proves this spec can fail): `MockPaymentGateway.previewChange`,
  * `amountDue: Math.max(0, input.targetAmount - input.currentAmount)` →
- * `amountDue: input.targetAmount`, rebuilt. Point 1 fails on 39,99 instead of
- * 20,00.
+ * `amountDue: input.targetAmount`, rebuilt. Point 1 went red:
+ * „the difference, not the full Pro price” — Expected "20,00",
+ * Received "…Do zapłaty dziś39,99 zł…".
  */
 
 const CASE = 'BIL-07';

@@ -26,13 +26,12 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *    form and no payment row.
  * 3. The organization stays on `launch`; the manager still holds no personal plan.
  *
- * Walk: pending — the coordinator owns the served app and runs this spec; the
- * copy above is the shipped pl catalogue.
+ * Walk: 2026-11-30, commit 31f406618, served at http://localhost:3001 with
+ * PAYMENT_DRIVER=mock — green (5.4 s, then 2.7 s from a fresh tenant).
  *
- * Mutation (proves this spec can fail): `MockPaymentGateway.previewChange`,
- * `effectiveAt: new Date().toISOString()` → `new Date(Date.now() + 86_400_000).toISOString()`,
- * rebuilt. Point 1 fails on the missing „Plan zmienia się od razu” sentence,
- * which the dialog only renders for an immediate downgrade.
+ * Mutation (proves this spec can fail): `MockPaymentGateway.changePlan`,
+ * the downgrade branch's `plan_id: input.targetPlanKey` → `input.currentPlanKey`,
+ * rebuilt. Point 2 went red: Expected "plus", Received "pro".
  */
 
 const CASE = 'BIL-08';

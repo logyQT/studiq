@@ -25,12 +25,12 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *    form and no payment row.
  * 3. The manager still holds no personal plan.
  *
- * Walk: pending — the coordinator owns the served app and runs this spec; the
- * copy above is the shipped pl catalogue.
+ * Walk: 2026-11-30, commit 31f406618, served at http://localhost:3001 with
+ * PAYMENT_DRIVER=mock — green (5.2 s, then 2.3 s from a fresh tenant).
  *
  * Mutation (proves this spec can fail): `MockPaymentGateway.changePlan`,
  * the downgrade branch's `plan_id: input.targetPlanKey` → `input.currentPlanKey`,
- * rebuilt. Point 2 fails because the organization stays on Hub.
+ * rebuilt. Point 2 went red: Expected "team", Received "hub".
  */
 
 const CASE = 'BIL-10';

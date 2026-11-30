@@ -32,12 +32,16 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *    Hub, the payment row is 20000 minor units for `hub`, and the manager still
  *    holds no personal plan.
  *
- * Walk: pending — the coordinator owns the served app and runs this spec; the
- * copy above is the shipped pl catalogue.
+ * Walk: 2026-11-30, commit 31f406618, served at http://localhost:3001 with
+ * PAYMENT_DRIVER=mock — green (11.6 s, then 7.5 s from a fresh tenant).
  *
- * Mutation (proves this spec can fail): `MockStripeService.handlePlanChangeWebhook`,
- * `amount` in the `recordPurchase` call → `plan.priceMonthly`, rebuilt. Point 3
- * fails on a 29900 payment row instead of the 20000 difference.
+ * Mutation (proves this spec can fail): `MockPaymentGateway.changePlan`, the
+ * upgrade branch's `orgParam` emptied, rebuilt. Point 2 went red: „the form
+ * names the billed organization” — Expected the organization id, Received null.
+ *
+ * A second mutation is also valid: `recordPurchase`'s `amount` →
+ * `plan.priceMonthly`, rebuilt; point 3 fails on a 29900 payment row instead of
+ * the 20000 difference.
  */
 
 const CASE = 'BIL-09';
