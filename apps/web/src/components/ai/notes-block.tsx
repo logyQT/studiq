@@ -10,6 +10,12 @@ import { type DeckTarget, FlashcardBlock } from '@/components/ai/flashcard-block
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
 import { notesToFlashcards, notesToMarkdown } from '@/lib/ai-notes';
 
+/**
+ * A label that is longer than the card is wide wraps instead of painting past the card's border
+ * (a 375 px phone, or a longer translation): the button may grow taller, never wider.
+ */
+const BUTTON_FITS_CARD = 'h-auto max-w-full whitespace-normal py-1.5 text-left';
+
 interface NotesBlockProps {
   notes: NotesItem;
   targetDeck?: DeckTarget | null;
@@ -76,12 +82,24 @@ export function NotesBlock({ notes, targetDeck }: NotesBlockProps) {
         )}
 
         <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={() => void handleCopy()}>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className={BUTTON_FITS_CARD}
+            onClick={() => void handleCopy()}
+          >
             <Copy className="mr-2 h-3 w-3" />
             {t('notes_copy')}
           </Button>
           {cards.length > 0 && !showCards && (
-            <Button type="button" size="sm" variant="secondary" onClick={() => setShowCards(true)}>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className={BUTTON_FITS_CARD}
+              onClick={() => setShowCards(true)}
+            >
               <Layers className="mr-2 h-3 w-3" />
               {t('notes_make_flashcards')}
             </Button>

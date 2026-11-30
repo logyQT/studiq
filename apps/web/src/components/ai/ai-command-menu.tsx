@@ -10,7 +10,7 @@ import {
   PopoverContent,
 } from '@studiq/ui';
 import { useTranslations } from 'next-intl';
-import { type ReactNode, useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 /** The ids the menu really rendered: the text field points at these, not at ids it chose. */
 export interface RenderedMenuIds {
@@ -48,13 +48,15 @@ export function AiCommandMenu({
   children,
 }: AiCommandMenuProps) {
   const t = useTranslations('AiChatPage');
-  const contentRef = useRef<HTMLDivElement>(null);
+  // The popover content mounts after `open` turns true, so it is held in state: an effect that read a
+  // ref on the first render would find nothing and never run again.
+  const [content, setContent] = useState<HTMLDivElement | null>(null);
 
   // cmdk replaces the `id` of its list and its items with generated ones, so an id passed in would
   // not be the one in the DOM and `aria-controls` / `aria-activedescendant` would point at nothing.
   // The ids are read back from what was rendered, and re-read when the highlight or the items move.
   useEffect(() => {
-    const root = contentRef.current;
+    const root = content;
     if (!open || !root) {
       onIdsChange({ list: undefined, active: undefined });
       return undefined;
@@ -73,7 +75,7 @@ export function AiCommandMenu({
       attributeFilter: ['aria-selected', 'id'],
     });
     return () => observer.disconnect();
-  }, [open, onIdsChange]);
+  }, [open, content, onIdsChange]);
 
   return (
     <Popover
@@ -84,7 +86,7 @@ export function AiCommandMenu({
     >
       <PopoverAnchor asChild>{children}</PopoverAnchor>
       <PopoverContent
-        ref={contentRef}
+        ref={setContent}
         side="top"
         align="start"
         sideOffset={8}
@@ -99,7 +101,8 @@ export function AiCommandMenu({
           onValueChange={onActiveChange}
           label={t('command_menu_label')}
         >
-          <CommandList>
+          {/* The listbox's own name: the `label` of Command only reaches a hidden element. */}
+          <CommandList label={t('command_menu_label')}>
             {commands.map((command) => (
               <CommandItem
                 key={command.name}

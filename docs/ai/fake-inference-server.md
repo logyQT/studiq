@@ -1,6 +1,6 @@
 # Fake inference server for the AI suite
 
-**Status:** implemented — phases 0 and 1 (engine, 12 fixtures, STU-47 and STU-48, the `ai-suite`
+**Status:** implemented — phases 0 and 1 (engine, 13 fixtures, STU-47 and STU-48, the `ai-suite`
 job). Phase 2 and the open items at the end remain. Where the build differs from the first draft
 of this brief, the text below says what shipped.
 
@@ -318,7 +318,7 @@ Delivered:
 ```
 scripts/fake-llm/     server, engine, stream, journal,         ≈ 980 LOC
                       fixtures (loader + validator), types
-                      cases/*.json                             12 fixtures
+                      cases/*.json                             13 fixtures
 __tests__/qa/AI/      STU-47.spec.ts (2 tests),                360 LOC, 11 tests
                       STU-48.spec.ts (9 tests), fake-llm.ts
 __tests__/unit/qa/    purity, engine, fixture validation,      ≈ 890 LOC, 66 tests

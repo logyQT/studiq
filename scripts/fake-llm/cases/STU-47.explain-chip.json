@@ -1,0 +1,12 @@
+{
+  "key": "STU-47:explain-chip",
+  "case": "STU-47",
+  "match": { "lastUserContains": "/explain", "hasTools": true },
+  "turns": [
+    {
+      "content": ["Jakie pojęcie ", "mam Ci wyjaśnić?"],
+      "usage": { "input": 60, "output": 10 },
+      "delay": { "chunkMs": 15 }
+    }
+  ]
+}
