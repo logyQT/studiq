@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  Button,
   Card,
   CardContent,
   CardHeader,
@@ -14,16 +13,15 @@ import { useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from 'recharts';
 import { InsightsError } from '@/components/stats/insights-error';
 import { InsightsGate } from '@/components/stats/insights-gate';
+import { type InsightRange, InsightsRange } from '@/components/stats/insights-range';
 import { useStudentInsightsGate } from '@/hooks/use-student-insights';
 import { busiestWeekday, splitDuration, weekdayNames } from '@/lib/study-insights';
-
-const RANGES = [7, 30, 90] as const;
 
 /** Time spent studying: totals, the average active day and which weekdays are busiest. */
 export function StudyTimeCard() {
   const t = useTranslations('StudentInsights');
   const locale = useLocale();
-  const [days, setDays] = useState<(typeof RANGES)[number]>(30);
+  const [days, setDays] = useState<InsightRange>(30);
   // Study time is a diagnostic read (phase 5d): gated on `stats.insights`.
   const gate = useStudentInsightsGate(days);
   const { data, isError, refetch } = gate;
@@ -49,20 +47,7 @@ export function StudyTimeCard() {
     <Card>
       <CardHeader className="flex-row items-center justify-between gap-3 space-y-0">
         <CardTitle className="text-base">{t('study_time_title')}</CardTitle>
-        <fieldset className="flex items-center gap-2" aria-label={t('study_range_label')}>
-          {RANGES.map((range) => (
-            <Button
-              key={range}
-              size="sm"
-              variant={days === range ? 'default' : 'outline'}
-              aria-pressed={days === range}
-              onClick={() => setDays(range)}
-            >
-              {/* Not the plain "7 days" of the activity chart on the same page: a different selector. */}
-              {t('study_range_days', { days: range })}
-            </Button>
-          ))}
-        </fieldset>
+        <InsightsRange days={days} onChange={setDays} label={t('study_range_label')} />
       </CardHeader>
       <CardContent className="space-y-6">
         <InsightsGate gate={gate} skeleton="h-56 w-full">

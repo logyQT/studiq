@@ -10,7 +10,7 @@ import {
   ChartTooltipContent,
 } from '@studiq/ui';
 import { useTranslations } from 'next-intl';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -23,10 +23,9 @@ import {
 } from 'recharts';
 import { InsightsError } from '@/components/stats/insights-error';
 import { InsightsGate } from '@/components/stats/insights-gate';
+import { type InsightRange, InsightsRange } from '@/components/stats/insights-range';
 import { useStudentInsightsGate } from '@/hooks/use-student-insights';
 import { MIN_BUCKET_REVIEWS, retentionSample } from '@/lib/study-insights';
-
-const DAYS = 30;
 
 /** Smallest bar drawn for a real 0 %, in pixels. */
 const MIN_BAR_PX = 4;
@@ -82,7 +81,8 @@ export function RetentionCurveCard() {
   const t = useTranslations('StudentInsights');
   // The retention curve is a diagnostic read (phase 5d): gated on
   // `stats.insights` by the shared gate hook.
-  const gate = useStudentInsightsGate(DAYS);
+  const [days, setDays] = useState<InsightRange>(30);
+  const gate = useStudentInsightsGate(days);
   const { data, isError, refetch } = gate;
 
   const buckets = data?.retention ?? [];
@@ -97,9 +97,12 @@ export function RetentionCurveCard() {
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-base">{t('retention_title')}</CardTitle>
-        <CardDescription>{t('retention_desc', { days: DAYS })}</CardDescription>
+      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
+        <div className="space-y-1.5">
+          <CardTitle className="text-base">{t('retention_title')}</CardTitle>
+          <CardDescription>{t('retention_desc', { days })}</CardDescription>
+        </div>
+        <InsightsRange days={days} onChange={setDays} label={t('retention_range_label')} />
       </CardHeader>
       <CardContent className="space-y-3">
         <InsightsGate gate={gate} skeleton="h-56 w-full">

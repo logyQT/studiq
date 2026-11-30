@@ -2,8 +2,10 @@
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, Progress } from '@studiq/ui';
 import { useTranslations } from 'next-intl';
+import { useState } from 'react';
 import { InsightsError } from '@/components/stats/insights-error';
 import { InsightsGate } from '@/components/stats/insights-gate';
+import { type InsightRange, InsightsRange } from '@/components/stats/insights-range';
 import { useStudentInsightsGate } from '@/hooks/use-student-insights';
 import {
   hiddenMasteryCount,
@@ -11,8 +13,6 @@ import {
   masteryLevel,
   visibleMastery,
 } from '@/lib/study-insights';
-
-const DAYS = 30;
 
 const LEVEL_CLASS = {
   low: '[&>div]:bg-rose-500',
@@ -25,16 +25,20 @@ export function TopicMasteryCard() {
   const t = useTranslations('StudentInsights');
   // Topic mastery is a diagnostic read (phase 5d): gated on `stats.insights`
   // by the shared gate hook.
-  const gate = useStudentInsightsGate(DAYS);
+  const [days, setDays] = useState<InsightRange>(30);
+  const gate = useStudentInsightsGate(days);
   const { data, isError, refetch } = gate;
   const topics = visibleMastery(data?.mastery ?? []);
   const hidden = hiddenMasteryCount(data?.mastery ?? []);
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle className="text-base">{t('mastery_title')}</CardTitle>
-        <CardDescription>{t('mastery_desc', { days: DAYS })}</CardDescription>
+      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
+        <div className="space-y-1.5">
+          <CardTitle className="text-base">{t('mastery_title')}</CardTitle>
+          <CardDescription>{t('mastery_desc', { days })}</CardDescription>
+        </div>
+        <InsightsRange days={days} onChange={setDays} label={t('mastery_range_label')} />
       </CardHeader>
       <CardContent>
         <InsightsGate gate={gate} skeleton="h-40 w-full">
