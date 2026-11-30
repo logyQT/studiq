@@ -84,6 +84,19 @@ describe('BillingService.reconcileCheckout', () => {
     expect(repository.canManageBilling).not.toHaveBeenCalled();
   });
 
+  it('reconciles a personal plan-change session for a manager with an active org', async () => {
+    const result = await service.reconcileCheckout(managerCtx, 'cs_1', true);
+
+    // Without the personal scope the owner resolves to the organization and the
+    // session's own owner check fails, so the return page could never settle.
+    expect(result).toEqual(success({ activated: true }));
+    expect(gateway.reconcileCheckout).toHaveBeenCalledWith({
+      owner: { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      sessionId: 'cs_1',
+    });
+    expect(repository.canManageBilling).not.toHaveBeenCalled();
+  });
+
   it('requires org.billing.manage before reconciling an organization session', async () => {
     await service.reconcileCheckout(managerCtx, 'cs_org');
 

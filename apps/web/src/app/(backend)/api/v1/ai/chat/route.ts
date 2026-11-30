@@ -1,15 +1,22 @@
 import type { RequestContext } from '@studiq/authz';
 import { partialList, partialObject, partialText } from '@studiq/server/lib/partial-result';
-import { systemPrompt } from '@studiq/server/agents/system';
+import { systemPrompt, tutorSystemPrompt } from '@studiq/server/agents/system';
 import { askUserTool } from '@studiq/server/agents/tools/generic/ask-user.tool';
 import { evaluateQualityTool } from '@studiq/server/agents/tools/generic/evaluate-quality.tool';
 import { extractConceptsTool } from '@studiq/server/agents/tools/generic/extract-concepts.tool';
 import { fetchMaterialTool } from '@studiq/server/agents/tools/generic/fetch-material.tool';
 import { finishTool } from '@studiq/server/agents/tools/generic/finish.tool';
 import { generateFlashcardsTool } from '@studiq/server/agents/tools/generic/generate-flashcards.tool';
+import { generateNotesTool } from '@studiq/server/agents/tools/generic/generate-notes.tool';
+import { generateQuestionsTool } from '@studiq/server/agents/tools/generic/generate-questions.tool';
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
 import { chatModel, providerName, reasoningEffort } from '@studiq/server/ai/model';
-import { commandInstruction, commandOfLastMessage } from '@studiq/server/lib/ai/commands';
+import {
+  commandInstruction,
+  commandOfLastMessage,
+  forcedToolOf,
+} from '@studiq/server/lib/ai/commands';
+import { tutorInstruction, tutorSessionOf } from '@studiq/server/lib/ai/tutor';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { requireEntitlement } from '@studiq/server/lib/entitlements';
 import { AppError } from '@studiq/server/lib/errors';
@@ -24,6 +31,26 @@ import { type NextRequest, NextResponse } from 'next/server';
 import { isRecord } from '@/lib/unknown-value';
 
 const rateLimiter = createRateLimiter(60_000, 20);
+
+const chatTools = {
+  ask_user: askUserTool,
+  fetch_material: fetchMaterialTool,
+  webfetch: webfetchTool,
+  extract_concepts: extractConceptsTool,
+  evaluate_quality: evaluateQualityTool,
+  generate_flashcards: generateFlashcardsTool,
+  generate_notes: generateNotesTool,
+  generate_questions: generateQuestionsTool,
+  finish: finishTool,
+};
+
+/** A tutoring session asks and grades: nothing that writes flashcards, notes or question sets. */
+const TUTOR_TOOLS: (keyof typeof chatTools)[] = ['ask_user', 'evaluate_quality'];
+
+/** A command names its tool as a string (the registry has no imports); this gives it its type. */
+function isChatTool(name: string): name is keyof typeof chatTools {
+  return Object.hasOwn(chatTools, name);
+}
 
 /**
  * The `messages` of the chat request, validated against the UI-message schema the
@@ -89,6 +116,11 @@ async function runAgentChat(ctx: RequestContext, conversationId: string, message
   // from the stored transcript on every request, so a retry behaves like the first send, and the
   // transcript itself still shows what the user typed.
   const command = commandOfLastMessage(messages);
+  // A tutoring session is read off the whole transcript, not the last message: it lasts over
+  // many turns, and a retry or a reload lands in the same session at the same question.
+  const tutor = tutorSessionOf(messages);
+  const forced = !tutor && command ? forcedToolOf(command) : null;
+  const forcedTool = forced && isChatTool(forced) ? forced : null;
   if (command) {
     enqueueTrace({
       conversationId,
@@ -102,21 +134,25 @@ async function runAgentChat(ctx: RequestContext, conversationId: string, message
   return conversationStorage.run({ conversationId, requestContext: ctx }, async () => {
     const result = streamText({
       model: chatModel,
-      system: command
-        ? `${systemPrompt}
+      system: tutor
+        ? `${tutorSystemPrompt}
+
+${tutorInstruction(tutor)}`
+        : command
+          ? `${systemPrompt}
 
 ${commandInstruction(command)}`
-        : systemPrompt,
+          : systemPrompt,
       messages: await convertToModelMessages(messages),
-      tools: {
-        ask_user: askUserTool,
-        fetch_material: fetchMaterialTool,
-        webfetch: webfetchTool,
-        extract_concepts: extractConceptsTool,
-        evaluate_quality: evaluateQualityTool,
-        generate_flashcards: generateFlashcardsTool,
-        finish: finishTool,
-      },
+      tools: chatTools,
+      // The tutor sees only the tools it needs, so it cannot reach for the flashcard or note paths.
+      activeTools: tutor ? TUTOR_TOOLS : undefined,
+      // A command that drives a tool forces it on the first step only; a top-level `toolChoice`
+      // would apply to every step and loop until the step cap.
+      prepareStep: ({ stepNumber }) =>
+        forcedTool && stepNumber === 0
+          ? { toolChoice: { type: 'tool' as const, toolName: forcedTool } }
+          : undefined,
       stopWhen: [hasToolCall('finish'), hasToolCall('ask_user'), stepCountIs(30)],
       ...(reasoningEffort ? { providerOptions: { [providerName]: { reasoningEffort } } } : {}),
 

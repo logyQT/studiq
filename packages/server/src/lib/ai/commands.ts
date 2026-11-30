@@ -22,13 +22,37 @@ export interface PromptPolicy {
   emptyTemplate: string;
 }
 
+/**
+ * A command that drives one tool. The route forces that tool on the first step only (then the
+ * model chooses again, so it can finish), which is what makes the command produce a reviewable
+ * result instead of Markdown in the bubble. `forceWithoutArgs` is `false` for a command that
+ * needs a topic: without one the instruction asks for it and no tool is forced.
+ */
+export interface ToolPolicy {
+  kind: 'tool';
+  toolName: string;
+  forceWithoutArgs: boolean;
+  template: string;
+  emptyTemplate: string;
+}
+
+/**
+ * A command that starts a session which lasts over many turns (`/tutor`, #1148). It adds nothing
+ * to the prompt by itself: the route reads the session off the stored transcript on every turn
+ * (`lib/ai/tutor.ts`) and chooses the prompt and the tools from it.
+ */
+export interface SessionPolicy {
+  kind: 'session';
+  session: 'tutor';
+}
+
 export interface SlashCommand {
   /** The token after the slash. Stays English in every locale. */
   name: string;
   /** Keys under `AiChatPage` in the message catalogs. */
   descriptionKey: string;
   argumentHintKey: string;
-  policy: PromptPolicy;
+  policy: PromptPolicy | ToolPolicy | SessionPolicy;
 }
 
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
@@ -47,6 +71,50 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
         'The user invoked the /explain command without naming a concept. Ask in one short sentence ' +
         'which concept they want explained. Answer in text; do not call any tool.',
     },
+  },
+  {
+    name: 'summary',
+    descriptionKey: 'command_summary_description',
+    argumentHintKey: 'command_summary_hint',
+    policy: {
+      kind: 'prompt',
+      template:
+        'The user invoked the /summary command for this text:\n{args}\n' +
+        'Summarise it for a learner: a two-sentence overview, then 3 to 5 bullet points with the ' +
+        'key facts, then one line on what is worth remembering. Use only what the text says. ' +
+        'Answer in text; do not call any tool.',
+      emptyTemplate:
+        'The user invoked the /summary command without a text. Summarise the conversation so far, ' +
+        'what the user and you discussed and not what the platform offers: a two-sentence overview, ' +
+        'then 3 to 5 bullet points with the key facts, then one line on what is worth remembering. ' +
+        'If the conversation holds nothing to summarise, say so in one sentence and ask for the text. ' +
+        'Answer in text; do not call any tool.',
+    },
+  },
+  {
+    name: 'quiz',
+    descriptionKey: 'command_quiz_description',
+    argumentHintKey: 'command_quiz_hint',
+    policy: {
+      kind: 'tool',
+      toolName: 'generate_questions',
+      forceWithoutArgs: false,
+      template:
+        'The user invoked the /quiz command: {args}\n' +
+        'Write the questions with the question tool in your first step. The user names a topic or ' +
+        'pastes a text and may name a count or the types (multiple choice, true/false, open): follow ' +
+        'what they name, and without a count write 5 questions mixing multiple choice and true/false. ' +
+        'Base the questions on the text when there is one. Then finish with one short sentence.',
+      emptyTemplate:
+        'The user invoked the /quiz command without a topic or a text. Ask in one short sentence ' +
+        'which topic or text the questions should be about. Answer in text; do not call any tool.',
+    },
+  },
+  {
+    name: 'tutor',
+    descriptionKey: 'command_tutor_description',
+    argumentHintKey: 'command_tutor_hint',
+    policy: { kind: 'session', session: 'tutor' },
   },
 ];
 
@@ -87,14 +155,31 @@ export function matchSlashCommands(text: string): readonly SlashCommand[] {
 
 /** The instruction for the model that a parsed command stands for. */
 export function commandInstruction({ command, args }: ParsedSlashCommand): string {
+  if (command.policy.kind === 'session') return '';
   const { template, emptyTemplate } = command.policy;
   return args ? template.replace('{args}', () => args) : emptyTemplate;
+}
+
+/** The tool the command forces on the first step, or `null` when it forces none. */
+export function forcedToolOf({ command, args }: ParsedSlashCommand): string | null {
+  const { policy } = command;
+  if (policy.kind !== 'tool') return null;
+  return args || policy.forceWithoutArgs ? policy.toolName : null;
 }
 
 /** The part of a UI message the commands care about. */
 export interface ChatMessageLike {
   role: string;
   parts: readonly { type: string; text?: string }[];
+}
+
+/**
+ * The text of a message: its text parts, one per line. A message that carries an attachment has the
+ * user's own text and the file's text as separate parts, and joining them with nothing between
+ * would glue the first word of the file to the command (`/summaryMaterial from…`).
+ */
+export function messageText(message: ChatMessageLike): string {
+  return message.parts.map((part) => (part.type === 'text' ? (part.text ?? '') : '')).join('\n');
 }
 
 /**
@@ -107,6 +192,5 @@ export function commandOfLastMessage(
 ): ParsedSlashCommand | null {
   const last = messages.at(-1);
   if (last?.role !== 'user') return null;
-  const text = last.parts.map((part) => (part.type === 'text' ? (part.text ?? '') : '')).join('');
-  return parseSlashCommand(text);
+  return parseSlashCommand(messageText(last));
 }

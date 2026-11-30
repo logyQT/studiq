@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   commandInstruction,
   commandOfLastMessage,
+  forcedToolOf,
   matchSlashCommands,
   parseSlashCommand,
   SLASH_COMMANDS,
@@ -115,6 +116,63 @@ describe('commandInstruction', () => {
   it('inserts the arguments literally, whatever characters they hold', () => {
     const parsed = parseSlashCommand("/explain $& $' `x` {args}");
     expect(parsed && commandInstruction(parsed)).toContain("$& $' `x` {args}");
+  });
+});
+
+function mustParse(text: string) {
+  const result = parseSlashCommand(text);
+  if (!result) throw new Error(`not a command: ${text}`);
+  return result;
+}
+
+describe('/summary', () => {
+  it('summarises the pasted text when there is one', () => {
+    const instruction = commandInstruction(mustParse('/summary Mitosis has four phases.'));
+    expect(instruction).toContain('Mitosis has four phases.');
+    expect(instruction).toContain('Use only what the text says');
+  });
+
+  it('summarises the conversation, not the platform, when there is no text', () => {
+    const instruction = commandInstruction(mustParse('/summary'));
+    expect(instruction).toContain('the conversation so far');
+    expect(instruction).toContain('not what the platform offers');
+  });
+
+  it('keeps a very long text whole and calls no tool', () => {
+    const long = 'word '.repeat(5000).trim();
+    const instruction = commandInstruction(mustParse(`/summary ${long}`));
+    expect(instruction).toContain(long);
+    expect(instruction).toContain('do not call any tool');
+    expect(forcedToolOf(mustParse(`/summary ${long}`))).toBeNull();
+  });
+});
+
+describe('/quiz and the tool a command forces', () => {
+  it('drives the question tool and forces it once it has a topic', () => {
+    expect(forcedToolOf(mustParse('/quiz photosynthesis, 3 questions'))).toBe('generate_questions');
+    expect(commandInstruction(mustParse('/quiz photosynthesis'))).toContain('first step');
+  });
+
+  it('asks for a topic instead of forcing the tool when there is none', () => {
+    expect(forcedToolOf(mustParse('/quiz'))).toBeNull();
+    expect(commandInstruction(mustParse('/quiz'))).toContain('without a topic or a text');
+  });
+
+  it('forces nothing for a prompt-only command', () => {
+    expect(forcedToolOf(mustParse('/explain osmosis'))).toBeNull();
+    expect(forcedToolOf(mustParse('/summary'))).toBeNull();
+  });
+
+  it('names a tool the chat route registers, so a forced step cannot point at nothing', async () => {
+    const { readFileSync } = await import('node:fs');
+    const route = readFileSync(
+      new URL('../../../apps/web/src/app/(backend)/api/v1/ai/chat/route.ts', import.meta.url),
+      'utf8',
+    );
+    for (const command of SLASH_COMMANDS) {
+      if (command.policy.kind !== 'tool') continue;
+      expect(route).toContain(`${command.policy.toolName}:`);
+    }
   });
 });
 

@@ -1,4 +1,5 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
+import type { BillingReadRepository } from '@studiq/server/lib/payment/billing-read.repository';
 import {
   changePlanIdempotencyKey,
   changeQuantityIdempotencyKey,
@@ -13,7 +14,12 @@ import type {
 import { warn as logWarn } from '@studiq/server/lib/log';
 import { failure, success } from '@studiq/server/lib/service-result';
 import { BillingService } from '@studiq/server/services/billing.service';
+import type {
+  PlanInfo,
+  SubscriptionPlanService,
+} from '@studiq/server/services/subscription-plan.service';
 import { asJson } from '#test/helpers/json';
+import { asService } from '#test/helpers/service-double';
 import { firstCall, requiredValue } from '#test/mocks/recorded';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -142,6 +148,47 @@ function createGateway(driver: 'mock' | 'stripe' = 'stripe'): PaymentGateway {
   };
 }
 
+/** The entitlement read a mock plan change uses as its current plan. */
+function planInfo(plan: CatalogPlan): PlanInfo {
+  return {
+    id: `plan-${plan.key}`,
+    key: plan.key,
+    name: plan.name,
+    description: null,
+    priceMonthly: plan.priceMonthly,
+    priceYearly: plan.priceMonthly * 10,
+    currency: plan.currency,
+    features: [],
+    limits: {},
+    sortOrder: plan.sortOrder,
+    visibility: plan.visibility,
+    billingMode: plan.billingMode,
+    salesChannels: plan.salesChannels,
+    isActive: plan.isActive,
+    scope: plan.scope,
+    selfServe: true,
+    seatEligible: false,
+    sources: [],
+  };
+}
+
+function createPlans(current: CatalogPlan | null) {
+  const read = current ? success(planInfo(current)) : failure('NOT_FOUND');
+  return asService<Pick<SubscriptionPlanService, 'getMyPlan' | 'getPersonalPlan'>>({
+    getMyPlan: vi.fn().mockResolvedValue(read),
+    getPersonalPlan: vi.fn().mockResolvedValue(read),
+  });
+}
+
+/** The mock arm never reads the mirror, so only the plan read is supplied. */
+function createMockService(
+  gateway: PaymentGateway,
+  repository: StripeBillingRepository,
+  plans: Pick<SubscriptionPlanService, 'getMyPlan' | 'getPersonalPlan'>,
+): BillingService {
+  return new BillingService(gateway, repository, asJson<BillingReadRepository>({}), plans);
+}
+
 function createRepository(
   overrides: Partial<StripeBillingRepository> = {},
 ): StripeBillingRepository {
@@ -179,7 +226,7 @@ describe('BillingService.changePlan', () => {
     service = new BillingService(gateway, repository);
   });
 
-  it('applies an upgrade now with the anchor reset and idempotency key', async () => {
+  it('applies an upgrade now with the deterministic idempotency key and no marker write', async () => {
     const result = await service.changePlan(studentCtx, 'pro');
 
     expect(result).toEqual(success({ status: 'applied' }));
@@ -191,11 +238,24 @@ describe('BillingService.changePlan', () => {
         currentPlanKey: 'plus',
         targetPlanKey: 'pro',
         targetPriceId: 'price_pro',
+        planName: 'StudiQ Pro',
+        currency: 'PLN',
         direction: 'upgrade',
       }),
     );
     const input = firstCall(vi.mocked(gateway.changePlan))[0];
     expect(input.idempotencyKey).toBe('change-plan:sub_1:pro:price_pro:2026-12-01T00:00:00.000Z');
+    // An applied change with no schedule released leaves the marker alone.
+    expect(repository.setPendingPlan).not.toHaveBeenCalled();
+  });
+
+  it('clears the marker when the applied change released a schedule', async () => {
+    vi.mocked(gateway.changePlan).mockResolvedValueOnce(
+      success({ status: 'applied', releasedSchedule: true }),
+    );
+
+    await service.changePlan(studentCtx, 'pro');
+
     expect(repository.setPendingPlan).toHaveBeenCalledWith('sub_1', null);
   });
 
@@ -476,18 +536,28 @@ describe('BillingService.changePlan', () => {
     );
   });
 
-  it('stores the pending marker when an upgrade awaits payment', async () => {
+  it('writes no marker while an upgrade awaits its Checkout payment', async () => {
     vi.mocked(gateway.changePlan).mockResolvedValueOnce(
-      success({ status: 'pending_payment', hostedInvoiceUrl: 'https://invoice.stripe.com/i/1' }),
+      success({
+        status: 'payment_required',
+        checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_1',
+        sessionId: 'cs_1',
+      }),
     );
 
     await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual(
-      success({ status: 'pending_payment', hostedInvoiceUrl: 'https://invoice.stripe.com/i/1' }),
+      success({
+        status: 'payment_required',
+        checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_1',
+        sessionId: 'cs_1',
+      }),
     );
-    expect(repository.setPendingPlan).toHaveBeenCalledWith('sub_1', 'pro');
+    // Abandoning the checkout must leave every marker as it was.
+    expect(repository.setPendingPlan).not.toHaveBeenCalled();
   });
 
   it('warns but keeps the provider change when the marker write fails', async () => {
+    vi.mocked(gateway.changePlan).mockResolvedValueOnce(success({ status: 'scheduled' }));
     vi.mocked(repository.setPendingPlan).mockResolvedValueOnce(failure('INTERNAL_SERVER'));
 
     await service.changePlan(studentCtx, 'pro');
@@ -498,24 +568,94 @@ describe('BillingService.changePlan', () => {
     );
   });
 
-  it('reports NOT_FOUND for the mock driver', async () => {
+  it('changes a plan in mock from the effective plan read, without a subscription row', async () => {
     gateway = createGateway('mock');
-    service = new BillingService(gateway, repository);
+    const plans = createPlans(requiredValue(CATALOG.plus, 'plus plan'));
+    service = createMockService(gateway, repository, plans);
+
+    await expect(service.changePlan(studentCtx, 'pro', true)).resolves.toEqual(
+      success({ status: 'applied' }),
+    );
+    expect(plans.getPersonalPlan).toHaveBeenCalledWith(studentCtx);
+    expect(gateway.changePlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: { type: 'user', userId: 'u-1', accountType: AccountType.STUDENT },
+        customerId: '',
+        subscriptionId: 'mock:user:u-1:plus',
+        currentPlanKey: 'plus',
+        targetPlanKey: 'pro',
+        targetPriceId: '',
+        currentAmount: 999,
+        targetAmount: 2999,
+        direction: 'upgrade',
+      }),
+    );
+    // The simulation has no mirror row, no customer mapping and no Price.
+    expect(repository.findActiveSubscription).not.toHaveBeenCalled();
+    expect(repository.findCustomer).not.toHaveBeenCalled();
+    expect(repository.findListedPrice).not.toHaveBeenCalled();
+  });
+
+  it('resolves a mock downgrade from the same effective plan read', async () => {
+    gateway = createGateway('mock');
+    const plans = createPlans(requiredValue(CATALOG.pro, 'pro plan'));
+    service = createMockService(gateway, repository, plans);
+
+    await service.changePlan(studentCtx, 'plus');
+
+    expect(gateway.changePlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        currentPlanKey: 'pro',
+        targetPlanKey: 'plus',
+        currentAmount: 2999,
+        targetAmount: 999,
+        direction: 'downgrade',
+      }),
+    );
+  });
+
+  it('resolves the mock organization plan through the org-first read', async () => {
+    gateway = createGateway('mock');
+    const plans = createPlans(requiredValue(CATALOG.hub, 'hub plan'));
+    service = createMockService(gateway, repository, plans);
+
+    await service.changePlan(managerCtx, 'campus');
+
+    expect(plans.getMyPlan).toHaveBeenCalledWith(managerCtx);
+    expect(plans.getPersonalPlan).not.toHaveBeenCalled();
+    expect(gateway.changePlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: { type: 'org', orgId: 'org-1', userId: 'u-9', accountType: AccountType.MANAGER },
+        subscriptionId: 'mock:org:org-1:hub',
+        currentPlanKey: 'hub',
+        targetPlanKey: 'campus',
+      }),
+    );
+  });
+
+  it('returns NOT_FOUND in mock when the caller has no plan to change', async () => {
+    gateway = createGateway('mock');
+    service = createMockService(gateway, repository, createPlans(null));
 
     await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual({
       success: false,
       error: 'NOT_FOUND',
     });
+    expect(gateway.changePlan).not.toHaveBeenCalled();
   });
 
-  it('answers NOT_FOUND on the mock driver for a caller without org.billing.manage (personal owner, no provider action)', async () => {
+  it('still refuses a mock target plan the shared rules refuse', async () => {
     gateway = createGateway('mock');
-    service = new BillingService(gateway, repository);
-    const memberCtx: RequestContext = { ...managerCtx, permissionScopes: {} };
+    service = createMockService(
+      gateway,
+      repository,
+      createPlans(requiredValue(CATALOG.plus, 'plus plan')),
+    );
 
-    await expect(service.changePlan(memberCtx, 'max')).resolves.toEqual({
+    // `hub` is an organization plan; a personal owner may never attach it.
+    await expect(service.changePlan(studentCtx, 'hub')).resolves.toEqual({
       success: false,
-      error: 'NOT_FOUND',
+      error: 'FORBIDDEN',
     });
     expect(gateway.changePlan).not.toHaveBeenCalled();
   });

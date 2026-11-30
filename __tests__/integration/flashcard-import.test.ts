@@ -1,6 +1,6 @@
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import type { Database } from '@studiq/server/types/database';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { json } from '#test/helpers/json';
 import { createSeedDb } from '#test/helpers/tenant-seed';
@@ -22,6 +22,7 @@ interface ImportBody {
 describe('POST /api/v1/flashcards/import/csv (#888)', () => {
   let db!: SupabaseClient<Database>;
   let student!: BeforeResult;
+  let otherStudent!: BeforeResult;
   let originalPlan!: string;
   // Dedicated plans, so the shared seeded ones are never touched.
   const roomyPlan = `test-import-roomy-${suiteId}`;
@@ -45,15 +46,17 @@ describe('POST /api/v1/flashcards/import/csv (#888)', () => {
     return { status: response.status, body: await json<ImportBody>(response) };
   }
 
-  const ownRows = <T extends 'flashcards' | 'flashcard_decks' | 'topics'>(table: T) =>
-    db.from(table).select('*').eq('created_by', student.user.id);
+  const ownRows = <T extends 'flashcards' | 'flashcard_decks' | 'topics'>(
+    table: T,
+    userId: string,
+  ) => db.from(table).select('*').eq('created_by', userId);
 
-  /** Everything an import can write, as the student now owns it. */
-  async function owned() {
+  /** Everything an import can write, as the given user now owns it. */
+  async function owned(userId = student.user.id) {
     const [cards, decks, topics] = await Promise.all([
-      ownRows('flashcards'),
-      ownRows('flashcard_decks'),
-      ownRows('topics'),
+      ownRows('flashcards', userId),
+      ownRows('flashcard_decks', userId),
+      ownRows('topics', userId),
     ]);
     return {
       cards: dbRows(cards.data).map((c) => ('front' in c ? c.front : '')),
@@ -62,16 +65,32 @@ describe('POST /api/v1/flashcards/import/csv (#888)', () => {
     };
   }
 
-  async function wipe() {
+  async function wipe(userId = student.user.id) {
     for (const table of ['flashcards', 'flashcard_decks', 'topics'] as const) {
-      const { error } = await db.from(table).delete().eq('created_by', student.user.id);
+      const { error } = await db.from(table).delete().eq('created_by', userId);
       if (error) throw new Error(`[import] cleanup of ${table} failed: ${error.message}`);
     }
+  }
+
+  /** The student's own session, so the RPC sees a real `auth.uid()`. */
+  async function studentClient() {
+    const client = createClient<Database>(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      { auth: { persistSession: false } },
+    );
+    const { error } = await client.auth.signInWithPassword({
+      email: student.email,
+      password: student.user.password ?? '',
+    });
+    if (error) throw error;
+    return client;
   }
 
   beforeAll(async () => {
     db = createSeedDb();
     student = await before({ role: 'student' });
+    otherStudent = await before({ role: 'student' });
     const { data, error } = await db
       .from('profiles')
       .select('personal_plan_key')
@@ -106,11 +125,13 @@ describe('POST /api/v1/flashcards/import/csv (#888)', () => {
     useRealSupabase();
     mockUser(student.user);
     await wipe();
+    await wipe(otherStudent.user.id);
     await assignPlan(roomyPlan);
   });
 
   afterAll(async () => {
     await wipe();
+    await wipe(otherStudent.user.id);
     await assignPlan(originalPlan);
     await db.from('plan_limits').delete().in('plan_key', [roomyPlan, tightPlan]);
     await db.from('subscription_plans').delete().in('key', [roomyPlan, tightPlan]);
@@ -151,6 +172,64 @@ describe('POST /api/v1/flashcards/import/csv (#888)', () => {
     expect(status).toBe(200);
     expect(body.data).toMatchObject({ total: 2, imported: 0 });
     expect(await owned()).toEqual({ cards: [], decks: [], topics: [] });
+  });
+
+  it('writes nothing when a late statement fails (#1516)', async () => {
+    const { status } = await importCsv([
+      { front: 'q1', back: 'a1', topic: 'Atomic topic', deck: 'Atomic deck' },
+      // A NUL byte passes row validation but cannot reach a text column. The
+      // import must leave no deck, topic or card behind.
+      { front: 'q2\u0000', back: 'a2', topic: 'Atomic topic', deck: 'Atomic deck' },
+    ]);
+
+    expect(status).toBe(500);
+    expect(await owned()).toEqual({ cards: [], decks: [], topics: [] });
+  });
+
+  it('takes ownership from the caller JWT, not from p_user_id (#1516)', async () => {
+    const userClient = await studentClient();
+
+    // The caller names another user; the session user must still own the rows.
+    const { data, error } = await userClient.rpc('import_flashcards', {
+      p_cards: [{ front: 'rls q', back: 'a', topic: 'RLS topic', deck: 'RLS deck' }],
+      p_default_deck_name: 'ignored default',
+      p_user_id: otherStudent.user.id,
+    });
+
+    expect(error).toBeNull();
+    expect(data).toBe(1);
+    const after = await owned();
+    expect(after.cards).toEqual(['rls q']);
+    expect(after.decks).toEqual(['RLS deck']);
+    expect(after.topics).toEqual(['RLS topic']);
+    expect(await owned(otherStudent.user.id)).toEqual({ cards: [], decks: [], topics: [] });
+  });
+
+  it('rolls back the topics and decks when the card insert fails (#1516)', async () => {
+    const userClient = await studentClient();
+    const { data: deck, error: deckError } = await db
+      .from('flashcard_decks')
+      .insert({ name: `rollback-deck-${suiteId}`, created_by: student.user.id })
+      .select('id')
+      .single();
+    if (deckError) throw new Error(`[import] rollback deck failed: ${deckError.message}`);
+
+    const { error } = await userClient.rpc('import_flashcards', {
+      p_cards: [
+        { front: 'rolled back', back: 'a', topic: 'Rollback topic', deck: 'Rollback deck' },
+        // A JSON null has no text form: `front` reaches the insert as NULL and
+        // violates the NOT NULL column after the topics and decks were written.
+        { front: null, back: 'a' },
+      ],
+      p_deck_id: deck.id,
+    });
+
+    expect(error?.code).toBe('23502');
+    expect(await owned()).toEqual({
+      cards: [],
+      decks: [`rollback-deck-${suiteId}`],
+      topics: [],
+    });
   });
 
   it('imports a file far longer than the dialog preview', async () => {

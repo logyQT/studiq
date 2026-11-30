@@ -1,13 +1,18 @@
 'use client';
 
+import { parseNotes } from '@studiq/server/services/ai-utils';
 import { AlertCircle, FileText } from 'lucide-react';
 import { memo } from 'react';
-import type { FlashcardData } from '@/components/ai/generated-cards';
 import { type DeckTarget, FlashcardBlock } from '@/components/ai/flashcard-block';
+import type { FlashcardData } from '@/components/ai/generated-cards';
+import { NotesBlock } from '@/components/ai/notes-block';
+import { QuestionsBlock } from '@/components/ai/questions-block';
 import { QuestionBlock } from '@/components/ai/question-block';
 import { ToolCallBlock } from '@/components/ai/tool-call-block';
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
 import type { ChatMessage as ChatMessageType } from '@/hooks/use-ai-chat';
+import { notesFromToolOutput } from '@/lib/ai-notes';
+import { questionsFromToolOutput } from '@/lib/ai-questions';
 import { cn } from '@/lib/utils';
 
 interface ChatMessageProps {
@@ -43,6 +48,15 @@ export const ChatMessage = memo(
       return null;
     }
 
+    // The notes and questions blocks show what the tool wrote, so the raw call is hidden once it
+    // succeeded. While it runs (writing takes a while) and when it failed, the call stays visible.
+    if (isToolCall && message.status === 'complete') {
+      const shown =
+        (message.toolName === 'generate_notes' && notesFromToolOutput(message.toolResult)) ||
+        (message.toolName === 'generate_questions' && questionsFromToolOutput(message.toolResult));
+      if (shown) return null;
+    }
+
     if (isToolCall) {
       return (
         <div className="flex justify-start">
@@ -50,7 +64,11 @@ export const ChatMessage = memo(
             <ToolCallBlock
               toolName={message.toolName || ''}
               label={message.label || ''}
-              status={message.status === 'running' ? 'running' : 'complete'}
+              status={
+                message.status === 'running' || message.status === 'error'
+                  ? message.status
+                  : 'complete'
+              }
               args={message.args}
               result={message.toolResult}
             />
@@ -119,13 +137,15 @@ export const ChatMessage = memo(
             <QuestionBlock question={message.question} onAnswer={onAnswer} />
           )}
 
-          {message.result && !isFlashcardResult && !isStreaming && (
-            <div className="mt-2 rounded-lg border bg-background/80 p-3 text-xs text-muted-foreground">
-              {message.result.type === 'summary' && <span>Summary ready</span>}
-              {message.result.type === 'quiz' && <span>Quiz questions ready</span>}
-              {message.result.type === 'explain' && <span>Explanation ready</span>}
-            </div>
+          {result?.type === 'notes' && (
+            <NotesBlock notes={parseNotes(result.data)} targetDeck={deckTarget} />
           )}
+
+          {result?.type === 'questions' &&
+            (() => {
+              const generated = questionsFromToolOutput(result.data);
+              return generated ? <QuestionsBlock generated={generated} /> : null;
+            })()}
 
           {isError && message.error && (
             <div className="mt-1 flex items-center gap-1.5 text-xs text-destructive">

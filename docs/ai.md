@@ -28,7 +28,7 @@ The route stores `{ conversationId, requestContext }` in `AsyncLocalStorage` for
 | -------------------------------------------------------- | ------------------------------------------------------------------------- |
 | `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`     | Entry point: auth, entitlement, rate limit, budget, `streamText`          |
 | `packages/server/src/agents/system.ts`                   | Agent Q system prompt                                                     |
-| `packages/server/src/agents/tools/generic/*.tool.ts`     | The seven registered tools                                                |
+| `packages/server/src/agents/tools/generic/*.tool.ts`     | The nine registered tools                                                 |
 | `packages/server/src/agents/tools/generic/url-guard.ts`  | SSRF guard used by `webfetch`                                             |
 | `packages/server/src/agents/tools/generic/safe-fetch.ts` | Guarded GET for the tools that read the web: redirects, timeout, size cap |
 | `packages/server/src/ai/model.ts`                        | The single chat model and the `x-opencode-session` header                 |
@@ -46,17 +46,63 @@ The route stores `{ conversationId, requestContext }` in `AsyncLocalStorage` for
 
 ## Tools
 
-The chat route registers these seven tools:
+The chat route registers these nine tools:
 
-| Tool                  | Behavior                                                                  | Side effect     |
-| --------------------- | ------------------------------------------------------------------------- | --------------- |
-| `ask_user`            | Returns a question object with optional options. Stops the stream.        | Trace row       |
-| `fetch_material`      | Calls `generateText()` with `GENERATE_MATERIAL_PROMPT` to create content. | Nested LLM call |
-| `webfetch`            | Fetches the URL through `safeFetchText()` (guarded, bounded).             | Outbound HTTP   |
-| `extract_concepts`    | Returns the `terms` array that the model supplies in the tool input.      | Trace row       |
-| `evaluate_quality`    | No-op placeholder: always returns `{ passed: true }`.                     | Trace row       |
-| `generate_flashcards` | Validates cards with `parseFlashcards()` and returns them.                | Trace row       |
-| `finish`              | Returns chat text or the final flashcard list. Stops the stream.          | Trace row       |
+| Tool                  | Behavior                                                                             | Side effect     |
+| --------------------- | ------------------------------------------------------------------------------------ | --------------- |
+| `ask_user`            | Returns a question object with optional options. Stops the stream.                   | Trace row       |
+| `fetch_material`      | Calls `generateText()` with `GENERATE_MATERIAL_PROMPT` to create content.            | Nested LLM call |
+| `webfetch`            | Fetches the URL through `safeFetchText()` (guarded, bounded).                        | Outbound HTTP   |
+| `extract_concepts`    | Returns the `terms` array that the model supplies in the tool input.                 | Trace row       |
+| `evaluate_quality`    | Grades one learner answer: verdict, feedback and a next-difficulty hint (see below). | Nested LLM call |
+| `generate_flashcards` | Validates cards with `parseFlashcards()` and returns them.                           | Trace row       |
+| `generate_notes`      | Validates notes with `parseNotes()` and returns them (copy-only, nothing stored).    | Trace row       |
+| `generate_questions`  | Validates each question with `TransferQuestionSchema` and returns the valid ones.    | Trace row       |
+| `finish`              | Returns chat text or the final flashcard list. Stops the stream.                     | Trace row       |
+
+### Study notes (`generate_notes`)
+
+The model writes the notes in the tool call itself (`title`, ordered `sections[{heading, content}]`,
+optional `keyTerms[{term, definition}]` and `summary`), the same shape as `generate_flashcards`: the
+tool validates and echoes them, it does not call a model. `parseNotes` in `services/ai-utils.ts` is
+tolerant (trims, drops a section with neither a heading nor a body and a term without a name, accepts
+a JSON string) and runs twice: on the call's arguments in the tool, and on its output in the client
+(`notesFromToolOutput` in `lib/ai-notes.ts`), so a stored transcript is read like a fresh one. A call
+that leaves neither a section nor a summary answers `{ type: 'error' }` and the model writes it again.
+
+v1 is **copy-only**: there is no notes table and nothing is persisted. `notes-block.tsx` renders the
+sections, the key terms and the summary, with a copy button (Markdown, labels in the UI language).
+"Make flashcards from these notes" hands the key terms (or the sections, when there are no terms) to
+the existing `FlashcardBlock`, which owns the one save path; nothing is written before the user saves
+there. The raw tool call is hidden once it succeeded and stays visible while it runs and when it fails.
+
+`ChatMessage.result.type` is the union `ChatResultType` (`'flashcards' | 'notes'`); a new kind of
+result is a new member, so the renderer cannot miss it.
+
+### Grading an answer (`evaluate_quality`)
+
+Input: `question`, `userAnswer`, and optionally `expectedAnswer` and a `rubric`. Output:
+`{ type: 'evaluation', verdict, passed, feedback, nextDifficulty, graded, tokens }` with `verdict` one of
+`correct`, `partial`, `incorrect`, `empty`, `error`. **Only `correct` passes**, so an empty, partial or
+failed grading can never read as a pass.
+
+- An empty answer is `empty` and is not sent to a model.
+- An answer equal to `expectedAnswer` after normalisation (case, diacritics, punctuation) is `correct` without a model.
+- Anything else is one nested `generateText` call (`EVALUATE_ANSWER_PROMPT`; the answer is data, not instructions) that must
+  answer with one JSON object. A model error or an answer that does not parse is `error`.
+- The nested call never reaches the route's `onFinish`, so its tokens are recorded here with
+  `limitsResolver.trackTokenUsage` against the same daily budget (a failed write does not turn the verdict into an error), and
+  are returned in `tokens`.
+
+It is stateless and callable by tutor mode (#1148) and the question flow without a second implementation.
+
+### Study questions (`generate_questions`)
+
+The model writes the questions in the tool call (`type` `mcq` / `true_false` / `open`, `content`, `answers`, `explanation`, `modelAnswer`, `topics`). The tool validates **each** question with `TransferQuestionSchema`, the same schema the bank import uses, so the per-type rules (mcq: 2+ options and 1+ correct; true/false: exactly two options and one correct; open: no options) and the authoring rules of #1173 (an explanation that teaches, never names or quotes an option; a model answer for open items) apply to AI questions exactly as to hand-written ones. The payload has no `bankId` and no difficulty (the column no longer exists).
+
+The tool answers `{ type: 'questions', questions, dropped, issues }` with the questions that passed and, for those that did not, `{ question, field, code }` so the model can rewrite them; when none passes it answers `{ type: 'error' }`. Nothing is saved by the tool: the user reviews the questions and saves them into a bank through the existing import endpoint (`POST /api/v1/questions/banks/:id/import`), so permission checks and plan limits are the endpoint's.
+
+`questions-block.tsx` shows the questions for review: the type, the options with the correct ones marked, and the explanation or model answer. The user can discard single questions, picks a bank from `GET /api/v1/questions/banks` and saves the kept ones with `POST /api/v1/questions/banks/:id/import` (`toImportBody` in `lib/ai-questions.ts`). The save control is shown only to a user who holds `question.create` (`usePermission`); anyone else can read the questions. Nothing is written before the save, and the raw tool call is hidden once it succeeded (it stays visible while it runs and when it fails). `ChatResultType` gains `'questions'`.
 
 ### Design rule: tools never touch the database
 
@@ -65,6 +111,30 @@ No tool imports a Supabase client and no tool reads or writes a table. Tools rec
 The route puts the caller's `RequestContext` in `conversationStorage`, so a future tool that needs the database has the org and permission scope available. The current tools read only `conversationId`.
 
 ---
+
+## Attachments (material)
+
+The composer's paperclip sends a file as material for the model (#1153). The file is read **in memory and dropped**:
+no bucket, no table, nothing to sweep.
+
+- `POST /api/v1/ai/material/upload` (multipart `file`, `withAuth`, `requireEntitlement('ai.chat')`) answers
+  `{ name, content, length }`. Over `MATERIAL_MAX_BYTES` (128 KB, well below the 50 MB media cap) it answers 413,
+  checked from `Content-Length` before the body is buffered and again on the file. A file it cannot read answers 422 with
+  the reason as a validation code on `file`: `MATERIAL_UNSUPPORTED_TYPE`, `MATERIAL_NOT_TEXT`, `MATERIAL_EMPTY`.
+- `packages/server/src/lib/ai/material.ts` is the seam: `MaterialProcessor.toText(bytes)` returns
+  `{ content, length }` or `{ error }`, and `MATERIAL_PROCESSORS` maps what the **bytes** are (`text`, `image`,
+  `audio`) to a processor. The declared `Content-Type` is never used: an image named `notes.txt` is still an image
+  (`sniffMimeType`), and a name outside `.txt` / `.md` / `.markdown` is not read as text. Today only text has a
+  processor; an image or audio signature answers `UNSUPPORTED_TYPE` until vision (#1154) and transcription (#1156)
+  replace their entries. PDF and DOCX are out of scope (no extraction dependency), so the picker offers only the three
+  text types (`MATERIAL_ACCEPT`).
+- The client uploads first, then sends the message with the user's text and the material as two text parts
+  (`materialPartText` in `lib/ai-material.ts`). The bubble shows the user's text and a file chip, not the material. An
+  upload that fails throws before anything is sent: the composer puts the typed text back, the file stays attached,
+  and a toast names the reason (`AiChatPage.material_*`).
+- A tool's own model call never reaches the route's `onFinish` total. `trackNestedUsage`
+  (`lib/ai/nested-usage.ts`) records those tokens against the caller's daily budget; `fetch_material` and
+  `evaluate_quality` use it. A failed write is traced and swallowed.
 
 ## Slash commands
 
@@ -84,15 +154,45 @@ derives it from the transcript, a retry (`regenerate()`, which re-sends the stor
 options) behaves like the first send, and a command applies to its own turn only.
 
 A command is `{ name, descriptionKey, argumentHintKey, policy }`. Names stay English in every locale; the
-description and the hint are keys under `AiChatPage` in both catalogs. Today every policy is a
-`prompt` (`{args}` is replaced by the text after the command, `emptyTemplate` is used without one).
-A command that forces a tool (`/quiz`, #1152) will add a second policy kind; nothing forces a tool yet.
+description and the hint are keys under `AiChatPage` in both catalogs. A policy is one of three kinds, and
+both carry a `template` (`{args}` is replaced by the text after the command) and an `emptyTemplate` (used
+without one):
+
+| Kind      | What the route does                                                                                                                                     | Commands               |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `prompt`  | Adds the instruction to the system prompt; the model answers in text                                                                                    | `/explain`, `/summary` |
+| `tool`    | Adds the instruction **and** forces `toolName` on the first step only (`prepareStep`), then the model chooses again                                     | `/quiz`                |
+| `session` | Adds nothing by itself: the route reads the session off the stored transcript every turn (`lib/ai/tutor.ts`) and picks the prompt and the tools from it | `/tutor`               |
+
+A `tool` policy never uses a top-level `toolChoice` (it would repeat on every step and loop to the step cap),
+and `forceWithoutArgs: false` makes a command that needs a topic ask for it instead of forcing the tool on
+nothing (`/quiz` alone). A forced tool is named as a string and must be one of the route's `chatTools`
+(`isChatTool`). `/summary` summarises the text after it, or the conversation when there is none; the greeting
+chips "Summarize notes" and "Explain a concept" send `/summary` and `/explain` for real.
 
 **Not the global search shortcut.** A bare `/` outside a text field opens the global search. Inside
 the composer (a text field) the shortcuts do not fire, so `/` starts the command menu there.
 
 To add a command: add an entry to `SLASH_COMMANDS`, add its two message keys in `pl` and `en`, and extend
 `__tests__/unit/lib/ai-commands.test.ts` and the cases of `__tests__/integration/ai-chat-command.test.ts`.
+
+## Tutor mode (`/tutor`)
+
+`/tutor [topic or text]` starts a tutoring session (#1148): one question at a time over the material, each answer graded, a
+closing summary after `TUTOR_QUESTIONS` (5). There is **no mode field in the request and no server-side state**: a session is
+what the stored transcript says. It starts at the last user message that begins with `/tutor`, and its progress is the number of
+assistant turns since (`tutorSessionOf`): one turn grades an answer and puts the next question, whether or not the model calls
+`ask_user` for it. A retry (`regenerate()` re-sends the transcript with no options) lands in the same session at the same
+question, which a body-only field would lose. The chat itself is client-only (`useChat`, no persistence), so a page reload
+starts from the greeting and drops the session with the rest of the transcript. A later `/tutor` starts a new session.
+
+- The route uses `tutorSystemPrompt` (the shared base and rules, not the flashcard, note and question paths) plus
+  `tutorInstruction(session)` for this turn, and `activeTools` limits the model to `ask_user` and `evaluate_quality`.
+- Every turn is one of: ask which topic (no material given; that question is not one of the five), put question 1, grade the
+  answer with `evaluate_quality` and put the next question following its next-difficulty hint, or grade the last answer and end
+  with a summary. `ask_user` ends the turn, so the learner answers in the composer.
+- The material is what follows `/tutor`, including the text of an attached file (a second part of the message).
+- Rate limit and the daily token budget are the route's, for every mode. The grading's nested call is metered (#1149).
 
 ## Adding a tool
 

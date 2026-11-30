@@ -93,6 +93,12 @@ STRIPE_WEBHOOK_SECRET=whsec_...
 STRIPE_PORTAL_CONFIGURATION_ID=bpc_...
 ```
 
+CI keeps a separate Stripe test account for the money-path suite. Its key is the
+repository secret `STRIPE_SANDBOX_SECRET_KEY`; it is never a deployment
+variable, and the product deployment never reads it. The account, the trigger
+and the local commands are in
+[ci.md → Stripe sandbox suite](./ci.md#stripe-sandbox-suite).
+
 `bun run start` (and `bun run env:serve`) runs `scripts/payment-preflight.ts`
 **before the port binds**, because `next start` does not exit on an
 instrumentation rejection. `next build` needs no Stripe secret: the gateway is
@@ -175,8 +181,8 @@ tax, handles fraud/disputes and provides transaction support through Link.
 The bootstrap creates the `StudiQ` Billing Portal configuration: payment-method
 update, invoice history and cancel-at-period-end are enabled (tax-ID collection
 belongs to Managed Payments); **plan switching is deliberately disabled**,
-because upgrades/downgrades go through `/api/v1/billing/change-plan` (anchor
-reset / period-end schedule).
+because upgrades/downgrades go through `/api/v1/billing/change-plan` (a
+Checkout payment for the prorated difference / a period-end schedule).
 Put the returned `bpc_…` in `STRIPE_PORTAL_CONFIGURATION_ID`.
 
 #### Team access and secrets
@@ -513,11 +519,11 @@ or amount.
 | `GET`  | `/api/v1/billing/subscription`           | —                              | Shared read model: effective plan, billed plan, status, period, cancel/pending flags, portal/change/cancel capability, invoice URL                                                 |
 | `POST` | `/api/v1/stripe/create-checkout-session` | `{ planKey, orgId?, locale? }` | Returns `{ url }`: hosted Stripe Checkout, or the local mock form. `orgId` is required for organization plans, must be a uuid, and the caller must hold `org.billing.manage` in it |
 | `GET`  | `/api/v1/stripe/portal?locale=pl\|en`    | —                              | Returns `{ url }` for the hosted Billing Portal; `404` when the owner has no Stripe customer mapping                                                                               |
-| `POST` | `/api/v1/billing/change-plan`            | `{ planKey }`                  | Upgrade applies now (anchor reset + unused-time credit); downgrade schedules at the period boundary. No entitlement write                                                          |
+| `POST` | `/api/v1/billing/change-plan`            | `{ planKey }`                  | Upgrade pays the prorated difference through Checkout and keeps the period; downgrade schedules at the period boundary. No entitlement write                                       |
 | `POST` | `/api/v1/billing/change-plan/preview`    | `{ planKey }`                  | Read-only amount due today and effective date for the same change. No mirror write and no provider mutation; a scheduled change is reported as replaced                            |
 | `POST` | `/api/v1/billing/cancel`                 | `{ cancel: boolean }`          | `true` = cancel at period end, `false` = reactivate. No entitlement write                                                                                                          |
 | `POST` | `/api/v1/billing/release-scheduled-plan` | —                              | “Keep current plan”: releases a scheduled downgrade and clears the display marker. No entitlement write; returns `{ released: false }` when no schedule exists                     |
-| `POST` | `/api/v1/billing/reconcile`              | `{ sessionId }`                | Success-page reconcile: verifies session ownership, reuses the idempotent activation path, activate-only                                                                           |
+| `POST` | `/api/v1/billing/reconcile`              | `{ sessionId, scope? }`        | Success-page reconcile: verifies session ownership, reuses the idempotent activation path, activate-only. `scope: 'personal'` reconciles the caller's own row                      |
 | `POST` | `/api/v1/stripe/webhook`                 | raw Stripe event               | `stripe` mode: public + signature-verified. `mock` mode: `withAuth`, caller's own account only                                                                                     |
 
 ### Billing read model

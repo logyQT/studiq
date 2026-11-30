@@ -146,14 +146,25 @@ test.describe('AI chat slash commands (#1150)', () => {
     });
     const input = page.getByPlaceholder(t('AiChatPage.input_placeholder'));
 
+    // With every command listed, the arrows move the highlight and Tab picks what is highlighted:
+    // the first option is /explain, so one ArrowDown lands on the second, /summary.
     await input.fill('/');
     await expect(explainOption(page)).toBeVisible();
+    await expect(explainOption(page)).toHaveAttribute('aria-selected', 'true');
+    await input.press('ArrowDown');
+    await expect(page.getByRole('option', { name: /\/summary/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await input.press('ArrowUp');
+    await expect(explainOption(page)).toHaveAttribute('aria-selected', 'true');
     await input.press('ArrowDown');
     await input.press('Tab');
-    await expect(input).toHaveValue('/explain ');
+    await expect(input).toHaveValue('/summary ');
     await expect(menu(page)).toHaveCount(0);
     await expect(input).toBeFocused();
 
+    // A prefix that names one command: Enter picks it instead of sending.
     await input.fill('/ex');
     await input.press('Enter');
     await expect(input).toHaveValue('/explain ');
@@ -223,5 +234,25 @@ test.describe('AI chat slash commands (#1150)', () => {
     const sent = JSON.stringify(bodies[0]);
     expect(sent).toContain(COMMAND);
     expect(sent).not.toContain('one-sentence definition');
+  });
+
+  test.describe('greeting chips', () => {
+    for (const [chip, command] of [
+      ['suggestion_3', '/summary'],
+      ['suggestion_4', '/explain'],
+    ] as const) {
+      test(`the ${command} chip sends the real command, not a canned reply`, async ({ page }) => {
+        const bodies = await stubChat(page).then(async (seen) => {
+          await openChat(page);
+          return seen;
+        });
+
+        await page.getByRole('button', { name: t(`AiChatPage.${chip}`) }).click();
+
+        await expect(page.getByText('A stubbed answer.')).toBeVisible();
+        expect(bodies).toHaveLength(1);
+        expect(JSON.stringify(bodies[0])).toContain(command);
+      });
+    }
   });
 });
