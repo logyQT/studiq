@@ -5,13 +5,20 @@ target it directly.
 
 ## Required checks
 
-The `main` ruleset requires five contexts:
+The `main` ruleset requires seven contexts:
 
 - `checks`
 - `unit`
 - `integration`
 - `e2e (chromium)`
 - `e2e (firefox)`
+- `qa-suite`
+- `ai-suite`
+
+`qa-suite` is an aggregate over the QA shards: the matrix job reports
+`qa-suite (<shard>)` and the `qa-suite-gate` job reports `qa-suite`, so a new
+shard needs no ruleset edit. The jobs a PR cannot affect are skipped with
+success, which satisfies their context.
 
 `pr-triage` is separate and currently advisory. It becomes a gate only when the
 `PR_SIZE_ENFORCE` repository variable is `true` **and** the `pr-triage` check is
@@ -22,7 +29,7 @@ id; the workflow is also named `pr-triage`, so the two match on purpose.
 
 `main` also requires an up-to-date head (`strict_required_status_checks_policy`),
 so a merge moves the base and every other open PR is `BEHIND` again. Landing two
-PRs means: update → wait for the five contexts → merge → repeat.
+PRs means: update → merge → repeat.
 
 GitHub's native merge queue cannot do this here: it is available only on
 **organization-owned** repositories (public, or private on Enterprise Cloud), and
@@ -41,12 +48,12 @@ bun run merge:queue run 1234 # one PR now
 ```
 
 The queue is `.dev/merge-queue.txt` (Git-ignored), one PR number per line in
-landing order; `#` holds an entry. For each PR it merges only when the branch
-rules' own required contexts are green — the list is read from the
-`rules/branches` API, not hardcoded — updating the branch first when it is
-`BEHIND`. It halts on the first conflict, failing check, draft or timeout rather
-than skipping ahead, because landing order can matter. `DRY_RUN=1` reports what
-it would do without merging.
+landing order; `#` holds an entry. For each PR it merges only when GitHub
+reports the PR `CLEAN` and `MERGEABLE` — the gate is GitHub's own
+`mergeStateStatus`, so the script keeps no list of required contexts. It updates
+a `BEHIND` branch first. It halts on the first conflict, draft, failed required
+check or timeout rather than skipping ahead, because landing order can matter.
+`DRY_RUN=1` reports what it would do without merging.
 
 It never bypasses a gate (no `--admin`) and never merges two PRs concurrently.
 
@@ -96,7 +103,8 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
   then the duplication gate (PR: new clones vs the base branch; nightly:
   dashboard + trend report, see [Duplication](#duplication)).
 - `unit` / `integration` — gated on `scope.app`.
-- `qa-suite` — one runner per shard from `scope.qa_shards`.
+- `qa-suite` — one runner per shard from `scope.qa_shards`; the `qa-suite-gate`
+  job reports the required `qa-suite` context over the shards that ran.
 - `ai-suite` — the QA cases that need a model (`__tests__/qa/AI`), run against
   the fake inference server (`scripts/fake-llm`, see
   [its design](ai/fake-inference-server.md)) so no job calls a provider. Starts
