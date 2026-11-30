@@ -201,6 +201,27 @@ describe('StripeController', () => {
       expect(gateway.handleWebhook).not.toHaveBeenCalled();
     });
 
+    it('passes a plan change through with its origin and the paid difference (#1610)', async () => {
+      gateway.handleWebhook.mockResolvedValueOnce({ success: true, data: { received: true } });
+
+      const response = await controller.handleWebhook(mockCtx, {
+        ...validEvent,
+        kind: 'plan_change',
+        from_plan_id: 'free',
+        amount: 1999,
+      });
+
+      expect(response.success).toBe(true);
+      expect(firstCall(gateway.handleWebhook)[0].event).toEqual({
+        type: 'checkout.session.completed',
+        session_id: 's-1',
+        plan_id: 'plus',
+        kind: 'plan_change',
+        from_plan_id: 'free',
+        amount: 1999,
+      });
+    });
+
     it('returns 403 when the plan is not meant for the account type', async () => {
       gateway.handleWebhook.mockResolvedValueOnce({ success: false, error: 'FORBIDDEN' });
       const response = await controller.handleWebhook(mockCtx, {
