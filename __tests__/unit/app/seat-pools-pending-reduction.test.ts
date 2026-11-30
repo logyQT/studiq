@@ -32,6 +32,16 @@ function reduction(value: SeatPool) {
   };
 }
 
+/** The purchased column is the second cell: plan, purchased, assigned, available. */
+function purchasedCell(markup: string): string {
+  const cells = markup.match(/<td\b[\s\S]*?<\/td>/g) ?? [];
+  return cells[1] ?? '';
+}
+
+function textOf(html: string): string {
+  return html.replace(/<[^>]+>/g, '');
+}
+
 function render(locale: 'en' | 'pl', element: ReactElement): string {
   return renderToStaticMarkup(
     createElement(
@@ -93,12 +103,19 @@ describe('scheduled seat reduction', () => {
     expect(markup).toContain('z 20 do 15');
   });
 
-  it('shows the scheduled target under the purchased count, named for a tooltip', () => {
+  it('keeps the scheduled target on the purchased count line, named for a tooltip', () => {
     const markup = render('pl', createElement(SeatPoolsTable, { pools: [pool] }));
+    const cell = purchasedCell(markup);
 
-    expect(markup).toContain('11');
-    expect(markup).toContain('→ 10 · 29.12.2026');
-    expect(markup).toContain('Zaplanowane zmniejszenie: 10 miejsc od 29.12.2026.');
+    expect(textOf(cell)).toBe('11 → 10 · 29.12.2026');
+    expect(cell).toMatch(
+      /<span class="whitespace-nowrap"[^>]*>11 <span class="text-muted-foreground">→ 10 · 29\.12\.2026<\/span><\/span>/,
+    );
+    expect(cell).toContain('Zaplanowane zmniejszenie: 10 miejsc od 29.12.2026.');
+
+    const english = render('en', createElement(SeatPoolsTable, { pools: [pool] }));
+
+    expect(textOf(purchasedCell(english))).toBe('11 → 10 · 12/29/2026');
   });
 
   it('leaves a pool without a scheduled reduction unchanged', () => {
@@ -108,8 +125,9 @@ describe('scheduled seat reduction', () => {
         pools: [{ id: 'plus', planLabel: 'Plus', total: 40, assigned: 12 }],
       }),
     );
+    const cell = purchasedCell(markup);
 
-    expect(markup).toContain('Plus');
-    expect(markup).not.toContain('→');
+    expect(textOf(cell)).toBe('40');
+    expect(cell).not.toContain('→');
   });
 });

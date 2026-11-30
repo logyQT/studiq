@@ -94,15 +94,19 @@ export function SeatPoolsTable({
             <TableRow key={pool.id}>
               <TableCell className={cn('font-medium', cell)}>{pool.planLabel}</TableCell>
               <TableCell className={cn('text-right', cell)}>
-                {pool.total}
                 {scheduled ? (
                   <span
-                    className="block text-xs font-normal text-muted-foreground"
+                    className="whitespace-nowrap"
                     title={t('purchased_scheduled_title', scheduled)}
                   >
-                    {t('purchased_scheduled_hint', scheduled)}
+                    {pool.total}{' '}
+                    <span className="text-muted-foreground">
+                      {t('purchased_scheduled_hint', scheduled)}
+                    </span>
                   </span>
-                ) : null}
+                ) : (
+                  pool.total
+                )}
               </TableCell>
               <TableCell className={cn('text-right', cell)}>{pool.assigned}</TableCell>
               <TableCell className={cn('text-right', cell)}>
