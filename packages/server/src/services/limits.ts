@@ -5,6 +5,11 @@ import { wrapService } from '@studiq/server/lib/observability';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { mapSupabaseError } from '@studiq/server/lib/supabase-errors';
 import { entitlementResolver } from '@studiq/server/services/entitlement.resolver';
+import {
+  AI_TOKENS_LIMIT_KEY,
+  LIMIT_WINDOWS,
+  type LimitWindow,
+} from '@studiq/server/lib/limit-windows';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
@@ -13,14 +18,18 @@ export interface UsageInfo {
   limit: number;
   plan: string;
   resetsAt: string;
+  /**
+   * The limit this reading is about. The client selects its copy by this key
+   * (`usage_label_<key>`), so a second limit never reuses this one's wording.
+   */
+  limitKey: LimitKey;
 }
 
 /**
- * Daily AI token budget (#379). Enforcement (`/api/v1/ai/chat`) and the
- * read-only usage endpoint share this key so the counter always reports the
- * same limit the chat rejects on.
+ * The key and its display window are defined in `lib/limit-windows` so the
+ * `/manage/seats` client can read them without loading this service.
  */
-export const AI_TOKENS_LIMIT_KEY: LimitKey = 'max_ai_tokens_per_day';
+export { AI_TOKENS_LIMIT_KEY, LIMIT_WINDOWS, type LimitWindow };
 
 /**
  * The limits surface (ADR-0015 phase 3b): thin wrappers over the single
@@ -132,7 +141,7 @@ export async function getUsage(ctx: RequestContext, limitKey: LimitKey): Promise
 
   const current = (activity?.ai_input_tokens ?? 0) + (activity?.ai_output_tokens ?? 0);
 
-  return { current, limit, plan: resolved.plan.primary, resetsAt };
+  return { current, limit, plan: resolved.plan.primary, resetsAt, limitKey };
 }
 
 /**

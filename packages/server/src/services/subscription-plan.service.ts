@@ -18,6 +18,7 @@ import type {
   UpdateSubscriptionPlanInput,
 } from '@studiq/server/models/subscription-plan.model';
 import { entitlementResolver } from '@studiq/server/services/entitlement.resolver';
+import { AI_TOKENS_LIMIT_KEY } from '@studiq/server/services/limits';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
@@ -33,6 +34,13 @@ export interface PlanInfo {
   limits: Record<string, number>;
   /** The union the effective `features`/`limits` were composed from (D28, phase 3b). */
   sources: PlanSource[];
+  /**
+   * The seat plan's own daily AI-token quota when a seat supplies this plan.
+   * The effective limit is `max(org, seat, personal)` (D15), so the cap copy
+   * may name the pool only when `usage.limit` equals this value (#1511 PR4).
+   * Absent for every plan that is not seat-sourced.
+   */
+  seatAiTokenLimit?: number | null;
   sortOrder: number;
   isActive: boolean;
   scope: string;
@@ -365,11 +373,15 @@ export class SubscriptionPlanService {
     // own rows; `scope`/`seatEligible` still describe the plan.
     const view = await this.planView(supabase, plan);
     if (isFailure(view)) return view;
+    // `view.limits` is the seat plan's own `plan_limits` read (this branch only
+    // picks the seat plan when a seat supplies one), so no extra query is needed.
+    const seatAiTokenLimit = sources.seat ? (view.data.limits[AI_TOKENS_LIMIT_KEY] ?? null) : null;
     return success({
       ...view.data,
       features: resolved.entitlements,
       limits: resolved.limits,
       sources: resolved.plan.sources,
+      seatAiTokenLimit,
     });
   }
 

@@ -630,15 +630,28 @@ describe('org-control routes authorize on org permissions', () => {
       expect(assignments.status).toBe(403);
     });
 
-    it('lets the holder create a pool, then refuses a Member-role write', async () => {
-      const created = await call(
+    it('refuses a seat-only holder the pool write, then refuses a Member-role assignment', async () => {
+      // A pool write sets the paid count, so `org.seat.manage` alone is not
+      // enough for it: the seat-only holder creates nothing (#1511 PR4).
+      const seatOnly = await call(
         holderSession,
         postPool,
         '/api/v1/organization/seats/pools',
         jsonInit('POST', { planKey: 'ai_lite', quantity: 2 }),
         orgId,
       );
+      expect(seatOnly.status).toBe(403);
+
+      const created = await call(
+        billingSession,
+        postPool,
+        '/api/v1/organization/seats/pools',
+        jsonInit('POST', { planKey: 'ai_lite', quantity: 2 }),
+        orgId,
+      );
       expect(created.status).toBe(201);
+      // The refused write left no row behind: this pool opens at 2, not 4.
+      expect(created.body).toMatchObject({ data: { total: 2 } });
       poolId = createdPoolId(created.body);
 
       const refused = await call(
