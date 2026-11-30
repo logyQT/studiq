@@ -1133,10 +1133,10 @@ export class StripeWebhookService {
 
       // Last write: a retry can now tell this session's change from a second
       // paid session's. The marker write takes the subscription lock, checks the
-      // claim and writes `applied_at` in one statement, so a takeover past the
-      // stale window cannot interleave between the check and the write. A
-      // session that already applied has its marker, so re-writing it adds
-      // nothing.
+      // claim and writes `applied_at` in one locked transaction, so a takeover
+      // past the stale window cannot interleave between the check and the
+      // write. A session that already applied has its marker, so re-writing it
+      // adds nothing.
       if (!thisApplied) {
         const marked = await this.repository.markPlanChangeApplied(subscriptionId, session.id);
         if (isFailure(marked)) throw new Error('plan change apply marker failed');

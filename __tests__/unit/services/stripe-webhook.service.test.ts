@@ -2651,7 +2651,6 @@ describe('StripeWebhookService', () => {
 
       expect(result).toMatchObject({ success: true, data: { received: true } });
       expect(harness.repository.markPlanChangeApplied).toHaveBeenCalledWith('sub_1', 'cs_1');
-      expect(harness.repository.markPlanChangeApplied).toHaveBeenCalledWith('sub_1', 'cs_1');
       expect(harness.repository.applied.get('sub_1')?.has('cs_1')).toBe(true);
     });
   });
