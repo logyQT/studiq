@@ -251,43 +251,48 @@ describe('replace_question_options (#1647)', () => {
 
   // A question with no options and an empty list fire no version trigger, so only the lock of
   // the function itself can make the call wait.
-  it.skipIf(!localDatabaseUrl)('waits for the lock of the question row', async () => {
-    const { error: dropError } = await service
-      .from('question_options')
-      .delete()
-      .eq('question_id', questionId);
-    if (dropError) throw new Error(dropError.message);
-    const sql = postgres(localDatabaseUrl ?? '', { max: 2, onnotice: () => {} });
-    let call: PromiseLike<{ error: unknown }> | undefined;
-    let settled = false;
-    try {
-      await sql.begin(async (holder) => {
-        await holder`select id from public.questions where id = ${questionId} for no key update`;
-        call = replace(authorClient, []).then((result) => {
-          settled = true;
-          return result;
-        });
+  // The test limit is longer than the poll's: a missing lock fails on the count, not the clock.
+  it.skipIf(!localDatabaseUrl)(
+    'waits for the lock of the question row',
+    async () => {
+      const { error: dropError } = await service
+        .from('question_options')
+        .delete()
+        .eq('question_id', questionId);
+      if (dropError) throw new Error(dropError.message);
+      const sql = postgres(localDatabaseUrl ?? '', { max: 2, onnotice: () => {} });
+      let call: PromiseLike<{ error: unknown }> | undefined;
+      let settled = false;
+      try {
+        await sql.begin(async (holder) => {
+          await holder`select id from public.questions where id = ${questionId} for no key update`;
+          call = replace(authorClient, []).then((result) => {
+            settled = true;
+            return result;
+          });
 
-        await expect
-          .poll(
-            async () => {
-              const [row] = await sql<{ waiting: number }[]>`
+          await expect
+            .poll(
+              async () => {
+                const [row] = await sql<{ waiting: number }[]>`
                 select count(*)::int as waiting from pg_stat_activity
                 where wait_event_type = 'Lock' and query ilike '%replace_question_options%'
                   and pid <> pg_backend_pid()`;
-              return row?.waiting;
-            },
-            { timeout: 5000, interval: 100 },
-          )
-          .toBe(1);
-        expect(settled).toBe(false);
-      });
+                return row?.waiting;
+              },
+              { timeout: 3000, interval: 100 },
+            )
+            .toBe(1);
+          expect(settled).toBe(false);
+        });
 
-      expect((await call)?.error).toBeNull();
-    } finally {
-      await sql.end({ timeout: 5 });
-    }
-  });
+        expect((await call)?.error).toBeNull();
+      } finally {
+        await sql.end({ timeout: 5 });
+      }
+    },
+    15_000,
+  );
 
   it('leaves exactly one of two sets after concurrent calls', async () => {
     for (let round = 0; round < 10; round += 1) {
