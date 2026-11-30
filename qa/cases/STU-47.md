@@ -24,8 +24,9 @@ AI włączone; skonfigurowany LLM_API_KEY. Bez klucza oznacz N/D.
   100 000 tokens). The spec signs in as the tenant's `users.student`.
 - The model's answers are the fixtures `scripts/fake-llm/cases/STU-47.*.json`.
 - UI notes (walk 2026-11-15): the counter reads „X/Y tokenów AI wykorzystanych
-  dzisiaj" (tokens, not requests); „Wyjaśnij pojęcie" on the greeting is a canned
-  local reply and the model is only asked once the user sends the question; the
+  dzisiaj" (tokens, not requests); „Wyjaśnij pojęcie" on the greeting sends the real
+  `/explain` command (#1151; it was a canned local reply), so the model is asked and, with no concept,
+  asks which one (`STU-47.explain-chip.json`); the
   model's reasoning stays server-side, so there is no „Pokaż myślenie" toggle.
 
 ## Steps
