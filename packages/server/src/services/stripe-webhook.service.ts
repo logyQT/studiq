@@ -933,6 +933,12 @@ export class StripeWebhookService {
         const appliedNow = await this.repository.findAppliedCheckoutSessions(subscriptionId);
         if (isFailure(appliedNow)) throw new Error('applied session lookup failed');
         if (!appliedNow.data.includes(session.id)) {
+          // The holder may have moved the provider to this session's target
+          // without writing the marker yet. Refunding a live change would give
+          // away a plan the customer uses, so retry and let the holder finish.
+          if (await this.isTargetPriceLive(subscriptionId, targetPriceId)) {
+            throw new Error('plan change claim held while the target is live');
+          }
           log('billing.plan_change_claim_held', {
             eventId: input.eventId,
             sessionId: session.id,
@@ -1074,9 +1080,9 @@ export class StripeWebhookService {
       // subscription claimed. No delivery can move the provider until the
       // 10-minute stale window passes; the retry then takes the claim. A holder
       // that is slow rather than dead can outlive the window and update beside
-      // its takeover, so the claim narrows the race and does not close it. The
-      // takeover cannot inherit this holder's `applied_at`: the marker write
-      // re-reads the claim holder below.
+      // its takeover. The marker write cannot inherit that holder's result: the
+      // claim check and the marker write are one locked statement below, so a
+      // takeover cannot interleave between them.
       if (freshPriceId !== targetPriceId || freshPlanKey !== targetKey) {
         const appliedAfter = await this.repository.findAppliedCheckoutSessions(subscriptionId);
         if (isFailure(appliedAfter)) throw new Error('applied session lookup failed');
@@ -1126,19 +1132,19 @@ export class StripeWebhookService {
       }
 
       // Last write: a retry can now tell this session's change from a second
-      // paid session's. The marker is conditional on still holding the claim:
-      // a takeover past the stale window may own the subscription now, and this
-      // delivery must not record a change it no longer holds. A session that
-      // already applied has its marker, so re-writing it adds nothing.
+      // paid session's. The marker write takes the subscription lock, checks the
+      // claim and writes `applied_at` in one statement, so a takeover past the
+      // stale window cannot interleave between the check and the write. A
+      // session that already applied has its marker, so re-writing it adds
+      // nothing.
       if (!thisApplied) {
-        const holder = await this.repository.getPlanChangeClaimHolder(subscriptionId);
-        if (isFailure(holder)) throw new Error('plan change claim read failed');
-        if (holder.data !== session.id) {
+        const marked = await this.repository.markPlanChangeApplied(subscriptionId, session.id);
+        if (isFailure(marked)) throw new Error('plan change apply marker failed');
+        if (!marked.data) {
           // The takeover may have applied this very target and only the marker
           // is missing; a retry claims again and finishes the write. A refund
           // here would pay back a change that is live.
-          const live = await this.client.subscriptions.retrieve(subscriptionId);
-          if (dbRows(live.items.data).at(0)?.price.id === targetPriceId) {
+          if (await this.isTargetPriceLive(subscriptionId, targetPriceId)) {
             throw new Error('plan change claim lost after the target went live');
           }
           return this.refundPlanChange(session, {
@@ -1148,9 +1154,6 @@ export class StripeWebhookService {
           });
         }
       }
-
-      const marked = await this.repository.markPaymentApplied(session.id);
-      if (isFailure(marked)) throw new Error('payment apply marker failed');
 
       // A mirror write that was ignored (a duplicate guard or a newer snapshot)
       // applied no entitlement, so reconcile must not report it as activated.
@@ -1198,6 +1201,16 @@ export class StripeWebhookService {
     const parsed = Date.parse(sessionPeriodEnd);
     if (Number.isNaN(parsed)) return true;
     return Math.floor(parsed / 1000) !== livePeriodEnd;
+  }
+
+  /**
+   * Whether the provider currently bills this session's target price. A read
+   * failure propagates so the delivery retries instead of refunding a change
+   * that may already be live.
+   */
+  private async isTargetPriceLive(subscriptionId: string, targetPriceId: string): Promise<boolean> {
+    const live = await this.client.subscriptions.retrieve(subscriptionId);
+    return dbRows(live.items.data).at(0)?.price.id === targetPriceId;
   }
 
   /**

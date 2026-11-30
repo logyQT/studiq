@@ -88,4 +88,30 @@ describe('plan change claim (#1610)', () => {
     expect(query.eq).toHaveBeenCalledWith('stripe_subscription_id', 'sub_1');
     expect(query.eq).toHaveBeenCalledWith('plan_change_claim_session_id', 'cs_1');
   });
+
+  it('marks the session applied through the locked claim function', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: true, error: null });
+    const repository = new SupabaseStripeWebhookRepository(() =>
+      asJson<SupabaseClient<Database>>({ rpc }),
+    );
+
+    const result = await repository.markPlanChangeApplied('sub_1', 'cs_1');
+
+    expect(result).toEqual({ success: true, data: true });
+    expect(rpc).toHaveBeenCalledWith('mark_plan_change_applied', {
+      p_subscription_id: 'sub_1',
+      p_session_id: 'cs_1',
+    });
+  });
+
+  it('reports a lost claim when the locked function answers false', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: false, error: null });
+    const repository = new SupabaseStripeWebhookRepository(() =>
+      asJson<SupabaseClient<Database>>({ rpc }),
+    );
+
+    const result = await repository.markPlanChangeApplied('sub_1', 'cs_1');
+
+    expect(result).toEqual({ success: true, data: false });
+  });
 });
