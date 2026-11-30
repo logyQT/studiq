@@ -1,8 +1,9 @@
 'use client';
 
 import { Badge, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@studiq/ui';
-import { useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from 'next-intl';
 import { FOCUS_RING } from '@/components/shared/focus-ring';
+import { formatDate } from '@/lib/datetime';
 import { availableSeats } from '@/lib/seats';
 import { cn } from '@/lib/utils';
 
@@ -16,6 +17,10 @@ export interface SeatPool {
   planLabel: string;
   total: number;
   assigned: number;
+  /** The paid count the provider holds after a scheduled reduction. */
+  pendingQuantity?: number | null;
+  /** The date the provider applies that reduction. */
+  pendingQuantityAt?: string | null;
 }
 
 /**
@@ -44,6 +49,7 @@ export function SeatPoolsTable({
   dense?: boolean;
 }) {
   const t = useTranslations('ManageSeatsPage');
+  const locale = useLocale();
   const head = cn(dense && 'px-1 text-xs md:text-sm');
   const cell = cn(dense && 'px-1 text-xs md:text-sm');
 
@@ -72,6 +78,13 @@ export function SeatPoolsTable({
       <TableBody>
         {pools.map((pool) => {
           const available = availableSeats(pool.total, pool.assigned);
+          const scheduled =
+            pool.pendingQuantity != null && pool.pendingQuantityAt != null
+              ? {
+                  target: pool.pendingQuantity,
+                  date: formatDate(pool.pendingQuantityAt, locale),
+                }
+              : null;
           const nearFull =
             pool.total > 0 &&
             pool.assigned > 0 &&
@@ -80,7 +93,21 @@ export function SeatPoolsTable({
           return (
             <TableRow key={pool.id}>
               <TableCell className={cn('font-medium', cell)}>{pool.planLabel}</TableCell>
-              <TableCell className={cn('text-right', cell)}>{pool.total}</TableCell>
+              <TableCell className={cn('text-right', cell)}>
+                {scheduled ? (
+                  <span
+                    className="whitespace-nowrap"
+                    title={t('purchased_scheduled_title', scheduled)}
+                  >
+                    {pool.total}{' '}
+                    <span className="text-muted-foreground">
+                      {t('purchased_scheduled_hint', scheduled)}
+                    </span>
+                  </span>
+                ) : (
+                  pool.total
+                )}
+              </TableCell>
               <TableCell className={cn('text-right', cell)}>{pool.assigned}</TableCell>
               <TableCell className={cn('text-right', cell)}>
                 <span className={nearFull ? 'text-destructive font-medium' : ''}>{available}</span>

@@ -18,7 +18,11 @@ export function UsageBadge({ usage }: UsageBadgeProps) {
 
   const pct = Math.round((usage.current / usage.limit) * 100);
   const variant = pct >= 80 ? 'destructive' : pct >= 50 ? 'secondary' : 'outline';
-  const label = t('usage_label', { current: usage.current, limit: usage.limit });
+  // The label is selected by the limit key, so a second limit never reuses this
+  // one's wording; the unkeyed message is the fallback for an unknown key.
+  const labelKey = `usage_label_${usage.limitKey}`;
+  const values = { current: usage.current, limit: usage.limit };
+  const label = t.has(labelKey) ? t(labelKey, values) : t('usage_label', values);
 
   return (
     <Badge

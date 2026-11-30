@@ -21,7 +21,8 @@ describe('manage seats purchase toast', () => {
 
     const guard = source.indexOf('if (!activated) {');
     const toastAt = source.indexOf("toast.success(t('purchase_success'))");
-    const replaceAt = source.indexOf("router.replace('/manage/seats')");
+    // The refund branch also clears the query; the successful branch is last.
+    const replaceAt = source.lastIndexOf("router.replace('/manage/seats')");
 
     expect(guard, 'the page branches on the reconcile answer').toBeGreaterThan(-1);
     expect(toastAt, 'the success toast follows the branch').toBeGreaterThan(guard);
@@ -30,5 +31,26 @@ describe('manage seats purchase toast', () => {
     const branch = source.slice(guard, toastAt);
     expect(branch).toContain("setPurchaseNotice('pending')");
     expect(branch).toContain('return;');
+  });
+
+  it('names a paid seat change from the reconcile answer, not a generic purchase', () => {
+    const source = readFileSync(PAGE, 'utf8');
+
+    // The hosted return has no `purchased` query; the reconcile response says
+    // what the session paid for (#1511 PR4).
+    expect(source).toContain('reconciledKind = reconciled.kind;');
+    expect(source).toContain("reconciledKind === 'seat_quantity'");
+    expect(source).toContain("toast.success(t('right_size_success'))");
+  });
+
+  it('keeps a refunded-but-not-refundable charge out of the success path', () => {
+    const source = readFileSync(PAGE, 'utf8');
+
+    expect(source).toContain('refundFailed = reconciled.refundFailed === true;');
+    const failedBranch = source.indexOf('if (refundFailed) {');
+    const pendingBranch = source.indexOf('if (!activated) {');
+    expect(failedBranch).toBeGreaterThan(-1);
+    expect(failedBranch).toBeLessThan(pendingBranch);
+    expect(source).toContain("setPurchaseNotice('refund_failed')");
   });
 });

@@ -4,6 +4,7 @@ import type {
   PaymentHistoryWriter,
 } from '@studiq/server/lib/payment/payment-history.repository';
 import type { SeatPoolPurchaseWriter } from '@studiq/server/lib/payment/seat-pool-purchase.repository';
+import type { SeatPoolQuantityRepository } from '@studiq/server/lib/payment/seat-pool-quantity.repository';
 import type {
   CatalogPlan,
   StripeBillingRepository,
@@ -78,14 +79,22 @@ const event = {
   plan_id: 'plus',
 };
 
-type Rules = Pick<StripeBillingRepository, 'getPlan' | 'canManageBilling' | 'planIsAssignedToOrg'>;
+type Rules = Pick<
+  StripeBillingRepository,
+  'getPlan' | 'canManageBilling' | 'planIsAssignedToOrg' | 'getSeatPool'
+>;
 type Entitlements = Pick<EntitlementService, 'applyPlan'>;
+type Quantities = Pick<
+  SeatPoolQuantityRepository,
+  'findPoolSubscription' | 'applyQuantity' | 'setTotal' | 'clearPendingQuantityIfApplied'
+>;
 
 describe('MockStripeService', () => {
   let rules: Rules;
   let entitlements: Entitlements;
   let payments: PaymentHistoryWriter;
   let pools: SeatPoolPurchaseWriter;
+  let quantities: Quantities;
   let service: MockStripeService;
 
   function mockPlan(plan: CatalogPlan | null) {
@@ -98,6 +107,7 @@ describe('MockStripeService', () => {
       getPlan: vi.fn().mockResolvedValue(success(studentPlan)),
       canManageBilling: vi.fn().mockResolvedValue(success(true)),
       planIsAssignedToOrg: vi.fn().mockResolvedValue(success(true)),
+      getSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1', assigned: 1 })),
     };
     entitlements = { applyPlan: vi.fn().mockResolvedValue(success(undefined)) };
     payments = {
@@ -106,7 +116,13 @@ describe('MockStripeService', () => {
     pools = {
       recordPoolPurchase: vi.fn().mockResolvedValue(success({ poolId: 'pool-1' })),
     };
-    service = new MockStripeService(rules, entitlements, payments, pools);
+    quantities = {
+      findPoolSubscription: vi.fn().mockResolvedValue(success(null)),
+      applyQuantity: vi.fn().mockResolvedValue(success('applied')),
+      setTotal: vi.fn().mockResolvedValue(success('applied')),
+      clearPendingQuantityIfApplied: vi.fn().mockResolvedValue(success(undefined)),
+    };
+    service = new MockStripeService(rules, entitlements, payments, pools, quantities);
   });
 
   it('ignores events other than checkout.session.completed', async () => {
@@ -434,6 +450,88 @@ describe('MockStripeService', () => {
 
       expect(result).toEqual(failure('FORBIDDEN'));
       expect(pools.recordPoolPurchase).not.toHaveBeenCalled();
+    });
+
+    it('applies a paid increase through the fenced pool write and records no new purchase', async () => {
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success({
+          subscriptionId: 'sub_mock_pool',
+          quantity: 2,
+          currentPeriodEnd: '2027-02-01T00:00:00Z',
+          cancelAtPeriodEnd: false,
+          snapshotGeneration: 3,
+          priceId: 'mock_price_ai_lite',
+          planKey: 'ai_lite',
+          pendingQuantity: null,
+          pendingQuantityAt: null,
+        }),
+      );
+
+      const result = await service.handleWebhook(
+        {
+          ...event,
+          session_id: 's-quantity',
+          plan_id: 'ai_lite',
+          org_id: 'org-1',
+          kind: 'pool_quantity',
+          pool_id: 'pool-1',
+          target_quantity: 5,
+        },
+        AccountType.MANAGER,
+        'u-1',
+      );
+
+      expect(result).toEqual(success(undefined));
+      expect(quantities.applyQuantity).toHaveBeenCalledWith({
+        poolId: 'pool-1',
+        subscriptionId: 'sub_mock_pool',
+        expectedGeneration: 3,
+        quantity: 5,
+      });
+      // An increase is not a new subscription: no second mirror row and no
+      // purchase-history row for the prorated delta.
+      expect(pools.recordPoolPurchase).not.toHaveBeenCalled();
+      expect(payments.record).not.toHaveBeenCalled();
+      expect(entitlements.applyPlan).not.toHaveBeenCalled();
+    });
+
+    it('writes the total directly for a pool with no provider mirror', async () => {
+      const result = await service.handleWebhook(
+        {
+          ...event,
+          session_id: 's-quantity',
+          plan_id: 'ai_lite',
+          org_id: 'org-1',
+          kind: 'pool_quantity',
+          pool_id: 'pool-1',
+          target_quantity: 4,
+        },
+        AccountType.MANAGER,
+        'u-1',
+      );
+
+      expect(result).toEqual(success(undefined));
+      expect(quantities.setTotal).toHaveBeenCalledWith('pool-1', 4);
+      expect(quantities.applyQuantity).not.toHaveBeenCalled();
+    });
+
+    it('refuses a quantity event that names another pool', async () => {
+      const result = await service.handleWebhook(
+        {
+          ...event,
+          plan_id: 'ai_lite',
+          org_id: 'org-1',
+          kind: 'pool_quantity',
+          pool_id: 'pool-other',
+          target_quantity: 5,
+        },
+        AccountType.MANAGER,
+        'u-1',
+      );
+
+      expect(result).toEqual(failure('NOT_FOUND'));
+      expect(quantities.applyQuantity).not.toHaveBeenCalled();
+      expect(quantities.setTotal).not.toHaveBeenCalled();
     });
 
     it('requires org.billing.manage in that org', async () => {

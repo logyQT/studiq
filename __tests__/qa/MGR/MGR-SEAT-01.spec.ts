@@ -28,9 +28,9 @@ import { loadTenant, loginAs, test, type QaTenant } from '#test/qa/fixtures/tena
  * The case buys **Lite × 3 through the mock checkout form**. A fresh org has no
  * pools — `plan_seat_allocations` and its trigger seeding were dropped in
  * `20260915000003_drop_plan_seat_allocations.sql` — so the pool the case reads
- * back is exactly the one this test bought. A tier with an active purchase
- * keeps its buy control visible but disabled (changing the seat count comes in
- * a later release), which the case also asserts.
+ * back is exactly the one this test bought. A tier with an active purchase swaps
+ * its buy control for the paid-count change (#1511 PR4), which the case also
+ * asserts.
  *
  * Asserted behaviour (the case's expected result):
  * - The page renders the three licence tiers with their prices, the „Pule
@@ -39,9 +39,8 @@ import { loadTenant, loginAs, test, type QaTenant } from '#test/qa/fixtures/tena
  *   seat count and the total (3 × 19,99 = 59,97), and completing it returns to
  *   `/manage/seats` with the pool row reading 3 purchased / 0 assigned / 3
  *   available under the friendly licence name.
- * - The bought tier's „Kup miejsca” is disabled and its tooltip says the
- *   licence has an active purchase and that changing the count comes in a
- *   later release.
+ * - The bought tier keeps its quantity editable and offers „Zmień liczbę
+ *   miejsc” (the paid-count change) instead of „Kup miejsca”.
  * - The API still enforces the same floor: quantity 0 or -1 is a 422, not a
  *   pool.
  */
@@ -65,13 +64,14 @@ const TOTAL = '59,97';
 
 const COPY = {
   heading: 'Licencje miejsc',
-  tiersTitle: 'Licencje AI na miejsca',
+  tiersLabel: 'Licencje AI na miejsca',
   poolsTitle: 'Pule miejsc',
   assignmentsTitle: 'Przydziały',
   assignSeat: 'Przydziel miejsce',
   buySeats: 'Kup miejsca',
   quantity: 'Liczba miejsc',
-  lockedTip: 'Ta licencja ma aktywny zakup',
+  changeSeats: 'Zmień liczbę miejsc',
+  changeSeatsCurrent: 'To jest obecna liczba miejsc.',
   checkoutTitle: 'Dokończ płatność',
   summaryTitle: 'Podsumowanie zamówienia',
   cardNumber: 'Numer karty',
@@ -144,7 +144,8 @@ test('the manager buys three Lite seats through the mock checkout form', async (
   await expect(page).toHaveURL(new RegExp(`${SEATS_PATH}$`), { timeout: 20_000 });
   await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
   await expect(page.getByRole('heading', { name: COPY.heading, exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: COPY.tiersTitle, exact: true })).toBeVisible();
+  // The tiers block has no heading of its own: its accessible name is the section label.
+  await expect(page.getByRole('region', { name: COPY.tiersLabel, exact: true })).toBeVisible();
   await expect(page.getByText(COPY.poolsTitle, { exact: true })).toBeVisible();
   await expect(page.getByText(COPY.assignmentsTitle, { exact: true })).toBeVisible();
 
@@ -209,12 +210,20 @@ test('the manager buys three Lite seats through the mock checkout form', async (
   expect(pools).toHaveLength(1);
   expect(pools[0]).toMatchObject({ planKey: PLAN_KEY, total: QUANTITY, assigned: 0 });
 
-  // A bought tier stays visible, disabled, and explains why (operator decision
-  // 2): changing the seat count arrives later.
-  const lockedBuy = liteCard.getByRole('button', { name: COPY.buySeats });
-  await expect(lockedBuy).toHaveAttribute('aria-disabled', 'true');
-  await lockedBuy.hover();
-  await expect(page.getByRole('tooltip')).toContainText(COPY.lockedTip);
+  // A bought tier keeps its quantity editable and swaps the buy action for the
+  // paid-count change (#1511 PR4, operator decision 1). At the current count the
+  // control is visible but `aria-disabled` — Playwright reports it as disabled —
+  // and it names the current count; a different count makes it actionable.
+  const changeButton = liteCard.getByRole('button', { name: COPY.changeSeats });
+  await expect(changeButton).toBeVisible();
+  await expect(changeButton).toHaveAttribute('aria-disabled', 'true');
+  await changeButton.hover();
+  await expect(page.getByRole('tooltip')).toHaveText(COPY.changeSeatsCurrent);
+  await expect(liteCard.getByLabel(COPY.quantity)).toHaveValue(String(QUANTITY));
+  await liteCard.getByLabel(COPY.quantity).fill(String(QUANTITY + 1));
+  await expect(changeButton).toBeEnabled();
+  await expect(changeButton).not.toHaveAttribute('aria-disabled', 'true');
+  await liteCard.getByLabel(COPY.quantity).fill(String(QUANTITY));
 
   // --- Step 2: quantities 0 and negative are refused ------------------------
   for (const invalidQuantity of [0, -2]) {
