@@ -8,6 +8,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@studiq/ui';
+import { MATERIAL_ACCEPT } from '@/lib/ai-material';
 import { matchSlashCommands, type SlashCommand } from '@studiq/server/lib/ai/commands';
 import { ArrowUp, FileText, Mic, Plus, Square, Upload, X } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -58,12 +59,17 @@ export function AiChatInput({
 
   const hasContent = text.trim().length > 0 || file !== null;
 
-  const handleSend = useCallback(() => {
+  const handleSend = useCallback(async () => {
     const trimmed = text.trim();
     if (!trimmed && !file) return;
     setText('');
     reset();
-    void onSend(trimmed, file ?? undefined);
+    try {
+      await onSend(trimmed, file ?? undefined);
+    } catch {
+      // The send failed (an attachment that cannot be read): the text goes back into the box.
+      setText(trimmed);
+    }
   }, [text, file, onSend, reset]);
 
   const selectCommand = (command: SlashCommand) => {
@@ -102,7 +108,7 @@ export function AiChatInput({
 
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleSend();
+      void handleSend();
     }
   };
 
@@ -122,7 +128,7 @@ export function AiChatInput({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".pdf,.docx,.txt,.png,.jpg,.jpeg"
+        accept={MATERIAL_ACCEPT}
         className="hidden"
         onChange={handleFileSelect}
       />
@@ -241,7 +247,11 @@ export function AiChatInput({
                 transition={{ type: 'spring', stiffness: 400, damping: 20 }}
                 className="row-start-2 col-start-4 flex items-center"
               >
-                <Button onClick={handleSend} size="icon" className="h-9 w-9 shrink-0 rounded-full">
+                <Button
+                  onClick={() => void handleSend()}
+                  size="icon"
+                  className="h-9 w-9 shrink-0 rounded-full"
+                >
                   <ArrowUp className="h-4 w-4" />
                   <SrLabel k="send_message" />
                 </Button>

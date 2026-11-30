@@ -1,4 +1,5 @@
 import { chatModel } from '@studiq/server/ai/model';
+import { trackNestedUsage } from '@studiq/server/lib/ai/nested-usage';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { z } from '@studiq/server/lib/zod';
@@ -30,12 +31,14 @@ export const fetchMaterialTool = tool({
     const depthNote = depth ? `\nDepth level: ${depth}` : '';
     const prompt = `Topic: ${topic}${depthNote}${focusNote}`;
 
-    const { text } = await generateText({
+    const { text, usage } = await generateText({
       model: chatModel,
       system: GENERATE_MATERIAL_PROMPT,
       prompt,
       maxRetries: 3,
     });
+    // The nested call is not part of the route's `onFinish` total, so it is recorded here.
+    await trackNestedUsage(usage, 'fetch_material');
 
     return { content: text, length: text.length };
   },

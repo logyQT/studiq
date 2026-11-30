@@ -7,7 +7,9 @@ import { useCallback, useMemo } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { parseAiChatErrorCode } from '@/lib/ai-chat-error';
+import { apiUploadFile } from '@/lib/api';
 import { resetChat } from '@/lib/ai-chat-reset';
+import { materialFileName, materialPartText } from '@/lib/ai-material';
 import { notesFromToolOutput } from '@/lib/ai-notes';
 import { questionsFromToolOutput } from '@/lib/ai-questions';
 import { aiKeys } from '@/lib/query-keys';
@@ -259,11 +261,17 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
 
     for (const m of uiMessages) {
       if (m.role === 'user') {
+        // An attachment travels as a second text part (`materialPartText`): the bubble shows the
+        // user's own text and a file chip, not the file's text.
+        const texts = (m.parts || []).filter((p) => p.type === 'text').map((p) => p.text || '');
+        const fileName = texts.map(materialFileName).find((name) => name !== null);
+        const own = texts.find((text) => materialFileName(text) === null) ?? '';
         mapped.push({
           id: m.id,
           role: 'user',
-          content: m.parts?.find((p) => p.type === 'text')?.text || '',
+          content: own,
           status: 'complete',
+          ...(fileName ? { file: { name: fileName, mimeType: 'text/plain', data: '' } } : {}),
         });
         continue;
       }
@@ -457,8 +465,23 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
   }, [uiMessages, status]);
 
   const handleSend = useCallback(
-    async (text: string, _file?: File, _context?: string) => {
-      await sendChatMessage({ text });
+    async (text: string, file?: File, _context?: string) => {
+      if (!file) {
+        await sendChatMessage({ text });
+        return;
+      }
+      // The file is read on the server and dropped: only its text reaches the model, as a second
+      // part of the user's message. A file that cannot be read throws before anything is sent.
+      const material = await apiUploadFile<{ name: string; content: string }>(
+        '/api/v1/ai/material/upload',
+        file,
+      );
+      await sendChatMessage({
+        parts: [
+          { type: 'text', text },
+          { type: 'text', text: materialPartText(material.name, material.content) },
+        ],
+      });
     },
     [sendChatMessage],
   );

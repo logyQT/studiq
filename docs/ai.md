@@ -111,6 +111,30 @@ The route puts the caller's `RequestContext` in `conversationStorage`, so a futu
 
 ---
 
+## Attachments (material)
+
+The composer's paperclip sends a file as material for the model (#1153). The file is read **in memory and dropped**:
+no bucket, no table, nothing to sweep.
+
+- `POST /api/v1/ai/material/upload` (multipart `file`, `withAuth`, `requireEntitlement('ai.chat')`) answers
+  `{ name, content, length }`. Over `MATERIAL_MAX_BYTES` (128 KB, well below the 50 MB media cap) it answers 413,
+  checked from `Content-Length` before the body is buffered and again on the file. A file it cannot read answers 422 with
+  the reason as a validation code on `file`: `MATERIAL_UNSUPPORTED_TYPE`, `MATERIAL_NOT_TEXT`, `MATERIAL_EMPTY`.
+- `packages/server/src/lib/ai/material.ts` is the seam: `MaterialProcessor.toText(bytes)` returns
+  `{ content, length }` or `{ error }`, and `MATERIAL_PROCESSORS` maps what the **bytes** are (`text`, `image`,
+  `audio`) to a processor. The declared `Content-Type` is never used: an image named `notes.txt` is still an image
+  (`sniffMimeType`), and a name outside `.txt` / `.md` / `.markdown` is not read as text. Today only text has a
+  processor; an image or audio signature answers `UNSUPPORTED_TYPE` until vision (#1154) and transcription (#1156)
+  replace their entries. PDF and DOCX are out of scope (no extraction dependency), so the picker offers only the three
+  text types (`MATERIAL_ACCEPT`).
+- The client uploads first, then sends the message with the user's text and the material as two text parts
+  (`materialPartText` in `lib/ai-material.ts`). The bubble shows the user's text and a file chip, not the material. An
+  upload that fails throws before anything is sent: the composer puts the typed text back, the file stays attached,
+  and a toast names the reason (`AiChatPage.material_*`).
+- A tool's own model call never reaches the route's `onFinish` total. `trackNestedUsage`
+  (`lib/ai/nested-usage.ts`) records those tokens against the caller's daily budget; `fetch_material` and
+  `evaluate_quality` use it. A failed write is traced and swallowed.
+
 ## Slash commands
 
 A message that starts with a command (`/explain photosynthesis`) is a command. One registry,

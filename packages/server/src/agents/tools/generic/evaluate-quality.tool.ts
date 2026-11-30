@@ -1,10 +1,10 @@
 import { chatModel } from '@studiq/server/ai/model';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
+import { trackNestedUsage } from '@studiq/server/lib/ai/nested-usage';
 import { normalizeOptionText } from '@studiq/server/lib/question-explanation';
 import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { z } from '@studiq/server/lib/zod';
 import { EVALUATE_ANSWER_PROMPT } from '@studiq/server/services/ai-prompts';
-import { limitsResolver } from '@studiq/server/services/limits';
 import { generateText, tool } from 'ai';
 
 export type EvaluationVerdict = 'correct' | 'partial' | 'incorrect' | 'empty' | 'error';
@@ -102,20 +102,9 @@ export const evaluateQualityTool = tool({
         prompt: JSON.stringify({ question, userAnswer, expectedAnswer, rubric }),
         maxRetries: 2,
       });
-      const tokens = { input: usage.inputTokens ?? 0, output: usage.outputTokens ?? 0 };
-
-      // A nested call never reaches the route's `onFinish`, so it is recorded here, against the
-      // same daily budget. A failed write must not turn a graded answer into an error.
-      const ctx = store?.requestContext;
-      if (ctx) {
-        try {
-          await limitsResolver.trackTokenUsage(ctx, tokens.input, tokens.output);
-        } catch (error) {
-          note(store.conversationId, 'evaluate_quality metering failed', {
-            error: String(error),
-          });
-        }
-      }
+      // A nested call never reaches the route's `onFinish`, so its tokens are recorded here,
+      // against the same daily budget.
+      const tokens = await trackNestedUsage(usage, 'evaluate_quality');
 
       const parsed = modelVerdictSchema.safeParse(jsonIn(text));
       if (!parsed.success) {
