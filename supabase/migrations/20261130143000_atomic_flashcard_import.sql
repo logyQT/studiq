@@ -8,10 +8,9 @@
 --
 -- The writes now happen inside one function, so the database commits all rows
 -- or none. `SECURITY INVOKER` keeps RLS as the floor and `auth.uid()` is the
--- owner of every row. The service-role fallback exists for the backend/tests
--- (`get_student_insights`, `get_teacher_stats` use the same shape): an
--- authenticated caller's `p_user_id` is ignored, so a client can never write as
--- another user.
+-- owner of every row. `p_user_id` is a service-role fallback for the backend and
+-- tests only: an authenticated caller's `p_user_id` is ignored, so a client can
+-- never write as another user.
 --
 -- Behaviour is the import's, unchanged: case-insensitive topic/deck matching
 -- scoped to the owner, the first resolved deck for every card, and the same
