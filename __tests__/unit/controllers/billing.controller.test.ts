@@ -276,7 +276,25 @@ describe('BillingController', () => {
       const response = await controller.reconcileCheckout(ctx, { sessionId: 'cs_1' });
 
       expect(response).toEqual({ success: true, statusCode: 200, data: { activated: true } });
-      expect(billing.reconcileCheckout).toHaveBeenCalledWith(ctx, 'cs_1');
+      expect(billing.reconcileCheckout).toHaveBeenCalledWith(ctx, 'cs_1', false);
+    });
+
+    it('passes the personal scope through to the service', async () => {
+      billing.reconcileCheckout.mockResolvedValueOnce(success({ activated: true }));
+
+      await controller.reconcileCheckout(ctx, { sessionId: 'cs_1', scope: 'personal' });
+
+      expect(billing.reconcileCheckout).toHaveBeenCalledWith(ctx, 'cs_1', true);
+    });
+
+    it('rejects an unknown scope', async () => {
+      const response = await controller.reconcileCheckout(ctx, {
+        sessionId: 'cs_1',
+        scope: 'organization',
+      });
+
+      expect(response).toMatchObject({ success: false, statusCode: 422 });
+      expect(billing.reconcileCheckout).not.toHaveBeenCalled();
     });
 
     it('maps a foreign session to 403', async () => {

@@ -179,7 +179,7 @@ describe('BillingService.changePlan', () => {
     service = new BillingService(gateway, repository);
   });
 
-  it('applies an upgrade now with the anchor reset and idempotency key', async () => {
+  it('applies an upgrade now with the deterministic idempotency key and no marker write', async () => {
     const result = await service.changePlan(studentCtx, 'pro');
 
     expect(result).toEqual(success({ status: 'applied' }));
@@ -191,11 +191,24 @@ describe('BillingService.changePlan', () => {
         currentPlanKey: 'plus',
         targetPlanKey: 'pro',
         targetPriceId: 'price_pro',
+        planName: 'StudiQ Pro',
+        currency: 'PLN',
         direction: 'upgrade',
       }),
     );
     const input = firstCall(vi.mocked(gateway.changePlan))[0];
     expect(input.idempotencyKey).toBe('change-plan:sub_1:pro:price_pro:2026-12-01T00:00:00.000Z');
+    // An applied change with no schedule released leaves the marker alone.
+    expect(repository.setPendingPlan).not.toHaveBeenCalled();
+  });
+
+  it('clears the marker when the applied change released a schedule', async () => {
+    vi.mocked(gateway.changePlan).mockResolvedValueOnce(
+      success({ status: 'applied', releasedSchedule: true }),
+    );
+
+    await service.changePlan(studentCtx, 'pro');
+
     expect(repository.setPendingPlan).toHaveBeenCalledWith('sub_1', null);
   });
 
@@ -476,18 +489,28 @@ describe('BillingService.changePlan', () => {
     );
   });
 
-  it('stores the pending marker when an upgrade awaits payment', async () => {
+  it('writes no marker while an upgrade awaits its Checkout payment', async () => {
     vi.mocked(gateway.changePlan).mockResolvedValueOnce(
-      success({ status: 'pending_payment', hostedInvoiceUrl: 'https://invoice.stripe.com/i/1' }),
+      success({
+        status: 'payment_required',
+        checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_1',
+        sessionId: 'cs_1',
+      }),
     );
 
     await expect(service.changePlan(studentCtx, 'pro')).resolves.toEqual(
-      success({ status: 'pending_payment', hostedInvoiceUrl: 'https://invoice.stripe.com/i/1' }),
+      success({
+        status: 'payment_required',
+        checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_1',
+        sessionId: 'cs_1',
+      }),
     );
-    expect(repository.setPendingPlan).toHaveBeenCalledWith('sub_1', 'pro');
+    // Abandoning the checkout must leave every marker as it was.
+    expect(repository.setPendingPlan).not.toHaveBeenCalled();
   });
 
   it('warns but keeps the provider change when the marker write fails', async () => {
+    vi.mocked(gateway.changePlan).mockResolvedValueOnce(success({ status: 'scheduled' }));
     vi.mocked(repository.setPendingPlan).mockResolvedValueOnce(failure('INTERNAL_SERVER'));
 
     await service.changePlan(studentCtx, 'pro');

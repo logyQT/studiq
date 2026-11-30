@@ -183,6 +183,8 @@ describe('BillingService.previewChange', () => {
       currentPlanKey: 'spark',
       targetPlanKey: 'ace',
       targetPriceId: 'price_ace',
+      planName: 'StudiQ Ace',
+      currency: 'PLN',
       direction: 'upgrade',
       resume: false,
       pendingPlanKey: null,

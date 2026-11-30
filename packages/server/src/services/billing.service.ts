@@ -576,9 +576,10 @@ export class BillingService {
   }
 
   /**
-   * Upgrade now (anchor reset + unused-time credit) or downgrade at period end
-   * (#662 §2.5). The entitlement is **not** written here: the webhook applies
-   * the target plan when Stripe reports the new price.
+   * Upgrade by paying the prorated difference through Checkout, or downgrade at
+   * period end (#1610). The entitlement is **not** written here: the completion
+   * path and the webhook apply the target plan when Stripe reports the new
+   * price.
    */
   async changePlan(
     ctx: RequestContext,
@@ -600,25 +601,33 @@ export class BillingService {
     });
     if (isFailure(result)) return result;
 
-    // `pending_plan_key` is a display marker for a scheduled phase or an
-    // upgrade invoice awaiting authentication. The plan key itself still
-    // changes only when the webhook applies the new price.
-    const pendingForNextPeriod =
-      result.data.status === 'scheduled' || result.data.status === 'pending_payment';
-    const marker = await this.repository.setPendingPlan(
-      subscription.stripeSubscriptionId,
-      pendingForNextPeriod ? selection.targetPlanKey : null,
-    );
-    if (isFailure(marker)) {
-      // The provider change already succeeded; a failed marker must not invite
-      // a retry that would create a second schedule.
-      logWarn('billing.pending_plan_marker_failed', {
-        subscriptionId: subscription.stripeSubscriptionId,
-        planKey: selection.targetPlanKey,
-      });
+    // `pending_plan_key` is a display marker for a scheduled phase. A paid
+    // upgrade Checkout writes nothing: the plan moves only when its completion
+    // runs, and abandoning the checkout must leave every marker as it was.
+    if (result.data.status === 'scheduled') {
+      await this.writePendingMarker(subscription.stripeSubscriptionId, selection.targetPlanKey);
+    } else if (result.data.status === 'applied' && result.data.releasedSchedule) {
+      // The applied change detached the schedule the marker described.
+      await this.writePendingMarker(subscription.stripeSubscriptionId, null);
     }
 
     return success(result.data);
+  }
+
+  /** The display marker never fails a provider change that already landed. */
+  private async writePendingMarker(
+    stripeSubscriptionId: string,
+    planKey: string | null,
+  ): Promise<void> {
+    const marker = await this.repository.setPendingPlan(stripeSubscriptionId, planKey);
+    if (isFailure(marker)) {
+      // The provider change already succeeded; a failed marker must not invite
+      // a retry that would create a second schedule or a second charge.
+      logWarn('billing.pending_plan_marker_failed', {
+        subscriptionId: stripeSubscriptionId,
+        planKey,
+      });
+    }
   }
 
   /**
@@ -732,6 +741,8 @@ export class BillingService {
         currentPlanKey: active.planKey,
         targetPlanKey: target.key,
         targetPriceId: listed.data!.stripePriceId,
+        planName: target.name,
+        currency: target.currency,
         direction,
         resume: active.cancelAtPeriodEnd,
         pendingPlanKey: active.pendingPlanKey,
@@ -763,8 +774,7 @@ export class BillingService {
     if (isFailure(result)) return result;
 
     // A released schedule means a previously scheduled downgrade will no longer
-    // happen; clear the display marker that described it. A `pending_payment`
-    // upgrade has no schedule, so its marker stays.
+    // happen; clear the display marker that described it.
     if (result.data.releasedSchedule) {
       const marker = await this.repository.setPendingPlan(subscription.stripeSubscriptionId, null);
       if (isFailure(marker)) {
@@ -823,13 +833,16 @@ export class BillingService {
    * Verify a Checkout Session belongs to the caller and ask the gateway to run
    * the same idempotent activation path as `checkout.session.completed` (#662
    * X6). The entitlement write stays inside `EntitlementService`; this method
-   * never writes one itself.
+   * never writes one itself. `personal` selects the caller's own owner exactly
+   * as the other billing actions do, so a personal plan change still reconciles
+   * when the caller has an active organization.
    */
   async reconcileCheckout(
     ctx: RequestContext,
     sessionId: string,
+    personal = false,
   ): Promise<ServiceResult<ReconcileCheckoutResult>> {
-    const prepared = await this.prepareProviderAction(ctx);
+    const prepared = await this.prepareProviderAction(ctx, personal);
     if (isFailure(prepared)) return prepared;
 
     return this.gateway.reconcileCheckout({ owner: prepared.data, sessionId });

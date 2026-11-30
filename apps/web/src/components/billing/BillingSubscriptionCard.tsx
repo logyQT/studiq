@@ -72,7 +72,6 @@ export function BillingSubscriptionCard({
   const t = useTranslations('BillingPage');
   const locale = useLocale();
   const [busy, setBusy] = useState<string | null>(null);
-  const [pendingInvoiceUrl, setPendingInvoiceUrl] = useState<string | null>(null);
   const [pendingPlanKey, setPendingPlanKey] = useState<string | null>(null);
   const [preview, setPreview] = useState<PlanChangePreviewState | null>(null);
   const [applying, setApplying] = useState(false);
@@ -248,11 +247,20 @@ export function BillingSubscriptionCard({
         personal,
       );
       const result = await apiPost<ChangePlanResult>(request.url, request.body);
-      const feedback = planChangeFeedback(result);
 
-      setPendingInvoiceUrl(feedback.hostedInvoiceUrl);
-      if (feedback.tone === 'success') toast.success(t(feedback.messageKey));
-      else toast.info(t(feedback.messageKey));
+      // A paid upgrade: the customer completes the prorated difference in
+      // hosted Checkout, and the return page reconciles the result.
+      if (result.status === 'payment_required') {
+        if (result.checkoutUrl) {
+          window.location.assign(result.checkoutUrl);
+        } else {
+          toast.error(t('change_plan_failed'));
+        }
+        return;
+      }
+
+      const feedback = planChangeFeedback(result);
+      toast.success(t(feedback.messageKey));
 
       setPendingPlanKey(null);
       setPreview(null);
@@ -324,18 +332,6 @@ export function BillingSubscriptionCard({
               </Button>
             )}
           </div>
-        )}
-
-        {pendingInvoiceUrl && (
-          <a
-            href={pendingInvoiceUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
-          >
-            {t('change_plan_pending_link')}
-            <ExternalLink className="size-3" />
-          </a>
         )}
 
         {invoiceHref(view.hostedInvoiceUrl) && (

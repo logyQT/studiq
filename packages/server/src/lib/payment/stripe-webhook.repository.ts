@@ -265,6 +265,34 @@ export interface StripeWebhookRepository {
   insertPayment(input: PaymentRowInput): Promise<ServiceResult<PaymentRecordResult>>;
   /** Mark the one-off payment of a seat-increase Checkout Session refunded. */
   markPaymentRefunded(stripeCheckoutSessionId: string): Promise<ServiceResult<void>>;
+  /**
+   * Mark the one-off payment of a plan-upgrade Checkout Session as applied to
+   * its subscription. The completion writes it last, so a retry can tell "this
+   * session already applied" from "the local write failed before it applied".
+   */
+  markPaymentApplied(stripeCheckoutSessionId: string): Promise<ServiceResult<void>>;
+  /**
+   * The plan-change Checkout Sessions whose price update already applied for
+   * this subscription. A second paid session must be refunded instead of
+   * re-applying a change another session already owns.
+   */
+  findAppliedCheckoutSessions(stripeSubscriptionId: string): Promise<ServiceResult<string[]>>;
+  /**
+   * Take the per-subscription completion claim: only the delivery that holds it
+   * may move the provider. A null, own, or older-than-`staleBefore` claim is
+   * replaceable. Returns whether this call wrote the claim; `false` means
+   * another delivery holds a live one.
+   */
+  claimPlanChange(
+    stripeSubscriptionId: string,
+    checkoutSessionId: string,
+    staleBefore: string,
+  ): Promise<ServiceResult<boolean>>;
+  /** Release the claim when this session still holds it. */
+  releasePlanChangeClaim(
+    stripeSubscriptionId: string,
+    checkoutSessionId: string,
+  ): Promise<ServiceResult<void>>;
   findOldestOrgAdmin(orgId: string): Promise<ServiceResult<string | null>>;
 }
 
@@ -844,6 +872,71 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
 
   async markPaymentRefunded(stripeCheckoutSessionId: string): Promise<ServiceResult<void>> {
     return this.payments.markRefunded(stripeCheckoutSessionId);
+  }
+
+  async markPaymentApplied(stripeCheckoutSessionId: string): Promise<ServiceResult<void>> {
+    return this.payments.markApplied(stripeCheckoutSessionId);
+  }
+
+  async findAppliedCheckoutSessions(
+    stripeSubscriptionId: string,
+  ): Promise<ServiceResult<string[]>> {
+    const supabase = this.createAdminClient();
+    const { data, error } = await supabase
+      .from('payments')
+      .select('stripe_checkout_session_id')
+      .eq('stripe_subscription_id', stripeSubscriptionId)
+      .not('applied_at', 'is', null);
+
+    if (error) return toDbFailure(error);
+    return success(
+      dbRows(data)
+        .map((row) => row.stripe_checkout_session_id)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0),
+    );
+  }
+
+  /**
+   * The conditional claim is one statement, so two deliveries cannot both win:
+   * the second sees the first's live claim and updates no row.
+   */
+  async claimPlanChange(
+    stripeSubscriptionId: string,
+    checkoutSessionId: string,
+    staleBefore: string,
+  ): Promise<ServiceResult<boolean>> {
+    const supabase = this.createAdminClient();
+    // `staleBefore` is the caller's clock; the comparison assumes both clocks
+    // agree (NTP-synced hosts).
+    const { data, error } = await supabase
+      .from('billing_subscriptions')
+      .update({
+        plan_change_claim_session_id: checkoutSessionId,
+        plan_change_claim_at: new Date().toISOString(),
+      })
+      .eq('stripe_subscription_id', stripeSubscriptionId)
+      .or(
+        `plan_change_claim_session_id.is.null,plan_change_claim_session_id.eq.${checkoutSessionId},plan_change_claim_at.lt.${staleBefore}`,
+      )
+      .select('stripe_subscription_id');
+
+    if (error) return toDbFailure(error);
+    return success(dbRows(data).length > 0);
+  }
+
+  async releasePlanChangeClaim(
+    stripeSubscriptionId: string,
+    checkoutSessionId: string,
+  ): Promise<ServiceResult<void>> {
+    const supabase = this.createAdminClient();
+    const { error } = await supabase
+      .from('billing_subscriptions')
+      .update({ plan_change_claim_session_id: null, plan_change_claim_at: null })
+      .eq('stripe_subscription_id', stripeSubscriptionId)
+      .eq('plan_change_claim_session_id', checkoutSessionId);
+
+    if (error) return toDbFailure(error);
+    return success(undefined);
   }
 
   async findOldestOrgAdmin(orgId: string): Promise<ServiceResult<string | null>> {
