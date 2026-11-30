@@ -56,6 +56,16 @@ describe('safeFetchText', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('blocks a redirect to an IPv4-mapped IPv6 private address and never requests it', async () => {
+    fetchMock
+      .mockResolvedValueOnce(redirect('http://[::ffff:169.254.169.254]/latest/meta-data/'))
+      .mockResolvedValue(new Response('leaked'));
+    await expect(safeFetchText('https://example.com/a')).rejects.toThrow(
+      'private/internal address',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('blocks a redirect to a hostname that resolves to a private address', async () => {
     fetchMock.mockResolvedValueOnce(redirect('https://rebind.example.com/'));
     dnsLookupMock

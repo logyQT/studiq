@@ -18,14 +18,50 @@ function isPrivateIPv4(ip: string): boolean {
   return false;
 }
 
+function parseGroups(part: string): number[] | null {
+  if (!part) return [];
+  const groups: number[] = [];
+  for (const piece of part.split(':')) {
+    const dotted = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(piece);
+    if (dotted) {
+      const [a = 0, b = 0, c = 0, d = 0] = dotted.slice(1).map(Number);
+      if (a > 255 || b > 255 || c > 255 || d > 255) return null;
+      groups.push((a << 8) | b, (c << 8) | d);
+    } else if (/^[0-9a-f]{1,4}$/.test(piece)) {
+      groups.push(parseInt(piece, 16));
+    } else {
+      return null;
+    }
+  }
+  return groups;
+}
+
+/** The eight 16-bit groups of an IPv6 literal (full, compressed or with a dotted tail), or null. */
+function ipv6Groups(ip: string): number[] | null {
+  const halves = ip.split('::');
+  if (halves.length > 2) return null;
+  const head = parseGroups(halves[0] ?? '');
+  if (!head) return null;
+  if (halves.length === 1) return head.length === 8 ? head : null;
+  const tail = parseGroups(halves[1] ?? '');
+  if (!tail) return null;
+  const zeros = 8 - head.length - tail.length;
+  if (zeros < 1) return null;
+  return [...head, ...new Array<number>(zeros).fill(0), ...tail];
+}
+
 function isPrivateIPv6(ip: string): boolean {
   const normalized = ip.toLowerCase();
   if (normalized === '::1' || normalized === '::') return true;
   if (/^fe[89ab][0-9a-f]?:/.test(normalized)) return true;
   if (/^f[cd][0-9a-f]{2}:/.test(normalized)) return true;
-  if (normalized.startsWith('::ffff:')) {
-    const embedded = normalized.slice('::ffff:'.length);
-    if (embedded.includes('.')) return isPrivateIPv4(embedded);
+  // ::ffff:0:0/96 carries an IPv4 address in its low 32 bits. The URL parser
+  // prints that tail as two hex groups ("::ffff:7f00:1"), never in dotted form,
+  // so decode the groups instead of looking for a dot.
+  const groups = ipv6Groups(normalized);
+  if (groups?.[5] === 0xffff && groups.slice(0, 5).every((group) => group === 0)) {
+    const [hi = 0, lo = 0] = groups.slice(6);
+    return isPrivateIPv4([hi >> 8, hi & 255, lo >> 8, lo & 255].join('.'));
   }
   return false;
 }
