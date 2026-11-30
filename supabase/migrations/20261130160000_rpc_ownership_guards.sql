@@ -79,8 +79,9 @@ BEGIN
     -- The deck check mirrors can() for DECK_UPDATE. The creator needs the role
     -- to hold deck.update at own or wider while an organization is given; an
     -- org editor needs organization scope and the deck in that organization; a
-    -- group editor needs group scope plus a group link and visibility = 'group'.
-    -- With no organization the personal fallback resolves deck.update at own.
+    -- group editor needs group scope plus a group link and visibility = 'group'
+    -- (inert while the catalogue refuses group for deck.update, #961). With no
+    -- organization the personal fallback resolves deck.update at own.
     IF p_deck_id IS NOT NULL AND NOT EXISTS (
       SELECT 1
       FROM public.flashcard_decks d
@@ -342,8 +343,9 @@ BEGIN
         USING ERRCODE = '42501';
     END IF;
 
-    -- The topic guard mirrors readableTopicIds: the link tables do not enforce
-    -- readability (#1515, #1541), so a cross-org topic id would link here.
+    -- The topic guard mirrors the RLS read floor, not the caller's topic.read
+    -- scope: the link tables do not enforce readability (#1515, #1541), so a
+    -- cross-org topic id would link here.
     IF EXISTS (
       SELECT 1
       FROM unnest(p_topic_ids) AS requested(topic_id)

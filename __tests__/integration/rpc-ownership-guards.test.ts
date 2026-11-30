@@ -388,7 +388,9 @@ describe('flashcard RPC ownership guards (#1629)', () => {
         p_deck_id: ownDeckId,
         p_organization_id: orgId,
       });
-      expect(imported.error).not.toBeNull();
+      // The ACL must refuse the call. The function's own guard also raises 42501,
+      // so only the message distinguishes "no execute grant" from "executed".
+      expect(imported.error?.message).toContain('permission denied');
       expect(imported.data).toBeNull();
 
       const bulk = await anonClient.rpc('bulk_create_flashcards', {
@@ -397,7 +399,7 @@ describe('flashcard RPC ownership guards (#1629)', () => {
         p_organization_id: orgId,
         p_deck_ids: [ownDeckId],
       });
-      expect(bulk.error).not.toBeNull();
+      expect(bulk.error?.message).toContain('permission denied');
       expect(bulk.data).toBeNull();
     });
   });
