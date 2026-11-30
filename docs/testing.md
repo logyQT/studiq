@@ -106,24 +106,32 @@ connection. It is skipped when the var is missing and refuses a non-local host.
 
 - Unit and integration tests need no Stripe secret **by default**:
   `vitest.config.ts` forces `APP_ENV=test` + `PAYMENT_DRIVER=mock`.
-- Fork PRs receive no repository/environment secrets from GitHub and run the
-  full gate with the mock driver. No workflow references Stripe secrets today;
-  any future sandbox job must be manual/trusted-branch dispatch behind an
-  `environment:` with reviewers, never a fork PR.
-- The opt-in sandbox suite is **not wired into CI today**; `bun run test:stripe`
-  is a local one-off. Its key is broader than the runtime key: Accounts (read),
-  Products (read), Test Helpers (write), Payment Methods (write), Events (read),
-  Billing Portal Configurations (read), plus the runtime set.
+- Fork PRs receive no repository variables or secrets from GitHub and run the
+  full gate with the mock driver. The dedicated sandbox job is gated on the
+  `STRIPE_SANDBOX_ENABLED` repository variable, which a fork does not get, so a
+  fork PR never starts it.
+- The dedicated sandbox suite **is wired into CI**: the non-required
+  `stripe-sandbox` job runs on the nightly schedule, a manual dispatch, a PR
+  labelled `payments`, or a payment-surface diff. Setup, variables and the
+  trigger: [CI → Stripe sandbox suite](ci.md#stripe-sandbox-suite).
+- The dedicated suite accepts **only** a full `sk_test_...` secret key; a
+  restricted `rk_test_...` key is refused, as are live and publishable keys. The
+  older opt-in `bun run test:stripe` still accepts `rk_test_...` or `sk_test_...`
+  (below).
 - Never echo a key in a test, script or CI step; CI masking is not permission to
-  print. Each developer uses their own Stripe sandbox and a restricted
-  `rk_test_` key (not the `rkcs_test_` value printed by `stripe sandbox
-create`). See `docs/deployment.md` → "Team access and secrets".
+  print. Each developer uses their own Stripe sandbox. See `docs/deployment.md` →
+  "Team access and secrets".
 - CI workflow configuration and repository variables: [CI](ci.md).
 
 ## Stripe sandbox (opt-in)
 
-The real-Stripe suites need the network, a **test-mode** secret and a reachable
-local Supabase stack. They are skipped unless `RUN_STRIPE_TESTS=1`, and they
+Two suites touch a real test account. This section covers the older integration
+file (`RUN_STRIPE_TESTS=1`, `rk_test_...` or `sk_test_...`); the dedicated #1636
+suite is the CI-wired one and accepts only `sk_test_...` — see
+[CI → Stripe sandbox suite](ci.md#stripe-sandbox-suite).
+
+The real-Stripe integration suite needs the network, a **test-mode** secret and a
+reachable local Supabase stack. It is skipped unless `RUN_STRIPE_TESTS=1`, and it
 must **never** run on PRs from forks.
 
 ```bash
@@ -131,10 +139,13 @@ must **never** run on PRs from forks.
 bun run test:stripe
 ```
 
-Prerequisites (root `.env`; Vitest already forces the test posture, so the
+Prerequisites (root `.env.local`; Vitest already forces the test posture, so the
 sandbox suite needs no `APP_ENV`):
 
-- `STRIPE_SECRET_KEY=rk_test_…` or `sk_test_…` (never a live key for this suite)
+- `STRIPE_SECRET_KEY=rk_test_…` or `sk_test_…` (never a live key for this suite);
+  its key needs Accounts (read), Products (read), Test Helpers (write), Payment
+  Methods (write), Events (read), Billing Portal Configurations (read) on top of
+  the runtime set.
 - `STRIPE_PORTAL_CONFIGURATION_ID=bpc_…` and the catalog/prices created by
   `bun scripts/stripe-bootstrap.ts` (`STRIPE_PRODUCT_TAX_CODE` and
   `STRIPE_PRODUCT_TAX_CODE_CONFIRMED=1` are required for any bootstrap write run,
