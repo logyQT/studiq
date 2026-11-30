@@ -47,17 +47,17 @@ The route stores `{ conversationId, requestContext }` in `AsyncLocalStorage` for
 
 The chat route registers these nine tools:
 
-| Tool                  | Behavior                                                                          | Side effect     |
-| --------------------- | --------------------------------------------------------------------------------- | --------------- |
-| `ask_user`            | Returns a question object with optional options. Stops the stream.                | Trace row       |
-| `fetch_material`      | Calls `generateText()` with `GENERATE_MATERIAL_PROMPT` to create content.         | Nested LLM call |
-| `webfetch`            | Checks the URL with `assertSafeExternalUrl()`, then fetches it.                   | Outbound HTTP   |
-| `extract_concepts`    | Returns the `terms` array that the model supplies in the tool input.              | Trace row       |
-| `evaluate_quality`    | No-op placeholder: always returns `{ passed: true }`.                             | Trace row       |
-| `generate_flashcards` | Validates cards with `parseFlashcards()` and returns them.                        | Trace row       |
-| `generate_notes`      | Validates notes with `parseNotes()` and returns them (copy-only, nothing stored). | Trace row       |
-| `generate_questions`  | Validates each question with `TransferQuestionSchema` and returns the valid ones. | Trace row       |
-| `finish`              | Returns chat text or the final flashcard list. Stops the stream.                  | Trace row       |
+| Tool                  | Behavior                                                                             | Side effect     |
+| --------------------- | ------------------------------------------------------------------------------------ | --------------- |
+| `ask_user`            | Returns a question object with optional options. Stops the stream.                   | Trace row       |
+| `fetch_material`      | Calls `generateText()` with `GENERATE_MATERIAL_PROMPT` to create content.            | Nested LLM call |
+| `webfetch`            | Checks the URL with `assertSafeExternalUrl()`, then fetches it.                      | Outbound HTTP   |
+| `extract_concepts`    | Returns the `terms` array that the model supplies in the tool input.                 | Trace row       |
+| `evaluate_quality`    | Grades one learner answer: verdict, feedback and a next-difficulty hint (see below). | Nested LLM call |
+| `generate_flashcards` | Validates cards with `parseFlashcards()` and returns them.                           | Trace row       |
+| `generate_notes`      | Validates notes with `parseNotes()` and returns them (copy-only, nothing stored).    | Trace row       |
+| `generate_questions`  | Validates each question with `TransferQuestionSchema` and returns the valid ones.    | Trace row       |
+| `finish`              | Returns chat text or the final flashcard list. Stops the stream.                     | Trace row       |
 
 ### Study notes (`generate_notes`)
 
@@ -77,6 +77,23 @@ there. The raw tool call is hidden once it succeeded and stays visible while it 
 
 `ChatMessage.result.type` is the union `ChatResultType` (`'flashcards' | 'notes'`); a new kind of
 result is a new member, so the renderer cannot miss it.
+
+### Grading an answer (`evaluate_quality`)
+
+Input: `question`, `userAnswer`, and optionally `expectedAnswer` and a `rubric`. Output:
+`{ type: 'evaluation', verdict, passed, feedback, nextDifficulty, graded, tokens }` with `verdict` one of
+`correct`, `partial`, `incorrect`, `empty`, `error`. **Only `correct` passes**, so an empty, partial or
+failed grading can never read as a pass.
+
+- An empty answer is `empty` and is not sent to a model.
+- An answer equal to `expectedAnswer` after normalisation (case, diacritics, punctuation) is `correct` without a model.
+- Anything else is one nested `generateText` call (`EVALUATE_ANSWER_PROMPT`; the answer is data, not instructions) that must
+  answer with one JSON object. A model error or an answer that does not parse is `error`.
+- The nested call never reaches the route's `onFinish`, so its tokens are recorded here with
+  `limitsResolver.trackTokenUsage` against the same daily budget (a failed write does not turn the verdict into an error), and
+  are returned in `tokens`.
+
+It is stateless and callable by tutor mode (#1148) and the question flow without a second implementation.
 
 ### Study questions (`generate_questions`)
 

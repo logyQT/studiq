@@ -24,7 +24,6 @@ vi.mock('node:dns/promises', () => ({
 }));
 
 import { askUserTool } from '@studiq/server/agents/tools/generic/ask-user.tool';
-import { evaluateQualityTool } from '@studiq/server/agents/tools/generic/evaluate-quality.tool';
 import { extractConceptsTool } from '@studiq/server/agents/tools/generic/extract-concepts.tool';
 import { fetchMaterialTool } from '@studiq/server/agents/tools/generic/fetch-material.tool';
 import { finishTool } from '@studiq/server/agents/tools/generic/finish.tool';
@@ -161,27 +160,6 @@ describe('askUserTool', () => {
     const ctx = mockCtx();
     await askUserTool.execute({ question: 'What topic?' }, ctx);
     expect(ctx.callbacks.onQuestion).not.toHaveBeenCalled();
-  });
-});
-
-describe('evaluateQualityTool', () => {
-  it('returns assessment with passed: true by default', async () => {
-    const ctx = mockCtx();
-    const result = await evaluateQualityTool.execute({}, ctx);
-    expect(result.passed).toBe(true);
-    expect(result.criteria).toEqual([
-      'SPECIFICITY',
-      'CONCISENESS',
-      'CLARITY',
-      'ACCURACY',
-      'MEMORABILITY',
-    ]);
-  });
-
-  it('returns notes about content length when content provided', async () => {
-    const ctx = mockCtx();
-    const result = await evaluateQualityTool.execute({ content: 'Hello world' }, ctx);
-    expect(result.notes).toContain('11 chars');
   });
 });
 
