@@ -103,6 +103,11 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
   then the duplication gate (PR: new clones vs the base branch; nightly:
   dashboard + trend report, see [Duplication](#duplication)).
 - `unit` / `integration` — gated on `scope.app`.
+- `stripe-sandbox` — the dedicated Stripe test account (#1636). It runs only
+  when `STRIPE_SANDBOX_ENABLED` is `true` and the run is scheduled/manual, the
+  PR carries the `payments` label, or the diff touches
+  `packages/server/src/lib/payment/`. It is **not** a required context, so an
+  ordinary PR never waits for Stripe.
 - `qa-suite` — one runner per shard from `scope.qa_shards`; the `qa-suite-gate`
   job reports the required `qa-suite` context over the shards that ran.
 - `ai-suite` — the QA cases that need a model (`__tests__/qa/AI`), run against
@@ -118,6 +123,73 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
 CI runs its own Supabase instance per job with the native runtime; see the
 `env:` block and the Supabase steps in `verify.yml`. It is not the local
 `bun dev:up` stack.
+
+## Stripe sandbox suite
+
+The money paths that need a real provider run against a **dedicated Stripe test
+account**, never the operator's dev account. The e2e and QA suites stay on the
+mock driver.
+
+### Trigger and account
+
+- Repository variable `STRIPE_SANDBOX_ENABLED=true` turns the job on. It is
+  consent, not a secret.
+- The job runs on `schedule`, `workflow_dispatch`, a PR labelled `payments`, or
+  a PR that changes `packages/server/src/lib/payment/**`.
+- The secret is `STRIPE_SANDBOX_SECRET_KEY` (Actions → Secrets → Secrets). The
+  suite accepts only a full `sk_test_...` secret key; a live key, a restricted
+  key or a publishable key fails loudly.
+- Optional variables: `STRIPE_SANDBOX_PRODUCT_TAX_CODE` (the Managed Payments
+  product tax code), `STRIPE_SANDBOX_PORTAL_CONFIGURATION_ID` (the app's boot
+  check; a `bpc_...` placeholder is enough for the canary), and
+  `STRIPE_SANDBOX_BROWSER=true` to run the hosted-page canary.
+- Without the secret every spec in `__tests__/stripe/` skips, so the job cannot
+  fail an ordinary PR that has no Stripe account.
+
+The suite's `ensureSandboxCatalog` is idempotent: it finds a Product by its
+`studiq_plan_key` metadata and a Price by its lookup key, and creates only what
+the catalog is missing. The account invariant then fails the run when the active
+Products or monthly Prices do not match `subscription_plans`, including an extra
+Product someone added by hand.
+
+Provision the account once, from a checkout with the local stack and catalog:
+
+```bash
+STRIPE_SECRET_KEY="$STRIPE_SANDBOX_SECRET_KEY" \
+STRIPE_PRODUCT_TAX_CODE=txcd_... \
+STRIPE_PRODUCT_TAX_CODE_CONFIRMED=1 \
+APP_ENV=development \
+bun scripts/stripe-bootstrap.ts
+```
+
+Copy the printed `STRIPE_PORTAL_CONFIGURATION_ID=bpc_...` into the repository
+variable. The suite reuses the Products and Prices on every later run.
+
+### Run locally
+
+```bash
+# API-level suite (needs the local Supabase stack, like test:integration)
+STRIPE_SANDBOX_SECRET_KEY=sk_test_... bun run test:stripe:sandbox
+
+# Hosted Checkout canary: serve the app with the same key first
+#   PAYMENT_DRIVER=stripe STRIPE_SECRET_KEY=sk_test_... \
+#   STRIPE_WEBHOOK_SECRET=whsec_local_canary \
+#   STRIPE_PORTAL_CONFIGURATION_ID=bpc_sandbox_local \
+#   APP_ENV=test bun run env:ensure --profile web
+STRIPE_SANDBOX_BROWSER=1 STRIPE_SANDBOX_SECRET_KEY=sk_test_... \
+  STRIPE_SANDBOX_APP_URL=http://localhost:3000 \
+  bun run test:stripe:browser
+```
+
+The API suite uses test clocks for purchase, upgrade, downgrade at the boundary
+and a fence-mismatch refund. Each case creates one clock, one customer and one
+subscription; cleanup expires open Checkout Sessions, cancels the subscription
+and deletes the test-clock customer. Products and Prices stay: they are the
+catalog, and the account invariant guards them.
+
+The browser canary is the only automated payment on Stripe's hosted page. It is
+not part of `bun run test:e2e`; it has its own Playwright config
+(`__tests__/stripe/playwright.stripe.config.ts`).
 
 ## Changed-file checks
 
@@ -292,10 +364,14 @@ GitHub: **Settings → Secrets and variables → Actions → Variables**.
 
 Variables are plaintext and **not masked**. Never put a secret in this tab.
 
-| Name              | Default         | Effect                                                                                                        |
-| ----------------- | --------------- | ------------------------------------------------------------------------------------------------------------- |
-| `PR_SIZE_ENFORCE` | unset (`false`) | `pr-triage` fails an over-budget PR unless it carries `size:exception`. Must be the literal string `true`.    |
-| `PR_SIZE_LIMIT`   | `400`           | Reviewable-line budget passed to `scripts/pr-triage.ts` as `--limit`. Positive integer; set `300` to tighten. |
+| Name                                     | Default         | Effect                                                                                                        |
+| ---------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------- |
+| `PR_SIZE_ENFORCE`                        | unset (`false`) | `pr-triage` fails an over-budget PR unless it carries `size:exception`. Must be the literal string `true`.    |
+| `PR_SIZE_LIMIT`                          | `400`           | Reviewable-line budget passed to `scripts/pr-triage.ts` as `--limit`. Positive integer; set `300` to tighten. |
+| `STRIPE_SANDBOX_ENABLED`                 | unset (`false`) | Opt in to the dedicated Stripe sandbox job. Must be the literal string `true`.                                |
+| `STRIPE_SANDBOX_BROWSER`                 | unset (`false`) | Also run the one hosted Checkout browser canary. Must be the literal string `true`.                           |
+| `STRIPE_SANDBOX_PRODUCT_TAX_CODE`        | unset           | Managed Payments product tax code passed to the suite's idempotent bootstrap.                                 |
+| `STRIPE_SANDBOX_PORTAL_CONFIGURATION_ID` | unset           | A `bpc_...` value for the browser canary's app boot check.                                                    |
 
 `PR_SIZE_ENFORCE` only blocks a merge when the `pr-triage` check is also
 required in the `main` ruleset. A non-numeric `PR_SIZE_LIMIT` is ignored with a
@@ -303,11 +379,12 @@ workflow warning and the default `400` is used.
 
 ## Secrets
 
-No workflow reads a repository or environment secret today. CI uses
-`PAYMENT_DRIVER=mock`; Stripe secrets are local-only (see `docs/testing.md` →
-"Stripe secrets in CI and forks"). A future workflow secret belongs in
-**Settings → Secrets and variables → Actions → Secrets** (or an `environment:`
-with reviewers), and should be documented here. Never echo it.
+The product jobs use `PAYMENT_DRIVER=mock`; the only workflow secret is
+`STRIPE_SANDBOX_SECRET_KEY`, read by the opt-in `stripe-sandbox` job. It belongs
+in **Settings → Secrets and variables → Actions → Secrets** (or an
+`environment:` with reviewers). Never echo it. A fork PR cannot see it, so the
+sandbox job stays skipped there. See [Stripe sandbox suite](#stripe-sandbox-suite)
+for the account and the local workflow.
 
 ## Pinned versions
 
@@ -340,15 +417,16 @@ bun run review:changed
 bun run dup:base
 ```
 
-| CI job        | Local                                                                                                |
-| ------------- | ---------------------------------------------------------------------------------------------------- |
-| `unit`        | `bun run test:unit`                                                                                  |
-| `integration` | `bun run test:integration` (local Supabase)                                                          |
-| `e2e`         | `bun run test:e2e`                                                                                   |
-| `qa-suite`    | `bun run test:qa`                                                                                    |
-| `ai-suite`    | `bun run mock:llm`, then `bun run test:qa __tests__/qa/AI` (the `LLM_*` values in root `.env.local`) |
-| `pr-triage`   | `bun run pr:size`                                                                                    |
-| flake report  | `bun run flaky` (or `-- --runs 20` for the last CI runs)                                             |
+| CI job           | Local                                                                                                |
+| ---------------- | ---------------------------------------------------------------------------------------------------- |
+| `unit`           | `bun run test:unit`                                                                                  |
+| `integration`    | `bun run test:integration` (local Supabase)                                                          |
+| `stripe-sandbox` | `STRIPE_SANDBOX_SECRET_KEY=sk_test_... bun run test:stripe:sandbox` (local Supabase)                 |
+| `e2e`            | `bun run test:e2e`                                                                                   |
+| `qa-suite`       | `bun run test:qa`                                                                                    |
+| `ai-suite`       | `bun run mock:llm`, then `bun run test:qa __tests__/qa/AI` (the `LLM_*` values in root `.env.local`) |
+| `pr-triage`      | `bun run pr:size`                                                                                    |
+| flake report     | `bun run flaky` (or `-- --runs 20` for the last CI runs)                                             |
 
 `bun run pr:size` measures committed changes only (`git diff <base>...HEAD`), so
 commit before checking — uncommitted work is invisible to it.

@@ -96,6 +96,7 @@ jobs:
       app: ${{ steps.diff.outputs.app }}
       qa_shards: ${{ steps.diff.outputs.qa_shards }}
       ai_suite: ${{ steps.diff.outputs.ai_suite }}
+      payments: ${{ steps.diff.outputs.payments }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -110,12 +111,23 @@ jobs:
           set -euo pipefail
           base="${BASE_REF:-${MERGE_BASE_REF#refs/heads/}}"
           echo "app=true" >> "$GITHUB_OUTPUT"
+          # The Stripe sandbox job is never required and is gated on the
+          # repository variable as well; this only narrows a PR to the payment
+          # surface it can actually change. Schedule/dispatch runs it.
+          if [ -z "$base" ]; then
+            echo "payments=true" >> "$GITHUB_OUTPUT"
+          fi
           if [ -n "$base" ]; then
             git fetch --no-tags origin "$base"
             # --no-renames: a moved file must appear as a delete + add, so the
             # app/QA filters below never see only one side of a rename.
             changed=$(git diff --no-renames --name-only "origin/$base...HEAD")
             echo "changed files:"; echo "$changed"
+            if grep -q '^packages/server/src/lib/payment/' <<< "$changed"; then
+              echo "payments=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "payments=false" >> "$GITHUB_OUTPUT"
+            fi
             # Here-string, not `echo | grep -q`: under `pipefail`, grep exits on
             # the first match and the writer gets SIGPIPE (141), which flipped
             # `app` to false and skipped the unit/integration/e2e jobs.
@@ -516,6 +528,116 @@ jobs:
         # Serial: several suites write the same seeded orgs, and `fileParallelism`
         # made seats/members flake. 525 tests in ~55 s is fine.
         run: bunx vitest run __tests__/integration --no-file-parallelism
+      - name: Stop Supabase
+        if: always()
+        run: bunx supabase stop || true
+
+  # Dedicated Stripe sandbox suite (#1636). Not a required context: it runs only
+  # when the repository variable is on *and* the change is on the payment
+  # surface (or the run is scheduled/manual). A fork PR without the secret skips
+  # it, and `skipped` is not a failure.
+  #
+  # The suite uses its own account. `STRIPE_SECRET_KEY` is deliberately not read
+  # here: the dedicated secret is the only key this job passes.
+  stripe-sandbox:
+    needs: [scope]
+    if: >-
+      vars.STRIPE_SANDBOX_ENABLED == 'true' &&
+      (github.event_name == 'schedule' ||
+       github.event_name == 'workflow_dispatch' ||
+       needs.scope.outputs.payments == 'true' ||
+       contains(github.event.pull_request.labels.*.name, 'payments'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      APP_ENV: test
+      PAYMENT_DRIVER: stripe
+      OTEL_SDK_DISABLED: 'true'
+      STRIPE_SANDBOX_SECRET_KEY: ${{ secrets.STRIPE_SANDBOX_SECRET_KEY }}
+      STRIPE_PRODUCT_TAX_CODE: ${{ vars.STRIPE_SANDBOX_PRODUCT_TAX_CODE }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm install -g bun@${{ env.BUN_VERSION }}
+      - name: Restore bun install cache
+        id: bun-cache-stripe
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-ubuntu-24.04-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-ubuntu-24.04-
+      - run: bun install --frozen-lockfile
+
+      - name: Start Supabase
+        env:
+          APP_URL: http://localhost:3000
+        run: bunx supabase stack start --runtime native --eager -x studio,functions,analytics,realtime,pooler
+
+      - name: Export env
+        # Same contract as the integration job: vitest and the plain Bun test
+        # helpers read the process environment, and the browser canary's build
+        # must inline the same site URL Stripe returns to.
+        run: |
+          status=$(bunx supabase stack status --output-format json)
+          API_URL=$(jq -r .env.API_URL <<<"$status")
+          ANON_KEY=$(jq -r .env.ANON_KEY <<<"$status")
+          SERVICE_ROLE_KEY=$(jq -r .env.SERVICE_ROLE_KEY <<<"$status")
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "NEXT_PUBLIC_SITE_URL=http://localhost:3000"
+          } >> "$GITHUB_ENV"
+
+      - name: Stripe sandbox suite
+        # The suite skips every spec when the secret is absent; the job's
+        # variable is the opt-in, so a missing secret is a skip, not a failure.
+        run: bunx vitest run --config vitest.stripe.config.ts
+
+      - name: Install Chromium (browser canary)
+        if: vars.STRIPE_SANDBOX_BROWSER == 'true'
+        run: bunx playwright install --only-shell chromium
+
+      - name: Assert the browser runtime is complete (browser canary)
+        if: vars.STRIPE_SANDBOX_BROWSER == 'true'
+        run: bash scripts/check-playwright-runtime.sh chromium
+
+      - name: Hosted Checkout browser canary
+        # The one real hosted-page payment. It needs the app served with the
+        # sandbox key; webhooks cannot reach a local server, so the success page
+        # reconcile is the activation path it proves.
+        if: vars.STRIPE_SANDBOX_BROWSER == 'true'
+        env:
+          STRIPE_SANDBOX_BROWSER: '1'
+          STRIPE_SANDBOX_APP_URL: http://localhost:3000
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SANDBOX_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: whsec_stripe_sandbox_browser_canary
+          STRIPE_PORTAL_CONFIGURATION_ID: ${{ vars.STRIPE_SANDBOX_PORTAL_CONFIGURATION_ID || 'bpc_sandbox_browser_canary' }}
+        run: |
+          bun run env:build --no-slot
+          (cd apps/web && bunx next start -p 3000 --keepAliveTimeout 55000 > /tmp/stripe-canary-app.log 2>&1 &)
+          for _ in $(seq 1 60); do
+            curl -sf -o /dev/null http://localhost:3000/login && break
+            sleep 2
+          done
+          curl -sf -o /dev/null http://localhost:3000/login
+          curl -sf -o /dev/null http://localhost:3000/api/v1/health
+          bunx playwright test -c __tests__/stripe/playwright.stripe.config.ts
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: stripe-sandbox-report
+          path: |
+            test-results
+            /tmp/stripe-canary-app.log
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Stop Supabase
         if: always()
         run: bunx supabase stop || true

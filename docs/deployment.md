@@ -93,6 +93,12 @@ STRIPE_WEBHOOK_SECRET=whsec_...
 STRIPE_PORTAL_CONFIGURATION_ID=bpc_...
 ```
 
+CI keeps a separate Stripe test account for the money-path suite. Its key is the
+repository secret `STRIPE_SANDBOX_SECRET_KEY`; it is never a deployment
+variable, and the product deployment never reads it. The account, the trigger
+and the local commands are in
+[ci.md → Stripe sandbox suite](./ci.md#stripe-sandbox-suite).
+
 `bun run start` (and `bun run env:serve`) runs `scripts/payment-preflight.ts`
 **before the port binds**, because `next start` does not exit on an
 instrumentation rejection. `next build` needs no Stripe secret: the gateway is
