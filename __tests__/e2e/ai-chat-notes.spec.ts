@@ -150,4 +150,50 @@ test.describe('AI chat study notes (#1147)', () => {
       await expect(page.getByText(term, { exact: true }).filter({ visible: true })).toHaveCount(1);
     }
   });
+
+  test('the buttons stay inside the card on a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const { block } = await askForNotes(page);
+
+    const card = await block.boundingBox();
+    expect(card).not.toBeNull();
+    for (const name of [t('AiChatPage.notes_copy'), t('AiChatPage.notes_make_flashcards')]) {
+      const button = await block.getByRole('button', { name }).boundingBox();
+      expect(button).not.toBeNull();
+      // Wrapped, not painted past the card's right border.
+      expect((button?.x ?? 0) + (button?.width ?? 0)).toBeLessThanOrEqual(
+        (card?.x ?? 0) + (card?.width ?? 0) + 0.5,
+      );
+    }
+  });
+
+  test('a call that answers with an error is not labelled as notes written', async ({ page }) => {
+    await mockAiChatEntitled(page);
+    await stubAiChat(page, [
+      { type: 'start' },
+      { type: 'start-step' },
+      {
+        type: 'tool-input-available',
+        toolCallId: 'call-bad',
+        toolName: 'generate_notes',
+        input: { task: 'x', title: 'x', sections: [] },
+      },
+      {
+        type: 'tool-output-available',
+        toolCallId: 'call-bad',
+        output: { type: 'error', error: 'The notes have no sections and no summary.' },
+      },
+      { type: 'finish-step' },
+      { type: 'finish', finishReason: 'stop' },
+    ]);
+    await signIn(page, 'student');
+    await page.goto('/app/ai');
+    const input = page.getByPlaceholder(t('AiChatPage.input_placeholder'));
+    await input.fill('Make notes');
+    await input.press('Enter');
+
+    await expect(page.getByText('The notes could not be written')).toBeVisible();
+    await expect(page.getByText(/Wrote notes with 0 sections/)).toHaveCount(0);
+    await expect(page.getByRole('region', { name: NOTES.title })).toHaveCount(0);
+  });
 });
