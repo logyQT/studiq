@@ -48,6 +48,10 @@ fresh suffix into the key, so a re-run never sees a previous run's assignment.
 
 - Tabela: Uczeń, E-mail, Wynik, Status (Ocenione / Przesłane / W trakcie), Ukończono, Akcje (przycisk „Oceń”).
 - Brak ukończeń: „Żaden uczeń nie ukończył jeszcze tej kartkówki”.
+- Pod tabelą podejść: sekcja „Nie rozpoczęli (N)” ze wskazanymi uczniami bez żadnego podejścia (kolumny: Uczeń, E-mail, Grupy; „—” dla ucznia wskazanego bezpośrednio). Podejście w toku lub wygasłe liczy się jako rozpoczęte.
+- Po zamknięciu kartkówki (ręcznie lub po terminie) sekcja ma tytuł „Nie przystąpili (N)”.
+- Gdy nikogo nie brakuje, sekcja jest zwinięta i po rozwinięciu pokazuje „Wszyscy wskazani uczniowie rozpoczęli kartkówkę.”, a gdy kartkówka nie ma przypisanych uczniów: „Ta kartkówka nie ma teraz przypisanych uczniów.”.
+- Szkic, kartkówka anulowana i kartkówka bez organizacji: brak tej sekcji.
 
 ## Walk observations (shared app, pl)
 
@@ -55,8 +59,8 @@ fresh suffix into the key, so a re-run never sees a previous run's assignment.
   button in the header and a „Zobacz wyniki” action under „Akcje”; both link to
   `/edu/assignments/<id>/results`.
 - The results page is headed „Wyniki” with the subtitle „Wyniki uczniów i status
-  ukończenia”, a „Powrót do kartkówki” link, and one table with exactly the case's
-  six columns in order: Uczeń, E-mail, Wynik, Status, Ukończono, Akcje.
+  ukończenia”, a „Powrót do kartkówki” link, and the attempts table with exactly the
+  case's six columns in order: Uczeń, E-mail, Wynik, Status, Ukończono, Akcje.
 - With no attempt yet the table body is the single cell
   „Żaden uczeń nie ukończył jeszcze tej kartkówki” — the case's empty-state copy.
 - After the targeted student submits a correct answer the row shows „QA student”
@@ -72,12 +76,19 @@ fresh suffix into the key, so a re-run never sees a previous run's assignment.
   creates. „Przesłane” needs a served open item still waiting for a grade and
   „W trakcie” a running attempt; neither is what „SC ukończył kartkówkę” provides, so
   the test asserts the empty state and the completed row, not extra fixtures.
-- The results list is cached per assignment for the session (`useApiQuery`
-  `staleTime: Infinity`), so a teacher who opens the screen before the student
-  finishes sees the empty state until the page is reloaded. The spec reloads after
-  the student submits (a tester would refresh); in-app invalidation after grading is
-  the separate #168 regression (`__tests__/e2e/teacher-assignment-grading-results.spec.ts`).
 - The behavior matches the case exactly; no defect to report.
+
+## Data freshness (from the code, not from a walk)
+
+The results query sets `staleTime: 0` (#1340), so every visit to the page, and a
+return to the window, reads the results again. A page that stays open and focused
+does not update by itself. The spec reloads the open page after the student submits.
+The in-app return is covered by
+`__tests__/e2e/teacher-assignment-grading-results.spec.ts`, which also covers the
+invalidation after grading (#168).
+
+The walk observations above are older than the not-started section (#1340) and do
+not describe it.
 
 ## Test
 

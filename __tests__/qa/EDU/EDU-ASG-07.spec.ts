@@ -286,8 +286,8 @@ test.describe('@case:EDU-ASG-07 @area:EDU @prio:P2 assignment results', () => {
     }
 
     // --- Expected result: the completed student's row ------------------------
-    // `useApiQuery` keeps the empty list cached for the whole session, so a fresh
-    // load is how a teacher sees a completion that happened meanwhile.
+    // A page that stays open does not update by itself (the results query reads again
+    // on a visit or a return to the window), so the spec reloads it.
     await page.reload();
     await expect(page.getByText(COPY.empty, { exact: true })).toHaveCount(0);
 
