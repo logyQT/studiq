@@ -101,6 +101,14 @@ describe('MockStripeService', () => {
     vi.mocked(rules.getPlan).mockResolvedValue(success(plan));
   }
 
+  /** The catalogue a completion command re-derives its plan and price from. */
+  function mockCatalog(...plans: CatalogPlan[]) {
+    const byKey = new Map(plans.map((plan) => [plan.key, plan]));
+    vi.mocked(rules.getPlan).mockImplementation((key) =>
+      Promise.resolve(success(byKey.get(key) ?? null)),
+    );
+  }
+
   beforeEach(() => {
     vi.clearAllMocks();
     rules = {
@@ -341,6 +349,13 @@ describe('MockStripeService', () => {
   });
 
   describe('plan change completion (#1610)', () => {
+    const teamPlan: CatalogPlan = {
+      ...orgPlan,
+      key: 'team',
+      name: 'StudiQ Team',
+      priceMonthly: 9900,
+      sortOrder: 6,
+    };
     const hubPlan: CatalogPlan = {
       ...orgPlan,
       key: 'hub',
@@ -359,7 +374,7 @@ describe('MockStripeService', () => {
     };
 
     it('applies the target and records the paid difference once', async () => {
-      mockPlan(hubPlan);
+      mockCatalog(teamPlan, hubPlan);
 
       const result = await service.handleWebhook(changeEvent, AccountType.MANAGER, 'u-1');
 
@@ -378,7 +393,7 @@ describe('MockStripeService', () => {
     });
 
     it('keeps a replay idempotent and re-applies the same absolute plan', async () => {
-      mockPlan(hubPlan);
+      mockCatalog(teamPlan, hubPlan);
       vi.mocked(payments.record).mockResolvedValueOnce(
         success({
           outcome: 'duplicate',
@@ -393,7 +408,7 @@ describe('MockStripeService', () => {
     });
 
     it('refuses a session id that already names another purchase, before any write', async () => {
-      mockPlan(hubPlan);
+      mockCatalog(teamPlan, hubPlan);
       vi.mocked(payments.record).mockResolvedValueOnce(
         success({
           outcome: 'duplicate',
@@ -407,22 +422,22 @@ describe('MockStripeService', () => {
       expect(entitlements.applyPlan).not.toHaveBeenCalled();
     });
 
-    it('applies a zero-delta change without a payment row', async () => {
-      mockPlan(hubPlan);
+    it('applies a zero-delta decrease without a payment row', async () => {
+      mockCatalog(teamPlan, hubPlan);
 
       const result = await service.handleWebhook(
-        { ...changeEvent, kind: 'plan_change', amount: 0 },
+        { ...changeEvent, plan_id: 'team', from_plan_id: 'hub', amount: 0 },
         AccountType.MANAGER,
         'u-1',
       );
 
       expect(result).toEqual(success(undefined));
       expect(payments.record).not.toHaveBeenCalled();
-      expect(entitlements.applyPlan).toHaveBeenCalledWith({ type: 'org', orgId: 'org-1' }, 'hub');
+      expect(entitlements.applyPlan).toHaveBeenCalledWith({ type: 'org', orgId: 'org-1' }, 'team');
     });
 
     it('applies a personal plan change through the user owner', async () => {
-      mockPlan(studentPlan);
+      mockCatalog(freeStudentPlan, studentPlan);
 
       const result = await service.handleWebhook(
         {
@@ -431,7 +446,7 @@ describe('MockStripeService', () => {
           plan_id: 'plus',
           kind: 'plan_change',
           from_plan_id: 'free',
-          amount: 1999,
+          amount: 999,
         },
         AccountType.STUDENT,
         'u-1',
@@ -440,8 +455,57 @@ describe('MockStripeService', () => {
       expect(result).toEqual(success(undefined));
       expect(entitlements.applyPlan).toHaveBeenCalledWith({ type: 'user', userId: 'u-1' }, 'plus');
       expect(payments.record).toHaveBeenCalledWith(
-        expect.objectContaining({ organizationId: null, amount: 1999, sessionId: 's-change-user' }),
+        expect.objectContaining({ organizationId: null, amount: 999, sessionId: 's-change-user' }),
       );
+    });
+
+    it('rejects a difference below the catalogue delta', async () => {
+      mockCatalog(teamPlan, hubPlan);
+
+      const result = await service.handleWebhook(
+        { ...changeEvent, amount: 19999 },
+        AccountType.MANAGER,
+        'u-1',
+      );
+
+      expect(result).toEqual(failure('BAD_REQUEST'));
+      expect(payments.record).not.toHaveBeenCalled();
+      expect(entitlements.applyPlan).not.toHaveBeenCalled();
+    });
+
+    it('rejects a change to the plan it is already on', async () => {
+      mockCatalog(teamPlan, hubPlan);
+
+      const result = await service.handleWebhook(
+        { ...changeEvent, plan_id: 'hub', from_plan_id: 'hub', amount: 0 },
+        AccountType.MANAGER,
+        'u-1',
+      );
+
+      expect(result).toEqual(failure('BAD_REQUEST'));
+      expect(payments.record).not.toHaveBeenCalled();
+      expect(entitlements.applyPlan).not.toHaveBeenCalled();
+    });
+
+    it('rejects a change without the plan it moved from', async () => {
+      mockCatalog(teamPlan, hubPlan);
+
+      const result = await service.handleWebhook(
+        {
+          type: 'checkout.session.completed',
+          session_id: 's-no-from',
+          plan_id: 'hub',
+          org_id: 'org-1',
+          kind: 'plan_change',
+          amount: 20000,
+        },
+        AccountType.MANAGER,
+        'u-1',
+      );
+
+      expect(result).toEqual(failure('BAD_REQUEST'));
+      expect(payments.record).not.toHaveBeenCalled();
+      expect(entitlements.applyPlan).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -449,7 +513,7 @@ describe('MockStripeService', () => {
       ['fractional', 19.99],
       ['over the int4 limit', 2_147_483_648],
     ])('rejects a %s difference', async (_label, amount) => {
-      mockPlan(hubPlan);
+      mockCatalog(teamPlan, hubPlan);
 
       const result = await service.handleWebhook(
         { ...changeEvent, amount },

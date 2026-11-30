@@ -80,7 +80,7 @@ async function readOrganization(page: Page, orgId: string): Promise<Organization
   return (await json<{ data: OrganizationDetail }>(response)).data;
 }
 
-test.describe('@case:BIL-10 @area:BIL @prio:P1 organization plan downgrade', () => {
+test.describe('@case:BIL-10 @area:BIL @prio:P2 organization plan downgrade', () => {
   test('drops Hub to Team for free and says the simulation applies it now', async ({ page }) => {
     test.setTimeout(180_000);
 

@@ -187,16 +187,36 @@ describe('BillingService.getSubscription', () => {
         priceMonthly: 999,
         currency: 'PLN',
         canManagePortal: false,
-        canChangePlan: true,
+        canChangePlan: false,
         canCancel: false,
         hostedInvoiceUrl: null,
       }),
     );
     // The mock has no billing row, no hosted invoice and no hosted portal; a
-    // plan change is the one provider action it can walk.
+    // plan change is the one provider action it can walk, and only on the
+    // surface that owns the plan: this member's organization surface resolves a
+    // personal owner, so the change would fail the plan-family rule.
     expect(reads.findSubscription).not.toHaveBeenCalled();
     expect(reads.findLatestHostedInvoiceUrl).not.toHaveBeenCalled();
     expect(repository.getPlan).not.toHaveBeenCalled();
+  });
+
+  it('offers the mock plan change on the caller’s personal surface', async () => {
+    gateway = createGateway('mock');
+    service = new BillingService(gateway, repository, reads, plans);
+
+    const result = await service.getSubscription(studentCtx, true);
+
+    expect(result).toMatchObject({ success: true, data: { canChangePlan: true } });
+  });
+
+  it('offers the mock plan change to the organization owner', async () => {
+    gateway = createGateway('mock');
+    service = new BillingService(gateway, repository, reads, plans);
+
+    const result = await service.getSubscription(managerCtx);
+
+    expect(result).toMatchObject({ success: true, data: { canChangePlan: true } });
   });
 
   it('marks a free mock plan as free', async () => {

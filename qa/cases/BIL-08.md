@@ -17,7 +17,7 @@ warstwa organizacji się nie zmienia.
 
 ## Seed (QA-suite tenant)
 
-- **Tenant key**: `tenantKey('qa/cases/BIL-08.md', 'BIL-08 downgrading an individual plan', 'qa-shared')`
+- **Tenant key**: `tenantKey('qa/cases/BIL-08.md', 'BIL-08#<run>', 'qa-shared')`
   plus a per-run suffix (`--fresh`).
 - **Profil**: `__tests__/qa/profiles/BIL-08.json` —
   `{"profile": "content", "personalPlan": "pro"}`. Student pod testem ma plan

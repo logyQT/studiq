@@ -75,15 +75,16 @@ function render(
 }
 
 describe('PlanChangeDialog', () => {
-  it('shows the current plan, the target plan, the amount due today and the effective date', () => {
+  it('shows the current plan, the target plan and the amount due today', () => {
     const markup = render({ status: 'ready', preview });
 
     expect(markup).toContain('StudiQ Ace');
     expect(markup).toContain('StudiQ Max');
     expect(markup).toContain(en.BillingPage.plan_change_amount);
     expect(markup).toContain('39.99');
-    expect(markup).toContain(en.BillingPage.plan_change_effective);
-    expect(markup).toContain('01/15/2027');
+    // An upgrade always starts today, so the date row adds nothing.
+    expect(markup).not.toContain(en.BillingPage.plan_change_effective);
+    expect(markup).not.toContain('01/15/2027');
   });
 
   it('presents a seat decrease as no charge, with the seats kept until the renewal', () => {
@@ -158,12 +159,30 @@ describe('PlanChangeDialog', () => {
         direction: 'downgrade',
         amountDue: 0,
         effectiveAt: new Date(Date.now() - 1_000).toISOString(),
+        simulated: true,
       },
     });
 
     expect(markup).toContain(en.BillingPage.plan_change_mock_applies_now);
     expect(markup).not.toContain(en.BillingPage.plan_change_keep_until.split('{plan}').at(0));
     expect(markup).not.toContain(en.BillingPage.plan_change_effective);
+  });
+
+  it('never labels a real downgrade a simulation, even when its date has passed', () => {
+    // A past-due subscription has a `current_period_end` in the past; the date
+    // alone must not claim the provider is simulated.
+    const markup = render({
+      status: 'ready',
+      preview: {
+        ...preview,
+        direction: 'downgrade',
+        amountDue: 0,
+        effectiveAt: new Date(Date.now() - 86_400_000).toISOString(),
+      },
+    });
+
+    expect(markup).not.toContain(en.BillingPage.plan_change_mock_applies_now);
+    expect(markup).toContain(en.BillingPage.plan_change_keep_until.split('{plan}').at(0));
   });
 
   it('says an upgrade credits the rest of the period and offers to pay', () => {

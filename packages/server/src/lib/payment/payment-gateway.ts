@@ -221,6 +221,12 @@ export interface ChangePlanPreview {
   /** A pending scheduled change this one replaces, when the subscription has one. */
   replacesPendingPlanKey: string | null;
   /**
+   * True when the simulated provider produced this preview. The dialog labels a
+   * simulation from this flag, never from the date: a real downgrade on a
+   * past-due subscription also has a date that has already passed.
+   */
+  simulated?: boolean;
+  /**
    * True when a subscription schedule owns the subscription and Stripe refuses
    * the preview. The dialog must offer "Keep current plan", not Confirm.
    */

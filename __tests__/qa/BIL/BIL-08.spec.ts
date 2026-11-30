@@ -85,7 +85,7 @@ async function signOut(page: Page): Promise<void> {
   expect(response.status(), 'POST /api/v1/auth/logout').toBe(200);
 }
 
-test.describe('@case:BIL-08 @area:BIL @prio:P1 individual plan downgrade', () => {
+test.describe('@case:BIL-08 @area:BIL @prio:P2 individual plan downgrade', () => {
   test('drops Pro to Plus for free and says the simulation applies it now', async ({ page }) => {
     test.setTimeout(180_000);
 

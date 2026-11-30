@@ -297,6 +297,7 @@ describe('MockPaymentGateway', () => {
       targetPlanKey: 'pro',
       amountDue: 2000,
       currency: 'PLN',
+      simulated: true,
       resumesAtPeriodEnd: false,
       replacesPendingPlanKey: null,
       blockedBySchedule: false,

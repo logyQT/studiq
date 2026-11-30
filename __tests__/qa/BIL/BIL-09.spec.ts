@@ -24,7 +24,8 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *
  * Acceptance points:
  * 1. The dialog names Team → Hub, asks 200,00 zł today, says the rest of the
- *    period is already paid and credited, and offers „Zapłać i zmień plan”.
+ *    period is already paid so only the difference is due, and offers
+ *    „Zapłać i zmień plan”.
  * 2. Confirming opens `/checkout?kind=plan_change&plan_id=hub&from=team&amount=20000`
  *    with the target organization, the summary „StudiQ Team → StudiQ Hub” and
  *    200,00 zł, and the simulated-payment warning.
@@ -59,7 +60,7 @@ const COPY = {
   amount: 'Do zapłaty dziś',
   team: 'StudiQ Team',
   hub: 'StudiQ Hub',
-  credited: 'Pozostały okres masz już opłacony i jest zaliczany na tę zmianę.',
+  credited: 'Pozostały okres masz już opłacony, więc płacisz tylko różnicę.',
   payAndSwitch: 'Zapłać i zmień plan',
   summary: 'Podsumowanie zamówienia',
   total: 'Razem',

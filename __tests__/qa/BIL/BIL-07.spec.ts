@@ -25,7 +25,8 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *
  * Acceptance points:
  * 1. The dialog names Plus → Pro, asks 20,00 zł today, says the rest of the
- *    period is already paid and credited, and offers „Zapłać i zmień plan”.
+ *    period is already paid so only the difference is due, and offers
+ *    „Zapłać i zmień plan”.
  * 2. Confirming opens `/checkout?kind=plan_change&plan_id=pro&from=plus&amount=2000`
  *    with the simulated-payment warning and a summary „StudiQ Plus → StudiQ Pro”
  *    for 20,00 zł.
@@ -52,13 +53,12 @@ const CARD = {
 } as const;
 
 const COPY = {
-  title: 'Zmiana planu',
   currentPlan: 'Obecny plan',
   targetPlan: 'Nowy plan',
   amount: 'Do zapłaty dziś',
   plus: 'StudiQ Plus',
   pro: 'StudiQ Pro',
-  credited: 'Pozostały okres masz już opłacony i jest zaliczany na tę zmianę.',
+  credited: 'Pozostały okres masz już opłacony, więc płacisz tylko różnicę.',
   payAndSwitch: 'Zapłać i zmień plan',
   summary: 'Podsumowanie zamówienia',
   total: 'Razem',

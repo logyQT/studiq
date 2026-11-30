@@ -16,7 +16,7 @@ planu organizacji i brak wpływu na plan osobisty managera.
 
 ## Seed (QA-suite tenant)
 
-- **Tenant key**: `tenantKey('qa/cases/BIL-09.md', 'BIL-09 upgrading an organization plan', 'qa-shared')`
+- **Tenant key**: `tenantKey('qa/cases/BIL-09.md', 'BIL-09#<run>', 'qa-shared')`
   plus a per-run suffix (`--fresh`).
 - **Profil**: `__tests__/qa/profiles/BIL-09.json` —
   `{"profile": "content", "plan": "team"}`. Organizacja startuje na `team`

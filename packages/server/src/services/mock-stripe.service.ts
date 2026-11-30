@@ -224,6 +224,11 @@ export class MockStripeService {
    * assignment and apply path as a purchase, but the history row carries the
    * difference the preview asked for rather than the target's monthly price.
    *
+   * The form names the plan it moved from and the difference it paid, and both
+   * come from the browser. The mock therefore re-derives them from the
+   * catalogue: a forged amount cannot record a payment the preview never asked
+   * for, and a change to the plan it is already on is refused.
+   *
    * The simulated provider keeps no renewal boundary, so a decrease reaches
    * this command with `amount: 0` and applies at once. A replay of the same
    * session is a no-op that re-applies the absolute entitlement, and a session
@@ -241,6 +246,15 @@ export class MockStripeService {
 
     const target = await this.resolvePlanEvent(event, accountType, userId);
     if (isFailure(target)) return target;
+
+    if (!event.from_plan_id) return failure('BAD_REQUEST');
+    const fromResult = await this.rules.getPlan(event.from_plan_id);
+    if (isFailure(fromResult)) return fromResult;
+    const from = fromResult.data;
+    if (!from || from.key === target.data.plan.key) return failure('BAD_REQUEST');
+    if (amount !== Math.max(0, target.data.plan.priceMonthly - from.priceMonthly)) {
+      return failure('BAD_REQUEST');
+    }
 
     return this.recordAndApplyPlan({
       ...target.data,

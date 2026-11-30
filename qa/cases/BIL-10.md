@@ -16,7 +16,7 @@ to, że plan osobisty managera się nie zmienia.
 
 ## Seed (QA-suite tenant)
 
-- **Tenant key**: `tenantKey('qa/cases/BIL-10.md', 'BIL-10 downgrading an organization plan', 'qa-shared')`
+- **Tenant key**: `tenantKey('qa/cases/BIL-10.md', 'BIL-10#<run>', 'qa-shared')`
   plus a per-run suffix (`--fresh`).
 - **Profil**: `__tests__/qa/profiles/BIL-10.json` —
   `{"profile": "content", "plan": "hub"}`. Organizacja startuje na `hub`,

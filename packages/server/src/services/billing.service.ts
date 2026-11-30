@@ -458,13 +458,20 @@ export class BillingService {
       hostedInvoiceUrl: null,
     };
 
+    const owner = ownerFromContext(ctx, personal);
+
     if (this.gateway.driver === 'mock') {
       // The simulation owns no provider subscription, but its plan changes are
       // walkable, so the card offers them. There is no portal and no cancel.
-      return success({ ...base, canChangePlan: selectedPlan !== null });
+      // The organization surface is only for its owner: a member without
+      // `org.billing.manage` resolves a personal owner there, and the change
+      // then fails the plan-family rule, so offering it would be a dead end.
+      return success({
+        ...base,
+        canChangePlan: selectedPlan !== null && (personal || owner.type === 'org'),
+      });
     }
 
-    const owner = ownerFromContext(ctx, personal);
     const subscriptionResult = await this.reads.findSubscription(owner, this.gateway.livemode);
     if (isFailure(subscriptionResult)) return subscriptionResult;
 

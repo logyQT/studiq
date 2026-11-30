@@ -16,7 +16,7 @@ a plan zmienia się dopiero po tej płatności (#1610). Ten przypadek sprawdza c
 
 ## Seed (QA-suite tenant)
 
-- **Tenant key**: `tenantKey('qa/cases/BIL-07.md', 'BIL-07 upgrading an individual plan', 'qa-shared')`
+- **Tenant key**: `tenantKey('qa/cases/BIL-07.md', 'BIL-07#<run>', 'qa-shared')`
   plus a per-run suffix (`--fresh`).
 - **Profil**: `__tests__/qa/profiles/BIL-07.json` —
   `{"profile": "content", "personalPlan": "plus"}`. Student pod testem ma plan

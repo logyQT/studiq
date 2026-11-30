@@ -200,8 +200,10 @@ export class MockPaymentGateway implements PaymentGateway {
         amountDue: Math.max(0, input.targetAmount - input.currentAmount),
         currency: input.currency,
         // The simulation applies a decrease immediately, so the dialog says
-        // "applies now" rather than naming a renewal that does not exist.
+        // "applies now" rather than naming a renewal that does not exist. The
+        // dialog labels the simulation from this flag, not from the date.
         effectiveAt: new Date().toISOString(),
+        simulated: true,
         resumesAtPeriodEnd: false,
         replacesPendingPlanKey: null,
         blockedBySchedule: false,

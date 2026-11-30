@@ -98,9 +98,15 @@ export function PlanChangeDialog({
   // difference today, so it needs no dated rule.
   const planDowngrade = settlement === 'plan' && preview?.direction === 'downgrade';
   const planUpgrade = settlement === 'plan' && preview?.direction === 'upgrade';
-  const immediatePlanDowngrade =
-    planDowngrade && new Date(preview.effectiveAt).getTime() <= Date.now();
-  const datedPlanDowngrade = planDowngrade && !immediatePlanDowngrade;
+  // The simulation is stated by the provider, never inferred from the date: a
+  // real downgrade on a past-due subscription also has a date already passed.
+  const simulated = preview?.simulated === true;
+  const datedPlanDowngrade = planDowngrade && !simulated;
+  // A date row that states "today" adds nothing: an upgrade always starts
+  // today, and the simulation applies at once.
+  const effectiveAtIsNow =
+    preview !== null && new Date(preview.effectiveAt).getTime() <= Date.now();
+  const showEffectiveRow = !planDowngrade && !planUpgrade && !effectiveAtIsNow;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -140,7 +146,7 @@ export function PlanChangeDialog({
                   : t('plan_change_no_charge')}
               </span>
             </div>
-            {!planDowngrade && (
+            {showEffectiveRow && (
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">{t('plan_change_effective')}</span>
                 <span className="font-medium">{formatDate(state.preview.effectiveAt, locale)}</span>
@@ -154,7 +160,7 @@ export function PlanChangeDialog({
                 })}
               </p>
             )}
-            {immediatePlanDowngrade && (
+            {planDowngrade && simulated && (
               <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground">
                 {t('plan_change_mock_applies_now')}
               </p>
