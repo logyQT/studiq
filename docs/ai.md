@@ -180,9 +180,10 @@ To add a command: add an entry to `SLASH_COMMANDS`, add its two message keys in 
 `/tutor [topic or text]` starts a tutoring session (#1148): one question at a time over the material, each answer graded, a
 closing summary after `TUTOR_QUESTIONS` (5). There is **no mode field in the request and no server-side state**: a session is
 what the stored transcript says. It starts at the last user message that begins with `/tutor`, and its progress is the number of
-`ask_user` calls the assistant has made since (`tutorSessionOf`). A retry (`regenerate()` re-sends the transcript with no
-options) or a reload lands in the same session at the same question, which a body-only field would lose. A later `/tutor`
-starts a new session.
+assistant turns since (`tutorSessionOf`): one turn grades an answer and puts the next question, whether or not the model calls
+`ask_user` for it. A retry (`regenerate()` re-sends the transcript with no options) lands in the same session at the same
+question, which a body-only field would lose. The chat itself is client-only (`useChat`, no persistence), so a page reload
+starts from the greeting and drops the session with the rest of the transcript. A later `/tutor` starts a new session.
 
 - The route uses `tutorSystemPrompt` (the shared base and rules, not the flashcard, note and question paths) plus
   `tutorInstruction(session)` for this turn, and `activeTools` limits the model to `ask_user` and `evaluate_quality`.

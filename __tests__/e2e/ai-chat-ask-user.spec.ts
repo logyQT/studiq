@@ -51,6 +51,7 @@ test.describe('AI chat ask_user question (#1618)', () => {
     await expect(page.getByRole('button', { name: 'Prophase' })).toBeVisible();
     // The learner answers with an option or in the composer, which stays available.
     await expect(input).toBeVisible();
-    await expect(page.getByText(/Asking you a question/)).toHaveCount(0);
+    // Neither the running label nor the completed one of the hidden trace row is on the page.
+    await expect(page.getByText(/Asking you a question|ask_user completed/)).toHaveCount(0);
   });
 });
