@@ -28,7 +28,7 @@ The route stores `{ conversationId, requestContext }` in `AsyncLocalStorage` for
 | ------------------------------------------------------- | --------------------------------------------------------------------- |
 | `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`    | Entry point: auth, entitlement, rate limit, budget, `streamText`      |
 | `packages/server/src/agents/system.ts`                  | Agent Q system prompt                                                 |
-| `packages/server/src/agents/tools/generic/*.tool.ts`    | The eight registered tools                                            |
+| `packages/server/src/agents/tools/generic/*.tool.ts`    | The nine registered tools                                             |
 | `packages/server/src/agents/tools/generic/url-guard.ts` | SSRF guard used by `webfetch`                                         |
 | `packages/server/src/ai/model.ts`                       | The single chat model and the `x-opencode-session` header             |
 | `packages/server/src/lib/conversation-context.ts`       | `AsyncLocalStorage` for conversation id and `RequestContext`          |
@@ -45,7 +45,7 @@ The route stores `{ conversationId, requestContext }` in `AsyncLocalStorage` for
 
 ## Tools
 
-The chat route registers these eight tools:
+The chat route registers these nine tools:
 
 | Tool                  | Behavior                                                                          | Side effect     |
 | --------------------- | --------------------------------------------------------------------------------- | --------------- |
@@ -56,6 +56,7 @@ The chat route registers these eight tools:
 | `evaluate_quality`    | No-op placeholder: always returns `{ passed: true }`.                             | Trace row       |
 | `generate_flashcards` | Validates cards with `parseFlashcards()` and returns them.                        | Trace row       |
 | `generate_notes`      | Validates notes with `parseNotes()` and returns them (copy-only, nothing stored). | Trace row       |
+| `generate_questions`  | Validates each question with `TransferQuestionSchema` and returns the valid ones. | Trace row       |
 | `finish`              | Returns chat text or the final flashcard list. Stops the stream.                  | Trace row       |
 
 ### Study notes (`generate_notes`)
@@ -76,6 +77,12 @@ there. The raw tool call is hidden once it succeeded and stays visible while it 
 
 `ChatMessage.result.type` is the union `ChatResultType` (`'flashcards' | 'notes'`); a new kind of
 result is a new member, so the renderer cannot miss it.
+
+### Study questions (`generate_questions`)
+
+The model writes the questions in the tool call (`type` `mcq` / `true_false` / `open`, `content`, `answers`, `explanation`, `modelAnswer`, `topics`). The tool validates **each** question with `TransferQuestionSchema`, the same schema the bank import uses, so the per-type rules (mcq: 2+ options and 1+ correct; true/false: exactly two options and one correct; open: no options) and the authoring rules of #1173 (an explanation that teaches, never names or quotes an option; a model answer for open items) apply to AI questions exactly as to hand-written ones. The payload has no `bankId` and no difficulty (the column no longer exists).
+
+The tool answers `{ type: 'questions', questions, dropped, issues }` with the questions that passed and, for those that did not, `{ question, field, code }` so the model can rewrite them; when none passes it answers `{ type: 'error' }`. Nothing is saved by the tool: the user reviews the questions and saves them into a bank through the existing import endpoint (`POST /api/v1/questions/banks/:id/import`), so permission checks and plan limits are the endpoint's.
 
 ### Design rule: tools never touch the database
 
