@@ -50,6 +50,15 @@ const notesTurn = [
 const SAVE_DECK = /Save \d+ cards as deck|Zapisz \d+ fiszk\S* jako talię/i;
 const SAVED = /Saved \d+ cards to deck|Zapisano \d+ fiszk\S* do talii/i;
 
+/** The transcript row of a notes call that failed: honest label, error icon, no success check. */
+async function expectFailedNotesRow(page: Page) {
+  const row = page.getByRole('button', { name: /The notes could not be written/ });
+  await expect(row).toBeVisible();
+  await expect(row.locator('svg.lucide-check')).toHaveCount(0);
+  await expect(row.locator('svg.text-destructive')).toHaveCount(1);
+  await expect(page.getByText(/Wrote notes with 0 sections/)).toHaveCount(0);
+}
+
 /** Opens the chat, asks for notes and waits for the block the stubbed turn produces. */
 async function askForNotes(page: Page) {
   await mockAiChatEntitled(page);
@@ -192,8 +201,36 @@ test.describe('AI chat study notes (#1147)', () => {
     await input.fill('Make notes');
     await input.press('Enter');
 
-    await expect(page.getByText('The notes could not be written')).toBeVisible();
-    await expect(page.getByText(/Wrote notes with 0 sections/)).toHaveCount(0);
+    await expectFailedNotesRow(page);
+    await expect(page.getByRole('region', { name: NOTES.title })).toHaveCount(0);
+  });
+
+  test('a call whose arguments never arrived is not labelled as notes written', async ({
+    page,
+  }) => {
+    await mockAiChatEntitled(page);
+    // The truncated arguments case the PR body names: the SDK reports it as `tool-input-error`,
+    // which the transcript receives as an `output-error` part with no output at all.
+    await stubAiChat(page, [
+      { type: 'start' },
+      { type: 'start-step' },
+      {
+        type: 'tool-input-error',
+        toolCallId: 'call-truncated',
+        toolName: 'generate_notes',
+        input: '{"task":"photosynthesis","sections":[',
+        errorText: 'Invalid input for tool generate_notes: Unexpected end of JSON input',
+      },
+      { type: 'finish-step' },
+      { type: 'finish', finishReason: 'stop' },
+    ]);
+    await signIn(page, 'student');
+    await page.goto('/app/ai');
+    const input = page.getByPlaceholder(t('AiChatPage.input_placeholder'));
+    await input.fill('Make notes');
+    await input.press('Enter');
+
+    await expectFailedNotesRow(page);
     await expect(page.getByRole('region', { name: NOTES.title })).toHaveCount(0);
   });
 });

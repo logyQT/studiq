@@ -170,6 +170,15 @@ function toolLabel(toolName: string): string {
   return labels[toolName] || `🛠️ Using ${toolName}...`;
 }
 
+const TOOL_ERROR_LABELS: Record<string, string> = {
+  generate_notes: '❌ The notes could not be written',
+  generate_questions: '❌ The questions could not be written',
+};
+
+function toolErrorLabel(toolName: string): string {
+  return TOOL_ERROR_LABELS[toolName] ?? `❌ ${toolName} failed`;
+}
+
 function toolResultLabel(toolName: string, output: unknown): string {
   const o = isRecord(output) ? output : undefined;
   switch (toolName) {
@@ -186,21 +195,21 @@ function toolResultLabel(toolName: string, output: unknown): string {
     case 'generate_flashcards':
       return `📇 Generated ${countOf(o?.flashcards)} flashcards`;
     case 'generate_notes':
-      return o?.type === 'error'
-        ? '❌ The notes could not be written'
-        : `📝 Wrote notes with ${countOf(o?.sections)} sections`;
+      return `📝 Wrote notes with ${countOf(o?.sections)} sections`;
     case 'generate_questions':
-      return o?.type === 'error'
-        ? '❌ The questions could not be written'
-        : `❓ Wrote ${countOf(o?.questions)} questions`;
+      return `❓ Wrote ${countOf(o?.questions)} questions`;
     default:
       return `🏁 ${toolName} completed`;
   }
 }
 
-function toolStateToStatus(state: string): 'running' | 'complete' {
+/**
+ * `output-error` (a truncated or rejected call) and a tool's own `{ type: 'error' }` are failures.
+ */
+function toolCallStatus(state: string, output: unknown): 'running' | 'complete' | 'error' {
   if (state === 'input-streaming' || state === 'input-available') return 'running';
-  return 'complete';
+  if (state === 'output-error') return 'error';
+  return isRecord(output) && output.type === 'error' ? 'error' : 'complete';
 }
 
 export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAiChatReturn {
@@ -289,7 +298,7 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
         if (part.type.startsWith('tool-')) {
           const toolName = part.type.slice(5);
           const state = part.state || 'output-available';
-          const toolStatus = toolStateToStatus(state);
+          const toolStatus = toolCallStatus(state, part.output);
           const input = part.input;
 
           mapped.push({
@@ -298,9 +307,11 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
             content: '',
             toolName,
             label:
-              toolStateToStatus(state) !== 'complete'
+              toolStatus === 'running'
                 ? toolLabel(toolName)
-                : toolResultLabel(toolName, part.output),
+                : toolStatus === 'error'
+                  ? toolErrorLabel(toolName)
+                  : toolResultLabel(toolName, part.output),
             args: input,
             toolResult: state === 'output-available' ? part.output : undefined,
             status: toolStatus,
