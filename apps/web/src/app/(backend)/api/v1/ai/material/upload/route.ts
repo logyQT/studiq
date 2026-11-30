@@ -1,12 +1,28 @@
-import { AppError } from '@studiq/server/lib/errors';
 import { requireEntitlement } from '@studiq/server/lib/entitlements';
-import { handleApiError, toNextResponse } from '@studiq/server/lib/http-utils';
+import { AppError } from '@studiq/server/lib/errors';
+import { toNextResponse } from '@studiq/server/lib/http-utils';
 import { MATERIAL_MAX_BYTES, processMaterial } from '@studiq/server/lib/ai/material';
 import { withAuth } from '@studiq/server/lib/with-auth';
 import type { NextRequest } from 'next/server';
 
 /** Room for the multipart framing around a file at the cap. */
 const FRAMING_BYTES = 64 * 1024;
+
+/**
+ * The file of the multipart request, or the `AppError` that `withAuth` answers with: 413 when the
+ * request is over the cap (judged from `Content-Length` before the body is buffered into a form,
+ * and again on the file itself), 400 when it is not a form or carries no file.
+ */
+async function attachedFile(req: NextRequest): Promise<File> {
+  const declared = Number(req.headers.get('content-length') ?? 0);
+  if (declared > MATERIAL_MAX_BYTES + FRAMING_BYTES) throw new AppError('PAYLOAD_TOO_LARGE');
+
+  const form = await req.formData().catch(() => null);
+  const file = form?.get('file');
+  if (!(file instanceof File)) throw new AppError('BAD_REQUEST');
+  if (file.size > MATERIAL_MAX_BYTES) throw new AppError('PAYLOAD_TOO_LARGE');
+  return file;
+}
 
 /**
  * `POST /api/v1/ai/material/upload` with a multipart `file` (#1153): the text of an attached file,
@@ -21,28 +37,11 @@ export async function POST(req: NextRequest) {
     // only spend a request.
     await requireEntitlement(ctx, 'ai.chat');
 
-    // Refuse an oversize request up front, before the body is buffered into a form.
-    const contentLength = Number(req.headers.get('content-length'));
-    if (Number.isFinite(contentLength) && contentLength > MATERIAL_MAX_BYTES + FRAMING_BYTES) {
-      return handleApiError(new AppError('PAYLOAD_TOO_LARGE'));
-    }
-
-    let formData: FormData;
-    try {
-      formData = await req.formData();
-    } catch (error) {
-      return handleApiError(error, 'BAD_REQUEST');
-    }
-
-    const file = formData.get('file');
-    if (!(file instanceof File)) {
-      return toNextResponse({ success: false, statusCode: 400, error: 'BAD_REQUEST' });
-    }
-    if (file.size > MATERIAL_MAX_BYTES) return handleApiError(new AppError('PAYLOAD_TOO_LARGE'));
-
+    const file = await attachedFile(req);
     const result = processMaterial(file.name, new Uint8Array(await file.arrayBuffer()));
+
     if ('error' in result) {
-      if (result.error === 'TOO_LARGE') return handleApiError(new AppError('PAYLOAD_TOO_LARGE'));
+      if (result.error === 'TOO_LARGE') throw new AppError('PAYLOAD_TOO_LARGE');
       return toNextResponse({
         success: false,
         statusCode: 422,
