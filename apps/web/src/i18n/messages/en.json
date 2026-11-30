@@ -689,6 +689,7 @@
     "quantity_label": "Seats",
     "price_per_seat": "Price per seat",
     "seat_count": "Seats",
+    "plan_change_row": "{from} → {to}",
     "seats_added": "+{count, plural, one {# seat} other {# seats}}"
   },
   "BillingSuccessPage": {
@@ -745,6 +746,7 @@
     "no_billing_account": "No billing account yet. Choose a plan to get started.",
     "invoice_link": "Invoice",
     "pending_change": "Scheduled change to {plan}",
+    "pending_change_dated": "You keep {current} until {date}. Then your plan changes to {plan}.",
     "change_plan_applied": "Your plan has been changed.",
     "change_plan_scheduled": "The plan change is scheduled for the end of the period.",
     "change_plan_failed": "Could not change the plan.",
@@ -778,12 +780,16 @@
     "plan_change_target": "New plan",
     "plan_change_amount": "Due today",
     "plan_change_no_charge": "No charge today",
+    "plan_change_keep_until": "You keep {plan} until {date}.",
+    "plan_change_mock_applies_now": "The plan changes now. This is a simulated payment.",
+    "plan_change_upgrade_credited": "The rest of the period is already paid, so you pay only the difference.",
     "plan_change_effective": "Effective from",
     "plan_change_resume_notice": "Your subscription is scheduled to cancel. This change resumes it and removes the cancellation.",
     "plan_change_replaces_schedule": "This change replaces your scheduled change to {plan}.",
     "plan_change_blocked_by_schedule": "You already have a scheduled change to {plan}. Keep your current plan before choosing another.",
     "plan_change_cancel": "Cancel",
     "plan_change_confirm": "Confirm change",
+    "plan_change_confirm_pay": "Pay and switch",
     "plan_change_seats_stay_until": "You keep these seats until {date}. No refund and no credit on the next invoice.",
     "plan_change_seats_applied_now": "The reduction applies now. You are not charged today.",
     "plan_change_seats_pay_today": "You pay for the added seats today. The next invoice bills the new count."

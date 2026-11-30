@@ -671,6 +671,7 @@
     "quantity_label": "Liczba miejsc",
     "price_per_seat": "Cena za miejsce",
     "seat_count": "Miejsca",
+    "plan_change_row": "{from} → {to}",
     "seats_added": "+{count, plural, one {# miejsce} other {# miejsc}}"
   },
   "BillingSuccessPage": {
@@ -727,6 +728,7 @@
     "no_billing_account": "Brak konta rozliczeniowego. Wybierz plan, aby rozpocząć.",
     "invoice_link": "Faktura",
     "pending_change": "Zaplanowana zmiana na {plan}",
+    "pending_change_dated": "Obecny plan {current} zachowujesz do {date}. Potem zmiana na {plan}.",
     "change_plan_applied": "Plan został zmieniony.",
     "change_plan_scheduled": "Zmiana planu zaplanowana na koniec okresu.",
     "change_plan_failed": "Nie udało się zmienić planu.",
@@ -760,12 +762,16 @@
     "plan_change_target": "Nowy plan",
     "plan_change_amount": "Do zapłaty dziś",
     "plan_change_no_charge": "Brak opłaty dziś",
+    "plan_change_keep_until": "Zachowujesz plan {plan} do {date}.",
+    "plan_change_mock_applies_now": "Plan zmienia się od razu. To symulacja płatności.",
+    "plan_change_upgrade_credited": "Pozostały okres masz już opłacony, więc płacisz tylko różnicę.",
     "plan_change_effective": "Obowiązuje od",
     "plan_change_resume_notice": "Twoja subskrypcja ma zaplanowane anulowanie. Ta zmiana ją wznawia i usuwa anulowanie.",
     "plan_change_replaces_schedule": "Ta zmiana zastępuje zaplanowaną zmianę na {plan}.",
     "plan_change_blocked_by_schedule": "Masz już zaplanowaną zmianę na {plan}. Zachowaj obecny plan, zanim wybierzesz inny.",
     "plan_change_cancel": "Anuluj",
     "plan_change_confirm": "Potwierdź zmianę",
+    "plan_change_confirm_pay": "Zapłać i zmień plan",
     "plan_change_seats_stay_until": "Zachowujesz te miejsca do {date}. Bez zwrotu i bez uznania na następnej fakturze.",
     "plan_change_seats_applied_now": "Zmniejszenie obowiązuje od razu. Nie pobieramy dziś opłaty.",
     "plan_change_seats_pay_today": "Za dodane miejsca płacisz dziś. Następna faktura rozliczy nową liczbę miejsc."

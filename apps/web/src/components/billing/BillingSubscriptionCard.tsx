@@ -301,6 +301,9 @@ export function BillingSubscriptionCard({
             {t('scheduled_cancellation', { date: formatDate(cancellationDate, locale) })}
           </p>
         ) : (
+          // A pending change states the same date below, so the renewal row
+          // would repeat it.
+          !view.pendingPlanKey &&
           period && (
             <div className="flex items-center justify-between text-sm">
               <span className="text-muted-foreground">{t(period.labelKey)}</span>
@@ -314,7 +317,13 @@ export function BillingSubscriptionCard({
         {view.pendingPlanKey && (
           <div className="space-y-2">
             <p className="text-sm text-muted-foreground">
-              {t('pending_change', { plan: planName(view.pendingPlanKey) })}
+              {view.currentPeriodEnd
+                ? t('pending_change_dated', {
+                    current: currentPlanName ?? '',
+                    plan: planName(view.pendingPlanKey),
+                    date: formatDate(view.currentPeriodEnd, locale),
+                  })
+                : t('pending_change', { plan: planName(view.pendingPlanKey) })}
             </p>
             {view.canChangePlan && (
               <Button
@@ -346,7 +355,7 @@ export function BillingSubscriptionCard({
           </a>
         )}
 
-        {!actions && (
+        {(!actions || view.provider === 'mock') && (
           <p className="text-sm text-muted-foreground">{t(noActionsMessageKey(view))}</p>
         )}
 
@@ -418,6 +427,7 @@ export function BillingSubscriptionCard({
           { label: t('plan_change_target'), value: targetPlanName },
         ]}
         replacedPlanName={replacedPlanName}
+        keptPlanName={currentPlanName ?? ''}
         applying={applying}
         onOpenChange={closePlanChange}
         onConfirm={confirmPlanChange}

@@ -1,4 +1,5 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
+import type { BillingReadRepository } from '@studiq/server/lib/payment/billing-read.repository';
 import type { ChangePlanPreview, PaymentGateway } from '@studiq/server/lib/payment/payment-gateway';
 import type {
   ActiveSubscription,
@@ -8,8 +9,13 @@ import type {
 } from '@studiq/server/lib/payment/stripe-repository';
 import { failure, success } from '@studiq/server/lib/service-result';
 import { BillingService } from '@studiq/server/services/billing.service';
+import type {
+  PlanInfo,
+  SubscriptionPlanService,
+} from '@studiq/server/services/subscription-plan.service';
 import { asJson } from '#test/helpers/json';
-import { firstCall } from '#test/mocks/recorded';
+import { asService } from '#test/helpers/service-double';
+import { firstCall, requiredValue } from '#test/mocks/recorded';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@studiq/server/lib/log', () => ({ log: vi.fn(), warn: vi.fn(), error: vi.fn() }));
@@ -135,6 +141,37 @@ function createGateway(driver: 'mock' | 'stripe' = 'stripe'): PaymentGateway {
   };
 }
 
+function planInfo(plan: CatalogPlan): PlanInfo {
+  return {
+    id: `plan-${plan.key}`,
+    key: plan.key,
+    name: plan.name,
+    description: null,
+    priceMonthly: plan.priceMonthly,
+    priceYearly: plan.priceMonthly * 10,
+    currency: plan.currency,
+    features: [],
+    limits: {},
+    sortOrder: plan.sortOrder,
+    visibility: plan.visibility,
+    billingMode: plan.billingMode,
+    salesChannels: plan.salesChannels,
+    isActive: plan.isActive,
+    scope: plan.scope,
+    selfServe: true,
+    seatEligible: false,
+    sources: [],
+  };
+}
+
+function createPlans(current: CatalogPlan | null) {
+  const read = current ? success(planInfo(current)) : failure('NOT_FOUND');
+  return asService<Pick<SubscriptionPlanService, 'getMyPlan' | 'getPersonalPlan'>>({
+    getMyPlan: vi.fn().mockResolvedValue(read),
+    getPersonalPlan: vi.fn().mockResolvedValue(read),
+  });
+}
+
 function createRepository(
   overrides: Partial<StripeBillingRepository> = {},
 ): StripeBillingRepository {
@@ -185,6 +222,8 @@ describe('BillingService.previewChange', () => {
       targetPriceId: 'price_ace',
       planName: 'StudiQ Ace',
       currency: 'PLN',
+      currentAmount: 999,
+      targetAmount: 2999,
       direction: 'upgrade',
       resume: false,
       pendingPlanKey: null,
@@ -256,14 +295,44 @@ describe('BillingService.previewChange', () => {
     expect(gateway.previewChange).not.toHaveBeenCalled();
   });
 
-  it('returns NOT_FOUND for the mock driver without reading a subscription', async () => {
-    const mockService = new BillingService(createGateway('mock'), repository);
+  it('previews a mock change from the effective plan read and the catalog, with no subscription row', async () => {
+    const mockGateway = createGateway('mock');
+    const mockService = new BillingService(
+      mockGateway,
+      repository,
+      asJson<BillingReadRepository>({}),
+      createPlans(requiredValue(CATALOG.spark, 'spark plan')),
+    );
+
+    const result = await mockService.previewChange(studentCtx, 'ace');
+
+    expect(result).toEqual(success(preview()));
+    expect(mockGateway.previewChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        customerId: '',
+        targetPriceId: '',
+        currentAmount: 999,
+        targetAmount: 2999,
+        direction: 'upgrade',
+      }),
+    );
+    expect(repository.findActiveSubscription).not.toHaveBeenCalled();
+    expect(repository.findCustomer).not.toHaveBeenCalled();
+    expect(repository.findListedPrice).not.toHaveBeenCalled();
+  });
+
+  it('returns NOT_FOUND in mock when the caller has no plan to change', async () => {
+    const mockService = new BillingService(
+      createGateway('mock'),
+      repository,
+      asJson<BillingReadRepository>({}),
+      createPlans(null),
+    );
 
     await expect(mockService.previewChange(studentCtx, 'ace')).resolves.toEqual({
       success: false,
       error: 'NOT_FOUND',
     });
-    expect(repository.findActiveSubscription).not.toHaveBeenCalled();
   });
 
   it('requires a mapped target price, like the confirmed change', async () => {

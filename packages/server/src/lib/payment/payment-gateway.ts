@@ -98,6 +98,10 @@ export interface ChangePlanSelection {
   planName: string;
   /** Uppercase ISO currency code of the catalog, e.g. `PLN`. */
   currency: string;
+  /** Current plan's monthly catalog amount, minor units. The mock preview uses it. */
+  currentAmount: number;
+  /** Target plan's monthly catalog amount, minor units. The mock preview uses it. */
+  targetAmount: number;
   direction: 'upgrade' | 'downgrade';
   /** The subscription has a scheduled cancellation; a confirmed change resumes it. */
   resume: boolean;
@@ -216,6 +220,12 @@ export interface ChangePlanPreview {
   resumesAtPeriodEnd: boolean;
   /** A pending scheduled change this one replaces, when the subscription has one. */
   replacesPendingPlanKey: string | null;
+  /**
+   * True when the simulated provider produced this preview. The dialog labels a
+   * simulation from this flag, never from the date: a real downgrade on a
+   * past-due subscription also has a date that has already passed.
+   */
+  simulated?: boolean;
   /**
    * True when a subscription schedule owns the subscription and Stripe refuses
    * the preview. The dialog must offer "Keep current plan", not Confirm.

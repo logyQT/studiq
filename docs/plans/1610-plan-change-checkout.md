@@ -82,10 +82,24 @@ must not touch the schedule or `pending_plan_key`.
 
 ## Mock
 
-`previewChange` answers `max(0, target − current)`; `changePlan` returns a
-`payment_required` Checkout URL for an increase and applies a decrease immediately;
-`MockStripeService` gains a `plan_change` event; the `/checkout` form gains a
-`kind=plan_change` branch. Labelled as a simulation.
+The simulation makes the flow walkable without a provider subscription:
+
+- `resolvePlanChange` reads the current plan from the same entitlement read the
+  billing page uses (`/me/personal-plan` or `/me/plan`) instead of a
+  `billing_subscriptions` row, and skips the customer and Price lookups. The
+  owner authority, the plan family, the assignment rule and the direction
+  agreement are the real ones.
+- `previewChange` answers `max(0, target − current)` from the catalog monthly
+  amounts: no proration, because there is no paid period to prorate.
+- `changePlan` returns a `payment_required` Checkout URL for an increase. The
+  form gains a `kind=plan_change` branch, and `MockStripeService` gains a
+  `plan_change` event that applies the target and records the difference as one
+  `payments` row keyed by the session id. Replaying the session re-applies the
+  same plan; a session that names another purchase is `CONFLICT`.
+- A decrease has no renewal boundary to schedule, so it applies now. The real
+  path keeps the current plan to `current_period_end`; the dialog then states
+  that date and the billing page names the plan kept until it. Both the dialog
+  and the mock Checkout are labelled as a simulation.
 
 ## Tests that must be able to fail
 
