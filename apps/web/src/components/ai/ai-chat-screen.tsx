@@ -1,6 +1,7 @@
 'use client';
 
 import type { Deck } from '@studiq/server/models/flashcard-deck.model';
+import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
 import { Button, Skeleton } from '@studiq/ui';
 import { Layers, SquarePen, Trash2 } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
@@ -78,6 +79,20 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
   const isActive = messages.length > 0 || isStreaming;
 
   const validDeckId = deckId && UUID_RE.test(deckId) ? deckId : undefined;
+  // `/me/plan` is the one read that says whether the effective limit comes from
+  // a seat pool. The seat arm applies only when the seat plan's own quota is the
+  // binding limit: D15 is max(org, seat, personal), so a higher personal plan
+  // can supply the cap and the pool must not be blamed for it (#1511 PR4).
+  const { data: plan } = useApiQuery<PlanInfo>({
+    queryKey: ['me', 'plan'],
+    url: '/api/v1/me/plan',
+    enabled: canChat && !!user,
+  });
+  const seatLimit =
+    (plan?.sources.some((source) => source.origin === 'seat') ?? false) &&
+    plan?.seatAiTokenLimit != null &&
+    usage?.limit === plan.seatAiTokenLimit;
+  const canManageSeats = permission('org.seat.manage');
   const { data: deck } = useApiQuery<Deck>({
     queryKey: flashcardKeys.decks.detail(validDeckId ?? ''),
     url: validDeckId ? `/api/v1/flashcards/decks/${validDeckId}` : '',
@@ -198,7 +213,14 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
               <div className="pt-4">
                 {hasError && (
                   <div className="mb-2">
-                    <ChatErrorAlert errorCode={errorCode} onRetry={retry} onDismiss={clearError} />
+                    <ChatErrorAlert
+                      errorCode={errorCode}
+                      limitKey={usage?.limitKey ?? null}
+                      seatLimit={seatLimit}
+                      canManageSeats={canManageSeats}
+                      onRetry={retry}
+                      onDismiss={clearError}
+                    />
                   </div>
                 )}
                 <AiChatInput
@@ -235,7 +257,14 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
 
             {hasError && (
               <div className="mb-2">
-                <ChatErrorAlert errorCode={errorCode} onRetry={retry} onDismiss={clearError} />
+                <ChatErrorAlert
+                  errorCode={errorCode}
+                  limitKey={usage?.limitKey ?? null}
+                  seatLimit={seatLimit}
+                  canManageSeats={canManageSeats}
+                  onRetry={retry}
+                  onDismiss={clearError}
+                />
               </div>
             )}
 

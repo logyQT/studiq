@@ -240,6 +240,8 @@ export type Database = {
           livemode: boolean;
           organization_id: string | null;
           pending_plan_key: string | null;
+          pending_quantity: number | null;
+          pending_quantity_at: string | null;
           plan_key: string;
           price_id: string;
           purchaser_user_id: string | null;
@@ -268,6 +270,8 @@ export type Database = {
           livemode: boolean;
           organization_id?: string | null;
           pending_plan_key?: string | null;
+          pending_quantity?: number | null;
+          pending_quantity_at?: string | null;
           plan_key: string;
           price_id: string;
           purchaser_user_id?: string | null;
@@ -295,6 +299,8 @@ export type Database = {
           livemode?: boolean;
           organization_id?: string | null;
           pending_plan_key?: string | null;
+          pending_quantity?: number | null;
+          pending_quantity_at?: string | null;
           plan_key?: string;
           price_id?: string;
           purchaser_user_id?: string | null;
@@ -2705,6 +2711,15 @@ export type Database = {
         };
         Returns: boolean;
       };
+      apply_seat_pool_quantity: {
+        Args: {
+          p_expected_generation: number;
+          p_pool_id: string;
+          p_quantity: number;
+          p_subscription_id: string;
+        };
+        Returns: boolean;
+      };
       bulk_create_flashcards: {
         Args: {
           p_cards: Json;
@@ -2919,6 +2934,10 @@ export type Database = {
           output_total: number;
         }[];
       };
+      revoke_seat_pool: {
+        Args: { p_livemode: boolean; p_pool_id: string; p_subscription_id: string };
+        Returns: boolean;
+      };
       rls_audit: {
         Args: Record<PropertyKey, never>;
         Returns: {
@@ -2983,6 +3002,15 @@ export type Database = {
         }[];
       };
       seed_system_role_permissions: { Args: { p_org_id: string }; Returns: undefined };
+      set_seat_pool_pending_quantity: {
+        Args: {
+          p_at: string;
+          p_pool_id: string;
+          p_quantity: number;
+          p_subscription_id: string;
+        };
+        Returns: string;
+      };
       submit_quiz_attempt: {
         Args: { p_answers: Json; p_attempt_id: string; p_score: number; p_user_id: string };
         Returns: {

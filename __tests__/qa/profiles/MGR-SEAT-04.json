@@ -1,0 +1,19 @@
+{
+  "profile": "content",
+  "plan": "hub",
+  "members": [
+    {
+      "key": "manager",
+      "accountType": "manager",
+      "orgRole": "admin",
+      "name": "QA right-size manager"
+    },
+    {
+      "key": "student",
+      "accountType": "student",
+      "orgRole": "member",
+      "name": "QA right-size student"
+    }
+  ],
+  "personalPlan": "plus"
+}

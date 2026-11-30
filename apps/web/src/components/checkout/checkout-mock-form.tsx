@@ -65,10 +65,24 @@ export function CheckoutMockForm() {
   const sessionId = searchParams.get('session_id')?.trim() || null;
   const canceled = searchParams.get('canceled') === '1';
   // A seat-pool checkout is the same form with a plan resolved from the
-  // authenticated licence read and a paid seat count (#1511 §4.1).
+  // authenticated licence read and a paid seat count (#1511 §4.1). A seat
+  // increase is the same form again: it pays the prorated delta and completes
+  // the quantity through `pool_quantity`, with no provider call (#1511 PR4).
   const isPool = searchParams.get('kind') === 'pool';
+  const isQuantity = searchParams.get('kind') === 'pool_quantity';
+  const isPoolCheckout = isPool || isQuantity;
   const parsedQuantity = Number.parseInt(searchParams.get('quantity') ?? '', 10);
   const quantity = Number.isFinite(parsedQuantity) && parsedQuantity > 0 ? parsedQuantity : 1;
+  const parsedTarget = Number.parseInt(searchParams.get('total') ?? '', 10);
+  const targetQuantity =
+    Number.isFinite(parsedTarget) && parsedTarget > 0 ? parsedTarget : quantity;
+  const parsedFrom = Number.parseInt(searchParams.get('from') ?? '', 10);
+  const fromQuantity = Number.isFinite(parsedFrom) && parsedFrom > 0 ? parsedFrom : 0;
+  const parsedAmount = Number.parseInt(searchParams.get('amount') ?? '', 10);
+  const amountDue = Number.isFinite(parsedAmount) && parsedAmount > 0 ? parsedAmount : null;
+  // The pool a simulated increase belongs to; the completion checks it against
+  // the organization's own pool.
+  const poolId = searchParams.get('pool_id')?.trim() || null;
   const { user, isLoading: isAuthLoading } = useAuth();
 
   const [showAllBenefits, setShowAllBenefits] = useState(false);
@@ -83,24 +97,27 @@ export function CheckoutMockForm() {
   const planQuery = useApiQuery<PlanInfo>({
     queryKey: ['subscription-plans', 'detail', planId],
     url: `/api/v1/subscription-plans/${planId}`,
-    enabled: !isPool && !!planId,
+    enabled: !isPoolCheckout && !!planId,
   });
   // A licence plan is filtered out of the public detail read (the
   // `individual` channel), so a pool resolves it from the licence list.
   const licencePlansQuery = useApiQuery<PlanInfo[]>({
     queryKey: ['subscription-plans', 'licence', 'checkout', orgId],
     url: '/api/v1/organization/seats/licence-plans',
-    enabled: isPool && !!user,
+    enabled: isPoolCheckout && !!user,
     staleTime: 5 * 60 * 1000,
   });
-  const plan = isPool
+  const plan = isPoolCheckout
     ? licencePlansQuery.data?.find((candidate) => candidate.key === planId)
     : planQuery.data;
-  const isOrgPlan = isPool || plan?.scope === 'organization';
+  const isOrgPlan = isPoolCheckout || plan?.scope === 'organization';
   // A manager buys organization plans on `/manage`, not a personal checkout the
   // API refuses (ADR-0007). A pool is a personal-scope plan bought by the org,
   // so it is not blocked here.
-  const managerBlocked = useManagerRedirect('/manage', !isPool && plan?.scope === 'personal');
+  const managerBlocked = useManagerRedirect(
+    '/manage',
+    !isPoolCheckout && plan?.scope === 'personal',
+  );
 
   // The target org comes from the self-scoped membership list (RLS: members
   // only) — never from the URL, which is user-editable and goes stale on a
@@ -149,11 +166,20 @@ export function CheckoutMockForm() {
         user_id: user.id,
         ...(resolvedOrgId ? { org_id: resolvedOrgId } : {}),
         ...(isPool ? { kind: 'pool', quantity } : {}),
+        ...(isQuantity && poolId
+          ? { kind: 'pool_quantity', pool_id: poolId, target_quantity: targetQuantity }
+          : {}),
       });
       setIsDone(true);
       setTimeout(
         () =>
-          router.push(isPool ? '/manage/seats?purchased=pool' : '/billing/success?redirect=auto'),
+          router.push(
+            isQuantity
+              ? '/manage/seats?purchased=pool_quantity'
+              : isPool
+                ? '/manage/seats?purchased=pool'
+                : '/billing/success?redirect=auto',
+          ),
         2000,
       );
     } catch {
@@ -163,15 +189,15 @@ export function CheckoutMockForm() {
     }
   }
 
-  const plansQuery = isPool ? licencePlansQuery : planQuery;
-  const plansPending = isPool
+  const plansQuery = isPoolCheckout ? licencePlansQuery : planQuery;
+  const plansPending = isPoolCheckout
     ? isAuthLoading || (!!user && licencePlansQuery.isPending)
     : planQuery.isPending;
 
   if (!planId || plansPending) return <FullPageSpinner />;
 
   if (plansQuery.isError) {
-    const notFound = isPool
+    const notFound = isPoolCheckout
       ? false
       : planQuery.error instanceof ApiError && planQuery.error.status === 404;
     return (
@@ -184,7 +210,7 @@ export function CheckoutMockForm() {
             <Button
               variant="outline"
               onClick={() => {
-                void (isPool ? licencePlansQuery.refetch() : planQuery.refetch());
+                void (isPoolCheckout ? licencePlansQuery.refetch() : planQuery.refetch());
               }}
             >
               {ct('retry')}
@@ -198,7 +224,7 @@ export function CheckoutMockForm() {
 
   if (!plan) {
     // A loaded licence list without the requested key is a stale/deep link.
-    if (isPool) {
+    if (isPoolCheckout) {
       return (
         <div className="min-h-screen flex flex-col items-center justify-center gap-4">
           <p className="text-muted-foreground">{ct('plan_not_found')}</p>
@@ -224,6 +250,9 @@ export function CheckoutMockForm() {
   });
   const displayPrice = formatter.format(plan.priceMonthly / 100);
   const totalPrice = formatter.format((plan.priceMonthly * quantity) / 100);
+  // A seat increase pays the prorated delta once; the amount comes from the
+  // preview the manager confirmed, not from a per-month price.
+  const quantityAmount = formatter.format((amountDue ?? 0) / 100);
 
   const visibleLimits = SORTED_LIMIT_KEYS.flatMap((key) => {
     const value = plan.limits[key];
@@ -309,11 +338,23 @@ export function CheckoutMockForm() {
 
             <div className="flex justify-between text-sm">
               <span className="text-muted-foreground">
-                {isPool ? `${plan.name} · ${ct('price_per_seat')}` : plan.name}
+                {isQuantity
+                  ? `${plan.name} · ${ct('seats_added', {
+                      count: targetQuantity - fromQuantity,
+                    })}`
+                  : isPool
+                    ? `${plan.name} · ${ct('price_per_seat')}`
+                    : plan.name}
               </span>
               <span className="font-medium">
-                {displayPrice}
-                {pt('period_month')}
+                {isQuantity ? (
+                  quantityAmount
+                ) : (
+                  <>
+                    {displayPrice}
+                    {pt('period_month')}
+                  </>
+                )}
               </span>
             </div>
 
@@ -321,6 +362,15 @@ export function CheckoutMockForm() {
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">{ct('quantity_label')}</span>
                 <span className="font-medium tabular-nums">{quantity}</span>
+              </div>
+            )}
+
+            {isQuantity && (
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">{ct('seat_count')}</span>
+                <span className="font-medium tabular-nums">
+                  {fromQuantity} → {targetQuantity}
+                </span>
               </div>
             )}
 
@@ -383,8 +433,14 @@ export function CheckoutMockForm() {
             <div className="flex justify-between text-sm font-medium">
               <span>{ct('total')}</span>
               <span>
-                {isPool ? totalPrice : displayPrice}
-                {pt('period_month')}
+                {isQuantity ? (
+                  quantityAmount
+                ) : (
+                  <>
+                    {isPool ? totalPrice : displayPrice}
+                    {pt('period_month')}
+                  </>
+                )}
               </span>
             </div>
           </CardContent>
@@ -502,7 +558,9 @@ export function CheckoutMockForm() {
                     {isProcessing
                       ? ct('processing')
                       : ct('pay', {
-                          amount: `${isPool ? totalPrice : displayPrice}${pt('period_month')}`,
+                          amount: isQuantity
+                            ? quantityAmount
+                            : `${isPool ? totalPrice : displayPrice}${pt('period_month')}`,
                         })}
                   </Button>
                 )}
