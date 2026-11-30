@@ -27,7 +27,8 @@ import { createQaSupabase } from '#test/helpers/db-admin';
  * touched.
  *
  * Acceptance points walked on 2026-10-28 (shared app :3010, QA worker
- * qa-env-3): greeting is the first token of `user_metadata.name`, the date
+ * qa-env-3): greeting is the first token of `user_metadata.name` (since #1617 all
+ * words but the last, the same for this two-word name), the date
  * header is Polish, empty cards read 0 / — / 0 / 0% (never NaN/undefined),
  * the due sentence inflects 1 fiszkę / 2 fiszki / 5 fiszek, „Kontynuuj
  * przegląd” lands on `/app/study/learn`, „Utwórz talię” on `/app/flashcards`,
@@ -133,11 +134,11 @@ test.describe('STU-01 — student dashboard', () => {
     expect(me.status(), 'GET /api/v1/auth/me').toBe(200);
     const name = (await json<{ data: { user: { user_metadata: { name: string } } } }>(me)).data.user
       .user_metadata.name;
-    const firstName = name.split(' ')[0];
+    expect(name, 'the tenant student has a two-word name').toBe('QA student');
     await expect(
       page.getByRole('heading', { level: 1 }),
-      'greeting uses the first name only',
-    ).toHaveText(`Cześć, ${firstName}.`);
+      'greeting drops the last word of the name',
+    ).toHaveText('Cześć, QA.');
 
     for (const title of Object.values(STAT_CARDS)) {
       await expect(statCard(page, title), 'stat title').toBeVisible();

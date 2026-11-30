@@ -36,7 +36,7 @@ instead of the legacy `student1@dev.local` account:
 
 ## Expected result
 
-- Powitanie „Cześć, S1.” (pierwszy człon imienia) oraz zdanie „Masz N fiszek do powtórki dzisiaj” z poprawną odmianą liczebnika.
+- Powitanie „Cześć, S1.” (wszystkie człony nazwy bez ostatniego; nazwa jednoczłonowa w całości, np. „Dr. Emily Carter” → „Cześć, Dr. Emily.”) oraz zdanie „Masz N fiszek do powtórki dzisiaj” z poprawną odmianą liczebnika.
 - Karty: Przećwiczone fiszki, Średni wynik (%), Ukończone testy, Skuteczność – liczby bez „NaN” / „undefined”.
 - „Kontynuuj przegląd” → /app/study (przekierowanie do /app/study/learn); „Utwórz talię” → /app/flashcards.
 - W trakcie ładowania karty pokazują „…”.
@@ -46,7 +46,8 @@ instead of the legacy `student1@dev.local` account:
 Tenant `STU-01`, run `rmvsonit08b41` (`qa-stu-01-rmvsonit08b41`), student `QA student`.
 
 - Powitanie: „Cześć, QA.” — pierwszy człon `user_metadata.name` („QA student”), nie pełne
-  imię i nazwisko. Nad powitaniem widoczny nagłówek daty po polsku (CSS `uppercase`, np.
+  imię i nazwisko. (Obserwacja sprzed #1617: powitanie brało wtedy pierwszy człon; dla
+  nazwy dwuczłonowej wynik reguły z „Expected result” jest taki sam.) Nad powitaniem widoczny nagłówek daty po polsku (CSS `uppercase`, np.
   „ŚRODA, 28 PAŹDZIERNIKA”).
 - Stan pustego konta: „Masz 0 fiszek do powtórki dzisiaj.”; karty 0 / — / 0 / 0%. Po
   dodaniu pięciu własnych fiszek i zaliczeniu powtórek: 1 → „Masz 1 fiszkę…”, 2 → „Masz 2
