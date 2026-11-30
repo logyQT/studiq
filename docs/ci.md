@@ -50,6 +50,32 @@ it would do without merging.
 
 It never bypasses a gate (no `--admin`) and never merges two PRs concurrently.
 
+### Stack pre-flight
+
+The queue lands PRs that target `main`. A stack of PRs needs a check of its own:
+GitHub prints `Blocked by a downstack pull request` for any PR whose base is the
+head of an open PR, and that message does not prove the branch has its base. Run
+`scripts/stack-check.sh` before the stack enters the queue:
+
+```bash
+bun run stack:check -- 1400 1401 1402   # PRs in landing order, bottom first
+```
+
+For each PR, bottom-up, it checks four things. The base is the branch below it
+(`main` for the bottom PR). The head below is an ancestor of this head, compared
+with `git merge-base --is-ancestor` after `git fetch origin <head>`, so no local
+branch is required. The bottom PR's checks are green at the current head: every
+reported check's `bucket` is `pass` or `skipping`, and a PR with no reported
+check fails, so an empty list cannot read as green. The `main` ruleset covers
+only the default branch, so an upper PR is not checked. The review does not
+request changes, and an approval counts only for the commit it was given at
+(`latestReviews` matched against `headRefOid`), because GitHub can keep
+`APPROVED` after a push.
+
+A failure names the PR and the broken condition and exits `1`; a good stack
+prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state from
+`gh`, does not merge, and does not use `--admin`.
+
 ## Workflows
 
 | File                               | Trigger                                                | Role                                                          |
