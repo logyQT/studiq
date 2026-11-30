@@ -10,11 +10,13 @@ import {
   PopoverContent,
 } from '@studiq/ui';
 import { useTranslations } from 'next-intl';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 
-export const COMMAND_LIST_ID = 'ai-command-list';
-
-export const commandOptionId = (command: SlashCommand) => `ai-command-${command.name}`;
+/** The ids the menu really rendered: the text field points at these, not at ids it chose. */
+export interface RenderedMenuIds {
+  list: string | undefined;
+  active: string | undefined;
+}
 
 interface AiCommandMenuProps {
   open: boolean;
@@ -24,6 +26,8 @@ interface AiCommandMenuProps {
   onActiveChange: (name: string) => void;
   onSelect: (command: SlashCommand) => void;
   onDismiss: () => void;
+  /** Called with the rendered ids of the list and the highlighted option whenever they change. */
+  onIdsChange: (ids: RenderedMenuIds) => void;
   /** The element the menu opens above (the composer). */
   children: ReactNode;
 }
@@ -40,9 +44,36 @@ export function AiCommandMenu({
   onActiveChange,
   onSelect,
   onDismiss,
+  onIdsChange,
   children,
 }: AiCommandMenuProps) {
   const t = useTranslations('AiChatPage');
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  // cmdk replaces the `id` of its list and its items with generated ones, so an id passed in would
+  // not be the one in the DOM and `aria-controls` / `aria-activedescendant` would point at nothing.
+  // The ids are read back from what was rendered, and re-read when the highlight or the items move.
+  useEffect(() => {
+    const root = contentRef.current;
+    if (!open || !root) {
+      onIdsChange({ list: undefined, active: undefined });
+      return undefined;
+    }
+    const sync = () =>
+      onIdsChange({
+        list: root.querySelector('[cmdk-list]')?.id || undefined,
+        active: root.querySelector('[cmdk-item][aria-selected="true"]')?.id || undefined,
+      });
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(root, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['aria-selected', 'id'],
+    });
+    return () => observer.disconnect();
+  }, [open, onIdsChange]);
 
   return (
     <Popover
@@ -53,6 +84,7 @@ export function AiCommandMenu({
     >
       <PopoverAnchor asChild>{children}</PopoverAnchor>
       <PopoverContent
+        ref={contentRef}
         side="top"
         align="start"
         sideOffset={8}
@@ -67,11 +99,10 @@ export function AiCommandMenu({
           onValueChange={onActiveChange}
           label={t('command_menu_label')}
         >
-          <CommandList id={COMMAND_LIST_ID}>
+          <CommandList>
             {commands.map((command) => (
               <CommandItem
                 key={command.name}
-                id={commandOptionId(command)}
                 value={command.name}
                 // Keep the caret in the text field when the menu is clicked.
                 onMouseDown={(event) => event.preventDefault()}

@@ -64,6 +64,30 @@ test.describe('AI chat slash commands (#1150)', () => {
     await expect(explainOption(page)).toBeVisible();
   });
 
+  test('the text field points at the list and the highlighted option that are really in the DOM', async ({
+    page,
+  }) => {
+    const input = await openChat(page);
+
+    await input.fill('/');
+    await expect(explainOption(page)).toBeVisible();
+
+    // cmdk generates its own ids, so the references are read back from what it rendered.
+    await expect(async () => {
+      const controls = await input.getAttribute('aria-controls');
+      const active = await input.getAttribute('aria-activedescendant');
+      expect(controls).toBeTruthy();
+      expect(active).toBeTruthy();
+      await expect(page.locator(`[id="${controls}"]`)).toHaveAttribute('role', 'listbox');
+      await expect(page.locator(`[id="${active}"]`)).toHaveAttribute('role', 'option');
+    }).toPass();
+
+    // Closed, it points at nothing.
+    await input.press('Escape');
+    await expect(input).not.toHaveAttribute('aria-activedescendant', /.+/);
+    await expect(input).not.toHaveAttribute('aria-controls', /.+/);
+  });
+
   test('does not open for a slash in the middle of a message', async ({ page }) => {
     const input = await openChat(page);
 
