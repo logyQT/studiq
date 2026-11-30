@@ -24,20 +24,22 @@ The route stores `{ conversationId, requestContext }` in `AsyncLocalStorage` for
 
 ### Key files
 
-| File                                                    | Role                                                             |
-| ------------------------------------------------------- | ---------------------------------------------------------------- |
-| `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`    | Entry point: auth, entitlement, rate limit, budget, `streamText` |
-| `packages/server/src/agents/system.ts`                  | Agent Q system prompt                                            |
-| `packages/server/src/agents/tools/generic/*.tool.ts`    | The seven registered tools                                       |
-| `packages/server/src/agents/tools/generic/url-guard.ts` | SSRF guard used by `webfetch`                                    |
-| `packages/server/src/ai/model.ts`                       | The single chat model and the `x-opencode-session` header        |
-| `packages/server/src/lib/conversation-context.ts`       | `AsyncLocalStorage` for conversation id and `RequestContext`     |
-| `packages/server/src/lib/trace-queue.ts`                | Fire-and-forget trace write                                      |
-| `packages/server/src/services/agent-trace.service.ts`   | Trace storage in SQLite (`.dev/traces.db`)                       |
-| `packages/server/src/lib/entitlements.ts`               | `requireEntitlement()`                                           |
-| `packages/server/src/services/limits.ts`                | Daily token budget: `getUsage`, `trackTokenUsage`                |
-| `apps/web/src/hooks/use-ai-chat.ts`                     | Client hook: `useChat`, transport, part-to-transcript mapping    |
-| `apps/web/src/components/ai/`                           | Chat screen, flashcard block, question block, tool-call block    |
+| File                                                    | Role                                                                  |
+| ------------------------------------------------------- | --------------------------------------------------------------------- |
+| `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`    | Entry point: auth, entitlement, rate limit, budget, `streamText`      |
+| `packages/server/src/agents/system.ts`                  | Agent Q system prompt                                                 |
+| `packages/server/src/agents/tools/generic/*.tool.ts`    | The seven registered tools                                            |
+| `packages/server/src/agents/tools/generic/url-guard.ts` | SSRF guard used by `webfetch`                                         |
+| `packages/server/src/ai/model.ts`                       | The single chat model and the `x-opencode-session` header             |
+| `packages/server/src/lib/conversation-context.ts`       | `AsyncLocalStorage` for conversation id and `RequestContext`          |
+| `packages/server/src/lib/trace-queue.ts`                | Fire-and-forget trace write                                           |
+| `packages/server/src/services/agent-trace.service.ts`   | Trace storage in SQLite (`.dev/traces.db`)                            |
+| `packages/server/src/lib/entitlements.ts`               | `requireEntitlement()`                                                |
+| `packages/server/src/services/limits.ts`                | Daily token budget: `getUsage`, `trackTokenUsage`                     |
+| `apps/web/src/hooks/use-ai-chat.ts`                     | Client hook: `useChat`, transport, part-to-transcript mapping         |
+| `apps/web/src/components/ai/`                           | Chat screen, flashcard block, question block, tool-call block         |
+| `packages/server/src/lib/ai/commands.ts`                | Slash-command registry and parser, read by the composer and the route |
+| `apps/web/src/components/ai/ai-command-menu.tsx`        | The command menu above the composer                                   |
 
 ---
 
@@ -62,6 +64,34 @@ No tool imports a Supabase client and no tool reads or writes a table. Tools rec
 The route puts the caller's `RequestContext` in `conversationStorage`, so a future tool that needs the database has the org and permission scope available. The current tools read only `conversationId`.
 
 ---
+
+## Slash commands
+
+A message that starts with a command (`/explain photosynthesis`) is a command. One registry,
+`packages/server/src/lib/ai/commands.ts`, is read on both sides; it is data and pure functions
+only, with no imports, because the client bundles it (a tool object in it would pull
+`node:async_hooks` into the bundle, so a command that needs a tool names it as a string).
+
+| Side     | What it does                                                                                                                                                                                                                                                                                                   |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Composer | Opens a menu when the text is only a command name (`/`, `/ex`), filters it, and closes it once a space follows. Arrows move, Tab and Enter pick, Escape dismisses it for the text typed so far. The text field keeps the focus, and an input method confirming a candidate with Enter neither picks nor sends. |
+| Route    | Derives the command from the **last message** of the stored transcript on every request and adds its instruction to the system prompt. No new endpoint.                                                                                                                                                        |
+
+The transcript is never rewritten: the user sees `/explain photosynthesis`, and the model gets that
+same text as the last user message, plus the instruction in the system prompt. Because the route
+derives it from the transcript, a retry (`regenerate()`, which re-sends the stored messages with no
+options) behaves like the first send, and a command applies to its own turn only.
+
+A command is `{ name, descriptionKey, argumentHintKey, policy }`. Names stay English in every locale; the
+description and the hint are keys under `AiChatPage` in both catalogs. Today every policy is a
+`prompt` (`{args}` is replaced by the text after the command, `emptyTemplate` is used without one).
+A command that forces a tool (`/quiz`, #1152) will add a second policy kind; nothing forces a tool yet.
+
+**Not the global search shortcut.** A bare `/` outside a text field opens the global search. Inside
+the composer (a text field) the shortcuts do not fire, so `/` starts the command menu there.
+
+To add a command: add an entry to `SLASH_COMMANDS`, add its two message keys in `pl` and `en`, and extend
+`__tests__/unit/lib/ai-commands.test.ts` and the cases of `__tests__/integration/ai-chat-command.test.ts`.
 
 ## Adding a tool
 
