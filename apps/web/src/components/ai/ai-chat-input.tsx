@@ -13,7 +13,7 @@ import { ArrowUp, FileText, Mic, Plus, Square, Upload, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useTranslations } from 'next-intl';
 import { useCallback, useRef, useState } from 'react';
-import { AiCommandMenu, COMMAND_LIST_ID, commandOptionId } from '@/components/ai/ai-command-menu';
+import { AiCommandMenu, type RenderedMenuIds } from '@/components/ai/ai-command-menu';
 import { useAutoResize } from '@/hooks/use-auto-resize';
 import { cn } from '@/lib/utils';
 import { SrLabel } from '@/components/shared/sr-label';
@@ -42,6 +42,7 @@ export function AiChatInput({
   // user dismissed it for (Escape). Typing anything else brings it back.
   const [activeName, setActiveName] = useState<string | undefined>(undefined);
   const [dismissedFor, setDismissedFor] = useState<string | null>(null);
+  const [menuIds, setMenuIds] = useState<RenderedMenuIds>({ list: undefined, active: undefined });
   // An input method (Japanese, Chinese, ...) uses Enter and the arrows to pick a candidate.
   const composing = useRef(false);
 
@@ -141,6 +142,7 @@ export function AiChatInput({
         onActiveChange={setActiveName}
         onSelect={selectCommand}
         onDismiss={() => setDismissedFor(text)}
+        onIdsChange={setMenuIds}
       >
         <div
           className={cn(
@@ -191,9 +193,9 @@ export function AiChatInput({
               composing.current = false;
             }}
             aria-haspopup="listbox"
-            aria-controls={COMMAND_LIST_ID}
+            aria-controls={menuOpen ? menuIds.list : undefined}
             aria-autocomplete="list"
-            aria-activedescendant={menuOpen && active ? commandOptionId(active) : undefined}
+            aria-activedescendant={menuOpen ? menuIds.active : undefined}
             placeholder={t('input_placeholder')}
             rows={1}
             className={cn(
