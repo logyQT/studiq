@@ -90,8 +90,45 @@ export class MockPaymentGateway implements PaymentGateway {
     return Promise.resolve(success({ url: input.returnUrl }));
   }
 
-  changePlan(_input: ChangePlanInput): Promise<ServiceResult<ChangePlanResult>> {
-    return Promise.resolve(failure('NOT_FOUND'));
+  /**
+   * The simulation has no subscription to update.
+   *
+   * - An increase returns a mock Checkout URL for the catalog difference. The
+   *   form completes it through `MockStripeService`, which applies the target
+   *   through the same resolve/owner/assignment path a purchase uses.
+   * - A decrease applies at once, because the simulated provider keeps no
+   *   renewal boundary. Stripe keeps the current plan until `current_period_end`.
+   */
+  async changePlan(input: ChangePlanInput): Promise<ServiceResult<ChangePlanResult>> {
+    if (input.direction === 'downgrade') {
+      // No renewal boundary to schedule against, so the completion command runs
+      // here with a zero delta: the plan moves now and no payment row is written.
+      const applied = await this.purchases.handleWebhook(
+        {
+          type: 'checkout.session.completed',
+          session_id: crypto.randomUUID(),
+          plan_id: input.targetPlanKey,
+          from_plan_id: input.currentPlanKey,
+          kind: 'plan_change',
+          amount: 0,
+          ...(input.owner.type === 'org' ? { org_id: input.owner.orgId } : {}),
+        },
+        input.owner.accountType,
+        input.owner.userId,
+      );
+      if (!applied.success) return applied;
+
+      return success({ status: 'applied' });
+    }
+
+    const sessionId = crypto.randomUUID();
+    const delta = Math.max(0, input.targetAmount - input.currentAmount);
+    const orgParam = input.owner.type === 'org' ? `&org_id=${input.owner.orgId}` : '';
+    const url = `${this.siteUrl()}/checkout?kind=plan_change&session_id=${sessionId}&plan_id=${
+      input.targetPlanKey
+    }&from=${input.currentPlanKey}&amount=${delta}${orgParam}`;
+
+    return success({ status: 'payment_required', checkoutUrl: url, sessionId });
   }
 
   /**
@@ -149,8 +186,29 @@ export class MockPaymentGateway implements PaymentGateway {
     return Promise.resolve(success({ status: 'payment_required', checkoutUrl: url, sessionId }));
   }
 
-  previewChange(_input: PreviewChangeInput): Promise<ServiceResult<ChangePlanPreview>> {
-    return Promise.resolve(failure('NOT_FOUND'));
+  /**
+   * The simulation prices a plan change from the catalog: the monthly target
+   * minus the monthly current plan, floored at zero. There is no proration to
+   * ask a provider, and the direction is the one the shared rules resolved.
+   */
+  previewChange(input: PreviewChangeInput): Promise<ServiceResult<ChangePlanPreview>> {
+    return Promise.resolve(
+      success({
+        direction: input.direction,
+        currentPlanKey: input.currentPlanKey,
+        targetPlanKey: input.targetPlanKey,
+        amountDue: Math.max(0, input.targetAmount - input.currentAmount),
+        currency: input.currency,
+        // The simulation applies a decrease immediately, so the dialog says
+        // "applies now" rather than naming a renewal that does not exist. The
+        // dialog labels the simulation from this flag, not from the date.
+        effectiveAt: new Date().toISOString(),
+        simulated: true,
+        resumesAtPeriodEnd: false,
+        replacesPendingPlanKey: null,
+        blockedBySchedule: false,
+      }),
+    );
   }
 
   cancelAtPeriodEnd(

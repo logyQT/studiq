@@ -132,7 +132,11 @@ export class BillingController {
       return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
     }
 
-    const result = await this.billing.reconcileCheckout(ctx, parsed.data.sessionId);
+    const result = await this.billing.reconcileCheckout(
+      ctx,
+      parsed.data.sessionId,
+      parsed.data.scope === 'personal',
+    );
     if (isFailure(result)) return controllerResponse.error(result.error);
 
     return controllerResponse.success(result.data);

@@ -94,6 +94,14 @@ export interface ChangePlanSelection {
   currentPlanKey: string;
   targetPlanKey: string;
   targetPriceId: string;
+  /** Catalog name of the target plan; the delta Price is labelled with it. */
+  planName: string;
+  /** Uppercase ISO currency code of the catalog, e.g. `PLN`. */
+  currency: string;
+  /** Current plan's monthly catalog amount, minor units. The mock preview uses it. */
+  currentAmount: number;
+  /** Target plan's monthly catalog amount, minor units. The mock preview uses it. */
+  targetAmount: number;
   direction: 'upgrade' | 'downgrade';
   /** The subscription has a scheduled cancellation; a confirmed change resumes it. */
   resume: boolean;
@@ -213,21 +221,42 @@ export interface ChangePlanPreview {
   /** A pending scheduled change this one replaces, when the subscription has one. */
   replacesPendingPlanKey: string | null;
   /**
+   * True when the simulated provider produced this preview. The dialog labels a
+   * simulation from this flag, never from the date: a real downgrade on a
+   * past-due subscription also has a date that has already passed.
+   */
+  simulated?: boolean;
+  /**
    * True when a subscription schedule owns the subscription and Stripe refuses
    * the preview. The dialog must offer "Keep current plan", not Confirm.
    */
   blockedBySchedule: boolean;
 }
 
+/**
+ * What the confirmed plan change started.
+ *
+ * - `payment_required`: an upgrade created a hosted Checkout Session for the
+ *   prorated difference. The plan moves only after that payment.
+ * - `scheduled`: a downgrade created a subscription schedule; the provider keeps
+ *   the current plan until `effectiveAt`.
+ * - `applied`: the provider already bills the target (or the difference was too
+ *   small for a one-off charge); the caller keeps the marker in step.
+ */
 export interface ChangePlanResult {
+  status: 'applied' | 'scheduled' | 'payment_required';
+  /** `payment_required`: where the customer pays the prorated difference. */
+  checkoutUrl?: string;
+  /** `payment_required`: the Checkout Session id the return reconciles. */
+  sessionId?: string;
+  /** `scheduled`: when the target plan takes effect. */
+  effectiveAt?: string;
   /**
-   * `pending_payment` means Stripe created the update but the immediate invoice
-   * still needs payment/authentication (e.g. 3DS); the plan changes only after
-   * the invoice is paid.
+   * `applied`: this call detached a pending schedule. The caller clears the
+   * display marker only when the release happened, so a no-op change cannot
+   * hide a schedule it left in place.
    */
-  status: 'applied' | 'scheduled' | 'pending_payment';
-  /** Present for `pending_payment`: where the customer completes the payment. */
-  hostedInvoiceUrl?: string | null;
+  releasedSchedule?: boolean;
 }
 
 export interface CancelAtPeriodEndInput {
@@ -280,10 +309,11 @@ export interface ReconcileCheckoutResult {
   /** `true` when this call (or an earlier webhook) already applied the plan. */
   activated: boolean;
   /**
-   * `seat_quantity` when the session paid a seat-count increase. The seats page
-   * names the change instead of a generic purchase.
+   * `seat_quantity` when the session paid a seat-count increase, `plan_change`
+   * when it paid a plan upgrade. The page names the change instead of a generic
+   * purchase.
    */
-  kind?: 'seat_quantity';
+  kind?: 'seat_quantity' | 'plan_change';
   /**
    * A seat increase was paid but its provider quantity update failed, so the
    * payment was refunded idempotently and the paid count is unchanged.

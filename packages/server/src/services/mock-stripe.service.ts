@@ -19,7 +19,11 @@ import {
   type SeatPoolQuantityRepository,
   seatPoolQuantityRepository,
 } from '@studiq/server/lib/payment/seat-pool-quantity.repository';
-import type { StripeBillingRepository } from '@studiq/server/lib/payment/stripe-repository';
+import type { PaymentOwner } from '@studiq/server/lib/payment/payment-gateway';
+import type {
+  CatalogPlan,
+  StripeBillingRepository,
+} from '@studiq/server/lib/payment/stripe-repository';
 import { stripeBillingRepository } from '@studiq/server/lib/payment/stripe-repository';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import {
@@ -39,15 +43,20 @@ export type MockWebhookEvent = {
   org_id?: string;
   /**
    * `pool` is a seat-pool purchase; `pool_quantity` is the paid seat increase
-   * the mock form completes after a hosted-Checkout simulation (#1511 PR4).
+   * the mock form completes after a hosted-Checkout simulation (#1511 PR4);
+   * `plan_change` is the difference an upgrade paid in the simulation (#1610).
    */
-  kind?: 'pool' | 'pool_quantity';
+  kind?: 'pool' | 'pool_quantity' | 'plan_change';
   /** Paid seats; required for a pool purchase. */
   quantity?: number;
   /** The pool a quantity increase belongs to. */
   pool_id?: string;
   /** The paid count an increase moves to. */
   target_quantity?: number;
+  /** `plan_change`: the plan the caller moved from, for the record. */
+  from_plan_id?: string;
+  /** `plan_change`: the difference actually paid, in minor units. */
+  amount?: number;
 };
 
 type MockCheckoutRules = Pick<
@@ -125,6 +134,32 @@ export class MockStripeService {
       return this.handlePoolQuantityWebhook(event, accountType, userId);
     }
 
+    if (event.kind === 'plan_change') {
+      return this.handlePlanChangeWebhook(event, accountType, userId);
+    }
+
+    const target = await this.resolvePlanEvent(event, accountType, userId);
+    if (isFailure(target)) return target;
+
+    return this.recordAndApplyPlan({
+      ...target.data,
+      userId,
+      amount: target.data.plan.priceMonthly,
+      sessionId: event.session_id,
+    });
+  }
+
+  /**
+   * The plan, the owner and the assignment guard a simulated plan purchase and
+   * a plan change share (B3): a forged event cannot pin an unlisted plan to
+   * another organization, and an organization event is proven by
+   * `org.billing.manage` in the target org.
+   */
+  private async resolvePlanEvent(
+    event: MockWebhookEvent,
+    accountType: AccountType,
+    userId: string,
+  ): Promise<ServiceResult<{ plan: CatalogPlan; owner: PaymentOwner }>> {
     const applicable = await resolveApplicablePlan(this.rules, event.plan_id, {
       userId,
       accountType,
@@ -139,40 +174,94 @@ export class MockStripeService {
     );
     if (isFailure(owner)) return owner;
 
-    // The assignment guard is the same one checkout and change-plan use (B3),
-    // so a forged event cannot pin an unlisted plan to another organization.
     const assignment = await resolvePlanAssignment(this.rules, applicable.data.plan, owner.data);
     if (isFailure(assignment)) return assignment;
 
-    const organizationId = owner.data.type === 'org' ? owner.data.orgId : null;
-    const plan = applicable.data.plan;
+    return success({ plan: applicable.data.plan, owner: owner.data });
+  }
 
-    if (plan.priceMonthly > 0) {
-      // Append-only purchase log for "Historia płatności" (#392), through the
-      // same writer the Stripe `invoice.paid` handler uses.
+  /**
+   * The append-only purchase log (#392) and the only entitlement writer
+   * (#662 §6.6). A zero amount records no row: a free lifecycle change and a
+   * simulated downgrade have nothing to charge. Absolute writes make a genuine
+   * replay harmless; an org purchase never touches the buyer's personal plan.
+   */
+  private async recordAndApplyPlan(input: {
+    plan: CatalogPlan;
+    owner: PaymentOwner;
+    userId: string;
+    amount: number;
+    sessionId: string;
+  }): Promise<ServiceResult<void>> {
+    const { plan, owner, userId, amount, sessionId } = input;
+
+    if (amount > 0) {
       const payment = await this.recordPurchase({
         userId,
-        organizationId,
+        organizationId: owner.type === 'org' ? owner.orgId : null,
         planKey: plan.key,
         planName: plan.name,
-        amount: plan.priceMonthly,
+        amount,
         currency: plan.currency,
-        sessionId: event.session_id,
+        sessionId,
       });
       if (isFailure(payment)) return payment;
     }
 
-    // The only entitlement writer (#662 §6.6). Absolute writes make a genuine
-    // replay harmless; an org purchase never touches the buyer's personal plan.
     const entitlement = await this.entitlements.applyPlan(
-      owner.data.type === 'org'
-        ? { type: 'org', orgId: owner.data.orgId }
-        : { type: 'user', userId: owner.data.userId },
+      owner.type === 'org'
+        ? { type: 'org', orgId: owner.orgId }
+        : { type: 'user', userId: owner.userId },
       plan.key,
     );
     if (isFailure(entitlement)) return entitlement;
 
     return success(undefined);
+  }
+
+  /**
+   * The completion of a simulated plan change (#1610): the same resolve, owner,
+   * assignment and apply path as a purchase, but the history row carries the
+   * difference the preview asked for rather than the target's monthly price.
+   *
+   * The form names the plan it moved from and the difference it paid, and both
+   * come from the browser. The mock therefore re-derives them from the
+   * catalogue: a forged amount cannot record a payment the preview never asked
+   * for, and a change to the plan it is already on is refused.
+   *
+   * The simulated provider keeps no renewal boundary, so a decrease reaches
+   * this command with `amount: 0` and applies at once. A replay of the same
+   * session is a no-op that re-applies the absolute entitlement, and a session
+   * that already names another purchase is refused before any write.
+   */
+  private async handlePlanChangeWebhook(
+    event: MockWebhookEvent,
+    accountType: AccountType,
+    userId: string,
+  ): Promise<ServiceResult<void>> {
+    const amount = event.amount ?? 0;
+    if (!Number.isSafeInteger(amount) || amount < 0 || amount > 2_147_483_647) {
+      return failure('BAD_REQUEST');
+    }
+
+    const target = await this.resolvePlanEvent(event, accountType, userId);
+    if (isFailure(target)) return target;
+
+    if (!event.from_plan_id) return failure('BAD_REQUEST');
+    const fromResult = await this.rules.getPlan(event.from_plan_id);
+    if (isFailure(fromResult)) return fromResult;
+    const from = fromResult.data;
+    if (!from || from.key === target.data.plan.key) return failure('BAD_REQUEST');
+    if (amount !== Math.max(0, target.data.plan.priceMonthly - from.priceMonthly)) {
+      return failure('BAD_REQUEST');
+    }
+
+    return this.recordAndApplyPlan({
+      ...target.data,
+      userId,
+      amount,
+      sessionId: event.session_id,
+    });
   }
 
   /**
