@@ -12,7 +12,7 @@ import { StripeWebhookService } from '@studiq/server/services/stripe-webhook.ser
 import type Stripe from 'stripe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asJson } from '#test/helpers/json';
-import { firstCall, requiredValue } from '#test/mocks/recorded';
+import { firstCall, firstRecorded, requiredValue } from '#test/mocks/recorded';
 
 const WEBHOOK_SECRET = 'whsec_test';
 const CLAIM_TOKEN = '2026-11-01T09:00:00.000Z';
@@ -221,6 +221,8 @@ function makeMirror(overrides: Partial<SubscriptionMirror> = {}): SubscriptionMi
     canceledAt: null,
     licencePoolId: null,
     quantity: 1,
+    pendingQuantity: null,
+    pendingQuantityAt: null,
     lastEventCreated: 1_600_000_000,
     snapshotGeneration: 0,
     livemode: false,
@@ -231,7 +233,7 @@ function makeMirror(overrides: Partial<SubscriptionMirror> = {}): SubscriptionMi
 function createClient() {
   return asJson<StripeClient>({
     webhooks: { constructEvent: vi.fn() },
-    subscriptions: { retrieve: vi.fn() },
+    subscriptions: { retrieve: vi.fn(), update: vi.fn() },
     customers: { create: vi.fn() },
     checkout: { sessions: { create: vi.fn(), retrieve: vi.fn() } },
     // A real Stripe Price always carries a metadata map; tests that care about
@@ -240,6 +242,21 @@ function createClient() {
       retrieve: vi
         .fn()
         .mockResolvedValue(asJson<Stripe.Price>({ id: 'price_unmapped', metadata: {} })),
+    },
+    invoices: {
+      createPreview: vi.fn(),
+      retrieve: vi
+        .fn()
+        .mockResolvedValue(asJson<Stripe.Invoice>({ hosted_invoice_url: null, invoice_pdf: null })),
+    },
+    refunds: { create: vi.fn() },
+    paymentIntents: { retrieve: vi.fn().mockResolvedValue({ latest_charge: null }) },
+    charges: { retrieve: vi.fn() },
+    subscriptionSchedules: {
+      create: vi.fn(),
+      retrieve: vi.fn(),
+      update: vi.fn(),
+      release: vi.fn(),
     },
     billingPortal: { sessions: { create: vi.fn() } },
   });
@@ -273,8 +290,7 @@ function createRepository(): FakeRepository {
     upsertSubscription: vi.fn().mockResolvedValue(success({ outcome: 'applied', generation: 1 })),
     upsertSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
     ensureSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
-    revokeSeatPool: vi.fn().mockResolvedValue(success(undefined)),
-    hasOtherLivePoolSubscription: vi.fn().mockResolvedValue(success(false)),
+    revokeSeatPool: vi.fn().mockResolvedValue(success('revoked')),
     attachCheckoutSession: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlanIfApplied: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlan: vi.fn().mockResolvedValue(success(undefined)),
@@ -287,13 +303,15 @@ function createRepository(): FakeRepository {
       .fn()
       .mockImplementation((priceId: string) => Promise.resolve(success(PRICES[priceId] ?? null))),
     insertPayment: vi.fn().mockImplementation((row: PaymentRowInput) => {
-      if (invoices.has(row.stripeInvoiceId)) {
+      const key = row.stripeInvoiceId ?? row.stripeCheckoutSessionId ?? '';
+      if (invoices.has(key)) {
         return Promise.resolve(success({ outcome: 'duplicate', existing: null }));
       }
-      invoices.add(row.stripeInvoiceId);
+      invoices.add(key);
       payments.push(row);
       return Promise.resolve(success({ outcome: 'inserted', existing: null }));
     }),
+    markPaymentRefunded: vi.fn().mockResolvedValue(success(undefined)),
     findOldestOrgAdmin: vi.fn().mockResolvedValue(success(null)),
     invoices,
     payments,
@@ -308,6 +326,11 @@ interface Harness {
     applyPlanFenced: ReturnType<typeof vi.fn>;
     downgradeToFreeFenced: ReturnType<typeof vi.fn>;
   };
+  quantities: {
+    applyQuantity: ReturnType<typeof vi.fn>;
+    clearPendingQuantityIfApplied: ReturnType<typeof vi.fn>;
+    setPendingQuantity: ReturnType<typeof vi.fn>;
+  };
 }
 
 function createHarness(options: { livemode?: boolean } = {}): Harness {
@@ -317,6 +340,11 @@ function createHarness(options: { livemode?: boolean } = {}): Harness {
     applyPlanFenced: vi.fn().mockResolvedValue(success('applied')),
     downgradeToFreeFenced: vi.fn().mockResolvedValue(success('applied')),
   };
+  const quantities = {
+    applyQuantity: vi.fn().mockResolvedValue(success('applied')),
+    clearPendingQuantityIfApplied: vi.fn().mockResolvedValue(success(undefined)),
+    setPendingQuantity: vi.fn().mockResolvedValue(success(undefined)),
+  };
 
   const service = new StripeWebhookService({
     client,
@@ -324,10 +352,11 @@ function createHarness(options: { livemode?: boolean } = {}): Harness {
     livemode: options.livemode ?? false,
     repository,
     entitlements,
+    quantities,
     now: () => NOW,
   });
 
-  return { service, client, repository, entitlements };
+  return { service, client, repository, entitlements, quantities };
 }
 
 function sign(harness: Harness, event: Stripe.Event) {
@@ -342,6 +371,7 @@ function poolSubscription(overrides: Record<string, unknown> = {}): Stripe.Subsc
     items: {
       data: [
         {
+          id: 'si_pool',
           current_period_start: 1_700_000_000,
           current_period_end: 1_702_592_000,
           price: { id: 'price_ai_lite' },
@@ -351,6 +381,64 @@ function poolSubscription(overrides: Record<string, unknown> = {}): Stripe.Subsc
     },
     ...overrides,
   });
+}
+
+/** The one-off session that pays an increase, as the gateway creates it. */
+const QUANTITY_METADATA = {
+  ...POOL_METADATA,
+  studiq_seat_pool_quantity: 'increase',
+  studiq_seat_pool_id: 'pool-1',
+  studiq_seat_pool_subscription_id: 'sub_1',
+  studiq_seat_pool_target_quantity: '5',
+  studiq_seat_pool_generation: '4',
+};
+
+function quantitySession(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return makeSession({
+    metadata: QUANTITY_METADATA,
+    // A payment-mode session has no subscription; the subscription id is in
+    // the metadata the gateway wrote.
+    subscription: null,
+    client_reference_id: 'org-1',
+    payment_intent: 'pi_1',
+    // The paid delta and the one-off invoice `invoice_creation` makes.
+    amount_total: 1998,
+    currency: 'pln',
+    invoice: 'in_delta_1',
+    ...overrides,
+  });
+}
+
+/** The pooled mirror a paid increase writes against. */
+function quantityMirror(overrides: Partial<SubscriptionMirror> = {}): SubscriptionMirror {
+  return makeMirror({
+    organizationId: 'org-1',
+    userId: null,
+    planKey: 'ai_lite',
+    priceId: 'price_ai_lite',
+    licencePoolId: 'pool-1',
+    quantity: 3,
+    snapshotGeneration: 4,
+    ...overrides,
+  });
+}
+
+/** The reads a paid increase needs before it may write anything. */
+function arrangeIncrease(harness: Harness) {
+  vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+    success(quantityMirror()),
+  );
+  vi.mocked(harness.repository.findCustomerByStripeId).mockResolvedValueOnce(
+    success({
+      id: 'bc_1',
+      stripeCustomerId: 'cus_1',
+      userId: null,
+      organizationId: 'org-1',
+      livemode: false,
+    }),
+  );
+  vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+  vi.mocked(harness.client.subscriptions.update).mockResolvedValueOnce(poolSubscription());
 }
 
 describe('StripeWebhookService', () => {
@@ -1319,6 +1407,386 @@ describe('StripeWebhookService', () => {
     });
   });
 
+  describe('seat increase completion (#1511 PR4)', () => {
+    it('moves the item with no proration, then writes the pool on the session generation', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', quantitySession()),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      // The delta was paid by the Checkout Session; a proration here would
+      // charge it a second time.
+      expect(harness.client.subscriptions.update).toHaveBeenCalledWith(
+        'sub_1',
+        { items: [{ id: 'si_pool', quantity: 5 }], proration_behavior: 'none' },
+        { idempotencyKey: 'seat-quantity-apply:cs_1' },
+      );
+      expect(harness.quantities.applyQuantity).toHaveBeenCalledWith({
+        poolId: 'pool-1',
+        subscriptionId: 'sub_1',
+        expectedGeneration: 4,
+        quantity: 5,
+      });
+      expect(
+        firstRecorded(vi.mocked(harness.client.subscriptions.update).mock.invocationCallOrder),
+      ).toBeLessThan(
+        firstRecorded(vi.mocked(harness.quantities.applyQuantity).mock.invocationCallOrder),
+      );
+      expect(harness.quantities.clearPendingQuantityIfApplied).toHaveBeenCalledWith('sub_1', 5);
+      // The delta is a real charge with no subscription invoice, so the
+      // completion writes its own history row.
+      expect(harness.repository.insertPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: 'org-1',
+          planKey: 'ai_lite',
+          amount: 1998,
+          currency: 'PLN',
+          stripeInvoiceId: 'in_delta_1',
+          stripeCheckoutSessionId: 'cs_1',
+          stripeSubscriptionId: 'sub_1',
+        }),
+      );
+      // The organization plan never moves for a pool.
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('releases the pending schedule only after the payment, before the update', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.client.subscriptions.retrieve).mockReset();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        poolSubscription({ schedule: 'sub_sched_old' }),
+      );
+
+      await sign(harness, makeEvent('checkout.session.completed', quantitySession()));
+
+      expect(harness.client.subscriptionSchedules.release).toHaveBeenCalledWith('sub_sched_old');
+      // The detached schedule was the only meaning of the marker; the increase
+      // must not leave a "drops to N" notice on the page.
+      expect(harness.quantities.setPendingQuantity).toHaveBeenCalledWith('sub_1', null, null);
+      expect(
+        firstRecorded(
+          vi.mocked(harness.client.subscriptionSchedules.release).mock.invocationCallOrder,
+        ),
+      ).toBeLessThan(
+        firstRecorded(vi.mocked(harness.client.subscriptions.update).mock.invocationCallOrder),
+      );
+    });
+
+    it('retries a lost completion fence once with the fresh generation', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      harness.quantities.applyQuantity
+        .mockResolvedValueOnce(success('stale'))
+        .mockResolvedValueOnce(success('applied'));
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(quantityMirror({ snapshotGeneration: 9, quantity: 4 })),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', quantitySession()),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.quantities.applyQuantity).toHaveBeenNthCalledWith(2, {
+        poolId: 'pool-1',
+        subscriptionId: 'sub_1',
+        expectedGeneration: 9,
+        quantity: 5,
+      });
+      expect(harness.repository.payments).toHaveLength(1);
+    });
+
+    it('keeps a larger concurrent increase instead of writing the target down', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      harness.quantities.applyQuantity.mockResolvedValueOnce(success('stale'));
+      // Another increase landed first: the mirror already bills more seats than
+      // this session paid for.
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(quantityMirror({ snapshotGeneration: 9, quantity: 8 })),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', quantitySession()),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      // The lead is not retried at all: applying 5 would take seats the other
+      // increase already paid for.
+      expect(harness.quantities.applyQuantity).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not warn when the doubled delivery already wrote the target', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      harness.quantities.applyQuantity.mockResolvedValueOnce(success('stale'));
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(quantityMirror({ snapshotGeneration: 9, quantity: 5 })),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', quantitySession()),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.quantities.applyQuantity).toHaveBeenCalledTimes(1);
+      expect(consoleWarn).not.toHaveBeenCalledWith(
+        expect.stringContaining('billing.pool_quantity_fence_lost'),
+      );
+    });
+
+    it('reports a permanently stale completion as a retryable failure', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      harness.quantities.applyQuantity
+        .mockResolvedValueOnce(success('stale'))
+        .mockResolvedValueOnce(success('stale'));
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(quantityMirror({ snapshotGeneration: 9, quantity: 4 })),
+      );
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', quantitySession()),
+      );
+
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+      // The charge happened, so its history row exists; the pool write is what
+      // failed and makes the delivery retry.
+      expect(harness.repository.payments).toHaveLength(1);
+    });
+
+    it('clears the pending marker when the payment is refunded after the release', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.client.subscriptions.retrieve).mockReset();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        poolSubscription({ schedule: 'sub_sched_old' }),
+      );
+      vi.mocked(harness.client.subscriptions.update).mockReset();
+      vi.mocked(harness.client.subscriptions.update).mockRejectedValueOnce(
+        new Error('provider down'),
+      );
+      vi.mocked(harness.client.refunds.create).mockResolvedValueOnce(
+        asJson<Stripe.Refund>({ id: 're_1' }),
+      );
+
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(quantitySession()),
+      );
+
+      expect(result).toEqual(success({ activated: false, kind: 'seat_quantity', refunded: true }));
+      // The release detached the schedule before the update failed, so nothing
+      // will clear the marker at the renewal; leaving it would promise a
+      // reduction whose schedule is gone.
+      expect(harness.quantities.setPendingQuantity).toHaveBeenCalledWith('sub_1', null, null);
+    });
+
+    it('records the delta invoice links on the history row', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.client.invoices.retrieve).mockResolvedValueOnce(
+        asJson<Stripe.Invoice>({
+          hosted_invoice_url: 'https://invoice.stripe.com/i/in_delta_1',
+          invoice_pdf: 'https://invoice.stripe.com/i/in_delta_1.pdf',
+        }),
+      );
+
+      await sign(harness, makeEvent('checkout.session.completed', quantitySession()));
+
+      expect(harness.client.invoices.retrieve).toHaveBeenCalledWith('in_delta_1');
+      expect(harness.repository.insertPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          stripeInvoiceId: 'in_delta_1',
+          hostedInvoiceUrl: 'https://invoice.stripe.com/i/in_delta_1',
+          invoicePdfUrl: 'https://invoice.stripe.com/i/in_delta_1.pdf',
+        }),
+      );
+    });
+
+    it('refunds the payment and writes nothing when the provider update fails', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.client.subscriptions.update).mockReset();
+      vi.mocked(harness.client.subscriptions.update).mockRejectedValueOnce(
+        new Error('provider down'),
+      );
+      vi.mocked(harness.client.refunds.create).mockResolvedValueOnce(
+        asJson<Stripe.Refund>({ id: 're_1' }),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', quantitySession()),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.client.refunds.create).toHaveBeenCalledWith(
+        { payment_intent: 'pi_1' },
+        { idempotencyKey: 'seat-quantity-refund:cs_1' },
+      );
+      // The paid count is the provider truth: a failed update must not write it.
+      expect(harness.quantities.applyQuantity).not.toHaveBeenCalled();
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+    });
+
+    it('does not refund twice when the payment intent already shows a refund', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.client.subscriptions.update).mockReset();
+      vi.mocked(harness.client.subscriptions.update).mockRejectedValueOnce(
+        new Error('provider down'),
+      );
+      vi.mocked(harness.client.paymentIntents.retrieve).mockResolvedValueOnce(
+        asJson<Stripe.PaymentIntent>({ latest_charge: 'ch_1' }),
+      );
+      vi.mocked(harness.client.charges.retrieve).mockResolvedValueOnce(
+        asJson<Stripe.Charge>({ amount_refunded: 1998 }),
+      );
+
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(quantitySession()),
+      );
+
+      expect(result).toEqual(success({ activated: false, kind: 'seat_quantity', refunded: true }));
+      // Beyond Stripe's 24 h idempotency window the intent is the proof.
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+    });
+
+    it('marks the history row refunded when the payment is returned', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.client.subscriptions.update).mockReset();
+      vi.mocked(harness.client.subscriptions.update).mockRejectedValueOnce(
+        new Error('provider down'),
+      );
+      vi.mocked(harness.client.refunds.create).mockResolvedValueOnce(
+        asJson<Stripe.Refund>({ id: 're_1' }),
+      );
+
+      await sign(harness, makeEvent('checkout.session.completed', quantitySession()));
+
+      expect(harness.repository.insertPayment).toHaveBeenCalledWith(
+        expect.objectContaining({ stripeCheckoutSessionId: 'cs_1', amount: 1998 }),
+      );
+      expect(harness.repository.markPaymentRefunded).toHaveBeenCalledWith('cs_1');
+    });
+
+    it('reports a failed refund as charged-but-not-applied, not as refunded', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.client.subscriptions.update).mockReset();
+      vi.mocked(harness.client.subscriptions.update).mockRejectedValueOnce(
+        new Error('provider down'),
+      );
+      vi.mocked(harness.client.refunds.create).mockRejectedValueOnce(new Error('refund declined'));
+
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(quantitySession()),
+      );
+
+      expect(result).toEqual(
+        success({ activated: false, kind: 'seat_quantity', refundFailed: true }),
+      );
+      expect(result).not.toHaveProperty('data.refunded');
+      expect(harness.repository.markPaymentRefunded).not.toHaveBeenCalled();
+      expect(harness.quantities.applyQuantity).not.toHaveBeenCalled();
+      expect(consoleError).toHaveBeenCalledWith(
+        expect.stringContaining('billing.pool_quantity_refund_failed'),
+      );
+    });
+
+    it('reports a refunded increase instead of an activated one on reconcile', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.client.subscriptions.update).mockReset();
+      vi.mocked(harness.client.subscriptions.update).mockRejectedValueOnce(
+        new Error('provider down'),
+      );
+      vi.mocked(harness.client.refunds.create).mockResolvedValueOnce(
+        asJson<Stripe.Refund>({ id: 're_1' }),
+      );
+
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(quantitySession()),
+      );
+
+      expect(result).toEqual(success({ activated: false, kind: 'seat_quantity', refunded: true }));
+      expect(harness.quantities.applyQuantity).not.toHaveBeenCalled();
+    });
+
+    it('completes an async_payment_succeeded delivery through the same path', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.async_payment_succeeded', quantitySession()),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.client.subscriptions.update).toHaveBeenCalled();
+      expect(harness.quantities.applyQuantity).toHaveBeenCalled();
+    });
+
+    it('ignores a session whose pool metadata names another organization', async () => {
+      const harness = createHarness();
+      arrangeIncrease(harness);
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockReset();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(quantityMirror({ organizationId: 'org-other' })),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', quantitySession()),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { ignored: true } });
+      expect(harness.client.subscriptions.update).not.toHaveBeenCalled();
+      expect(harness.quantities.applyQuantity).not.toHaveBeenCalled();
+    });
+
+    it('clears the pending marker when the webhook reports the scheduled quantity', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(
+          quantityMirror({
+            quantity: 1,
+            pendingQuantity: 1,
+            pendingQuantityAt: '2026-02-01T00:00:00Z',
+          }),
+        ),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
+        poolSubscription({
+          items: {
+            data: [
+              {
+                id: 'si_pool',
+                current_period_start: 1_700_000_000,
+                current_period_end: 1_702_592_000,
+                price: { id: 'price_ai_lite' },
+                quantity: 1,
+              },
+            ],
+          },
+        }),
+      );
+
+      await sign(harness, makeEvent('customer.subscription.updated', poolSubscription()));
+
+      expect(harness.quantities.clearPendingQuantityIfApplied).toHaveBeenCalledWith('sub_1', 1);
+    });
+  });
+
   describe('seat pool purchases (#1511)', () => {
     it('writes the pool and its mirror, and never applies the plan to the org', async () => {
       const harness = createHarness();
@@ -1429,6 +1897,42 @@ describe('StripeWebhookService', () => {
       expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
     });
 
+    it('completes when the provider bills fewer seats than are assigned', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(
+          makeMirror({
+            planKey: 'ai_lite',
+            licencePoolId: 'pool-1',
+            quantity: 3,
+            organizationId: 'org-1',
+            userId: null,
+          }),
+        ),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+      // The CHECK refused the write: the pool keeps its total and the mirror
+      // already carries the provider truth, so the event is done, not retryable.
+      vi.mocked(harness.repository.upsertSeatPool).mockResolvedValueOnce(
+        success({ id: 'pool-1', overAssigned: { assigned: 3 } }),
+      );
+      const event = makeEvent('customer.subscription.updated', poolSubscription());
+
+      const result = await sign(harness, event);
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.upsertSeatPool).toHaveBeenCalledTimes(1);
+      expect(harness.repository.finishEvent).toHaveBeenCalledWith(
+        event.id,
+        CLAIM_TOKEN,
+        'processed',
+      );
+      expect(consoleWarn).toHaveBeenCalledWith(
+        expect.stringContaining('billing.pool_over_assigned'),
+      );
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
     it('ends the licence when a pool subscription is deleted', async () => {
       const harness = createHarness();
       const mirror = makeMirror({
@@ -1453,7 +1957,7 @@ describe('StripeWebhookService', () => {
       expect(result).toMatchObject({ success: true, data: { received: true } });
       // The seats must stop resolving: the pool row and the mirror stay as
       // history, but every assignment goes and `total` drops to zero.
-      expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1');
+      expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1', 'sub_1', false);
       expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
       expect(harness.repository.upsertSubscription).toHaveBeenCalledWith(
         expect.objectContaining({ licencePoolId: 'pool-1', status: 'canceled' }),
@@ -1485,7 +1989,7 @@ describe('StripeWebhookService', () => {
           makeEvent('customer.subscription.updated', poolSubscription({ status })),
         );
 
-        expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1');
+        expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1', 'sub_1', false);
         expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
       },
     );
@@ -1543,9 +2047,9 @@ describe('StripeWebhookService', () => {
       vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(
         poolSubscription({ status: 'canceled' }),
       );
-      vi.mocked(harness.repository.hasOtherLivePoolSubscription).mockResolvedValueOnce(
-        success(true),
-      );
+      // The atomic revoke answers `replacement`: another subscription owns the
+      // pool, so the function deleted nothing.
+      vi.mocked(harness.repository.revokeSeatPool).mockResolvedValueOnce(success('replacement'));
 
       const result = await sign(
         harness,
@@ -1553,12 +2057,7 @@ describe('StripeWebhookService', () => {
       );
 
       expect(result).toMatchObject({ success: true, data: { received: true } });
-      expect(harness.repository.hasOtherLivePoolSubscription).toHaveBeenCalledWith(
-        'pool-1',
-        'sub_1',
-        false,
-      );
-      expect(harness.repository.revokeSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.revokeSeatPool).toHaveBeenCalledWith('pool-1', 'sub_1', false);
       expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
       expect(harness.entitlements.downgradeToFreeFenced).not.toHaveBeenCalled();
     });

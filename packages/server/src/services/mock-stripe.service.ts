@@ -15,6 +15,10 @@ import {
   type SeatPoolPurchaseWriter,
   seatPoolPurchaseWriter,
 } from '@studiq/server/lib/payment/seat-pool-purchase.repository';
+import {
+  type SeatPoolQuantityRepository,
+  seatPoolQuantityRepository,
+} from '@studiq/server/lib/payment/seat-pool-quantity.repository';
 import type { StripeBillingRepository } from '@studiq/server/lib/payment/stripe-repository';
 import { stripeBillingRepository } from '@studiq/server/lib/payment/stripe-repository';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
@@ -33,15 +37,22 @@ export type MockWebhookEvent = {
   session_id: string;
   plan_id: string;
   org_id?: string;
-  /** A seat-pool purchase instead of a plan purchase (#1511). */
-  kind?: 'pool';
-  /** Paid seats; required for a pool. */
+  /**
+   * `pool` is a seat-pool purchase; `pool_quantity` is the paid seat increase
+   * the mock form completes after a hosted-Checkout simulation (#1511 PR4).
+   */
+  kind?: 'pool' | 'pool_quantity';
+  /** Paid seats; required for a pool purchase. */
   quantity?: number;
+  /** The pool a quantity increase belongs to. */
+  pool_id?: string;
+  /** The paid count an increase moves to. */
+  target_quantity?: number;
 };
 
 type MockCheckoutRules = Pick<
   StripeBillingRepository,
-  'getPlan' | 'canManageBilling' | 'planIsAssignedToOrg'
+  'getPlan' | 'canManageBilling' | 'planIsAssignedToOrg' | 'getSeatPool'
 >;
 type MockEntitlements = Pick<EntitlementService, 'applyPlan'>;
 
@@ -92,6 +103,10 @@ export class MockStripeService {
     private readonly entitlements: MockEntitlements = entitlementService,
     private readonly payments: PaymentHistoryWriter = paymentHistoryWriter,
     private readonly pools: SeatPoolPurchaseWriter = seatPoolPurchaseWriter,
+    private readonly quantities: Pick<
+      SeatPoolQuantityRepository,
+      'findPoolSubscription' | 'applyQuantity' | 'setTotal' | 'clearPendingQuantityIfApplied'
+    > = seatPoolQuantityRepository,
   ) {}
 
   async handleWebhook(
@@ -104,6 +119,10 @@ export class MockStripeService {
 
     if (event.kind === 'pool') {
       return this.handlePoolWebhook(event, accountType, userId);
+    }
+
+    if (event.kind === 'pool_quantity') {
+      return this.handlePoolQuantityWebhook(event, accountType, userId);
     }
 
     const applicable = await resolveApplicablePlan(this.rules, event.plan_id, {
@@ -174,10 +193,9 @@ export class MockStripeService {
     if (isFailure(planResult)) return planResult;
     const plan = planResult.data;
 
-    const ownerResult = await resolvePoolOwner(this.rules, { userId, accountType }, event.org_id);
+    const ownerResult = await this.resolvePoolBillingOwner(event, accountType, userId);
     if (isFailure(ownerResult)) return ownerResult;
     const owner = ownerResult.data;
-    if (owner.type !== 'org') return failure('INTERNAL_SERVER');
 
     const amount = plan.priceMonthly * quantity;
     // `payments.amount` is an int4 (minor units); a count that overflows it is
@@ -208,6 +226,84 @@ export class MockStripeService {
     if (isFailure(written)) return written;
 
     return success(undefined);
+  }
+
+  /**
+   * The completion of a simulated seat increase (#1511 PR4). The mock Checkout
+   * URL sent the manager to the same form a purchase uses; this applies the
+   * target count through the same fenced pool write the Stripe completion uses,
+   * with no provider call and no proration. A pool with no provider mirror (a
+   * development pool) writes `total` alone.
+   *
+   * The simulated provider has no renewal boundary, so a decrease applies
+   * immediately in `SeatService`; this event is only an increase.
+   */
+  private async handlePoolQuantityWebhook(
+    event: MockWebhookEvent,
+    accountType: AccountType,
+    userId: string,
+  ): Promise<ServiceResult<void>> {
+    const target = event.target_quantity;
+    if (typeof target !== 'number' || !Number.isInteger(target) || target < 1) {
+      return failure('BAD_REQUEST');
+    }
+    if (!event.pool_id) return failure('BAD_REQUEST');
+
+    const ownerResult = await this.resolvePoolBillingOwner(event, accountType, userId);
+    if (isFailure(ownerResult)) return ownerResult;
+    const owner = ownerResult.data;
+
+    // `plan_id` and `pool_id` must name the same pool, so a forged event cannot
+    // buy seats into another organization's pool.
+    const pool = await this.rules.getSeatPool(owner.orgId, event.plan_id);
+    if (isFailure(pool)) return pool;
+    if (pool.data?.id !== event.pool_id) return failure('NOT_FOUND');
+
+    const mirror = await this.quantities.findPoolSubscription(owner.orgId, pool.data.id, false);
+    if (isFailure(mirror)) return mirror;
+
+    if (!mirror.data) {
+      const written = await this.quantities.setTotal(pool.data.id, target);
+      if (isFailure(written)) return written;
+      return written.data === 'below_assigned' ? failure('CONFLICT') : success(undefined);
+    }
+
+    const applied = await this.quantities.applyQuantity({
+      poolId: pool.data.id,
+      subscriptionId: mirror.data.subscriptionId,
+      expectedGeneration: mirror.data.snapshotGeneration,
+      quantity: target,
+    });
+    if (isFailure(applied)) return applied;
+    // A replay finds the target already applied (`stale`); both are a settled
+    // purchase, and the table floor is a real refusal.
+    if (applied.data === 'below_assigned') return failure('CONFLICT');
+
+    const cleared = await this.quantities.clearPendingQuantityIfApplied(
+      mirror.data.subscriptionId,
+      target,
+    );
+    if (isFailure(cleared)) return cleared;
+
+    return success(undefined);
+  }
+
+  /**
+   * The organization that pays for a simulated pool event. The same rule as the
+   * real checkout: the caller's identity is the authenticated context, and the
+   * event only names which organization.
+   */
+  private async resolvePoolBillingOwner(
+    event: MockWebhookEvent,
+    accountType: AccountType,
+    userId: string,
+  ): Promise<
+    ServiceResult<{ type: 'org'; orgId: string; userId: string; accountType: AccountType }>
+  > {
+    const ownerResult = await resolvePoolOwner(this.rules, { userId, accountType }, event.org_id);
+    if (isFailure(ownerResult)) return ownerResult;
+    if (ownerResult.data.type !== 'org') return failure('INTERNAL_SERVER');
+    return success(ownerResult.data);
   }
 
   /**

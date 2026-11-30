@@ -1,5 +1,8 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
-import { changePlanIdempotencyKey } from '@studiq/server/lib/payment/checkout-timing';
+import {
+  changePlanIdempotencyKey,
+  changeQuantityIdempotencyKey,
+} from '@studiq/server/lib/payment/checkout-timing';
 import type { PaymentGateway } from '@studiq/server/lib/payment/payment-gateway';
 import type {
   ActiveSubscription,
@@ -528,5 +531,17 @@ describe('changePlanIdempotencyKey', () => {
     expect(changePlanIdempotencyKey('sub_1', 'pro', 'price_pro', '2026-12-01')).not.toBe(
       changePlanIdempotencyKey('sub_1', 'pro', 'price_pro', '2027-01-01'),
     );
+  });
+});
+
+describe('changeQuantityIdempotencyKey', () => {
+  it('collapses a double-click on one generation and changes key when the mirror moved', () => {
+    const key = changeQuantityIdempotencyKey('sub_1', 3, '2026-12-01', 5);
+
+    // Two clicks before our own write or a webhook moves the mirror share a key.
+    expect(changeQuantityIdempotencyKey('sub_1', 3, '2026-12-01', 5)).toBe(key);
+    // A retry after the write settles must not replay the cached response.
+    expect(changeQuantityIdempotencyKey('sub_1', 3, '2026-12-01', 6)).not.toBe(key);
+    expect(changeQuantityIdempotencyKey('sub_1', 3, '2027-01-01', 5)).not.toBe(key);
   });
 });

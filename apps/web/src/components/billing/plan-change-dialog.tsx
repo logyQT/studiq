@@ -1,29 +1,43 @@
 'use client';
 
 import type { ChangePlanPreview } from '@studiq/server/lib/payment/payment-gateway';
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@studiq/ui';
+import { Button, Dialog, DialogContent, DialogFooter } from '@studiq/ui';
 import { Loader2 } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
+import { DialogHeading } from '@/components/shared/dialog-heading';
 import { formatDate } from '@/lib/datetime';
 
 export type PlanChangePreviewState =
   { status: 'loading' } | { status: 'error' } | { status: 'ready'; preview: ChangePlanPreview };
 
+/** One labelled fact of the change the dialog confirms. */
+export interface PlanChangeRow {
+  label: string;
+  value: string;
+}
+
 interface PlanChangeDialogProps {
   open: boolean;
   state: PlanChangePreviewState | null;
-  currentPlanName: string;
-  targetPlanName: string;
+  /** The change being confirmed; each surface names its own. */
+  title: string;
+  description: string;
+  /**
+   * The rows that describe the change, resolved by the caller: the billing page
+   * names two plans, the seats page two seat counts.
+   */
+  rows: readonly PlanChangeRow[];
   /** The plan of a pending scheduled change this dialog may replace. */
   replacedPlanName: string;
+  /**
+   * Which surface is confirming. A plan change and a seat change both show an
+   * amount and a date; only the seat change states the M365 rule — nothing is
+   * refunded or credited, and the higher count stays to the period end.
+   * Stated by the caller, never inferred from the direction.
+   */
+  settlement?: 'plan' | 'seats';
+  /** The action label; each surface names what confirm does. */
+  confirmLabel?: string;
   applying: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
@@ -36,16 +50,23 @@ function formatMoney(amount: number, currency: string, locale: string): string {
 }
 
 /**
- * Confirmation for a plan change. The amount and effective date come from the
- * server preview; the confirmed change is a separate call made only from
- * `onConfirm`, so opening or cancelling this dialog changes nothing.
+ * Confirmation for a plan or seat-count change. The amount and effective date
+ * come from the server preview; the confirmed change is a separate call made
+ * only from `onConfirm`, so opening or cancelling this dialog changes nothing.
+ *
+ * A negative `amountDue` on a seat decrease is a credit the provider applies to
+ * the next invoice, so it renders as a labelled credit, never as a negative
+ * charge.
  */
 export function PlanChangeDialog({
   open,
   state,
-  currentPlanName,
-  targetPlanName,
+  title,
+  description,
+  rows,
   replacedPlanName,
+  settlement = 'plan',
+  confirmLabel,
   applying,
   onOpenChange,
   onConfirm,
@@ -54,15 +75,23 @@ export function PlanChangeDialog({
 }: PlanChangeDialogProps) {
   const t = useTranslations('BillingPage');
   const locale = useLocale();
-  const blocked = state?.status === 'ready' && state.preview.blockedBySchedule;
+  const preview = state?.status === 'ready' ? state.preview : null;
+  const blocked = preview?.blockedBySchedule === true;
+  const amountDue = preview?.amountDue ?? 0;
+  // A seat decrease keeps the higher count to the period end: nothing is
+  // refunded and nothing is credited, so it reads as a dated rule, not money.
+  // A provider with no renewal boundary (the mock) reports the change as
+  // effective now, and the copy says it applies immediately.
+  const seatDecrease = settlement === 'seats' && preview?.direction === 'downgrade';
+  const immediateSeatDecrease =
+    settlement === 'seats' &&
+    preview?.direction === 'downgrade' &&
+    new Date(preview.effectiveAt).getTime() <= Date.now();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t('plan_change_confirm_title')}</DialogTitle>
-          <DialogDescription>{t('plan_change_confirm_description')}</DialogDescription>
-        </DialogHeader>
+        <DialogHeading title={title} description={description} />
 
         {state?.status === 'loading' && (
           <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
@@ -83,19 +112,17 @@ export function PlanChangeDialog({
 
         {state?.status === 'ready' && !blocked && (
           <div className="space-y-3 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">{t('plan_change_current')}</span>
-              <span className="font-medium">{currentPlanName}</span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">{t('plan_change_target')}</span>
-              <span className="font-medium">{targetPlanName}</span>
-            </div>
+            {rows.map((row) => (
+              <div key={row.label} className="flex items-center justify-between">
+                <span className="text-muted-foreground">{row.label}</span>
+                <span className="font-medium">{row.value}</span>
+              </div>
+            ))}
             <div className="flex items-center justify-between">
               <span className="text-muted-foreground">{t('plan_change_amount')}</span>
               <span className="font-medium">
-                {state.preview.amountDue > 0
-                  ? formatMoney(state.preview.amountDue, state.preview.currency, locale)
+                {amountDue > 0
+                  ? formatMoney(amountDue, state.preview.currency, locale)
                   : t('plan_change_no_charge')}
               </span>
             </div>
@@ -103,6 +130,17 @@ export function PlanChangeDialog({
               <span className="text-muted-foreground">{t('plan_change_effective')}</span>
               <span className="font-medium">{formatDate(state.preview.effectiveAt, locale)}</span>
             </div>
+            {settlement === 'seats' && (
+              <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground">
+                {seatDecrease
+                  ? immediateSeatDecrease
+                    ? t('plan_change_seats_applied_now')
+                    : t('plan_change_seats_stay_until', {
+                        date: formatDate(state.preview.effectiveAt, locale),
+                      })
+                  : t('plan_change_seats_pay_today')}
+              </p>
+            )}
             {state.preview.replacesPendingPlanKey && (
               <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground">
                 {t('plan_change_replaces_schedule', { plan: replacedPlanName })}
@@ -131,7 +169,7 @@ export function PlanChangeDialog({
           ) : state?.status === 'ready' ? (
             <Button onClick={onConfirm} disabled={applying}>
               {applying && <Loader2 className="size-4 mr-2 animate-spin" />}
-              {t('plan_change_confirm')}
+              {confirmLabel ?? t('plan_change_confirm')}
             </Button>
           ) : null}
         </DialogFooter>

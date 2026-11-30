@@ -23,10 +23,10 @@ The page shows a per-card quantity and **Kup miejsca** (`org.billing.manage`). T
 the pool checkout (`POST /api/v1/organization/seats/pools/checkout`); with the mock driver it
 returns `/checkout?kind=pool&…`, the form shows the tier, the price per seat, the seat count and
 the total (3 × 19,99 = **59,97**), and the completion writes the pool. The page reconciles back to
-`/manage/seats` and reads the pool again. A tier with an active purchase keeps **Kup miejsca**
-visible but disabled, with a tooltip that says the licence has an active purchase and that
-changing the seat count comes in a later release (operator decision: a control disabled because
-an action is _not yet_ possible stays visible).
+`/manage/seats` and reads the pool again. A tier with an active purchase keeps its quantity
+editable and swaps **Kup miejsca** for **Zmień liczbę miejsc** — the paid-count change that
+#1511 PR4 adds under `org.billing.manage` (operator decision: the right-size control lives in the
+purchased tier card, and the pools table gains no controls).
 
 A licence is AI only: `ai.chat` and a daily quota, with no content limit and no non-AI feature.
 The page shows the three licence tier cards and resolves a pool's label from
@@ -83,7 +83,7 @@ bun scripts/qa-tenant.ts MGR-SEAT-01 --fresh
 
 ## Expected result
 
-- Strona renderuje karty „Licencje AI na miejsca” z ceną za miejsce i dziennym limitem
+- Strona renderuje karty trzech licencji AI z ceną za miejsce i dziennym limitem
   tokenów oraz tabele „Pule miejsc” i „Przydziały”; jest przycisk „Przydziel miejsce”
   i przycisk „Kup miejsca”. Akcja „Zwolnij miejsce” pojawia się przy przydziale
   (MGR-SEAT-03).
@@ -91,7 +91,9 @@ bun scripts/qa-tenant.ts MGR-SEAT-01 --fresh
   ceną za miejsce, liczbą miejsc **3** i sumą **59,97**.
 - Po zapłacie strona wraca na `/manage/seats`, a pula na liście ma 3 wykupione,
   0 przydzielonych, 3 dostępne; wiersz nosi przyjazną nazwę licencji „StudiQ AI Lite”.
-- „Kup miejsca” na kupionej licencji jest widoczne, ale nieaktywne; podpowiedź mówi, że
-  licencja ma aktywny zakup, a zmiana liczby miejsc pojawi się później.
+- Kupiona licencja ma nadal edytowalne pole „Liczba miejsc”, a zamiast „Kup miejsca”
+  przycisk „Zmień liczbę miejsc” (zmiana liczby płatnych miejsc, #1511 PR4). Przy
+  obecnej liczbie miejsc kontrolka jest widoczna, ale nieaktywna (`aria-disabled`)
+  i podpowiada „To jest obecna liczba miejsc.”; inna liczba ją odblokowuje.
 - `POST` z ilością 0 lub ujemną zwraca **422** `UNPROCESSABLE_ENTITY` i nie zmienia puli
   (nadal 3 / 0).

@@ -12,9 +12,9 @@
 Seats were frozen at the UI: `/manage/seats` kept the pools/assignments tables and every `GET`, but
 hid the purchase, assign and release controls. **#1511 restores the assign and release controls**,
 and its PR3 restores **Kup miejsca** on each tier card (the pool checkout). This case still does not
-buy: MGR-SEAT-01 owns the buy flow, and every tier here already holds a pool, so each **Kup miejsca**
-is `aria-disabled`. The API routes stay as the data path for the spec, so this case drives
-the assignment through them.
+buy: MGR-SEAT-01 owns the buy flow, and every tier here already holds a pool, so each card carries
+**Zmień liczbę miejsc** instead of the buy control (#1511 PR4). The API routes stay as the data path
+for the spec, so this case drives the assignment through them.
 
 ## Amendment (2026-11-28, #1511)
 
@@ -46,9 +46,9 @@ Expected:
 - `POST` zwraca **201**; pula na liście ma 3 wykupione, 0 przydzielonych, 3 dostępne pod
   przyjazną nazwą „StudiQ AI Lite”.
 - `POST` z ilością 0 lub ujemną zwraca **422** i nie tworzy puli.
-- Strona ma przycisk „Przydziel miejsce” i przycisk „Kup miejsca” na każdej karcie
-  licencji (nieaktywny, gdy licencja ma już pulę); akcja „Zwolnij miejsce” pojawia się przy
-  przydziale (MGR-SEAT-03).
+- Strona ma przycisk „Przydziel miejsce”; karta licencji, która ma już pulę, pokazuje
+  „Zmień liczbę miejsc” zamiast „Kup miejsca” (#1511 PR4). Akcja „Zwolnij miejsce” pojawia się
+  przy przydziale (MGR-SEAT-03).
 
 ## Prerequisite context (tenant model)
 
