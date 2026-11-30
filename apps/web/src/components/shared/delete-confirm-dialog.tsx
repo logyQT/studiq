@@ -1,14 +1,7 @@
 'use client';
 
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@studiq/ui';
+import { Button, Dialog, DialogContent, DialogFooter } from '@studiq/ui';
+import { DialogHeading } from '@/components/shared/dialog-heading';
 
 interface DeleteConfirmDialogProps {
   open: boolean;
@@ -32,10 +25,7 @@ export function DeleteConfirmDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
+        <DialogHeading title={title} description={description} />
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {cancelText}

@@ -11,7 +11,8 @@ function createMockService() {
   return {
     listPools: vi.fn(),
     addPool: vi.fn(),
-    updatePool: vi.fn(),
+    previewPoolQuantity: vi.fn(),
+    changePoolQuantity: vi.fn(),
     listAssignments: vi.fn(),
     assignSeat: vi.fn(),
     unassignSeat: vi.fn(),
@@ -43,8 +44,9 @@ const mockCtx: RequestContext = {
   url: '',
   method: 'GET',
   groupIds: [],
-  // The Admin role's seat key; the refusal cases below replace this map.
-  permissionScopes: { 'org.seat.manage': 'organization' },
+  // The Admin role's seat and billing keys; the refusal cases below replace
+  // this map.
+  permissionScopes: { 'org.seat.manage': 'organization', 'org.billing.manage': 'organization' },
 };
 
 /** The seeded Member role: in the org, no `org.*` key. */
@@ -53,6 +55,12 @@ const memberCtx: RequestContext = {
   accountType: AccountType.STUDENT,
   orgRoleId: 'role-member',
   permissionScopes: {},
+};
+
+/** A seat manager without the billing key: reads and assigns, never money. */
+const seatOnlyCtx: RequestContext = {
+  ...mockCtx,
+  permissionScopes: { 'org.seat.manage': 'organization' },
 };
 
 describe('SeatController', () => {
@@ -115,6 +123,12 @@ describe('SeatController', () => {
       });
       expect(response.success).toBe(true);
       expect(response.statusCode).toBe(201);
+    });
+    it('refuses a seat manager without org.billing.manage (#1511 PR4)', async () => {
+      await expect(
+        controller.createPool(seatOnlyCtx, { planKey: 'pro', quantity: 1 }),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN', statusCode: 403 });
+      expect(mockService.addPool).not.toHaveBeenCalled();
     });
     it('returns 422 on invalid body', async () => {
       const response = await controller.createPool(mockCtx, { planKey: '' });
@@ -189,7 +203,7 @@ describe('SeatController', () => {
 
     it('refuses org.seat.manage alone: buying seats changes money', async () => {
       await expect(
-        controller.startPoolCheckout(mockCtx, { planKey: 'ai_lite', quantity: 3 }),
+        controller.startPoolCheckout(seatOnlyCtx, { planKey: 'ai_lite', quantity: 3 }),
       ).rejects.toMatchObject({ statusCode: 403 });
       expect(mockBilling.startPoolCheckout).not.toHaveBeenCalled();
     });
@@ -223,24 +237,101 @@ describe('SeatController', () => {
     });
   });
 
-  describe('updatePool', () => {
-    it('updates a pool', async () => {
-      mockService.updatePool.mockResolvedValueOnce({ success: true, data: { id: 'p-1' } });
-      const response = await controller.updatePool(mockCtx, 'pool-1', { total: 10 });
+  describe('pool quantity change', () => {
+    // The money gate: changing the paid seat count needs `org.billing.manage`,
+    // while `org.seat.manage` alone still reads the pool list.
+    const billingCtx: RequestContext = {
+      ...mockCtx,
+      permissionScopes: {
+        'org.seat.manage': 'organization',
+        'org.billing.manage': 'organization',
+      },
+    };
+
+    beforeEach(() => {
+      mockService.previewPoolQuantity.mockResolvedValue({
+        success: true,
+        data: { amountDue: 0, currency: 'PLN' },
+      });
+      mockService.changePoolQuantity.mockResolvedValue({
+        success: true,
+        data: { status: 'applied' },
+      });
+    });
+
+    it('previews a change for a billing manager', async () => {
+      const response = await controller.previewPoolQuantity(billingCtx, 'pool-1', { total: 3 });
+
+      expect(response).toMatchObject({ success: true, data: { amountDue: 0 } });
+      expect(mockService.previewPoolQuantity).toHaveBeenCalledWith(billingCtx, 'pool-1', {
+        total: 3,
+      });
+    });
+
+    it('carries the requested Checkout locale to the service', async () => {
+      await controller.changePoolQuantity(billingCtx, 'pool-1', { total: 3, locale: 'en' });
+
+      expect(mockService.changePoolQuantity).toHaveBeenCalledWith(billingCtx, 'pool-1', {
+        total: 3,
+        locale: 'en',
+      });
+    });
+
+    it('applies a change for a billing manager', async () => {
+      const response = await controller.changePoolQuantity(billingCtx, 'pool-1', { total: 3 });
+
+      expect(response).toMatchObject({ success: true, data: { status: 'applied' } });
+      expect(mockService.changePoolQuantity).toHaveBeenCalledWith(billingCtx, 'pool-1', {
+        total: 3,
+      });
+    });
+
+    it.each([
+      ['preview', () => controller.previewPoolQuantity(seatOnlyCtx, 'pool-1', { total: 3 })],
+      ['apply', () => controller.changePoolQuantity(seatOnlyCtx, 'pool-1', { total: 3 })],
+    ])('refuses %s for a seat manager without org.billing.manage', async (_label, call) => {
+      await expect(call()).rejects.toMatchObject({ code: 'FORBIDDEN', statusCode: 403 });
+      expect(mockService.previewPoolQuantity).not.toHaveBeenCalled();
+      expect(mockService.changePoolQuantity).not.toHaveBeenCalled();
+    });
+
+    it('still answers the pool read for a seat manager', async () => {
+      mockService.listPools.mockResolvedValueOnce({ success: true, data: [] });
+
+      const response = await controller.listPools(seatOnlyCtx);
+
       expect(response.success).toBe(true);
     });
-    it('returns 422 on invalid body', async () => {
-      const response = await controller.updatePool(mockCtx, 'pool-1', { capacity: -1 });
-      expect(response.success).toBe(false);
-      expect(response.statusCode).toBe(422);
+
+    it.each([
+      ['a missing total', {}],
+      ['a zero total', { total: 0 }],
+      ['a negative total', { total: -1 }],
+      ['a fractional total', { total: 1.5 }],
+      ['an int4 overflow', { total: 99_999_999_999 }],
+    ])('returns 422 for %s and never reaches the service', async (_label, body) => {
+      const preview = await controller.previewPoolQuantity(billingCtx, 'pool-1', body);
+      const apply = await controller.changePoolQuantity(billingCtx, 'pool-1', body);
+
+      expect(preview).toMatchObject({ success: false, statusCode: 422 });
+      expect(apply).toMatchObject({ success: false, statusCode: 422 });
+      expect(mockService.previewPoolQuantity).not.toHaveBeenCalled();
+      expect(mockService.changePoolQuantity).not.toHaveBeenCalled();
     });
-    it('returns 422 when total exceeds the int4 range', async () => {
-      const response = await controller.updatePool(mockCtx, 'pool-1', { total: 99_999_999_999 });
+
+    it('forwards a service refusal with its field details', async () => {
+      mockService.changePoolQuantity.mockResolvedValueOnce({
+        success: false,
+        error: 'UNPROCESSABLE_ENTITY',
+        details: [{ code: 'custom', message: ValidationErrorCode.TOO_SMALL, path: ['total'] }],
+      });
+
+      const response = await controller.changePoolQuantity(billingCtx, 'pool-1', { total: 1 });
+
       expect(response.success).toBe(false);
       if (response.success) return;
       expect(response.statusCode).toBe(422);
-      expect(response.error).toBe('UNPROCESSABLE_ENTITY');
-      expect(response.details?.[0]?.message).toBe(ValidationErrorCode.TOO_BIG);
+      expect(response.details?.[0]?.path).toEqual(['total']);
     });
   });
 
@@ -301,9 +392,13 @@ describe('SeatController', () => {
         success: true,
         data: { url: 'https://checkout.test/cs_1', sessionId: 'cs_1' },
       });
-      mockService.updatePool.mockResolvedValue({
+      mockService.previewPoolQuantity.mockResolvedValue({
         success: true,
-        data: { id: 'pool-1', planKey: 'ai_lite', total: 1, assigned: 0 },
+        data: { amountDue: 0, currency: 'PLN' },
+      });
+      mockService.changePoolQuantity.mockResolvedValue({
+        success: true,
+        data: { status: 'applied' },
       });
       mockService.listAssignments.mockResolvedValue({ success: true, data: [] });
       mockService.assignSeat.mockResolvedValue({ success: true, data: { id: 'a-1' } });
@@ -316,7 +411,8 @@ describe('SeatController', () => {
       createPool: () => controller.createPool(memberCtx, { planKey: 'pro', quantity: 1 }),
       startPoolCheckout: () =>
         controller.startPoolCheckout(memberCtx, { planKey: 'ai_lite', quantity: 1 }),
-      updatePool: () => controller.updatePool(memberCtx, 'pool-1', { total: 1 }),
+      previewPoolQuantity: () => controller.previewPoolQuantity(memberCtx, 'pool-1', { total: 1 }),
+      changePoolQuantity: () => controller.changePoolQuantity(memberCtx, 'pool-1', { total: 1 }),
       listAssignments: () => controller.listAssignments(memberCtx),
       assignSeat: () =>
         controller.assignSeat(memberCtx, {
@@ -334,7 +430,8 @@ describe('SeatController', () => {
         expect(mockPlanService.listLicencePlans).not.toHaveBeenCalled();
         expect(mockService.addPool).not.toHaveBeenCalled();
         expect(mockBilling.startPoolCheckout).not.toHaveBeenCalled();
-        expect(mockService.updatePool).not.toHaveBeenCalled();
+        expect(mockService.previewPoolQuantity).not.toHaveBeenCalled();
+        expect(mockService.changePoolQuantity).not.toHaveBeenCalled();
         expect(mockService.listAssignments).not.toHaveBeenCalled();
         expect(mockService.assignSeat).not.toHaveBeenCalled();
         expect(mockService.unassignSeat).not.toHaveBeenCalled();

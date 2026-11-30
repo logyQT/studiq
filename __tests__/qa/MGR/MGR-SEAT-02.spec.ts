@@ -20,10 +20,10 @@ import {
  * `/manage/seats` shows the three licence tiers — each with a quantity field and
  * **Kup miejsca** (`org.billing.manage`) — the pools and assignments tables, and
  * the assign and release controls. This case does not buy: MGR-SEAT-01 owns the
- * buy flow, and every tier here already holds a pool, so each **Kup miejsca** is
- * `aria-disabled` and still a button with that name. The case drives the
- * assignment through the API and checks what a seat changes: the member's
- * effective plan and user-scope limits.
+ * buy flow, and every tier here already holds a pool, so its card carries
+ * **Zmień liczbę miejsc** instead of the buy control (#1511 PR4). The case
+ * drives the assignment through the API and checks what a seat changes: the
+ * member's effective plan and user-scope limits.
  *
  * Tenant: `__tests__/qa/profiles/MGR-SEAT-02.json` declares the `content` profile
  * on the `hub` plan with an explicit roster (manager `admin`, teacher, `student`
@@ -42,8 +42,8 @@ import {
  *
  * Acceptance points:
  * 1. `/manage/seats` renders the three licence tiers with their prices, the
- *    per-card **Kup miejsca** control (`aria-disabled` on every tier, because
- *    each holds a pool), and the assign and release controls.
+ *    per-card **Zmień liczbę miejsc** control (every tier holds a pool), and the
+ *    assign and release controls.
  * 2. The assignment appears in „Przydziały” under the friendly licence name,
  *    the Pro pool (3 seats) moves from 3/0/3 to 3/1/2, and the other pools keep
  *    their counters.
@@ -148,20 +148,32 @@ async function ensurePool(page: Page, entry: (typeof POOLS)[number]): Promise<Po
   const existing = (
     await readEnvelope<Pool[]>(await page.request.get('/api/v1/organization/seats/pools'))
   ).data.find((pool) => pool.planKey === entry.planKey);
-  const response = existing
-    ? await page.request.put(`/api/v1/organization/seats/pools/${existing.id}`, {
+  if (existing) {
+    // #1511 PR4: the paid count is a PATCH under `org.billing.manage`, and it
+    // answers the change result, not the pool row.
+    const changed = await readEnvelope<{ status: string }>(
+      await page.request.patch(`/api/v1/organization/seats/pools/${existing.id}`, {
         data: { total: entry.quantity },
-      })
-    : await page.request.post('/api/v1/organization/seats/pools', {
+      }),
+    );
+    expect(changed.data.status, `change pool ${entry.planKey}`).toBe('applied');
+  } else {
+    await readEnvelope<Pool>(
+      await page.request.post('/api/v1/organization/seats/pools', {
         data: { planKey: entry.planKey, quantity: entry.quantity },
-      });
-  const body = await readEnvelope<Pool>(response);
-  expect(body.data, `pool ${entry.planKey}`).toMatchObject({
+      }),
+    );
+  }
+  const rows = (
+    await readEnvelope<Pool[]>(await page.request.get('/api/v1/organization/seats/pools'))
+  ).data;
+  const pool = rows.find((row) => row.planKey === entry.planKey);
+  expect(pool, `pool ${entry.planKey}`).toMatchObject({
     planKey: entry.planKey,
     total: entry.quantity,
     assigned: 0,
   });
-  return body.data;
+  return pool!;
 }
 
 async function signOut(page: Page): Promise<void> {
@@ -247,9 +259,8 @@ test.describe('@case:MGR-SEAT-02 @area:MGR @prio:P2 assigning a seat to a member
     await expect(page.getByText('Pule miejsc')).toBeVisible();
     await expect(page.getByText('Przydziały')).toBeVisible();
 
-    // The tier cards are the licence comparison, and #1511 restores the buy
-    // control. This tenant holds a pool on every tier, so each control is
-    // `aria-disabled` — still a button with that name.
+    // The tier cards are the licence comparison. This tenant holds a pool on
+    // every tier, so each card names the count change, not the buy (#1511 PR4).
     for (const [name, price] of [
       ['StudiQ AI Lite', /19,99/],
       ['StudiQ AI Pro', /39,99/],
@@ -259,7 +270,8 @@ test.describe('@case:MGR-SEAT-02 @area:MGR @prio:P2 assigning a seat to a member
       await expect(card, `the ${name} tier card`).toHaveCount(1);
       await expect(card).toContainText(price);
     }
-    await expect(page.getByRole('button', { name: 'Kup miejsca' })).toHaveCount(3);
+    await expect(page.getByRole('button', { name: 'Kup miejsca' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Zmień liczbę miejsc' })).toHaveCount(3);
     await expect(page.getByRole('button', { name: 'Przydziel miejsce' })).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
 

@@ -4,6 +4,11 @@
 
 Accepted (2026-11-04). Resolves #1022. No workflow behaviour changes.
 
+**Amendment (2026-11-30).** `main` now requires seven contexts: this decision's
+five, plus `qa-suite` (the aggregate over the QA shards) and `ai-suite`. The
+measurements and the decision below are unchanged; the five-context list in
+Context records the ruleset as it was when the decision was made.
+
 ## Context
 
 `verify.yml` starts `unit`, `integration`, `qa-suite` and `e2e` with
@@ -19,8 +24,8 @@ whether that gate should be removed so the test/build jobs start immediately.
 `checks` is already ungated; `cache-warm.yml` keeps its own
 `needs: [checks]`, which is unrelated and must stay.
 
-The constraint is the branch ruleset, not classic protection. `main` requires
-exactly five contexts:
+The constraint is the branch ruleset, not classic protection. At the time of
+this decision, `main` required exactly five contexts:
 
 - `checks`
 - `unit`

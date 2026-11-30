@@ -1,8 +1,8 @@
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import {
+  ChangePoolQuantitySchema,
   CreatePoolSchema,
   MAX_SEAT_POOL_TOTAL,
-  UpdatePoolSchema,
 } from '@studiq/server/models/seat.model';
 import { describe, expect, it } from 'vitest';
 
@@ -50,27 +50,34 @@ describe('CreatePoolSchema', () => {
   });
 });
 
-describe('UpdatePoolSchema', () => {
-  it('accepts zero', () => {
-    const result = UpdatePoolSchema.safeParse({ total: 0 });
+describe('ChangePoolQuantitySchema', () => {
+  it('accepts one seat: a smaller count is a cancellation, not a right-size', () => {
+    const result = ChangePoolQuantitySchema.safeParse({ total: 1 });
     expect(result.success).toBe(true);
   });
 
   it('accepts the int4 upper bound', () => {
-    const result = UpdatePoolSchema.safeParse({ total: MAX_SEAT_POOL_TOTAL });
+    const result = ChangePoolQuantitySchema.safeParse({ total: MAX_SEAT_POOL_TOTAL });
     expect(result.success).toBe(true);
   });
 
   it('rejects a total above the int4 range', () => {
-    const result = UpdatePoolSchema.safeParse({ total: 99_999_999_999 });
+    const result = ChangePoolQuantitySchema.safeParse({ total: 99_999_999_999 });
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error.issues[0]?.message).toBe(ValidationErrorCode.TOO_BIG);
     expect(result.error.issues[0]?.path).toEqual(['total']);
   });
 
+  it('rejects zero', () => {
+    const result = ChangePoolQuantitySchema.safeParse({ total: 0 });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.error.issues[0]?.message).toBe(ValidationErrorCode.TOO_SMALL);
+  });
+
   it('rejects a negative total', () => {
-    const result = UpdatePoolSchema.safeParse({ total: -1 });
+    const result = ChangePoolQuantitySchema.safeParse({ total: -1 });
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error.issues[0]?.message).toBe(ValidationErrorCode.TOO_SMALL);

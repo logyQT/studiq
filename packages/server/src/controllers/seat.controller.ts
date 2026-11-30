@@ -7,10 +7,10 @@ import {
 import { wrapService } from '@studiq/server/lib/observability';
 import { isFailure } from '@studiq/server/lib/service-result';
 import {
+  ChangePoolQuantitySchema,
   CreateAssignmentSchema,
   CreatePoolSchema,
   StartPoolCheckoutSchema,
-  UpdatePoolSchema,
 } from '@studiq/server/models/seat.model';
 import { type BillingService, billingService } from '@studiq/server/services/billing.service';
 import { type SeatService, seatService } from '@studiq/server/services/seat.service';
@@ -54,7 +54,12 @@ export class SeatController {
   }
 
   async createPool(ctx: RequestContext, body: unknown): Promise<ControllerResponse> {
+    // A direct pool write creates a paid pool without a provider charge (mock
+    // mode only), so it changes the paid count and needs the billing key as
+    // well as the seat key. That makes "only `org.billing.manage` changes the
+    // paid count" true under every driver (#1511 PR4).
     await requirePermission(ctx, Permission.ORG_SEAT_MANAGE);
+    await requirePermission(ctx, Permission.ORG_BILLING_MANAGE);
 
     const parsed = CreatePoolSchema.safeParse(body);
     if (!parsed.success) {
@@ -100,26 +105,55 @@ export class SeatController {
     return controllerResponse.success(result.data);
   }
 
-  async updatePool(
+  /**
+   * The read-only amount/date preview of a paid seat-count change. Changing the
+   * paid count changes money, so it needs `org.billing.manage`;
+   * `org.seat.manage` still reads the pools and assigns seats. The service
+   * resolves the pool, the provider row and every guard.
+   */
+  async previewPoolQuantity(
     ctx: RequestContext,
     poolId: string,
     body: unknown,
   ): Promise<ControllerResponse> {
-    await requirePermission(ctx, Permission.ORG_SEAT_MANAGE);
+    return this.quantityChange(ctx, poolId, body, false);
+  }
 
-    const parsed = UpdatePoolSchema.safeParse(body);
-    if (!parsed.success) {
-      return {
-        success: false,
-        statusCode: 422,
-        error: 'UNPROCESSABLE_ENTITY',
-        details: parsed.error.issues,
-      };
+  /** The confirmed seat-count change. The provider moves before the pool does. */
+  async changePoolQuantity(
+    ctx: RequestContext,
+    poolId: string,
+    body: unknown,
+  ): Promise<ControllerResponse> {
+    return this.quantityChange(ctx, poolId, body, true);
+  }
+
+  /**
+   * The shared body of the preview and the apply: one permission gate, one body
+   * schema, one failure mapping. `apply` decides which service call runs, so the
+   * two routes cannot drift apart on authority or validation.
+   */
+  private async quantityChange(
+    ctx: RequestContext,
+    poolId: string,
+    body: unknown,
+    apply: boolean,
+  ): Promise<ControllerResponse> {
+    await requirePermission(ctx, Permission.ORG_BILLING_MANAGE);
+
+    const parsed = ChangePoolQuantitySchema.safeParse(body);
+    if (!parsed.success)
+      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
+
+    if (apply) {
+      const changed = await this.service.changePoolQuantity(ctx, poolId, parsed.data);
+      if (isFailure(changed)) return controllerResponse.error(changed.error, changed.details);
+      return controllerResponse.success(changed.data);
     }
 
-    const result = await this.service.updatePool(ctx, poolId, parsed.data);
-    if (isFailure(result)) return controllerResponse.error(result.error, result.details);
-    return controllerResponse.success(result.data);
+    const preview = await this.service.previewPoolQuantity(ctx, poolId, parsed.data);
+    if (isFailure(preview)) return controllerResponse.error(preview.error, preview.details);
+    return controllerResponse.success(preview.data);
   }
 
   async listAssignments(ctx: RequestContext): Promise<ControllerResponse> {

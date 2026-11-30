@@ -57,7 +57,11 @@ export type PaymentHistoryInput =
     })
   | (PaymentHistoryBase & {
       provider: Extract<PaymentDriver, 'stripe'>;
-      stripeInvoiceId: string;
+      /**
+       * A paid subscription invoice, or null for a one-off Checkout payment
+       * (a paid seat delta): that row's identity is the Checkout Session id.
+       */
+      stripeInvoiceId: string | null;
       stripeCustomerId: string | null;
       stripeSubscriptionId: string | null;
       stripeCheckoutSessionId: string | null;
@@ -67,6 +71,8 @@ export type PaymentHistoryInput =
 
 export interface PaymentHistoryWriter {
   record(input: PaymentHistoryInput): Promise<ServiceResult<PaymentRecordResult>>;
+  /** Mark the one-off payment of a Checkout Session as refunded. */
+  markRefunded(stripeCheckoutSessionId: string): Promise<ServiceResult<void>>;
 }
 
 const RECORDED_PAYMENT_COLUMNS = 'user_id, organization_id, plan_key';
@@ -132,6 +138,17 @@ export class SupabasePaymentHistoryWriter implements PaymentHistoryWriter {
     return success({ outcome: 'duplicate', existing: existing.data });
   }
 
+  async markRefunded(stripeCheckoutSessionId: string): Promise<ServiceResult<void>> {
+    const supabase = this.createAdminClient();
+    const { error } = await supabase
+      .from('payments')
+      .update({ status: 'refunded' })
+      .eq('stripe_checkout_session_id', stripeCheckoutSessionId);
+
+    if (error) return toDbFailure(error);
+    return success(undefined);
+  }
+
   private async findRecordedByProviderKey(
     input: PaymentHistoryInput,
   ): Promise<ServiceResult<RecordedPayment | null>> {
@@ -159,13 +176,19 @@ export class SupabasePaymentHistoryWriter implements PaymentHistoryWriter {
       if (data) return success(toRecordedPayment(data));
     }
 
-    const { data, error } = await supabase
-      .from('payments')
-      .select(RECORDED_PAYMENT_COLUMNS)
-      .eq('stripe_invoice_id', input.stripeInvoiceId)
-      .maybeSingle();
-    if (error) return toDbFailure(error);
-    return success(data ? toRecordedPayment(data) : null);
+    if (input.stripeInvoiceId) {
+      const { data, error } = await supabase
+        .from('payments')
+        .select(RECORDED_PAYMENT_COLUMNS)
+        .eq('stripe_invoice_id', input.stripeInvoiceId)
+        .maybeSingle();
+      if (error) return toDbFailure(error);
+      return success(data ? toRecordedPayment(data) : null);
+    }
+
+    // A one-off Checkout payment has no invoice id; its session key is the
+    // identity and was checked above.
+    return success(null);
   }
 }
 
