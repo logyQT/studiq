@@ -1,6 +1,6 @@
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import type { Database } from '@studiq/server/types/database';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { json } from '#test/helpers/json';
 import { createSeedDb } from '#test/helpers/tenant-seed';
@@ -60,6 +60,15 @@ describe('POST /api/v1/flashcards/import/csv (#888)', () => {
       decks: dbRows(decks.data).map((d) => ('name' in d ? d.name : '')),
       topics: dbRows(topics.data).map((t) => ('name' in t ? t.name : '')),
     };
+  }
+
+  /** Topic links that point at a card the student owns. */
+  async function linkCount() {
+    const cards = await db.from('flashcards').select('id').eq('created_by', student.user.id);
+    const ids = dbRows(cards.data).map((card) => card.id);
+    if (ids.length === 0) return 0;
+    const links = await db.from('flashcard_topic_assignments').select('*').in('flashcard_id', ids);
+    return dbRows(links.data).length;
   }
 
   async function wipe() {
@@ -151,6 +160,44 @@ describe('POST /api/v1/flashcards/import/csv (#888)', () => {
     expect(status).toBe(200);
     expect(body.data).toMatchObject({ total: 2, imported: 0 });
     expect(await owned()).toEqual({ cards: [], decks: [], topics: [] });
+  });
+
+  it('writes nothing when a late statement fails (#1516)', async () => {
+    const { status } = await importCsv([
+      { front: 'q1', back: 'a1', topic: 'Atomic topic', deck: 'Atomic deck' },
+      // A NUL byte passes row validation but cannot reach a text column. The
+      // import must leave no deck, topic or card behind.
+      { front: 'q2\u0000', back: 'a2', topic: 'Atomic topic', deck: 'Atomic deck' },
+    ]);
+
+    expect(status).toBe(500);
+    expect(await owned()).toEqual({ cards: [], decks: [], topics: [] });
+    expect(await linkCount()).toBe(0);
+  });
+
+  it('takes ownership from the caller JWT, not from p_user_id (#1516)', async () => {
+    const userClient = createClient<Database>(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      { auth: { persistSession: false } },
+    );
+    const { error: signInError } = await userClient.auth.signInWithPassword({
+      email: student.email,
+      password: student.user.password ?? '',
+    });
+    if (signInError) throw signInError;
+
+    const { data, error } = await userClient.rpc('import_flashcards', {
+      p_cards: [{ front: 'rls q', back: 'a', topic: 'RLS topic', deck: 'RLS deck' }],
+      p_default_deck_name: 'ignored default',
+    });
+
+    expect(error).toBeNull();
+    expect(data).toBe(1);
+    const after = await owned();
+    expect(after.cards).toEqual(['rls q']);
+    expect(after.decks).toEqual(['RLS deck']);
+    expect(after.topics).toEqual(['RLS topic']);
   });
 
   it('imports a file far longer than the dialog preview', async () => {

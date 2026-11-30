@@ -21,34 +21,22 @@ type ChainMock = ReturnType<typeof vi.fn>;
 /** A thenable PostgREST builder stand-in: every chain method returns itself. */
 interface QueryBuilder {
   select: ChainMock;
-  insert: ChainMock;
-  update: ChainMock;
-  delete: ChainMock;
   eq: ChainMock;
-  in: ChainMock;
-  order: ChainMock;
   single: ChainMock;
-  maybeSingle: ChainMock;
   then: ChainMock;
   catch: ChainMock;
   finally: ChainMock;
 }
 
-const CHAIN_METHODS = ['select', 'insert', 'update', 'delete', 'eq', 'in', 'order'] as const;
+const CHAIN_METHODS = ['select', 'eq'] as const;
 
 function qb(data: unknown, error: unknown = null): QueryBuilder {
   const result = { data: data ?? null, error };
   const promise = Promise.resolve(result);
   const builder: QueryBuilder = {
     select: vi.fn(),
-    insert: vi.fn(),
-    update: vi.fn(),
-    delete: vi.fn(),
     eq: vi.fn(),
-    in: vi.fn(),
-    order: vi.fn(),
     single: vi.fn().mockResolvedValue(result),
-    maybeSingle: vi.fn().mockResolvedValue(result),
     then: vi.fn(promise.then.bind(promise)),
     catch: vi.fn(promise.catch.bind(promise)),
     finally: vi.fn(promise.finally.bind(promise)),
@@ -87,12 +75,9 @@ describe('FlashcardImportService', () => {
   });
 
   describe('importCsv', () => {
-    it('imports cards with deckId', async () => {
-      const deck = { id: 'deck-1', name: 'Test Deck' };
-      const flashcards = [{ id: 'fc-1' }, { id: 'fc-2' }];
-      // Service calls: 1) deck lookup  2) insert flashcards
-      mock.from.mockReturnValueOnce(qb(deck)); // fetch deck
-      mock.from.mockReturnValueOnce(qb(flashcards)); // insert flashcards
+    it('imports cards into the given deck through one RPC call', async () => {
+      mock.from.mockReturnValueOnce(qb({ id: 'deck-1', name: 'Test Deck' }));
+      mock.rpc.mockResolvedValue({ data: 2, error: null });
 
       const result = await service.importCsv(
         {
@@ -105,8 +90,17 @@ describe('FlashcardImportService', () => {
         ctx,
       );
 
-      expect(result.success).toBe(true);
-      expect(expectSuccess(result).imported).toBe(2);
+      expect(expectSuccess(result)).toEqual({ imported: 2 });
+      expect(mock.rpc).toHaveBeenCalledWith('import_flashcards', {
+        p_cards: [
+          { front: 'Hello', back: 'Cześć', topic: null, deck: null },
+          { front: 'Thanks', back: 'Dzięki', topic: null, deck: null },
+        ],
+        p_deck_id: 'deck-1',
+        p_default_deck_name: undefined,
+        p_organization_id: undefined,
+        p_user_id: 'user-1',
+      });
     });
 
     it('returns NOT_FOUND for invalid deckId', async () => {
@@ -119,82 +113,25 @@ describe('FlashcardImportService', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('NOT_FOUND');
+      expect(mock.rpc).not.toHaveBeenCalled();
     });
 
-    it('creates default deck when no deckId', async () => {
-      const newDeck = { id: 'deck-new' };
-      const flashcards = [{ id: 'fc-1' }];
-      // Service calls: 1) create default deck  2) insert flashcards
-      mock.from.mockReturnValueOnce(qb(newDeck)); // insert default deck
-      mock.from.mockReturnValueOnce(qb(flashcards)); // insert flashcards
-
-      const result = await service.importCsv({ cards: [{ front: 'Hello', back: 'Cześć' }] }, ctx);
-
-      expect(result.success).toBe(true);
-      expect(expectSuccess(result).imported).toBe(1);
-    });
-
-    it('handles cards with topics', async () => {
-      const newDeck = { id: 'deck-new' };
-      const existingTopics = [{ id: 't-1', name: 'Greeting' }];
-      const flashcards = [{ id: 'fc-1' }];
-      // Service calls: 1) create default deck  2) find existing topics
-      //   3) insert flashcards  4) insert topic assignments
-      const assignmentQb = qb(undefined);
-      mock.from.mockReturnValueOnce(qb(newDeck));
-      mock.from.mockReturnValueOnce(qb(existingTopics));
-      mock.from.mockReturnValueOnce(qb(flashcards));
-      mock.from.mockReturnValueOnce(assignmentQb); // topic assignments
+    it('passes the card topic and deck names to the RPC', async () => {
+      mock.rpc.mockResolvedValue({ data: 1, error: null });
 
       const result = await service.importCsv(
-        { cards: [{ front: 'Hello', back: 'Cześć', topic: 'Greeting' }] },
+        { cards: [{ front: 'Hello', back: 'Cześć', topic: 'Greeting', deck: 'MyDeck' }] },
         ctx,
       );
 
-      expect(result.success).toBe(true);
-      expect(mock.from).toHaveBeenCalledWith('flashcard_topic_assignments');
-      expect(assignmentQb.insert).toHaveBeenCalledWith([{ flashcard_id: 'fc-1', topic_id: 't-1' }]);
-    });
-
-    it('creates new topics', async () => {
-      const newDeck = { id: 'deck-new' };
-      const newTopics = [{ id: 't-new', name: 'NewTopic' }];
-      const flashcards = [{ id: 'fc-1' }];
-      // Service calls: 1) create default deck  2) find existing topics (none)
-      //   3) create new topics  4) insert flashcards  5) insert topic assignments
-      const createTopicsQb = qb(newTopics);
-      mock.from.mockReturnValueOnce(qb(newDeck));
-      mock.from.mockReturnValueOnce(qb([])); // existing topics
-      mock.from.mockReturnValueOnce(createTopicsQb); // new topics
-      mock.from.mockReturnValueOnce(qb(flashcards)); // insert flashcards
-      mock.from.mockReturnValueOnce(qb(undefined)); // topic assignments
-
-      const result = await service.importCsv(
-        { cards: [{ front: 'Hello', back: 'Cześć', topic: 'NewTopic' }] },
-        ctx,
+      expect(expectSuccess(result)).toEqual({ imported: 1 });
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'import_flashcards',
+        expect.objectContaining({
+          p_cards: [{ front: 'Hello', back: 'Cześć', topic: 'Greeting', deck: 'MyDeck' }],
+          p_deck_id: undefined,
+        }),
       );
-
-      expect(result.success).toBe(true);
-      expect(mock.from).toHaveBeenCalledWith('topics');
-      expect(createTopicsQb.insert).toHaveBeenCalledWith([
-        expect.objectContaining({ name: 'NewTopic' }),
-      ]);
-    });
-
-    it('handles cards with deck names', async () => {
-      const existingDecks = [{ id: 'd-1', name: 'MyDeck' }];
-      const flashcards = [{ id: 'fc-1' }];
-      // hasDeckColumn=true → no default deck creation
-      // Service calls: 1) find existing decks  2) insert flashcards
-      mock.from.mockReturnValueOnce(qb(existingDecks)); // existing decks
-      mock.from.mockReturnValueOnce(qb(flashcards)); // insert flashcards
-
-      const result = await service.importCsv(
-        { cards: [{ front: 'Hello', back: 'Cześć', deck: 'MyDeck' }] },
-        ctx,
-      );
-
-      expect(result.success).toBe(true);
     });
 
     it.each([
@@ -207,7 +144,7 @@ describe('FlashcardImportService', () => {
       const result = await service.importCsv({ deckId, cards: [] }, ctx);
 
       expect(expectSuccess(result)).toEqual({ imported: 0 });
-      expect(lookup.insert).not.toHaveBeenCalled();
+      expect(mock.rpc).not.toHaveBeenCalled();
       expect(flashcardService.checkCapacity).not.toHaveBeenCalled();
     });
 
@@ -215,37 +152,57 @@ describe('FlashcardImportService', () => {
       vi.mocked(flashcardService.checkCapacity).mockRejectedValueOnce(
         new AppError('USAGE_LIMIT_EXCEEDED'),
       );
-      const table = qb({ id: 'deck-new' });
-      mock.from.mockReturnValue(table);
 
       await expect(
         service.importCsv({ cards: [{ front: 'a', back: 'b', topic: 'New' }] }, ctx),
       ).rejects.toThrow('USAGE_LIMIT_EXCEEDED');
 
-      expect(table.insert).not.toHaveBeenCalled();
+      expect(mock.rpc).not.toHaveBeenCalled();
     });
 
     it('asks the limit for every card of a long file and inserts them all (#888)', async () => {
       const cards = Array.from({ length: 120 }, (_, i) => ({ front: `q${i}`, back: `a${i}` }));
-      const insert = qb(cards.map((_, i) => ({ id: `fc-${i}` })));
-      mock.from.mockReturnValueOnce(qb({ id: 'deck-new' })).mockReturnValueOnce(insert);
+      mock.rpc.mockResolvedValue({ data: 120, error: null });
 
       const result = await service.importCsv({ cards }, ctx);
 
       expect(expectSuccess(result)).toEqual({ imported: 120 });
       expect(flashcardService.checkCapacity).toHaveBeenCalledWith(mock, ctx, 120);
-      expect(insert.insert.mock.calls[0]?.[0]).toHaveLength(120);
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'import_flashcards',
+        expect.objectContaining({
+          p_cards: cards.map((card) => ({ ...card, topic: null, deck: null })),
+        }),
+      );
     });
 
-    it('returns error on flashcard insert failure', async () => {
-      const newDeck = { id: 'deck-new' };
-      // Service calls: 1) create default deck  2) insert flashcards (fails)
-      mock.from.mockReturnValueOnce(qb(newDeck));
-      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
+    it('maps an RPC failure to its database error code', async () => {
+      mock.rpc.mockResolvedValue({
+        data: null,
+        error: { code: '23502', message: 'null value in column "front"' },
+      });
 
-      const result = await service.importCsv({ cards: [{ front: 'Hello', back: 'Cześć' }] }, ctx);
+      const result = await service.importCsv({ cards: [{ front: 'a', back: 'b' }] }, ctx);
 
       expect(result.success).toBe(false);
+      expect(result.error).toBe('BAD_REQUEST');
+    });
+
+    it('refuses a result that does not cover every card', async () => {
+      mock.rpc.mockResolvedValue({ data: 1, error: null });
+
+      const result = await service.importCsv(
+        {
+          cards: [
+            { front: 'a', back: 'b' },
+            { front: 'c', back: 'd' },
+          ],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('INTERNAL_SERVER');
     });
   });
 });
