@@ -39,6 +39,19 @@ describe('webfetchTool credentials', () => {
     );
   });
 
+  it('keeps a pasted password that contains @ out of the trace row and the tool result', async () => {
+    fetchMock.mockResolvedValue(new Response('content'));
+    const result = await webfetchTool.execute(
+      { url: 'http://user:p@ssw0rd@example.com/a' },
+      options,
+    );
+    expect(result.url).toBe('http://example.com/a');
+    expect(JSON.stringify(result)).not.toContain('ssw0rd');
+    expect(enqueueTraceMock).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { url: 'http://example.com/a' } }),
+    );
+  });
+
   it('keeps a pasted password out of the error text', async () => {
     fetchMock.mockRejectedValue(
       new Error(

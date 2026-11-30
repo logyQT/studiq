@@ -6,7 +6,7 @@ import { tool } from 'ai';
 
 /** Removes `user:pass@` from any URL in the text, so it cannot reach the trace or the model. */
 function stripUserInfo(text: string): string {
-  return text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, '$1');
+  return text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s]*@/gi, '$1');
 }
 
 export const webfetchTool = tool({
