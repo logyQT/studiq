@@ -702,7 +702,15 @@
     "processing_description": "This can take a few seconds. Refresh if it does not update.",
     "refresh": "Refresh",
     "timeout_title": "Payment is still processing",
-    "timeout_description": "We have not seen the activation yet. Refresh in a moment; the subscription activates automatically once the payment is confirmed."
+    "timeout_description": "We have not seen the activation yet. Refresh in a moment; the subscription activates automatically once the payment is confirmed.",
+    "plan_processing_title": "Updating your plan",
+    "plan_processing_description": "We are waiting for the payment confirmation. The plan changes automatically.",
+    "plan_activated_title": "Plan changed!",
+    "plan_activated_description": "The plan change is applied. The billing period and renewal date did not change.",
+    "refunded_title": "Payment refunded",
+    "refunded_description": "We could not apply the plan change, so we refunded the payment. Your current plan stays the same.",
+    "refund_failed_title": "The plan change was not applied",
+    "refund_failed_description": "We charged the payment but could not change the plan. Contact support to get a refund."
   },
   "BillingPage": {
     "title": "Billing",
@@ -737,7 +745,6 @@
     "pending_change": "Scheduled change to {plan}",
     "change_plan_applied": "Your plan has been changed.",
     "change_plan_scheduled": "The plan change is scheduled for the end of the period.",
-    "change_plan_pending": "Complete the payment to activate the new plan.",
     "change_plan_failed": "Could not change the plan.",
     "cancel_success": "The subscription will be canceled at the end of the period.",
     "resume_success": "The subscription has been resumed.",
@@ -755,7 +762,6 @@
     "period_label": "Period",
     "mock_billing_note": "Simulated billing is handled by StudiQ.",
     "no_manage_permission": "Organization billing is managed by an organization administrator.",
-    "change_plan_pending_link": "Complete the payment",
     "invoice_history": "Payment history",
     "keep_current_plan": "Keep current plan",
     "keep_current_plan_success": "Scheduled change removed",

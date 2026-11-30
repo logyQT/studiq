@@ -3,7 +3,7 @@
 import type { BillingSubscriptionView } from '@studiq/server/services/billing.service';
 import { Button, Card, CardContent, CardHeader, CardTitle } from '@studiq/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, CheckCircle, Loader2, RefreshCw } from 'lucide-react';
+import { ArrowRight, CheckCircle, Loader2, RefreshCw, XCircle } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Suspense, useEffect, useState } from 'react';
@@ -14,7 +14,8 @@ import { pollBillingActivation } from '@/lib/billing-success';
 import { activatedPlanLabel } from '@/lib/billing-subscription';
 import { invalidateAuthority } from '@/lib/query-cache';
 
-type SuccessState = 'processing' | 'activated' | 'timeout' | 'redirecting';
+type SuccessState =
+  'processing' | 'activated' | 'timeout' | 'redirecting' | 'refunded' | 'refund_failed';
 
 /**
  * The area is permission-derived and the purchase may have changed the plan, role
@@ -44,6 +45,9 @@ function BillingSuccessContent() {
   const sessionId = searchParams.get('session_id')?.trim() || null;
   const purchasedPlanKey = searchParams.get('plan_id')?.trim() || null;
   const orgId = searchParams.get('org_id')?.trim() || null;
+  // A plan upgrade returns with `kind=plan_change`; the page names the plan
+  // change instead of a new subscription.
+  const isPlanChange = searchParams.get('kind')?.trim() === 'plan_change';
 
   const [state, setState] = useState<SuccessState>(sessionId ? 'processing' : 'redirecting');
   const [subscription, setSubscription] = useState<BillingSubscriptionView | null>(null);
@@ -90,8 +94,16 @@ function BillingSuccessContent() {
         }
       }
 
+      let reconciled = null as { refunded?: boolean; refundFailed?: boolean } | null;
+
       const result = await pollBillingActivation({
-        reconcile: () => apiPost('/api/v1/billing/reconcile', { sessionId }),
+        reconcile: async () => {
+          reconciled = await apiPost<{ refunded?: boolean; refundFailed?: boolean }>(
+            '/api/v1/billing/reconcile',
+            { sessionId },
+          );
+          return reconciled;
+        },
         readSubscription: () => apiGet<BillingSubscriptionView>('/api/v1/billing/subscription'),
         expectedPlanKey: purchasedPlanKey,
         sleep,
@@ -103,6 +115,17 @@ function BillingSuccessContent() {
       if (result.state === 'activated') {
         setSubscription(result.subscription);
         setState('activated');
+        return;
+      }
+
+      // A refunded change is a definite outcome, not a slow webhook: say so
+      // instead of asking the customer to refresh a payment that went back.
+      if (reconciled?.refunded) {
+        setState('refunded');
+        return;
+      }
+      if (reconciled?.refundFailed) {
+        setState('refund_failed');
         return;
       }
 
@@ -128,10 +151,46 @@ function BillingSuccessContent() {
   const isProcessing = state === 'processing';
   const isActivated = state === 'activated';
   const isTimeout = state === 'timeout';
+  const isRefunded = state === 'refunded';
+  const isRefundFailed = state === 'refund_failed';
   const isDone = isActivated || state === 'redirecting';
   // The effective plan may be a seat plan; confirm the plan Stripe bills. If
   // the catalogue name is unavailable, use the plan-neutral description.
   const activatedPlanName = activatedPlanLabel(subscription);
+
+  const title = isProcessing
+    ? isPlanChange
+      ? t('plan_processing_title')
+      : t('processing_title')
+    : isTimeout
+      ? t('timeout_title')
+      : isRefunded
+        ? t('refunded_title')
+        : isRefundFailed
+          ? t('refund_failed_title')
+          : isActivated
+            ? isPlanChange
+              ? t('plan_activated_title')
+              : t('activated_title')
+            : t('title');
+
+  const description = isProcessing
+    ? isPlanChange
+      ? t('plan_processing_description')
+      : t('processing_description')
+    : isTimeout
+      ? t('timeout_description')
+      : isRefunded
+        ? t('refunded_description')
+        : isRefundFailed
+          ? t('refund_failed_description')
+          : isActivated
+            ? isPlanChange
+              ? t('plan_activated_description')
+              : activatedPlanName
+                ? t('activated_description', { plan: activatedPlanName })
+                : t('description')
+            : t('description');
 
   return (
     <div className="min-h-screen flex items-center justify-center p-4">
@@ -144,32 +203,16 @@ function BillingSuccessContent() {
           >
             {isDone ? (
               <CheckCircle className="size-10 text-green-600" />
-            ) : isTimeout ? (
+            ) : isRefundFailed ? (
+              <XCircle className="size-10 text-destructive" />
+            ) : isTimeout || isRefunded ? (
               <RefreshCw className="size-10 text-muted-foreground" />
             ) : (
               <Loader2 className="size-10 animate-spin text-muted-foreground" />
             )}
           </div>
-          <CardTitle className="text-2xl">
-            {isProcessing
-              ? t('processing_title')
-              : isTimeout
-                ? t('timeout_title')
-                : isActivated
-                  ? t('activated_title')
-                  : t('title')}
-          </CardTitle>
-          <p className="text-muted-foreground mt-2">
-            {isProcessing
-              ? t('processing_description')
-              : isTimeout
-                ? t('timeout_description')
-                : isActivated
-                  ? activatedPlanName
-                    ? t('activated_description', { plan: activatedPlanName })
-                    : t('description')
-                  : t('description')}
-          </p>
+          <CardTitle className="text-2xl">{title}</CardTitle>
+          <p className="text-muted-foreground mt-2">{description}</p>
         </CardHeader>
         <CardContent className="space-y-4">
           {state === 'redirecting' && (

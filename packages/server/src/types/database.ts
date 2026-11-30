@@ -1311,6 +1311,7 @@ export type Database = {
       payments: {
         Row: {
           amount: number;
+          applied_at: string | null;
           currency: string;
           hosted_invoice_url: string | null;
           id: string;
@@ -1331,6 +1332,7 @@ export type Database = {
         ComputedFields: never;
         Insert: {
           amount: number;
+          applied_at?: string | null;
           currency?: string;
           hosted_invoice_url?: string | null;
           id?: string;
@@ -1350,6 +1352,7 @@ export type Database = {
         };
         Update: {
           amount?: number;
+          applied_at?: string | null;
           currency?: string;
           hosted_invoice_url?: string | null;
           id?: string;

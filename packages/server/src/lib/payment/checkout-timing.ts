@@ -67,11 +67,10 @@ export function checkoutExpiresAt(nowMs: number = Date.now()): number {
  * boundary) rather than the clock, so a double-click collapses onto one Stripe
  * mutation while a genuine retry after the period rolled gets a new key.
  *
- * Known analogue gap (out of the #1511 PR4 slice): unlike
- * `changeQuantityIdempotencyKey`, this key does not include the provider state
- * it changes. A same-key replay inside Stripe's 24 h window returns the cached
- * response, so a change that our own write already settled can be replayed as
- * the old answer. Tracked for the plan path as a follow-up.
+ * A same-key replay inside Stripe's 24 h window returns the cached response, so
+ * the caller must never treat that answer as proof of the current provider
+ * state: `changePlan` re-reads the live subscription first and answers
+ * `applied` when Stripe already bills the target.
  */
 export function changePlanIdempotencyKey(
   subscriptionId: string,
@@ -110,6 +109,15 @@ export function changeQuantityIdempotencyKey(
  */
 export function quantityApplyIdempotencyKey(sessionId: string): string {
   return `seat-quantity-apply:${sessionId}`;
+}
+
+/**
+ * The price update a paid plan-upgrade Checkout settles. Same rule as the seat
+ * update: the session id is the mutation, so the return reconcile and the
+ * webhook send one update even when both run.
+ */
+export function planChangeApplyIdempotencyKey(sessionId: string): string {
+  return `plan-change-apply:${sessionId}`;
 }
 
 /**

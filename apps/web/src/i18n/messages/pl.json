@@ -684,7 +684,15 @@
     "processing_description": "Może to potrwać kilka sekund. Odśwież, jeśli status się nie zmieni.",
     "refresh": "Odśwież",
     "timeout_title": "Płatność jest nadal przetwarzana",
-    "timeout_description": "Nie widzimy jeszcze aktywacji. Odśwież za chwilę; subskrypcja aktywuje się automatycznie po potwierdzeniu płatności."
+    "timeout_description": "Nie widzimy jeszcze aktywacji. Odśwież za chwilę; subskrypcja aktywuje się automatycznie po potwierdzeniu płatności.",
+    "plan_processing_title": "Aktualizujemy plan",
+    "plan_processing_description": "Czekamy na potwierdzenie płatności. Zmiana planu nastąpi automatycznie.",
+    "plan_activated_title": "Plan zmieniony!",
+    "plan_activated_description": "Zmiana planu została zastosowana. Okres rozliczeniowy i data odnowienia się nie zmieniły.",
+    "refunded_title": "Płatność zwrócona",
+    "refunded_description": "Nie mogliśmy zastosować zmiany planu, więc zwróciliśmy płatność. Obecny plan pozostaje bez zmian.",
+    "refund_failed_title": "Zmiana planu nie została zastosowana",
+    "refund_failed_description": "Płatność została pobrana, ale nie mogliśmy zmienić planu. Skontaktuj się z pomocą, aby otrzymać zwrot."
   },
   "BillingPage": {
     "title": "Rozliczenia",
@@ -719,7 +727,6 @@
     "pending_change": "Zaplanowana zmiana na {plan}",
     "change_plan_applied": "Plan został zmieniony.",
     "change_plan_scheduled": "Zmiana planu zaplanowana na koniec okresu.",
-    "change_plan_pending": "Dokończ płatność, aby aktywować nowy plan.",
     "change_plan_failed": "Nie udało się zmienić planu.",
     "cancel_success": "Subskrypcja zostanie anulowana na koniec okresu.",
     "resume_success": "Subskrypcja została wznowiona.",
@@ -737,7 +744,6 @@
     "period_label": "Okres",
     "mock_billing_note": "Płatności w trybie testowym są obsługiwane przez StudiQ.",
     "no_manage_permission": "Rozliczeniami organizacji zarządza jej administrator.",
-    "change_plan_pending_link": "Dokończ płatność",
     "invoice_history": "Historia płatności",
     "keep_current_plan": "Zachowaj obecny plan",
     "keep_current_plan_success": "Zaplanowana zmiana została usunięta",

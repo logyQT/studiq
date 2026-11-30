@@ -503,7 +503,7 @@ describe.skipIf(!enabled)('Stripe subscription lifecycle with test clocks (#662 
         customer: customer.id,
         items: [{ price: plan.priceId, quantity: 1 }],
         metadata: metadata(plan.key),
-        // The upgrade anchor reset (D5) is only legal in classic mode.
+        // Mirror what Checkout creates: classic billing mode (#662 X1).
         billing_mode: { type: 'classic' },
       });
 
@@ -704,7 +704,7 @@ describe.skipIf(!enabled)('Stripe subscription lifecycle with test clocks (#662 
     }
   }, 240_000);
 
-  it('upgrade resets the billing anchor and applies the target plan', async () => {
+  it('upgrade charges the prorated difference in Checkout and keeps the period', async () => {
     await resetBilling();
     const from = firstPlan;
     const to = lastPlan;
@@ -717,13 +717,8 @@ describe.skipIf(!enabled)('Stripe subscription lifecycle with test clocks (#662 
 
       const before = await stripe.subscriptions.retrieve(fixture.subscription.id);
       const beforeStart = before.items.data[0]?.current_period_start;
-      const beforeInvoice =
-        typeof before.latest_invoice === 'string'
-          ? before.latest_invoice
-          : before.latest_invoice?.id;
       if (typeof beforeStart !== 'number') throw new Error('missing initial period start');
 
-      // Move partway through the cycle so a successful anchor reset is visible.
       await advanceClock(fixture.clock.id, fixture.since + 5 * 86_400);
 
       const result = await gateway.changePlan({
@@ -733,33 +728,37 @@ describe.skipIf(!enabled)('Stripe subscription lifecycle with test clocks (#662 
         currentPlanKey: from.key,
         targetPlanKey: to.key,
         targetPriceId: to.priceId,
+        planName: to.key,
+        currency: 'PLN',
         direction: 'upgrade',
+        resume: false,
         pendingPlanKey: null,
         idempotencyKey: `lifecycle-upgrade-${tag}-${Date.now()}`,
       });
       expect(result.success, JSON.stringify(result)).toBe(true);
-      if (!result.success) throw new Error('upgrade was not applied');
-      expect(result.data.status).toBe('applied');
+      if (!result.success) throw new Error('upgrade did not start a payment');
+      expect(result.data.status).toBe('payment_required');
+      const sessionId = result.data.sessionId;
+      if (!sessionId) throw new Error('upgrade created no Checkout Session');
 
+      // Nothing moved before the payment: no price change, no new period and no
+      // invoice. The completion applies the target after the session is paid
+      // (covered by the unit suite).
       const after = await stripe.subscriptions.retrieve(fixture.subscription.id);
       const afterStart = after.items.data[0]?.current_period_start;
-      const afterInvoice =
-        typeof after.latest_invoice === 'string' ? after.latest_invoice : after.latest_invoice?.id;
+      expect(after.items.data[0]?.price.id).toBe(from.priceId);
+      expect(afterStart).toBe(beforeStart);
+      expect(await profilePlan()).toBe(from.key);
 
-      expect(after.items.data[0]?.price.id).toBe(to.priceId);
-      if (typeof afterStart !== 'number') throw new Error('missing reset period start');
-      expect(afterStart).toBeGreaterThan(beforeStart);
-      // A new invoice (unused-time credit + full new period) must exist; the
-      // previous one is not proof. The exact credit is checked manually in the
-      // sandbox run (§10.4).
-      expect(afterInvoice).toBeTruthy();
-      expect(afterInvoice).not.toBe(beforeInvoice);
-
-      await waitForPaidInvoices(fixture.subscription.id, fixture.since, 2);
-      await replay(fixture.subscription.id, fixture.since);
-
-      expect(await profilePlan()).toBe(to.key);
-      expect((await mirrorRow(fixture.subscription.id)).plan_key).toBe(to.key);
+      // The session carries the fence the completion verifies.
+      const session = await stripe.checkout.sessions.retrieve(sessionId);
+      expect(session.mode).toBe('payment');
+      expect(session.metadata?.studiq_plan_change).toBe('upgrade');
+      expect(session.metadata?.studiq_plan_from_key).toBe(from.key);
+      expect(session.metadata?.studiq_plan_key).toBe(to.key);
+      expect(session.metadata?.studiq_plan_subscription_id).toBe(fixture.subscription.id);
+      expect(session.metadata?.studiq_plan_from_price_id).toBe(from.priceId);
+      expect(session.metadata?.studiq_plan_target_price_id).toBe(to.priceId);
     } finally {
       await cleanup(fixture.clock.id);
     }

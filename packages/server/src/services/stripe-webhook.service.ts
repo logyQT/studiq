@@ -6,7 +6,10 @@ import { error as logError, log, warn as logWarn } from '@studiq/server/lib/log'
 import { isRecord, readString } from '@studiq/server/lib/record';
 import type { WebhookOutcome } from '@studiq/server/lib/payment/payment-gateway';
 import { STRIPE_API_VERSION, type StripeClient } from '@studiq/server/lib/payment/stripe-client';
-import { quantityApplyIdempotencyKey } from '@studiq/server/lib/payment/checkout-timing';
+import {
+  planChangeApplyIdempotencyKey,
+  quantityApplyIdempotencyKey,
+} from '@studiq/server/lib/payment/checkout-timing';
 import { refundDeltaPayment } from '@studiq/server/lib/payment/stripe-delta';
 import {
   type SeatPoolQuantityRepository,
@@ -57,6 +60,11 @@ const METADATA_SEAT_POOL_ID = 'studiq_seat_pool_id';
 const METADATA_SEAT_POOL_SUBSCRIPTION = 'studiq_seat_pool_subscription_id';
 const METADATA_SEAT_POOL_TARGET = 'studiq_seat_pool_target_quantity';
 const METADATA_SEAT_POOL_GENERATION = 'studiq_seat_pool_generation';
+const METADATA_PLAN_CHANGE = 'studiq_plan_change';
+const METADATA_PLAN_FROM_KEY = 'studiq_plan_from_key';
+const METADATA_PLAN_SUBSCRIPTION = 'studiq_plan_subscription_id';
+const METADATA_PLAN_FROM_PRICE = 'studiq_plan_from_price_id';
+const METADATA_PLAN_TARGET_PRICE = 'studiq_plan_target_price_id';
 
 const ENTITLED_STATUSES = new Set(['active', 'trialing', 'past_due']);
 const DOWNGRADE_STATUSES = new Set(['unpaid', 'canceled', 'incomplete_expired', 'paused']);
@@ -98,6 +106,8 @@ interface DispatchResult {
   entitlementApplied?: boolean;
   /** True when this call wrote the seat pool and its mirror (or found both current). */
   poolApplied?: boolean;
+  /** True when this call moved the subscription to the paid plan target. */
+  planApplied?: boolean;
   /**
    * The catalog gate refused the pool (inactive plan, not a licence), so the
    * pool was not touched. A paid invoice must still record its payment.
@@ -390,6 +400,17 @@ export class StripeWebhookService {
       });
     }
 
+    // A plan upgrade is the same shape of one-off session and also carries no
+    // `subscription`; its price update happens here, once, after the payment.
+    if (session.metadata?.[METADATA_PLAN_CHANGE] === 'upgrade') {
+      return this.completePlanChangeIncrease(session, {
+        eventId: source.eventId,
+        eventCreated: source.eventCreated,
+        claimToken: source.claimToken,
+        owner: metadataOwner,
+      });
+    }
+
     const subscriptionId = objectId(session.subscription);
     if (!subscriptionId) {
       log('billing.checkout_without_subscription', {
@@ -555,9 +576,7 @@ export class StripeWebhookService {
       return { ignored: true };
     }
 
-    const mirrorResult = await this.repository.getSubscriptionByStripeId(subscriptionId);
-    if (isFailure(mirrorResult)) throw new Error('subscription mirror read failed');
-    const mirror = mirrorResult.data;
+    const mirror = await this.readMirror(subscriptionId);
     if (mirror?.organizationId !== orgId || mirror.licencePoolId !== poolId) {
       logError('billing.pool_quantity_target_mismatch', {
         eventId: input.eventId,
@@ -570,36 +589,25 @@ export class StripeWebhookService {
 
     // The payment must belong to this pool's organization customer: a session
     // that was paid by another customer cannot add this org's seats.
-    const customerId = objectId(session.customer);
-    if (!customerId) {
-      logError('billing.pool_quantity_customer_missing', {
-        eventId: input.eventId,
-        sessionId: session.id,
-        subscriptionId,
-      });
-      return { ignored: true };
-    }
-    const customer = await this.repository.findCustomerByStripeId(customerId, this.livemode);
-    if (isFailure(customer)) throw new Error('customer lookup failed');
-    if (customer.data?.id !== mirror.billingCustomerId) {
-      logError('billing.pool_quantity_customer_mismatch', {
-        eventId: input.eventId,
-        sessionId: session.id,
-        subscriptionId,
-      });
-      return { ignored: true };
-    }
+    const customerId = await this.verifiedSessionCustomer(session, mirror, {
+      eventId: input.eventId,
+      scope: 'pool_quantity',
+      subscriptionId,
+    });
+    if (!customerId) return { ignored: true };
 
     // The money was taken before this handler ran, so the history row exists
     // even if the seats then fail to apply; a refund flips its status. A
     // `mode: 'payment'` session creates no subscription invoice, so
     // `invoice.paid` never records it — the completion does.
-    await this.recordQuantityPayment(session, {
+    await this.recordDeltaPayment(session, {
       eventId: input.eventId,
       owner: input.owner,
       subscriptionId,
       customerId,
       planKey: metadata[METADATA_PLAN_KEY] ?? mirror.planKey,
+      ownerType: 'org',
+      scope: 'pool_quantity',
     });
 
     let releasedSchedule = false;
@@ -630,12 +638,8 @@ export class StripeWebhookService {
       // The money was taken and the seats cannot be added: refund the payment
       // instead of leaving a charge for nothing, and never write the pool. A
       // refund that fails is a different outcome — the charge stays.
-      const refund = await refundDeltaPayment({ client: this.client, session });
+      const refund = await this.refundPaidDelta(session, 'pool_quantity');
       if (refund.outcome === 'refunded') {
-        const marked = await this.repository.markPaymentRefunded(session.id);
-        if (isFailure(marked)) {
-          logWarn('billing.pool_quantity_refund_history_failed', { sessionId: session.id });
-        }
         if (releasedSchedule) {
           // The release took the schedule away and the update then failed, so
           // nothing will clear the marker at the renewal. A marker left behind
@@ -770,6 +774,339 @@ export class StripeWebhookService {
     return { success: true, data: retried.data };
   }
 
+  /**
+   * The completion of a paid plan upgrade (#1610): the prorated difference was
+   * taken by hosted Checkout, so move the subscription item to the target with
+   * `proration_behavior: 'none'` (the difference is already paid; a proration
+   * would double-charge) and keep the billing period, then apply the plan
+   * through the same `syncSubscription` the checkout completion uses.
+   *
+   * The session metadata carries the fence the difference was computed
+   * against: the live price and plan key at creation. A paid session whose
+   * subscription no longer matches is refunded idempotently and writes nothing;
+   * a session whose target is already live finishes the local write instead,
+   * unless a different session applied it.
+   *
+   * Order: record the payment → verify → release schedule → update price →
+   * fenced local write → mark applied. A failure after the provider update must
+   * not refund (the provider is at the target): it throws so the delivery
+   * retries, and `customer.subscription.updated` heals it.
+   */
+  private async completePlanChangeIncrease(
+    session: Stripe.Checkout.Session,
+    input: {
+      eventId: string | null;
+      eventCreated: number | null;
+      claimToken: string | null;
+      owner: ResolvedOwner;
+    },
+  ): Promise<DispatchResult> {
+    const paid =
+      session.payment_status === 'paid' || session.payment_status === 'no_payment_required';
+    if (!paid) {
+      log('billing.plan_change_checkout_unpaid', {
+        eventId: input.eventId,
+        sessionId: session.id,
+      });
+      return { ignored: true };
+    }
+
+    const metadata = session.metadata ?? {};
+    const subscriptionId = metadata[METADATA_PLAN_SUBSCRIPTION] ?? '';
+    const fromPriceId = metadata[METADATA_PLAN_FROM_PRICE] ?? '';
+    const targetPriceId = metadata[METADATA_PLAN_TARGET_PRICE] ?? '';
+    const fromKey = metadata[METADATA_PLAN_FROM_KEY] ?? '';
+    const targetKey = metadata[METADATA_PLAN_KEY] ?? '';
+    if (!subscriptionId || !fromPriceId || !targetPriceId || !fromKey || !targetKey) {
+      logError('billing.plan_change_metadata_invalid', {
+        eventId: input.eventId,
+        sessionId: session.id,
+      });
+      return { ignored: true };
+    }
+
+    const mirror = await this.readMirror(subscriptionId);
+    const mirrorOwnerMatches =
+      mirror !== null &&
+      (input.owner.owner.type === 'org'
+        ? mirror.organizationId === input.owner.owner.orgId
+        : mirror.userId === input.owner.owner.userId);
+    if (!mirror || !mirrorOwnerMatches) {
+      logError('billing.plan_change_target_mismatch', {
+        eventId: input.eventId,
+        sessionId: session.id,
+        subscriptionId,
+      });
+      return { ignored: true };
+    }
+
+    // The payment must belong to this subscription's customer: a session paid
+    // by another customer cannot move this plan.
+    const customerId = await this.verifiedSessionCustomer(session, mirror, {
+      eventId: input.eventId,
+      scope: 'plan_change',
+      subscriptionId,
+    });
+    if (!customerId) return { ignored: true };
+
+    // The money was taken before this handler ran, so the history row exists
+    // even if the price update then fails; a refund flips its status. A
+    // `mode: 'payment'` session creates no subscription invoice, so
+    // `invoice.paid` never records it — the completion does.
+    await this.recordDeltaPayment(session, {
+      eventId: input.eventId,
+      owner: input.owner,
+      subscriptionId,
+      customerId,
+      planKey: targetKey,
+      ownerType: 'either',
+      scope: 'plan_change',
+    });
+
+    const appliedResult = await this.repository.findAppliedCheckoutSessions(subscriptionId);
+    if (isFailure(appliedResult)) throw new Error('applied session lookup failed');
+    const thisApplied = appliedResult.data.includes(session.id);
+    const anotherApplied = appliedResult.data.some((sessionId) => sessionId !== session.id);
+
+    const subscription = await this.client.subscriptions.retrieve(subscriptionId);
+    const item = dbRows(subscription.items.data).at(0);
+    if (!item || subscription.items.data.length !== 1) {
+      throw new Error('plan subscription shape changed');
+    }
+
+    const livePriceId = item.price.id;
+    const livePlanKey = await this.livePlanKey(livePriceId);
+    const fromFence = livePriceId === fromPriceId && livePlanKey === fromKey;
+    const atTarget = livePriceId === targetPriceId && livePlanKey === targetKey;
+
+    if (!fromFence && !atTarget) {
+      if (thisApplied) {
+        // This session's change already applied and a later change moved the
+        // price on. Never refund a change that landed; leave the newer plan.
+        log('billing.plan_change_already_applied', {
+          eventId: input.eventId,
+          sessionId: session.id,
+          subscriptionId,
+        });
+        return { ignored: false, planApplied: true };
+      }
+      return this.refundPlanChange(session, {
+        eventId: input.eventId,
+        subscriptionId,
+        reason: 'fence_mismatch',
+      });
+    }
+    if (!fromFence && atTarget && anotherApplied && !thisApplied) {
+      // A second paid session for a change another delivery already applied:
+      // refund this charge instead of pretending it bought anything.
+      return this.refundPlanChange(session, {
+        eventId: input.eventId,
+        subscriptionId,
+        reason: 'another_session_applied',
+      });
+    }
+
+    let releasedSchedule = false;
+    if (fromFence) {
+      // A pending downgrade must not overwrite this increase at its boundary.
+      // It is released only now, after the money landed: releasing it when the
+      // session was created would cancel a scheduled decrease even when the
+      // customer abandons the checkout.
+      releasedSchedule = await this.releaseSubscriptionSchedule(subscription);
+      try {
+        await this.client.subscriptions.update(
+          subscriptionId,
+          {
+            items: [{ id: item.id, price: targetPriceId }],
+            proration_behavior: 'none',
+            // A paid upgrade resumes a subscription that was scheduled to
+            // cancel, exactly as the confirmed change would have.
+            ...(subscription.cancel_at_period_end ? { cancel_at_period_end: false } : {}),
+          },
+          { idempotencyKey: planChangeApplyIdempotencyKey(session.id) },
+        );
+      } catch (error) {
+        // The money was taken and the plan cannot move: refund instead of
+        // leaving a charge for nothing, and never write the mirror.
+        return this.refundPlanChange(session, {
+          eventId: input.eventId,
+          subscriptionId,
+          reason: 'provider_update_failed',
+          releasedSchedule,
+          detail: errorMessage(error),
+        });
+      }
+    }
+
+    // From here the provider bills the target. A local failure throws so the
+    // delivery retries; it must never refund a change that already landed.
+    const fresh = await this.client.subscriptions.retrieve(subscriptionId);
+    const resolved = await this.resolvePlan(fresh, fresh.metadata, input.owner);
+    if (!resolved) throw new Error('plan change target unresolved');
+
+    const freshMirrorResult = await this.repository.getSubscriptionByStripeId(subscriptionId);
+    if (isFailure(freshMirrorResult)) throw new Error('subscription mirror read failed');
+    const freshMirror = freshMirrorResult.data;
+    // Never move the freshness marker backwards: a reconcile has no event, and
+    // a webhook may arrive after a newer snapshot already wrote the mirror.
+    const eventCreated = Math.max(input.eventCreated ?? 0, freshMirror?.lastEventCreated ?? 0);
+
+    await this.syncSubscription({
+      eventId: input.eventId,
+      eventCreated,
+      claimToken: input.claimToken,
+      subscription: fresh,
+      owner: input.owner,
+      resolved,
+      mirror: freshMirror,
+      expectedGeneration: freshMirror?.snapshotGeneration ?? 0,
+      checkoutSessionId: null,
+      applyEntitlement: ENTITLED_STATUSES.has(fresh.status),
+    });
+
+    if (releasedSchedule) {
+      // The detached schedule was the only thing the marker described, so the
+      // upgrade must not leave a "changes to X" notice on the page.
+      const cleared = await this.repository.clearPendingPlan(subscriptionId);
+      if (isFailure(cleared)) {
+        logWarn('billing.pending_plan_clear_failed', { subscriptionId });
+      }
+    }
+
+    // Last write: a retry can now tell this session's change from a second
+    // paid session's.
+    const marked = await this.repository.markPaymentApplied(session.id);
+    if (isFailure(marked)) throw new Error('payment apply marker failed');
+
+    return { ignored: false, planApplied: true };
+  }
+
+  /**
+   * Refund a paid plan change whose fence no longer holds. Idempotent through
+   * `refundDeltaPayment` and the `payments` row; nothing else is written.
+   */
+  private async refundPlanChange(
+    session: Stripe.Checkout.Session,
+    input: {
+      eventId: string | null;
+      subscriptionId: string;
+      reason: string;
+      /** The provider update failed after this call released a schedule. */
+      releasedSchedule?: boolean;
+      /** The provider failure message, when there is one. */
+      detail?: string;
+    },
+  ): Promise<DispatchResult> {
+    const refund = await this.refundPaidDelta(session, 'plan_change');
+    if (refund.outcome === 'refunded') {
+      if (input.releasedSchedule) {
+        // The release took the schedule away; nothing will clear the marker at
+        // the renewal, so leaving it would promise a change that is gone.
+        const reset = await this.repository.clearPendingPlan(input.subscriptionId);
+        if (isFailure(reset)) {
+          logWarn('billing.pending_plan_clear_failed', {
+            subscriptionId: input.subscriptionId,
+          });
+        }
+      }
+      logError('billing.plan_change_refunded', {
+        eventId: input.eventId,
+        sessionId: session.id,
+        subscriptionId: input.subscriptionId,
+        reason: input.reason,
+        ...(input.detail === undefined ? {} : { message: input.detail }),
+      });
+      return { ignored: false, refunded: true };
+    }
+
+    logError('billing.plan_change_refund_failed', {
+      eventId: input.eventId,
+      sessionId: session.id,
+      subscriptionId: input.subscriptionId,
+      paymentIntent: refund.paymentIntentId,
+      reason: input.reason,
+      ...(input.detail === undefined ? {} : { message: input.detail }),
+    });
+    return { ignored: false, refundFailed: true };
+  }
+
+  /**
+   * Refund the one-off payment of a delta session and mark its history row. The
+   * refund is idempotent through the session id; a failed refund is returned so
+   * the caller can report "charged but not applied".
+   */
+  private async refundPaidDelta(
+    session: Stripe.Checkout.Session,
+    scope: 'pool_quantity' | 'plan_change',
+  ): Promise<{ outcome: 'refunded' } | { outcome: 'failed'; paymentIntentId: string }> {
+    const refund = await refundDeltaPayment({ client: this.client, session });
+    if (refund.outcome !== 'refunded') return refund;
+
+    const marked = await this.repository.markPaymentRefunded(session.id);
+    if (isFailure(marked)) {
+      logWarn(`billing.${scope}_refund_history_failed`, { sessionId: session.id });
+    }
+    return refund;
+  }
+
+  /** The subscription mirror, or `null` when no event has written it yet. */
+  private async readMirror(subscriptionId: string): Promise<SubscriptionMirror | null> {
+    const result = await this.repository.getSubscriptionByStripeId(subscriptionId);
+    if (isFailure(result)) throw new Error('subscription mirror read failed');
+    return result.data;
+  }
+
+  /**
+   * The paid session must belong to the subscription mirror's billing customer:
+   * a session paid by another customer cannot move this subscription. Returns
+   * the Stripe customer id, or `null` when the caller must ignore the session.
+   */
+  private async verifiedSessionCustomer(
+    session: Stripe.Checkout.Session,
+    mirror: SubscriptionMirror | null,
+    input: {
+      eventId: string | null;
+      scope: 'pool_quantity' | 'plan_change';
+      subscriptionId: string;
+    },
+  ): Promise<string | null> {
+    if (!mirror) return null;
+
+    const customerId = objectId(session.customer);
+    if (!customerId) {
+      logError(`billing.${input.scope}_customer_missing`, {
+        eventId: input.eventId,
+        sessionId: session.id,
+        subscriptionId: input.subscriptionId,
+      });
+      return null;
+    }
+
+    const customer = await this.repository.findCustomerByStripeId(customerId, this.livemode);
+    if (isFailure(customer)) throw new Error('customer lookup failed');
+    if (customer.data?.id !== mirror.billingCustomerId) {
+      logError(`billing.${input.scope}_customer_mismatch`, {
+        eventId: input.eventId,
+        sessionId: session.id,
+        subscriptionId: input.subscriptionId,
+      });
+      return null;
+    }
+    return customerId;
+  }
+
+  /**
+   * The plan key a live Price represents: the sellable mapping first, then the
+   * `studiq_plan_key` metadata written at Price creation (a rotated Price is no
+   * longer mapped). A transient read failure throws so the delivery retries.
+   */
+  private async livePlanKey(priceId: string): Promise<string | null> {
+    const listed = await this.repository.findPrice(priceId, this.livemode);
+    if (isFailure(listed)) throw new Error('price lookup failed');
+    if (listed.data?.active) return listed.data.planKey;
+    return this.planKeyFromPriceMetadata(priceId);
+  }
+
   private warnFenceLost(
     input: { eventId: string | null; sessionId: string; subscriptionId: string; poolId: string },
     phase: string,
@@ -784,11 +1121,12 @@ export class StripeWebhookService {
   }
 
   /**
-   * The purchase-history row of a paid seat delta. `payments` keyed by the
-   * Checkout Session id; the one-off invoice id rides along when Stripe made
-   * one. A missing payer or amount loses only the row, never the seats.
+   * The purchase-history row of a paid delta: a seat increase or a plan
+   * upgrade. `payments` keyed by the Checkout Session id; the one-off invoice id
+   * rides along when Stripe made one. A missing payer or amount loses only the
+   * row, never the change.
    */
-  private async recordQuantityPayment(
+  private async recordDeltaPayment(
     session: Stripe.Checkout.Session,
     input: {
       eventId: string | null;
@@ -796,14 +1134,17 @@ export class StripeWebhookService {
       subscriptionId: string;
       customerId: string;
       planKey: string;
+      /** A pool is organization-only; a plan may belong to a user. */
+      ownerType: 'org' | 'either';
+      scope: 'pool_quantity' | 'plan_change';
     },
   ): Promise<void> {
     const orgId = input.owner.owner.type === 'org' ? input.owner.owner.orgId : null;
-    if (!orgId) return;
+    if (input.ownerType === 'org' && !orgId) return;
 
     const amount = session.amount_total;
     if (typeof amount !== 'number') {
-      logError('billing.pool_quantity_history_amount_missing', {
+      logError(`billing.${input.scope}_history_amount_missing`, {
         eventId: input.eventId,
         sessionId: session.id,
       });
@@ -811,13 +1152,13 @@ export class StripeWebhookService {
     }
 
     let payerId = input.owner.purchaserUserId;
-    if (!payerId) {
+    if (!payerId && orgId) {
       const admin = await this.repository.findOldestOrgAdmin(orgId);
       if (isFailure(admin)) throw new Error('org admin lookup failed');
       payerId = admin.data;
     }
     if (!payerId) {
-      logError('billing.pool_quantity_history_no_payer', {
+      logError(`billing.${input.scope}_history_no_payer`, {
         eventId: input.eventId,
         sessionId: session.id,
         organizationId: orgId,
@@ -827,7 +1168,7 @@ export class StripeWebhookService {
 
     const plan = await this.repository.getPlan(input.planKey);
     const planName = !isFailure(plan) && plan.data ? plan.data.name : input.planKey;
-    const invoice = await this.quantityInvoiceLinks(session, input.eventId);
+    const invoice = await this.deltaInvoiceLinks(session, input.eventId, input.scope);
 
     const payment = await this.repository.insertPayment({
       userId: payerId,
@@ -855,9 +1196,10 @@ export class StripeWebhookService {
    * carries the id, so the links are one read; a provider failure leaves them
    * null and never loses the history row.
    */
-  private async quantityInvoiceLinks(
+  private async deltaInvoiceLinks(
     session: Stripe.Checkout.Session,
     eventId: string | null,
+    scope: 'pool_quantity' | 'plan_change',
   ): Promise<{ hostedInvoiceUrl: string | null; invoicePdfUrl: string | null }> {
     const invoice = session.invoice;
     if (invoice && typeof invoice === 'object') {
@@ -877,7 +1219,7 @@ export class StripeWebhookService {
         invoicePdfUrl: live.invoice_pdf ?? null,
       };
     } catch (error) {
-      logWarn('billing.pool_quantity_invoice_read_failed', {
+      logWarn(`billing.${scope}_invoice_read_failed`, {
         eventId,
         sessionId: session.id,
         invoiceId,
@@ -917,7 +1259,7 @@ export class StripeWebhookService {
   async reconcileCheckout(session: Stripe.Checkout.Session): Promise<
     ServiceResult<{
       activated: boolean;
-      kind?: 'seat_quantity';
+      kind?: 'seat_quantity' | 'plan_change';
       refunded?: boolean;
       refundFailed?: boolean;
     }>
@@ -938,14 +1280,21 @@ export class StripeWebhookService {
       // `stale` means a newer webhook already wrote this subscription; report
       // it as activated. Otherwise only a real write counts — an activate-only
       // reconcile must not claim a canceled/incomplete session activated
-      // anything. A seat pool counts on its pool/mirror write (#1511).
+      // anything. A seat pool counts on its pool/mirror write (#1511); a plan
+      // upgrade counts on its price/mirror write (#1610).
       const seatQuantity = session.metadata?.[METADATA_SEAT_POOL_QUANTITY] === 'increase';
+      const planChange = session.metadata?.[METADATA_PLAN_CHANGE] === 'upgrade';
       return success({
         activated:
           result.entitlementApplied === true ||
           result.poolApplied === true ||
+          result.planApplied === true ||
           result.stale === true,
-        ...(seatQuantity ? { kind: 'seat_quantity' as const } : {}),
+        ...(seatQuantity
+          ? { kind: 'seat_quantity' as const }
+          : planChange
+            ? { kind: 'plan_change' as const }
+            : {}),
         ...(result.refunded ? { refunded: true } : {}),
         ...(result.refundFailed ? { refundFailed: true } : {}),
       });

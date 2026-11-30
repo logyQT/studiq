@@ -268,6 +268,14 @@ The plan is **not** changed when cancel is scheduled. It is downgraded only on `
 
 SDK note: `billing_cycle_anchor` on `subscriptions.update` is `{ type: 'now' }` in `stripe-node` v23 (the docs' curl example encodes the same value as `billing_cycle_anchor=now`; the typed SDK requires the object form). `proration_behavior: 'always_invoice'` issues the proration invoice immediately, including the unused-time credit; with a classic-mode anchor reset the new period starts today. `payment_behavior: 'pending_if_incomplete'` means a 3DS/declined upgrade invoice does **not** apply the new price until it is paid: Stripe returns a `pending_update`, the API reports `pending_payment` plus the hosted invoice URL, and the webhook applies the target when `invoice.paid` arrives. (The older `create_prorations` variant this design first sketched does not issue the invoice immediately and is not what the implementation uses.)
 
+> **Superseded for upgrades by #1610.** The anchor reset above also invoices a
+> full new period immediately (a test-clock probe: 29.99 today plus 39.99 for
+> the new period). An upgrade now keeps the period and charges only the prorated
+> difference for the remaining days in a one-off Checkout Session; the
+> completion applies the target price with `proration_behavior: 'none'`. The
+> `pending_payment`/3DS-invoice path no longer exists for a plan change. The
+> downgrade, cancel and reactivate flows below are unchanged.
+
 ### 2.6 Webhook → entitlement (single responsibility per event)
 
 ```mermaid

@@ -2,10 +2,7 @@
 import type Stripe from 'stripe';
 import { error as logError, log, warn as logWarn } from '@studiq/server/lib/log';
 import { isRecord, readString } from '@studiq/server/lib/record';
-import {
-  checkoutExpiresAt,
-  quantityRefundIdempotencyKey,
-} from '@studiq/server/lib/payment/checkout-timing';
+import { quantityRefundIdempotencyKey } from '@studiq/server/lib/payment/checkout-timing';
 import type { StripeClient } from '@studiq/server/lib/payment/stripe-client';
 import type { StripeBillingRepository } from '@studiq/server/lib/payment/stripe-repository';
 import { failure, isFailure, success, type ServiceResult } from '@studiq/server/lib/service-result';
@@ -65,10 +62,13 @@ export interface DeltaCheckoutInput {
   locale: 'pl' | 'en';
   idempotencyKey: string;
   /**
-   * Fixes `expires_at`. Keep it inside one 30-minute bucket, so a retry that
-   * reuses the idempotency key sends identical parameters.
+   * Fixes `expires_at`, so a retry inside one 30-minute bucket sends identical
+   * parameters. `null` omits the field and leaves Stripe's 24-hour default in
+   * place; the plan change does that, because its idempotency key is
+   * deterministic and a fixed 30-minute expiry would make the same key send a
+   * different `expires_at` after the bucket rolled.
    */
-  nowMs: number;
+  expiresAt: number | null;
 }
 
 /**
@@ -94,9 +94,10 @@ export async function createDeltaCheckoutSession(
       success_url: input.successUrl,
       cancel_url: input.cancelUrl,
       locale: input.locale,
-      // One clock snapshot with the idempotency keyed session; a retry inside
-      // the same key window sends identical parameters.
-      expires_at: checkoutExpiresAt(input.nowMs),
+      // A 30-minute snapshot when the caller passes one; otherwise Stripe's own
+      // 24-hour default, which keeps a deterministic idempotency key replaying
+      // identical parameters.
+      ...(input.expiresAt === null ? {} : { expires_at: input.expiresAt }),
       allow_promotion_codes: false,
       // Tax posture: Managed Payments is the merchant of record and forbids
       // `automatic_tax`/`tax_id_collection`; the gross amount and its tax come

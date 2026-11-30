@@ -867,40 +867,151 @@ describe('StripePaymentGateway', () => {
       currentPlanKey: 'plus',
       targetPlanKey: 'pro',
       targetPriceId: 'price_pro',
+      planName: 'StudiQ Pro',
+      currency: 'PLN',
       direction: 'upgrade' as const,
       resume: false,
       pendingPlanKey: null,
       idempotencyKey: 'change-key',
     };
 
-    it('resets the anchor and charges the proration immediately on upgrade', async () => {
+    it('creates a Checkout Session for the prorated difference and moves nothing yet', async () => {
       vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(subscriptionFixture());
-      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(subscriptionFixture());
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 1000 }),
+      );
+      vi.mocked(client.prices.list).mockResolvedValueOnce(
+        asJson<Stripe.ApiList<Stripe.Price>>({ data: [] }),
+      );
+      vi.mocked(client.prices.create).mockResolvedValueOnce(
+        asJson<Stripe.Price>({ id: 'price_delta_1000' }),
+      );
 
       const result = await gateway.changePlan(changePlanInput);
 
-      expect(result).toEqual(success({ status: 'applied' }));
+      expect(result).toEqual(
+        success({
+          status: 'payment_required',
+          checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_1',
+          sessionId: 'cs_1',
+        }),
+      );
+      // The period is kept: the preview must not reset the anchor.
+      expect(client.invoices.createPreview).toHaveBeenCalledWith({
+        customer: 'cus_1',
+        subscription: 'sub_1',
+        subscription_details: {
+          items: [{ id: 'si_1', price: 'price_pro' }],
+          proration_behavior: 'always_invoice',
+          cancel_at_period_end: false,
+        },
+      });
+      // The delta is paid at Checkout; moving the item here would charge it
+      // twice.
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+      expect(client.checkout.sessions.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          mode: 'payment',
+          customer: 'cus_1',
+          line_items: [{ price: 'price_delta_1000', quantity: 1 }],
+          success_url:
+            'https://studiq.test/billing/success?session_id={CHECKOUT_SESSION_ID}&kind=plan_change&plan_id=pro',
+          cancel_url: 'https://studiq.test/app/billing?checkout=canceled',
+        }),
+        { idempotencyKey: 'change-key' },
+      );
+      // No 30-minute expiry: the deterministic key relies on Stripe's 24 h
+      // default so a replay sends identical parameters.
+      const [sessionParams] = firstCall(vi.mocked(client.checkout.sessions.create));
+      expect(sessionParams).not.toHaveProperty('expires_at');
+      expect(sessionParams.metadata).toMatchObject({
+        studiq_owner_type: 'user',
+        studiq_plan_key: 'pro',
+        studiq_plan_change: 'upgrade',
+        studiq_plan_from_key: 'plus',
+        studiq_plan_subscription_id: 'sub_1',
+        studiq_plan_from_price_id: 'price_plus',
+        studiq_plan_target_price_id: 'price_pro',
+        studiq_plan_period_end: '2027-02-14T08:00:00.000Z',
+      });
+      // The delta Price is the plan delta, on the target plan's Product.
+      expect(client.prices.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          unit_amount: 1000,
+          lookup_key: 'studiq_plan_delta_pro_1000',
+          nickname: 'StudiQ Pro — plan delta',
+        }),
+        { idempotencyKey: 'studiq-plan-delta-price:test:pro:1000' },
+      );
+    });
+
+    it('applies a credit-covered difference with always_invoice and no session', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(subscriptionFixture());
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 0 }),
+      );
+
+      const result = await gateway.changePlan(changePlanInput);
+
+      expect(result).toEqual(success({ status: 'applied', releasedSchedule: false }));
+      // A customer credit balance covers the difference; `always_invoice`
+      // consumes it. `none` would move the plan and leave the credit unspent.
       expect(client.subscriptions.update).toHaveBeenCalledWith(
         'sub_1',
         {
           items: [{ id: 'si_1', price: 'price_pro' }],
-          billing_cycle_anchor: { type: 'now' },
           proration_behavior: 'always_invoice',
-          payment_behavior: 'pending_if_incomplete',
-          cancel_at_period_end: false,
-          expand: ['latest_invoice'],
         },
-        { idempotencyKey: 'change-key' },
+        { idempotencyKey: 'change-key:apply' },
       );
-      expect(client.subscriptionSchedules.create).not.toHaveBeenCalled();
-      expect(client.subscriptions.retrieve).toHaveBeenCalledWith('sub_1');
+      const [params] = firstCall(vi.mocked(client.subscriptions.update));
+      expect(params).not.toHaveProperty('billing_cycle_anchor');
+      expect(client.checkout.sessions.create).not.toHaveBeenCalled();
     });
 
-    it('releases a pending schedule before changing plan', async () => {
+    it('lets a sub-minimum difference ride the next invoice with create_prorations', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(subscriptionFixture());
+      // Below Stripe's PLN 2.00 minimum one-off charge.
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 199 }),
+      );
+
+      const result = await gateway.changePlan(changePlanInput);
+
+      expect(result).toEqual(success({ status: 'applied', releasedSchedule: false }));
+      expect(client.subscriptions.update).toHaveBeenCalledWith(
+        'sub_1',
+        { items: [{ id: 'si_1', price: 'price_pro' }], proration_behavior: 'create_prorations' },
+        { idempotencyKey: 'change-key:apply' },
+      );
+      expect(client.checkout.sessions.create).not.toHaveBeenCalled();
+    });
+
+    it('leaves a pending schedule and the subscription untouched while an upgrade awaits payment', async () => {
       vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
         subscriptionFixture({ schedule: 'sched_old' }),
       );
-      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(subscriptionFixture());
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 1000 }),
+      );
+
+      const result = await gateway.changePlan(changePlanInput);
+
+      // Abandoning the checkout must keep a scheduled downgrade exactly as it
+      // was; the completion releases it only after the payment.
+      expect(result).toMatchObject({ success: true, data: { status: 'payment_required' } });
+      expect(client.subscriptionSchedules.release).not.toHaveBeenCalled();
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+      expect(client.checkout.sessions.create).toHaveBeenCalled();
+    });
+
+    it('releases a pending schedule before applying a credit-covered change', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        subscriptionFixture({ schedule: 'sched_old' }),
+      );
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 0 }),
+      );
 
       await gateway.changePlan(changePlanInput);
 
@@ -911,7 +1022,9 @@ describe('StripePaymentGateway', () => {
       vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
         subscriptionFixture({ schedule: { id: 'sched_expanded' } }),
       );
-      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(subscriptionFixture());
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 0 }),
+      );
 
       await gateway.changePlan(changePlanInput);
 
@@ -927,14 +1040,16 @@ describe('StripePaymentGateway', () => {
       vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
         subscriptionFixture({ schedule: 'sched_old' }),
       );
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 0 }),
+      );
       vi.mocked(client.subscriptionSchedules.release).mockRejectedValueOnce({
         type: 'StripeInvalidRequestError',
         message: 'This subscription schedule has already been released.',
       });
-      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(subscriptionFixture());
 
       await expect(gateway.changePlan(changePlanInput)).resolves.toEqual(
-        success({ status: 'applied' }),
+        success({ status: 'applied', releasedSchedule: true }),
       );
       expect(client.subscriptions.update).toHaveBeenCalled();
     });
@@ -948,6 +1063,7 @@ describe('StripePaymentGateway', () => {
       });
 
       expect(result).toEqual(success({ status: 'applied' }));
+      expect(client.invoices.createPreview).not.toHaveBeenCalled();
       expect(client.subscriptions.update).not.toHaveBeenCalled();
       expect(client.subscriptionSchedules.create).not.toHaveBeenCalled();
     });
@@ -974,10 +1090,12 @@ describe('StripePaymentGateway', () => {
           metadata: { studiq_plan_key: 'plus' },
         }),
       );
-      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(subscriptionFixture());
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 0 }),
+      );
 
       await expect(gateway.changePlan(changePlanInput)).resolves.toEqual(
-        success({ status: 'applied' }),
+        success({ status: 'applied', releasedSchedule: false }),
       );
       expect(client.prices.retrieve).toHaveBeenCalledWith('price_plus');
       expect(client.subscriptions.update).toHaveBeenCalled();
@@ -1057,23 +1175,6 @@ describe('StripePaymentGateway', () => {
       expect(client.subscriptions.update).not.toHaveBeenCalled();
     });
 
-    it('reports a pending payment instead of claiming the upgrade applied', async () => {
-      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(subscriptionFixture());
-      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(
-        subscriptionFixture({
-          pending_update: { billing_cycle_anchor: 'now' },
-          latest_invoice: { hosted_invoice_url: 'https://invoice.stripe.com/i/3ds' },
-        }),
-      );
-
-      await expect(gateway.changePlan(changePlanInput)).resolves.toEqual(
-        success({
-          status: 'pending_payment',
-          hostedInvoiceUrl: 'https://invoice.stripe.com/i/3ds',
-        }),
-      );
-    });
-
     it('maps a schedule creation failure', async () => {
       vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(subscriptionFixture());
       vi.mocked(client.subscriptionSchedules.create).mockRejectedValueOnce({
@@ -1104,6 +1205,9 @@ describe('StripePaymentGateway', () => {
       vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
         subscriptionFixture({ schedule: 'sched_old' }),
       );
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 0 }),
+      );
       vi.mocked(client.subscriptionSchedules.release).mockRejectedValueOnce(new Error('outage'));
 
       await expect(gateway.changePlan(changePlanInput)).resolves.toEqual({
@@ -1113,18 +1217,20 @@ describe('StripePaymentGateway', () => {
       expect(client.subscriptions.update).not.toHaveBeenCalled();
     });
 
-    it('clears a scheduled cancellation in the upgrade update', async () => {
+    it('clears a scheduled cancellation in the direct upgrade update', async () => {
       vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
         subscriptionFixture({ cancel_at_period_end: true }),
       );
-      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(subscriptionFixture());
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 0 }),
+      );
 
       await gateway.changePlan({ ...changePlanInput, resume: true });
 
       expect(client.subscriptions.update).toHaveBeenCalledWith(
         'sub_1',
         expect.objectContaining({ cancel_at_period_end: false }),
-        { idempotencyKey: 'change-key' },
+        { idempotencyKey: 'change-key:apply' },
       );
     });
 
@@ -1157,7 +1263,6 @@ describe('StripePaymentGateway', () => {
 
     it('schedules a downgrade at the current period end', async () => {
       vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(subscriptionFixture());
-      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(subscriptionFixture());
       vi.mocked(client.subscriptionSchedules.create).mockResolvedValueOnce(
         asJson<Stripe.SubscriptionSchedule>({ id: 'sched_1' }),
       );
@@ -1170,7 +1275,12 @@ describe('StripePaymentGateway', () => {
 
       const result = await gateway.changePlan({ ...changePlanInput, direction: 'downgrade' });
 
-      expect(result).toEqual(success({ status: 'scheduled' }));
+      // A downgrade charges nothing today: it names the period end instead.
+      expect(result).toEqual(
+        success({ status: 'scheduled', effectiveAt: '2027-02-14T08:00:00.000Z' }),
+      );
+      expect(client.invoices.createPreview).not.toHaveBeenCalled();
+      expect(client.checkout.sessions.create).not.toHaveBeenCalled();
       expect(client.subscriptionSchedules.create).toHaveBeenCalledWith(
         { from_subscription: 'sub_1' },
         { idempotencyKey: 'change-key:schedule' },
@@ -1215,7 +1325,7 @@ describe('StripePaymentGateway', () => {
 
       await expect(
         gateway.changePlan({ ...changePlanInput, direction: 'downgrade' }),
-      ).resolves.toEqual(success({ status: 'scheduled' }));
+      ).resolves.toEqual(success({ status: 'scheduled', effectiveAt: '2027-02-14T08:00:00.000Z' }));
 
       expect(client.subscriptionSchedules.create).toHaveBeenNthCalledWith(
         2,
@@ -1251,7 +1361,7 @@ describe('StripePaymentGateway', () => {
 
       await expect(
         gateway.changePlan({ ...changePlanInput, direction: 'downgrade' }),
-      ).resolves.toEqual(success({ status: 'scheduled' }));
+      ).resolves.toEqual(success({ status: 'scheduled', effectiveAt: '2027-02-14T08:00:00.000Z' }));
 
       expect(client.subscriptionSchedules.create).toHaveBeenNthCalledWith(
         2,
@@ -1325,6 +1435,8 @@ describe('StripePaymentGateway', () => {
       currentPlanKey: 'plus',
       targetPlanKey: 'pro',
       targetPriceId: 'price_pro',
+      planName: 'StudiQ Pro',
+      currency: 'PLN',
       direction: 'upgrade' as const,
       resume: false,
       pendingPlanKey: null,
@@ -1355,7 +1467,6 @@ describe('StripePaymentGateway', () => {
         subscription_details: {
           items: [{ id: 'si_1', price: 'price_pro' }],
           proration_behavior: 'always_invoice',
-          billing_cycle_anchor: { type: 'now' },
           cancel_at_period_end: false,
         },
       });
@@ -1391,7 +1502,6 @@ describe('StripePaymentGateway', () => {
         subscription_details: {
           items: [{ id: 'si_1', price: 'price_pro' }],
           proration_behavior: 'always_invoice',
-          billing_cycle_anchor: { type: 'now' },
         },
       });
     });
@@ -1462,7 +1572,6 @@ describe('StripePaymentGateway', () => {
           subscription_details: {
             items: [{ id: 'si_1', price: 'price_pro' }],
             proration_behavior: 'always_invoice',
-            billing_cycle_anchor: { type: 'now' },
             cancel_at_period_end: false,
           },
         }),
