@@ -102,11 +102,7 @@ function toQuestionData(value: unknown): QuestionData | undefined {
   return question;
 }
 
-/**
- * What an assistant message can carry besides text, and the one thing the renderer switches on:
- * `flashcards` (`data` is the cards) or `notes` (`data` is the parsed notes). A new kind of
- * result is a new member here, so the renderer cannot miss it.
- */
+/** What an assistant message can carry besides text; the renderer switches on it. */
 export type ChatResultType = 'flashcards' | 'notes';
 
 export interface ChatMessage {
