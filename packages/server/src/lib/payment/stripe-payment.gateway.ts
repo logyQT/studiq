@@ -4,6 +4,11 @@ import { error as logError, warn as logWarn } from '@studiq/server/lib/log';
 import { isRecord, readString } from '@studiq/server/lib/record';
 import { wrapService } from '@studiq/server/lib/observability';
 import { checkoutExpiresAt } from '@studiq/server/lib/payment/checkout-timing';
+import {
+  checkoutSessionResult,
+  createDeltaCheckoutSession,
+  ensureDeltaPrice,
+} from '@studiq/server/lib/payment/stripe-delta';
 import type {
   CancelAtPeriodEndInput,
   ChangePlanInput,
@@ -286,21 +291,10 @@ export class StripePaymentGateway implements PaymentGateway {
         { idempotencyKey: input.idempotencyKey },
       );
 
-      return this.checkoutSessionResult(session);
+      return checkoutSessionResult(session);
     } catch (error) {
       return stripeFailure(error);
     }
-  }
-
-  /** A created Checkout Session, or a retryable failure when Stripe omits the URL. */
-  private checkoutSessionResult(
-    session: Stripe.Checkout.Session,
-  ): ServiceResult<{ url: string; sessionId: string }> {
-    if (!session.url) {
-      logError('billing.checkout_missing_url', { sessionId: session.id });
-      return failure('SERVICE_UNAVAILABLE');
-    }
-    return success({ url: session.url, sessionId: session.id });
   }
 
   async createPortalSession(
@@ -769,19 +763,24 @@ export class StripePaymentGateway implements PaymentGateway {
 
   /**
    * The one-off Checkout Session that pays the prorated delta of an increase.
-   *
-   * The line item is a real Price on the plan's existing Product, so the
-   * product tax code and tax-inclusive behaviour apply to this charge exactly
-   * as they do to the subscription. One Price per (plan, amount) is reused
-   * through a deterministic lookup key. Managed Payments stays on (the merchant
-   * of record computes the tax) and Stripe creates the invoice document.
-   * Nothing here moves the subscription quantity.
+   * One Price per (kind, plan, amount) is reused through a deterministic lookup
+   * key; the shared machinery in `stripe-delta` owns the Price and the Session,
+   * and nothing here moves the subscription quantity.
    */
   private async createQuantityCheckoutSession(
     input: ChangeQuantityInput,
     amountDue: number,
   ): Promise<ServiceResult<{ url: string; sessionId: string }>> {
-    const priced = await this.ensureQuantityDeltaPrice(input, amountDue);
+    const priced = await ensureDeltaPrice({
+      client: this.client,
+      repository: this.repository,
+      livemode: this.livemode,
+      planKey: input.planKey,
+      planName: input.planName,
+      currency: input.currency,
+      amount: amountDue,
+      kind: 'seat',
+    });
     if (isFailure(priced)) return priced;
 
     const delta = input.targetQuantity - input.currentQuantity;
@@ -798,133 +797,18 @@ export class StripePaymentGateway implements PaymentGateway {
       [`${METADATA_PREFIX}_seat_pool_delta`]: String(delta),
     };
 
-    const session = await this.client.checkout.sessions.create(
-      {
-        mode: 'payment',
-        customer: input.customerId,
-        line_items: [{ price: priced.data, quantity: 1 }],
-        client_reference_id: ownerId(input.owner),
-        metadata,
-        success_url: `${this.siteUrl()}/manage/seats?session_id={CHECKOUT_SESSION_ID}${orgParam}`,
-        cancel_url: `${this.siteUrl()}/manage/seats?checkout=canceled${orgParam}`,
-        locale: input.locale === 'en' ? 'en' : 'pl',
-        // One clock snapshot with the idempotency keyed session; a retry inside
-        // the same key window sends identical parameters.
-        expires_at: checkoutExpiresAt(this.now().getTime()),
-        allow_promotion_codes: false,
-        // Tax posture: Managed Payments is the merchant of record and forbids
-        // `automatic_tax`/`tax_id_collection`; the gross amount and its tax
-        // come from the tax-inclusive Price on the plan's Product.
-        managed_payments: { enabled: true },
-        // A one-off payment creates no subscription invoice, so the delta needs
-        // its own document (and the id the history row records).
-        invoice_creation: { enabled: true },
-      },
-      { idempotencyKey: input.idempotencyKey },
-    );
-
-    return this.checkoutSessionResult(session);
-  }
-
-  /**
-   * The delta Price: the plan's existing Product (resolved from its listed
-   * monthly Price), with a deterministic lookup key per (plan, amount) so the
-   * same delta reuses one Price. `tax_behavior: 'inclusive'` matches the
-   * subscription's Prices: the PLN amount is the final consumer price.
-   */
-  private async ensureQuantityDeltaPrice(
-    input: ChangeQuantityInput,
-    amountDue: number,
-  ): Promise<ServiceResult<string>> {
-    const listed = await this.repository.findListedPrice(input.planKey, 'monthly', this.livemode);
-    if (isFailure(listed)) return listed;
-    if (!listed.data) {
-      logError('billing.seat_delta_price_missing', { planKey: input.planKey });
-      return failure('SERVICE_UNAVAILABLE');
-    }
-
-    const product = await this.client.prices.retrieve(listed.data.stripePriceId);
-    const productId = idOf(product.product);
-    if (!productId) {
-      logError('billing.seat_delta_product_missing', { planKey: input.planKey });
-      return failure('SERVICE_UNAVAILABLE');
-    }
-
-    const currency = input.currency.toLowerCase();
-    const lookupKey = `${METADATA_PREFIX}_seat_delta_${input.planKey}_${amountDue}`;
-    const existing = await this.client.prices.list({
-      lookup_keys: [lookupKey],
-      active: true,
-      limit: 1,
+    return createDeltaCheckoutSession({
+      client: this.client,
+      customerId: input.customerId,
+      clientReferenceId: ownerId(input.owner),
+      priceId: priced.data,
+      metadata,
+      successUrl: `${this.siteUrl()}/manage/seats?session_id={CHECKOUT_SESSION_ID}${orgParam}`,
+      cancelUrl: `${this.siteUrl()}/manage/seats?checkout=canceled${orgParam}`,
+      locale: input.locale === 'en' ? 'en' : 'pl',
+      idempotencyKey: input.idempotencyKey,
+      nowMs: this.now().getTime(),
     });
-    const found = existing.data.at(0);
-    if (found) {
-      const matches =
-        found.type === 'one_time' &&
-        idOf(found.product) === productId &&
-        found.currency.toLowerCase() === currency &&
-        found.unit_amount === amountDue &&
-        found.tax_behavior === 'inclusive';
-      if (!matches) {
-        logError('billing.seat_delta_price_mismatch', {
-          planKey: input.planKey,
-          lookupKey,
-          priceId: found.id,
-        });
-        return failure('SERVICE_UNAVAILABLE');
-      }
-      return success(found.id);
-    }
-
-    const created = await this.client.prices.create(
-      {
-        product: productId,
-        currency,
-        unit_amount: amountDue,
-        tax_behavior: 'inclusive',
-        lookup_key: lookupKey,
-        nickname: `${input.planName} — seat delta`,
-        metadata: {
-          [`${METADATA_PREFIX}_plan_key`]: input.planKey,
-          [`${METADATA_PREFIX}_seat_delta`]: String(amountDue),
-        },
-      },
-      {
-        idempotencyKey: `${METADATA_PREFIX}-seat-delta-price:${this.livemode ? 'live' : 'test'}:${input.planKey}:${amountDue}`,
-      },
-    );
-    await this.retireSupersededDeltaPrices(input.planKey, created.id);
-    return success(created.id);
-  }
-
-  /**
-   * A delta Price is looked up by (plan, amount), so a new amount (a catalog
-   * price change) leaves the previous one active and unused. Retire this plan's
-   * other delta Prices so the account does not accumulate one per historical
-   * amount. Best effort: a cleanup failure must not fail the customer's
-   * payment, and the subscription Prices are untouched (no delta metadata).
-   */
-  private async retireSupersededDeltaPrices(planKey: string, keepPriceId: string): Promise<void> {
-    try {
-      const listed = await this.client.prices.list({
-        active: true,
-        type: 'one_time',
-        limit: 100,
-      });
-      for (const price of listed.data) {
-        if (price.id === keepPriceId) continue;
-        const metadata = price.metadata;
-        if (metadata[`${METADATA_PREFIX}_plan_key`] !== planKey) continue;
-        if (metadata[`${METADATA_PREFIX}_seat_delta`] === undefined) continue;
-        await this.client.prices.update(price.id, { active: false });
-      }
-    } catch (error) {
-      logWarn('billing.seat_delta_price_retire_failed', {
-        planKey,
-        keepPriceId,
-        message: isRecord(error) ? readString(error, 'message') : undefined,
-      });
-    }
   }
 
   /**

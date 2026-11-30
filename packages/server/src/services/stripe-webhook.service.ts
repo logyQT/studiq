@@ -6,10 +6,8 @@ import { error as logError, log, warn as logWarn } from '@studiq/server/lib/log'
 import { isRecord, readString } from '@studiq/server/lib/record';
 import type { WebhookOutcome } from '@studiq/server/lib/payment/payment-gateway';
 import { STRIPE_API_VERSION, type StripeClient } from '@studiq/server/lib/payment/stripe-client';
-import {
-  quantityApplyIdempotencyKey,
-  quantityRefundIdempotencyKey,
-} from '@studiq/server/lib/payment/checkout-timing';
+import { quantityApplyIdempotencyKey } from '@studiq/server/lib/payment/checkout-timing';
+import { refundDeltaPayment } from '@studiq/server/lib/payment/stripe-delta';
 import {
   type SeatPoolQuantityRepository,
   seatPoolQuantityRepository,
@@ -632,7 +630,7 @@ export class StripeWebhookService {
       // The money was taken and the seats cannot be added: refund the payment
       // instead of leaving a charge for nothing, and never write the pool. A
       // refund that fails is a different outcome — the charge stays.
-      const refund = await this.refundQuantityPayment(session);
+      const refund = await refundDeltaPayment({ client: this.client, session });
       if (refund.outcome === 'refunded') {
         const marked = await this.repository.markPaymentRefunded(session.id);
         if (isFailure(marked)) {
@@ -886,58 +884,6 @@ export class StripeWebhookService {
         message: errorMessage(error),
       });
       return { hostedInvoiceUrl: null, invoicePdfUrl: null };
-    }
-  }
-
-  /**
-   * Refund the payment of a paid seat increase, once per Checkout Session.
-   * Stripe keeps an idempotency key for 24 h only, so before creating a refund
-   * the payment intent is read: an amount already refunded means a retry after
-   * that window must not refund again.
-   */
-  private async refundQuantityPayment(
-    session: Stripe.Checkout.Session,
-  ): Promise<{ outcome: 'refunded' } | { outcome: 'failed'; paymentIntentId: string }> {
-    const paymentIntentId = objectId(session.payment_intent);
-    if (!paymentIntentId) {
-      logError('billing.pool_quantity_refund_missing_intent', { sessionId: session.id });
-      return { outcome: 'failed', paymentIntentId: '' };
-    }
-
-    try {
-      const intent = await this.client.paymentIntents.retrieve(paymentIntentId);
-      const charge =
-        typeof intent.latest_charge === 'string'
-          ? await this.client.charges.retrieve(intent.latest_charge)
-          : intent.latest_charge;
-      if (charge && charge.amount_refunded > 0) {
-        log('billing.pool_quantity_refund_already', {
-          sessionId: session.id,
-          paymentIntentId,
-        });
-        return { outcome: 'refunded' };
-      }
-    } catch (error) {
-      // The idempotency key still protects a retry inside its window.
-      logWarn('billing.pool_quantity_refund_intent_read_failed', {
-        sessionId: session.id,
-        message: errorMessage(error),
-      });
-    }
-
-    try {
-      await this.client.refunds.create(
-        { payment_intent: paymentIntentId },
-        { idempotencyKey: quantityRefundIdempotencyKey(session.id) },
-      );
-      return { outcome: 'refunded' };
-    } catch (error) {
-      logError('billing.pool_quantity_refund_failed', {
-        sessionId: session.id,
-        paymentIntentId,
-        message: errorMessage(error),
-      });
-      return { outcome: 'failed', paymentIntentId };
     }
   }
 
