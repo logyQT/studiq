@@ -51,8 +51,8 @@ The queue is `.dev/merge-queue.txt` (Git-ignored), one PR number per line in
 landing order; `#` holds an entry. For each PR it merges only when GitHub
 reports the PR `CLEAN` and `MERGEABLE` — the gate is GitHub's own
 `mergeStateStatus`, so the script keeps no list of required contexts. It updates
-a `BEHIND` branch first. It halts on the first conflict, draft, failed check or
-timeout rather than skipping ahead, because landing order can matter.
+a `BEHIND` branch first. It halts on the first conflict, draft, failed required
+check or timeout rather than skipping ahead, because landing order can matter.
 `DRY_RUN=1` reports what it would do without merging.
 
 It never bypasses a gate (no `--admin`) and never merges two PRs concurrently.

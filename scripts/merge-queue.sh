@@ -62,12 +62,17 @@ record() { # record <pr> <verdict> <detail>
 pr_field() { gh pr view "$1" --json "$2" --jq ".$2" 2>/dev/null; }
 
 # `bucket` is `gh`'s closed classification of a check run, not a list of required
-# contexts: a red PR halts early and a newly required check needs no edit here. A
-# failed `gh pr checks` call reads as "no failure", so the queue keeps waiting
-# instead of halting or merging on an answer it does not have.
+# contexts: a red PR halts early and a newly required check needs no edit here.
+#
+# `gh pr checks` exits 1 when a check failed, so its exit status says nothing
+# about whether the answer arrived: capture the output first and let `jq` read
+# it. No output is a failed call, which reads as "no failure", so the queue keeps
+# waiting instead of halting or merging on an answer it does not have.
 checks_failed() {
-  gh pr checks "$1" --json name,bucket 2>/dev/null |
-    jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' >/dev/null 2>&1
+  local json
+  json=$(gh pr checks "$1" --json name,bucket 2>/dev/null) || true
+  [ -n "$json" ] || return 1
+  printf '%s' "$json" | jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' >/dev/null 2>&1
 }
 
 wait_for_head() { # wait_for_head <pr> <old-sha>

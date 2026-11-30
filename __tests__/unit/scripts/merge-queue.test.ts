@@ -45,8 +45,10 @@ case "$1 $2" in
     esac
     ;;
   "pr checks")
-    [ -z "\${GH_CHECKS_FAILS:-}" ] || exit 1
+    # Real gh pr checks exits 1 when a check failed even though it prints the
+    # JSON, so the status is not the answer: the queue must parse the output.
     cat "$GH_DIR/buckets" 2>/dev/null
+    exit "\${GH_CHECKS_EXIT:-0}"
     ;;
   "pr update-branch")
     printf 'sha-updated\\n' > "$GH_DIR/pr-$3/headRefOid"
@@ -94,7 +96,7 @@ describe('scripts/merge-queue.sh', () => {
   function setup(
     verdict: Verdict,
     buckets: Array<{ name: string; bucket: string }>,
-    options: { checksFail?: boolean } = {},
+    options: { checksExit?: number } = {},
   ) {
     const parent = mkdtempSync(join(tmpdir(), 'merge-queue-test-'));
     tempDirs.push(parent);
@@ -125,7 +127,7 @@ describe('scripts/merge-queue.sh', () => {
       ...TEST_ENV,
       PATH: `${bin}:${TEST_ENV.PATH ?? ''}`,
       GH_DIR: ghDir,
-      GH_CHECKS_FAILS: options.checksFail ? '1' : '',
+      GH_CHECKS_EXIT: options.checksExit === undefined ? '' : String(options.checksExit),
       QUEUE_FILE: queueFile,
       STATE_DIR: stateDir,
       POLL_SECONDS: '1',
@@ -206,7 +208,7 @@ describe('scripts/merge-queue.sh', () => {
 
   it('keeps waiting BLOCKED when the checks call itself fails', () => {
     const t = setup({ mergeable: 'UNKNOWN', mergeStateStatus: 'BLOCKED' }, [], {
-      checksFail: true,
+      checksExit: 1,
     });
 
     const result = t.run();
@@ -214,6 +216,22 @@ describe('scripts/merge-queue.sh', () => {
     expect(result.status).toBe(1);
     expect(merges(t.calls())).toEqual([]);
     expect(t.record()).toMatchObject({ verdict: 'TIMEOUT' });
+  });
+
+  it('halts BLOCKED when gh prints a failing bucket and exits 1', () => {
+    // `gh pr checks` exits 1 for a red PR *and* prints the answer. Reading the
+    // exit status instead of the output would wait out the whole budget here.
+    const t = setup(
+      { mergeable: 'UNKNOWN', mergeStateStatus: 'BLOCKED' },
+      [{ name: 'qa-suite', bucket: 'fail' }],
+      { checksExit: 1 },
+    );
+
+    const result = t.run();
+
+    expect(result.status).toBe(1);
+    expect(merges(t.calls())).toEqual([]);
+    expect(t.record()).toMatchObject({ verdict: 'BLOCKED', detail: 'check failure' });
   });
 
   it('updates a BEHIND branch, then merges the new head', () => {
