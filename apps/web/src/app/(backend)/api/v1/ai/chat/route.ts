@@ -8,6 +8,7 @@ import { fetchMaterialTool } from '@studiq/server/agents/tools/generic/fetch-mat
 import { finishTool } from '@studiq/server/agents/tools/generic/finish.tool';
 import { generateFlashcardsTool } from '@studiq/server/agents/tools/generic/generate-flashcards.tool';
 import { generateNotesTool } from '@studiq/server/agents/tools/generic/generate-notes.tool';
+import { generateQuestionsTool } from '@studiq/server/agents/tools/generic/generate-questions.tool';
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
 import { chatModel, providerName, reasoningEffort } from '@studiq/server/ai/model';
 import { commandInstruction, commandOfLastMessage } from '@studiq/server/lib/ai/commands';
@@ -117,6 +118,7 @@ ${commandInstruction(command)}`
         evaluate_quality: evaluateQualityTool,
         generate_flashcards: generateFlashcardsTool,
         generate_notes: generateNotesTool,
+        generate_questions: generateQuestionsTool,
         finish: finishTool,
       },
       stopWhen: [hasToolCall('finish'), hasToolCall('ask_user'), stepCountIs(30)],
