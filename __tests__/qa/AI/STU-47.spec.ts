@@ -23,10 +23,9 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * - The case expects a counter „X/Y zapytań użytych dzisiaj”. The product meters
  *   **tokens** and labels the badge „X/Y tokenów AI wykorzystanych dzisiaj”
  *   (`AiChatPage.usage_label`); that is what this spec asserts.
- * - „Wyjaśnij pojęcie” on the greeting is a canned local reply, not a model call:
- *   it answers „Jakie pojęcie mam Ci wyjaśnić?” and sends nothing to the model.
- *   The model is only asked when the user types and sends the question, and by
- *   then that canned exchange is part of the history it receives.
+ * - „Wyjaśnij pojęcie” on the greeting sends the real `/explain` command (#1151): the
+ *   model is asked (`STU-47.explain-chip.json`) and, with no concept, answers
+ *   „Jakie pojęcie mam Ci wyjaśnić?”. It was a canned local reply.
  * - The model's reasoning stays server-side (#1210): the route never streams it
  *   (`sendReasoning: false`), so the case's „Pokaż myślenie” toggle is gone.
  *   The fixture still sends a reasoning trace. The route unit test pins the wire
@@ -41,6 +40,8 @@ const GREETING = 'Jak mogę pomóc Ci w nauce?';
 
 /** Tokens of the happy-path fixture: 120 in + 40 out. */
 const HAPPY_PATH_TOKENS = 160;
+/** The chip sends `/explain` to the model: 60 + 10 tokens from `STU-47.explain-chip.json`. */
+const EXPLAIN_CHIP_TOKENS = 70;
 
 /** The tokens used today, read from the badge's label („N/100000 tokenów AI …”). */
 async function usedTokens(page: Page): Promise<number> {
@@ -71,13 +72,17 @@ test.describe('@case:STU-47 @area:STU @prio:P2 AI chat basic conversation', () =
     await expect(input).toBeVisible();
     await expect(page.getByText('Sztuczna inteligencja może popełniać błędy.')).toBeVisible();
 
-    // The suggestion chip is answered locally; the model is not involved.
+    // The counter is per tenant and day, so assert the difference the two answers make.
+    const before = await usedTokens(page);
+
+    // The suggestion chip sends the real `/explain` command (#1151): the model is asked, and with no
+    // concept it asks which one. It was a canned local reply that promised a feature the chat
+    // did not have.
     await page.getByRole('button', { name: 'Wyjaśnij pojęcie' }).click();
     await expect(page.getByText('Jakie pojęcie mam Ci wyjaśnić?')).toBeVisible();
-    expect(await fakeLlm.journal()).toHaveLength(0);
-
-    // The counter is per tenant and day, so assert the difference this answer makes.
-    const before = await usedTokens(page);
+    expect((await fakeLlm.journal()).map((entry) => entry.fixture)).toEqual([
+      'STU-47:explain-chip',
+    ]);
 
     await input.fill(QUESTION);
     await page.getByRole('button', { name: /^Wyślij/ }).click();
@@ -91,10 +96,13 @@ test.describe('@case:STU-47 @area:STU @prio:P2 AI chat basic conversation', () =
 
     // Reported by the fixture's usage chunk and counted by the route, which then
     // refreshes the badge.
-    await expect.poll(() => usedTokens(page)).toBe(before + HAPPY_PATH_TOKENS);
+    await expect
+      .poll(() => usedTokens(page))
+      .toBe(before + EXPLAIN_CHIP_TOKENS + HAPPY_PATH_TOKENS);
 
     const requests = await fakeLlm.journal();
     expect(requests.map((entry) => [entry.fixture, entry.outcome])).toEqual([
+      ['STU-47:explain-chip', 'ok'],
       ['STU-47:happy-path', 'ok'],
     ]);
     expect(requests.every((entry) => wasStreamed(entry))).toBe(true);
