@@ -78,6 +78,21 @@ describe('POST /api/v1/flashcards/import/csv (#888)', () => {
     }
   }
 
+  /** The student's own session, so the RPC sees a real `auth.uid()`. */
+  async function studentClient() {
+    const client = createClient<Database>(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      { auth: { persistSession: false } },
+    );
+    const { error } = await client.auth.signInWithPassword({
+      email: student.email,
+      password: student.user.password ?? '',
+    });
+    if (error) throw error;
+    return client;
+  }
+
   beforeAll(async () => {
     db = createSeedDb();
     student = await before({ role: 'student' });
@@ -176,16 +191,7 @@ describe('POST /api/v1/flashcards/import/csv (#888)', () => {
   });
 
   it('takes ownership from the caller JWT, not from p_user_id (#1516)', async () => {
-    const userClient = createClient<Database>(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      { auth: { persistSession: false } },
-    );
-    const { error: signInError } = await userClient.auth.signInWithPassword({
-      email: student.email,
-      password: student.user.password ?? '',
-    });
-    if (signInError) throw signInError;
+    const userClient = await studentClient();
 
     const { data, error } = await userClient.rpc('import_flashcards', {
       p_cards: [{ front: 'rls q', back: 'a', topic: 'RLS topic', deck: 'RLS deck' }],
@@ -198,6 +204,23 @@ describe('POST /api/v1/flashcards/import/csv (#888)', () => {
     expect(after.cards).toEqual(['rls q']);
     expect(after.decks).toEqual(['RLS deck']);
     expect(after.topics).toEqual(['RLS topic']);
+  });
+
+  it('rolls back the topics and decks when the card insert fails (#1516)', async () => {
+    const userClient = await studentClient();
+
+    const { error } = await userClient.rpc('import_flashcards', {
+      p_cards: [
+        { front: 'rolled back', back: 'a', topic: 'Rollback topic', deck: 'Rollback deck' },
+      ],
+      // Not a deck this user owns: the topics and named decks are inserted first,
+      // then the card insert violates flashcards_deck_id_fkey.
+      p_deck_id: crypto.randomUUID(),
+    });
+
+    expect(error?.code).toBe('23503');
+    expect(await owned()).toEqual({ cards: [], decks: [], topics: [] });
+    expect(await linkCount()).toBe(0);
   });
 
   it('imports a file far longer than the dialog preview', async () => {
