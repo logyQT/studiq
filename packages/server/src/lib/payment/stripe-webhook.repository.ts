@@ -278,6 +278,13 @@ export interface StripeWebhookRepository {
    */
   findAppliedCheckoutSessions(stripeSubscriptionId: string): Promise<ServiceResult<string[]>>;
   /**
+   * The session id that holds the plan-change claim, or `null` when the row has
+   * no claim (or no row). The completion re-reads it before `markPaymentApplied`
+   * so a holder that a takeover replaced past the stale window cannot write the
+   * marker for a change the takeover owns.
+   */
+  getPlanChangeClaimHolder(stripeSubscriptionId: string): Promise<ServiceResult<string | null>>;
+  /**
    * Take the per-subscription completion claim: only the delivery that holds it
    * may move the provider. A null, own, or older-than-`staleBefore` claim is
    * replaceable. Returns whether this call wrote the claim; `false` means
@@ -894,6 +901,24 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
         .map((row) => row.stripe_checkout_session_id)
         .filter((id): id is string => typeof id === 'string' && id.length > 0),
     );
+  }
+
+  /**
+   * The current holder, read right before the applied marker. `null` covers both
+   * a free claim and a missing row: neither can be this session's own claim.
+   */
+  async getPlanChangeClaimHolder(
+    stripeSubscriptionId: string,
+  ): Promise<ServiceResult<string | null>> {
+    const supabase = this.createAdminClient();
+    const { data, error } = await supabase
+      .from('billing_subscriptions')
+      .select('plan_change_claim_session_id')
+      .eq('stripe_subscription_id', stripeSubscriptionId)
+      .maybeSingle();
+
+    if (error) return toDbFailure(error);
+    return success(data?.plan_change_claim_session_id ?? null);
   }
 
   /**

@@ -808,12 +808,12 @@ export class StripeWebhookService {
    * unless a different session applied it.
    *
    * Order: record the payment → verify → claim → release schedule → period
-   * fence → update price → fenced local write → mark applied → release the
-   * claim. The claim is what lets only one delivery move the provider at a
-   * time; a delivery that cannot take it refunds its own session. A failure
-   * after the provider update must not refund (the provider is at the target):
-   * it throws so the delivery retries, and `customer.subscription.updated`
-   * heals it.
+   * fence → update price → fenced local write → re-read the claim → mark
+   * applied → release the claim. The claim is what lets only one delivery move
+   * the provider at a time; a delivery that cannot take it refunds its own
+   * session. A failure after the provider update must not refund (the provider
+   * is at the target): it throws so the delivery retries, and
+   * `customer.subscription.updated` heals it.
    */
   private async completePlanChangeIncrease(
     session: Stripe.Checkout.Session,
@@ -1074,7 +1074,9 @@ export class StripeWebhookService {
       // subscription claimed. No delivery can move the provider until the
       // 10-minute stale window passes; the retry then takes the claim. A holder
       // that is slow rather than dead can outlive the window and update beside
-      // its takeover, so the claim narrows the race and does not close it.
+      // its takeover, so the claim narrows the race and does not close it. The
+      // takeover cannot inherit this holder's `applied_at`: the marker write
+      // re-reads the claim holder below.
       if (freshPriceId !== targetPriceId || freshPlanKey !== targetKey) {
         const appliedAfter = await this.repository.findAppliedCheckoutSessions(subscriptionId);
         if (isFailure(appliedAfter)) throw new Error('applied session lookup failed');
@@ -1124,7 +1126,29 @@ export class StripeWebhookService {
       }
 
       // Last write: a retry can now tell this session's change from a second
-      // paid session's.
+      // paid session's. The marker is conditional on still holding the claim:
+      // a takeover past the stale window may own the subscription now, and this
+      // delivery must not record a change it no longer holds. A session that
+      // already applied has its marker, so re-writing it adds nothing.
+      if (!thisApplied) {
+        const holder = await this.repository.getPlanChangeClaimHolder(subscriptionId);
+        if (isFailure(holder)) throw new Error('plan change claim read failed');
+        if (holder.data !== session.id) {
+          // The takeover may have applied this very target and only the marker
+          // is missing; a retry claims again and finishes the write. A refund
+          // here would pay back a change that is live.
+          const live = await this.client.subscriptions.retrieve(subscriptionId);
+          if (dbRows(live.items.data).at(0)?.price.id === targetPriceId) {
+            throw new Error('plan change claim lost after the target went live');
+          }
+          return this.refundPlanChange(session, {
+            eventId: input.eventId,
+            subscriptionId,
+            reason: 'claim_lost',
+          });
+        }
+      }
+
       const marked = await this.repository.markPaymentApplied(session.id);
       if (isFailure(marked)) throw new Error('payment apply marker failed');
 

@@ -267,12 +267,15 @@ type FakeRepository = StripeWebhookRepository & {
   payments: PaymentRowInput[];
   /** Applied plan-change sessions, per subscription. */
   applied: Map<string, Set<string>>;
+  /** Plan-change claim holder, per subscription. */
+  claims: Map<string, string>;
 };
 
 function createRepository(): FakeRepository {
   const invoices = new Set<string>();
   const payments: PaymentRowInput[] = [];
   const applied = new Map<string, Set<string>>();
+  const claims = new Map<string, string>();
 
   return {
     claimEvent: vi.fn().mockResolvedValue(success({ outcome: 'claimed', receivedAt: CLAIM_TOKEN })),
@@ -328,12 +331,28 @@ function createRepository(): FakeRepository {
       .mockImplementation((subscriptionId: string) =>
         Promise.resolve(success([...(applied.get(subscriptionId) ?? [])])),
       ),
-    claimPlanChange: vi.fn().mockResolvedValue(success(true)),
-    releasePlanChangeClaim: vi.fn().mockResolvedValue(success(undefined)),
+    claimPlanChange: vi
+      .fn()
+      .mockImplementation((subscriptionId: string, checkoutSessionId: string) => {
+        claims.set(subscriptionId, checkoutSessionId);
+        return Promise.resolve(success(true));
+      }),
+    getPlanChangeClaimHolder: vi
+      .fn()
+      .mockImplementation((subscriptionId: string) =>
+        Promise.resolve(success(claims.get(subscriptionId) ?? null)),
+      ),
+    releasePlanChangeClaim: vi
+      .fn()
+      .mockImplementation((subscriptionId: string, checkoutSessionId: string) => {
+        if (claims.get(subscriptionId) === checkoutSessionId) claims.delete(subscriptionId);
+        return Promise.resolve(success(undefined));
+      }),
     findOldestOrgAdmin: vi.fn().mockResolvedValue(success(null)),
     invoices,
     payments,
     applied,
+    claims,
   };
 }
 
@@ -2528,6 +2547,93 @@ describe('StripeWebhookService', () => {
       expect(harness.client.refunds.create).not.toHaveBeenCalled();
       expect(harness.repository.markPaymentApplied).not.toHaveBeenCalled();
       expect(harness.repository.releasePlanChangeClaim).toHaveBeenCalledWith('sub_1', 'cs_1');
+    });
+
+    it('does not mark applied when the claim was taken over and the target is not live', async () => {
+      const harness = createHarness();
+      arrangePlanChange(harness);
+      // The update landed, then a takeover past the stale window moved the
+      // price away from this session's target. This delivery must not record a
+      // change it no longer owns; the paid session goes back.
+      vi.mocked(harness.client.subscriptions.retrieve).mockReset();
+      vi.mocked(harness.client.subscriptions.retrieve)
+        .mockResolvedValueOnce(planSubscription('price_plus'))
+        .mockResolvedValueOnce(planSubscription('price_pro'))
+        .mockResolvedValueOnce(planSubscription('price_other'))
+        .mockResolvedValueOnce(planSubscription('price_plus'))
+        .mockResolvedValueOnce(planSubscription('price_pro'))
+        .mockResolvedValue(planSubscription('price_other'));
+      vi.mocked(harness.repository.getPlanChangeClaimHolder).mockResolvedValue(success('cs_other'));
+      vi.mocked(harness.client.refunds.create).mockResolvedValue(
+        asJson<Stripe.Refund>({ id: 're_1' }),
+      );
+      // The second delivery reads the intent back: the charge is already
+      // refunded, so the replay must not refund again.
+      vi.mocked(harness.client.paymentIntents.retrieve)
+        .mockResolvedValueOnce(asJson<Stripe.PaymentIntent>({ latest_charge: null }))
+        .mockResolvedValue(
+          asJson<Stripe.PaymentIntent>({
+            latest_charge: asJson<Stripe.Charge>({ amount_refunded: 1000 }),
+          }),
+        );
+
+      const first = await sign(
+        harness,
+        makeEvent('checkout.session.completed', planChangeSession()),
+      );
+      const replay = await sign(
+        harness,
+        makeEvent('checkout.session.completed', planChangeSession()),
+      );
+
+      expect(first).toMatchObject({ success: true, data: { received: true } });
+      expect(replay).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.getPlanChangeClaimHolder).toHaveBeenCalledWith('sub_1');
+      expect(harness.repository.markPaymentApplied).not.toHaveBeenCalled();
+      expect(harness.client.refunds.create).toHaveBeenCalledTimes(1);
+      expect(harness.client.refunds.create).toHaveBeenCalledWith(
+        { payment_intent: 'pi_plan_1' },
+        { idempotencyKey: 'seat-quantity-refund:cs_1' },
+      );
+      expect(consoleError).toHaveBeenCalledWith(expect.stringContaining('"reason":"claim_lost"'));
+    });
+
+    it('retries instead of refunding when the claim was taken over but this target is live', async () => {
+      const harness = createHarness();
+      arrangePlanChange(harness);
+      // The takeover applied this session's target and will write the marker
+      // itself; only the claim is missing here. A refund would pay back a
+      // change that is live, so the delivery retries.
+      vi.mocked(harness.client.subscriptions.retrieve).mockReset();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValue(
+        planSubscription('price_pro'),
+      );
+      vi.mocked(harness.repository.getPlanChangeClaimHolder).mockResolvedValue(success('cs_other'));
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', planChangeSession()),
+      );
+
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+      expect(harness.client.subscriptions.update).not.toHaveBeenCalled();
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+      expect(harness.repository.markPaymentApplied).not.toHaveBeenCalled();
+    });
+
+    it('marks applied while it holds the claim', async () => {
+      const harness = createHarness();
+      arrangePlanChange(harness);
+
+      const result = await sign(
+        harness,
+        makeEvent('checkout.session.completed', planChangeSession()),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.getPlanChangeClaimHolder).toHaveBeenCalledWith('sub_1');
+      expect(harness.repository.markPaymentApplied).toHaveBeenCalledWith('cs_1');
+      expect(harness.repository.applied.get('sub_1')?.has('cs_1')).toBe(true);
     });
   });
 
