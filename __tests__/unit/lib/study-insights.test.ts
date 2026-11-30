@@ -329,9 +329,23 @@ describe('insight cards, second review round (#657)', () => {
   });
 
   it('the range selector reads differently from the activity chart one on the same page', () => {
+    // One component serves the three insight cards, so the copy is pinned where it lives.
+    const range = readFileSync('apps/web/src/components/stats/insights-range.tsx', 'utf8');
+    expect(range).toContain("t('study_range_days'");
+    expect(range).not.toContain("t('range_days'");
+    expect(range).toContain('aria-label={label}');
+
     const card = readFileSync('apps/web/src/components/stats/study-time-card.tsx', 'utf8');
-    expect(card).toContain("t('study_range_days'");
-    expect(card).not.toContain("t('range_days'");
-    expect(card).toContain("aria-label={t('study_range_label')}");
+    expect(card).toContain("label={t('study_range_label')}");
+  });
+
+  it.each([
+    ['retention-curve-card', 'retention_range_label'],
+    ['topic-mastery-card', 'mastery_range_label'],
+  ])('%s keeps its own period instead of a fixed 30 days (#657)', (name, label) => {
+    const card = readFileSync(`apps/web/src/components/stats/${name}.tsx`, 'utf8');
+    expect(card).not.toContain('const DAYS = 30');
+    expect(card).toContain('useStudentInsightsGate(days)');
+    expect(card).toContain(`label={t('${label}')}`);
   });
 });
