@@ -7,7 +7,11 @@ import { useCallback, useMemo } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { parseAiChatErrorCode } from '@/lib/ai-chat-error';
+import { apiUploadFile } from '@/lib/api';
 import { resetChat } from '@/lib/ai-chat-reset';
+import { materialFileName, materialPartText } from '@/lib/ai-material';
+import { notesFromToolOutput } from '@/lib/ai-notes';
+import { questionsFromToolOutput } from '@/lib/ai-questions';
 import { aiKeys } from '@/lib/query-keys';
 import { countOf, isRecord, recordsOf } from '@/lib/unknown-value';
 
@@ -101,11 +105,20 @@ function toQuestionData(value: unknown): QuestionData | undefined {
   return question;
 }
 
+/** What an assistant message can carry besides text; the renderer switches on it. */
+export type ChatResultType = 'flashcards' | 'notes' | 'questions';
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'tool_call';
   content: string;
-  result?: { type: string; data: unknown; deckName?: string; count?: number; readOnly?: boolean };
+  result?: {
+    type: ChatResultType;
+    data: unknown;
+    deckName?: string;
+    count?: number;
+    readOnly?: boolean;
+  };
   status: 'sending' | 'streaming' | 'complete' | 'error' | 'running';
   error?: string;
   file?: { name: string; mimeType: string; data: string };
@@ -148,11 +161,22 @@ function toolLabel(toolName: string): string {
     fetch_material: '📝 Generating material...',
     webfetch: '🌐 Fetching content...',
     extract_concepts: '🔍 Extracting key concepts...',
-    evaluate_quality: '✅ Evaluating quality...',
+    evaluate_quality: '✅ Grading the answer...',
     generate_flashcards: '📇 Generating flashcards...',
+    generate_notes: '📝 Writing notes...',
+    generate_questions: '❓ Writing questions...',
     finish: '🏁 Finishing up...',
   };
   return labels[toolName] || `🛠️ Using ${toolName}...`;
+}
+
+const TOOL_ERROR_LABELS: Record<string, string> = {
+  generate_notes: '❌ The notes could not be written',
+  generate_questions: '❌ The questions could not be written',
+};
+
+function toolErrorLabel(toolName: string): string {
+  return TOOL_ERROR_LABELS[toolName] ?? `❌ ${toolName} failed`;
 }
 
 function toolResultLabel(toolName: string, output: unknown): string {
@@ -165,17 +189,27 @@ function toolResultLabel(toolName: string, output: unknown): string {
     case 'extract_concepts':
       return `🔍 Found ${countOf(o?.terms)} key concepts`;
     case 'evaluate_quality':
-      return o?.passed ? '✅ Quality check passed' : '❌ Quality check failed';
+      return o?.passed
+        ? '✅ Answer graded: correct'
+        : `❌ Answer graded: ${typeof o?.verdict === 'string' ? o.verdict : 'not passed'}`;
     case 'generate_flashcards':
       return `📇 Generated ${countOf(o?.flashcards)} flashcards`;
+    case 'generate_notes':
+      return `📝 Wrote notes with ${countOf(o?.sections)} sections`;
+    case 'generate_questions':
+      return `❓ Wrote ${countOf(o?.questions)} questions`;
     default:
       return `🏁 ${toolName} completed`;
   }
 }
 
-function toolStateToStatus(state: string): 'running' | 'complete' {
+/**
+ * `output-error` (a truncated or rejected call) and a tool's own `{ type: 'error' }` are failures.
+ */
+function toolCallStatus(state: string, output: unknown): 'running' | 'complete' | 'error' {
   if (state === 'input-streaming' || state === 'input-available') return 'running';
-  return 'complete';
+  if (state === 'output-error') return 'error';
+  return isRecord(output) && output.type === 'error' ? 'error' : 'complete';
 }
 
 export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAiChatReturn {
@@ -227,11 +261,17 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
 
     for (const m of uiMessages) {
       if (m.role === 'user') {
+        // An attachment travels as a second text part (`materialPartText`): the bubble shows the
+        // user's own text and a file chip, not the file's text.
+        const texts = (m.parts || []).filter((p) => p.type === 'text').map((p) => p.text || '');
+        const fileName = texts.map(materialFileName).find((name) => name !== null);
+        const own = texts.find((text) => materialFileName(text) === null) ?? '';
         mapped.push({
           id: m.id,
           role: 'user',
-          content: m.parts?.find((p) => p.type === 'text')?.text || '',
+          content: own,
           status: 'complete',
+          ...(fileName ? { file: { name: fileName, mimeType: 'text/plain', data: '' } } : {}),
         });
         continue;
       }
@@ -258,7 +298,9 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
         if (part.type.startsWith('tool-')) {
           const toolName = part.type.slice(5);
           const state = part.state || 'output-available';
-          const toolStatus = toolStateToStatus(state);
+          const toolStatus = toolCallStatus(state, part.output);
+          // A check that did not pass (`evaluate_quality`) keeps its result label but not the green tick.
+          const checkFailed = isRecord(part.output) && part.output.passed === false;
           const input = part.input;
 
           mapped.push({
@@ -267,12 +309,14 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
             content: '',
             toolName,
             label:
-              toolStateToStatus(state) !== 'complete'
+              toolStatus === 'running'
                 ? toolLabel(toolName)
-                : toolResultLabel(toolName, part.output),
+                : toolStatus === 'error'
+                  ? toolErrorLabel(toolName)
+                  : toolResultLabel(toolName, part.output),
             args: input,
             toolResult: state === 'output-available' ? part.output : undefined,
-            status: toolStatus,
+            status: checkFailed ? 'error' : toolStatus,
           });
 
           if (toolName === 'generate_flashcards') {
@@ -310,6 +354,31 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
             }
           }
 
+          if (state === 'output-available' && toolName === 'generate_questions') {
+            if (questionsFromToolOutput(part.output)) {
+              mapped.push({
+                id: `${m.id}-questions-${i}`,
+                role: 'assistant',
+                content: '',
+                status: 'complete',
+                result: { type: 'questions', data: part.output },
+              });
+            }
+          }
+
+          if (state === 'output-available' && toolName === 'generate_notes') {
+            const notes = notesFromToolOutput(part.output);
+            if (notes) {
+              mapped.push({
+                id: `${m.id}-notes-${i}`,
+                role: 'assistant',
+                content: '',
+                status: 'complete',
+                result: { type: 'notes', data: notes },
+              });
+            }
+          }
+
           if (state === 'output-available' && toolName === 'ask_user') {
             if (pendingCards && !finalFlashcardsProcessed) {
               mapped.push({
@@ -328,12 +397,17 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
               pendingCards = null;
             }
             const outputMap: Record<string, unknown> | undefined = part.output;
-            if (outputMap?.type === 'question' && outputMap.question) {
-              const existing = mapped[mapped.length - 1];
-              const question = toQuestionData(outputMap.question);
-              if (existing && question) {
-                existing.question = question;
-              }
+            const question = toQuestionData(outputMap?.question);
+            if (outputMap?.type === 'question' && question) {
+              // The card needs a message of its own: `ChatMessage` hides the `ask_user` call row,
+              // so a question attached to it would never render.
+              mapped.push({
+                id: `${part.toolCallId || `${m.id}-tool-${toolName}-${i}`}-question`,
+                role: 'assistant',
+                content: '',
+                status: 'complete',
+                question,
+              });
             }
           }
 
@@ -396,8 +470,23 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
   }, [uiMessages, status]);
 
   const handleSend = useCallback(
-    async (text: string, _file?: File, _context?: string) => {
-      await sendChatMessage({ text });
+    async (text: string, file?: File, _context?: string) => {
+      if (!file) {
+        await sendChatMessage({ text });
+        return;
+      }
+      // The file is read on the server and dropped: only its text reaches the model, as a second
+      // part of the user's message. A file that cannot be read throws before anything is sent.
+      const material = await apiUploadFile<{ name: string; content: string }>(
+        '/api/v1/ai/material/upload',
+        file,
+      );
+      await sendChatMessage({
+        parts: [
+          { type: 'text', text },
+          { type: 'text', text: materialPartText(material.name, material.content) },
+        ],
+      });
     },
     [sendChatMessage],
   );

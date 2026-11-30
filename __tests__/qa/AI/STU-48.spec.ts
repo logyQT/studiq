@@ -31,22 +31,27 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  *   which is the string that stays on screen. The save copy and the generated
  *   header inflect (1 fiszkę / 2 fiszki / 5 fiszek); the read-only ask-user
  *   preview (`flashcards_preview`) still does not.
- * - Behaviour pinned as it is today, not as it should be: a nested model call
- *   (`fetch_material`) is never metered, a call with truncated or unknown tool
- *   input is fed back to the model as a tool error with no UI of its own, and
+ * - Behaviour pinned as it is today, not as it should be: a call with truncated
+ *   or unknown tool input is fed back to the model as a tool error with no UI of its own, and
  *   prose where the model should have called the tool produces no cards.
  */
 
 const CASE = 'STU-48';
 
 const decksSchema = z.object({
-  data: z.object({ items: z.array(z.object({ id: z.string(), name: z.string() })) }),
+  data: z.object({
+    items: z.array(z.object({ id: z.string(), name: z.string() })),
+  }),
 });
 const cardsSchema = z.object({
-  data: z.object({ items: z.array(z.object({ front: z.string(), back: z.string() })) }),
+  data: z.object({
+    items: z.array(z.object({ front: z.string(), back: z.string() })),
+  }),
 });
 const topicsSchema = z.object({
-  data: z.object({ items: z.array(z.object({ id: z.string(), name: z.string() })) }),
+  data: z.object({
+    items: z.array(z.object({ id: z.string(), name: z.string() })),
+  }),
 });
 const taggedCardsSchema = z.object({
   data: z.object({
@@ -60,7 +65,10 @@ const taggedCardsSchema = z.object({
 });
 
 async function openChat(page: Page): Promise<void> {
-  await loginAs(page, loadTenant(CASE), 'student', { locale: 'pl', waitFor: /\/app(\/|$)/ });
+  await loginAs(page, loadTenant(CASE), 'student', {
+    locale: 'pl',
+    waitFor: /\/app(\/|$)/,
+  });
   await page.goto('/app/ai');
   await expect(page.getByPlaceholder('Zapytaj Q')).toBeVisible();
 }
@@ -228,7 +236,9 @@ test.describe('@case:STU-48 @area:STU @prio:P2 AI chat flashcard generation', ()
     const decksBefore = await deckNames(page);
     await saveButton(page).click();
     await expect(
-      page.getByText('Zapis przerwany. Potwierdzono 3 fiszki.', { exact: false }),
+      page.getByText('Zapis przerwany. Potwierdzono 3 fiszki.', {
+        exact: false,
+      }),
     ).toBeVisible();
     await expect(page.getByPlaceholder('AI Wygenerowane Fiszki')).toBeDisabled();
     await expect(page.getByRole('link', { name: 'Otwórz talię' })).toBeVisible();
@@ -266,7 +276,9 @@ test.describe('@case:STU-48 @area:STU @prio:P2 AI chat flashcard generation', ()
     const decksBefore = await deckNames(page);
     await saveButton(page).click();
     await expect(
-      page.getByText('Zapis przerwany. Potwierdzono 0 fiszek.', { exact: false }),
+      page.getByText('Zapis przerwany. Potwierdzono 0 fiszek.', {
+        exact: false,
+      }),
     ).toBeVisible();
     expect(batches).toBe(1);
     await expect(page.getByPlaceholder('AI Wygenerowane Fiszki')).toBeDisabled();
@@ -298,12 +310,14 @@ test.describe('@case:STU-48 @area:STU @prio:P2 AI chat flashcard generation', ()
     expect(await deckCards()).toHaveLength(6);
   });
 
-  test('runs a nested material call, which is not metered today', async ({ page }) => {
+  test('runs a nested material call and meters its tokens too', async ({ page }) => {
     await openChat(page);
     const before = await usedTokens(page);
 
     await send(page, 'Przygotuj fiszki o fotosyntezie z materiału');
-    await expect(page.getByText('Wygenerowano 2 fiszki')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Wygenerowano 2 fiszki')).toBeVisible({
+      timeout: 10_000,
+    });
     await expect(page.getByText('Chloroplast', { exact: true })).toBeVisible();
     await expect(page.getByText('Chlorofil', { exact: true })).toBeVisible();
 
@@ -321,10 +335,9 @@ test.describe('@case:STU-48 @area:STU @prio:P2 AI chat flashcard generation', ()
     expect(nested).toHaveLength(1);
     expect(nested.every((entry) => wasStreamed(entry))).toBe(false);
 
-    // The four streamed turns report 320 + 580 + 790 + 940 = 2 630 tokens; the nested
-    // call's 2 000 never reach the daily counter. If metering is fixed, this number
-    // changes by design.
-    await expect.poll(() => usedTokens(page)).toBe(before + 2630);
+    // The four streamed turns report 320 + 580 + 790 + 940 = 2 630 tokens and the nested
+    // call 2 000 more (`trackNestedUsage`, #1153): 4 630 reach the daily counter.
+    await expect.poll(() => usedTokens(page)).toBe(before + 4630);
   });
 
   test('feeds a truncated tool call back to the model and creates nothing', async ({ page }) => {

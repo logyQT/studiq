@@ -24,12 +24,16 @@ vi.mock('node:dns/promises', () => ({
 }));
 
 import { askUserTool } from '@studiq/server/agents/tools/generic/ask-user.tool';
-import { evaluateQualityTool } from '@studiq/server/agents/tools/generic/evaluate-quality.tool';
 import { extractConceptsTool } from '@studiq/server/agents/tools/generic/extract-concepts.tool';
 import { fetchMaterialTool } from '@studiq/server/agents/tools/generic/fetch-material.tool';
 import { finishTool } from '@studiq/server/agents/tools/generic/finish.tool';
 import { generateFlashcardsTool } from '@studiq/server/agents/tools/generic/generate-flashcards.tool';
+import { generateNotesTool } from '@studiq/server/agents/tools/generic/generate-notes.tool';
+import { generateQuestionsTool } from '@studiq/server/agents/tools/generic/generate-questions.tool';
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
+import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
+import type { TransferQuestion } from '@studiq/server/models/question-transfer.model';
+import { notesFromToolOutput } from '@/lib/ai-notes';
 import { generateText, type ToolExecutionOptions } from 'ai';
 import type { Mock } from 'vitest';
 
@@ -59,12 +63,37 @@ type QuestionToolResult = {
 /** `extractConceptsTool` answers with the concepts it parsed out of the task. */
 type TermsToolResult = { terms?: Array<{ term: string; definition: string }> };
 
+/** `generateQuestionsTool` answers with the questions that passed, how many did not and why. */
+type QuestionsToolResult = {
+  type: 'questions';
+  questions: TransferQuestion[];
+  dropped: number;
+  issues: { question: number; field: string; code: string }[];
+};
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
 function isQuestionToolResult(value: unknown): value is QuestionToolResult {
   return isRecord(value) && isRecord(value.question) && typeof value.question.id === 'string';
+}
+
+function isQuestionsToolResult(value: unknown): value is QuestionsToolResult {
+  return (
+    isRecord(value) &&
+    value.type === 'questions' &&
+    Array.isArray(value.questions) &&
+    typeof value.dropped === 'number' &&
+    Array.isArray(value.issues)
+  );
+}
+
+function expectQuestions(result: unknown): QuestionsToolResult {
+  if (!isQuestionsToolResult(result)) {
+    throw new Error(`expected a questions result: ${JSON.stringify(result)}`);
+  }
+  return result;
 }
 
 function isTermsToolResult(value: unknown): value is TermsToolResult {
@@ -131,27 +160,6 @@ describe('askUserTool', () => {
     const ctx = mockCtx();
     await askUserTool.execute({ question: 'What topic?' }, ctx);
     expect(ctx.callbacks.onQuestion).not.toHaveBeenCalled();
-  });
-});
-
-describe('evaluateQualityTool', () => {
-  it('returns assessment with passed: true by default', async () => {
-    const ctx = mockCtx();
-    const result = await evaluateQualityTool.execute({}, ctx);
-    expect(result.passed).toBe(true);
-    expect(result.criteria).toEqual([
-      'SPECIFICITY',
-      'CONCISENESS',
-      'CLARITY',
-      'ACCURACY',
-      'MEMORABILITY',
-    ]);
-  });
-
-  it('returns notes about content length when content provided', async () => {
-    const ctx = mockCtx();
-    const result = await evaluateQualityTool.execute({ content: 'Hello world' }, ctx);
-    expect(result.notes).toContain('11 chars');
   });
 });
 
@@ -298,6 +306,100 @@ describe('finishTool', () => {
   });
 });
 
+describe('generateNotesTool', () => {
+  const input = {
+    task: 'notes on photosynthesis',
+    title: 'Photosynthesis',
+    sections: [
+      { heading: 'Light reactions', content: 'Chlorophyll absorbs light.' },
+      { heading: 'Calvin cycle', content: 'CO2 is fixed into sugar.' },
+    ],
+    keyTerms: [{ term: 'Chlorophyll', definition: 'The pigment that absorbs light.' }],
+    summary: 'Plants turn light, water and CO2 into sugar.',
+  };
+
+  it('returns the notes the model wrote, in reading order', async () => {
+    const result = await generateNotesTool.execute(input, mockCtx());
+    expect(result).toEqual({
+      type: 'notes',
+      title: 'Photosynthesis',
+      sections: input.sections,
+      keyTerms: input.keyTerms,
+      summary: input.summary,
+    });
+  });
+
+  it('accepts notes without key terms and without a summary', async () => {
+    const result = await generateNotesTool.execute(
+      { task: 't', title: 'Short', sections: [{ heading: 'One', content: 'Body' }] },
+      mockCtx(),
+    );
+    expect(result).toEqual({
+      type: 'notes',
+      title: 'Short',
+      sections: [{ heading: 'One', content: 'Body' }],
+      keyTerms: [],
+      summary: '',
+    });
+  });
+
+  it('trims the texts and drops empty sections and nameless terms', async () => {
+    const result = await generateNotesTool.execute(
+      {
+        task: 't',
+        title: '  Cells  ',
+        sections: [
+          { heading: '  Membrane ', content: ' Lipid bilayer. ' },
+          { heading: '  ', content: '' },
+          { heading: '', content: 'A body without a heading.' },
+        ],
+        keyTerms: [
+          { term: ' Nucleus ', definition: ' Holds the DNA. ' },
+          { term: ' ', definition: 'orphan definition' },
+        ],
+      },
+      mockCtx(),
+    );
+    expect(result).toEqual({
+      type: 'notes',
+      title: 'Cells',
+      sections: [
+        { heading: 'Membrane', content: 'Lipid bilayer.' },
+        { heading: '', content: 'A body without a heading.' },
+      ],
+      keyTerms: [{ term: 'Nucleus', definition: 'Holds the DNA.' }],
+      summary: '',
+    });
+  });
+
+  it('answers with an error the model can act on when nothing is left of the notes', async () => {
+    const result = await generateNotesTool.execute(
+      { task: 't', title: 'Empty', sections: [{ heading: ' ', content: ' ' }] },
+      mockCtx(),
+    );
+    expect(result.type).toBe('error');
+    expect(notesFromToolOutput(result)).toBeNull();
+  });
+
+  it('keeps a summary-only answer: a short request does not need sections', async () => {
+    const result = await generateNotesTool.execute(
+      { task: 't', title: 'Tiny', sections: [], summary: 'One line.' },
+      mockCtx(),
+    );
+    expect(result.type).toBe('notes');
+  });
+
+  it('what the tool answers is what the chat renders: the client reads the same output', async () => {
+    const result = await generateNotesTool.execute(input, mockCtx());
+    expect(notesFromToolOutput(result)).toEqual({
+      title: 'Photosynthesis',
+      sections: input.sections,
+      keyTerms: input.keyTerms,
+      summary: input.summary,
+    });
+  });
+});
+
 describe('generateFlashcardsTool', () => {
   const cards = [{ front: 'Q', back: 'A' }];
 
@@ -319,4 +421,127 @@ describe('generateFlashcardsTool', () => {
       expect(result).toMatchObject({ type: 'flashcards', deckName: name });
     },
   );
+});
+
+describe('generateQuestionsTool', () => {
+  const EXPLANATION =
+    'Photosynthesis happens in the chloroplasts because they hold chlorophyll, the pigment that captures light energy and turns it into sugar.';
+
+  const mcq = {
+    type: 'mcq' as const,
+    content: 'Where does photosynthesis take place?',
+    answers: [
+      { content: 'Chloroplast', isCorrect: true },
+      { content: 'Mitochondrion', isCorrect: false },
+    ],
+    explanation: EXPLANATION,
+  };
+  const trueFalse = {
+    type: 'true_false' as const,
+    content: 'Plants release oxygen during photosynthesis.',
+    answers: [
+      { content: 'True', isCorrect: true },
+      { content: 'False', isCorrect: false },
+    ],
+    explanation:
+      'Water is split in the light reactions and the oxygen that is left over leaves the leaf through the stomata as a by-product of the process.',
+  };
+  const open = {
+    type: 'open' as const,
+    content: 'Describe what the Calvin cycle produces.',
+    modelAnswer:
+      'It fixes carbon dioxide into a three-carbon sugar, which the plant turns into glucose.',
+  };
+
+  it('returns the valid questions of every type, in order', async () => {
+    const result = expectQuestions(
+      await generateQuestionsTool.execute(
+        { task: 'photosynthesis quiz', questions: [mcq, trueFalse, open] },
+        mockCtx(),
+      ),
+    );
+    expect(result.questions.map((question) => question.type)).toEqual([
+      'mcq',
+      'true_false',
+      'open',
+    ]);
+    expect(result.dropped).toBe(0);
+    expect(result.issues).toEqual([]);
+  });
+
+  it('drops a question that breaks the explanation rule and names the problem', async () => {
+    const result = expectQuestions(
+      await generateQuestionsTool.execute(
+        {
+          task: 'quiz',
+          questions: [mcq, { ...trueFalse, explanation: 'Because it does.' }, open],
+        },
+        mockCtx(),
+      ),
+    );
+    expect(result.questions).toHaveLength(2);
+    expect(result.dropped).toBe(1);
+    expect(result.issues).toEqual([
+      { question: 2, field: 'explanation', code: ValidationErrorCode.EXPLANATION_TOO_SHORT },
+    ]);
+  });
+
+  it.each([
+    [
+      'points at an option by letter',
+      { ...mcq, explanation: `Option B is right. ${EXPLANATION}` },
+      ValidationErrorCode.EXPLANATION_NAMES_OPTION,
+    ],
+    [
+      'repeats an option word for word',
+      { ...mcq, explanation: `${EXPLANATION} A mitochondrion is not where it happens.` },
+      ValidationErrorCode.EXPLANATION_QUOTES_OPTION,
+    ],
+  ])('drops an explanation that %s', async (_label, question, code) => {
+    const result = await generateQuestionsTool.execute(
+      { task: 'quiz', questions: [question, open] },
+      mockCtx(),
+    );
+    expect(expectQuestions(result).issues).toEqual([{ question: 1, field: 'explanation', code }]);
+  });
+
+  it('drops an open question without a model answer', async () => {
+    const result = expectQuestions(
+      await generateQuestionsTool.execute(
+        {
+          task: 'quiz',
+          questions: [mcq, { type: 'open' as const, content: 'Why do leaves look green?' }],
+        },
+        mockCtx(),
+      ),
+    );
+    expect(result.questions).toHaveLength(1);
+    expect(result.issues[0]).toMatchObject({ question: 2, field: 'modelAnswer' });
+  });
+
+  it('drops a choice question with no correct option', async () => {
+    const result = expectQuestions(
+      await generateQuestionsTool.execute(
+        {
+          task: 'quiz',
+          questions: [
+            { ...mcq, answers: mcq.answers.map((answer) => ({ ...answer, isCorrect: false })) },
+            open,
+          ],
+        },
+        mockCtx(),
+      ),
+    );
+    expect(result.questions).toHaveLength(1);
+    expect(result.issues[0]).toMatchObject({ question: 1, field: 'answers' });
+  });
+
+  it('answers with an error the model can act on when nothing is valid', async () => {
+    const result = await generateQuestionsTool.execute(
+      { task: 'quiz', questions: [{ ...mcq, explanation: 'No.' }] },
+      mockCtx(),
+    );
+    expect(result).toMatchObject({ type: 'error' });
+    expect(JSON.stringify(result)).toContain('question 1 explanation');
+  });
 });

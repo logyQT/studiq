@@ -1,6 +1,6 @@
 # Fake inference server for the AI suite
 
-**Status:** implemented — phases 0 and 1 (engine, 12 fixtures, STU-47 and STU-48, the `ai-suite`
+**Status:** implemented — phases 0 and 1 (engine, 13 fixtures, STU-47 and STU-48, the `ai-suite`
 job). Phase 2 and the open items at the end remain. Where the build differs from the first draft
 of this brief, the text below says what shipped.
 
@@ -154,7 +154,11 @@ can prove is a UI assertion, not a model-behaviour one.
       "truncateArgumentsAt": 46,
       "finish": "tool_calls",
     },
-    { "match": { "hasToolResult": true }, "content": "Spróbuję inaczej.", "finish": "stop" },
+    {
+      "match": { "hasToolResult": true },
+      "content": "Spróbuję inaczej.",
+      "finish": "stop",
+    },
   ],
 }
 ```
@@ -199,10 +203,10 @@ failure far from the file that caused it.
 | Loop of valid calls                       | stops at `stepCountIs(30)`, `finishReason: "tool-calls"`, no error                                                      |
 
 The last two matter beyond the harness: the provider never sends `stream_options.include_usage`
-(verified in `dist/index.js:541,1075`), so **streaming turns currently meter zero tokens**, and
-the nested `fetch_material` call is never metered at all. The usage fixtures are what make that
-visible: the unit test pins the first, `STU-48` pins the second (its nested call reports
-2 000 tokens that never move the counter, which the outer turns change only).
+(verified in `dist/index.js:541,1075`), so **streaming turns currently meter zero tokens**. The nested
+`fetch_material` call is metered (`trackNestedUsage`, #1153). The usage fixtures make both
+visible: the unit test pins the first, `STU-48` the second (its nested call reports 2 000
+tokens that reach the counter together with the outer turns).
 
 ### What building the suite showed about the product
 
@@ -214,7 +218,7 @@ since been fixed). Issues #1211, #1213 and #1214 track the rest; the others have
 | The model's reasoning is never sent to the client (#1210): the chat shows no reasoning toggle, so prompt text cannot reach the user through a reasoning trace                                                            | `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts` |
 | `AiChatPage.status_thinking` / `status_generating` / `status_organizing` exist but nothing renders them; the case expects them — **#1211**                                                                               | `AiChatPage` messages                                |
 | ~~The saved deck is named by the tool („Generated Flashcards", untranslated)~~ — **fixed, #1212**: neither tool names it now and the name field applies the localized default                                            | `generate-flashcards.tool.ts`, `flashcard-block.tsx` |
-| A streamed turn requests no usage from the provider, so a fully streamed answer can meter 0 tokens (#1213); the nested `fetch_material` call is never metered at all and is not covered by that issue                    | `packages/server/src/ai/model.ts`, `use-ai-chat.ts`  |
+| A streamed turn requests no usage from the provider, so a fully streamed answer can meter 0 tokens (#1213); the nested `fetch_material` call is metered by `trackNestedUsage` (#1153)                                    | `packages/server/src/ai/model.ts`, `use-ai-chat.ts`  |
 | The greeting chips are canned local replies that still become part of the history sent to the model — **#1214**                                                                                                          | `ai-chat-screen.tsx` `handleSuggestion`              |
 | A stopped answer meters 0 tokens: the Stop probe in STU-47 measured `1280 → 1280`                                                                                                                                        | `use-ai-chat.ts` (`stop`)                            |
 | The tool and result labels are hardcoded English: `Generated N characters of material`, `Found N key concepts`, `Summary ready` / `Quiz questions ready` / `Explanation ready`                                           | `use-ai-chat.ts`, `chat-message.tsx`                 |
@@ -318,7 +322,7 @@ Delivered:
 ```
 scripts/fake-llm/     server, engine, stream, journal,         ≈ 980 LOC
                       fixtures (loader + validator), types
-                      cases/*.json                             12 fixtures
+                      cases/*.json                             13 fixtures
 __tests__/qa/AI/      STU-47.spec.ts (2 tests),                360 LOC, 11 tests
                       STU-48.spec.ts (9 tests), fake-llm.ts
 __tests__/unit/qa/    purity, engine, fixture validation,      ≈ 890 LOC, 66 tests

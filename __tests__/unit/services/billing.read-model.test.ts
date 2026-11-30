@@ -192,10 +192,31 @@ describe('BillingService.getSubscription', () => {
         hostedInvoiceUrl: null,
       }),
     );
-    // The mock has no billing row, no hosted invoice and no hosted portal.
+    // The mock has no billing row, no hosted invoice and no hosted portal; a
+    // plan change is the one provider action it can walk, and only on the
+    // surface that owns the plan: this member's organization surface resolves a
+    // personal owner, so the change would fail the plan-family rule.
     expect(reads.findSubscription).not.toHaveBeenCalled();
     expect(reads.findLatestHostedInvoiceUrl).not.toHaveBeenCalled();
     expect(repository.getPlan).not.toHaveBeenCalled();
+  });
+
+  it('offers the mock plan change on the caller’s personal surface', async () => {
+    gateway = createGateway('mock');
+    service = new BillingService(gateway, repository, reads, plans);
+
+    const result = await service.getSubscription(studentCtx, true);
+
+    expect(result).toMatchObject({ success: true, data: { canChangePlan: true } });
+  });
+
+  it('offers the mock plan change to the organization owner', async () => {
+    gateway = createGateway('mock');
+    service = new BillingService(gateway, repository, reads, plans);
+
+    const result = await service.getSubscription(managerCtx);
+
+    expect(result).toMatchObject({ success: true, data: { canChangePlan: true } });
   });
 
   it('marks a free mock plan as free', async () => {
@@ -209,6 +230,16 @@ describe('BillingService.getSubscription', () => {
       success: true,
       data: { provider: 'mock', status: 'free', planKey: 'free', priceMonthly: 0 },
     });
+  });
+
+  it('offers no mock plan change when there is no plan to move from', async () => {
+    gateway = createGateway('mock');
+    plans = createPlans(failure('NOT_FOUND'));
+    service = new BillingService(gateway, repository, reads, plans);
+
+    const result = await service.getSubscription(studentCtx);
+
+    expect(result).toMatchObject({ success: true, data: { canChangePlan: false } });
   });
 
   it('still answers a caller with no plan yet', async () => {

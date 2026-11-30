@@ -1,8 +1,13 @@
 import path from 'node:path';
-import { loadEnv } from 'vite';
+import { loadEnv, type UserConfig } from 'vite';
 import { defineConfig } from 'vitest/config';
 
-export default defineConfig(({ mode }) => {
+/**
+ * The shared Vitest shape. The Stripe sandbox runner
+ * (`vitest.stripe.config.ts`) reuses it with a different include list, so the
+ * aliases and the test environment cannot drift between the two runners.
+ */
+export function createVitestConfig(mode: string): UserConfig {
   const env = loadEnv(mode || 'test', process.cwd(), '');
   return {
     define: {
@@ -77,4 +82,6 @@ export default defineConfig(({ mode }) => {
       ],
     },
   };
-});
+}
+
+export default defineConfig(({ mode }) => createVitestConfig(mode || 'test'));

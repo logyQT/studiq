@@ -16,16 +16,16 @@
 // eslint-disable-next-line import/no-named-as-default -- stripe's default export is the Stripe class; the rule sees the `Stripe` namespace.
 import Stripe from 'stripe';
 import {
-  BOOTSTRAP_TAX_BEHAVIOR,
   type BootstrapPrice,
   type CatalogPlanForBootstrap,
-  portalParams,
-  priceMatches,
-  productUpdateFor,
   isProductTaxCodeConfirmed,
   resolveProductTaxCode,
   selectBootstrapPrices,
 } from '@studiq/server/lib/payment/stripe-bootstrap';
+import {
+  bootstrapStripeCatalog,
+  ensurePortalConfiguration,
+} from '@studiq/server/lib/payment/stripe-bootstrap-runner';
 import {
   AppEnvError,
   assertSecureSiteUrl,
@@ -106,108 +106,6 @@ function printCheck(prices: BootstrapPrice[], taxCode: string | null): void {
   console.log(
     `${prices.length} paid plan(s). Re-run without --check to create/update Products, Prices and the portal configuration.`,
   );
-}
-
-async function loadProducts(stripe: Stripe): Promise<Map<string, Stripe.Product>> {
-  const cache = new Map<string, Stripe.Product>();
-  for await (const product of stripe.products.list({ limit: 100, active: true })) {
-    const planKey = product.metadata?.studiq_plan_key;
-    if (planKey && !cache.has(planKey)) cache.set(planKey, product);
-  }
-  return cache;
-}
-
-async function ensureProduct(
-  stripe: Stripe,
-  row: BootstrapPrice,
-  cache: Map<string, Stripe.Product>,
-  taxCode: string | null,
-): Promise<{ product: Stripe.Product; created: boolean }> {
-  const existing = cache.get(row.planKey);
-  if (existing) {
-    const update = productUpdateFor(existing, row, taxCode);
-    if (!update) return { product: existing, created: false };
-
-    const updated = await stripe.products.update(existing.id, update);
-    cache.set(row.planKey, updated);
-    return { product: updated, created: false };
-  }
-
-  const product = await stripe.products.create({
-    name: row.productName,
-    metadata: { studiq_plan_key: row.planKey },
-    ...(taxCode ? { tax_code: taxCode } : {}),
-  });
-  cache.set(row.planKey, product);
-  return { product, created: true };
-}
-
-async function ensurePrice(
-  stripe: Stripe,
-  row: BootstrapPrice,
-  productId: string,
-  livemode: boolean,
-): Promise<{ price: Stripe.Price; created: boolean }> {
-  const existing = await stripe.prices.list({
-    lookup_keys: [row.lookupKey],
-    active: true,
-    limit: 1,
-  });
-  const current = existing.data[0];
-  if (current && priceMatches(current, row, productId)) {
-    return { price: current, created: false };
-  }
-
-  const price = await stripe.prices.create(
-    {
-      product: productId,
-      currency: row.currency,
-      unit_amount: row.unitAmount,
-      recurring: { interval: row.interval },
-      tax_behavior: BOOTSTRAP_TAX_BEHAVIOR,
-      lookup_key: row.lookupKey,
-      transfer_lookup_key: true,
-      nickname: `${row.productName} — monthly`,
-      metadata: {
-        studiq_plan_key: row.planKey,
-        studiq_billing_cycle: row.billingCycle,
-      },
-    },
-    {
-      idempotencyKey: `studiq-bootstrap-price:${livemode ? 'live' : 'test'}:${row.planKey}:${row.unitAmount}:${row.currency}:${current?.id ?? 'no-current-price'}`,
-    },
-  );
-
-  return { price, created: true };
-}
-
-async function ensurePortalConfiguration(
-  stripe: Stripe,
-  livemode: boolean,
-  siteUrl: string,
-): Promise<{ id: string; created: boolean }> {
-  let existing: Stripe.BillingPortal.Configuration | undefined;
-  for await (const configuration of stripe.billingPortal.configurations.list({ limit: 100 })) {
-    if (
-      configuration.active &&
-      configuration.livemode === livemode &&
-      (configuration.name === 'StudiQ' || configuration.metadata?.studiq_managed === 'true')
-    ) {
-      existing = configuration;
-      break;
-    }
-  }
-
-  if (existing) {
-    const updated = await stripe.billingPortal.configurations.update(
-      existing.id,
-      portalParams(livemode, siteUrl),
-    );
-    return { id: updated.id, created: false };
-  }
-
-  const created = await stripe.billingPortal.configurations.create(portalParams(livemode, siteUrl));
-  return { id: created.id, created: true };
 }
 
 async function loadValidatedPrices(): Promise<BootstrapPrice[]> {
@@ -315,44 +213,33 @@ async function main(): Promise<void> {
   console.log(`Bootstrapping Stripe ${modeLabel(livemode)} mode against ${siteUrl}…\n`);
 
   const supabase = createServiceClient();
-  const productCache = await loadProducts(stripe);
-  let productsCreated = 0;
-  let pricesCreated = 0;
-  let pricesReused = 0;
+  const { productsCreated, pricesCreated, pricesReused } = await bootstrapStripeCatalog({
+    stripe,
+    prices,
+    livemode,
+    taxCode: productTaxCode,
+    onPrice: async (row, price, priceCreated) => {
+      const { error } = await supabase.from('stripe_prices').upsert(
+        {
+          plan_key: row.planKey,
+          billing_cycle: row.billingCycle,
+          stripe_price_id: price.id,
+          currency: row.currency.toUpperCase(),
+          unit_amount: row.unitAmount,
+          interval: row.interval,
+          livemode,
+          active: true,
+          synced_at: new Date().toISOString(),
+        },
+        { onConflict: 'plan_key,billing_cycle,livemode' },
+      );
+      assert(!error, `stripe_prices upsert failed for ${row.planKey}: ${error?.message}`);
 
-  for (const row of prices) {
-    const { product, created: productCreated } = await ensureProduct(
-      stripe,
-      row,
-      productCache,
-      productTaxCode,
-    );
-    if (productCreated) productsCreated += 1;
-
-    const { price, created: priceCreated } = await ensurePrice(stripe, row, product.id, livemode);
-    if (priceCreated) pricesCreated += 1;
-    else pricesReused += 1;
-
-    const { error } = await supabase.from('stripe_prices').upsert(
-      {
-        plan_key: row.planKey,
-        billing_cycle: row.billingCycle,
-        stripe_price_id: price.id,
-        currency: row.currency.toUpperCase(),
-        unit_amount: row.unitAmount,
-        interval: row.interval,
-        livemode,
-        active: true,
-        synced_at: new Date().toISOString(),
-      },
-      { onConflict: 'plan_key,billing_cycle,livemode' },
-    );
-    assert(!error, `stripe_prices upsert failed for ${row.planKey}: ${error?.message}`);
-
-    console.log(
-      `${row.planKey.padEnd(8)} ${formatAmount(row).padStart(10)}  ${row.lookupKey.padEnd(22)} ${price.id}${priceCreated ? ' (new)' : ''}`,
-    );
-  }
+      console.log(
+        `${row.planKey.padEnd(8)} ${formatAmount(row).padStart(10)}  ${row.lookupKey.padEnd(22)} ${price.id}${priceCreated ? ' (new)' : ''}`,
+      );
+    },
+  });
 
   const activePlans = new Set(prices.map((row) => row.planKey));
   const { data: mappedRows, error: mappedError } = await supabase

@@ -8,11 +8,13 @@ import { AnimatePresence } from 'motion/react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useCallback, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import { AiChatGreeting } from '@/components/ai/ai-chat-greeting';
 import { AiChatInput } from '@/components/ai/ai-chat-input';
 import { AiChatLockedState } from '@/components/ai/ai-chat-locked-state';
 import { ChatErrorAlert } from '@/components/ai/chat-error-alert';
 import { ChatHistory } from '@/components/ai/chat-history';
+import { materialErrorKey } from '@/lib/ai-material';
 import type { DeckTarget } from '@/components/ai/flashcard-block';
 import { UsageBadge } from '@/components/ai/usage-badge';
 import { useAuth } from '@/components/providers/AuthProvider';
@@ -125,11 +127,21 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
   }, [router, pathname]);
 
   const handleSuggestion = (text: string) => {
+    // These two chips are real commands: they go to the model like a typed `/summary` or
+    // `/explain`, instead of a canned reply that promised a feature the chat did not have.
+    const commands: Record<string, string> = {
+      [t('suggestion_3')]: '/summary',
+      [t('suggestion_4')]: '/explain',
+    };
+    const command = commands[text];
+    if (command) {
+      void sendMessage(command);
+      return;
+    }
+
     const responses: Record<string, string> = {
       [t('suggestion_1')]: t('cta_response_study'),
       [t('suggestion_2')]: t('cta_response_flashcards'),
-      [t('suggestion_3')]: t('cta_response_summarize'),
-      [t('suggestion_4')]: t('cta_response_explain'),
     };
     const contextMap: Record<string, string> = {
       [t('suggestion_2')]: 'flashcards',
@@ -152,8 +164,15 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
   );
 
   const handleSend = async (text: string, f?: File) => {
-    await sendMessage(text, f, activeContext ?? undefined);
+    try {
+      await sendMessage(text, f, activeContext ?? undefined);
+    } catch (error) {
+      // The composer puts the text back; the attachment stays so it can be swapped or removed.
+      toast.error(t(materialErrorKey(error)));
+      throw error;
+    }
     setActiveContext(null);
+    setFile(null);
   };
 
   // Plan gate (#375): `ai.chat` is the same entitlement the sidebar uses, so a

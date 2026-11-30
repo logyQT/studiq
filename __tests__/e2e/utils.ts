@@ -50,3 +50,57 @@ export function sidebarLink(page: Page, key: string) {
 export async function waitForDashboardArea(page: Page): Promise<void> {
   await page.waitForURL(/\/(app|edu|manage)(\/|$)/, { timeout: 15_000 });
 }
+
+/**
+ * No seed account — shared or isolated tenant — is entitled to `ai.chat`
+ * (personal `lite` / org `launch`, neither grants it), so the reset cases below
+ * would take an entitlement early-return and assert nothing. Fulfilling the
+ * entitlement query makes it deterministic and lets the real page render.
+ * Registered before the first navigation so the value is fixed for the dashboard
+ * shell and the AI page alike; the locked branch is covered by the #375
+ * plan-gate suite.
+ */
+export async function mockAiChatEntitled(page: Page) {
+  await page.route('**/api/v1/me/entitlements', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        statusCode: 200,
+        data: {
+          orgId: 'mock-org',
+          entitlements: ['ai.chat'],
+          limits: {},
+          plan: { primary: 'mock', sources: [] },
+        },
+      }),
+    }),
+  );
+}
+
+/**
+ * Answers the chat endpoint with the given UI-message stream frames, so a spec decides what the
+ * assistant "said" (text, a tool call and its output) without a model. Returns the request
+ * bodies the page sent, in order.
+ */
+export async function stubAiChat(page: Page, frames: readonly object[]): Promise<unknown[]> {
+  const bodies: unknown[] = [];
+  const stream = [
+    ...frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`),
+    'data: [DONE]\n\n',
+  ];
+  await page.route('**/api/v1/ai/chat', async (route) => {
+    bodies.push(route.request().postDataJSON());
+    await route.fulfill({
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream',
+        'x-vercel-ai-ui-message-stream': 'v1',
+        'cache-control': 'no-cache',
+      },
+      body: stream.join(''),
+    });
+  });
+  return bodies;
+}
