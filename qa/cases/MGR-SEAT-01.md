@@ -83,7 +83,7 @@ bun scripts/qa-tenant.ts MGR-SEAT-01 --fresh
 
 ## Expected result
 
-- Strona renderuje karty „Licencje AI na miejsca” z ceną za miejsce i dziennym limitem
+- Strona renderuje karty trzech licencji AI z ceną za miejsce i dziennym limitem
   tokenów oraz tabele „Pule miejsc” i „Przydziały”; jest przycisk „Przydziel miejsce”
   i przycisk „Kup miejsca”. Akcja „Zwolnij miejsce” pojawia się przy przydziale
   (MGR-SEAT-03).

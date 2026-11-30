@@ -64,7 +64,7 @@ const TOTAL = '59,97';
 
 const COPY = {
   heading: 'Licencje miejsc',
-  tiersTitle: 'Licencje AI na miejsca',
+  tiersLabel: 'Licencje AI na miejsca',
   poolsTitle: 'Pule miejsc',
   assignmentsTitle: 'Przydziały',
   assignSeat: 'Przydziel miejsce',
@@ -144,7 +144,8 @@ test('the manager buys three Lite seats through the mock checkout form', async (
   await expect(page).toHaveURL(new RegExp(`${SEATS_PATH}$`), { timeout: 20_000 });
   await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
   await expect(page.getByRole('heading', { name: COPY.heading, exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: COPY.tiersTitle, exact: true })).toBeVisible();
+  // The tiers block has no heading of its own: its accessible name is the section label.
+  await expect(page.getByRole('region', { name: COPY.tiersLabel, exact: true })).toBeVisible();
   await expect(page.getByText(COPY.poolsTitle, { exact: true })).toBeVisible();
   await expect(page.getByText(COPY.assignmentsTitle, { exact: true })).toBeVisible();
 

@@ -663,14 +663,7 @@ function ManageSeatsContent() {
         </Alert>
       ))}
 
-      <section id="licence-tiers" aria-labelledby="licence-tiers-title" className="space-y-4">
-        <div>
-          <h2 id="licence-tiers-title" className="text-lg font-semibold">
-            {t('licence_tiers_title')}
-          </h2>
-          <p className="text-sm text-muted-foreground">{t('licence_tiers_desc')}</p>
-          <p className="mt-2 text-sm text-muted-foreground">{t('ai_only_note')}</p>
-        </div>
+      <section id="licence-tiers" aria-label={t('licence_tiers_title')} className="space-y-4">
         {licencePlansLoading ? (
           <output className="flex items-center justify-center py-8">
             <Loader2 className="size-6 animate-spin text-muted-foreground" aria-hidden="true" />
