@@ -755,6 +755,37 @@ jobs:
         if: always()
         run: bunx supabase stop || true
 
+  # One required context for the whole QA matrix. `main` requires `qa-suite`, so a
+  # new shard needs no ruleset change: this job reports that name and fails
+  # unless every shard that ran succeeded.
+  #
+  # `always()` is required, and not for the empty matrix. A `needs:` dependency
+  # that fails skips this job when it has no `always()` — and a skipped job
+  # reports **success**, so a red QA matrix would satisfy the required check and
+  # merge. The gate must run on a failed shard and fail in its place. `skipped`
+  # is still a pass: the matrix expands to nothing on a docs-only, admin-only or
+  # narrow QA PR.
+  #
+  # `scope` is a dependency for the same reason: when the router fails, the
+  # matrix never ran, and that is not a pass either.
+  qa-suite-gate:
+    name: qa-suite
+    needs: [scope, qa-suite]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every shard that ran
+        env:
+          SCOPE: ${{ needs.scope.result }}
+          SHARDS: ${{ needs['qa-suite'].result }}
+        run: |
+          [ "$SCOPE" = "success" ] || { echo "scope: $SCOPE" >&2; exit 1; }
+          case "$SHARDS" in
+            success|skipped) echo "qa-suite shards: $SHARDS" ;;
+            *) echo "qa-suite shards: $SHARDS" >&2; exit 1 ;;
+          esac
+
   # The AI suite: the QA cases that need a model (`__tests__/qa/AI`), run against
   # the fake inference server (`scripts/fake-llm`, design in
   # docs/ai/fake-inference-server.md). No job ever calls a provider, so bad model

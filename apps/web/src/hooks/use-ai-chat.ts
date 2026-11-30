@@ -131,6 +131,8 @@ export interface UsageInfo {
   limit: number;
   plan: string;
   resetsAt: string;
+  /** The limit this reading is about; the copy is selected by this key. */
+  limitKey: string;
 }
 
 export interface UseAiChatReturn {

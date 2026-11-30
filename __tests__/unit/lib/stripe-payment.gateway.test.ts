@@ -33,7 +33,12 @@ function createClient() {
         retrieve: vi.fn(),
       },
     },
-    prices: { retrieve: vi.fn() },
+    prices: {
+      retrieve: vi.fn().mockResolvedValue({ id: 'price_plus', product: 'prod_plus' }),
+      list: vi.fn().mockResolvedValue({ data: [] }),
+      create: vi.fn().mockResolvedValue({ id: 'price_delta' }),
+      update: vi.fn().mockResolvedValue({ id: 'price_delta', active: false }),
+    },
     invoices: { createPreview: vi.fn() },
     subscriptions: { retrieve: vi.fn(), update: vi.fn() },
     subscriptionSchedules: {
@@ -43,6 +48,9 @@ function createClient() {
       release: vi.fn(),
     },
     billingPortal: { sessions: { create: vi.fn() } },
+    refunds: { create: vi.fn() },
+    paymentIntents: { retrieve: vi.fn().mockResolvedValue({ latest_charge: null }) },
+    charges: { retrieve: vi.fn() },
     webhooks: { constructEvent: vi.fn() },
   });
 }
@@ -86,7 +94,7 @@ function createRepository(
       .fn()
       .mockResolvedValue(success({ email: 'student@example.com', name: 'Test Student' })),
     findPriceById: vi.fn().mockResolvedValue(success(listedPrice())),
-    findListedPrice: vi.fn(),
+    findListedPrice: vi.fn().mockResolvedValue(success(listedPrice())),
     findActiveSubscription: vi.fn().mockResolvedValue(success(null)),
     setPendingPlan: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlanIfApplied: vi.fn().mockResolvedValue(success(undefined)),
@@ -119,6 +127,28 @@ function subscriptionFixture(overrides: Record<string, unknown> = {}) {
       data: [
         {
           id: 'si_1',
+          price: { id: 'price_plus' },
+          current_period_start: 1_800_000_000,
+          current_period_end: 1_802_592_000,
+        },
+      ],
+    },
+    metadata: {},
+    ...overrides,
+  });
+}
+
+/**
+ * A live subscription whose item carries a paid seat count. `subscriptionFixture`
+ * has no quantity; a seat pool always does.
+ */
+function liveQuantitySubscription(quantity: number, overrides: Record<string, unknown> = {}) {
+  return subscriptionFixture({
+    items: {
+      data: [
+        {
+          id: 'si_1',
+          quantity,
           price: { id: 'price_plus' },
           current_period_start: 1_800_000_000,
           current_period_end: 1_802_592_000,
@@ -786,6 +816,36 @@ describe('StripePaymentGateway', () => {
       ).resolves.toEqual({ success: false, error: 'SERVICE_UNAVAILABLE' });
     });
 
+    it('carries the seat-change kind so the page names the change', async () => {
+      vi.mocked(client.checkout.sessions.retrieve).mockResolvedValueOnce(sessionFixture());
+      const { gateway: withWebhooks, reconcileCheckout } = createGatewayWithWebhooks(
+        client,
+        repository,
+      );
+      reconcileCheckout.mockResolvedValueOnce(
+        success({ activated: true, kind: 'seat_quantity' as const }),
+      );
+
+      await expect(
+        withWebhooks.reconcileCheckout({ owner: personalOwner, sessionId: 'cs_1' }),
+      ).resolves.toEqual(success({ activated: true, kind: 'seat_quantity' }));
+    });
+
+    it('carries a failed refund as its own outcome', async () => {
+      vi.mocked(client.checkout.sessions.retrieve).mockResolvedValueOnce(sessionFixture());
+      const { gateway: withWebhooks, reconcileCheckout } = createGatewayWithWebhooks(
+        client,
+        repository,
+      );
+      reconcileCheckout.mockResolvedValueOnce(
+        success({ activated: false, kind: 'seat_quantity' as const, refundFailed: true }),
+      );
+
+      await expect(
+        withWebhooks.reconcileCheckout({ owner: personalOwner, sessionId: 'cs_1' }),
+      ).resolves.toEqual(success({ activated: false, kind: 'seat_quantity', refundFailed: true }));
+    });
+
     it('maps a Stripe-side deletion to NOT_FOUND', async () => {
       vi.mocked(client.checkout.sessions.retrieve).mockRejectedValueOnce({
         type: 'StripeInvalidRequestError',
@@ -1123,12 +1183,12 @@ describe('StripePaymentGateway', () => {
               start_date: 1_800_000_000,
               end_date: 1_802_592_000,
               items: [{ price: 'price_plus', quantity: 1 }],
-              metadata: undefined,
+              metadata: {},
             },
             {
               start_date: 1_802_592_000,
               items: [{ price: 'price_pro', quantity: 1 }],
-              metadata: undefined,
+              metadata: {},
             },
           ],
         },
@@ -1444,6 +1504,426 @@ describe('StripePaymentGateway', () => {
         error: 'FORBIDDEN',
       });
       expect(client.invoices.createPreview).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('previewQuantity and changeQuantity (#1511)', () => {
+    const quantityInput = {
+      owner: {
+        type: 'org' as const,
+        orgId: 'org-1',
+        userId: 'u-9',
+        accountType: AccountType.MANAGER,
+      },
+      customerId: 'cus_1',
+      subscriptionId: 'sub_1',
+      poolId: 'pool-1',
+      planKey: 'plus',
+      planName: 'StudiQ Plus',
+      currentPriceId: 'price_plus',
+      currentQuantity: 5,
+      targetQuantity: 3,
+      unitAmount: 999,
+      currency: 'PLN',
+      currentPeriodEnd: '2027-02-14T08:00:00.000Z',
+      snapshotGeneration: 7,
+      idempotencyKey: 'quantity-key',
+    };
+
+    /** `changeQuantity` increases start from the live count the provider bills. */
+    function increase(targetQuantity: number) {
+      return { ...quantityInput, currentQuantity: 3, targetQuantity };
+    }
+
+    it('previews a decrease as zero with the period end, and asks Stripe nothing', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(5));
+
+      const result = await gateway.previewQuantity(quantityInput);
+
+      expect(result).toEqual(
+        success(
+          expect.objectContaining({
+            direction: 'downgrade',
+            amountDue: 0,
+            currency: 'PLN',
+            effectiveAt: '2027-02-14T08:00:00.000Z',
+            targetQuantity: 3,
+          }),
+        ),
+      );
+      expect(client.invoices.createPreview).not.toHaveBeenCalled();
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('previews an increase from the provider', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 1998 }),
+      );
+
+      const result = await gateway.previewQuantity(increase(4));
+
+      expect(result).toMatchObject({
+        success: true,
+        data: { direction: 'upgrade', amountDue: 1998, targetQuantity: 4 },
+      });
+      expect(client.invoices.createPreview).toHaveBeenCalledWith({
+        customer: 'cus_1',
+        subscription: 'sub_1',
+        subscription_details: {
+          items: [{ id: 'si_1', quantity: 4 }],
+          proration_behavior: 'always_invoice',
+        },
+      });
+    });
+
+    it('answers zero and skips Stripe when the target is already the live count', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(5));
+
+      const result = await gateway.previewQuantity(quantityInput);
+
+      expect(result).toMatchObject({ success: true, data: { amountDue: 0 } });
+      expect(client.invoices.createPreview).not.toHaveBeenCalled();
+    });
+
+    it('creates a payment-mode Checkout on the plan Product, with tax and an invoice', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 1998 }),
+      );
+      vi.mocked(client.prices.list).mockResolvedValueOnce(
+        asJson<Stripe.ApiList<Stripe.Price>>({ data: [] }),
+      );
+      vi.mocked(client.prices.create).mockResolvedValueOnce(
+        asJson<Stripe.Price>({ id: 'price_delta_1998' }),
+      );
+
+      const result = await gateway.changeQuantity(increase(4));
+
+      expect(result).toEqual(
+        success({
+          status: 'payment_required',
+          checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_1',
+          sessionId: 'cs_1',
+        }),
+      );
+      // The delta is a real Price on the plan's existing Product: the product
+      // tax code and the tax-inclusive behaviour reach this charge too.
+      expect(repository.findListedPrice).toHaveBeenCalledWith('plus', 'monthly', false);
+      expect(client.prices.retrieve).toHaveBeenCalledWith('price_plus');
+      expect(client.prices.create).toHaveBeenCalledWith(
+        {
+          product: 'prod_plus',
+          currency: 'pln',
+          unit_amount: 1998,
+          tax_behavior: 'inclusive',
+          lookup_key: 'studiq_seat_delta_plus_1998',
+          nickname: 'StudiQ Plus — seat delta',
+          metadata: { studiq_plan_key: 'plus', studiq_seat_delta: '1998' },
+        },
+        { idempotencyKey: 'studiq-seat-delta-price:test:plus:1998' },
+      );
+      expect(client.checkout.sessions.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          mode: 'payment',
+          customer: 'cus_1',
+          client_reference_id: 'org-1',
+          line_items: [{ price: 'price_delta_1998', quantity: 1 }],
+          managed_payments: { enabled: true },
+          invoice_creation: { enabled: true },
+          success_url:
+            'https://studiq.test/manage/seats?session_id={CHECKOUT_SESSION_ID}&org_id=org-1',
+        }),
+        { idempotencyKey: 'quantity-key' },
+      );
+      const [sessionParams] = firstCall(vi.mocked(client.checkout.sessions.create));
+      expect(sessionParams.metadata).toMatchObject({
+        studiq_owner_type: 'org',
+        studiq_org_id: 'org-1',
+        studiq_seat_pool_quantity: 'increase',
+        studiq_seat_pool_id: 'pool-1',
+        studiq_seat_pool_subscription_id: 'sub_1',
+        studiq_seat_pool_target_quantity: '4',
+        studiq_seat_pool_generation: '7',
+        studiq_seat_pool_delta: '1',
+      });
+      // The delta is paid at Checkout; moving the item here would charge it
+      // twice (once as proration, once as the paid session).
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('retires the plan’s superseded delta Price when it creates a new one', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 1998 }),
+      );
+      vi.mocked(client.prices.list)
+        .mockResolvedValueOnce(asJson<Stripe.ApiList<Stripe.Price>>({ data: [] }))
+        // The retirement scan: one old delta Price for this plan and one
+        // subscription Price, which carries no delta marker and must stay.
+        .mockResolvedValueOnce(
+          asJson<Stripe.ApiList<Stripe.Price>>({
+            data: [
+              {
+                id: 'price_delta_old',
+                active: true,
+                type: 'one_time',
+                metadata: { studiq_plan_key: 'plus', studiq_seat_delta: '999' },
+              },
+              {
+                id: 'price_plus',
+                active: true,
+                type: 'recurring',
+                metadata: { studiq_plan_key: 'plus' },
+              },
+            ],
+          }),
+        );
+      vi.mocked(client.prices.create).mockResolvedValueOnce(
+        asJson<Stripe.Price>({ id: 'price_delta_1998' }),
+      );
+
+      await gateway.changeQuantity(increase(4));
+
+      // A Price per historical amount would accumulate forever otherwise.
+      expect(client.prices.update).toHaveBeenCalledWith('price_delta_old', { active: false });
+      expect(client.prices.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('reuses the delta Price found by its lookup key', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 1998 }),
+      );
+      vi.mocked(client.prices.list).mockResolvedValueOnce(
+        asJson<Stripe.ApiList<Stripe.Price>>({
+          data: [
+            {
+              id: 'price_delta_existing',
+              type: 'one_time',
+              product: 'prod_plus',
+              currency: 'pln',
+              unit_amount: 1998,
+              tax_behavior: 'inclusive',
+              active: true,
+            },
+          ],
+        }),
+      );
+
+      await gateway.changeQuantity(increase(4));
+
+      expect(client.prices.list).toHaveBeenCalledWith({
+        lookup_keys: ['studiq_seat_delta_plus_1998'],
+        active: true,
+        limit: 1,
+      });
+      expect(client.prices.create).not.toHaveBeenCalled();
+      const [params] = firstCall(vi.mocked(client.checkout.sessions.create));
+      expect(params.line_items).toEqual([{ price: 'price_delta_existing', quantity: 1 }]);
+    });
+
+    it('fails closed when Stripe refuses Managed Payments on the delta session', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 1998 }),
+      );
+      vi.mocked(client.checkout.sessions.create).mockRejectedValueOnce({
+        type: 'StripeInvalidRequestError',
+        param: 'managed_payments[enabled]',
+        message: 'Managed Payments is not available for this account',
+      });
+
+      await expect(gateway.changeQuantity(increase(4))).resolves.toEqual({
+        success: false,
+        error: 'SERVICE_UNAVAILABLE',
+      });
+    });
+
+    it('applies a credit-covered increase through Stripe so the credit is consumed', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 0 }),
+      );
+      vi.mocked(client.subscriptions.update).mockResolvedValueOnce(liveQuantitySubscription(4));
+
+      const result = await gateway.changeQuantity(increase(4));
+
+      expect(result).toEqual(success({ status: 'applied', releasedSchedule: false }));
+      // The customer has a credit balance; `always_invoice` draws it down. A
+      // `none` update would add the seats and leave the credit unspent.
+      expect(client.subscriptions.update).toHaveBeenCalledWith(
+        'sub_1',
+        { items: [{ id: 'si_1', quantity: 4 }], proration_behavior: 'always_invoice' },
+        { idempotencyKey: 'quantity-key:apply' },
+      );
+      expect(client.checkout.sessions.create).not.toHaveBeenCalled();
+    });
+
+    it('schedules a decrease with no proration and never moves the count', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(5));
+      vi.mocked(client.subscriptionSchedules.create).mockResolvedValueOnce(
+        asJson<Stripe.SubscriptionSchedule>({ id: 'sched_q_1', status: 'not_started' }),
+      );
+      vi.mocked(client.subscriptionSchedules.retrieve).mockResolvedValueOnce(
+        asJson<Stripe.SubscriptionSchedule>({ id: 'sched_q_1', status: 'not_started' }),
+      );
+
+      const result = await gateway.changeQuantity(quantityInput);
+
+      expect(result).toEqual(
+        success({ status: 'scheduled', effectiveAt: '2027-02-14T08:00:00.000Z' }),
+      );
+      expect(client.subscriptionSchedules.update).toHaveBeenCalledWith(
+        'sched_q_1',
+        {
+          end_behavior: 'release',
+          phases: [
+            {
+              start_date: 1_800_000_000,
+              end_date: 1_802_592_000,
+              items: [{ price: 'price_plus', quantity: 5 }],
+              proration_behavior: 'none',
+              metadata: {},
+            },
+            {
+              start_date: 1_802_592_000,
+              items: [{ price: 'price_plus', quantity: 3 }],
+              proration_behavior: 'none',
+              metadata: {},
+            },
+          ],
+        },
+        { idempotencyKey: 'quantity-key:phases:sched_q_1' },
+      );
+      // No refund and no credit: the item itself never moves here.
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('schedules phase 1 from the live item count, not the mirror copy', async () => {
+      // The mirror says 5 but the provider already bills 4: phase 1 must keep
+      // what the provider actually bills.
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(4));
+      vi.mocked(client.subscriptionSchedules.create).mockResolvedValueOnce(
+        asJson<Stripe.SubscriptionSchedule>({ id: 'sched_q_2', status: 'not_started' }),
+      );
+      vi.mocked(client.subscriptionSchedules.retrieve).mockResolvedValueOnce(
+        asJson<Stripe.SubscriptionSchedule>({ id: 'sched_q_2', status: 'not_started' }),
+      );
+
+      await gateway.changeQuantity({ ...quantityInput, currentQuantity: 5, targetQuantity: 3 });
+
+      expect(client.subscriptionSchedules.update).toHaveBeenCalledWith(
+        'sched_q_2',
+        expect.objectContaining({
+          phases: [
+            expect.objectContaining({ items: [{ price: 'price_plus', quantity: 4 }] }),
+            expect.objectContaining({ items: [{ price: 'price_plus', quantity: 3 }] }),
+          ],
+        }),
+        { idempotencyKey: 'quantity-key:phases:sched_q_2' },
+      );
+    });
+
+    it('keeps a pending reduction intact while an increase awaits payment', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        liveQuantitySubscription(3, { schedule: 'sub_sched_1' }),
+      );
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 1998 }),
+      );
+
+      const result = await gateway.changeQuantity(increase(4));
+
+      // Abandoning the checkout must not cancel the scheduled decrease: the
+      // schedule is released only by the paid completion.
+      expect(result).toMatchObject({ success: true, data: { status: 'payment_required' } });
+      expect(client.subscriptionSchedules.release).not.toHaveBeenCalled();
+      expect(client.checkout.sessions.create).toHaveBeenCalled();
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('applies nothing when Stripe already bills the target count', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(3));
+
+      await expect(gateway.changeQuantity(increase(3))).resolves.toEqual(
+        success({ status: 'applied', releasedSchedule: false }),
+      );
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+      expect(client.checkout.sessions.create).not.toHaveBeenCalled();
+    });
+
+    it('releases a pending reduction when the manager keeps the current count', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        liveQuantitySubscription(3, { schedule: 'sub_sched_1' }),
+      );
+
+      const result = await gateway.changeQuantity(increase(3));
+
+      expect(result).toEqual(success({ status: 'applied', releasedSchedule: true }));
+      expect(client.subscriptionSchedules.release).toHaveBeenCalledWith('sub_sched_1');
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a live price that is not the pool mirror price', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        liveQuantitySubscription(5, {
+          items: {
+            data: [
+              {
+                id: 'si_1',
+                quantity: 5,
+                price: { id: 'price_rotated' },
+                current_period_start: 1_800_000_000,
+                current_period_end: 1_802_592_000,
+              },
+            ],
+          },
+        }),
+      );
+
+      await expect(gateway.changeQuantity(quantityInput)).resolves.toEqual({
+        success: false,
+        error: 'CONFLICT',
+      });
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a quantity change on a subscription that cancels at period end', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        liveQuantitySubscription(5, { cancel_at_period_end: true }),
+      );
+
+      await expect(gateway.changeQuantity(quantityInput)).resolves.toEqual({
+        success: false,
+        error: 'CONFLICT',
+      });
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a live price whose mapped plan is not the pool plan', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(liveQuantitySubscription(5));
+      vi.mocked(repository.findPriceById).mockResolvedValueOnce(
+        success(listedPrice({ planKey: 'pro', stripePriceId: 'price_plus' })),
+      );
+
+      await expect(gateway.changeQuantity(quantityInput)).resolves.toEqual({
+        success: false,
+        error: 'CONFLICT',
+      });
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a subscription that belongs to another customer', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        liveQuantitySubscription(5, { customer: 'cus_other' }),
+      );
+
+      await expect(gateway.changeQuantity(quantityInput)).resolves.toEqual({
+        success: false,
+        error: 'FORBIDDEN',
+      });
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
     });
   });
 

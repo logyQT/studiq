@@ -415,8 +415,12 @@ export function BillingSubscriptionCard({
       <PlanChangeDialog
         open={pendingPlanKey !== null}
         state={preview}
-        currentPlanName={currentPlanName ?? ''}
-        targetPlanName={targetPlanName}
+        title={t('plan_change_confirm_title')}
+        description={t('plan_change_confirm_description')}
+        rows={[
+          { label: t('plan_change_current'), value: currentPlanName ?? '' },
+          { label: t('plan_change_target'), value: targetPlanName },
+        ]}
         replacedPlanName={replacedPlanName}
         applying={applying}
         onOpenChange={closePlanChange}
