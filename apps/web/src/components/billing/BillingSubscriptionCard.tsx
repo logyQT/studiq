@@ -314,7 +314,13 @@ export function BillingSubscriptionCard({
         {view.pendingPlanKey && (
           <div className="space-y-2">
             <p className="text-sm text-muted-foreground">
-              {t('pending_change', { plan: planName(view.pendingPlanKey) })}
+              {view.currentPeriodEnd
+                ? t('pending_change_dated', {
+                    current: currentPlanName ?? '',
+                    plan: planName(view.pendingPlanKey),
+                    date: formatDate(view.currentPeriodEnd, locale),
+                  })
+                : t('pending_change', { plan: planName(view.pendingPlanKey) })}
             </p>
             {view.canChangePlan && (
               <Button
@@ -418,6 +424,7 @@ export function BillingSubscriptionCard({
           { label: t('plan_change_target'), value: targetPlanName },
         ]}
         replacedPlanName={replacedPlanName}
+        keptPlanName={currentPlanName ?? ''}
         applying={applying}
         onOpenChange={closePlanChange}
         onConfirm={confirmPlanChange}

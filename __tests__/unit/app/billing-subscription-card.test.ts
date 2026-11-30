@@ -98,6 +98,17 @@ describe('BillingSubscriptionCard plan state', () => {
     expect(markup).not.toContain('Scheduled cancellation');
   });
 
+  it('names the date and the plan a scheduled downgrade keeps', () => {
+    const markup = render(subscription({ pendingPlanKey: 'ace' }));
+
+    expect(markup).toContain(
+      en.BillingPage.pending_change_dated
+        .replace('{current}', 'StudiQ Max')
+        .replace('{plan}', 'StudiQ Ace')
+        .replace('{date}', '12/01/2026'),
+    );
+  });
+
   it('shows one explicit scheduled cancellation instead of a renewal', () => {
     const markup = render(
       subscription({

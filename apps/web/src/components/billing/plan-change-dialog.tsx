@@ -30,6 +30,11 @@ interface PlanChangeDialogProps {
   /** The plan of a pending scheduled change this dialog may replace. */
   replacedPlanName: string;
   /**
+   * The plan a dated plan downgrade keeps until the period end. Supplied by the
+   * billing page, which already resolved the current plan's name.
+   */
+  keptPlanName?: string;
+  /**
    * Which surface is confirming. A plan change and a seat change both show an
    * amount and a date; only the seat change states the M365 rule — nothing is
    * refunded or credited, and the higher count stays to the period end.
@@ -65,6 +70,7 @@ export function PlanChangeDialog({
   description,
   rows,
   replacedPlanName,
+  keptPlanName,
   settlement = 'plan',
   confirmLabel,
   applying,
@@ -87,6 +93,14 @@ export function PlanChangeDialog({
     settlement === 'seats' &&
     preview?.direction === 'downgrade' &&
     new Date(preview.effectiveAt).getTime() <= Date.now();
+  // A plan downgrade keeps the current plan to the renewal; the simulation has
+  // no renewal boundary and applies it at once. An increase pays the prorated
+  // difference today, so it needs no dated rule.
+  const planDowngrade = settlement === 'plan' && preview?.direction === 'downgrade';
+  const planUpgrade = settlement === 'plan' && preview?.direction === 'upgrade';
+  const immediatePlanDowngrade =
+    planDowngrade && new Date(preview.effectiveAt).getTime() <= Date.now();
+  const datedPlanDowngrade = planDowngrade && !immediatePlanDowngrade;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -126,10 +140,30 @@ export function PlanChangeDialog({
                   : t('plan_change_no_charge')}
               </span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">{t('plan_change_effective')}</span>
-              <span className="font-medium">{formatDate(state.preview.effectiveAt, locale)}</span>
-            </div>
+            {!planDowngrade && (
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">{t('plan_change_effective')}</span>
+                <span className="font-medium">{formatDate(state.preview.effectiveAt, locale)}</span>
+              </div>
+            )}
+            {datedPlanDowngrade && (
+              <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground">
+                {t('plan_change_keep_until', {
+                  plan: keptPlanName ?? '',
+                  date: formatDate(state.preview.effectiveAt, locale),
+                })}
+              </p>
+            )}
+            {immediatePlanDowngrade && (
+              <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground">
+                {t('plan_change_mock_applies_now')}
+              </p>
+            )}
+            {planUpgrade && (
+              <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground">
+                {t('plan_change_upgrade_credited')}
+              </p>
+            )}
             {settlement === 'seats' && (
               <p className="rounded-md bg-muted px-3 py-2 text-muted-foreground">
                 {seatDecrease
@@ -169,7 +203,8 @@ export function PlanChangeDialog({
           ) : state?.status === 'ready' ? (
             <Button onClick={onConfirm} disabled={applying}>
               {applying && <Loader2 className="size-4 mr-2 animate-spin" />}
-              {confirmLabel ?? t('plan_change_confirm')}
+              {confirmLabel ??
+                (planUpgrade ? t('plan_change_confirm_pay') : t('plan_change_confirm'))}
             </Button>
           ) : null}
         </DialogFooter>

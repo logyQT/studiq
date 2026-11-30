@@ -187,12 +187,13 @@ describe('BillingService.getSubscription', () => {
         priceMonthly: 999,
         currency: 'PLN',
         canManagePortal: false,
-        canChangePlan: false,
+        canChangePlan: true,
         canCancel: false,
         hostedInvoiceUrl: null,
       }),
     );
-    // The mock has no billing row, no hosted invoice and no hosted portal.
+    // The mock has no billing row, no hosted invoice and no hosted portal; a
+    // plan change is the one provider action it can walk.
     expect(reads.findSubscription).not.toHaveBeenCalled();
     expect(reads.findLatestHostedInvoiceUrl).not.toHaveBeenCalled();
     expect(repository.getPlan).not.toHaveBeenCalled();
@@ -209,6 +210,16 @@ describe('BillingService.getSubscription', () => {
       success: true,
       data: { provider: 'mock', status: 'free', planKey: 'free', priceMonthly: 0 },
     });
+  });
+
+  it('offers no mock plan change when there is no plan to move from', async () => {
+    gateway = createGateway('mock');
+    plans = createPlans(failure('NOT_FOUND'));
+    service = new BillingService(gateway, repository, reads, plans);
+
+    const result = await service.getSubscription(studentCtx);
+
+    expect(result).toMatchObject({ success: true, data: { canChangePlan: false } });
   });
 
   it('still answers a caller with no plan yet', async () => {

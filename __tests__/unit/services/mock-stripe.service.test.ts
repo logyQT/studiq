@@ -340,6 +340,129 @@ describe('MockStripeService', () => {
     expect(entitlements.applyPlan).not.toHaveBeenCalled();
   });
 
+  describe('plan change completion (#1610)', () => {
+    const hubPlan: CatalogPlan = {
+      ...orgPlan,
+      key: 'hub',
+      name: 'StudiQ Hub',
+      priceMonthly: 29900,
+      sortOrder: 7,
+    };
+    const changeEvent = {
+      type: 'checkout.session.completed',
+      session_id: 's-change',
+      plan_id: 'hub',
+      org_id: 'org-1',
+      kind: 'plan_change' as const,
+      from_plan_id: 'team',
+      amount: 20000,
+    };
+
+    it('applies the target and records the paid difference once', async () => {
+      mockPlan(hubPlan);
+
+      const result = await service.handleWebhook(changeEvent, AccountType.MANAGER, 'u-1');
+
+      expect(result).toEqual(success(undefined));
+      expect(payments.record).toHaveBeenCalledWith({
+        provider: 'mock',
+        userId: 'u-1',
+        organizationId: 'org-1',
+        planKey: 'hub',
+        planName: 'StudiQ Hub',
+        amount: 20000,
+        currency: 'PLN',
+        sessionId: 's-change',
+      } satisfies PaymentHistoryInput);
+      expect(entitlements.applyPlan).toHaveBeenCalledWith({ type: 'org', orgId: 'org-1' }, 'hub');
+    });
+
+    it('keeps a replay idempotent and re-applies the same absolute plan', async () => {
+      mockPlan(hubPlan);
+      vi.mocked(payments.record).mockResolvedValueOnce(
+        success({
+          outcome: 'duplicate',
+          existing: { userId: 'u-1', organizationId: 'org-1', planKey: 'hub' },
+        }),
+      );
+
+      const result = await service.handleWebhook(changeEvent, AccountType.MANAGER, 'u-1');
+
+      expect(result).toEqual(success(undefined));
+      expect(entitlements.applyPlan).toHaveBeenCalledWith({ type: 'org', orgId: 'org-1' }, 'hub');
+    });
+
+    it('refuses a session id that already names another purchase, before any write', async () => {
+      mockPlan(hubPlan);
+      vi.mocked(payments.record).mockResolvedValueOnce(
+        success({
+          outcome: 'duplicate',
+          existing: { userId: 'u-1', organizationId: 'org-1', planKey: 'team' },
+        }),
+      );
+
+      const result = await service.handleWebhook(changeEvent, AccountType.MANAGER, 'u-1');
+
+      expect(result).toEqual(failure('CONFLICT'));
+      expect(entitlements.applyPlan).not.toHaveBeenCalled();
+    });
+
+    it('applies a zero-delta change without a payment row', async () => {
+      mockPlan(hubPlan);
+
+      const result = await service.handleWebhook(
+        { ...changeEvent, kind: 'plan_change', amount: 0 },
+        AccountType.MANAGER,
+        'u-1',
+      );
+
+      expect(result).toEqual(success(undefined));
+      expect(payments.record).not.toHaveBeenCalled();
+      expect(entitlements.applyPlan).toHaveBeenCalledWith({ type: 'org', orgId: 'org-1' }, 'hub');
+    });
+
+    it('applies a personal plan change through the user owner', async () => {
+      mockPlan(studentPlan);
+
+      const result = await service.handleWebhook(
+        {
+          ...event,
+          session_id: 's-change-user',
+          plan_id: 'plus',
+          kind: 'plan_change',
+          from_plan_id: 'free',
+          amount: 1999,
+        },
+        AccountType.STUDENT,
+        'u-1',
+      );
+
+      expect(result).toEqual(success(undefined));
+      expect(entitlements.applyPlan).toHaveBeenCalledWith({ type: 'user', userId: 'u-1' }, 'plus');
+      expect(payments.record).toHaveBeenCalledWith(
+        expect.objectContaining({ organizationId: null, amount: 1999, sessionId: 's-change-user' }),
+      );
+    });
+
+    it.each([
+      ['negative', -1],
+      ['fractional', 19.99],
+      ['over the int4 limit', 2_147_483_648],
+    ])('rejects a %s difference', async (_label, amount) => {
+      mockPlan(hubPlan);
+
+      const result = await service.handleWebhook(
+        { ...changeEvent, amount },
+        AccountType.MANAGER,
+        'u-1',
+      );
+
+      expect(result).toEqual(failure('BAD_REQUEST'));
+      expect(payments.record).not.toHaveBeenCalled();
+      expect(entitlements.applyPlan).not.toHaveBeenCalled();
+    });
+  });
+
   describe('seat pool completion (#1511)', () => {
     const poolEvent = {
       ...event,

@@ -459,7 +459,9 @@ export class BillingService {
     };
 
     if (this.gateway.driver === 'mock') {
-      return success(base);
+      // The simulation owns no provider subscription, but its plan changes are
+      // walkable, so the card offers them. There is no portal and no cancel.
+      return success({ ...base, canChangePlan: selectedPlan !== null });
     }
 
     const owner = ownerFromContext(ctx, personal);
@@ -648,18 +650,22 @@ export class BillingService {
   }
 
   /**
-   * The owner, subscription, catalog rows, direction, customer and mapped
-   * target price one plan change needs. Preview and change both call this
-   * function, so a preview can never describe a different change.
+   * The owner, current and target plans, direction, customer and mapped target
+   * price one plan change needs. Preview and change both call this function, so
+   * a preview can never describe a different change.
+   *
+   * The simulation has no subscription mirror row and no provider Price, so it
+   * reads the current plan from the same entitlement read the billing page uses
+   * and prices the change from the catalog. The owner authority, the plan
+   * family, the assignment rule and the direction agreement stay identical on
+   * both drivers.
    */
   private async resolvePlanChange(
     ctx: RequestContext,
     targetPlanKey: string,
     personal: boolean,
   ): Promise<ServiceResult<{ selection: ChangePlanSelection; subscription: ActiveSubscription }>> {
-    const prepared = await this.prepareProviderAction(ctx, personal);
-    if (isFailure(prepared)) return prepared;
-    const owner = prepared.data;
+    const owner = ownerFromContext(ctx, personal);
 
     const targetResult = await resolvePurchasablePlan(this.repository, targetPlanKey, {
       userId: ctx.userId,
@@ -679,16 +685,47 @@ export class BillingService {
     const assignment = await resolvePlanAssignment(this.repository, target, owner);
     if (isFailure(assignment)) return assignment;
 
-    const activeResult = await this.repository.findActiveSubscription(owner, this.gateway.livemode);
-    if (isFailure(activeResult)) return activeResult;
-    const active = activeResult.data;
-    if (!active) return failure('NOT_FOUND');
-    if (active.planKey === target.key) return failure('BAD_REQUEST');
+    // Only the fields the direction and the selection need are shared between
+    // the two reads: a mirror row and a catalog row both carry them.
+    let current: { key: string; priceMonthly: number; sortOrder: number };
+    let subscription: ActiveSubscription;
 
-    const currentResult = await this.repository.getPlan(active.planKey);
-    if (isFailure(currentResult)) return currentResult;
-    const current = currentResult.data;
-    if (!current) return failure('NOT_FOUND');
+    if (this.gateway.driver === 'mock') {
+      // The simulation keeps no `billing_subscriptions` row: the effective
+      // plan (`/me/personal-plan` or `/me/plan`) is the current one.
+      const currentResult = personal
+        ? await this.plans.getPersonalPlan(ctx)
+        : await this.plans.getMyPlan(ctx);
+      if (isFailure(currentResult)) return currentResult;
+      current = currentResult.data;
+
+      subscription = {
+        stripeSubscriptionId: `mock:${owner.type}:${
+          owner.type === 'org' ? owner.orgId : owner.userId
+        }:${current.key}`,
+        status: 'active',
+        planKey: current.key,
+        currentPeriodEnd: null,
+        cancelAtPeriodEnd: false,
+        pendingPlanKey: null,
+      };
+    } else {
+      const activeResult = await this.repository.findActiveSubscription(
+        owner,
+        this.gateway.livemode,
+      );
+      if (isFailure(activeResult)) return activeResult;
+      const active = activeResult.data;
+      if (!active) return failure('NOT_FOUND');
+
+      const currentResult = await this.repository.getPlan(active.planKey);
+      if (isFailure(currentResult)) return currentResult;
+      if (!currentResult.data) return failure('NOT_FOUND');
+      current = currentResult.data;
+      subscription = active;
+    }
+
+    if (current.key === target.key) return failure('BAD_REQUEST');
 
     // Money-affecting direction must not depend on a display-only sort order:
     // require the catalog price and sort order to agree, and fail closed when a
@@ -716,38 +753,48 @@ export class BillingService {
     }
     const direction: 'upgrade' | 'downgrade' = priceDirection ?? sortDirection ?? 'upgrade';
 
-    const customer = await this.repository.findCustomer(owner, this.gateway.livemode);
-    if (isFailure(customer)) return customer;
-    if (!customer.data) return failure('NOT_FOUND');
+    // The simulation has no provider Price and no customer mapping, so the
+    // selection carries empty ids and the catalog amounts above price it.
+    let customerId = '';
+    let targetPriceId = '';
+    if (this.gateway.driver !== 'mock') {
+      const customer = await this.repository.findCustomer(owner, this.gateway.livemode);
+      if (isFailure(customer)) return customer;
+      if (!customer.data) return failure('NOT_FOUND');
+      customerId = customer.data.stripeCustomerId;
 
-    const listed = await this.repository.findListedPrice(
-      target.key,
-      'monthly',
-      this.gateway.livemode,
-    );
-    if (isFailure(listed)) return listed;
+      const listed = await this.repository.findListedPrice(
+        target.key,
+        'monthly',
+        this.gateway.livemode,
+      );
+      if (isFailure(listed)) return listed;
 
-    const mismatch = validateListedPrice(target, listed.data);
-    if (mismatch) {
-      logError('billing.price_mismatch', { planKey: target.key, reason: mismatch });
-      return failure('SERVICE_UNAVAILABLE');
+      const mismatch = validateListedPrice(target, listed.data);
+      if (mismatch) {
+        logError('billing.price_mismatch', { planKey: target.key, reason: mismatch });
+        return failure('SERVICE_UNAVAILABLE');
+      }
+      targetPriceId = listed.data!.stripePriceId;
     }
 
     return success({
       selection: {
         owner,
-        customerId: customer.data.stripeCustomerId,
-        subscriptionId: active.stripeSubscriptionId,
-        currentPlanKey: active.planKey,
+        customerId,
+        subscriptionId: subscription.stripeSubscriptionId,
+        currentPlanKey: current.key,
         targetPlanKey: target.key,
-        targetPriceId: listed.data!.stripePriceId,
+        targetPriceId,
         planName: target.name,
         currency: target.currency,
+        currentAmount: current.priceMonthly,
+        targetAmount: target.priceMonthly,
         direction,
-        resume: active.cancelAtPeriodEnd,
-        pendingPlanKey: active.pendingPlanKey,
+        resume: subscription.cancelAtPeriodEnd,
+        pendingPlanKey: subscription.pendingPlanKey,
       },
-      subscription: active,
+      subscription,
     });
   }
 

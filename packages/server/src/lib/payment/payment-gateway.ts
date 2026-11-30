@@ -98,6 +98,10 @@ export interface ChangePlanSelection {
   planName: string;
   /** Uppercase ISO currency code of the catalog, e.g. `PLN`. */
   currency: string;
+  /** Current plan's monthly catalog amount, minor units. The mock preview uses it. */
+  currentAmount: number;
+  /** Target plan's monthly catalog amount, minor units. The mock preview uses it. */
+  targetAmount: number;
   direction: 'upgrade' | 'downgrade';
   /** The subscription has a scheduled cancellation; a confirmed change resumes it. */
   resume: boolean;
