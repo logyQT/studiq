@@ -33,8 +33,10 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * 3. Paying records the change: `/me/personal-plan` is `pro`, the payment row is
  *    2000 minor units for `pro`, and the organization stays on `launch`.
  *
- * Walk: 2026-11-30, commit 31f406618, served at http://localhost:3001 with
+ * Walk: 2026-11-30, commit e08563b4, served at http://localhost:3001 with
  * PAYMENT_DRIVER=mock — green (10.3 s, then 8.8 s from a fresh tenant).
+ * Admitted: 5/5 fresh-tenant runs; the retry probe failed attempt 0 once and
+ * the retry passed against its own tenant.
  *
  * Mutation (proves this spec can fail): `MockPaymentGateway.previewChange`,
  * `amountDue: Math.max(0, input.targetAmount - input.currentAmount)` →

@@ -25,8 +25,10 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *    form and no payment row.
  * 3. The manager still holds no personal plan.
  *
- * Walk: 2026-11-30, commit 31f406618, served at http://localhost:3001 with
+ * Walk: 2026-11-30, commit e08563b4, served at http://localhost:3001 with
  * PAYMENT_DRIVER=mock — green (5.2 s, then 2.3 s from a fresh tenant).
+ * Admitted: 5/5 fresh-tenant runs; the retry probe failed attempt 0 once and
+ * the retry passed against its own tenant.
  *
  * Mutation (proves this spec can fail): `MockPaymentGateway.changePlan`,
  * the downgrade branch's `plan_id: input.targetPlanKey` → `input.currentPlanKey`,

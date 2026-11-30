@@ -33,8 +33,10 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *    Hub, the payment row is 20000 minor units for `hub`, and the manager still
  *    holds no personal plan.
  *
- * Walk: 2026-11-30, commit 31f406618, served at http://localhost:3001 with
+ * Walk: 2026-11-30, commit e08563b4, served at http://localhost:3001 with
  * PAYMENT_DRIVER=mock — green (11.6 s, then 7.5 s from a fresh tenant).
+ * Admitted: 5/5 fresh-tenant runs; the retry probe failed attempt 0 once and
+ * the retry passed against its own tenant.
  *
  * Mutation (proves this spec can fail): `MockPaymentGateway.changePlan`, the
  * upgrade branch's `orgParam` emptied, rebuilt. Point 2 went red: „the form
