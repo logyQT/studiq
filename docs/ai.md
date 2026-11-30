@@ -84,6 +84,8 @@ The model writes the questions in the tool call (`type` `mcq` / `true_false` / `
 
 The tool answers `{ type: 'questions', questions, dropped, issues }` with the questions that passed and, for those that did not, `{ question, field, code }` so the model can rewrite them; when none passes it answers `{ type: 'error' }`. Nothing is saved by the tool: the user reviews the questions and saves them into a bank through the existing import endpoint (`POST /api/v1/questions/banks/:id/import`), so permission checks and plan limits are the endpoint's.
 
+`questions-block.tsx` shows the questions for review: the type, the options with the correct ones marked, and the explanation or model answer. The user can discard single questions, picks a bank from `GET /api/v1/questions/banks` and saves the kept ones with `POST /api/v1/questions/banks/:id/import` (`toImportBody` in `lib/ai-questions.ts`). The save control is shown only to a user who holds `question.create` (`usePermission`); anyone else can read the questions. Nothing is written before the save, and the raw tool call is hidden once it succeeded (it stays visible while it runs and when it fails). `ChatResultType` gains `'questions'`.
+
 ### Design rule: tools never touch the database
 
 No tool imports a Supabase client and no tool reads or writes a table. Tools receive input from the model, validate or transform it, and return a result. Flashcard saving happens **client-side** through authenticated routes (`POST /api/v1/flashcards/decks`, `POST /api/v1/flashcards/batch/create`), which apply the normal RBAC checks.
