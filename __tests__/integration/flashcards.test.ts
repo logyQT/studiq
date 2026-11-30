@@ -487,7 +487,8 @@ describe(`Flashcards Integration`, () => {
           {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ topicIds }),
+            // `front` is sent too: an update with no column field answers 404 before the links.
+            body: JSON.stringify({ front, topicIds }),
           },
         );
         const response = await update(request, { params });

@@ -607,6 +607,9 @@ describe(`Questions Integration`, () => {
         .insert({ question_id: id, topic_id: foreignTopicId });
       if (error) throw new Error(error.message);
 
+      // `content` is sent too: an update with no column field answers 403 before the links.
+      const content = `copy-${suiteId}-link-writes`;
+
       async function putAndReadLinks(topicIds: string[]): Promise<string[]> {
         mockUser(educator.user);
         const { request, params } = createNextRequestWithParams(
@@ -615,7 +618,7 @@ describe(`Questions Integration`, () => {
           {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ topicIds }),
+            body: JSON.stringify({ content, topicIds }),
           },
           orgCookies(),
         );
