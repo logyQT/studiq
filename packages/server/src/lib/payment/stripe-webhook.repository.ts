@@ -906,6 +906,8 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
     staleBefore: string,
   ): Promise<ServiceResult<boolean>> {
     const supabase = this.createAdminClient();
+    // `staleBefore` is the caller's clock; the comparison assumes both clocks
+    // agree (NTP-synced hosts).
     const { data, error } = await supabase
       .from('billing_subscriptions')
       .update({

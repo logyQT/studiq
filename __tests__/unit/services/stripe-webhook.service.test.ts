@@ -1983,6 +1983,73 @@ describe('StripeWebhookService', () => {
       expect(harness.repository.markPaymentRefunded).not.toHaveBeenCalled();
     });
 
+    it('does not refund or re-apply a session whose change already applied when the from price is live again', async () => {
+      const harness = createHarness();
+      arrangePlanChange(harness);
+      harness.repository.applied.set('sub_1', new Set(['cs_1']));
+      // The upgrade applied, then a decrease moved the subscription back to the
+      // from price in a later period. Reloading the success page must neither
+      // refund the spent charge nor buy the change again.
+      vi.mocked(harness.client.subscriptions.retrieve).mockReset();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValue(
+        planSubscription('price_plus', {
+          items: {
+            data: [
+              {
+                id: 'si_1',
+                current_period_start: 1_705_000_000,
+                current_period_end: 1_707_592_000,
+                price: { id: 'price_plus' },
+              },
+            ],
+          },
+        }),
+      );
+
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(planChangeSession()),
+      );
+
+      expect(result).toEqual(success({ activated: true, kind: 'plan_change' }));
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+      expect(harness.client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('does not refund a session that applied itself when another session also applied', async () => {
+      const harness = createHarness();
+      arrangePlanChange(harness);
+      harness.repository.applied.set('sub_1', new Set(['cs_1', 'cs_2']));
+      // The target is live and a second session applied too. The first session
+      // bought a real change, so only the second one is a duplicate.
+      vi.mocked(harness.client.subscriptions.retrieve).mockReset();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValue(
+        planSubscription('price_pro'),
+      );
+
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(planChangeSession()),
+      );
+
+      expect(result).toEqual(success({ activated: true, kind: 'plan_change' }));
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+      expect(harness.client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('does not update again or refund a session whose change already applied', async () => {
+      const harness = createHarness();
+      arrangePlanChange(harness);
+      harness.repository.applied.set('sub_1', new Set(['cs_1']));
+      // The from price and the same period are live; only the applied marker
+      // says this session already bought the change.
+      const result = await harness.service.reconcileCheckout(
+        asJson<Stripe.Checkout.Session>(planChangeSession()),
+      );
+
+      expect(result).toEqual(success({ activated: true, kind: 'plan_change' }));
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+      expect(harness.client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
     it('refunds a second paid session whose change another session applied', async () => {
       const harness = createHarness();
       arrangePlanChange(harness);

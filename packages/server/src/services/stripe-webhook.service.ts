@@ -977,9 +977,10 @@ export class StripeWebhookService {
         });
       }
 
-      if (atTarget && anotherApplied) {
+      if (atTarget && anotherApplied && !thisApplied) {
         // A second paid session for a change another delivery already applied:
-        // refund this charge instead of pretending it bought anything.
+        // refund this charge instead of pretending it bought anything. A
+        // session that applied itself is not a duplicate of the other one.
         return this.refundPlanChange(session, {
           eventId: input.eventId,
           subscriptionId,
@@ -989,6 +990,14 @@ export class StripeWebhookService {
 
       let releasedSchedule = false;
       if (fromFence) {
+        if (thisApplied) {
+          // This session's change already landed and a later decrease moved
+          // the subscription back to the from price. Updating would apply a
+          // consumed session a second time; a refund would contradict the
+          // decided model (a decrease refunds nothing).
+          return this.planChangeAlreadyApplied(input.eventId, session.id, subscriptionId);
+        }
+
         // The difference was computed for the period that was live when the
         // session was created, and only this branch buys a period. A session
         // that already landed (or finds its target live) is unaffected by a
@@ -1063,7 +1072,9 @@ export class StripeWebhookService {
       //
       // Residual: a crash after the claim and before its release leaves the
       // subscription claimed. No delivery can move the provider until the
-      // 10-minute stale window passes; the retry then takes the claim.
+      // 10-minute stale window passes; the retry then takes the claim. A holder
+      // that is slow rather than dead can outlive the window and update beside
+      // its takeover, so the claim narrows the race and does not close it.
       if (freshPriceId !== targetPriceId || freshPlanKey !== targetKey) {
         const appliedAfter = await this.repository.findAppliedCheckoutSessions(subscriptionId);
         if (isFailure(appliedAfter)) throw new Error('applied session lookup failed');

@@ -517,7 +517,7 @@ or amount.
 | `POST` | `/api/v1/billing/change-plan/preview`    | `{ planKey }`                  | Read-only amount due today and effective date for the same change. No mirror write and no provider mutation; a scheduled change is reported as replaced                            |
 | `POST` | `/api/v1/billing/cancel`                 | `{ cancel: boolean }`          | `true` = cancel at period end, `false` = reactivate. No entitlement write                                                                                                          |
 | `POST` | `/api/v1/billing/release-scheduled-plan` | —                              | “Keep current plan”: releases a scheduled downgrade and clears the display marker. No entitlement write; returns `{ released: false }` when no schedule exists                     |
-| `POST` | `/api/v1/billing/reconcile`              | `{ sessionId }`                | Success-page reconcile: verifies session ownership, reuses the idempotent activation path, activate-only                                                                           |
+| `POST` | `/api/v1/billing/reconcile`              | `{ sessionId, scope? }`        | Success-page reconcile: verifies session ownership, reuses the idempotent activation path, activate-only. `scope: 'personal'` reconciles the caller's own row                      |
 | `POST` | `/api/v1/stripe/webhook`                 | raw Stripe event               | `stripe` mode: public + signature-verified. `mock` mode: `withAuth`, caller's own account only                                                                                     |
 
 ### Billing read model
