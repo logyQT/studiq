@@ -73,8 +73,6 @@ export interface PaymentHistoryWriter {
   record(input: PaymentHistoryInput): Promise<ServiceResult<PaymentRecordResult>>;
   /** Mark the one-off payment of a Checkout Session as refunded. */
   markRefunded(stripeCheckoutSessionId: string): Promise<ServiceResult<void>>;
-  /** Mark the one-off payment of a Checkout Session as applied to its plan. */
-  markApplied(stripeCheckoutSessionId: string): Promise<ServiceResult<void>>;
 }
 
 const RECORDED_PAYMENT_COLUMNS = 'user_id, organization_id, plan_key';
@@ -145,17 +143,6 @@ export class SupabasePaymentHistoryWriter implements PaymentHistoryWriter {
     const { error } = await supabase
       .from('payments')
       .update({ status: 'refunded' })
-      .eq('stripe_checkout_session_id', stripeCheckoutSessionId);
-
-    if (error) return toDbFailure(error);
-    return success(undefined);
-  }
-
-  async markApplied(stripeCheckoutSessionId: string): Promise<ServiceResult<void>> {
-    const supabase = this.createAdminClient();
-    const { error } = await supabase
-      .from('payments')
-      .update({ applied_at: new Date().toISOString() })
       .eq('stripe_checkout_session_id', stripeCheckoutSessionId);
 
     if (error) return toDbFailure(error);

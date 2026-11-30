@@ -808,12 +808,12 @@ export class StripeWebhookService {
    * unless a different session applied it.
    *
    * Order: record the payment → verify → claim → release schedule → period
-   * fence → update price → fenced local write → mark applied → release the
-   * claim. The claim is what lets only one delivery move the provider at a
-   * time; a delivery that cannot take it refunds its own session. A failure
-   * after the provider update must not refund (the provider is at the target):
-   * it throws so the delivery retries, and `customer.subscription.updated`
-   * heals it.
+   * fence → update price → fenced local write → re-read the claim → mark
+   * applied → release the claim. The claim is what lets only one delivery move
+   * the provider at a time; a delivery that cannot take it refunds its own
+   * session. A failure after the provider update must not refund (the provider
+   * is at the target): it throws so the delivery retries, and
+   * `customer.subscription.updated` heals it.
    */
   private async completePlanChangeIncrease(
     session: Stripe.Checkout.Session,
@@ -933,6 +933,12 @@ export class StripeWebhookService {
         const appliedNow = await this.repository.findAppliedCheckoutSessions(subscriptionId);
         if (isFailure(appliedNow)) throw new Error('applied session lookup failed');
         if (!appliedNow.data.includes(session.id)) {
+          // The holder may have moved the provider to this session's target
+          // without writing the marker yet. Refunding a live change would give
+          // away a plan the customer uses, so retry and let the holder finish.
+          if (await this.isTargetPriceLive(subscriptionId, targetPriceId)) {
+            throw new Error('plan change claim held while the target is live');
+          }
           log('billing.plan_change_claim_held', {
             eventId: input.eventId,
             sessionId: session.id,
@@ -1074,7 +1080,9 @@ export class StripeWebhookService {
       // subscription claimed. No delivery can move the provider until the
       // 10-minute stale window passes; the retry then takes the claim. A holder
       // that is slow rather than dead can outlive the window and update beside
-      // its takeover, so the claim narrows the race and does not close it.
+      // its takeover. The marker write cannot inherit that holder's result: the
+      // claim check and the marker write are one locked statement below, so a
+      // takeover cannot interleave between them.
       if (freshPriceId !== targetPriceId || freshPlanKey !== targetKey) {
         const appliedAfter = await this.repository.findAppliedCheckoutSessions(subscriptionId);
         if (isFailure(appliedAfter)) throw new Error('applied session lookup failed');
@@ -1124,9 +1132,28 @@ export class StripeWebhookService {
       }
 
       // Last write: a retry can now tell this session's change from a second
-      // paid session's.
-      const marked = await this.repository.markPaymentApplied(session.id);
-      if (isFailure(marked)) throw new Error('payment apply marker failed');
+      // paid session's. The marker write takes the subscription lock, checks the
+      // claim and writes `applied_at` in one locked transaction, so a takeover
+      // past the stale window cannot interleave between the check and the
+      // write. A session that already applied has its marker, so re-writing it
+      // adds nothing.
+      if (!thisApplied) {
+        const marked = await this.repository.markPlanChangeApplied(subscriptionId, session.id);
+        if (isFailure(marked)) throw new Error('plan change apply marker failed');
+        if (!marked.data) {
+          // The takeover may have applied this very target and only the marker
+          // is missing; a retry claims again and finishes the write. A refund
+          // here would pay back a change that is live.
+          if (await this.isTargetPriceLive(subscriptionId, targetPriceId)) {
+            throw new Error('plan change claim lost after the target went live');
+          }
+          return this.refundPlanChange(session, {
+            eventId: input.eventId,
+            subscriptionId,
+            reason: 'claim_lost',
+          });
+        }
+      }
 
       // A mirror write that was ignored (a duplicate guard or a newer snapshot)
       // applied no entitlement, so reconcile must not report it as activated.
@@ -1174,6 +1201,16 @@ export class StripeWebhookService {
     const parsed = Date.parse(sessionPeriodEnd);
     if (Number.isNaN(parsed)) return true;
     return Math.floor(parsed / 1000) !== livePeriodEnd;
+  }
+
+  /**
+   * Whether the provider currently bills this session's target price. A read
+   * failure propagates so the delivery retries instead of refunding a change
+   * that may already be live.
+   */
+  private async isTargetPriceLive(subscriptionId: string, targetPriceId: string): Promise<boolean> {
+    const live = await this.client.subscriptions.retrieve(subscriptionId);
+    return dbRows(live.items.data).at(0)?.price.id === targetPriceId;
   }
 
   /**

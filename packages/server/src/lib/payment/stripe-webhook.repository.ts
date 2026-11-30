@@ -266,17 +266,21 @@ export interface StripeWebhookRepository {
   /** Mark the one-off payment of a seat-increase Checkout Session refunded. */
   markPaymentRefunded(stripeCheckoutSessionId: string): Promise<ServiceResult<void>>;
   /**
-   * Mark the one-off payment of a plan-upgrade Checkout Session as applied to
-   * its subscription. The completion writes it last, so a retry can tell "this
-   * session already applied" from "the local write failed before it applied".
-   */
-  markPaymentApplied(stripeCheckoutSessionId: string): Promise<ServiceResult<void>>;
-  /**
    * The plan-change Checkout Sessions whose price update already applied for
    * this subscription. A second paid session must be refunded instead of
    * re-applying a change another session already owns.
    */
   findAppliedCheckoutSessions(stripeSubscriptionId: string): Promise<ServiceResult<string[]>>;
+  /**
+   * Mark the plan-change payment applied only while this session still holds
+   * the subscription's claim. One locked statement in the database, so a
+   * takeover cannot interleave between the claim check and the marker write.
+   * `false` means the claim moved to another session and nothing was written.
+   */
+  markPlanChangeApplied(
+    stripeSubscriptionId: string,
+    checkoutSessionId: string,
+  ): Promise<ServiceResult<boolean>>;
   /**
    * Take the per-subscription completion claim: only the delivery that holds it
    * may move the provider. A null, own, or older-than-`staleBefore` claim is
@@ -874,8 +878,19 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
     return this.payments.markRefunded(stripeCheckoutSessionId);
   }
 
-  async markPaymentApplied(stripeCheckoutSessionId: string): Promise<ServiceResult<void>> {
-    return this.payments.markApplied(stripeCheckoutSessionId);
+  async markPlanChangeApplied(
+    stripeSubscriptionId: string,
+    checkoutSessionId: string,
+  ): Promise<ServiceResult<boolean>> {
+    const supabase = this.createAdminClient();
+    const { data, error } = await supabase.rpc('mark_plan_change_applied', {
+      p_subscription_id: stripeSubscriptionId,
+      p_session_id: checkoutSessionId,
+    });
+
+    if (error) return toDbFailure(error);
+    if (typeof data !== 'boolean') return failure('INTERNAL_SERVER');
+    return success(data);
   }
 
   async findAppliedCheckoutSessions(

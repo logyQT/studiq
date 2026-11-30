@@ -2936,6 +2936,10 @@ export type Database = {
         };
         Returns: number;
       };
+      mark_plan_change_applied: {
+        Args: { p_session_id: string; p_subscription_id: string };
+        Returns: boolean;
+      };
       migrate_org_role_permission_names: { Args: Record<PropertyKey, never>; Returns: undefined };
       org_report_recipient: { Args: { p_organization_id: string }; Returns: string };
       question_bank_counts: {
