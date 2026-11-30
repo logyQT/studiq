@@ -182,7 +182,9 @@ function toolResultLabel(toolName: string, output: unknown): string {
     case 'generate_flashcards':
       return `📇 Generated ${countOf(o?.flashcards)} flashcards`;
     case 'generate_notes':
-      return `📝 Wrote notes with ${countOf(o?.sections)} sections`;
+      return o?.type === 'error'
+        ? '❌ The notes could not be written'
+        : `📝 Wrote notes with ${countOf(o?.sections)} sections`;
     default:
       return `🏁 ${toolName} completed`;
   }
