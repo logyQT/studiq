@@ -915,7 +915,7 @@ describe('StripePaymentGateway', () => {
           customer: 'cus_1',
           line_items: [{ price: 'price_delta_1000', quantity: 1 }],
           success_url:
-            'https://studiq.test/billing/success?session_id={CHECKOUT_SESSION_ID}&kind=plan_change&plan_id=pro',
+            'https://studiq.test/billing/success?session_id={CHECKOUT_SESSION_ID}&kind=plan_change&plan_id=pro&scope=personal',
           cancel_url: 'https://studiq.test/app/billing?checkout=canceled',
         }),
         { idempotencyKey: 'change-key' },
@@ -943,6 +943,30 @@ describe('StripePaymentGateway', () => {
         }),
         { idempotencyKey: 'studiq-plan-delta-price:test:pro:1000' },
       );
+    });
+
+    it('sends a personal manager to the personal billing page, not the org dashboard', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(subscriptionFixture());
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        previewInvoice({ amount_due: 1000 }),
+      );
+      vi.mocked(client.prices.list).mockResolvedValueOnce(
+        asJson<Stripe.ApiList<Stripe.Price>>({ data: [] }),
+      );
+      vi.mocked(client.prices.create).mockResolvedValueOnce(
+        asJson<Stripe.Price>({ id: 'price_delta_1000' }),
+      );
+
+      await gateway.changePlan({
+        ...changePlanInput,
+        owner: { type: 'user', userId: 'u-1', accountType: AccountType.MANAGER },
+      });
+
+      // `billingPath(MANAGER)` is `/manage/billing`; a personal change belongs
+      // on the own-subscription surface, and its return carries the scope.
+      const [params] = firstCall(vi.mocked(client.checkout.sessions.create));
+      expect(params.success_url).toContain('&scope=personal');
+      expect(params.cancel_url).toBe('https://studiq.test/app/billing?checkout=canceled');
     });
 
     it('applies a credit-covered difference with always_invoice and no session', async () => {

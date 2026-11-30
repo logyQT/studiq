@@ -51,14 +51,14 @@
 
 ### Design decisions made here (not operator policy)
 
-| #   | Decision                                                 | Rationale                                                                                                                                                                                                                                                                                                                                   |
-| --- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| X1  | **Create subscriptions in `billing_mode: classic`**      | Flexible mode is the API default since `2025-09-30.clover` and **never resets the billing cycle anchor**. D5 requires a real anchor reset, which only works in classic mode. Set it explicitly at Checkout (`subscription_data.billing_mode.type = 'classic'`). Flexible → classic migration is impossible, but classic is fully supported. |
-| X2  | **Read period dates from `subscription.items.data[]`**   | Top-level `current_period_start/end` were removed by `2025-03-31.basil`.                                                                                                                                                                                                                                                                    |
-| X3  | **Node runtime for the webhook route**                   | `stripe.webhooks.constructEvent` is synchronous on Node; `constructEventAsync` is only needed on Edge/Workers. Pin `export const runtime = 'nodejs'`.                                                                                                                                                                                       |
-| X4  | **Pin the API version in code**                          | `apiVersion: '2026-10-28.endive'` (verified current on 2026-10-30). Never let the SDK default change silently. Record `event.api_version` and warn on mismatch.                                                                                                                                                                             |
-| X5  | **Plan switching is an app endpoint, not portal**        | The portal cannot reset the billing cycle. `POST /api/v1/billing/change-plan` calls `subscriptions.update` directly.                                                                                                                                                                                                                        |
-| X6  | **Success page reconciles, webhook stays authoritative** | A user can land on `success_url` before the webhook. `POST /api/v1/billing/reconcile` verifies the session belongs to the caller and runs the same idempotent activation path.                                                                                                                                                              |
+| #   | Decision                                                                                   | Rationale                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| --- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| X1  | **Create subscriptions in `billing_mode: classic`** — **superseded for upgrades by #1610** | Flexible mode is the API default since `2025-09-30.clover` and **never resets the billing cycle anchor**. D5 required a real anchor reset, which only works in classic mode. **#1610 replaced that upgrade design**: the period is kept and only the prorated difference is charged in a one-off Checkout Session. Classic mode still applies to the first purchase; see [1610-plan-change-checkout.md](./1610-plan-change-checkout.md). |
+| X2  | **Read period dates from `subscription.items.data[]`**                                     | Top-level `current_period_start/end` were removed by `2025-03-31.basil`.                                                                                                                                                                                                                                                                                                                                                                 |
+| X3  | **Node runtime for the webhook route**                                                     | `stripe.webhooks.constructEvent` is synchronous on Node; `constructEventAsync` is only needed on Edge/Workers. Pin `export const runtime = 'nodejs'`.                                                                                                                                                                                                                                                                                    |
+| X4  | **Pin the API version in code**                                                            | `apiVersion: '2026-10-28.endive'` (verified current on 2026-10-30). Never let the SDK default change silently. Record `event.api_version` and warn on mismatch.                                                                                                                                                                                                                                                                          |
+| X5  | **Plan switching is an app endpoint, not portal**                                          | The portal cannot reset the billing cycle. `POST /api/v1/billing/change-plan` calls `subscriptions.update` directly.                                                                                                                                                                                                                                                                                                                     |
+| X6  | **Success page reconciles, webhook stays authoritative**                                   | A user can land on `success_url` before the webhook. `POST /api/v1/billing/reconcile` verifies the session belongs to the caller and runs the same idempotent activation path.                                                                                                                                                                                                                                                           |
 
 ### Assumptions (flagged, not blocking)
 
@@ -241,6 +241,8 @@ sequenceDiagram
     participant DB as Supabase
     participant S as Stripe
     participant W as webhook
+
+    Note over U,W: The upgrade branch below is historical. #1610 keeps the period<br/>and charges the prorated difference in a one-off Checkout Session —<br/>see 1610-plan-change-checkout.md.
 
     U->>API: {planKey:"pro"} (current "spark")
     API->>B: changePlan()
@@ -858,7 +860,7 @@ await stripe.checkout.sessions.create(
     },
     subscription_data: {
       metadata: {/* the same five fields */},
-      billing_mode: { type: 'classic' }, // X1 — required for the upgrade anchor reset
+      billing_mode: { type: 'classic' }, // X1 — first purchase; upgrade anchor reset superseded by #1610
     },
     success_url:
       `${siteUrl}/billing/success?session_id={CHECKOUT_SESSION_ID}&plan_id=${planKey}` +
@@ -885,7 +887,7 @@ Notes:
 - `expires_at` is a pure function of the same 30-minute idempotency bucket (plus a 60 s margin), so every retry sends identical parameters and Stripe does not reject the reused key. The value is always comfortably above the 30-minute minimum and below the 24-hour maximum.
 - No `payment_method_types` allow-list: use Stripe's dynamic payment methods so SCA/3DS and local methods work. Managed Payments also forbids `payment_method_configuration` / `adaptive_pricing` overrides (Adaptive Pricing is always on).
 - Managed Payments requires an eligible **product tax code** (`STRIPE_PRODUCT_TAX_CODE`, applied by the bootstrap) and a Dashboard enablement. Tax-inclusive display comes from `Price.tax_behavior = 'inclusive'`, not from a session parameter.
-- `billing_mode.classic` is set explicitly. It is the one non-obvious parameter in the whole design; without it, D5 breaks (anchor never resets).
+- `billing_mode.classic` is set explicitly for the first purchase. It keeps the subscription on the classic engine; the **upgrade anchor reset is superseded by [#1610](./1610-plan-change-checkout.md)**, which keeps the period and charges only the prorated difference.
 
 ### 5.5 Duplicate-click / double-subscription protection
 

@@ -238,15 +238,22 @@ async function retireSupersededDeltaPrices(
  * an idempotency key for 24 h only, so before creating a refund the payment
  * intent is read: an amount already refunded means a retry after that window
  * must not refund again.
+ *
+ * `scope` only names the log events: the seat path keeps its
+ * `billing.pool_quantity_refund_*` keys and the plan path reports
+ * `billing.plan_change_refund_*`, so an alert can tell the two flows apart. The
+ * refund idempotency key is the same for both (one payment, one refund).
  */
 export async function refundDeltaPayment(input: {
   client: StripeClient;
   session: Pick<Stripe.Checkout.Session, 'id' | 'payment_intent'>;
+  scope?: 'pool_quantity' | 'plan_change';
 }): Promise<{ outcome: 'refunded' } | { outcome: 'failed'; paymentIntentId: string }> {
   const { client, session } = input;
+  const scope = input.scope ?? 'pool_quantity';
   const paymentIntentId = idOf(session.payment_intent);
   if (!paymentIntentId) {
-    logError('billing.pool_quantity_refund_missing_intent', { sessionId: session.id });
+    logError(`billing.${scope}_refund_missing_intent`, { sessionId: session.id });
     return { outcome: 'failed', paymentIntentId: '' };
   }
 
@@ -257,7 +264,7 @@ export async function refundDeltaPayment(input: {
         ? await client.charges.retrieve(intent.latest_charge)
         : intent.latest_charge;
     if (charge && charge.amount_refunded > 0) {
-      log('billing.pool_quantity_refund_already', {
+      log(`billing.${scope}_refund_already`, {
         sessionId: session.id,
         paymentIntentId,
       });
@@ -265,7 +272,7 @@ export async function refundDeltaPayment(input: {
     }
   } catch (error) {
     // The idempotency key still protects a retry inside its window.
-    logWarn('billing.pool_quantity_refund_intent_read_failed', {
+    logWarn(`billing.${scope}_refund_intent_read_failed`, {
       sessionId: session.id,
       message: errorMessage(error),
     });
@@ -278,7 +285,7 @@ export async function refundDeltaPayment(input: {
     );
     return { outcome: 'refunded' };
   } catch (error) {
-    logError('billing.pool_quantity_refund_failed', {
+    logError(`billing.${scope}_refund_failed`, {
       sessionId: session.id,
       paymentIntentId,
       message: errorMessage(error),

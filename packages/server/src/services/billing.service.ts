@@ -833,13 +833,16 @@ export class BillingService {
    * Verify a Checkout Session belongs to the caller and ask the gateway to run
    * the same idempotent activation path as `checkout.session.completed` (#662
    * X6). The entitlement write stays inside `EntitlementService`; this method
-   * never writes one itself.
+   * never writes one itself. `personal` selects the caller's own owner exactly
+   * as the other billing actions do, so a personal plan change still reconciles
+   * when the caller has an active organization.
    */
   async reconcileCheckout(
     ctx: RequestContext,
     sessionId: string,
+    personal = false,
   ): Promise<ServiceResult<ReconcileCheckoutResult>> {
-    const prepared = await this.prepareProviderAction(ctx);
+    const prepared = await this.prepareProviderAction(ctx, personal);
     if (isFailure(prepared)) return prepared;
 
     return this.gateway.reconcileCheckout({ owner: prepared.data, sessionId });

@@ -3,7 +3,7 @@ import type Stripe from 'stripe';
 import { error as logError, warn as logWarn } from '@studiq/server/lib/log';
 import { isRecord, readString } from '@studiq/server/lib/record';
 import { wrapService } from '@studiq/server/lib/observability';
-import { billingPath } from '@studiq/server/lib/payment/billing-paths';
+import { billingPath, personalBillingPath } from '@studiq/server/lib/payment/billing-paths';
 import { checkoutExpiresAt } from '@studiq/server/lib/payment/checkout-timing';
 import {
   checkoutSessionResult,
@@ -452,7 +452,10 @@ export class StripePaymentGateway implements PaymentGateway {
    * - A credit balance covering the difference (`amountDue <= 0`) is consumed
    *   by applying with `always_invoice`.
    * - A positive difference below the minimum cannot be collected by Checkout,
-   *   so `create_prorations` rides it on the next invoice.
+   *   so `create_prorations` rides it on the next invoice. Trade-off: Stripe
+   *   cannot charge under PLN 2.00 in a one-off session, so the residual is an
+   *   unpaid line until that invoice — a cancellation before it drops the
+   *   residual, and the change is then applied for free.
    */
   private async applyPlanUpgrade(
     input: ChangePlanInput,
@@ -543,6 +546,11 @@ export class StripePaymentGateway implements PaymentGateway {
     if (isFailure(priced)) return priced;
 
     const orgParam = input.owner.type === 'org' ? `&org_id=${input.owner.orgId}` : '';
+    // A personal change by a manager reads `/app/billing`, not the organization
+    // dashboard; the scope also tells the reconciler to resolve the own row.
+    const personalPath =
+      input.owner.type === 'user' ? personalBillingPath(input.owner.accountType) : null;
+    const scopeParam = personalPath ? '&scope=personal' : '';
     const metadata = {
       ...ownerMetadata(input.owner),
       // The target key, so the completion and the success page agree on what
@@ -565,8 +573,8 @@ export class StripePaymentGateway implements PaymentGateway {
       metadata,
       successUrl: `${this.siteUrl()}/billing/success?session_id={CHECKOUT_SESSION_ID}&kind=plan_change&plan_id=${encodeURIComponent(
         input.targetPlanKey,
-      )}${orgParam}`,
-      cancelUrl: `${this.siteUrl()}${billingPath(input.owner.accountType)}?checkout=canceled`,
+      )}${orgParam}${scopeParam}`,
+      cancelUrl: `${this.siteUrl()}${personalPath ?? billingPath(input.owner.accountType)}?checkout=canceled`,
       // The change-plan request carries no locale; the app's default is Polish,
       // as it is for every provider call that does not receive one.
       locale: 'pl',

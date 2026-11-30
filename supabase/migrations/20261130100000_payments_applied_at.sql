@@ -20,6 +20,13 @@
 alter table public.payments
   add column applied_at timestamptz;
 
+-- The completion looks up applied sessions by subscription when it decides
+-- whether a second paid session lost the race, so keep that lookup small: only
+-- rows that applied are ever read.
+create index payments_subscription_applied_idx
+  on public.payments (stripe_subscription_id)
+  where applied_at is not null;
+
 -- ==========================================================
 -- Closing guard (R26): the column exists with the right type, a client role
 -- cannot write it, and the service role still can. Behaviour lives in
@@ -47,5 +54,14 @@ begin
   end if;
   if not has_column_privilege('authenticated', 'public.payments', 'applied_at', 'SELECT') then
     raise exception 'guard: authenticated lost payments.applied_at SELECT';
+  end if;
+
+  if not exists (
+    select 1
+    from pg_indexes
+    where schemaname = 'public'
+      and indexname = 'payments_subscription_applied_idx'
+  ) then
+    raise exception 'guard: payments_subscription_applied_idx is missing';
   end if;
 end $$;

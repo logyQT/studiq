@@ -48,6 +48,9 @@ function BillingSuccessContent() {
   // A plan upgrade returns with `kind=plan_change`; the page names the plan
   // change instead of a new subscription.
   const isPlanChange = searchParams.get('kind')?.trim() === 'plan_change';
+  // A personal plan change by a caller with an active organization must
+  // reconcile the own subscription; the gateway puts the literal in the URL.
+  const personalScope = searchParams.get('scope')?.trim() === 'personal';
 
   const [state, setState] = useState<SuccessState>(sessionId ? 'processing' : 'redirecting');
   const [subscription, setSubscription] = useState<BillingSubscriptionView | null>(null);
@@ -100,7 +103,7 @@ function BillingSuccessContent() {
         reconcile: async () => {
           reconciled = await apiPost<{ refunded?: boolean; refundFailed?: boolean }>(
             '/api/v1/billing/reconcile',
-            { sessionId },
+            { sessionId, ...(personalScope ? { scope: 'personal' as const } : {}) },
           );
           return reconciled;
         },
@@ -138,7 +141,7 @@ function BillingSuccessContent() {
       cancelled = true;
       if (sleepTimer !== undefined) clearTimeout(sleepTimer);
     };
-  }, [sessionId, orgId, isAuthLoading, router, purchasedPlanKey, queryClient]);
+  }, [sessionId, orgId, isAuthLoading, router, purchasedPlanKey, personalScope, queryClient]);
 
   if (isAuthLoading) {
     return (
@@ -163,7 +166,9 @@ function BillingSuccessContent() {
       ? t('plan_processing_title')
       : t('processing_title')
     : isTimeout
-      ? t('timeout_title')
+      ? isPlanChange
+        ? t('plan_timeout_title')
+        : t('timeout_title')
       : isRefunded
         ? t('refunded_title')
         : isRefundFailed
@@ -179,7 +184,9 @@ function BillingSuccessContent() {
       ? t('plan_processing_description')
       : t('processing_description')
     : isTimeout
-      ? t('timeout_description')
+      ? isPlanChange
+        ? t('plan_timeout_description')
+        : t('timeout_description')
       : isRefunded
         ? t('refunded_description')
         : isRefundFailed
