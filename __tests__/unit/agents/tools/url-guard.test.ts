@@ -68,6 +68,33 @@ describe('assertSafeExternalUrl', () => {
     expect(lookupMock).not.toHaveBeenCalled();
   });
 
+  describe('IPv4-mapped IPv6 literals', () => {
+    it.each([
+      ['dotted loopback', 'http://[::ffff:127.0.0.1]:8898/internal'],
+      ['hex loopback', 'http://[::ffff:7f00:1]:8898/internal'],
+      ['uppercase hex loopback', 'http://[::FFFF:7F00:1]:8898/internal'],
+      ['dotted metadata', 'http://[::ffff:169.254.169.254]/latest/meta-data/'],
+      ['hex metadata', 'http://[::ffff:a9fe:a9fe]/latest/meta-data/'],
+      ['dotted private 10/8', 'http://[::ffff:10.0.0.1]:8898/internal'],
+      ['full form loopback', 'http://[0:0:0:0:0:ffff:127.0.0.1]:8898/internal'],
+    ])('rejects the %s form without a DNS lookup', async (_label, url) => {
+      await expect(assertSafeExternalUrl(url)).rejects.toThrow('private/internal address');
+      expect(lookupMock).not.toHaveBeenCalled();
+    });
+
+    it('rejects a DNS answer that is a mapped private address in hex form', async () => {
+      lookupMock.mockResolvedValue([{ address: '::ffff:a9fe:a9fe', family: 6 }]);
+      await expect(assertSafeExternalUrl('https://mapped.example.com/')).rejects.toThrow(
+        'private/internal address',
+      );
+    });
+
+    it('allows a mapped public address', async () => {
+      await expect(assertSafeExternalUrl('http://[::ffff:8.8.8.8]/')).resolves.toBeUndefined();
+      expect(lookupMock).not.toHaveBeenCalled();
+    });
+  });
+
   it('resolves a hostname via DNS and allows it when the address is public', async () => {
     lookupMock.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
     await expect(assertSafeExternalUrl('https://example.com/article')).resolves.toBeUndefined();
