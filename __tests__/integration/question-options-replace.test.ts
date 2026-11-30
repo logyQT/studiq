@@ -111,6 +111,11 @@ describe('replace_question_options (#1647)', () => {
     return data.version;
   }
 
+  async function setStatus(status: 'open' | 'deleted') {
+    const { error } = await service.from('questions').update({ status }).eq('id', questionId);
+    if (error) throw new Error(error.message);
+  }
+
   function replace(client: SupabaseClient<Database>, options: Json) {
     return client.rpc('replace_question_options', {
       p_question_id: questionId,
@@ -219,6 +224,18 @@ describe('replace_question_options (#1647)', () => {
 
     expect(error?.message).toContain('permission denied for function');
     expect(await contents()).toEqual(['old-a', 'old-b']);
+  });
+
+  it('refuses the author of a deleted question', async () => {
+    await setStatus('deleted');
+    try {
+      const { error } = await replace(authorClient, []);
+
+      expect(error?.code).toBe('42501');
+      expect(await contents()).toEqual(['old-a', 'old-b']);
+    } finally {
+      await setStatus('open');
+    }
   });
 
   // Without the check, `NULL` deletes every option and inserts none.
