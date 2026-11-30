@@ -1,4 +1,4 @@
-import { assertSafeExternalUrl } from '@studiq/server/agents/tools/generic/url-guard';
+import { safeFetchText } from '@studiq/server/agents/tools/generic/safe-fetch';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { z } from '@studiq/server/lib/zod';
@@ -19,8 +19,7 @@ export const webfetchTool = tool({
       data: { url },
     });
     try {
-      await assertSafeExternalUrl(url);
-      const res = await fetch(url);
+      const res = await safeFetchText(url);
       if (!res.ok) {
         return {
           content: '',
@@ -29,8 +28,7 @@ export const webfetchTool = tool({
           length: 0,
         };
       }
-      const content = await res.text();
-      return { content, url, length: content.length };
+      return { content: res.content, url, length: res.content.length, truncated: res.truncated };
     } catch (error) {
       return {
         content: '',

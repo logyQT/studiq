@@ -24,20 +24,21 @@ The route stores `{ conversationId, requestContext }` in `AsyncLocalStorage` for
 
 ### Key files
 
-| File                                                    | Role                                                             |
-| ------------------------------------------------------- | ---------------------------------------------------------------- |
-| `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`    | Entry point: auth, entitlement, rate limit, budget, `streamText` |
-| `packages/server/src/agents/system.ts`                  | Agent Q system prompt                                            |
-| `packages/server/src/agents/tools/generic/*.tool.ts`    | The seven registered tools                                       |
-| `packages/server/src/agents/tools/generic/url-guard.ts` | SSRF guard used by `webfetch`                                    |
-| `packages/server/src/ai/model.ts`                       | The single chat model and the `x-opencode-session` header        |
-| `packages/server/src/lib/conversation-context.ts`       | `AsyncLocalStorage` for conversation id and `RequestContext`     |
-| `packages/server/src/lib/trace-queue.ts`                | Fire-and-forget trace write                                      |
-| `packages/server/src/services/agent-trace.service.ts`   | Trace storage in SQLite (`.dev/traces.db`)                       |
-| `packages/server/src/lib/entitlements.ts`               | `requireEntitlement()`                                           |
-| `packages/server/src/services/limits.ts`                | Daily token budget: `getUsage`, `trackTokenUsage`                |
-| `apps/web/src/hooks/use-ai-chat.ts`                     | Client hook: `useChat`, transport, part-to-transcript mapping    |
-| `apps/web/src/components/ai/`                           | Chat screen, flashcard block, question block, tool-call block    |
+| File                                                     | Role                                                                      |
+| -------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`     | Entry point: auth, entitlement, rate limit, budget, `streamText`          |
+| `packages/server/src/agents/system.ts`                   | Agent Q system prompt                                                     |
+| `packages/server/src/agents/tools/generic/*.tool.ts`     | The seven registered tools                                                |
+| `packages/server/src/agents/tools/generic/url-guard.ts`  | SSRF guard used by `webfetch`                                             |
+| `packages/server/src/agents/tools/generic/safe-fetch.ts` | Guarded GET for the tools that read the web: redirects, timeout, size cap |
+| `packages/server/src/ai/model.ts`                        | The single chat model and the `x-opencode-session` header                 |
+| `packages/server/src/lib/conversation-context.ts`        | `AsyncLocalStorage` for conversation id and `RequestContext`              |
+| `packages/server/src/lib/trace-queue.ts`                 | Fire-and-forget trace write                                               |
+| `packages/server/src/services/agent-trace.service.ts`    | Trace storage in SQLite (`.dev/traces.db`)                                |
+| `packages/server/src/lib/entitlements.ts`                | `requireEntitlement()`                                                    |
+| `packages/server/src/services/limits.ts`                 | Daily token budget: `getUsage`, `trackTokenUsage`                         |
+| `apps/web/src/hooks/use-ai-chat.ts`                      | Client hook: `useChat`, transport, part-to-transcript mapping             |
+| `apps/web/src/components/ai/`                            | Chat screen, flashcard block, question block, tool-call block             |
 
 ---
 
@@ -49,7 +50,7 @@ The chat route registers these seven tools:
 | --------------------- | ------------------------------------------------------------------------- | --------------- |
 | `ask_user`            | Returns a question object with optional options. Stops the stream.        | Trace row       |
 | `fetch_material`      | Calls `generateText()` with `GENERATE_MATERIAL_PROMPT` to create content. | Nested LLM call |
-| `webfetch`            | Checks the URL with `assertSafeExternalUrl()`, then fetches it.           | Outbound HTTP   |
+| `webfetch`            | Fetches the URL through `safeFetchText()` (guarded, bounded).             | Outbound HTTP   |
 | `extract_concepts`    | Returns the `terms` array that the model supplies in the tool input.      | Trace row       |
 | `evaluate_quality`    | No-op placeholder: always returns `{ passed: true }`.                     | Trace row       |
 | `generate_flashcards` | Validates cards with `parseFlashcards()` and returns them.                | Trace row       |
@@ -129,6 +130,8 @@ The account type is not a gate. Access is the `ai.chat` entitlement, so no perso
 | Account access                     | Gated by the `ai.chat` entitlement, not by account type.                                     |
 
 `webfetch` resolves DNS itself and fails closed when resolution fails. It blocks a public hostname that resolves to a private address. There is no domain allowlist.
+
+`safeFetchText()` (`safe-fetch.ts`) is the fetch behind it and behind any tool that reads the web. It follows redirects itself (`redirect: 'manual'`, at most five) and runs every hop through `assertSafeExternalUrl()`, so a public URL that redirects to `169.254.169.254` or to a host that resolves to a private address is refused before it is requested. The whole exchange, body included, is bounded to ten seconds, and the body is cut at 512 KB (`truncated: true` in the result) instead of being buffered whole.
 
 ### Architectural constraints
 
