@@ -128,14 +128,25 @@ test.describe('AI chat slash commands (#1150)', () => {
     });
     const input = page.getByPlaceholder(t('AiChatPage.input_placeholder'));
 
+    // With every command listed, the arrows move the highlight and Tab picks what is highlighted:
+    // the first option is /explain, so one ArrowDown lands on the second, /summary.
     await input.fill('/');
     await expect(explainOption(page)).toBeVisible();
+    await expect(explainOption(page)).toHaveAttribute('aria-selected', 'true');
+    await input.press('ArrowDown');
+    await expect(page.getByRole('option', { name: /\/summary/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await input.press('ArrowUp');
+    await expect(explainOption(page)).toHaveAttribute('aria-selected', 'true');
     await input.press('ArrowDown');
     await input.press('Tab');
-    await expect(input).toHaveValue('/explain ');
+    await expect(input).toHaveValue('/summary ');
     await expect(menu(page)).toHaveCount(0);
     await expect(input).toBeFocused();
 
+    // A prefix that names one command: Enter picks it instead of sending.
     await input.fill('/ex');
     await input.press('Enter');
     await expect(input).toHaveValue('/explain ');
