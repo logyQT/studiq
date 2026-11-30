@@ -105,9 +105,11 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
 - `unit` / `integration` — gated on `scope.app`.
 - `stripe-sandbox` — the dedicated Stripe test account (#1636). It runs only
   when `STRIPE_SANDBOX_ENABLED` is `true` and the run is scheduled/manual, the
-  PR carries the `payments` label, or the diff touches
-  `packages/server/src/lib/payment/`. It is **not** a required context, so an
-  ordinary PR never waits for Stripe.
+  PR carries the `payments` label, or the diff touches the payment surface:
+  `packages/server/src/lib/payment/**`, `services/stripe-webhook.service.ts`,
+  `services/billing.service.ts`, `controllers/stripe*`, `controllers/billing*`,
+  `apps/web/src/components/checkout/**`, or the suite itself. It is **not** a
+  required context, so an ordinary PR never waits for Stripe.
 - `qa-suite` — one runner per shard from `scope.qa_shards`; the `qa-suite-gate`
   job reports the required `qa-suite` context over the shards that ran.
 - `ai-suite` — the QA cases that need a model (`__tests__/qa/AI`), run against
@@ -133,26 +135,44 @@ mock driver.
 ### Trigger and account
 
 - Repository variable `STRIPE_SANDBOX_ENABLED=true` turns the job on. It is
-  consent, not a secret.
+  consent, not a secret. When it is on and the secret is empty, the job **fails**
+  with an explicit message: a rotated secret must not pass as a green skip.
 - The job runs on `schedule`, `workflow_dispatch`, a PR labelled `payments`, or
-  a PR that changes `packages/server/src/lib/payment/**`.
-- The secret is `STRIPE_SANDBOX_SECRET_KEY` (Actions → Secrets → Secrets). The
-  suite accepts only a full `sk_test_...` secret key; a live key, a restricted
-  key or a publishable key fails loudly.
+  a PR that changes the payment surface (`packages/server/src/lib/payment/**`,
+  the Stripe webhook and billing services, the Stripe/billing controllers, the
+  checkout component, or `__tests__/stripe/**`).
+- The secret is `STRIPE_SANDBOX_SECRET_KEY` (Actions → Secrets → Secrets). It is
+  passed only to the steps that read it. The suite accepts only a full
+  `sk_test_...` secret key; a live key, a restricted `rk_test_...` key or a
+  publishable key fails loudly.
 - Optional variables: `STRIPE_SANDBOX_PRODUCT_TAX_CODE` (the Managed Payments
   product tax code), `STRIPE_SANDBOX_PORTAL_CONFIGURATION_ID` (the app's boot
   check; a `bpc_...` placeholder is enough for the canary), and
-  `STRIPE_SANDBOX_BROWSER=true` to run the hosted-page canary.
-- Without the secret every spec in `__tests__/stripe/` skips, so the job cannot
-  fail an ordinary PR that has no Stripe account.
+  `STRIPE_SANDBOX_BROWSER=true` to run the hosted-page canary. With the browser
+  flag on, `STRIPE_SANDBOX_APP_URL` is required (the job fails without it) and
+  must equal the app's own site URL, because Stripe returns the browser there.
+- The canary uses two namespaces: `STRIPE_SANDBOX_*` configures the test (the
+  key, the opt-in, the app URL); `STRIPE_*` configures the app it drives
+  (`PAYMENT_DRIVER=stripe`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
+  `STRIPE_PORTAL_CONFIGURATION_ID`). The job maps the sandbox secret into both.
+- You can run the suite locally without the secret: every spec in
+  `__tests__/stripe/` skips. In CI the validation step above refuses that state
+  when `STRIPE_SANDBOX_ENABLED` is on, so a missing secret cannot pass as a
+  green skip.
 
 The suite's `ensureSandboxCatalog` is idempotent: it finds a Product by its
 `studiq_plan_key` metadata and a Price by its lookup key, and creates only what
 the catalog is missing. The account invariant then fails the run when the active
-Products or monthly Prices do not match `subscription_plans`, including an extra
-Product someone added by hand.
+Products or the active Prices on those Products do not match
+`subscription_plans`, including an extra Product someone added by hand (named by
+id and name) or an extra yearly/one-off Price (named by id and lookup key). An
+empty catalogue fails too, so two empty sets cannot pass as "no drift".
 
-Provision the account once, from a checkout with the local stack and catalog:
+Provision the account once, from a checkout with the local stack and catalog.
+`STRIPE_PRODUCT_TAX_CODE` and `STRIPE_PRODUCT_TAX_CODE_CONFIRMED=1` are
+**required** for this write run, test mode included: Managed Payments needs an
+eligible product tax code, and Stripe does not expose the eligible flag, so the
+confirmation is the only proof.
 
 ```bash
 STRIPE_SECRET_KEY="$STRIPE_SANDBOX_SECRET_KEY" \
@@ -163,7 +183,11 @@ bun scripts/stripe-bootstrap.ts
 ```
 
 Copy the printed `STRIPE_PORTAL_CONFIGURATION_ID=bpc_...` into the repository
-variable. The suite reuses the Products and Prices on every later run.
+variable. The suite reuses the Products and Prices on every later run. It does
+not require the tax code: it only refreshes what the script already created, and
+a null code never clears an existing classification. A Product the suite itself
+creates on an empty account would carry no tax code, which is why the account is
+provisioned once with the script.
 
 ### Run locally
 
@@ -176,7 +200,7 @@ STRIPE_SANDBOX_SECRET_KEY=sk_test_... bun run test:stripe:sandbox
 #   STRIPE_WEBHOOK_SECRET=whsec_local_canary \
 #   STRIPE_PORTAL_CONFIGURATION_ID=bpc_sandbox_local \
 #   APP_ENV=test bun run env:ensure --profile web
-STRIPE_SANDBOX_BROWSER=1 STRIPE_SANDBOX_SECRET_KEY=sk_test_... \
+STRIPE_SANDBOX_BROWSER=true STRIPE_SANDBOX_SECRET_KEY=sk_test_... \
   STRIPE_SANDBOX_APP_URL=http://localhost:3000 \
   bun run test:stripe:browser
 ```
@@ -187,9 +211,14 @@ subscription; cleanup expires open Checkout Sessions, cancels the subscription
 and deletes the test-clock customer. Products and Prices stay: they are the
 catalog, and the account invariant guards them.
 
-The browser canary is the only automated payment on Stripe's hosted page. It is
-not part of `bun run test:e2e`; it has its own Playwright config
-(`__tests__/stripe/playwright.stripe.config.ts`).
+The browser canary is the only automated payment on Stripe's hosted page. It
+seeds a paid subscription ("Plus"), chooses the next plan ("Pro") on
+`/app/billing`, pays the prorated difference on the hosted page with the test
+card, and asserts the plan moved, the period start did not move, one delta
+`payments` row names the session, and its one-off invoice is paid. It is not part
+of `bun run test:e2e`; it has its own Playwright config
+(`__tests__/stripe/playwright.stripe.config.ts`) and refuses a run with no app
+URL (`STRIPE_SANDBOX_APP_URL`, else the repository's e2e resolution).
 
 ## Changed-file checks
 
@@ -370,6 +399,7 @@ Variables are plaintext and **not masked**. Never put a secret in this tab.
 | `PR_SIZE_LIMIT`                          | `400`           | Reviewable-line budget passed to `scripts/pr-triage.ts` as `--limit`. Positive integer; set `300` to tighten. |
 | `STRIPE_SANDBOX_ENABLED`                 | unset (`false`) | Opt in to the dedicated Stripe sandbox job. Must be the literal string `true`.                                |
 | `STRIPE_SANDBOX_BROWSER`                 | unset (`false`) | Also run the one hosted Checkout browser canary. Must be the literal string `true`.                           |
+| `STRIPE_SANDBOX_APP_URL`                 | unset           | The app the browser canary drives, and its site URL. Required when `STRIPE_SANDBOX_BROWSER=true`.             |
 | `STRIPE_SANDBOX_PRODUCT_TAX_CODE`        | unset           | Managed Payments product tax code passed to the suite's idempotent bootstrap.                                 |
 | `STRIPE_SANDBOX_PORTAL_CONFIGURATION_ID` | unset           | A `bpc_...` value for the browser canary's app boot check.                                                    |
 

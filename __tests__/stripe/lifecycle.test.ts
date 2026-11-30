@@ -17,8 +17,11 @@ import {
   createSandboxStripe,
   ensureSandboxCatalog,
   paidPersonalPlans,
+  resetSandboxBilling,
   SANDBOX_SKIP_REASON,
   sandboxEnabled,
+  sandboxPaymentRows,
+  sandboxProfilePlan,
   sandboxSecretKey,
 } from '#test/stripe/sandbox';
 
@@ -27,11 +30,12 @@ import {
  *
  * Each case owns a test clock, a customer and one subscription. The first
  * invoice is paid by the customer's default test card, so "purchase" is a real
- * charge. The upgrade path is completed through `reconcileCheckout` with the
- * session Stripe created and a real paid PaymentIntent, because the hosted
- * Checkout page cannot be completed through the API; the browser canary covers
- * that page. Every case replays the resulting Stripe events through the real
- * signed webhook service.
+ * charge. The upgrade path is completed through `reconcileCheckout`, because the
+ * hosted Checkout page cannot be completed through the API: the test confirms a
+ * real PaymentIntent and supplies the session's paid marker and one-off invoice.
+ * That completion is a local-path test, not proof of Stripe's session state; the
+ * browser canary pays the hosted page itself. Every case replays the resulting
+ * Stripe events through the real signed webhook service.
  *
  * Cleanup is part of the contract: an open Checkout Session is expired, the
  * subscription is cancelled and the test-clock customer is deleted, so the
@@ -88,7 +92,9 @@ function objectId(value: string | { id: string } | null | undefined): string | n
 }
 
 describe.skipIf(!sandboxEnabled)(
-  `Stripe subscription lifecycle against the sandbox account (${SANDBOX_SKIP_REASON})`,
+  sandboxEnabled
+    ? 'Stripe subscription lifecycle against the sandbox account'
+    : `Stripe subscription lifecycle against the sandbox account (${SANDBOX_SKIP_REASON})`,
   () => {
     let stripe: Stripe;
     let service: ReturnType<typeof createSandboxService>;
@@ -154,12 +160,17 @@ describe.skipIf(!sandboxEnabled)(
 
     afterAll(async () => {
       // `beforeAll` creates both. A failure before that leaves nothing to clean
-      // up, and the original failure is the one that matters.
+      // up, and the original failure is the one that matters. A reset failure
+      // must not skip the user delete, so each step is independent.
       try {
         await resetBilling();
+      } catch {
+        // The user delete below still runs.
+      }
+      try {
         await service.auth.admin.deleteUser(user.id);
       } catch {
-        // Best effort: the suite already failed before it owned a user.
+        // The suite already failed before it owned a user.
       }
     });
 
@@ -179,20 +190,11 @@ describe.skipIf(!sandboxEnabled)(
     }
 
     async function resetBilling() {
-      await service.from('payments').delete().eq('user_id', user.id);
-      await service.from('billing_subscriptions').delete().eq('user_id', user.id);
-      await service.from('billing_customers').delete().eq('user_id', user.id);
-      await service.from('profiles').update({ personal_plan_key: 'free' }).eq('id', user.id);
+      await resetSandboxBilling(service, user.id);
     }
 
     async function profilePlan(): Promise<string | null> {
-      const { data, error } = await service
-        .from('profiles')
-        .select('personal_plan_key')
-        .eq('id', user.id)
-        .single();
-      if (error) throw new Error(error.message);
-      return data.personal_plan_key;
+      return sandboxProfilePlan(service, user.id);
     }
 
     async function mirrorRow(stripeSubscriptionId: string) {
@@ -206,13 +208,7 @@ describe.skipIf(!sandboxEnabled)(
     }
 
     async function paymentRows() {
-      const { data, error } = await service
-        .from('payments')
-        .select('stripe_invoice_id, stripe_checkout_session_id, amount, provider, status')
-        .eq('user_id', user.id)
-        .order('paid_at', { ascending: true });
-      if (error) throw new Error(error.message);
-      return dbRows(data);
+      return sandboxPaymentRows(service, user.id);
     }
 
     async function subscriptionInvoices(subscriptionId: string): Promise<Stripe.Invoice[]> {
@@ -336,14 +332,21 @@ describe.skipIf(!sandboxEnabled)(
 
     /**
      * A paid `mode: 'payment'` Checkout Session cannot be completed through the
-     * API, so the canary covers the hosted page. Here the session Stripe
-     * created is kept, and a real test-mode PaymentIntent is confirmed for its
-     * amount; only the session's paid marker is supplied by the test. The
-     * refund path then sees a real charge.
+     * API, so only the hosted page can make Stripe mark one paid.
+     *
+     * This helper does not do that, and does not prove Stripe's session state.
+     * It confirms a real test-mode PaymentIntent for the session's amount and
+     * returns a copy of the session whose `payment_status: 'paid'` and
+     * `payment_intent` are supplied by the test. When `withInvoice` is true it
+     * also creates a real one-off invoice for the same amount and marks it paid
+     * out of band, then names it on the copy, because Stripe creates the
+     * session's own invoice only when the hosted page completes it. The browser
+     * canary covers the session Stripe completes itself.
      */
     async function payDeltaSession(
       session: Stripe.Checkout.Session,
       customerId: string,
+      withInvoice = false,
     ): Promise<Stripe.Checkout.Session> {
       if (typeof session.amount_total !== 'number' || session.amount_total <= 0) {
         throw new Error(`session ${session.id} has no payable amount`);
@@ -359,11 +362,44 @@ describe.skipIf(!sandboxEnabled)(
         metadata: { studiq_sandbox_session: session.id },
       });
 
+      const invoice = withInvoice ? await supplyPaidInvoice(session, customerId) : null;
+
       return asJson<Stripe.Checkout.Session>({
         ...session,
         payment_status: 'paid',
         payment_intent: intent.id,
+        ...(invoice ? { invoice: invoice.id } : {}),
       });
+    }
+
+    /**
+     * A real one-off invoice for the delta amount, paid out of band. Stripe
+     * creates the session's invoice at hosted completion, which the API cannot
+     * drive; this stands in for that document so the history row's
+     * `stripe_invoice_id` names a retrievable paid invoice.
+     */
+    async function supplyPaidInvoice(
+      session: Stripe.Checkout.Session,
+      customerId: string,
+    ): Promise<Stripe.Invoice> {
+      const amount = session.amount_total;
+      if (typeof amount !== 'number' || amount <= 0) {
+        throw new Error(`session ${session.id} has no invoice amount`);
+      }
+      const draft = await stripe.invoices.create({
+        customer: customerId,
+        auto_advance: false,
+        metadata: { studiq_sandbox_session: session.id },
+      });
+      await stripe.invoiceItems.create({
+        customer: customerId,
+        invoice: draft.id,
+        amount,
+        currency: session.currency ?? 'pln',
+        description: 'Sandbox plan upgrade delta',
+      });
+      await stripe.invoices.finalizeInvoice(draft.id);
+      return stripe.invoices.pay(draft.id, { paid_out_of_band: true });
     }
 
     async function cleanupFixture(fixture: {
@@ -468,7 +504,7 @@ describe.skipIf(!sandboxEnabled)(
 
         const session = await stripe.checkout.sessions.retrieve(sessionId);
         expect(session.amount_total).toBe(preview.data.amountDue);
-        const paidSession = await payDeltaSession(session, fixture.customer.id);
+        const paidSession = await payDeltaSession(session, fixture.customer.id, true);
 
         const completion = await webhookService.reconcileCheckout(paidSession);
         expect(completion.success, JSON.stringify(completion)).toBe(true);
@@ -488,6 +524,23 @@ describe.skipIf(!sandboxEnabled)(
 
         expect(await profilePlan()).toBe(lastPlan.key);
         expect((await mirrorRow(fixture.subscription.id)).plan_key).toBe(lastPlan.key);
+
+        // One history row for the delta, keyed by the session, naming the paid
+        // one-off invoice for the same amount the preview quoted.
+        const deltaRows = (await paymentRows()).filter(
+          (row) => row.stripe_checkout_session_id === sessionId,
+        );
+        expect(deltaRows).toHaveLength(1);
+        expect(deltaRows[0]).toMatchObject({
+          amount: preview.data.amountDue,
+          provider: 'stripe',
+          status: 'paid',
+        });
+        const deltaInvoiceId = deltaRows[0]?.stripe_invoice_id;
+        expect(deltaInvoiceId, 'the delta payment names a one-off invoice').toBeTruthy();
+        const deltaInvoice = await stripe.invoices.retrieve(deltaInvoiceId!);
+        expect(deltaInvoice.status).toBe('paid');
+        expect(deltaInvoice.amount_paid).toBe(preview.data.amountDue);
 
         const applyCalls = updateCalls.filter(
           (call) =>
@@ -641,6 +694,10 @@ describe.skipIf(!sandboxEnabled)(
         if (!intentId) throw new Error('paid session has no PaymentIntent');
         const intent = await stripe.paymentIntents.retrieve(intentId);
         expect(intent.amount_refunded).toBe(intent.amount);
+        // A retry must not refund the same payment twice.
+        const refunds = await stripe.refunds.list({ payment_intent: intentId, limit: 10 });
+        expect(refunds.data).toHaveLength(1);
+        expect(refunds.data[0]?.amount).toBe(intent.amount);
 
         const live = await stripe.subscriptions.retrieve(fixture.subscription.id);
         expect(live.items.data[0]?.price.id).toBe(fencePrice.id);

@@ -1,58 +1,102 @@
 import { expect, test } from '@playwright/test';
+// eslint-disable-next-line import/no-named-as-default -- stripe's default export is the Stripe class; the rule sees the `Stripe` namespace.
+import type Stripe from 'stripe';
 import { asJson } from '#test/helpers/json';
-import { createTestUser, type TestUserFixture } from '#test/helpers/test-user';
 import {
+  cleanupSandboxSeed,
   createSandboxService,
   createSandboxStripe,
+  createSandboxUser,
   ensureSandboxCatalog,
   paidPersonalPlans,
-  resolveSandboxSecretKey,
+  resetSandboxBilling,
   SANDBOX_SKIP_REASON,
+  type SandboxSeed,
+  type SandboxUser,
+  sandboxEnabled,
+  sandboxPaymentRows,
+  sandboxProfilePlan,
+  sandboxSecretKey,
+  seedSandboxSubscription,
 } from '#test/stripe/sandbox';
 
 /**
  * One browser canary for the hosted Checkout page (#1636).
  *
  * This is the only automated run that pays Stripe's hosted page. It is opt-in
- * twice: `STRIPE_SANDBOX_BROWSER=1` and the sandbox secret. The app must already
- * be served with `PAYMENT_DRIVER=stripe` and the same key; the sandbox CI job
- * starts that server.
+ * twice: `STRIPE_SANDBOX_BROWSER=true` and the sandbox secret. The app must
+ * already be served with `PAYMENT_DRIVER=stripe` and the same key; the sandbox
+ * CI job starts that server, and `global-setup.ts` refuses a run that names no
+ * app.
+ *
+ * It seeds an existing paid subscription ("Plus"), then pays only the prorated
+ * difference for the next plan ("Pro") through the same billing page a customer
+ * uses. The webhook cannot reach a local app, so the success page's reconcile is
+ * the activation path this canary proves.
  *
  * The mock driver stays on the e2e and QA suites. This spec never runs there:
  * it is a separate Playwright config over `__tests__/stripe/browser`.
  */
 
 const password = 'StripeBrowser1636!';
-const secretKey = process.env.STRIPE_SANDBOX_SECRET_KEY ? resolveSandboxSecretKey() : null;
-const enabled = process.env.STRIPE_SANDBOX_BROWSER === '1' && secretKey !== null;
+const enabled = process.env.STRIPE_SANDBOX_BROWSER === 'true' && sandboxEnabled;
 const describeCanary = enabled ? test.describe : test.describe.skip;
+const suiteTitle = 'Stripe hosted Checkout canary';
+const skipReason = sandboxEnabled
+  ? 'STRIPE_SANDBOX_BROWSER is not true; the hosted Checkout canary is skipped'
+  : SANDBOX_SKIP_REASON;
 
-function objectId(value: string | { id: string } | null | undefined): string | null {
-  if (!value) return null;
-  return typeof value === 'string' ? value : value.id;
+/** The delta Session this run started, found by its customer when the URL lost it. */
+async function canarySession(
+  stripe: Stripe,
+  seed: SandboxSeed | undefined,
+  userId: string | undefined,
+  sessionId: string | null,
+): Promise<Stripe.Checkout.Session | null> {
+  if (sessionId) return stripe.checkout.sessions.retrieve(sessionId);
+  if (!seed) return null;
+  const sessions = await stripe.checkout.sessions.list({ customer: seed.customerId, limit: 10 });
+  return sessions.data.find((session) => session.metadata?.studiq_user_id === userId) ?? null;
 }
 
-describeCanary(`Stripe hosted Checkout canary (${SANDBOX_SKIP_REASON})`, () => {
-  test('pays the hosted page and the app moves to the bought plan', async ({ page }) => {
-    test.setTimeout(180_000);
+describeCanary(enabled ? suiteTitle : `${suiteTitle} (${skipReason})`, () => {
+  test('pays the plan difference on the hosted page and the app moves to Pro', async ({ page }) => {
+    test.setTimeout(240_000);
 
-    const stripe = createSandboxStripe(secretKey!);
+    const appUrl = test.info().project.use.baseURL;
+    if (!appUrl) throw new Error('the canary has no baseURL; run it through its Playwright config');
+
+    const stripe = createSandboxStripe(sandboxSecretKey!);
     const service = createSandboxService();
     const catalog = await ensureSandboxCatalog({
       stripe,
       service,
       taxCode: process.env.STRIPE_PRODUCT_TAX_CODE?.trim() || null,
     });
-    const plan = paidPersonalPlans(catalog.plans)[0];
-    if (!plan) throw new Error('the sandbox account has no paid personal plan');
+    const plans = paidPersonalPlans(catalog.plans).flatMap((plan) => {
+      const priceId = catalog.priceByPlan.get(plan.key);
+      return priceId
+        ? [{ key: plan.key, name: plan.name, priceId, amount: plan.priceMonthly ?? 0 }]
+        : [];
+    });
+    const target = plans.find((plan) => plan.key === 'pro');
+    if (!target) throw new Error('the sandbox catalog has no `pro` personal plan');
+    // "Plus" is the paid plan just below Pro, as the plan-change design uses it.
+    const plus = plans.filter((plan) => plan.amount < target.amount).at(-1);
+    if (!plus) throw new Error('the sandbox catalog has no paid personal plan below Pro');
 
-    let user: TestUserFixture | undefined;
-    let paidSessionId: string | null = null;
-    let subscriptionId: string | null = null;
-    let customerId: string | null = null;
+    let user: SandboxUser | undefined;
+    let seed: SandboxSeed | undefined;
+    let sessionId: string | null = null;
 
     try {
-      user = await createTestUser({ role: 'student', password });
+      user = await createSandboxUser(password);
+      seed = await seedSandboxSubscription({
+        stripe,
+        service,
+        userId: user.id,
+        plan: plus,
+      });
 
       const login = await page.request.post('/api/v1/auth/login', {
         data: { email: user.email, password: user.password },
@@ -60,15 +104,18 @@ describeCanary(`Stripe hosted Checkout canary (${SANDBOX_SKIP_REASON})`, () => {
       });
       expect(login.ok(), `login ${user.email}: ${login.status()}`).toBe(true);
 
-      const host = new URL(process.env.STRIPE_SANDBOX_APP_URL ?? 'http://localhost:3000').hostname;
-      await page
-        .context()
-        .addCookies([{ name: 'NEXT_LOCALE', value: 'pl', domain: host, path: '/' }]);
+      await page.context().addCookies([{ name: 'NEXT_LOCALE', value: 'en', url: appUrl }]);
+      await page.goto('/app/billing');
 
-      // The app's stripe-mode checkout entry starts the hosted session on mount.
-      await page.goto(`/checkout?plan_id=${plan.key}`);
-      await page.waitForURL(/checkout\.stripe\.com/, { timeout: 30_000 });
+      // Choose Pro from the billing card's plan alternatives and confirm the
+      // server's preview; nothing is charged before the dialog's confirm.
+      await page.getByRole('button', { name: target.name }).click();
+      const dialog = page.getByRole('dialog');
+      const confirm = dialog.getByRole('button', { name: 'Pay and switch' });
+      await expect(confirm, 'the upgrade preview resolved').toBeVisible({ timeout: 30_000 });
+      await confirm.click();
 
+      await page.waitForURL(/checkout\.stripe\.com/, { timeout: 60_000 });
       await page.locator('#cardNumber').fill('4242424242424242');
       await page.locator('#cardExpiry').fill('1230');
       await page.locator('#cardCvc').fill('123');
@@ -80,44 +127,69 @@ describeCanary(`Stripe hosted Checkout canary (${SANDBOX_SKIP_REASON})`, () => {
       }
       await page.locator('button[type="submit"]').first().click();
 
-      await page.waitForURL(/\/billing\/success(\?|$)/, { timeout: 60_000 }).catch(() => undefined);
+      await page.waitForURL(/\/billing\/success(\?|$)/, { timeout: 90_000 });
+      sessionId = new URL(page.url()).searchParams.get('session_id');
+      if (!sessionId) sessionId = (await canarySession(stripe, seed, user.id, null))?.id ?? null;
+      expect(sessionId, 'the canary found the delta Checkout Session').toBeTruthy();
 
-      // The success page reconciles the session; a webhook cannot reach a local
-      // app, so the reconcile call is the activation path this canary proves.
-      await page.waitForURL(/\/billing\/success|\/dashboard/, { timeout: 30_000 });
-      let sessionId = new URL(page.url()).searchParams.get('session_id');
-      if (!sessionId) {
-        // The page may already have redirected to the dashboard; the API still
-        // holds the completed session for this customer.
-        const sessions = await stripe.checkout.sessions.list({ limit: 10 });
-        const completed = sessions.data.find(
-          (session) =>
-            session.status === 'complete' && session.metadata?.studiq_user_id === user!.id,
-        );
-        sessionId = completed?.id ?? null;
-      }
-      expect(sessionId, 'the canary found the completed Checkout Session').toBeTruthy();
-      paidSessionId = sessionId;
+      // The success page reconciles before it shows the result; poll the same
+      // authority read the billing page uses until the plan is Pro.
+      await expect
+        .poll(
+          async () => {
+            const response = await page.request.get('/api/v1/me/personal-plan');
+            if (response.status() !== 200) return null;
+            const body = asJson<{ data: { key: string } }>(await response.json());
+            return body.data.key;
+          },
+          { timeout: 90_000, intervals: [1_000, 2_000, 3_000] },
+        )
+        .toBe('pro');
+      expect(await sandboxProfilePlan(service, user.id)).toBe('pro');
 
       const session = await stripe.checkout.sessions.retrieve(sessionId!);
       expect(session.payment_status, 'the hosted page took the test payment').toBe('paid');
-      expect(session.amount_total).toBe(plan.priceMonthly);
-      customerId = objectId(session.customer);
-      subscriptionId = objectId(session.subscription);
+      if (typeof session.amount_total !== 'number') throw new Error('the session has no amount');
 
-      const planResponse = await page.request.get('/api/v1/me/personal-plan');
-      expect(planResponse.status(), 'GET /api/v1/me/personal-plan').toBe(200);
-      const body = asJson<{ data: { key: string } }>(await planResponse.json());
-      expect(body.data.key, 'the app moved to the bought plan').toBe(plan.key);
+      const after = await stripe.subscriptions.retrieve(seed.subscriptionId);
+      expect(after.items.data[0]?.price.id).toBe(target.priceId);
+      // Only the difference was paid: a proration or an anchor would move the
+      // renewal.
+      expect(after.items.data[0]?.current_period_start).toBe(seed.periodStart);
+
+      const deltaRows = (await sandboxPaymentRows(service, user.id)).filter(
+        (row) => row.stripe_checkout_session_id === sessionId,
+      );
+      expect(deltaRows).toHaveLength(1);
+      expect(deltaRows[0]).toMatchObject({
+        provider: 'stripe',
+        status: 'paid',
+        amount: session.amount_total,
+      });
+      const invoiceId = deltaRows[0]?.stripe_invoice_id;
+      expect(invoiceId, 'the delta payment names its one-off invoice').toBeTruthy();
+      const invoice = await stripe.invoices.retrieve(invoiceId!);
+      expect(invoice.status).toBe('paid');
+      expect(invoice.amount_paid).toBe(session.amount_total);
     } finally {
+      // Retrieve the session even when a later assertion failed: an open one
+      // would keep the subscription and the customer alive.
+      const session = await canarySession(stripe, seed, user?.id, sessionId).catch(() => null);
+      if (session?.status === 'open') {
+        await stripe.checkout.sessions.expire(session.id).catch(() => {});
+      }
+      if (seed) await cleanupSandboxSeed(stripe, seed);
       if (user) {
-        await service.from('payments').delete().eq('user_id', user.id);
-        await service.from('billing_subscriptions').delete().eq('user_id', user.id);
-        await service.from('billing_customers').delete().eq('user_id', user.id);
-        if (paidSessionId) await stripe.checkout.sessions.expire(paidSessionId).catch(() => {});
-        if (subscriptionId) await stripe.subscriptions.cancel(subscriptionId).catch(() => {});
-        if (customerId) await stripe.customers.del(customerId).catch(() => {});
-        await service.auth.admin.deleteUser(user.id).catch(() => {});
+        try {
+          await resetSandboxBilling(service, user.id);
+        } catch {
+          // The user delete below must still run.
+        }
+        try {
+          await service.auth.admin.deleteUser(user.id);
+        } catch {
+          // Best effort: the case already failed.
+        }
       }
     }
   });

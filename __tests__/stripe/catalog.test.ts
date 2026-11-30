@@ -7,7 +7,7 @@ import {
   createSandboxStripe,
   ensureSandboxCatalog,
   listActiveProducts,
-  listStudiqMonthlyPrices,
+  listStudiqPrices,
   SANDBOX_SKIP_REASON,
   type SandboxCatalog,
   sandboxEnabled,
@@ -23,7 +23,11 @@ import {
  * therefore compares the *whole* active catalog in Stripe with
  * `subscription_plans`, not only the plans it happens to use.
  */
-describe.skipIf(!sandboxEnabled)(`Stripe sandbox account (${SANDBOX_SKIP_REASON})`, () => {
+const suiteTitle = sandboxEnabled
+  ? 'Stripe sandbox account'
+  : `Stripe sandbox account (${SANDBOX_SKIP_REASON})`;
+
+describe.skipIf(!sandboxEnabled)(suiteTitle, () => {
   let stripe: Stripe;
   let catalog: SandboxCatalog;
 
@@ -35,35 +39,63 @@ describe.skipIf(!sandboxEnabled)(`Stripe sandbox account (${SANDBOX_SKIP_REASON}
       service: createSandboxService(),
       taxCode: process.env.STRIPE_PRODUCT_TAX_CODE?.trim() || null,
     });
+    // Every comparison below is a set equality, and two empty sets are equal.
+    // An empty catalogue must fail here instead of passing as "no drift".
+    if (catalog.rows.length === 0) {
+      throw new Error('the sandbox catalog names no paid plan; check subscription_plans');
+    }
   }, 120_000);
 
   it('holds exactly one active Product per catalog plan', async () => {
+    expect(catalog.rows.length).toBeGreaterThan(0);
     const products = await listActiveProducts(stripe);
     const expectedKeys = catalog.rows.map((row) => row.planKey).toSorted();
     const productKeys = products.map((product) => product.metadata.studiq_plan_key).toSorted();
-
     // An extra active Product is drift even when this suite never buys it: the
-    // account must describe the catalog and nothing else.
-    expect(products).toHaveLength(catalog.rows.length);
+    // account must describe the catalog and nothing else. Name it, so the
+    // failure says which Product someone added by hand.
+    const extra = products
+      .filter((product) => !expectedKeys.includes(product.metadata.studiq_plan_key))
+      .map((product) => `${product.id} (${product.name})`);
+    expect(extra, 'active Products the catalog does not name').toEqual([]);
     expect(productKeys).toEqual(expectedKeys);
     expect(products.every((product) => !product.livemode)).toBe(true);
   });
 
-  it('holds one monthly PLN Price per plan by lookup key', async () => {
-    const [products, prices] = await Promise.all([
-      listActiveProducts(stripe),
-      listStudiqMonthlyPrices(stripe),
-    ]);
+  it('holds exactly the catalog Prices on the StudiQ Products', async () => {
+    const products = await listActiveProducts(stripe);
+    const prices = await listStudiqPrices(stripe, products);
     const productByPlan = new Map(
       products.map((product) => [product.metadata.studiq_plan_key, product]),
     );
-    const lookupKeys = prices.map((price) => price.lookup_key);
 
-    expect(prices).toHaveLength(catalog.rows.length);
+    // Every active Price on a StudiQ Product is visible here, so an extra
+    // monthly, yearly or one-off Price outside the catalog fails the run. The
+    // suite's own one-off delta Prices are the only exception; they carry the
+    // delta metadata the checkout writes.
+    const recurring = prices.filter((price) => price.type === 'recurring');
+    const expectedLookupKeys = catalog.rows.map((row) => row.lookupKey);
+    const unexpectedRecurring = recurring
+      .filter((price) => !price.lookup_key || !expectedLookupKeys.includes(price.lookup_key))
+      .map((price) => `${price.id} (${price.lookup_key ?? 'no lookup key'})`);
+    expect(unexpectedRecurring, 'recurring Prices the catalog does not name').toEqual([]);
+    expect(recurring).toHaveLength(catalog.rows.length);
+
+    const unexpectedOneOff = prices
+      .filter(
+        (price) =>
+          price.type === 'one_time' &&
+          price.metadata.studiq_plan_delta === undefined &&
+          price.metadata.studiq_seat_delta === undefined,
+      )
+      .map((price) => `${price.id} (${price.lookup_key ?? 'no lookup key'})`);
+    expect(unexpectedOneOff, 'one-off Prices that are not a delta').toEqual([]);
+
+    const lookupKeys = recurring.map((price) => price.lookup_key);
     expect(new Set(lookupKeys).size).toBe(lookupKeys.length);
 
     for (const row of catalog.rows) {
-      const price = prices.find((candidate) => candidate.lookup_key === row.lookupKey);
+      const price = recurring.find((candidate) => candidate.lookup_key === row.lookupKey);
       expect(price, `missing price for ${row.planKey}`).toBeDefined();
       expect(price!.currency).toBe(row.currency);
       expect(price!.unit_amount).toBe(row.unitAmount);

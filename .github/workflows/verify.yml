@@ -113,7 +113,10 @@ jobs:
           echo "app=true" >> "$GITHUB_OUTPUT"
           # The Stripe sandbox job is never required and is gated on the
           # repository variable as well; this only narrows a PR to the payment
-          # surface it can actually change. Schedule/dispatch runs it.
+          # surface it can actually change. Schedule/dispatch runs it. The
+          # surface includes the webhook/completion path and the billing page's
+          # checkout component: a regression there breaks the money path just
+          # as surely as one in lib/payment.
           if [ -z "$base" ]; then
             echo "payments=true" >> "$GITHUB_OUTPUT"
           fi
@@ -123,7 +126,7 @@ jobs:
             # app/QA filters below never see only one side of a rename.
             changed=$(git diff --no-renames --name-only "origin/$base...HEAD")
             echo "changed files:"; echo "$changed"
-            if grep -q '^packages/server/src/lib/payment/' <<< "$changed"; then
+            if grep -qE '^(packages/server/src/lib/payment/|packages/server/src/services/stripe-webhook\.service\.ts|packages/server/src/services/billing\.service\.ts|packages/server/src/controllers/stripe[^/]*\.ts|packages/server/src/controllers/billing[^/]*\.ts|apps/web/src/components/checkout/|__tests__/stripe/|vitest\.stripe\.config\.ts)' <<< "$changed"; then
               echo "payments=true" >> "$GITHUB_OUTPUT"
             else
               echo "payments=false" >> "$GITHUB_OUTPUT"
@@ -534,8 +537,9 @@ jobs:
 
   # Dedicated Stripe sandbox suite (#1636). Not a required context: it runs only
   # when the repository variable is on *and* the change is on the payment
-  # surface (or the run is scheduled/manual). A fork PR without the secret skips
-  # it, and `skipped` is not a failure.
+  # surface (or the run is scheduled/manual). A fork PR without the repository
+  # variable never starts the job; when the variable is on, a missing secret
+  # fails the job instead of skipping every spec.
   #
   # The suite uses its own account. `STRIPE_SECRET_KEY` is deliberately not read
   # here: the dedicated secret is the only key this job passes.
@@ -553,10 +557,34 @@ jobs:
       APP_ENV: test
       PAYMENT_DRIVER: stripe
       OTEL_SDK_DISABLED: 'true'
-      STRIPE_SANDBOX_SECRET_KEY: ${{ secrets.STRIPE_SANDBOX_SECRET_KEY }}
-      STRIPE_PRODUCT_TAX_CODE: ${{ vars.STRIPE_SANDBOX_PRODUCT_TAX_CODE }}
     steps:
       - uses: actions/checkout@v7
+
+      - name: Validate the sandbox configuration
+        # `STRIPE_SANDBOX_ENABLED=true` is a promise that this job can run. A
+        # rotated or deleted secret must fail here, not skip every spec and
+        # report a green job.
+        env:
+          STRIPE_SANDBOX_SECRET_KEY: ${{ secrets.STRIPE_SANDBOX_SECRET_KEY }}
+          STRIPE_SANDBOX_BROWSER: ${{ vars.STRIPE_SANDBOX_BROWSER }}
+          STRIPE_SANDBOX_APP_URL: ${{ vars.STRIPE_SANDBOX_APP_URL }}
+        run: |
+          if [ -z "$STRIPE_SANDBOX_SECRET_KEY" ]; then
+            echo "::error::STRIPE_SANDBOX_ENABLED is true but the STRIPE_SANDBOX_SECRET_KEY secret is empty. Add the secret, or unset STRIPE_SANDBOX_ENABLED."
+            exit 1
+          fi
+          case "$STRIPE_SANDBOX_BROWSER" in
+            ''|false|true) ;;
+            *)
+              echo "::error::STRIPE_SANDBOX_BROWSER must be the literal string true or false (or unset); got '$STRIPE_SANDBOX_BROWSER'."
+              exit 1
+              ;;
+          esac
+          if [ "$STRIPE_SANDBOX_BROWSER" = 'true' ] && [ -z "$STRIPE_SANDBOX_APP_URL" ]; then
+            echo "::error::STRIPE_SANDBOX_BROWSER is true but STRIPE_SANDBOX_APP_URL is empty. Set it to the app the canary drives."
+            exit 1
+          fi
+
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -593,8 +621,11 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Stripe sandbox suite
-        # The suite skips every spec when the secret is absent; the job's
-        # variable is the opt-in, so a missing secret is a skip, not a failure.
+        # The validation step proved the secret is non-empty, so the suite
+        # cannot pass as a skip here.
+        env:
+          STRIPE_SANDBOX_SECRET_KEY: ${{ secrets.STRIPE_SANDBOX_SECRET_KEY }}
+          STRIPE_PRODUCT_TAX_CODE: ${{ vars.STRIPE_SANDBOX_PRODUCT_TAX_CODE }}
         run: bunx vitest run --config vitest.stripe.config.ts
 
       - name: Install Chromium (browser canary)
@@ -608,11 +639,16 @@ jobs:
       - name: Hosted Checkout browser canary
         # The one real hosted-page payment. It needs the app served with the
         # sandbox key; webhooks cannot reach a local server, so the success page
-        # reconcile is the activation path it proves.
+        # reconcile is the activation path it proves. Two namespaces meet here:
+        # `STRIPE_SANDBOX_*` configures the test, `STRIPE_*` configures the app.
         if: vars.STRIPE_SANDBOX_BROWSER == 'true'
         env:
-          STRIPE_SANDBOX_BROWSER: '1'
-          STRIPE_SANDBOX_APP_URL: http://localhost:3000
+          STRIPE_SANDBOX_BROWSER: 'true'
+          # Must equal the app's own site URL, because Stripe returns the browser
+          # to it after payment.
+          STRIPE_SANDBOX_APP_URL: ${{ vars.STRIPE_SANDBOX_APP_URL }}
+          STRIPE_SANDBOX_SECRET_KEY: ${{ secrets.STRIPE_SANDBOX_SECRET_KEY }}
+          STRIPE_PRODUCT_TAX_CODE: ${{ vars.STRIPE_SANDBOX_PRODUCT_TAX_CODE }}
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SANDBOX_SECRET_KEY }}
           STRIPE_WEBHOOK_SECRET: whsec_stripe_sandbox_browser_canary
           STRIPE_PORTAL_CONFIGURATION_ID: ${{ vars.STRIPE_SANDBOX_PORTAL_CONFIGURATION_ID || 'bpc_sandbox_browser_canary' }}
