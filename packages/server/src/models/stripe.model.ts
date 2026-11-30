@@ -24,7 +24,9 @@ export const CreateCheckoutSessionSchema = registry.register(
  * caller identity is checked against `ctx.userId`, never trusted from here.
  *
  * `kind: 'pool'` is a seat-pool purchase (#1511): `quantity` is then required
- * and is the number of paid seats. A plan completion omits both.
+ * and is the number of paid seats. `kind: 'pool_quantity'` is the paid seat
+ * increase the mock Checkout form completes (#1511 PR4): it names the pool and
+ * the paid count the increase moves to. A plan completion omits them.
  */
 export const MockWebhookEventSchema = registry.register(
   'MockWebhookEventRequest',
@@ -35,8 +37,14 @@ export const MockWebhookEventSchema = registry.register(
       plan_id: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
       user_id: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
       org_id: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
-      kind: z.literal('pool').optional(),
+      kind: z.enum(['pool', 'pool_quantity']).optional(),
       quantity: z
+        .number({ error: ValidationErrorCode.NUMBER })
+        .int({ error: ValidationErrorCode.INTEGER })
+        .positive({ error: ValidationErrorCode.POSITIVE_NUMBER })
+        .optional(),
+      pool_id: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
+      target_quantity: z
         .number({ error: ValidationErrorCode.NUMBER })
         .int({ error: ValidationErrorCode.INTEGER })
         .positive({ error: ValidationErrorCode.POSITIVE_NUMBER })
@@ -45,5 +53,11 @@ export const MockWebhookEventSchema = registry.register(
     .refine((data) => data.kind !== 'pool' || data.quantity !== undefined, {
       error: ValidationErrorCode.REQUIRED,
       path: ['quantity'],
-    }),
+    })
+    .refine(
+      (data) =>
+        data.kind !== 'pool_quantity' ||
+        (data.pool_id !== undefined && data.target_quantity !== undefined),
+      { error: ValidationErrorCode.REQUIRED, path: ['target_quantity'] },
+    ),
 );

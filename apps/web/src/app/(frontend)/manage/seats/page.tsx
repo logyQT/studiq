@@ -1,5 +1,10 @@
 'use client';
 
+import type {
+  ChangePlanPreview,
+  ChangeQuantityResult,
+} from '@studiq/server/lib/payment/payment-gateway';
+import { AI_TOKENS_LIMIT_KEY, LIMIT_WINDOWS } from '@studiq/server/lib/limit-windows';
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
 import {
   Alert,
@@ -39,23 +44,40 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { ScheduledSeatReductions } from '@/components/manage/scheduled-seat-reductions';
 import { SeatPoolsTable } from '@/components/manage/seat-pools-table';
+import {
+  PlanChangeDialog,
+  type PlanChangePreviewState,
+} from '@/components/billing/plan-change-dialog';
 import { FOCUS_RING } from '@/components/shared/focus-ring';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
 import { useOrgs, type OrgMembership } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
-import { ApiError, apiDelete, apiGet, apiPost } from '@/lib/api';
+import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api';
 import { formatDate } from '@/lib/datetime';
 import { formatPlanPrice } from '@/lib/landing-pricing';
 import { formatLimitValue } from '@/lib/pricing-ladders';
 import { invalidateAuthority } from '@/lib/query-cache';
+import { seatRefusal, type SeatRefusal } from '@/lib/seats';
 
 interface Pool {
   id: string;
   planKey: string;
   total: number;
   assigned: number;
+  /** What the provider bills today; `total` is the product truth. */
+  quantity: number;
+  /** F10 refuses a quantity change on a cancelling subscription. */
+  cancelAtPeriodEnd: boolean;
+  /** The paid count that matches the assignments, or `null` for no change. */
+  rightSizeTarget: number | null;
+  /** The provider bills fewer seats than are assigned. */
+  overAssigned: boolean;
+  /** A reduction scheduled for `pendingQuantityAt`. */
+  pendingQuantity: number | null;
+  pendingQuantityAt: string | null;
 }
 
 interface Member {
@@ -73,6 +95,10 @@ interface Assignment {
   userEmail: string;
   userFullName: string | null;
   assignedAt: string;
+  tokensToday: number;
+  tokensThisMonth: number;
+  /** The seat plan's own daily token quota; `null` when it defines none. */
+  quota: number | null;
 }
 
 /**
@@ -107,8 +133,9 @@ function ManageSeatsContent() {
   // provisional `false` until `/me/permissions` resolves, so a roster-only role
   // never sees a control the API would refuse.
   const canManageSeats = permission('org.seat.manage');
-  // Buying seats changes money, so it is `org.billing.manage` only.
-  const canBuySeats = permission('org.billing.manage');
+  // Buying seats and changing the paid count both change money, so they are
+  // `org.billing.manage` only; `org.seat.manage` assigns and releases.
+  const canBillSeats = permission('org.billing.manage');
   const {
     data: licencePlans,
     isLoading: licencePlansLoading,
@@ -129,10 +156,16 @@ function ManageSeatsContent() {
   const [selectedPoolId, setSelectedPoolId] = useState('');
   const [assigning, setAssigning] = useState(false);
   const [unassigning, setUnassigning] = useState<string | null>(null);
-  const [seatsFull, setSeatsFull] = useState(false);
+  const [seatsFull, setSeatsFull] = useState<SeatRefusal | null>(null);
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [buyingPlan, setBuyingPlan] = useState<string | null>(null);
-  const [purchaseNotice, setPurchaseNotice] = useState<'error' | 'pending' | null>(null);
+  const [purchaseNotice, setPurchaseNotice] = useState<
+    'error' | 'pending' | 'refunded' | 'refund_failed' | 'canceled' | null
+  >(null);
+  const [resizePool, setResizePool] = useState<Pool | null>(null);
+  const [resizeTarget, setResizeTarget] = useState(0);
+  const [resizePreview, setResizePreview] = useState<PlanChangePreviewState | null>(null);
+  const [resizing, setResizing] = useState(false);
 
   const loadData = useCallback(() => {
     setLoading(true);
@@ -156,18 +189,22 @@ function ManageSeatsContent() {
   const sessionId = searchParams.get('session_id')?.trim() || null;
   const purchasedOrgId = searchParams.get('org_id')?.trim() || null;
   const purchased = searchParams.get('purchased');
+  const checkoutCanceled = searchParams.get('checkout') === 'canceled';
 
-  // The provider returns here after a hosted Checkout (`session_id`) and the
-  // mock form returns with `purchased=pool`. Reconcile once, re-read the pools,
-  // drop the authority caches and clear the query so a refresh cannot repeat it.
+  // A paid hosted Checkout returns here (`session_id`); the mock form returns
+  // with `purchased`. The payment completion is reconciled once, re-read, and
+  // cleared from the URL so a refresh cannot repeat it.
   useEffect(() => {
-    if (!sessionId && purchased !== 'pool') return () => {};
+    if (!sessionId && purchased !== 'pool' && purchased !== 'pool_quantity') return () => {};
 
     let cancelled = false;
     const run = async () => {
       // The mock form completes the purchase itself; a hosted session has to be
       // reconciled before this page can claim it.
       let activated = true;
+      let refunded = false;
+      let refundFailed = false;
+      let reconciledKind: 'seat_quantity' | undefined;
       if (sessionId) {
         try {
           // The success URL can name a non-active org. Switch first so the
@@ -179,10 +216,16 @@ function ManageSeatsContent() {
             );
             void queryClient.invalidateQueries({ queryKey: ['orgs'] });
           }
-          const reconciled = await apiPost<{ activated: boolean }>('/api/v1/billing/reconcile', {
-            sessionId,
-          });
+          const reconciled = await apiPost<{
+            activated: boolean;
+            kind?: 'seat_quantity';
+            refunded?: boolean;
+            refundFailed?: boolean;
+          }>('/api/v1/billing/reconcile', { sessionId });
           activated = reconciled.activated;
+          refunded = reconciled.refunded === true;
+          refundFailed = reconciled.refundFailed === true;
+          reconciledKind = reconciled.kind;
         } catch {
           if (!cancelled) setPurchaseNotice('error');
           return;
@@ -193,6 +236,20 @@ function ManageSeatsContent() {
       loadData();
       invalidateAuthority(queryClient);
 
+      if (refundFailed) {
+        // The charge stands and the seats were not added: say so plainly; only
+        // support can refund it.
+        setPurchaseNotice('refund_failed');
+        router.replace('/manage/seats');
+        return;
+      }
+      if (refunded) {
+        // The money went back and the paid count did not move; say so instead
+        // of leaving the manager with an unexplained unchanged number.
+        setPurchaseNotice('refunded');
+        router.replace('/manage/seats');
+        return;
+      }
       if (!activated) {
         // Keep `session_id` in the URL: the completion is not written yet, so a
         // reload retries the reconcile. Never toast a purchase that failed.
@@ -201,7 +258,11 @@ function ManageSeatsContent() {
       }
 
       setPurchaseNotice(null);
-      toast.success(t('purchase_success'));
+      if (purchased === 'pool_quantity' || reconciledKind === 'seat_quantity') {
+        toast.success(t('right_size_success'));
+      } else {
+        toast.success(t('purchase_success'));
+      }
       router.replace('/manage/seats');
     };
 
@@ -210,6 +271,13 @@ function ManageSeatsContent() {
       cancelled = true;
     };
   }, [sessionId, purchasedOrgId, purchased, loadData, queryClient, router, t]);
+
+  // A hosted Checkout the manager left without paying changes nothing.
+  useEffect(() => {
+    if (!checkoutCanceled) return;
+    setPurchaseNotice('canceled');
+    router.replace('/manage/seats');
+  }, [checkoutCanceled, router]);
 
   const assignedUserIds = new Set(assignments.map((a) => a.userId));
   const unassignedMembers = members.filter((m) => !assignedUserIds.has(m.id));
@@ -235,9 +303,10 @@ function ManageSeatsContent() {
     } catch (error) {
       if (error instanceof ApiError && error.code === 'USAGE_LIMIT_EXCEEDED') {
         // The refusal needs the tier cards, and the modal locks the page scroll,
-        // so the alert lives on the page instead of inside the dialog.
+        // so the alert lives on the page instead of inside the dialog. A pool
+        // capped by a scheduled reduction names that reduction.
         setAssignDialogOpen(false);
-        setSeatsFull(true);
+        setSeatsFull(seatRefusal(pools.find((pool) => pool.id === selectedPoolId)));
         return;
       }
       toast.error(t('assign_failed'));
@@ -261,10 +330,24 @@ function ManageSeatsContent() {
     }
   }
 
-  const poolPlanKeys = new Set(pools.map((pool) => pool.planKey));
+  // A pool the provider bills fewer seats than are assigned cannot be
+  // right-sized: the manager must unassign first, so the mismatch is one
+  // blocking notice and no action.
+  const overAssignedPools = pools.filter((pool) => pool.overAssigned);
+  // A pool whose subscription cancels at the period end cannot be right-sized
+  // (the provider refuses it), so the nudge must not offer the action.
+  const rightSizePools = canBillSeats
+    ? pools.filter(
+        (pool) => pool.rightSizeTarget !== null && !pool.overAssigned && !pool.cancelAtPeriodEnd,
+      )
+    : [];
+
+  function poolFor(planKey: string): Pool | undefined {
+    return pools.find((pool) => pool.planKey === planKey);
+  }
 
   function quantityFor(planKey: string): number {
-    return quantities[planKey] ?? 1;
+    return quantities[planKey] ?? poolFor(planKey)?.total ?? 1;
   }
 
   function formatTotal(plan: PlanInfo, quantity: number): string {
@@ -290,6 +373,80 @@ function ManageSeatsContent() {
     }
   }
 
+  /** The read-only preview; nothing is charged until `confirmResize` runs. */
+  async function openResize(pool: Pool, total: number) {
+    setResizePool(pool);
+    setResizeTarget(total);
+    setResizePreview({ status: 'loading' });
+    try {
+      const preview = await apiPost<ChangePlanPreview>(
+        `/api/v1/organization/seats/pools/${pool.id}/quantity/preview`,
+        { total, locale },
+      );
+      setResizePreview({ status: 'ready', preview });
+    } catch {
+      setResizePreview({ status: 'error' });
+    }
+  }
+
+  async function confirmResize() {
+    if (!resizePool || resizePreview?.status !== 'ready') return;
+    setResizing(true);
+    try {
+      const result = await apiPatch<ChangeQuantityResult>(
+        `/api/v1/organization/seats/pools/${resizePool.id}`,
+        { total: resizeTarget, locale },
+      );
+      setResizePool(null);
+      setResizePreview(null);
+
+      if (result.status === 'payment_required' && result.checkoutUrl) {
+        // Hosted Checkout (or the mock form). The count moves only after the
+        // payment completes; the return lands here with `session_id`.
+        window.location.assign(result.checkoutUrl);
+        return;
+      }
+
+      if (result.status === 'scheduled') {
+        // The higher count stays to the renewal; the page states the date.
+        toast.success(
+          t('right_size_scheduled', {
+            date: result.effectiveAt ? formatDate(result.effectiveAt, locale) : '',
+          }),
+        );
+      } else {
+        toast.success(t('right_size_success'));
+      }
+      loadData();
+      // The paid count is the seat plan's licence: drop the authority caches so
+      // the page and every seated member resolve the new quota on the next read.
+      invalidateAuthority(queryClient);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'CONFLICT') {
+        // CONFLICT means another writer owns the pool now: a webhook settled a
+        // newer provider snapshot, or the resolver refused this change
+        // (over-assigned, cancelling, no mirror). Never leave stale numbers on
+        // screen; reload and say only what is true for every cause.
+        setResizePool(null);
+        setResizePreview(null);
+        loadData();
+        invalidateAuthority(queryClient);
+        toast.error(t('right_size_conflict'));
+      } else {
+        toast.error(t('right_size_failed'));
+      }
+    } finally {
+      setResizing(false);
+    }
+  }
+
+  const aiWindow = LIMIT_WINDOWS[AI_TOKENS_LIMIT_KEY];
+  // The map names the counted unit; the catalogue names it in the reader's
+  // language, so a limit whose unit is not translated still prints its key.
+  const unitKey = aiWindow ? `unit_${aiWindow.unit}` : null;
+  const usageUnit =
+    unitKey && t.has(unitKey) ? t(unitKey) : (aiWindow?.unit ?? AI_TOKENS_LIMIT_KEY);
+
   return (
     <div className="space-y-8">
       <div className="flex items-center justify-between">
@@ -305,7 +462,7 @@ function ManageSeatsContent() {
             if (open) {
               setSelectedUserId('');
               setSelectedPoolId('');
-              setSeatsFull(false);
+              setSeatsFull(null);
             }
             setAssignDialogOpen(open);
           }}
@@ -333,7 +490,7 @@ function ManageSeatsContent() {
                   onValueChange={(v) => {
                     setSelectedUserId(v);
                     setSelectedPoolId('');
-                    setSeatsFull(false);
+                    setSeatsFull(null);
                   }}
                 >
                   <SelectTrigger id="seat-member" aria-labelledby="seat-member-label">
@@ -362,7 +519,7 @@ function ManageSeatsContent() {
                   value={selectedPoolId}
                   onValueChange={(v) => {
                     setSelectedPoolId(v);
-                    setSeatsFull(false);
+                    setSeatsFull(null);
                   }}
                   disabled={!selectedUserId}
                 >
@@ -404,14 +561,38 @@ function ManageSeatsContent() {
 
       {purchaseNotice ? (
         <Alert
-          role={purchaseNotice === 'pending' ? 'status' : 'alert'}
-          variant={purchaseNotice === 'pending' ? 'default' : 'destructive'}
+          role={
+            purchaseNotice === 'error' ||
+            purchaseNotice === 'refunded' ||
+            purchaseNotice === 'refund_failed'
+              ? 'alert'
+              : 'status'
+          }
+          variant={
+            purchaseNotice === 'error' ||
+            purchaseNotice === 'refunded' ||
+            purchaseNotice === 'refund_failed'
+              ? 'destructive'
+              : 'default'
+          }
         >
           <AlertDescription>
-            <p>{purchaseNotice === 'pending' ? t('purchase_pending') : t('reconcile_failed')}</p>
-            <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
-              {t('licence_tiers_retry')}
-            </Button>
+            <p>
+              {purchaseNotice === 'pending'
+                ? t('purchase_pending')
+                : purchaseNotice === 'refunded'
+                  ? t('reconcile_refunded')
+                  : purchaseNotice === 'refund_failed'
+                    ? t('reconcile_refund_failed')
+                    : purchaseNotice === 'canceled'
+                      ? t('checkout_canceled')
+                      : t('reconcile_failed')}
+            </p>
+            {purchaseNotice === 'error' ? (
+              <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+                {t('licence_tiers_retry')}
+              </Button>
+            ) : null}
           </AlertDescription>
         </Alert>
       ) : null}
@@ -422,19 +603,67 @@ function ManageSeatsContent() {
           className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm font-medium text-destructive"
         >
           <a href="#licence-tiers" className="underline">
-            {t('all_seats_assigned')}
+            {seatsFull.kind === 'scheduled'
+              ? t('all_seats_scheduled', {
+                  quantity: seatsFull.quantity,
+                  date: formatDate(seatsFull.at, locale),
+                })
+              : t('all_seats_assigned')}
           </a>
         </p>
       ) : null}
 
-      <section id="licence-tiers" aria-labelledby="licence-tiers-title" className="space-y-4">
-        <div>
-          <h2 id="licence-tiers-title" className="text-lg font-semibold">
-            {t('licence_tiers_title')}
-          </h2>
-          <p className="text-sm text-muted-foreground">{t('licence_tiers_desc')}</p>
-          <p className="mt-2 text-sm text-muted-foreground">{t('ai_only_note')}</p>
-        </div>
+      {overAssignedPools.map((pool) => (
+        <p
+          key={pool.id}
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm font-medium text-destructive"
+        >
+          {t('over_assigned_notice', {
+            plan: planName(pool.planKey),
+            quantity: pool.quantity,
+            assigned: pool.assigned,
+          })}
+        </p>
+      ))}
+
+      <ScheduledSeatReductions
+        reductions={pools.flatMap((pool) =>
+          pool.pendingQuantity === null
+            ? []
+            : [
+                {
+                  id: pool.id,
+                  planLabel: planName(pool.planKey),
+                  paid: pool.total,
+                  target: pool.pendingQuantity,
+                  at: pool.pendingQuantityAt ?? '',
+                },
+              ],
+        )}
+      />
+
+      {rightSizePools.map((pool) => (
+        <Alert key={pool.id}>
+          <AlertDescription>
+            <p>
+              {t('right_size_nudge', {
+                paid: pool.quantity,
+                assigned: pool.assigned,
+              })}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void openResize(pool, pool.rightSizeTarget ?? pool.assigned)}
+            >
+              {t('right_size_action', { assigned: pool.assigned })}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ))}
+
+      <section id="licence-tiers" aria-label={t('licence_tiers_title')} className="space-y-4">
         {licencePlansLoading ? (
           <output className="flex items-center justify-center py-8">
             <Loader2 className="size-6 animate-spin text-muted-foreground" aria-hidden="true" />
@@ -452,93 +681,119 @@ function ManageSeatsContent() {
           </div>
         ) : (
           <ul className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            {(licencePlans ?? []).map((plan) => (
-              <li key={plan.key} className="rounded-lg border border-border p-4">
-                <h3 className="font-semibold">{plan.name}</h3>
-                <dl className="mt-3 space-y-2">
-                  <div className="flex items-baseline justify-between gap-4">
-                    <dt className="text-sm text-muted-foreground">{t('price_per_seat')}</dt>
-                    <dd className="font-mono text-sm tabular-nums">
-                      {formatPlanPrice(plan, locale)}
-                    </dd>
-                  </div>
-                  {Object.entries(plan.limits).map(([limitKey, value]) => (
-                    <div key={limitKey} className="flex items-baseline justify-between gap-4">
-                      <dt className="text-sm text-muted-foreground">
-                        {t.has(`quota_${limitKey}`) ? t(`quota_${limitKey}`) : limitKey}
-                      </dt>
+            {(licencePlans ?? []).map((plan) => {
+              const pool = poolFor(plan.key);
+              const target = quantityFor(plan.key);
+              const resizeReason = pool?.overAssigned
+                ? t('change_seats_blocked')
+                : pool?.cancelAtPeriodEnd
+                  ? t('change_seats_cancelling')
+                  : target < (pool?.assigned ?? 0)
+                    ? t('change_seats_below_assigned', { assigned: pool?.assigned ?? 0 })
+                    : pool?.total === target
+                      ? t('change_seats_current')
+                      : null;
+              const changeButton = (
+                <Button
+                  type="button"
+                  className="w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
+                  aria-disabled={resizeReason || resizing ? 'true' : undefined}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    if (!pool || resizeReason || resizing) return;
+                    void openResize(pool, target);
+                  }}
+                >
+                  {resizing && resizePool?.id === pool?.id ? (
+                    <Loader2 className="size-4 mr-2 animate-spin" />
+                  ) : null}
+                  {t('change_seats')}
+                </Button>
+              );
+
+              return (
+                <li key={plan.key} className="rounded-lg border border-border p-4">
+                  <h3 className="font-semibold">{plan.name}</h3>
+                  <dl className="mt-3 space-y-2">
+                    <div className="flex items-baseline justify-between gap-4">
+                      <dt className="text-sm text-muted-foreground">{t('price_per_seat')}</dt>
                       <dd className="font-mono text-sm tabular-nums">
-                        {formatLimitValue(value, locale)}
+                        {formatPlanPrice(plan, locale)}
                       </dd>
                     </div>
-                  ))}
-                </dl>
-
-                {canBuySeats ? (
-                  <div className="mt-4 space-y-3 border-t border-border pt-4">
-                    <div className="flex items-end justify-between gap-3">
-                      <div className="flex flex-col gap-1">
-                        <label
-                          htmlFor={`seat-quantity-${plan.key}`}
-                          className="text-xs font-medium"
-                        >
-                          {t('quantity_label')}
-                        </label>
-                        <Input
-                          id={`seat-quantity-${plan.key}`}
-                          type="number"
-                          inputMode="numeric"
-                          min={1}
-                          value={quantityFor(plan.key)}
-                          onChange={(event) => {
-                            const next = Number.parseInt(event.target.value, 10);
-                            setQuantities((previous) => ({
-                              ...previous,
-                              [plan.key]: Number.isFinite(next) && next > 0 ? next : 1,
-                            }));
-                          }}
-                          disabled={buyingPlan !== null || poolPlanKeys.has(plan.key)}
-                          className="w-20"
-                        />
+                    {Object.entries(plan.limits).map(([limitKey, value]) => (
+                      <div key={limitKey} className="flex items-baseline justify-between gap-4">
+                        <dt className="text-sm text-muted-foreground">
+                          {t.has(`quota_${limitKey}`) ? t(`quota_${limitKey}`) : limitKey}
+                        </dt>
+                        <dd className="font-mono text-sm tabular-nums">
+                          {formatLimitValue(value, locale)}
+                        </dd>
                       </div>
-                      <p className="text-sm">
-                        <span className="text-muted-foreground">{t('total_label')} </span>
-                        <span className="font-medium tabular-nums">
-                          {formatTotal(plan, quantityFor(plan.key))}
-                        </span>
-                      </p>
-                    </div>
+                    ))}
+                  </dl>
 
-                    {poolPlanKeys.has(plan.key) ? (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            type="button"
-                            className="w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
-                            aria-disabled="true"
-                            onClick={(event) => event.preventDefault()}
+                  {canBillSeats ? (
+                    <div className="mt-4 space-y-3 border-t border-border pt-4">
+                      <div className="flex items-end justify-between gap-3">
+                        <div className="flex flex-col gap-1">
+                          <label
+                            htmlFor={`seat-quantity-${plan.key}`}
+                            className="text-xs font-medium"
                           >
-                            {t('buy_seats')}
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>{t('buy_locked')}</TooltipContent>
-                      </Tooltip>
-                    ) : (
-                      <Button
-                        className="w-full"
-                        onClick={() => handleBuy(plan)}
-                        disabled={buyingPlan !== null}
-                      >
-                        {buyingPlan === plan.key && (
-                          <Loader2 className="size-4 mr-2 animate-spin" />
-                        )}
-                        {t('buy_seats')}
-                      </Button>
-                    )}
-                  </div>
-                ) : null}
-              </li>
-            ))}
+                            {t('quantity_label')}
+                          </label>
+                          <Input
+                            id={`seat-quantity-${plan.key}`}
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            value={target}
+                            onChange={(event) => {
+                              const next = Number.parseInt(event.target.value, 10);
+                              setQuantities((previous) => ({
+                                ...previous,
+                                [plan.key]: Number.isFinite(next) && next > 0 ? next : 1,
+                              }));
+                            }}
+                            disabled={buyingPlan !== null || resizing}
+                            className="w-20"
+                          />
+                        </div>
+                        <p className="text-sm">
+                          <span className="text-muted-foreground">{t('total_label')} </span>
+                          <span className="font-medium tabular-nums">
+                            {formatTotal(plan, target)}
+                          </span>
+                        </p>
+                      </div>
+
+                      {pool ? (
+                        resizeReason ? (
+                          <Tooltip>
+                            <TooltipTrigger asChild>{changeButton}</TooltipTrigger>
+                            <TooltipContent>{resizeReason}</TooltipContent>
+                          </Tooltip>
+                        ) : (
+                          changeButton
+                        )
+                      ) : (
+                        <Button
+                          className="w-full"
+                          onClick={() => handleBuy(plan)}
+                          disabled={buyingPlan !== null}
+                        >
+                          {buyingPlan === plan.key && (
+                            <Loader2 className="size-4 mr-2 animate-spin" />
+                          )}
+                          {t('buy_seats')}
+                        </Button>
+                      )}
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -592,6 +847,18 @@ function ManageSeatsContent() {
                     <TableRow>
                       <TableHead scope="col">{t('member_column')}</TableHead>
                       <TableHead scope="col">{t('plan_column')}</TableHead>
+                      <TableHead scope="col" className="text-right">
+                        {t('usage_current_column', {
+                          unit: usageUnit,
+                          window: aiWindow?.window ?? 'day',
+                        })}
+                      </TableHead>
+                      <TableHead scope="col" className="text-right">
+                        {t('usage_month_column', { unit: usageUnit })}
+                      </TableHead>
+                      <TableHead scope="col" className="text-right">
+                        {t('usage_quota_column')}
+                      </TableHead>
                       <TableHead scope="col">{t('assigned_since_column')}</TableHead>
                       {canManageSeats ? (
                         <TableHead scope="col" className="text-right">
@@ -610,6 +877,15 @@ function ManageSeatsContent() {
                           </div>
                         </TableCell>
                         <TableCell>{planName(a.planKey)}</TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {new Intl.NumberFormat(locale).format(a.tokensToday)}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {new Intl.NumberFormat(locale).format(a.tokensThisMonth)}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {formatLimitValue(a.quota ?? undefined, locale)}
+                        </TableCell>
                         <TableCell className="text-muted-foreground text-sm">
                           {formatDate(a.assignedAt, locale)}
                         </TableCell>
@@ -639,6 +915,46 @@ function ManageSeatsContent() {
           </Card>
         </>
       )}
+
+      <PlanChangeDialog
+        open={resizePool !== null}
+        state={resizePreview}
+        title={t('right_size_title')}
+        description={t('right_size_desc', {
+          plan: resizePool ? planName(resizePool.planKey) : '',
+        })}
+        rows={[
+          {
+            label: t('right_size_current'),
+            value: String(resizePool?.quantity ?? 0),
+          },
+          {
+            label: t('right_size_target'),
+            value: String(resizeTarget),
+          },
+        ]}
+        replacedPlanName=""
+        settlement="seats"
+        confirmLabel={
+          resizeTarget > (resizePool?.quantity ?? 0)
+            ? t('right_size_confirm_increase')
+            : t('right_size_confirm_decrease')
+        }
+        applying={resizing}
+        onOpenChange={(open) => {
+          if (open || resizing) return;
+          setResizePool(null);
+          setResizePreview(null);
+        }}
+        onConfirm={() => void confirmResize()}
+        onRetry={() => {
+          if (resizePool) void openResize(resizePool, resizeTarget);
+        }}
+        onKeepCurrentPlan={() => {
+          setResizePool(null);
+          setResizePreview(null);
+        }}
+      />
     </div>
   );
 }

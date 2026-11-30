@@ -1041,14 +1041,23 @@ describe('RLS tenant isolation (#191)', () => {
     expect(seatReadError).toBeNull();
     expect(ownSeat).toHaveLength(1);
 
-    // Managers can still create pools.
+    // A manager session cannot write the paid count either: the pool is money,
+    // and only the API under `org.billing.manage` writes it (#1511 PR4). The
+    // read above still works through the member policy.
+    const { data: readablePool, error: managerReadError } = await adminSession
+      .from('org_seat_pools')
+      .select('id')
+      .eq('id', pool!.id);
+    expect(managerReadError).toBeNull();
+    expect(readablePool).toHaveLength(1);
+
     const { error: managerPoolError } = await adminSession.from('org_seat_pools').insert({
       organization_id: orgA.orgId,
       plan_key: 'ai_lite',
       total: 3,
       assigned: 0,
     });
-    expect(managerPoolError).toBeNull();
+    expect(managerPoolError?.code).toBe('42501');
   });
 
   it('roles, permissions and groups: reads stay org-wide, writes require the capability (B5)', async () => {

@@ -45,10 +45,25 @@ export interface StripeClient {
       params?: Stripe.PriceRetrieveParams,
       options?: StripeRequestOptions,
     ): Promise<Stripe.Price>;
+    list(
+      params?: Stripe.PriceListParams,
+      options?: StripeRequestOptions,
+    ): Promise<Stripe.ApiList<Stripe.Price>>;
+    create(params: Stripe.PriceCreateParams, options?: StripeRequestOptions): Promise<Stripe.Price>;
+    update(
+      id: string,
+      params: Stripe.PriceUpdateParams,
+      options?: StripeRequestOptions,
+    ): Promise<Stripe.Price>;
   };
   invoices: {
     createPreview(
       params: Stripe.InvoiceCreatePreviewParams,
+      options?: StripeRequestOptions,
+    ): Promise<Stripe.Invoice>;
+    retrieve(
+      id: string,
+      params?: Stripe.InvoiceRetrieveParams,
       options?: StripeRequestOptions,
     ): Promise<Stripe.Invoice>;
   };
@@ -76,6 +91,26 @@ export interface StripeClient {
       options?: StripeRequestOptions,
     ): Promise<Stripe.SubscriptionSchedule>;
     release(id: string): Promise<Stripe.SubscriptionSchedule>;
+  };
+  refunds: {
+    create(
+      params: Stripe.RefundCreateParams,
+      options?: StripeRequestOptions,
+    ): Promise<Stripe.Refund>;
+  };
+  paymentIntents: {
+    retrieve(
+      id: string,
+      params?: Stripe.PaymentIntentRetrieveParams,
+      options?: StripeRequestOptions,
+    ): Promise<Stripe.PaymentIntent>;
+  };
+  charges: {
+    retrieve(
+      id: string,
+      params?: Stripe.ChargeRetrieveParams,
+      options?: StripeRequestOptions,
+    ): Promise<Stripe.Charge>;
   };
   billingPortal: {
     sessions: {
@@ -118,9 +153,13 @@ export function createStripeClient(secretKey: string): StripeClient {
     },
     prices: {
       retrieve: (id, params, options) => stripe.prices.retrieve(id, params, options),
+      list: (params, options) => stripe.prices.list(params, options),
+      create: (params, options) => stripe.prices.create(params, options),
+      update: (id, params, options) => stripe.prices.update(id, params, options),
     },
     invoices: {
       createPreview: (params, options) => stripe.invoices.createPreview(params, options),
+      retrieve: (id, params, options) => stripe.invoices.retrieve(id, params, options),
     },
     subscriptions: {
       retrieve: (id, params, options) => stripe.subscriptions.retrieve(id, params, options),
@@ -131,6 +170,15 @@ export function createStripeClient(secretKey: string): StripeClient {
       retrieve: (id) => stripe.subscriptionSchedules.retrieve(id),
       update: (id, params, options) => stripe.subscriptionSchedules.update(id, params, options),
       release: (id) => stripe.subscriptionSchedules.release(id),
+    },
+    refunds: {
+      create: (params, options) => stripe.refunds.create(params, options),
+    },
+    paymentIntents: {
+      retrieve: (id, params, options) => stripe.paymentIntents.retrieve(id, params, options),
+    },
+    charges: {
+      retrieve: (id, params, options) => stripe.charges.retrieve(id, params, options),
     },
     billingPortal: {
       sessions: {

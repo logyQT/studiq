@@ -151,6 +151,83 @@ describe('MockPaymentGateway', () => {
     expect(port.handleWebhook).not.toHaveBeenCalled();
   });
 
+  it('prices a seat increase from the catalog and a decrease as zero (#1511 PR4)', async () => {
+    const base = {
+      owner: {
+        type: 'org' as const,
+        orgId: 'org-1',
+        userId: 'u-9',
+        accountType: AccountType.MANAGER,
+      },
+      customerId: '',
+      subscriptionId: '',
+      poolId: 'pool-1',
+      planKey: 'ai_lite',
+      planName: 'StudiQ AI Lite',
+      currentPriceId: '',
+      currentQuantity: 5,
+      unitAmount: 1999,
+      currency: 'PLN',
+      currentPeriodEnd: '2027-02-14T08:00:00.000Z',
+    };
+
+    const decrease = await gateway.previewQuantity({ ...base, targetQuantity: 3 });
+    expect(decrease).toMatchObject({
+      success: true,
+      data: { direction: 'downgrade', amountDue: 0, targetQuantity: 3 },
+    });
+    if (decrease.success) {
+      // The simulation has no renewal boundary: a decrease applies now, so the
+      // dialog says "applied now" instead of naming a date that never comes.
+      expect(Date.parse(decrease.data.effectiveAt)).toBeLessThanOrEqual(Date.now());
+      expect(decrease.data.effectiveAt).not.toBe(base.currentPeriodEnd);
+    }
+
+    const increase = await gateway.previewQuantity({ ...base, targetQuantity: 6 });
+    expect(increase).toMatchObject({
+      success: true,
+      data: { direction: 'upgrade', amountDue: 1999, targetQuantity: 6 },
+    });
+  });
+
+  it('sends an increase to the mock form and applies a decrease immediately', async () => {
+    const base = {
+      owner: {
+        type: 'org' as const,
+        orgId: 'org-1',
+        userId: 'u-9',
+        accountType: AccountType.MANAGER,
+      },
+      customerId: '',
+      subscriptionId: '',
+      poolId: 'pool-1',
+      planKey: 'ai_lite',
+      planName: 'StudiQ AI Lite',
+      currentPriceId: '',
+      currentQuantity: 5,
+      unitAmount: 1999,
+      currency: 'PLN',
+      currentPeriodEnd: null,
+      idempotencyKey: 'quantity-key',
+    };
+
+    const increase = await gateway.changeQuantity({ ...base, targetQuantity: 6 });
+    expect(increase).toMatchObject({
+      success: true,
+      data: { status: 'payment_required' },
+    });
+    if (!increase.success) return;
+    expect(increase.data.checkoutUrl).toContain('/checkout?kind=pool_quantity');
+    expect(increase.data.checkoutUrl).toContain('pool_id=pool-1');
+    expect(increase.data.checkoutUrl).toContain('total=6');
+    expect(increase.data.checkoutUrl).toContain('amount=1999');
+
+    const decrease = await gateway.changeQuantity({ ...base, targetQuantity: 3 });
+    expect(decrease).toEqual(success({ status: 'applied' }));
+    // The simulation has no provider to call.
+    expect(port.handleWebhook).not.toHaveBeenCalled();
+  });
+
   it('reports NOT_FOUND for reconcile (the mock has no Checkout Session)', async () => {
     await expect(
       gateway.reconcileCheckout({
