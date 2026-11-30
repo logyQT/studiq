@@ -64,7 +64,11 @@ export const ChatMessage = memo(
             <ToolCallBlock
               toolName={message.toolName || ''}
               label={message.label || ''}
-              status={message.status === 'running' ? 'running' : 'complete'}
+              status={
+                message.status === 'running' || message.status === 'error'
+                  ? message.status
+                  : 'complete'
+              }
               args={message.args}
               result={message.toolResult}
             />
