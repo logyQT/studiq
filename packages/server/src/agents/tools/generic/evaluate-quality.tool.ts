@@ -1,34 +1,143 @@
+import { chatModel } from '@studiq/server/ai/model';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
+import { normalizeOptionText } from '@studiq/server/lib/question-explanation';
 import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { z } from '@studiq/server/lib/zod';
-import { tool } from 'ai';
+import { EVALUATE_ANSWER_PROMPT } from '@studiq/server/services/ai-prompts';
+import { limitsResolver } from '@studiq/server/services/limits';
+import { generateText, tool } from 'ai';
 
-/**
- * NO-OP PLACEHOLDER — Always returns `{ passed: true }` (all criteria
- * satisfied). Real quality evaluation is deferred; the stub exists so the
- * flashcard skill prompt can reference it and the router can resolve the tool.
- * TODO: implement actual evaluation against input content.
- */
+export type EvaluationVerdict = 'correct' | 'partial' | 'incorrect' | 'empty' | 'error';
+export type NextDifficulty = 'easier' | 'same' | 'harder';
+
+/** What the grading model must answer with, as JSON. */
+const modelVerdictSchema = z.object({
+  verdict: z.enum(['correct', 'partial', 'incorrect']),
+  feedback: z.string().min(1),
+  nextDifficulty: z.enum(['easier', 'same', 'harder']),
+});
+
+interface Evaluation {
+  type: 'evaluation';
+  verdict: EvaluationVerdict;
+  /** Only a `correct` verdict passes: an empty, failed or partial answer never reads as a pass. */
+  passed: boolean;
+  feedback: string;
+  nextDifficulty: NextDifficulty;
+  /** How the verdict was reached: no model call for an empty or exact answer. */
+  graded: 'empty' | 'exact' | 'model' | 'failed';
+  /** Tokens the nested model call used, recorded against the daily budget. */
+  tokens: { input: number; output: number };
+}
+
+const NO_TOKENS = { input: 0, output: 0 };
+
+function note(conversationId: string | undefined, label: string, data: Record<string, unknown>) {
+  enqueueTrace({ conversationId, agentName: 'general', eventType: 'tool_call', label, data });
+}
+
+function evaluation(
+  fields: Omit<Evaluation, 'type' | 'passed' | 'tokens'> & { tokens?: Evaluation['tokens'] },
+): Evaluation {
+  return {
+    type: 'evaluation',
+    passed: fields.verdict === 'correct',
+    tokens: NO_TOKENS,
+    ...fields,
+  };
+}
+
+/** The first JSON object in the model's text: models wrap it in prose or a code fence. */
+function jsonIn(text: string): unknown {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end < start) return undefined;
+  try {
+    return JSON.parse(text.slice(start, end + 1));
+  } catch {
+    return undefined;
+  }
+}
+
 export const evaluateQualityTool = tool({
   description:
-    'Review generated flashcards for quality before finishing. Checks specificity, conciseness, clarity, accuracy, and memorability.',
+    "Grade a learner's answer to one question and say what to do next. Pass the question, the learner's answer and, when you have it, the expected answer or a rubric. Returns a verdict (correct, partial, incorrect, empty, or error when it could not be graded), short feedback and a hint whether the next question should be easier, the same or harder. An empty answer never passes.",
   inputSchema: z.object({
-    content: z.string().optional().describe('The content to evaluate'),
+    question: z.string().describe('The question that was asked'),
+    userAnswer: z.string().describe("The learner's answer; may be empty"),
+    expectedAnswer: z.string().optional().describe('The answer the question expects, if known'),
+    rubric: z.string().optional().describe('What a good answer must contain, for an open question'),
   }),
-  execute: ({ content }) => {
-    const cid = conversationStorage.getStore()?.conversationId;
-    enqueueTrace({
-      conversationId: cid,
-      agentName: 'general',
-      eventType: 'tool_call',
-      label: 'evaluate_quality',
-      data: { contentLength: content?.length ?? 0 },
+  execute: async ({ question, userAnswer, expectedAnswer, rubric }): Promise<Evaluation> => {
+    const store = conversationStorage.getStore();
+    note(store?.conversationId, 'evaluate_quality start', {
+      hasExpected: Boolean(expectedAnswer),
+      hasRubric: Boolean(rubric),
     });
-    const notes = content ? `${content.length} chars of content provided` : undefined;
-    return {
-      passed: true,
-      criteria: ['SPECIFICITY', 'CONCISENESS', 'CLARITY', 'ACCURACY', 'MEMORABILITY'],
-      notes,
-    };
+
+    // An empty answer is not graded by a model: it cannot pass and costs nothing.
+    if (userAnswer.trim() === '') {
+      return evaluation({
+        verdict: 'empty',
+        feedback: 'No answer was given.',
+        nextDifficulty: 'easier',
+        graded: 'empty',
+      });
+    }
+
+    // An answer that matches the expected one word for word needs no model either.
+    if (expectedAnswer && normalizeOptionText(userAnswer) === normalizeOptionText(expectedAnswer)) {
+      return evaluation({
+        verdict: 'correct',
+        feedback: 'The answer matches the expected one.',
+        nextDifficulty: 'harder',
+        graded: 'exact',
+      });
+    }
+
+    try {
+      const { text, usage } = await generateText({
+        model: chatModel,
+        system: EVALUATE_ANSWER_PROMPT,
+        prompt: JSON.stringify({ question, userAnswer, expectedAnswer, rubric }),
+        maxRetries: 2,
+      });
+      const tokens = { input: usage.inputTokens ?? 0, output: usage.outputTokens ?? 0 };
+
+      // A nested call never reaches the route's `onFinish`, so it is recorded here, against the
+      // same daily budget. A failed write must not turn a graded answer into an error.
+      const ctx = store?.requestContext;
+      if (ctx) {
+        try {
+          await limitsResolver.trackTokenUsage(ctx, tokens.input, tokens.output);
+        } catch (error) {
+          note(store.conversationId, 'evaluate_quality metering failed', {
+            error: String(error),
+          });
+        }
+      }
+
+      const parsed = modelVerdictSchema.safeParse(jsonIn(text));
+      if (!parsed.success) {
+        return evaluation({
+          verdict: 'error',
+          feedback: 'The answer could not be graded.',
+          nextDifficulty: 'same',
+          graded: 'failed',
+          tokens,
+        });
+      }
+      return evaluation({ ...parsed.data, graded: 'model', tokens });
+    } catch (error) {
+      note(store?.conversationId, 'evaluate_quality failed', {
+        error: String(error),
+      });
+      return evaluation({
+        verdict: 'error',
+        feedback: 'The answer could not be graded.',
+        nextDifficulty: 'same',
+        graded: 'failed',
+      });
+    }
   },
 });

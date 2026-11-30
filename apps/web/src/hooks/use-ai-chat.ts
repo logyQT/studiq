@@ -159,7 +159,7 @@ function toolLabel(toolName: string): string {
     fetch_material: '📝 Generating material...',
     webfetch: '🌐 Fetching content...',
     extract_concepts: '🔍 Extracting key concepts...',
-    evaluate_quality: '✅ Evaluating quality...',
+    evaluate_quality: '✅ Grading the answer...',
     generate_flashcards: '📇 Generating flashcards...',
     generate_notes: '📝 Writing notes...',
     generate_questions: '❓ Writing questions...',
@@ -187,7 +187,9 @@ function toolResultLabel(toolName: string, output: unknown): string {
     case 'extract_concepts':
       return `🔍 Found ${countOf(o?.terms)} key concepts`;
     case 'evaluate_quality':
-      return o?.passed ? '✅ Quality check passed' : '❌ Quality check failed';
+      return o?.passed
+        ? '✅ Answer graded: correct'
+        : `❌ Answer graded: ${typeof o?.verdict === 'string' ? o.verdict : 'not passed'}`;
     case 'generate_flashcards':
       return `📇 Generated ${countOf(o?.flashcards)} flashcards`;
     case 'generate_notes':
@@ -289,6 +291,8 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
           const toolName = part.type.slice(5);
           const state = part.state || 'output-available';
           const toolStatus = toolCallStatus(state, part.output);
+          // A check that did not pass (`evaluate_quality`) keeps its result label but not the green tick.
+          const checkFailed = isRecord(part.output) && part.output.passed === false;
           const input = part.input;
 
           mapped.push({
@@ -304,7 +308,7 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
                   : toolResultLabel(toolName, part.output),
             args: input,
             toolResult: state === 'output-available' ? part.output : undefined,
-            status: toolStatus,
+            status: checkFailed ? 'error' : toolStatus,
           });
 
           if (toolName === 'generate_flashcards') {

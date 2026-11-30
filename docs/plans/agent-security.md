@@ -20,7 +20,7 @@
 | `fetch_material`      | Nested LLM call (`generateText`)                           | None      |
 | `webfetch`            | External HTTP `fetch()` to arbitrary URLs                  | None      |
 | `extract_concepts`    | Logs to trace DB                                           | None      |
-| `evaluate_quality`    | No-op (always returns `passed: true`)                      | None      |
+| `evaluate_quality`    | Grades an answer (nested LLM call, tokens metered)         | None      |
 | `generate_flashcards` | Validates/parses flashcard data                            | None      |
 | `generate_notes`      | Validates/parses study notes (no storage)                  | None      |
 | `generate_questions`  | Validates questions against the import schema (no storage) | None      |
