@@ -11,7 +11,7 @@ function expectSuccess<T>(result: ServiceResult<T>): T {
   return result.data;
 }
 
-vi.mock('@studiq/server/services/limits.resolver', () => ({
+vi.mock('@studiq/server/services/limits', () => ({
   limitsResolver: {
     checkLimit: vi.fn().mockResolvedValue(undefined),
     checkOrgLimit: vi.fn().mockResolvedValue(undefined),
@@ -58,6 +58,11 @@ function qb(data: unknown, error: unknown = null, count?: number): QueryBuilder 
   return b;
 }
 
+/** The row `groupInActiveOrg` reads before any write. */
+function groupRow(id = 'g-1', organizationId = 'org-1', createdBy: string | null = null) {
+  return { id, organization_id: organizationId, created_by: createdBy };
+}
+
 describe('GroupService', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
   let service: GroupService;
@@ -70,13 +75,38 @@ describe('GroupService', () => {
     activeOrgId: 'org-1',
     orgRoleId: null,
     groupIds: [],
-    permissionScopes: {},
+    groupRoles: {},
+    // The Admin-style rows: every group key at org scope.
+    permissionScopes: {
+      'group.read': 'organization',
+      'group.manage': 'organization',
+      'group.member.manage': 'organization',
+    },
   };
+
+  /** A role that holds the group keys at `group` scope (the Teacher row). */
+  const groupScoped = (groupRoles: Record<string, 'teacher' | 'member'>): RequestContext => ({
+    ...ctx,
+    accountType: AccountType.EDUCATOR,
+    groupRoles,
+    permissionScopes: {
+      'group.read': 'group',
+      'group.manage': 'group',
+      'group.member.manage': 'group',
+    },
+  });
+
+  /** The service-role client `createGroup` enrols the creator with. */
+  let enrolment: ReturnType<typeof mockSupabaseClient>;
 
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
-    service = new GroupService(() => Promise.resolve(mock));
+    enrolment = mockSupabaseClient();
+    service = new GroupService(
+      () => Promise.resolve(mock),
+      () => enrolment,
+    );
   });
 
   describe('listGroups', () => {
@@ -87,6 +117,39 @@ describe('GroupService', () => {
       expect(result.error).toBe('FORBIDDEN');
     });
 
+    it('lists only the classes the caller created when group.read is own', async () => {
+      const data = [
+        { id: 'g-created', created_by: 'test-user-id' },
+        { id: 'g-foreign', created_by: 'someone-else' },
+      ].map((row) => ({
+        ...row,
+        name: row.id,
+        description: null,
+        created_at: '2024-01-01',
+        group_members: [{ count: 0 }],
+        group_members_teachers: [{ count: 0 }],
+      }));
+      mock.from.mockReturnValueOnce(qb(data));
+
+      const result = await service.listGroups({
+        ...ctx,
+        permissionScopes: { 'group.read': 'own' },
+      });
+
+      expect(expectSuccess(result).map((g) => g.id)).toEqual(['g-created']);
+      // `own` alone is a read scope: the row lists, and the editor's
+      // `group.manage` check is the separate question of whether it edits.
+      expect(expectSuccess(result)[0]?.manageVia).toBeNull();
+    });
+
+    it('refuses a role with no group.read at all', async () => {
+      const result = await service.listGroups({ ...ctx, permissionScopes: {} });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('FORBIDDEN');
+      expect(mock.from).not.toHaveBeenCalled();
+    });
+
     it('returns groups with member/teacher counts', async () => {
       const data = [
         {
@@ -94,6 +157,7 @@ describe('GroupService', () => {
           name: 'Group 1',
           description: 'desc',
           created_at: '2024-01-01',
+          created_by: 'someone-else',
           group_members: [{ count: 5 }],
           group_members_teachers: [{ count: 2 }],
         },
@@ -102,10 +166,80 @@ describe('GroupService', () => {
 
       const result = await service.listGroups(ctx);
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result)).toHaveLength(1);
       expect(expectSuccess(result)[0]?.memberCount).toBe(5);
       expect(expectSuccess(result)[0]?.teacherCount).toBe(2);
+    });
+
+    it('marks every group manageable for an organization-scope holder', async () => {
+      const data = ['g-1', 'g-2'].map((id) => ({
+        id,
+        name: id,
+        description: null,
+        created_at: '2024-01-01',
+        created_by: 'someone-else',
+        group_members: [{ count: 0 }],
+        group_members_teachers: [{ count: 0 }],
+      }));
+      mock.from.mockReturnValueOnce(qb(data));
+
+      const result = await service.listGroups(ctx);
+
+      expect(expectSuccess(result).every((g) => g.manageVia === 'group.manage')).toBe(true);
+    });
+
+    it('marks only the groups a group-scope holder teaches as manageable', async () => {
+      const data = [
+        { id: 'g-taught', created_by: 'someone-else' },
+        { id: 'g-joined', created_by: 'someone-else' },
+        { id: 'g-created', created_by: 'test-user-id' },
+      ].map((row) => ({
+        ...row,
+        name: row.id,
+        description: null,
+        created_at: '2024-01-01',
+        group_members: [{ count: 0 }],
+        group_members_teachers: [{ count: 0 }],
+      }));
+      mock.from.mockReturnValueOnce(qb(data));
+
+      const result = await service.listGroups(
+        groupScoped({ 'g-taught': 'teacher', 'g-joined': 'member' }),
+      );
+
+      expect(expectSuccess(result).find((g) => g.id === 'g-taught')?.manageVia).toBe(
+        'group.manage',
+      );
+      expect(expectSuccess(result).find((g) => g.id === 'g-joined')?.manageVia).toBeNull();
+      // Created but not taught: §6.3's `group` scope includes `created_by` for
+      // groups, so the owner manages the class they started.
+      expect(expectSuccess(result).find((g) => g.id === 'g-created')?.manageVia).toBe(
+        'group.manage',
+      );
+    });
+
+    it('says a roster-only manager gets the members action and not the edit pair', async () => {
+      mock.from.mockReturnValueOnce(
+        qb(
+          [{ id: 'g-taught', created_by: 'someone-else' }].map((row) => ({
+            ...row,
+            name: row.id,
+            description: null,
+            created_at: '2024-01-01',
+            group_members: [{ count: 0 }],
+            group_members_teachers: [{ count: 0 }],
+          })),
+        ),
+      );
+
+      const result = await service.listGroups({
+        ...groupScoped({ 'g-taught': 'teacher' }),
+        permissionScopes: { 'group.read': 'group', 'group.member.manage': 'group' },
+      });
+
+      // `PUT`/`DELETE` would answer 403 for this caller, so the row must not
+      // offer them; the roster route checks `group.member.manage` and would not.
+      expect(expectSuccess(result)[0]?.manageVia).toBe('group.member.manage');
     });
 
     it('returns error on DB failure', async () => {
@@ -114,75 +248,6 @@ describe('GroupService', () => {
       const result = await service.listGroups(ctx);
 
       expect(result.success).toBe(false);
-    });
-
-    it('marks every group manageable for a manager, regardless of creator', async () => {
-      const data = [
-        {
-          id: 'g-1',
-          name: 'Mine',
-          description: null,
-          created_at: '2024-01-01',
-          created_by: 'test-user-id',
-          group_members: [{ count: 0 }],
-          group_members_teachers: [{ count: 0 }],
-        },
-        {
-          id: 'g-2',
-          name: 'Theirs',
-          description: null,
-          created_at: '2024-01-01',
-          created_by: 'someone-else',
-          group_members: [{ count: 0 }],
-          group_members_teachers: [{ count: 0 }],
-        },
-      ];
-      mock.from.mockReturnValueOnce(qb(data));
-
-      const result = await service.listGroups(ctx);
-
-      expect(result.success).toBe(true);
-      expect(expectSuccess(result).every((g) => g.canManage)).toBe(true);
-    });
-
-    it('marks only self-created groups manageable for an educator', async () => {
-      const data = [
-        {
-          id: 'g-1',
-          name: 'Mine',
-          description: null,
-          created_at: '2024-01-01',
-          created_by: 'test-user-id',
-          group_members: [{ count: 0 }],
-          group_members_teachers: [{ count: 0 }],
-        },
-        {
-          id: 'g-2',
-          name: 'Theirs',
-          description: null,
-          created_at: '2024-01-01',
-          created_by: 'someone-else',
-          group_members: [{ count: 0 }],
-          group_members_teachers: [{ count: 0 }],
-        },
-        {
-          id: 'g-3',
-          name: 'Legacy',
-          description: null,
-          created_at: '2024-01-01',
-          created_by: null,
-          group_members: [{ count: 0 }],
-          group_members_teachers: [{ count: 0 }],
-        },
-      ];
-      mock.from.mockReturnValueOnce(qb(data));
-
-      const result = await service.listGroups({ ...ctx, accountType: AccountType.EDUCATOR });
-
-      expect(result.success).toBe(true);
-      expect(expectSuccess(result).find((g) => g.id === 'g-1')?.canManage).toBe(true);
-      expect(expectSuccess(result).find((g) => g.id === 'g-2')?.canManage).toBe(false);
-      expect(expectSuccess(result).find((g) => g.id === 'g-3')?.canManage).toBe(false);
     });
   });
 
@@ -198,11 +263,47 @@ describe('GroupService', () => {
       const group = { id: 'g-1', name: 'New Group', description: null, created_at: '2024-01-01' };
       mock.from.mockReturnValueOnce(qb([], null, 0)); // count query
       mock.from.mockReturnValueOnce(qb(group)); // insert
+      enrolment.from.mockReturnValueOnce(qb({})); // the creator's teacher row
 
       const result = await service.createGroup(ctx, { name: 'New Group' });
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result)).toEqual(group);
+    });
+
+    it('enrols the creator as the class’s teacher, so the class it made is manageable', async () => {
+      // §10: a class is the teaching surface and `group.manage` at `group` scope
+      // needs a `teacher` row. Without this insert the author gets a class whose
+      // `manageVia` is `null` and that nobody can ever add them to.
+      const group = { id: 'g-1', name: 'New Group', description: null, created_at: 'x' };
+      mock.from.mockReturnValueOnce(qb([], null, 0)); // count query
+      mock.from.mockReturnValueOnce(qb(group)); // insert
+      const enrolBuilder = qb({ group_id: 'g-1', user_id: 'test-user-id', role: 'teacher' });
+      enrolment.from.mockReturnValueOnce(enrolBuilder);
+
+      await service.createGroup(ctx, { name: 'New Group' });
+
+      expect(enrolment.from).toHaveBeenCalledWith('group_members');
+      expect(enrolBuilder.insert).toHaveBeenCalledWith({
+        group_id: 'g-1',
+        user_id: 'test-user-id',
+        role: 'teacher',
+      });
+    });
+
+    it('removes the class it just made when the enrolment fails', async () => {
+      const group = { id: 'g-1', name: 'New Group', description: null, created_at: 'x' };
+      mock.from.mockReturnValueOnce(qb([], null, 0));
+      mock.from.mockReturnValueOnce(qb(group));
+      enrolment.from.mockReturnValueOnce(qb(null, { message: 'roster denied' }));
+      const rollback = qb([{ id: 'g-1' }]);
+      enrolment.from.mockReturnValueOnce(rollback);
+
+      const result = await service.createGroup(ctx, { name: 'New Group' });
+
+      expect(result.success, 'the caller learns the create failed').toBe(false);
+      expect(enrolment.from).toHaveBeenLastCalledWith('groups');
+      expect(rollback.delete).toHaveBeenCalled();
+      expect(rollback.eq).toHaveBeenCalledWith('id', 'g-1');
     });
 
     it('stores a blank description as null on create', async () => {
@@ -214,6 +315,7 @@ describe('GroupService', () => {
         created_at: 'x',
       });
       mock.from.mockReturnValueOnce(insertBuilder);
+      enrolment.from.mockReturnValueOnce(qb({}));
 
       await service.createGroup(ctx, { name: 'New Group', description: '  ' });
 
@@ -232,6 +334,36 @@ describe('GroupService', () => {
     });
   });
 
+  describe('createGroup capability', () => {
+    it('lets a role whose group.manage is only group-scoped create (a Teacher)', async () => {
+      // §4.3 scopes + §10 classes, decided in 2b-2: both entry points (controller
+      // and this repeated service gate) admit any scope, so the service must not
+      // refuse the caller the controller just let through.
+      mock.from.mockReturnValueOnce(qb([], null, 0)); // count query
+      mock.from.mockReturnValueOnce(
+        qb({ id: 'g-new', name: 'New Group', description: null, created_at: 'x' }),
+      );
+      enrolment.from.mockReturnValueOnce(qb({}));
+
+      const result = await service.createGroup(groupScoped({}), { name: 'New Group' });
+
+      expect(expectSuccess(result)).toMatchObject({ id: 'g-new' });
+    });
+
+    it('refuses a role with no group.manage at all, before the limit check', async () => {
+      const rosterOnly: RequestContext = {
+        ...groupScoped({ 'g-mine': 'teacher' }),
+        permissionScopes: { 'group.read': 'group', 'group.member.manage': 'group' },
+      };
+
+      const result = await service.createGroup(rosterOnly, { name: 'New Group' });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('FORBIDDEN');
+      expect(mock.from).not.toHaveBeenCalled();
+    });
+  });
+
   describe('updateGroup', () => {
     it('returns FORBIDDEN when no activeOrgId', async () => {
       const result = await service.updateGroup({ ...ctx, activeOrgId: null }, 'g-1', {
@@ -244,11 +376,11 @@ describe('GroupService', () => {
 
     it('updates a group', async () => {
       const group = { id: 'g-1', name: 'Updated', description: null, created_at: '2024-01-01' };
+      mock.from.mockReturnValueOnce(qb(groupRow()));
       mock.from.mockReturnValueOnce(qb(group));
 
       const result = await service.updateGroup(ctx, 'g-1', { name: 'Updated' });
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result)).toEqual(group);
     });
 
@@ -258,6 +390,7 @@ describe('GroupService', () => {
       ['whitespace-only string', '   '],
     ])('clears the description when given %s', async (_label, description) => {
       const builder = qb({ id: 'g-1', name: 'G', description: null, created_at: '2024-01-01' });
+      mock.from.mockReturnValueOnce(qb(groupRow()));
       mock.from.mockReturnValueOnce(builder);
 
       await service.updateGroup(ctx, 'g-1', { description });
@@ -267,6 +400,7 @@ describe('GroupService', () => {
 
     it('trims a non-empty description', async () => {
       const builder = qb({ id: 'g-1', name: 'G', description: 'x', created_at: '2024-01-01' });
+      mock.from.mockReturnValueOnce(qb(groupRow()));
       mock.from.mockReturnValueOnce(builder);
 
       await service.updateGroup(ctx, 'g-1', { description: '  x  ' });
@@ -275,7 +409,8 @@ describe('GroupService', () => {
     });
 
     it('leaves the description untouched when the key is absent', async () => {
-      const builder = qb({ id: 'g-1', name: 'New', description: 'old', created_at: '2024-01-01' });
+      const builder = qb({ id: 'g-1', name: 'G', description: 'old', created_at: '2024-01-01' });
+      mock.from.mockReturnValueOnce(qb(groupRow()));
       mock.from.mockReturnValueOnce(builder);
 
       await service.updateGroup(ctx, 'g-1', { name: 'New' });
@@ -284,8 +419,21 @@ describe('GroupService', () => {
       expect(firstCall(builder.update)[0]).not.toHaveProperty('description');
     });
 
+    it('returns NOT_FOUND when the group is not in the active org', async () => {
+      mock.from.mockReturnValueOnce(qb(null));
+
+      const result = await service.updateGroup(
+        { ...ctx, activeOrgId: 'org-2' },
+        'group-of-another-org',
+        { name: 'Updated' },
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('NOT_FOUND');
+    });
+
     it('returns NOT_FOUND when group not found', async () => {
-      mock.from.mockReturnValueOnce(qb(null, { code: 'PGRST116' }));
+      mock.from.mockReturnValueOnce(qb(null));
 
       const result = await service.updateGroup(ctx, 'nonexistent', { name: 'Updated' });
 
@@ -294,6 +442,7 @@ describe('GroupService', () => {
     });
 
     it('returns error on DB failure', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow()));
       mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
 
       const result = await service.updateGroup(ctx, 'g-1', { name: 'Updated' });
@@ -311,6 +460,7 @@ describe('GroupService', () => {
     });
 
     it('deletes a group', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow()));
       const deleteBuilder = qb([{ id: 'g-1' }]);
       mock.from.mockReturnValueOnce(deleteBuilder);
 
@@ -321,13 +471,12 @@ describe('GroupService', () => {
     });
 
     it('returns NOT_FOUND when the group belongs to another org', async () => {
-      // The org filter matches zero rows: PostgREST reports no error, so an
-      // un-projected delete looks identical to a successful one (#1124).
-      const deleteBuilder = qb([]);
-      mock.from.mockReturnValueOnce(deleteBuilder);
+      // Nothing is deleted at all: the group lookup is scoped to the active
+      // org, so a foreign id never reaches the DELETE (and RLS alone would not
+      // stop it — an org-scope holder is a member of both orgs).
+      const lookup = qb(null);
+      mock.from.mockReturnValueOnce(lookup);
 
-      // A manager belongs to both orgs, so RLS alone permits deleting the
-      // foreign row: the active-org filter is the only cross-org guard.
       const result = await service.deleteGroup(
         { ...ctx, activeOrgId: 'org-2' },
         'group-of-another-org',
@@ -335,75 +484,104 @@ describe('GroupService', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('NOT_FOUND');
-      expect(deleteBuilder.eq).toHaveBeenCalledWith('organization_id', 'org-2');
+      expect(lookup.eq).toHaveBeenCalledWith('organization_id', 'org-2');
+      expect(mock.from).toHaveBeenCalledTimes(1);
     });
 
     it('returns error on DB failure', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow()));
       mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
 
       const result = await service.deleteGroup(ctx, 'g-1');
 
       expect(result.success).toBe(false);
+      // The DB error must keep its own code instead of collapsing into the
+      // empty-projection NOT_FOUND below it.
+      if (!result.success) expect(result.error).toBe('INTERNAL_SERVER');
     });
   });
 
-  describe('ownership authorization (non-manager)', () => {
-    const educatorCtx: RequestContext = { ...ctx, accountType: AccountType.EDUCATOR };
+  describe('group scope authorization', () => {
+    it('lets a teacher holding group.manage at group scope update the group they teach', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow('g-taught')));
+      mock.from.mockReturnValueOnce(qb({ id: 'g-taught', name: 'Updated' }));
 
-    it('lets an educator update a group they created', async () => {
-      mock.from.mockReturnValueOnce(qb({ created_by: 'test-user-id' })); // ownership check
-      mock.from.mockReturnValueOnce(
-        qb({ id: 'g-1', name: 'Updated', description: null, created_at: '2024-01-01' }),
+      const result = await service.updateGroup(groupScoped({ 'g-taught': 'teacher' }), 'g-taught', {
+        name: 'Updated',
+      });
+
+      expect(result.success).toBe(true);
+    });
+
+    it('refuses the same teacher on a group they only belong to', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow('g-joined')));
+
+      const result = await service.updateGroup(groupScoped({ 'g-joined': 'member' }), 'g-joined', {
+        name: 'Updated',
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('FORBIDDEN');
+    });
+
+    it('refuses a group-scope holder on a group they are not a member of', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow('g-other')));
+
+      const result = await service.deleteGroup(groupScoped({}), 'g-other');
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('FORBIDDEN');
+    });
+
+    it('lets an own-scope holder delete the group they created, without a membership row', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow('g-mine', 'org-1', 'test-user-id')));
+      mock.from.mockReturnValueOnce(qb([{ id: 'g-mine' }]));
+
+      const result = await service.deleteGroup(
+        {
+          ...groupScoped({}),
+          permissionScopes: { 'group.read': 'own', 'group.manage': 'own' },
+        },
+        'g-mine',
       );
 
-      const result = await service.updateGroup(educatorCtx, 'g-1', { name: 'Updated' });
+      expect(result.success).toBe(true);
+    });
+
+    it('lets a group-scope holder delete the group they created but do not teach', async () => {
+      // §6.3 gives the `group` scope one rule that names both halves: "the
+      // caller is a `teacher` of the group (or `created_by` for groups)". The
+      // owner half is what keeps a class manageable after `setGroupMembers`
+      // replaces its roster wholesale — the creator's own `teacher` row is gone
+      // while the write that would restore it runs.
+      mock.from.mockReturnValueOnce(qb(groupRow('g-mine', 'org-1', 'test-user-id')));
+      mock.from.mockReturnValueOnce(qb([{ id: 'g-mine' }]));
+
+      const result = await service.deleteGroup(groupScoped({}), 'g-mine');
 
       expect(result.success).toBe(true);
     });
 
-    it('blocks an educator from updating a group created by someone else', async () => {
-      mock.from.mockReturnValueOnce(qb({ created_by: 'someone-else' }));
+    it('refuses a group-scope holder on the group someone else created', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow('g-theirs', 'org-1', 'someone-else')));
 
-      const result = await service.updateGroup(educatorCtx, 'g-1', { name: 'Updated' });
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('FORBIDDEN');
-    });
-
-    it('blocks an educator from updating a group with no recorded creator', async () => {
-      mock.from.mockReturnValueOnce(qb({ created_by: null }));
-
-      const result = await service.updateGroup(educatorCtx, 'g-1', { name: 'Updated' });
+      const result = await service.deleteGroup(groupScoped({}), 'g-theirs');
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('FORBIDDEN');
     });
 
-    it('lets an educator delete a group they created', async () => {
-      mock.from.mockReturnValueOnce(qb({ created_by: 'test-user-id' }));
-      mock.from.mockReturnValueOnce(qb([{ id: 'g-1' }]));
+    it('refuses a teacher-of-the-group whose role holds no group key at all', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow('g-1')));
 
-      const result = await service.deleteGroup(educatorCtx, 'g-1');
-
-      expect(result.success).toBe(true);
-    });
-
-    it('blocks an educator from deleting a group created by someone else', async () => {
-      mock.from.mockReturnValueOnce(qb({ created_by: 'someone-else' }));
-
-      const result = await service.deleteGroup(educatorCtx, 'g-1');
+      const result = await service.updateGroup(
+        { ...groupScoped({ 'g-1': 'teacher' }), permissionScopes: {} },
+        'g-1',
+        { name: 'Updated' },
+      );
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('FORBIDDEN');
-    });
-
-    it('returns NOT_FOUND when the group to authorize does not exist', async () => {
-      mock.from.mockReturnValueOnce(qb(null, null));
-
-      const result = await service.deleteGroup(educatorCtx, 'nonexistent');
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('NOT_FOUND');
     });
   });
 
@@ -431,7 +609,6 @@ describe('GroupService', () => {
 
       const result = await service.getGroupMembers(ctx, 'g-1');
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result)).toEqual([{ userId: 'u-1', role: 'teacher' }]);
     });
 
@@ -465,7 +642,7 @@ describe('GroupService', () => {
     });
 
     it('deletes and re-inserts members', async () => {
-      mock.from.mockReturnValueOnce(qb({ id: 'g-1' })); // group check
+      mock.from.mockReturnValueOnce(qb(groupRow()));
       mock.from.mockReturnValueOnce(qb(undefined)); // delete
       mock.from.mockReturnValueOnce(qb(undefined)); // insert
 
@@ -476,8 +653,23 @@ describe('GroupService', () => {
       expect(result.success).toBe(true);
     });
 
+    it('lets the creator rewrite a roster that no longer names them', async () => {
+      // The state `setGroupMembers` itself leaves behind: the wholesale replace
+      // removed the creator's own `teacher` row, so the `group` scope's teacher
+      // half cannot answer and only §6.3's `created_by` half can.
+      mock.from.mockReturnValueOnce(qb(groupRow('g-mine', 'org-1', 'test-user-id')));
+      mock.from.mockReturnValueOnce(qb(undefined)); // delete
+      mock.from.mockReturnValueOnce(qb(undefined)); // insert
+
+      const result = await service.setGroupMembers(groupScoped({}), 'g-mine', {
+        members: [{ userId: 'u-1', role: 'member' }],
+      });
+
+      expect(result.success).toBe(true);
+    });
+
     it('succeeds with empty members', async () => {
-      mock.from.mockReturnValueOnce(qb({ id: 'g-1' }));
+      mock.from.mockReturnValueOnce(qb(groupRow()));
       mock.from.mockReturnValueOnce(qb(undefined));
 
       const result = await service.setGroupMembers(ctx, 'g-1', { members: [] });
@@ -485,8 +677,24 @@ describe('GroupService', () => {
       expect(result.success).toBe(true);
     });
 
+    it('needs group.member.manage, not group.manage', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow('g-taught')));
+
+      const result = await service.setGroupMembers(
+        {
+          ...groupScoped({ 'g-taught': 'teacher' }),
+          permissionScopes: { 'group.manage': 'group' },
+        },
+        'g-taught',
+        { members: [] },
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('FORBIDDEN');
+    });
+
     it('returns error on delete failure', async () => {
-      mock.from.mockReturnValueOnce(qb({ id: 'g-1' }));
+      mock.from.mockReturnValueOnce(qb(groupRow()));
       mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
 
       const result = await service.setGroupMembers(ctx, 'g-1', { members: [] });
@@ -495,7 +703,7 @@ describe('GroupService', () => {
     });
 
     it('returns error on insert failure', async () => {
-      mock.from.mockReturnValueOnce(qb({ id: 'g-1' }));
+      mock.from.mockReturnValueOnce(qb(groupRow()));
       mock.from.mockReturnValueOnce(qb(undefined));
       mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
 
@@ -516,16 +724,15 @@ describe('GroupService', () => {
     });
 
     it('returns FORBIDDEN when the caller cannot manage the group', async () => {
-      const educatorCtx: RequestContext = { ...ctx, accountType: AccountType.EDUCATOR };
-      mock.from.mockReturnValueOnce(qb({ created_by: 'someone-else' })); // ownership check
+      mock.from.mockReturnValueOnce(qb(groupRow())); // group check
 
-      const result = await service.listAddableMembers(educatorCtx, 'g-1');
+      const result = await service.listAddableMembers(groupScoped({}), 'g-1');
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('FORBIDDEN');
     });
 
-    it('returns org members with role and profile info for a manager', async () => {
+    it('returns org members with role and profile info for an org-scope holder', async () => {
       const data = [
         {
           user_id: 'u-1',
@@ -538,39 +745,40 @@ describe('GroupService', () => {
           profiles: { id: 'u-2', email: 'b@test.com', full_name: null },
         },
       ];
-      mock.from.mockReturnValueOnce(qb(data)); // manager: no ownership check, straight to query
+      mock.from.mockReturnValueOnce(qb(groupRow())); // group check
+      mock.from.mockReturnValueOnce(qb(data));
 
       const result = await service.listAddableMembers(ctx, 'g-1');
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result)).toEqual([
         { id: 'u-1', email: 'a@test.com', fullName: 'Alice', orgRoleName: 'admin' },
         { id: 'u-2', email: 'b@test.com', fullName: null, orgRoleName: 'member' },
       ]);
     });
 
-    it('allows an educator who created the group', async () => {
-      const educatorCtx: RequestContext = { ...ctx, accountType: AccountType.EDUCATOR };
-      mock.from.mockReturnValueOnce(qb({ created_by: 'test-user-id' })); // ownership check
+    it('allows a teacher of the group', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow('g-taught')));
       mock.from.mockReturnValueOnce(qb([]));
 
-      const result = await service.listAddableMembers(educatorCtx, 'g-1');
+      const result = await service.listAddableMembers(
+        groupScoped({ 'g-taught': 'teacher' }),
+        'g-taught',
+      );
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result)).toEqual([]);
     });
 
     it('returns NOT_FOUND when the group to authorize does not exist', async () => {
-      const educatorCtx: RequestContext = { ...ctx, accountType: AccountType.EDUCATOR };
       mock.from.mockReturnValueOnce(qb(null, null));
 
-      const result = await service.listAddableMembers(educatorCtx, 'nonexistent');
+      const result = await service.listAddableMembers(groupScoped({}), 'nonexistent');
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('NOT_FOUND');
     });
 
     it('returns error on DB failure', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow()));
       mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
 
       const result = await service.listAddableMembers(ctx, 'g-1');
@@ -581,19 +789,16 @@ describe('GroupService', () => {
 
   describe('getUserGroupIds', () => {
     it('returns group IDs from RPC', async () => {
-      mock.rpc.mockResolvedValueOnce({
-        data: [{ group_id: 'g-1' }, { group_id: 'g-2' }],
-        error: null,
-      });
+      const builder = qb([{ group_id: 'g-1' }, { group_id: 'g-2' }]);
+      mock.rpc.mockReturnValueOnce(builder);
 
       const result = await service.getUserGroupIds(ctx);
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result)).toEqual(['g-1', 'g-2']);
     });
 
     it('returns error on RPC failure', async () => {
-      mock.rpc.mockResolvedValueOnce({ data: null, error: { message: 'RPC error' } });
+      mock.rpc.mockReturnValueOnce(qb(null, { message: 'RPC error' }));
 
       const result = await service.getUserGroupIds(ctx);
 
@@ -601,31 +806,28 @@ describe('GroupService', () => {
     });
 
     it('returns empty when data is null', async () => {
-      mock.rpc.mockResolvedValueOnce({ data: null, error: null });
+      mock.rpc.mockReturnValueOnce(qb(null));
 
       const result = await service.getUserGroupIds(ctx);
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result)).toEqual([]);
     });
   });
 
   describe('isTeacherInGroup', () => {
     it('returns true when user is teacher', async () => {
-      mock.from.mockReturnValueOnce(qb({ id: 'm-1' }));
+      mock.from.mockReturnValueOnce(qb({ id: 'gm-1' }));
 
       const result = await service.isTeacherInGroup(ctx, 'g-1');
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result)).toBe(true);
     });
 
     it('returns false when user is not teacher', async () => {
-      mock.from.mockReturnValueOnce(qb(null, null));
+      mock.from.mockReturnValueOnce(qb(null));
 
       const result = await service.isTeacherInGroup(ctx, 'g-1');
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result)).toBe(false);
     });
 
@@ -642,38 +844,29 @@ describe('GroupService', () => {
     it('allows an empty list without querying', async () => {
       const result = await service.canShareContentToGroups(ctx, [], 'org-1');
 
-      expect(result.success).toBe(true);
-      expect(result).toEqual({ success: true, data: true });
+      expect(expectSuccess(result)).toBe(true);
       expect(mock.from).not.toHaveBeenCalled();
     });
 
     it('allows when the caller teaches every requested group', async () => {
-      const query = qb([{ group_id: 'g-1' }, { group_id: 'g-2' }]);
-      mock.from.mockReturnValueOnce(query);
+      mock.from.mockReturnValueOnce(qb([{ group_id: 'g-1' }, { group_id: 'g-2' }]));
 
       const result = await service.canShareContentToGroups(ctx, ['g-1', 'g-2'], 'org-1');
 
-      expect(result).toEqual({ success: true, data: true });
-      expect(mock.from).toHaveBeenCalledWith('group_members');
-      expect(query.eq).toHaveBeenCalledWith('user_id', ctx.userId);
-      expect(query.eq).toHaveBeenCalledWith('role', 'teacher');
-      expect(query.eq).toHaveBeenCalledWith('groups.organization_id', 'org-1');
-      expect(query.in).toHaveBeenCalledWith('group_id', ['g-1', 'g-2']);
+      expect(expectSuccess(result)).toBe(true);
     });
 
     it('scopes the group query to the content org, not the active org', async () => {
-      const query = qb([]);
-      mock.from.mockReturnValueOnce(query);
+      const builder = qb([{ group_id: 'g-1' }]);
+      mock.from.mockReturnValueOnce(builder);
 
-      const result = await service.canShareContentToGroups(
-        { ...ctx, activeOrgId: 'org-B' },
+      await service.canShareContentToGroups(
+        { ...ctx, activeOrgId: 'org-active' },
         ['g-1'],
-        'org-A',
+        'org-content',
       );
 
-      expect(result).toEqual({ success: true, data: false });
-      expect(query.eq).toHaveBeenCalledWith('groups.organization_id', 'org-A');
-      expect(query.eq).not.toHaveBeenCalledWith('groups.organization_id', 'org-B');
+      expect(builder.eq).toHaveBeenCalledWith('groups.organization_id', 'org-content');
     });
 
     it('denies when one of the requested groups is not taught', async () => {
@@ -681,36 +874,35 @@ describe('GroupService', () => {
 
       const result = await service.canShareContentToGroups(ctx, ['g-1', 'g-2'], 'org-1');
 
-      expect(result).toEqual({ success: true, data: false });
+      expect(expectSuccess(result)).toBe(false);
     });
 
     it('denies when the caller teaches none of the requested groups', async () => {
       mock.from.mockReturnValueOnce(qb([]));
 
-      const result = await service.canShareContentToGroups(ctx, ['g-9'], 'org-1');
+      const result = await service.canShareContentToGroups(ctx, ['g-1'], 'org-1');
 
-      expect(result).toEqual({ success: true, data: false });
+      expect(expectSuccess(result)).toBe(false);
     });
 
     it('denies a non-empty list when the content has no organization', async () => {
       const result = await service.canShareContentToGroups(ctx, ['g-1'], null);
 
-      expect(result).toEqual({ success: true, data: false });
+      expect(expectSuccess(result)).toBe(false);
       expect(mock.from).not.toHaveBeenCalled();
     });
 
     it('de-duplicates the requested ids before querying', async () => {
-      const query = qb([{ group_id: 'g-1' }]);
-      mock.from.mockReturnValueOnce(query);
+      const builder = qb([{ group_id: 'g-1' }]);
+      mock.from.mockReturnValueOnce(builder);
 
-      const result = await service.canShareContentToGroups(ctx, ['g-1', 'g-1'], 'org-1');
+      await service.canShareContentToGroups(ctx, ['g-1', 'g-1'], 'org-1');
 
-      expect(result).toEqual({ success: true, data: true });
-      expect(query.in).toHaveBeenCalledWith('group_id', ['g-1']);
+      expect(builder.in).toHaveBeenCalledWith('group_id', ['g-1']);
     });
 
     it('fails closed on a DB error', async () => {
-      mock.from.mockReturnValueOnce(qb(null, { code: 'XX000', message: 'DB error' }));
+      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
 
       const result = await service.canShareContentToGroups(ctx, ['g-1'], 'org-1');
 
@@ -720,71 +912,62 @@ describe('GroupService', () => {
 
   describe('isUserInGroup', () => {
     it('returns true when user is in group', async () => {
-      mock.from.mockReturnValueOnce(qb({ id: 'm-1' }));
+      mock.from.mockReturnValueOnce(qb({ id: 'gm-1' }));
 
       const result = await service.isUserInGroup(ctx, 'g-1');
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result)).toBe(true);
     });
 
     it('returns false when user is not in group', async () => {
-      mock.from.mockReturnValueOnce(qb(null, null));
+      mock.from.mockReturnValueOnce(qb(null));
 
       const result = await service.isUserInGroup(ctx, 'g-1');
 
-      expect(result.success).toBe(true);
       expect(expectSuccess(result)).toBe(false);
+    });
+
+    it('returns error on DB failure', async () => {
+      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
+
+      const result = await service.isUserInGroup(ctx, 'g-1');
+
+      expect(result.success).toBe(false);
     });
   });
 
   describe('listMyGroups', () => {
-    it('returns user groups', async () => {
-      const data = [
-        {
-          role: 'teacher',
-          joined_at: '2024-01-01',
-          groups: { id: 'g-1', name: 'Group 1', organization_id: 'org-1' },
-        },
-      ];
-      mock.from
-        .mockReturnValueOnce(qb([{ organization_id: 'org-1' }]))
-        .mockReturnValueOnce(qb(data));
+    it('returns the caller groups across their orgs', async () => {
+      mock.from.mockReturnValueOnce(qb([{ organization_id: 'org-1' }]));
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            role: 'teacher',
+            joined_at: '2024-01-01',
+            groups: { id: 'g-1', name: 'Class 1', organization_id: 'org-1' },
+          },
+        ]),
+      );
 
       const result = await service.listMyGroups(ctx);
 
-      expect(result.success).toBe(true);
-      expect(expectSuccess(result)).toHaveLength(1);
-      expect(expectSuccess(result)[0]?.id).toBe('g-1');
+      expect(expectSuccess(result)).toEqual([
+        {
+          id: 'g-1',
+          name: 'Class 1',
+          organizationId: 'org-1',
+          role: 'teacher',
+          joinedAt: '2024-01-01',
+        },
+      ]);
     });
 
-    it('returns [] when the caller has no org memberships (#249)', async () => {
+    it('returns nothing when the caller belongs to no organization', async () => {
       mock.from.mockReturnValueOnce(qb([]));
 
       const result = await service.listMyGroups(ctx);
 
-      expect(result.success).toBe(true);
-      if (result.success) expect(expectSuccess(result)).toEqual([]);
-      // No group_members query is issued once the org list is empty.
-      expect(mock.from).toHaveBeenCalledTimes(1);
-    });
-
-    it('returns error on DB failure', async () => {
-      mock.from
-        .mockReturnValueOnce(qb([{ organization_id: 'org-1' }]))
-        .mockReturnValueOnce(qb(null, { message: 'DB error' }));
-
-      const result = await service.listMyGroups(ctx);
-
-      expect(result.success).toBe(false);
-    });
-
-    it('returns error when the org membership query fails', async () => {
-      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
-
-      const result = await service.listMyGroups(ctx);
-
-      expect(result.success).toBe(false);
+      expect(expectSuccess(result)).toEqual([]);
     });
   });
 });

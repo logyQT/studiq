@@ -1,4 +1,4 @@
-import { AccountType, type RequestContext } from '@studiq/authz';
+import { AccountType, ORG_LIMIT_KEYS, type RequestContext, USER_LIMIT_KEYS } from '@studiq/authz';
 import { MockPaymentGateway } from '@studiq/server/lib/payment/mock-payment.gateway';
 import { SupabasePaymentHistoryWriter } from '@studiq/server/lib/payment/payment-history.repository';
 import { isRecord, readString } from '@studiq/server/lib/record';
@@ -9,7 +9,6 @@ import { SupabaseStripeBillingRepository } from '@studiq/server/lib/payment/stri
 import { SupabaseStripeWebhookRepository } from '@studiq/server/lib/payment/stripe-webhook.repository';
 import { BillingService } from '@studiq/server/services/billing.service';
 import { EntitlementService } from '@studiq/server/services/entitlement.service';
-import { ORG_LIMIT_KEYS, USER_LIMIT_KEYS } from '@studiq/server/services/limit.catalog';
 import { MockStripeService } from '@studiq/server/services/mock-stripe.service';
 import { StripeWebhookService } from '@studiq/server/services/stripe-webhook.service';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
@@ -436,7 +435,7 @@ describe('mock ↔ Stripe downstream parity (#662 workstream A)', () => {
         price_monthly: studentPlanAmount,
         currency: 'PLN',
         sort_order: 900,
-        for_account_type: 'student',
+        scope: 'personal',
       },
       {
         key: secondStudentPlanKey,
@@ -444,7 +443,7 @@ describe('mock ↔ Stripe downstream parity (#662 workstream A)', () => {
         price_monthly: secondStudentPlanAmount,
         currency: 'PLN',
         sort_order: 901,
-        for_account_type: 'student',
+        scope: 'personal',
       },
       {
         key: orgPlanKey,
@@ -452,7 +451,7 @@ describe('mock ↔ Stripe downstream parity (#662 workstream A)', () => {
         price_monthly: orgPlanAmount,
         currency: 'PLN',
         sort_order: 902,
-        for_account_type: 'manager',
+        scope: 'organization',
       },
     ]);
     if (planError) throw new Error(`parity plans: ${planError.message}`);
@@ -552,7 +551,7 @@ describe('mock ↔ Stripe downstream parity (#662 workstream A)', () => {
 
     await service
       .from('profiles')
-      .update({ personal_plan_key: 'base' })
+      .update({ personal_plan_key: 'free' })
       .in('id', [
         mockStudent.id,
         stripeStudent.id,
@@ -583,7 +582,7 @@ describe('mock ↔ Stripe downstream parity (#662 workstream A)', () => {
     await service.from('stripe_webhook_events').delete().like('id', `evt_parity_${tag}%`);
 
     if (userIds.length > 0) {
-      await service.from('profiles').update({ personal_plan_key: 'base' }).in('id', userIds);
+      await service.from('profiles').update({ personal_plan_key: 'free' }).in('id', userIds);
     }
 
     for (const orgId of orgIds) {
@@ -746,7 +745,7 @@ describe('mock ↔ Stripe downstream parity (#662 workstream A)', () => {
     expect(fake.sessions.size).toBe(sessionsBefore);
   });
 
-  it('parity: a plan from the wrong family is forbidden for both drivers', async () => {
+  it('parity: an organization plan with no org to bill is forbidden for both drivers', async () => {
     const sessionsBefore = fake.sessions.size;
 
     await expect(
@@ -757,18 +756,7 @@ describe('mock ↔ Stripe downstream parity (#662 workstream A)', () => {
       stripeBilling.startCheckout(ctxFor(stripeStudent, AccountType.STUDENT), orgPlanKey),
     ).resolves.toEqual({ success: false, error: 'FORBIDDEN' });
 
-    await expect(
-      mockBilling.startCheckout(ctxFor(orgManager, AccountType.MANAGER, mockOrgId), studentPlanKey),
-    ).resolves.toEqual({ success: false, error: 'FORBIDDEN' });
-
-    await expect(
-      stripeBilling.startCheckout(
-        ctxFor(orgManager, AccountType.MANAGER, stripeOrgId),
-        studentPlanKey,
-      ),
-    ).resolves.toEqual({ success: false, error: 'FORBIDDEN' });
-
-    // The mock completion path shares the same family rule.
+    // The mock completion path shares the same owner rule.
     await expect(
       mockCompletion.handleWebhook(
         { type: 'checkout.session.completed', session_id: `wrong_${tag}`, plan_id: orgPlanKey },
@@ -820,7 +808,7 @@ describe('mock ↔ Stripe downstream parity (#662 workstream A)', () => {
     ).resolves.toEqual({ ok: false, error: 'CONFLICT' });
 
     expect(await profilePlan(mockStudent.id)).toBe(studentPlanKey);
-    expect(await profilePlan(replayStudent.id)).toBe('base');
+    expect(await profilePlan(replayStudent.id)).toBe('free');
     expect(await paymentsFor({ sessionId: started.sessionId })).toHaveLength(1);
 
     // Stripe: the same invoice under a *different* event id (the provider can

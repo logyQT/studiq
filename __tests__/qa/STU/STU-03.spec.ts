@@ -7,25 +7,25 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  *
  * Prerequisite (reconciled with the tenant seeder): a student signed in to
  * `/app` whose resolved entitlements contain no `ai.chat` — the case's S1 on the
- * free „Base” plan. The legacy manual account (`student1@dev.local`, password
+ * free „Free” plan. The legacy manual account (`student1@dev.local`, password
  * `pass`) is never used. Tenant (seeded by the suite runner, one per run):
  *
  *   bun scripts/qa-tenant.ts STU-03 --fresh
  *
  * `__tests__/qa/profiles/STU-03.json` declares the default `content` profile: one
- * organization (`plan = launch`, whose member role grants `flashcards`, `quiz`
- * and `documents` but no `ai.chat`), the tenant's own manager/teacher, and the
- * `student` account this case logs in as. Every id is `tenantKey` + `tenantId`
- * from the shared e2e helpers, so a fresh run suffix gives a brand-new tenant
- * and nothing global (plan catalogue, feature flags, admin settings, platform
- * stats) is read or written.
+ * organization (`plan = launch`, whose member role grants `flashcards` and
+ * `quiz` but no `ai.chat`), the tenant's own manager/teacher, and the `student`
+ * account this case logs in as. Every id is `tenantKey` + `tenantId` from the
+ * shared e2e helpers, so a fresh run suffix gives a brand-new tenant and nothing
+ * global (plan catalogue, feature flags, admin settings, platform stats) is read
+ * or written.
  *
  * Acceptance points from the case:
  * 1. Sections and items, in order — Główne (Przegląd), Nauka (Ucz się, Wkuwaj,
  *    Sprawdź się, Na żywo), Treści (Fiszki, Tematy, Pytania, Kartkówki,
  *    Zgłoszenia), Statystyki (Treści, Wyniki, Aktywność).
- * 2. „Asystent Q” is absent for this Base-plan student, because
- *    `/api/v1/features/me` resolves no `ai.chat`; the item is gated, not merely
+ * 2. „Asystent Q” is absent for this Free-plan student, because
+ *    `/api/v1/me/entitlements` resolves no `ai.chat`; the item is gated, not merely
  *    hidden by CSS.
  * 3. Every item opens its own page, is marked active (`data-active="true"`,
  *    `font-medium`) and the active state also follows subpages — the case's
@@ -54,7 +54,7 @@ interface SidebarGroup {
   items: NavItem[];
 }
 
-/** The exact menu the case lists for a student on the Base plan. */
+/** The exact menu the case lists for a student on the Free plan. */
 const SIDEBAR_GROUPS: SidebarGroup[] = [
   { label: 'Główne', items: [{ label: 'Przegląd', href: '/app' }] },
   {
@@ -163,10 +163,13 @@ test.describe('@case:STU-03 @area:STU @prio:P2 student sidebar', () => {
     //    „Asystent Q”; the assertion below is about the gate, not about copy.
     // One API round trip, not a UI step: CI's 4-vCPU runner put this call at the
     // 3 s action budget in both full runs (43445896876, 43447812598).
-    const featuresResponse = await page.request.get('/api/v1/features/me', { timeout: 10_000 });
-    expect(featuresResponse.status(), 'GET /api/v1/features/me').toBe(200);
-    const enabled = (await json<{ data: { features: string[] } }>(featuresResponse)).data.features;
-    expect(enabled, 'the Base-plan student is not entitled to ai.chat').not.toContain('ai.chat');
+    const entitlementsResponse = await page.request.get('/api/v1/me/entitlements', {
+      timeout: 10_000,
+    });
+    expect(entitlementsResponse.status(), 'GET /api/v1/me/entitlements').toBe(200);
+    const enabled = (await json<{ data: { entitlements: string[] } }>(entitlementsResponse)).data
+      .entitlements;
+    expect(enabled, 'the Free-plan student is not entitled to ai.chat').not.toContain('ai.chat');
 
     // 1. Sections and items, in the case's order.
     await expect

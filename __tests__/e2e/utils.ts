@@ -36,23 +36,44 @@ export function sidebarLink(page: Page, key: string) {
 }
 
 /**
+ * The post-login dashboard, whichever area the caller's permissions resolve.
+ *
+ * `/login` → `/dashboard` picks `/app`, `/edu` or `/manage` from the active
+ * org's permission map (ADR-0015 §7.1), so the same seeded account lands in
+ * different areas depending on its role keys — a spec that waits for one area
+ * hangs on the landing chain instead of failing on the page it is about. A spec
+ * that needs an area navigates to it explicitly once this resolves.
+ *
+ * 15 s: the landing chain (document → /dashboard → orgs/permissions → area)
+ * outlives Playwright's 6 s navigation default.
+ */
+export async function waitForDashboardArea(page: Page): Promise<void> {
+  await page.waitForURL(/\/(app|edu|manage)(\/|$)/, { timeout: 15_000 });
+}
+
+/**
  * No seed account — shared or isolated tenant — is entitled to `ai.chat`
  * (personal `lite` / org `launch`, neither grants it), so the reset cases below
  * would take an entitlement early-return and assert nothing. Fulfilling the
- * feature query makes entitlement deterministic and lets the real page render.
+ * entitlement query makes it deterministic and lets the real page render.
  * Registered before the first navigation so the value is fixed for the dashboard
  * shell and the AI page alike; the locked branch is covered by the #375
  * plan-gate suite.
  */
 export async function mockAiChatEntitled(page: Page) {
-  await page.route('**/api/v1/features/me', (route) =>
+  await page.route('**/api/v1/me/entitlements', (route) =>
     route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
         success: true,
         statusCode: 200,
-        data: { features: ['ai.chat'], rollout: {} },
+        data: {
+          orgId: 'mock-org',
+          entitlements: ['ai.chat'],
+          limits: {},
+          plan: { primary: 'mock', sources: [] },
+        },
       }),
     }),
   );

@@ -1,6 +1,7 @@
 import { expect, test, type APIResponse, type Locator, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
+import { FIXTURE_MODEL_ANSWER } from '#test/helpers/question-text';
 
 /**
  * EDU-QZ-02 — Dodawanie pytań do quizu (/edu/quizzes/<id>/edit).
@@ -24,7 +25,10 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * The case's prerequisites — a question bank with three questions and one quiz —
  * are built through the product API inside this tenant, idempotently, so a retry
  * against the same tenant does not duplicate them; the quiz is reset to empty
- * before the walk so the run always starts at „0 pytań”. Nothing global is read
+ * before the walk so the run always starts at „0 pytań”. Hub carries `quiz.templates`
+ * cumulatively since #1493 and the `teacher` role resolves the whole ceiling, so the quiz
+ * writes pass the phase 5d gate; the personal Plus plan adds the portable `ai.chat`.
+ * Nothing global is read
  * or written: no admin setting, feature flag, plan, platform stat or singleton
  * row, and no other worker's tenant.
  *
@@ -160,7 +164,7 @@ async function ensureQuestions(page: Page, bankId: string): Promise<StoredQuesti
     questions.push(
       await expectApi<StoredQuestion>(
         await page.request.post('/api/v1/questions', {
-          data: { bankId, type: 'open', content },
+          data: { bankId, type: 'open', content, modelAnswer: FIXTURE_MODEL_ANSWER },
         }),
         `POST /api/v1/questions (${content})`,
       ),

@@ -72,11 +72,52 @@ function exportedHandlers(source: string): Handler[] {
   }));
 }
 
-/** The exported handlers of `source` that show no `withAuth(` of their own. */
+/** The exported handlers of `source` that show no gate of their own. */
 function ungatedHandlers(source: string): string[] {
   return exportedHandlers(source)
-    .filter((handler) => !handler.body.includes('withAuth('))
+    .filter((handler) => !isGated(handler.body))
     .map((handler) => handler.name);
+}
+
+/**
+ * Route helpers that call `withAuth()` themselves, mapped to the module that
+ * implements them. A handler built from one is gated even though the route file
+ * never names `withAuth`; the last test proves each entry really gates.
+ */
+const GATED_FACTORIES: Record<string, string> = {
+  authedRoute: 'packages/server/src/lib/route-handler.ts',
+  authedRouteWithParams: 'packages/server/src/lib/route-handler.ts',
+  batchActionRoute: 'packages/server/src/lib/batch-action-route.ts',
+  itemFlagRoute: 'packages/server/src/lib/item-flag-route.ts',
+};
+
+function isGated(body: string): boolean {
+  return (
+    body.includes('withAuth(') ||
+    Object.keys(GATED_FACTORIES).some((factory) => new RegExp(`\\b${factory}\\s*[<(]`).test(body))
+  );
+}
+
+/**
+ * Whether `factory`'s module reaches `withAuth()`: directly, or through a chain of
+ * declared gated factories. A delegation cycle never reaches it, so two factories
+ * that only call each other answer false.
+ */
+function reachesWithAuth(
+  sources: Record<string, string>,
+  factory: string,
+  seen = new Set<string>(),
+): boolean {
+  if (seen.has(factory)) return false;
+  seen.add(factory);
+  const source = sources[factory] ?? '';
+  if (source.includes('withAuth(')) return true;
+  return Object.keys(sources).some(
+    (other) =>
+      other !== factory &&
+      new RegExp(`\\b${other}\\s*[<(]`).test(source) &&
+      reachesWithAuth(sources, other, seen),
+  );
 }
 
 /** Every unprotected handler on a route outside `PUBLIC_API`, as `file (url) HANDLER`. */
@@ -127,6 +168,28 @@ describe('API auth inventory', () => {
       'Remove the rule: apps/web/src/proxy.ts returns before routeRules for /api/*, so it can never run.',
     ).toEqual([]);
   });
+
+  it('every gated factory really calls withAuth() in its own module', () => {
+    const sources = Object.fromEntries(
+      Object.entries(GATED_FACTORIES).map(([factory, file]) => [
+        factory,
+        fs.readFileSync(path.join(process.cwd(), file), 'utf8'),
+      ]),
+    );
+    for (const [factory, file] of Object.entries(GATED_FACTORIES)) {
+      const source = sources[factory]!;
+      expect(source, `${file} is listed as a gated factory`).toMatch(
+        new RegExp(`function ${factory}\\s*[<(]`),
+      );
+      // A factory may delegate to another gated factory (2b-6: itemFlagRoute is
+      // the authedRouteWithParams shape), but the chain must reach withAuth — a
+      // delegation cycle between factories gates nothing.
+      expect(
+        reachesWithAuth(sources, factory),
+        `${file} must reach withAuth() through its delegation chain`,
+      ).toBe(true);
+    }
+  });
 });
 
 const GATED_PAIR = `
@@ -159,6 +222,18 @@ export async function GET() {
 }
 `;
 
+const FACTORY_GATED_ROUTE = `
+import { batchActionRoute } from '@studiq/server/lib/batch-action-route';
+
+export const POST = batchActionRoute({ delete: (body, ctx) => topics.batchDelete(body, ctx) });
+`;
+
+const UNKNOWN_FACTORY_ROUTE = `
+import { publicRoute } from '@studiq/server/lib/somewhere';
+
+export const GET = publicRoute({ list: () => [] });
+`;
+
 describe('ungatedHandlers()', () => {
   it('passes a file whose two handlers are both gated', () => {
     expect(ungatedHandlers(GATED_PAIR)).toEqual([]);
@@ -170,6 +245,14 @@ describe('ungatedHandlers()', () => {
 
   it('reports every handler of an ungated file', () => {
     expect(ungatedHandlers(UNGATED_ROUTE)).toEqual(['GET']);
+  });
+
+  it('treats a handler built from a declared gated factory as gated', () => {
+    expect(ungatedHandlers(FACTORY_GATED_ROUTE)).toEqual([]);
+  });
+
+  it('reports a handler built from a factory that is not known to gate', () => {
+    expect(ungatedHandlers(UNKNOWN_FACTORY_ROUTE)).toEqual(['GET']);
   });
 
   it('leaves a declared-public route alone', () => {
@@ -196,5 +279,42 @@ describe('ungatedHandlers()', () => {
     expect(findings).toEqual([
       'apps/web/src/app/(backend)/api/v1/flashcards/route.ts (/api/v1/flashcards) DELETE',
     ]);
+  });
+});
+
+describe('reachesWithAuth()', () => {
+  it('passes a factory whose own module calls withAuth()', () => {
+    const sources = {
+      authedRoute:
+        'export function authedRoute(r, c) { return withAuth(req, async (ctx) => c(ctx)); }',
+    };
+    expect(reachesWithAuth(sources, 'authedRoute')).toBe(true);
+  });
+
+  it('passes a factory that delegates to one whose module calls withAuth()', () => {
+    const sources = {
+      itemFlagRoute: 'export function itemFlagRoute(a) { return authedRouteWithParams(a, b, c); }',
+      authedRouteWithParams:
+        'export function authedRouteWithParams(r, c) { return withAuth(req, async (ctx) => c(ctx)); }',
+    };
+    expect(reachesWithAuth(sources, 'itemFlagRoute')).toBe(true);
+  });
+
+  it('fails a two-factory cycle where neither reaches withAuth()', () => {
+    const sources = {
+      factoryA: 'export function factoryA() { return factoryB(); }',
+      factoryB: 'export function factoryB() { return factoryA(); }',
+    };
+    expect(reachesWithAuth(sources, 'factoryA')).toBe(false);
+    expect(reachesWithAuth(sources, 'factoryB')).toBe(false);
+  });
+
+  it('fails a factory that delegates only into a cycle', () => {
+    const sources = {
+      entry: 'export function entry() { return factoryA(); }',
+      factoryA: 'export function factoryA() { return factoryB(); }',
+      factoryB: 'export function factoryB() { return factoryA(); }',
+    };
+    expect(reachesWithAuth(sources, 'entry')).toBe(false);
   });
 });

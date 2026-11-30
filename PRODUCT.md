@@ -32,13 +32,16 @@ not come back until they are measured.
 
 ## Who buys it
 
-Three ladders, each self-serve through Stripe from `/pricing`:
+Two ladders, each self-serve through Stripe from `/pricing`:
 
-| Ladder      | Account type | Free tier | Paid tiers                                       |
-| ----------- | ------------ | --------- | ------------------------------------------------ |
-| Student     | `STUDENT`    | `base`    | `spark` 9.99 · `ace` 19.99 · `pro` 39.99         |
-| Educator    | `EDUCATOR`   | `lite`    | `guide` 19.99 · `creator` 39.99 · `master` 79.99 |
-| Institution | `MANAGER`    | `launch`  | `team` 99 · `hub` 299 · `campus` 699             |
+| Ladder      | Account type          | Free tier | Paid tiers                               |
+| ----------- | --------------------- | --------- | ---------------------------------------- |
+| Individual  | `STUDENT`, `EDUCATOR` | `free`    | `plus` 19.99 · `pro` 39.99 · `max` 79.99 |
+| Institution | `MANAGER`             | `launch`  | `team` 99 · `hub` 299 · `campus` 699     |
+
+A manager is an organization buyer and holds no personal plan (ADR-0007): the
+individual ladder is not theirs to purchase, and they buy an institution plan
+only for an organization where they may manage billing.
 
 All prices in PLN per month, from `subscription_plans`. Never hardcode them: the landing
 reads `/api/v1/subscription-plans` and formats through `formatPlanPrice`.
@@ -112,52 +115,65 @@ That is why the phone menu is a full-page takeover with four oversized rows and 
 
 Roadmap-backed, so all of it is sellable. Status column is the roadmap's, not the code's.
 
-| Claim                                                                           | Roadmap         | Status                                         |
-| ------------------------------------------------------------------------------- | --------------- | ---------------------------------------------- |
-| Flashcards, decks, topics, cram mode, CSV import/export, media upload           | 0               | ✅                                             |
-| `SM-2` spaced repetition and study sessions                                     | 0, 5B           | ✅                                             |
-| Questions (multiple choice, true/false, open), banks, quizzes, attempts, review | 0, 3A           | ✅                                             |
-| Groups, org hierarchy, roles, per-group visibility                              | 1, 2            | ✅                                             |
-| Seats, plans, features and limits, Stripe checkout                              | 6               | 🏗️ integration complete, go-live pending #1019 |
-| AI flashcard generation from text or PDF, with a daily token budget             | 4A              | ✅                                             |
-| AI question and quiz generation                                                 | 4B (#658)       | 📋 ships before launch                         |
-| Notes agent and tutor mode                                                      | 4B (#659)       | 📋 ships before launch                         |
-| `/summary`, `/quiz`, `/explain` commands                                        | 4B (#660)       | 📋 ships before launch                         |
-| YouTube, image and audio input                                                  | 4B (#661)       | 📋 ships before launch                         |
-| Document support                                                                | 3C (#653)       | 📋 ships before launch                         |
-| Question bank polish                                                            | 3B (#651, #652) | 📋 ships before launch                         |
-| Teacher dashboard                                                               | 3D (#654)       | 📋 ships before launch                         |
-| Advanced statistics: study time, mastery, retention                             | 5C (#657)       | 📋 ships before launch                         |
-| Global admin statistics                                                         | 7 (#663)        | 📋 ships before launch                         |
-| Polish and English                                                              | 0               | ✅                                             |
+| Claim                                                                           | Roadmap         | Status                                                       |
+| ------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------ |
+| Flashcards, decks, topics, cram mode, CSV import/export, media upload           | 0               | ✅                                                           |
+| `SM-2` spaced repetition and study sessions                                     | 0, 5B           | ✅                                                           |
+| Questions (multiple choice, true/false, open), banks, quizzes, attempts, review | 0, 3A           | ✅                                                           |
+| Groups, org hierarchy, roles, per-group visibility                              | 1, 2            | ✅                                                           |
+| Own branding: organization logo and brand colour                                | 8A              | ✅ code, ⏸️ no plan sells it (#1493)                         |
+| Seats, plans, features and limits, Stripe checkout                              | 6               | 🏗️ integration complete, seats frozen, go-live pending #1019 |
+| AI flashcard generation from text or PDF, with a daily token budget             | 4A              | ✅                                                           |
+| AI question and quiz generation                                                 | 4B (#658)       | 📋 ships before launch                                       |
+| Notes agent and tutor mode                                                      | 4B (#659)       | 📋 ships before launch                                       |
+| `/summary`, `/quiz`, `/explain` commands                                        | 4B (#660)       | 📋 ships before launch                                       |
+| YouTube, image and audio input                                                  | 4B (#661)       | 📋 ships before launch                                       |
+| Document support                                                                | 3C (#653)       | 📋 ships before launch                                       |
+| Question bank polish                                                            | 3B (#651, #652) | 📋 ships before launch                                       |
+| Teacher dashboard                                                               | 3D (#654)       | 📋 ships before launch                                       |
+| Advanced statistics: study time, mastery, retention                             | 5C (#657)       | 📋 ships before launch                                       |
+| Global admin statistics                                                         | 7 (#663)        | 📋 ships before launch                                       |
+| Polish and English                                                              | 0               | ✅                                                           |
 
 The page may sell the 📋 rows. It may not sell anything absent from this table.
 
 ## Gaps: claimed, but not in the roadmap
 
-Three claims are live and have no roadmap row. Under the rule above they get no promise until
-they do. Each is a decision, not a design task.
+One claim is live and has no roadmap row. Under the rule above it gets no promise until it
+does. It is a decision, not a design task.
 
-1. **14-day free trial** (`PricingPage.faq_a3`). Every `/pricing/*` page states new users
-   get a 14-day trial of all Premium features. No trial exists in the code or the roadmap.
-2. **Data kept 30 days after cancellation** (`PricingPage.faq_a2`). Cancellation is
-   `cancel_at_period_end`; the 30-day grace belongs to soft-deleted _accounts_, not
-   subscriptions.
-3. **"Free Forever"** (`LandingPage.free_badge`). The free-tier band is badged "Free Forever"
+1. **"Free Forever"** (`LandingPage.free_badge`). The free-tier band is badged "Free Forever"
    / "Zawsze za darmo". The free plan is 0 zł today, but "forever" is a pricing promise, and
    the roadmap makes none: nothing in it or in `subscription_plans` fixes that price. Either
-   back it with a policy decision or drop the badge from the band.
+   back it with a policy decision or drop the badge from the band. The badge is on the landing
+   page's pricing band, not on `/pricing`, so this redesign does not touch it.
+
+**Closed by the `/pricing` redesign.** The FAQ used to answer a 14-day trial and a 30-day
+retention window. Both described a product the roadmap does not have, so both are gone and
+the page now states only what the roadmap backs. Recorded because both are tempting to
+re-add:
+
+- **There is no trial.** Checkout creates a plain subscription (`stripe-payment.gateway.ts`):
+  no trial period, no trial plan, no roadmap row for one.
+- **Cancellation deletes nothing.** It sets `cancel_at_period_end`, so the plan falls back to
+  the free tier when the paid period ends and the account, its material and its groups stay.
+  There is no 30-day window to describe.
+- **A downgrade prunes nothing.** Limits are read live from the plan when content is created,
+  so material already above a cheaper plan's limits stays and stays readable; the reader
+  simply cannot add more past the new cap.
 
 **Dropped:** AI exam simulation. It was sold as Premium value on the landing page, the
 marketing premium card and `/features`, and subphase 4C covers learning paths, report agents
 and adaptive difficulty — not exam simulation. It is gone from all three surfaces and its
 keys with it; it returns only when the roadmap has a row for it.
 
-Separately, one entitlement inconsistency that is not a roadmap question: the landing org
-card prices from `team` (99 zł) and lists "Everything in Premium", but `ace` (19.99 zł) is
-the plan carrying `ai.chat` and `advanced.stats`, and `team` carries neither. At five times
-the price, the cheap institutional tier includes less than the individual one. Fix the
-seed or fix the bullet, but the current pair cannot both be true.
+**Organization ladder (2026-11-27).** The institution ladder is four purchasable tiers,
+differentiated on capacity and cumulative features: Launch (free, 5 members / 3 groups, flashcards
+and quizzes), Team (99 zł, 25 / 10, adds the saved quiz library), Hub (299 zł, 100 / 40, adds
+insights) and Campus (699 zł, 1 000 / 100, adds branding). The landing org card prices from the
+cheapest paid tier (`team`). Custom setup — own limits, SSO, invoicing, onboarding — is a separate
+"talk to sales" band on `/pricing?audience=organization` and `/manage/upgrade`, never a priced card.
+No organization plan carries the AI assistant; it comes from a member's personal plan.
 
 ## Voice
 

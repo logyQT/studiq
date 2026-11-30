@@ -5,6 +5,7 @@ import {
   check,
   Permission,
   resolveGroupResourceIds,
+  shareAudienceToAuthorize,
 } from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
 import type {
@@ -16,18 +17,21 @@ import type {
 } from '@studiq/server/models/flashcard-deck.model';
 import {
   applyAccessFilter,
+  EMPTY_PAGE,
+  listFilters,
   pageParams,
   pageQuery,
   pickDefined,
-  toPage,
+  readPageWithTotal,
 } from '@studiq/server/lib/query-list';
 import type { FilterableBuilder } from '@studiq/server/lib/postgrest';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
+import { planShareLinks } from '@studiq/server/lib/share-links';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { groupService } from '@studiq/server/services/group.service';
-import { limitsResolver } from '@studiq/server/services/limits.resolver';
+import { limitsResolver } from '@studiq/server/services/limits';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
@@ -156,8 +160,7 @@ export class FlashcardDeckService {
     const supabase = await this.clientFactory();
 
     const filter = await accessibleFilter(ctx, Permission.DECK_READ, 'deck');
-    if (isImpossibleFilter(filter))
-      return success({ items: [], nextCursor: null, hasMore: false, total: 0 });
+    if (isImpossibleFilter(filter)) return success(EMPTY_PAGE);
 
     const suspendedIds = await this.getSuspendedDeckIds(ctx);
     const includeSuspended = queryParams?.includeSuspended ?? false;
@@ -168,62 +171,49 @@ export class FlashcardDeckService {
     let groupIds: string[] | null = null;
     if (queryParams?.groups?.length) {
       groupIds = await resolveGroupResourceIds('deck', queryParams.groups);
-      if (groupIds.length === 0)
-        return success({ items: [], nextCursor: null, hasMore: false, total: 0 });
+      if (groupIds.length === 0) return success(EMPTY_PAGE);
     }
 
-    // Every filter (RBAC, suspended, owner, group, search) lives here and is shared by the page
-    // query and the total-count query, so `total` always matches the visible set. The cursor and
-    // limit are applied to the page query only, which keeps `total` stable while paging.
+    const scoped = listFilters(filter, {
+      userId: ctx.userId,
+      params: queryParams,
+      groupIds: groupIds ?? undefined,
+      searchColumns: ['name', 'description'],
+    });
     const applyFilters = <T extends FilterableBuilder<T>>(q: T): T => {
-      let filtered = applyAccessFilter(q, filter);
-
+      const filtered = scoped(q);
       // Exclude suspended decks by default
-      if (!includeSuspended && suspendedIds.size > 0) {
-        filtered = filtered.not('id', 'in', `(${[...suspendedIds].join(',')})`);
-      }
-
-      if (queryParams?.owner === 'mine') {
-        filtered = filtered.eq('created_by', ctx.userId);
-      }
-
-      if (groupIds) filtered = filtered.in('id', groupIds);
-
-      if (queryParams?.q) {
-        filtered = filtered.or(
-          `name.ilike.%${queryParams.q}%,description.ilike.%${queryParams.q}%`,
-        );
-      }
-      return filtered;
+      return !includeSuspended && suspendedIds.size > 0
+        ? filtered.not('id', 'in', `(${[...suspendedIds].join(',')})`)
+        : filtered;
     };
 
-    let query = applyFilters(
-      supabase
-        .from('flashcard_decks')
-        .select('*, flashcard_count:flashcards(count), deck_groups(group_id)'),
-    );
-    const countQuery = applyFilters(
-      supabase.from('flashcard_decks').select('id', { count: 'exact', head: true }),
-    );
-
     const paging = pageParams(queryParams, { sortBy: 'created_at', limit: 24 });
-    query = pageQuery(query, paging);
 
-    const [{ data, error }, { count, error: countError }] = await Promise.all([query, countQuery]);
-    if (error) return toDbFailure(error);
-    if (countError) return toDbFailure(countError);
-
-    const page = toPage(data, {
-      ...paging,
-      map: (item) => ({
-        ...item,
-        flashcard_count: dbCount(item.flashcard_count),
-        groupIds: dbRows(item.deck_groups).map((g) => g.group_id),
-        suspended: suspendedIds.has(item.id),
-      }),
-    });
-
-    return success({ ...page, total: count ?? 0 });
+    return readPageWithTotal(
+      pageQuery(
+        applyFilters(
+          supabase
+            .from('flashcard_decks')
+            .select('*, flashcard_count:flashcards(count), deck_groups(group_id)'),
+        ),
+        paging,
+      ),
+      applyFilters(supabase.from('flashcard_decks').select('id', { count: 'exact', head: true })),
+      {
+        ...paging,
+        map: (item) => ({
+          ...item,
+          flashcard_count: dbCount(item.flashcard_count),
+          // PostgREST does not order an embed, so sort here: the same share set must
+          // come back in the same order on every read (#1557).
+          groupIds: dbRows(item.deck_groups)
+            .map((g) => g.group_id)
+            .toSorted(),
+          suspended: suspendedIds.has(item.id),
+        }),
+      },
+    );
   }
 
   async getById(id: string, ctx: RequestContext): Promise<ServiceResult<unknown>> {
@@ -246,7 +236,9 @@ export class FlashcardDeckService {
     return success({
       ...deck,
       flashcard_count: dbCount(deck.flashcard_count),
-      groupIds: dbRows(deck.deck_groups).map((g) => g.group_id),
+      groupIds: dbRows(deck.deck_groups)
+        .map((g) => g.group_id)
+        .toSorted(),
       suspended: suspendedIds.has(id),
     });
   }
@@ -260,7 +252,7 @@ export class FlashcardDeckService {
 
     const { data: existing, error: fetchError } = await supabase
       .from('flashcard_decks')
-      .select('*')
+      .select('*, deck_groups(group_id)')
       .eq('id', id)
       .single();
 
@@ -284,38 +276,31 @@ export class FlashcardDeckService {
       await check(ctx, Permission.DECK_READ, existing);
     }
 
-    // Share links only exist while the deck is group-visible. Deriving the target list from the
-    // RESULTING visibility keeps `visibility` and `deck_groups` consistent for partial bodies:
-    // a `{ visibility: 'personal' }` PUT must clear the links even though it omits `groupIds`.
-    const effectiveVisibility = data.visibility ?? existing.visibility;
-    const linksTouched = data.visibility !== undefined || data.groupIds !== undefined;
-    const requestedGroupIds = !linksTouched
-      ? null
-      : effectiveVisibility !== 'group'
-        ? [] // resulting visibility is personal → never keep links
-        : data.groupIds !== undefined
-          ? [...new Set(data.groupIds)]
-          : null; // visibility stayed 'group' and no list was sent → keep existing links
+    // Share links only exist while the deck is group-visible; the link set follows the
+    // RESULTING visibility, so a partial body cannot desynchronise the two (#139). The rules
+    // and the "group with zero links" answer live in `planShareLinks`, shared with topics.
+    const share = planShareLinks({
+      sentVisibility: data.visibility,
+      sentGroupIds: data.groupIds,
+      storedVisibility: existing.visibility,
+    });
+    if (share.groupWithoutLinks) return failure('UNPROCESSABLE_ENTITY');
+    const requestedGroupIds = share.groupIds;
 
-    // The resulting state must never be "group" with zero links (#139):
-    //  - an explicit empty list is always invalid;
-    //  - "no list sent" is only valid when the deck already was group-visible
-    //    (it inherits the links; this also blocks activating stale links on a personal deck).
-    // Unsharing a group deck has to go through `{ visibility: 'personal' }`.
-    const groupWithoutLinks =
-      effectiveVisibility === 'group' &&
-      (requestedGroupIds !== null
-        ? requestedGroupIds.length === 0
-        : existing.visibility !== 'group');
-    if (groupWithoutLinks) return failure('UNPROCESSABLE_ENTITY');
-
-    if (requestedGroupIds !== null && requestedGroupIds.length > 0) {
+    // A share change is a teacher decision, on every audience change: an added,
+    // removed or replaced group all need the caller to teach the groups involved.
+    const storedGroupIds = dbRows(existing.deck_groups).map((row) => row.group_id);
+    const audienceToAuthorize = shareAudienceToAuthorize(
+      storedGroupIds,
+      requestedGroupIds ?? storedGroupIds,
+    );
+    if (audienceToAuthorize) {
       // The link must belong to the CONTENT's org, not the caller's current UI org.
       // NULL-org content (legacy personal rows) falls back to the active org.
       const contentOrgId = existing.organization_id ?? ctx.activeOrgId ?? null;
       const shareCheck = await groupService.canShareContentToGroups(
         ctx,
-        requestedGroupIds,
+        audienceToAuthorize,
         contentOrgId,
       );
       if (isFailure(shareCheck)) return failure(shareCheck.error);

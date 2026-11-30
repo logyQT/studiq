@@ -543,7 +543,9 @@ FROM (VALUES
 ) AS b(bank_id, start_ord, author)
 CROSS JOIN LATERAL generate_series(1, 44) AS g(n);
 
-INSERT INTO public.questions (id, organization_id, created_by, type, content, explanation, visibility, bank_id, created_at)
+-- An open item's teaching artefact is its model answer (#1173, R16); the demo pool keeps that
+-- text in `explanation`, so it is copied across for the open rows.
+INSERT INTO public.questions (id, organization_id, created_by, type, content, explanation, model_answer, visibility, bank_id, created_at)
 SELECT
   m.question_id,
   'd0000000-0000-4000-8000-000000000001',
@@ -551,6 +553,7 @@ SELECT
   p.qtype::public.question_type,
   p.content,
   p.explanation,
+  CASE WHEN p.qtype = 'open' THEN p.explanation END,
   'group',
   m.bank_id,
   now() - ((m.slot / 3) || ' days')::interval
@@ -687,6 +690,7 @@ SET snapshot = jsonb_build_object(
     ),
     snapshot_key = jsonb_build_object(
       'explanation', q.explanation,
+      'modelAnswer', q.model_answer,
       'correctOptionIds', (
         SELECT COALESCE(jsonb_agg(o.id), '[]'::jsonb)
         FROM public.question_options o
@@ -715,9 +719,9 @@ VALUES
 -- ----------------------------------------------------------
 INSERT INTO public.org_seat_pools (id, organization_id, plan_key, total, assigned, created_at)
 VALUES
-  ('d0000000-0000-4000-8009-000000000001', 'd0000000-0000-4000-8000-000000000001', 'campus', 2,  0, now() - interval '56 days'),
-  ('d0000000-0000-4000-8009-000000000002', 'd0000000-0000-4000-8000-000000000001', 'master', 2,  0, now() - interval '54 days'),
-  ('d0000000-0000-4000-8009-000000000003', 'd0000000-0000-4000-8000-000000000001', 'ace',    20, 0, now() - interval '54 days');
+  ('d0000000-0000-4000-8009-000000000001', 'd0000000-0000-4000-8000-000000000001', 'ai_lite', 2,  0, now() - interval '56 days'),
+  ('d0000000-0000-4000-8009-000000000002', 'd0000000-0000-4000-8000-000000000001', 'ai_max',  2,  0, now() - interval '54 days'),
+  ('d0000000-0000-4000-8009-000000000003', 'd0000000-0000-4000-8000-000000000001', 'ai_pro',  20, 0, now() - interval '54 days');
 
 INSERT INTO public.org_seat_assignments (id, organization_id, pool_id, user_id, assigned_at)
 SELECT

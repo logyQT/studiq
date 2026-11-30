@@ -13,6 +13,18 @@ import { firstRecorded, requiredValue } from '#test/mocks/recorded';
 // #655: the data behind "continue where you left off", today's progress and the recent activity
 // timeline. Everything is the caller's own, read through the request client.
 
+// The practice denominator counts with the service role, so a sealed item cannot shrink it
+// (#1596). The seam shares the one mock client the fixtures queue on.
+const serviceClient = vi.hoisted(() => ({
+  current: null as ReturnType<typeof mockSupabaseClient> | null,
+}));
+vi.mock('@studiq/server/lib/supabase/service', () => ({
+  createServiceClient: () => {
+    if (!serviceClient.current) throw new Error('the service client is not set in this fixture');
+    return serviceClient.current;
+  },
+}));
+
 const ctx: RequestContext = {
   userId: 'student-1',
   accountType: AccountType.STUDENT,
@@ -101,6 +113,7 @@ function service(tables: Tables) {
   });
   const client = mockSupabaseClient();
   client.from.mockImplementation(from);
+  serviceClient.current = client;
   return {
     service: new StudentOverviewService(() => Promise.resolve(client)),
     from,
@@ -131,7 +144,7 @@ describe('StudentOverviewService.getOverview', () => {
           id: 'att-1',
           total_questions: 10,
           started_at: '2026-10-27T10:00:00Z',
-          config: { title: 'Fizyka' },
+          config: { topicIds: ['topic-1'] },
           // 4 of the 10 are answered; an empty selection and blank text do not count.
           draft_answers: {
             q1: { selected_answer_id: 'a', text_answer: null },
@@ -150,7 +163,7 @@ describe('StudentOverviewService.getOverview', () => {
 
     expect(result.success && result.data.resume.quiz).toEqual({
       attemptId: 'att-1',
-      title: 'Fizyka',
+      title: null,
       answered: 4,
       total: 10,
       startedAt: '2026-10-27T10:00:00Z',
@@ -214,7 +227,7 @@ describe('StudentOverviewService.getOverview', () => {
           total_questions: 5,
           total_points: null,
           completed_at: '2026-10-27T08:00:00Z',
-          assignment_id: null,
+          is_assignment_attempt: false,
           config: { title: 'Quiz A' },
           teacher_assignments: null,
         },
@@ -224,9 +237,16 @@ describe('StudentOverviewService.getOverview', () => {
           total_questions: 5,
           total_points: 10,
           completed_at: '2026-10-27T10:00:00Z',
-          assignment_id: 'a1',
+          is_assignment_attempt: true,
           config: null,
-          teacher_assignments: { title: 'Kartkówka', show_results: true },
+          teacher_assignments: {
+            id: 'as-1',
+            title: 'Kartkówka',
+            show_results: true,
+            status: 'published',
+            closed_at: '2026-10-27T11:00:00Z',
+            deadline: null,
+          },
         },
       ],
     });
@@ -240,8 +260,17 @@ describe('StudentOverviewService.getOverview', () => {
       'quiz_completed',
     ]);
     expect(activity[0]).toMatchObject({ cardsStudied: 9, scorePct: null, attemptId: null });
-    expect(activity[1]).toMatchObject({ title: 'Kartkówka', scorePct: 70, attemptId: 'asg-1' });
+    expect(activity[1]).toMatchObject({
+      title: 'Kartkówka',
+      scorePct: 70,
+      attemptId: 'asg-1',
+      assignmentId: 'as-1',
+      reviewUnlocked: true,
+    });
     expect(activity[2]).toMatchObject({ title: 'Quiz A', scorePct: 80 });
+    for (const own of [activity[0], activity[2]]) {
+      expect(own).toMatchObject({ assignmentId: null, reviewUnlocked: false });
+    }
   });
 
   it('uses the closed questions as the denominator of a practice quiz, like the review page', async () => {
@@ -254,7 +283,7 @@ describe('StudentOverviewService.getOverview', () => {
           total_questions: 10, // six open questions can never be graded
           total_points: null,
           completed_at: '2026-10-27T08:00:00Z',
-          assignment_id: null,
+          is_assignment_attempt: false,
           config: { title: 'Mixed' },
           teacher_assignments: null,
         },
@@ -264,6 +293,28 @@ describe('StudentOverviewService.getOverview', () => {
     const result = await s.getOverview(ctx, NOW);
 
     expect(result.success && result.data.activity[0]?.scorePct).toBe(50);
+  });
+
+  it('leaves the title null when a practice quiz config carries none (the UI renders neutral copy)', async () => {
+    const { service: s } = service({
+      completed: [
+        {
+          id: 'quiz-1',
+          score: 2,
+          total_questions: 5,
+          total_points: null,
+          completed_at: '2026-10-27T08:00:00Z',
+          is_assignment_attempt: false,
+          // A real GenerateQuizInput never carries `title`.
+          config: { topicIds: ['topic-1'] },
+          teacher_assignments: null,
+        },
+      ],
+    });
+
+    const result = await s.getOverview(ctx, NOW);
+
+    expect(result.success && result.data.activity[0]?.title).toBeNull();
   });
 
   it('leaves the percentage out when a practice quiz has no closed question', async () => {
@@ -276,7 +327,7 @@ describe('StudentOverviewService.getOverview', () => {
           total_questions: 3,
           total_points: null,
           completed_at: '2026-10-27T08:00:00Z',
-          assignment_id: null,
+          is_assignment_attempt: false,
           config: null,
           teacher_assignments: null,
         },
@@ -297,16 +348,188 @@ describe('StudentOverviewService.getOverview', () => {
           total_questions: 5,
           total_points: 10,
           completed_at: '2026-10-27T10:00:00Z',
-          assignment_id: 'a1',
+          is_assignment_attempt: true,
           config: null,
-          teacher_assignments: { title: 'Sprawdzian', show_results: false },
+          teacher_assignments: {
+            id: 'as-2',
+            title: 'Sprawdzian',
+            show_results: false,
+            status: 'published',
+            closed_at: '2026-10-27T11:00:00Z',
+            deadline: null,
+          },
         },
       ],
     });
 
     const result = await s.getOverview(ctx, NOW);
 
-    expect(result.success && result.data.activity[0]?.scorePct).toBeNull();
+    expect(result.success && result.data.activity[0]).toMatchObject({
+      scorePct: null,
+      assignmentId: 'as-2',
+      reviewUnlocked: false,
+    });
+  });
+
+  // #1142: a link must not lead to a 404 or to a review that is not available.
+  const PAST = '2026-10-27T11:00:00Z';
+  const FUTURE = '2026-10-28T12:00:00Z';
+
+  it.each([
+    ['published, results on, closed', 'published', true, PAST, null, 'as-3', true],
+    ['published, only the deadline passed', 'published', true, null, PAST, 'as-3', true],
+    ['published, the deadline is now', 'published', true, null, NOW.toISOString(), 'as-3', true],
+    ['published, still open', 'published', true, null, FUTURE, 'as-3', false],
+    ['published, results off, closed', 'published', false, PAST, null, 'as-3', false],
+    ['cancelled', 'cancelled', true, PAST, null, null, false],
+    ['a draft', 'draft', true, null, FUTURE, null, false],
+    ['a draft with a past deadline', 'draft', true, null, PAST, null, false],
+  ] as const)(
+    'sets the link fields of an assignment that is %s',
+    async (_label, status, showResults, closedAt, deadline, assignmentId, reviewUnlocked) => {
+      const { service: s } = service({
+        completed: [
+          {
+            id: 'asg-3',
+            score: 7,
+            total_questions: 5,
+            total_points: 10,
+            completed_at: '2026-10-27T10:00:00Z',
+            is_assignment_attempt: true,
+            config: null,
+            teacher_assignments: {
+              id: 'as-3',
+              title: 'Test',
+              show_results: showResults,
+              status,
+              closed_at: closedAt,
+              deadline,
+            },
+          },
+        ],
+      });
+
+      const result = await s.getOverview(ctx, NOW);
+
+      expect(result.success && result.data.activity[0]).toMatchObject({
+        assignmentId,
+        reviewUnlocked,
+        scorePct: showResults ? 70 : null,
+      });
+    },
+  );
+
+  // #1142: the link fields need these columns from the embed.
+  it('asks for the assignment columns that decide the link', async () => {
+    const { service: s, attemptQueue } = service({});
+    const completed = requiredValue(attemptQueue[1], 'the completed-attempts query');
+
+    await s.getOverview(ctx, NOW);
+
+    expect(completed.select).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'teacher_assignments(id, title, show_results, status, closed_at, deadline)',
+      ),
+    );
+  });
+
+  // #1141: deleting an assignment nulls `quiz_attempts.assignment_id`; the durable
+  // `is_assignment_attempt` marker is what keeps its finished attempts from turning into practice
+  // quizzes.
+  describe('an attempt whose assignment was deleted (#1141)', () => {
+    const deleted = {
+      id: 'asg-gone',
+      score: 7,
+      total_questions: 5,
+      total_points: 10,
+      completed_at: '2026-10-27T10:00:00Z',
+      // What the database holds once the assignment is gone: the FK is nulled, the marker is not.
+      assignment_id: null,
+      is_assignment_attempt: true,
+      config: null,
+      teacher_assignments: null,
+    };
+
+    it('stays a submitted assignment, with no title and no result to leak', async () => {
+      const { service: s, from } = service({ completed: [deleted] });
+
+      const result = await s.getOverview(ctx, NOW);
+
+      expect(result.success && result.data.activity[0]).toMatchObject({
+        kind: 'assignment_submitted',
+        title: null,
+        scorePct: null,
+        attemptId: 'asg-gone',
+        assignmentId: null,
+        reviewUnlocked: false,
+      });
+      // It is not a practice quiz, so its closed questions are never counted.
+      expect(from).not.toHaveBeenCalledWith('quiz_attempt_questions');
+    });
+
+    it('reads the marker, not the nullable foreign key', async () => {
+      const { service: s, attemptQueue } = service({ completed: [deleted] });
+      const completed = requiredValue(attemptQueue[1], 'the completed-attempts query');
+
+      await s.getOverview(ctx, NOW);
+
+      expect(completed.select).toHaveBeenCalledWith(
+        expect.stringContaining('is_assignment_attempt'),
+      );
+      expect(completed.select).toHaveBeenCalledWith(expect.not.stringContaining('assignment_id'));
+    });
+
+    it('still counts a practice quiz next to it on its own closed questions', async () => {
+      const { service: s } = service({
+        gradable: { 'quiz-1': 4 },
+        completed: [
+          deleted,
+          {
+            id: 'quiz-1',
+            score: 2,
+            total_questions: 10,
+            total_points: null,
+            completed_at: '2026-10-27T08:00:00Z',
+            is_assignment_attempt: false,
+            config: { title: 'Mixed' },
+            teacher_assignments: null,
+          },
+        ],
+      });
+
+      const result = await s.getOverview(ctx, NOW);
+      const activity = result.success ? result.data.activity : [];
+
+      expect(activity.map((item) => item.kind)).toEqual(['assignment_submitted', 'quiz_completed']);
+      expect(activity[1]).toMatchObject({ title: 'Mixed', scorePct: 50 });
+    });
+  });
+
+  it('divides an assignment attempt by its points even when the foreign key is gone (#1141)', async () => {
+    // 7 of 10 points over 5 questions: the closed-question denominator of a practice quiz would
+    // read 140 % and clamp to 100 %, or no percentage at all.
+    const { service: s } = service({
+      completed: [
+        {
+          id: 'asg-1',
+          score: 7,
+          total_questions: 5,
+          total_points: 10,
+          completed_at: '2026-10-27T10:00:00Z',
+          assignment_id: null,
+          is_assignment_attempt: true,
+          config: null,
+          teacher_assignments: { title: 'Kartkówka', show_results: true },
+        },
+      ],
+    });
+
+    const result = await s.getOverview(ctx, NOW);
+
+    expect(result.success && result.data.activity[0]).toMatchObject({
+      kind: 'assignment_submitted',
+      scorePct: 70,
+    });
   });
 
   it('keeps only the eight newest lines', async () => {
@@ -321,7 +544,7 @@ describe('StudentOverviewService.getOverview', () => {
       total_questions: 2,
       total_points: null,
       completed_at: `2026-10-1${i}T09:00:00Z`,
-      assignment_id: null,
+      is_assignment_attempt: false,
       config: null,
       teacher_assignments: null,
     }));

@@ -2,7 +2,13 @@ import en from '@/i18n/messages/en.json';
 import pl from '@/i18n/messages/pl.json';
 import adminEn from '@admin/i18n/messages/en.json';
 import adminPl from '@admin/i18n/messages/pl.json';
+import { translateErrorCode } from '@/lib/error-messages';
+import { ROLE_TEMPLATE_NAMES } from '@studiq/authz';
+import { APP_ERRORS } from '@studiq/server/lib/errors';
+import { START_REFUSAL_CODES } from '#test/helpers/start-refusals';
 import { createTranslator } from 'next-intl';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const locales = { en, pl } as const;
@@ -76,10 +82,16 @@ const AI_CHAT_PLAN_GATE_KEYS = [
 ] as const;
 
 /**
- * #259 — the roles page plan gate renders these `ManageRolesPage` keys directly,
- * so a missing translation would show the raw key on a locked page.
+ * 2a-2 (D17) — the roles page renders the template picker's labels directly, so a
+ * missing translation would show the raw key in the create dialog. The keys are
+ * derived from the preset list, so adding or renaming a preset cannot ship one
+ * (the hyphen in `template_read-only` is the preset name).
  */
-const MANAGE_ROLES_PLAN_GATE_KEYS = ['locked_title', 'locked_desc', 'locked_cta'] as const;
+const MANAGE_ROLES_TEMPLATE_KEYS = [
+  'template_label',
+  'template_hint',
+  ...ROLE_TEMPLATE_NAMES.map((name) => `template_${name}`),
+] as const;
 
 /**
  * #139 — `DeckFormDialog` renders the group-required hint from these namespaces,
@@ -93,15 +105,28 @@ const DECK_GROUP_REQUIRED_NAMESPACES = [
 ] as const;
 
 /**
- * #360 (STU-31) — the bank grid picks its copy from these keys, so a missing
- * translation would show a raw key instead of the empty / no-results state.
+ * #360 (STU-31) — the bank grid names its own empty state; the no-results copy and
+ * the reset action come from `EmptyStates`, which is merged into every namespace
+ * through `Common` (see `i18n/request.ts`).
  */
-const QUESTION_BANK_EMPTY_STATE_KEYS = [
-  'no_banks',
-  'no_banks_match',
-  'no_banks_match_filters',
-  'clear_filters',
+const QUESTION_BANK_EMPTY_STATE_KEYS = ['no_banks'] as const;
+
+/**
+ * The five collection screens render the shared frame, and the frame looks its copy
+ * up in the screen's own namespace: `SelectAllRow` needs the select-all triple and
+ * the no-results view needs the collection's noun. #1243 shipped
+ * `EduFlashcardDecksPage.deselect_all` because nothing asserted this per namespace.
+ */
+const COLLECTION_SCREEN_NAMESPACES = [
+  ['EduFlashcardDecksPage', 'decks_count'],
+  ['AppFlashcardDecksPage', 'decks_count'],
+  ['EduFlashcardTopicsPage', 'topics_count'],
+  ['AppFlashcardTopicsPage', 'topics_count'],
+  ['QuestionBankManagement', 'banks_count'],
 ] as const;
+
+/** The two deck *view* namespaces render `SelectAllRow` on their flashcard grid. */
+const SELECT_ALL_KEYS = ['select_all', 'deselect_all', 'n_selected'] as const;
 
 /**
  * #284 — the public /status page renders every `StatusPage` key directly, so a
@@ -147,7 +172,12 @@ const APP_QUIZ_REVIEW_KEYS = [
   'your_answer',
   'no_answer',
   'explanation',
+  'model_answer',
+  'model_answer_not_captured',
 ] as const;
+
+/** R14's held notice renders on the bank screen and the practice review through one component. */
+const HELD_NOTICE_KEYS = ['held_notice_until', 'held_notice_released'] as const;
 
 /**
  * #367 — the student assignment list used to render its scheduled/closed
@@ -185,10 +215,10 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
     }
   });
 
-  it('translates every manage-roles plan-gate key', () => {
+  it('translates every manage-roles template-picker key', () => {
     const manageRolesPage = messages.ManageRolesPage as Record<string, string>;
 
-    for (const key of MANAGE_ROLES_PLAN_GATE_KEYS) {
+    for (const key of MANAGE_ROLES_TEMPLATE_KEYS) {
       const message = manageRolesPage[key];
 
       expect(message, `ManageRolesPage.${key}`).toBeTypeOf('string');
@@ -265,6 +295,38 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
   });
 
   /**
+   * #1243 — the shared frame resolves its copy in the screen's namespace, so every
+   * collection screen that renders it must carry the same keys in both locales.
+   * Dropping one fails here instead of printing a raw key in selection mode.
+   */
+  it('translates the shared frame copy in every collection namespace', () => {
+    for (const [namespace, countKey] of COLLECTION_SCREEN_NAMESPACES) {
+      const copy = messages[namespace] as Record<string, string>;
+
+      for (const key of [...SELECT_ALL_KEYS, 'no_results_subject', countKey]) {
+        expect(copy[key], `${namespace}.${key}`).toBeTypeOf('string');
+        expect(copy[key], `${namespace}.${key}`).not.toHaveLength(0);
+      }
+      // `n_selected` is interpolated and the count lines are ICU plurals, so both
+      // must carry the `count` argument — an ICU plural would render `#` as text.
+      expect(copy.n_selected, `${namespace}.n_selected`).toContain('{count}');
+      expect(copy[countKey], `${namespace}.${countKey}`).toContain('{count');
+    }
+  });
+
+  it('translates the select-all row in every deck view namespace', () => {
+    for (const namespace of DECK_VIEW_NAMESPACES) {
+      const copy = messages[namespace] as Record<string, string>;
+
+      for (const key of SELECT_ALL_KEYS) {
+        expect(copy[key], `${namespace}.${key}`).toBeTypeOf('string');
+        expect(copy[key], `${namespace}.${key}`).not.toHaveLength(0);
+      }
+      expect(copy.n_selected, `${namespace}.n_selected`).toContain('{count}');
+    }
+  });
+
+  /**
    * #319 — the endless session summary explains why „Przeglądaj ponownie” is
    * absent instead of silently omitting it; a missing key would render the raw
    * key inside the dialog.
@@ -312,6 +374,22 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
     }
   });
 
+  /**
+   * The bank screen and the practice review render one shared `HeldNotice` (R14), so both take
+   * their copy from this one namespace. A dropped `{count}` or `{date}` placeholder would render
+   * as empty text in the sentence.
+   */
+  it('translates the held notice with its count and date placeholders', () => {
+    const heldNotice = messages.HeldNotice as Record<string, string>;
+
+    expect(Object.keys(heldNotice).toSorted()).toEqual(HELD_NOTICE_KEYS.toSorted());
+
+    for (const key of HELD_NOTICE_KEYS) {
+      expect(heldNotice[key], `HeldNotice.${key}`).toContain('{count');
+    }
+    expect(heldNotice.held_notice_until).toContain('{date}');
+  });
+
   it('translates exactly the public status page keys', () => {
     const statusPage = messages.StatusPage as Record<string, string>;
 
@@ -343,6 +421,58 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
       expect(message, `TermsPage.${key}`).not.toMatch(/;\S/);
     }
   });
+});
+
+/**
+ * `Errors` as next-intl sees it: `mergeCommon` (`i18n/request.ts`) spreads `Common` under every
+ * namespace, which is how the assessment refusals — stored in `Common` — reach
+ * `translateErrorCode`'s `useTranslations('Errors')`.
+ */
+function errorCopy(messages: (typeof locales)[keyof typeof locales]): Record<string, string> {
+  return { ...messages.Common, ...messages.Errors };
+}
+
+/**
+ * #1258 — three phase-5 refusal codes shipped without catalogue copy, so `translateErrorCode`
+ * fell back to the generic server error and the student saw nothing actionable. Assert the whole
+ * `APP_ERRORS` map (a new code without copy fails here) and the resolution the page performs.
+ */
+describe('error copy for the API codes (#1258)', () => {
+  it.each(Object.entries(locales))('%s translates every APP_ERRORS code', (_locale, messages) => {
+    const errors = errorCopy(messages);
+
+    for (const { code } of Object.values(APP_ERRORS)) {
+      expect(errors[code], code).toBeTypeOf('string');
+      expect(errors[code], code).not.toHaveLength(0);
+    }
+  });
+
+  /**
+   * #1273 — the student detail page toasts `translateErrorCode(...)` for a refused start. Every
+   * code the start endpoint answers with must resolve to its own sentence, not the fallback.
+   */
+  it.each(Object.entries(locales))(
+    '%s resolves every start refusal to its own copy',
+    (locale, messages) => {
+      const errors = errorCopy(messages);
+      const tErr = createTranslator({
+        locale,
+        messages: { Errors: errors },
+        namespace: 'Errors',
+      });
+      const fallback = tErr('ERROR_INTERNAL_SERVER');
+
+      for (const code of START_REFUSAL_CODES) {
+        const message = translateErrorCode(tErr, code);
+
+        expect(message, `${locale}: ${code}`).toBe(errors[`ERROR_${code}`]);
+        // `INTERNAL_SERVER` is the fallback itself: its copy must exist, not differ from it.
+        if (code !== 'INTERNAL_SERVER') {
+          expect(message, `${locale}: ${code}`).not.toBe(fallback);
+        }
+      }
+    },
+  );
 });
 
 describe('deck view bulk action copy (#364)', () => {
@@ -399,6 +529,58 @@ describe('deck view bulk action copy (#364)', () => {
       }
     }
   });
+});
+
+/**
+ * Served QA printed `MISSING_MESSAGE: EduDeckViewPage.menu_remove_topic (en)`: the page asked
+ * for the singular key while that locale carried only the plural spelling. Every component the
+ * page renders is handed the page's translator, so collect every literal key they ask for and
+ * require it in both locales. A `Common` key counts, because `mergeCommon` folds that namespace
+ * into every other one.
+ */
+describe('deck view page keys', () => {
+  /** The deck page and the components it renders with its own translator. */
+  const DECK_VIEW_FILES = [
+    'apps/web/src/components/flashcards/screens/deck-detail-screen.tsx',
+    'apps/web/src/components/flashcards/dialogs/deck-detail-dialogs.tsx',
+    'apps/web/src/components/flashcards/dialogs/deck-dialogs.tsx',
+    'apps/web/src/components/flashcards/dialogs/bulk-dialogs.tsx',
+    'apps/web/src/components/flashcards/dialogs/create-card-dialog.tsx',
+    'apps/web/src/components/flashcards/dialogs/single-card-dialogs.tsx',
+    'apps/web/src/components/flashcards/dialogs/topic-dialogs.tsx',
+    'apps/web/src/components/flashcards/cards/flashcard-card.tsx',
+    'apps/web/src/components/flashcards/shared/flashcard-toolbar.tsx',
+  ] as const;
+
+  /** A literal first argument of `t`, `t.rich` or `t.markup`; dynamic keys are out of scope. */
+  const KEY = /\bt(?:\.rich|\.markup)?\('([^']+)'/g;
+
+  function usedKeys(): string[] {
+    const keys = new Set<string>();
+    for (const file of DECK_VIEW_FILES) {
+      const source = readFileSync(path.join(process.cwd(), file), 'utf8');
+      for (const match of source.matchAll(KEY)) keys.add(match[1] ?? '');
+    }
+    return [...keys];
+  }
+
+  it.each(DECK_VIEW_NAMESPACES)(
+    '%s defines every key the page asks for, in en and pl',
+    (namespace) => {
+      const keys = usedKeys();
+      // A broken extractor must not pass vacuously.
+      expect(keys.length).toBeGreaterThan(50);
+
+      for (const [locale, messages] of Object.entries(locales)) {
+        const table: Record<string, string> = messages[namespace];
+        const common: Record<string, string> = messages.Common;
+        for (const key of keys) {
+          const message = table[key] ?? common[key];
+          expect(message, `${locale}:${namespace}.${key}`).toBeTypeOf('string');
+        }
+      }
+    },
+  );
 });
 
 const quizReview = (locale: 'en' | 'pl') =>
@@ -520,6 +702,13 @@ describe('i18n message parity', () => {
   it('has the same AppAssignmentsPage keys in en and pl', () => {
     expect(Object.keys(en.AppAssignmentsPage).toSorted()).toEqual(
       Object.keys(pl.AppAssignmentsPage).toSorted(),
+    );
+  });
+
+  /** #1519 — a key present in only one locale would show a raw key on the assignment page. */
+  it('has the same AppAssignmentDetailPage keys in en and pl', () => {
+    expect(Object.keys(en.AppAssignmentDetailPage).toSorted()).toEqual(
+      Object.keys(pl.AppAssignmentDetailPage).toSorted(),
     );
   });
 

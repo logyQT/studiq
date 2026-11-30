@@ -1,6 +1,6 @@
 'use client';
 
-import { FEATURES } from '@studiq/authz';
+import { ENTITLEMENT_KEYS } from '@studiq/authz';
 import {
   Button,
   Card,
@@ -28,12 +28,11 @@ import {
   TableRow,
 } from '@studiq/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
-import { ConfirmDialog } from '@/app/(frontend)/components/confirm-dialog';
 import { QueryError } from '@/app/(frontend)/components/query-error';
-import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
+import { apiGet, apiPost, apiPut } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 
 type FeatureFlag = {
@@ -42,7 +41,6 @@ type FeatureFlag = {
   name: string;
   description: string | null;
   is_enabled: boolean;
-  rollout_percentage: number;
   created_at: string;
 };
 
@@ -51,7 +49,6 @@ type FormData = {
   name: string;
   description: string;
   isEnabled: boolean;
-  rolloutPercentage: number;
 };
 
 const EMPTY_FORM: FormData = {
@@ -59,7 +56,6 @@ const EMPTY_FORM: FormData = {
   name: '',
   description: '',
   isEnabled: true,
-  rolloutPercentage: 100,
 };
 
 export default function FeatureFlagsPage() {
@@ -80,11 +76,10 @@ export default function FeatureFlagsPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<FeatureFlag | null>(null);
   const [form, setForm] = useState<FormData>(EMPTY_FORM);
-  const [deleteTarget, setDeleteTarget] = useState<FeatureFlag | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   const existingKeys = new Set(flags.map((flag) => flag.key));
-  const missingKeys = FEATURES.filter((key) => !existingKeys.has(key));
+  const missingKeys = ENTITLEMENT_KEYS.filter((key) => !existingKeys.has(key));
   const canCreate = !isLoading && !isError && missingKeys.length > 0;
 
   function mapError(err: Error): string {
@@ -105,14 +100,8 @@ export default function FeatureFlagsPage() {
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({
-      id,
-      name,
-      description,
-      isEnabled,
-      rolloutPercentage,
-    }: FormData & { id: string }) =>
-      apiPut(`/feature-flags/${id}`, { name, description, isEnabled, rolloutPercentage }),
+    mutationFn: ({ id, name, description, isEnabled }: FormData & { id: string }) =>
+      apiPut(`/feature-flags/${id}`, { name, description, isEnabled }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.featureFlags.all });
       setDialogOpen(false);
@@ -121,14 +110,6 @@ export default function FeatureFlagsPage() {
       setFormError(null);
     },
     onError: (err: Error) => setFormError(mapError(err)),
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => apiDelete(`/feature-flags/${id}`),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.featureFlags.all });
-      setDeleteTarget(null);
-    },
   });
 
   function openCreate() {
@@ -146,7 +127,6 @@ export default function FeatureFlagsPage() {
       name: flag.name,
       description: flag.description ?? '',
       isEnabled: flag.is_enabled,
-      rolloutPercentage: flag.rollout_percentage,
     });
     setDialogOpen(true);
   }
@@ -191,7 +171,9 @@ export default function FeatureFlagsPage() {
                   <TableHead>{t('col_key')}</TableHead>
                   <TableHead>{t('col_name')}</TableHead>
                   <TableHead>{t('col_enabled')}</TableHead>
-                  <TableHead>{t('col_rollout')}</TableHead>
+                  {/* A flag is toggled, not deleted: a missing
+                      `entitlement_flags` row fails closed (ADR-0015 3a), so
+                      deleting one is an invisible global kill switch. */}
                   <TableHead className="w-24" />
                 </TableRow>
               </TableHeader>
@@ -207,22 +189,16 @@ export default function FeatureFlagsPage() {
                         {flag.is_enabled ? t('enabled') : t('disabled')}
                       </span>
                     </TableCell>
-                    <TableCell>{flag.rollout_percentage}%</TableCell>
                     <TableCell>
-                      <div className="flex gap-1">
-                        <Button variant="ghost" size="icon" onClick={() => openEdit(flag)}>
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button variant="ghost" size="icon" onClick={() => setDeleteTarget(flag)}>
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
-                      </div>
+                      <Button variant="ghost" size="icon" onClick={() => openEdit(flag)}>
+                        <Pencil className="h-4 w-4" />
+                      </Button>
                     </TableCell>
                   </TableRow>
                 ))}
                 {flags.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
+                    <TableCell colSpan={4} className="text-center text-muted-foreground py-8">
                       {t('empty')}
                     </TableCell>
                   </TableRow>
@@ -286,17 +262,6 @@ export default function FeatureFlagsPage() {
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="rollout">{t('col_rollout')}</Label>
-              <Input
-                id="rollout"
-                type="number"
-                min={0}
-                max={100}
-                value={form.rolloutPercentage}
-                onChange={(e) => setForm({ ...form, rolloutPercentage: Number(e.target.value) })}
-              />
-            </div>
             <div className="flex items-center gap-2">
               <Switch
                 checked={form.isEnabled}
@@ -318,16 +283,6 @@ export default function FeatureFlagsPage() {
           </form>
         </DialogContent>
       </Dialog>
-
-      <ConfirmDialog
-        open={!!deleteTarget}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
-        title={t('delete_title')}
-        description={t('delete_desc', { key: deleteTarget?.key ?? '' })}
-        onConfirm={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
-        confirmLabel={tc('delete')}
-        destructive
-      />
     </div>
   );
 }

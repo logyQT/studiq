@@ -1,4 +1,10 @@
-import { AccountType, type PermissionScope, type RequestContext } from '@studiq/authz';
+import {
+  AccountType,
+  isGroupRole,
+  type GroupRole,
+  type PermissionScope,
+  type RequestContext,
+} from '@studiq/authz';
 import { ACTIVE_ORG_COOKIE } from '@studiq/server/lib/active-org-cookie';
 import { isAccountType, isPermissionScope } from '@studiq/server/lib/authz';
 import { toNextResponse } from '@studiq/server/lib/http-utils';
@@ -46,11 +52,12 @@ export async function withAuth(
     const cookieOrgId = req.cookies.get(ACTIVE_ORG_COOKIE)?.value ?? null;
     // The cookie is only a *hint*. It becomes the tenant scope exclusively when
     // the caller has an `org_members` row for that exact org — membership-row
-    // presence is the proof (same rule as limits.resolver), so a forged or
+    // presence is the proof (same rule as the entitlement resolver), so a forged or
     // stale id from a previous session can never widen the tenant scope.
     let activeOrgId: string | null = null;
     let orgRoleId: string | null = null;
-    let groupIds: string[] = [];
+    const groupIds: string[] = [];
+    const groupRoles: Record<string, GroupRole> = {};
     const permissionScopes: Partial<Record<string, PermissionScope>> = {};
 
     if (cookieOrgId) {
@@ -61,24 +68,35 @@ export async function withAuth(
           .eq('organization_id', cookieOrgId)
           .eq('user_id', user.id)
           .maybeSingle(),
-        supabase.from('group_members').select('group_id').eq('user_id', user.id),
+        // The join is the org filter: an embedded `groups` row is filtered by
+        // `groups.organization_id`, so a membership in another org's group
+        // never reaches the context (ADR-0015 §7.1 — no cross-org union).
+        supabase
+          .from('group_members')
+          .select('group_id, role, groups!inner(organization_id)')
+          .eq('user_id', user.id)
+          .eq('groups.organization_id', cookieOrgId),
       ]);
 
       if (membershipResult.data) {
         activeOrgId = cookieOrgId;
         orgRoleId = membershipResult.data.org_role_id;
+
+        for (const row of groupsResult.data ?? []) {
+          groupIds.push(row.group_id);
+          if (isGroupRole(row.role)) groupRoles[row.group_id] = row.role;
+        }
       }
-      groupIds = (groupsResult.data ?? []).map((r) => r.group_id);
 
       if (orgRoleId) {
         const { data: perms } = await supabase
           .from('org_role_permissions')
-          .select('permission_name, scope')
+          .select('permission_key, scope')
           .eq('org_role_id', orgRoleId);
 
         for (const row of perms ?? []) {
           if (!isPermissionScope(row.scope)) continue;
-          permissionScopes[row.permission_name] = row.scope;
+          permissionScopes[row.permission_key] = row.scope;
         }
       }
     }
@@ -96,6 +114,7 @@ export async function withAuth(
       url: req.url,
       method: req.method,
       groupIds,
+      groupRoles,
       permissionScopes,
     };
 

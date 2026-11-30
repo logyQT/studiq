@@ -1,4 +1,4 @@
-import { ORG_LIMIT_KEYS, USER_LIMIT_KEYS } from '@studiq/server/services/limit.catalog';
+import { ORG_LIMIT_KEYS, USER_LIMIT_KEYS } from '@studiq/authz';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { json } from '#test/helpers/json';
@@ -45,6 +45,7 @@ describe(`Org-context limit count scope`, () => {
   let orgPlanKey!: string;
   let personalDeckId!: string;
   let orgDeckId!: string;
+  let originalPersonalPlan: string | null = null;
 
   beforeAll(async () => {
     service = createServiceClient();
@@ -57,7 +58,7 @@ describe(`Org-context limit count scope`, () => {
       price_monthly: 0,
       currency: 'PLN',
       sort_order: 998,
-      for_account_type: 'manager',
+      scope: 'organization',
       is_active: false,
     });
     if (planError) throw new Error(`[count-scope] plan create failed: ${planError.message}`);
@@ -77,6 +78,25 @@ describe(`Org-context limit count scope`, () => {
     const { error: limitsError } = await service.from('plan_limits').insert(rows);
     if (limitsError) {
       throw new Error(`[count-scope] plan limits create failed: ${limitsError.message}`);
+    }
+
+    // The fixture manager's personal plan points at the same organization-scope
+    // test plan: inside the org an organization-scope personal plan never
+    // applies (D34), so the org plan governs the org capacity alone.
+    const { data: profileRow, error: profileError } = await service
+      .from('profiles')
+      .select('personal_plan_key')
+      .eq('id', fixture.user.id)
+      .single();
+    if (profileError) throw new Error(`[count-scope] profile read failed: ${profileError.message}`);
+    originalPersonalPlan =
+      typeof profileRow.personal_plan_key === 'string' ? profileRow.personal_plan_key : null;
+    const { error: personalError } = await service
+      .from('profiles')
+      .update({ personal_plan_key: orgPlanKey })
+      .eq('id', fixture.user.id);
+    if (personalError) {
+      throw new Error(`[count-scope] personal plan update failed: ${personalError.message}`);
     }
 
     // `flashcards.deck_id` is NOT NULL, so both the personal-space and the
@@ -123,6 +143,10 @@ describe(`Org-context limit count scope`, () => {
   });
 
   afterAll(async () => {
+    await service
+      .from('profiles')
+      .update({ personal_plan_key: originalPersonalPlan })
+      .eq('id', fixture.user.id);
     await service.from('flashcards').delete().eq('created_by', fixture.user.id);
     await service.from('flashcard_decks').delete().eq('created_by', fixture.user.id);
     if (fixture.orgId) await cleanupOrganizationDeep(fixture.orgId);

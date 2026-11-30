@@ -6,6 +6,7 @@ import {
   orderedQuestionTypeEntries,
   parseTeacherStatsResponse,
   summarizeWeeklyActivity,
+  todayReviewCount,
   weeklyWindowStart,
 } from '@/lib/stats';
 import { firstRecorded, recordedAt } from '#test/mocks/recorded';
@@ -53,11 +54,28 @@ describe('weeklyWindowStart (#383)', () => {
   });
 });
 
+describe('todayReviewCount (#918)', () => {
+  it("counts today's reviews from the activity payload", () => {
+    expect(todayReviewCount([row(0, 5, 4)], NOW)).toBe(5);
+  });
+
+  it('ignores a row from yesterday', () => {
+    expect(todayReviewCount([row(0, 5, 4), row(1, 3, 2)], NOW)).toBe(5);
+  });
+
+  it('handles an empty or missing payload', () => {
+    expect(todayReviewCount([], NOW)).toBe(0);
+    expect(todayReviewCount(undefined, NOW)).toBe(0);
+    expect(todayReviewCount(null, NOW)).toBe(0);
+  });
+});
+
 const attempt = (overrides: Partial<Parameters<typeof attemptScoreDisplay>[0]>) => ({
   score: 0,
   total_questions: 0,
   total_points: null,
   gradable_questions: 0,
+  is_assignment_attempt: false,
   assignment_id: null,
   ...overrides,
 });
@@ -82,6 +100,7 @@ describe('attemptScoreDisplay (#321/#329/#619)', () => {
           total_questions: 4,
           total_points: 5,
           gradable_questions: 2,
+          is_assignment_attempt: true,
           assignment_id: 'assignment-1',
         }),
       ),
@@ -96,10 +115,46 @@ describe('attemptScoreDisplay (#321/#329/#619)', () => {
           total_questions: 3,
           total_points: null,
           gradable_questions: 1,
+          is_assignment_attempt: true,
           assignment_id: 'assignment-1',
         }),
       ),
     ).toEqual({ kind: 'percent', percentage: 67 });
+  });
+
+  it('hides an assignment attempt whose assignment was deleted (#1141)', () => {
+    // The marker survives `ON DELETE SET NULL`; no `show_results` does, so the
+    // orphan fails closed instead of being scored as a practice quiz.
+    expect(
+      attemptScoreDisplay(
+        attempt({
+          score: 7,
+          total_questions: 5,
+          total_points: 10,
+          gradable_questions: 5,
+          is_assignment_attempt: true,
+          assignment_id: null,
+        }),
+      ),
+    ).toEqual({ kind: 'hidden' });
+  });
+
+  it('clamps a percentage above 100 (#1141)', () => {
+    expect(
+      attemptScoreDisplay(attempt({ score: 7, total_questions: 5, gradable_questions: 5 })),
+    ).toEqual({ kind: 'percent', percentage: 100 });
+    expect(
+      attemptScoreDisplay(
+        attempt({
+          score: 7,
+          total_questions: 5,
+          total_points: 5,
+          gradable_questions: 5,
+          is_assignment_attempt: true,
+          assignment_id: 'assignment-1',
+        }),
+      ),
+    ).toEqual({ kind: 'percent', percentage: 100 });
   });
 
   it('renders a self-check state when a practice attempt has no closed question', () => {
@@ -117,6 +172,7 @@ describe('attemptScoreDisplay (#321/#329/#619)', () => {
           total_questions: 4,
           total_points: 4,
           gradable_questions: 2,
+          is_assignment_attempt: true,
           assignment_id: 'assignment-1',
         }),
       ),

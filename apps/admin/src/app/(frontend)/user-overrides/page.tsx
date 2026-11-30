@@ -80,7 +80,7 @@ export default function UserOverridesPage() {
     mutationFn: (data: FormData) =>
       apiPost('/user-overrides', {
         userId: data.user_id,
-        featureKey: data.feature_key,
+        entitlementKey: data.feature_key,
         isEnabled: data.isEnabled,
         reason: data.reason || undefined,
         expiresAt: data.expires_at || undefined,
@@ -145,7 +145,10 @@ export default function UserOverridesPage() {
   return (
     <div className="p-8 space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold tracking-tight">{t('title')}</h1>
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">{t('title')}</h1>
+          <p className="text-muted-foreground mt-1">{t('description')}</p>
+        </div>
         <Button onClick={openCreate}>
           <Plus className="h-4 w-4 mr-2" />
           {t('create')}

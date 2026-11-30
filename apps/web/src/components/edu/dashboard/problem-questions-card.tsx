@@ -10,14 +10,30 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 
 const SHOWN = 5;
+const ROW_CLASS =
+  'flex items-center justify-between gap-3 rounded-lg border border-transparent p-3 hover:border-border/60 hover:bg-muted/60';
 
 import { CardError } from '@/components/edu/dashboard/card-error';
+import { ProblemQuestionLink } from '@/components/edu/problem-question-link';
 
 interface ProblemQuestionsCardProps {
   questions: ProblematicQuestionStats[] | undefined;
   isLoading: boolean;
   isError: boolean;
   onRetry: () => void;
+  /**
+   * The title's heading level. The teacher dashboard renders the card as a
+   * section of its page; a marketing page reuses it as a sample inside a
+   * section whose own title is already an `h2`, where a second `h2` would be
+   * read out as a peer of the page's sections rather than as a sample.
+   */
+  headingLevel?: 2 | 3;
+  /**
+   * The row links and the "all results" link point into the signed-in app. On a
+   * public page they are a login wall, so the marketing preview drops them
+   * instead of promising destinations the visitor cannot reach.
+   */
+  linked?: boolean;
 }
 
 /** Shows up to five supplied questions with at least three answers, in their supplied order. */
@@ -26,7 +42,10 @@ export function ProblemQuestionsCard({
   isLoading,
   isError,
   onRetry,
+  headingLevel = 2,
+  linked = true,
 }: ProblemQuestionsCardProps) {
+  const Heading = headingLevel === 3 ? 'h3' : 'h2';
   const t = useTranslations('EduOverviewPage');
   // The server already applies the floor; the card keeps it too, so a one-answer question can
   // never be drawn as a red 0 % whatever feeds it.
@@ -44,7 +63,7 @@ export function ProblemQuestionsCard({
               aria-hidden="true"
             />
           </div>
-          <h2>{t('problem_title')}</h2>
+          <Heading>{t('problem_title')}</Heading>
         </CardTitle>
         <CardDescription>{t('problem_desc')}</CardDescription>
       </CardHeader>
@@ -57,31 +76,43 @@ export function ProblemQuestionsCard({
           <p className="py-4 text-center text-sm text-muted-foreground">{t('problem_empty')}</p>
         ) : (
           <ul className="space-y-2">
-            {shown.map((question) => (
-              <li
-                key={question.id}
-                className="flex items-center justify-between gap-3 rounded-lg border border-transparent p-3 hover:border-border/60 hover:bg-muted/60"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{question.content}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {t('problem_answers', { count: question.totalAnswers })}
-                  </p>
-                </div>
-                <Badge variant="destructive" className="shrink-0 tabular-nums">
-                  {Math.round(question.correctRate * 100)}%
-                </Badge>
-              </li>
-            ))}
+            {shown.map((question) => {
+              const row = (
+                <>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{question.content}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {t('problem_answers', { count: question.totalAnswers })}
+                    </p>
+                  </div>
+                  <Badge variant="destructive" className="shrink-0 tabular-nums">
+                    {Math.round(question.correctRate * 100)}%
+                  </Badge>
+                </>
+              );
+              return (
+                <li key={question.id}>
+                  {linked ? (
+                    <ProblemQuestionLink question={question} className={ROW_CLASS}>
+                      {row}
+                    </ProblemQuestionLink>
+                  ) : (
+                    <div className={ROW_CLASS}>{row}</div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
-        <Link
-          href="/edu/stats/results"
-          className="flex items-center gap-1 text-sm font-medium text-primary hover:underline"
-        >
-          {t('view_all')}
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </Link>
+        {linked ? (
+          <Link
+            href="/edu/stats/results"
+            className="flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+          >
+            {t('view_all')}
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Link>
+        ) : null}
       </CardContent>
     </Card>
   );

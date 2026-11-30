@@ -45,16 +45,37 @@ content is still created through the real API routes. There are no shared per-ru
 
 Playwright tests run against the full application in a real browser.
 
-**Location:** `__tests__/e2e/` — conventions and the target architecture are in
+**Location:** `__tests__/e2e/` — conventions are in
 [`e2e-campaign.md`](plans/archive/e2e-campaign.md) (archived).
 
-**Target architecture:** one spec per QA case (`__tests__/e2e/cases/<ID>.spec.ts`), each test
-provisioning its own organization and accounts, so specs can run in any order at N workers.
-Cross-test interference is a tenant leak, not a flake.
+**One spec per case, one tenant per case.** Each test provisions its own organization and
+accounts, so specs can run in any order at N workers. Cross-test interference is a tenant
+leak, not a flake. The QA-case suite that implements this for the tester document lives in
+`__tests__/qa/<AREA>/<ID>.spec.ts` (`bun run test:qa`, seeded by
+`bun scripts/qa-tenant.ts`); how a case becomes a spec:
+`.agents/skills/studiq-qa-case/SKILL.md`.
 
 **Covered flows today:** login and registration, student flashcard practice, teacher question
 management, quiz editor, invites. Case coverage: [`qa/coverage.md`](../qa/coverage.md) —
-194 e2e · 12 API-level · 8 semantic (campaign parked until the backlog closes).
+170 e2e · 10 API-level · 8 manual-owned (4 of them with a partial spec) of 188 cases; status in
+`#926`.
+
+**The suite tests this checkout's app, and the runner never starts it.** `APP_PORT` is leased
+per checkout, so the base URL comes from `E2E_APP_URL`, then `APP_URL` (`env:run` exports it
+to the command it starts; `env:ensure` exports it to the server it starts, not to your shell),
+then the app `.dev/env.json` records. CI alone falls back to `http://localhost:3000`, where
+its runner serves.
+
+A local run needs this checkout's app already up: start it with
+`bun run env:ensure --profile e2e`, which builds, serves and seeds this checkout's e2e
+tenants. With the app down, the run refuses before the seed, names that command and starts
+nothing. Outside CI, a run that resolves no URL stops with the same instruction, a local URL
+that nothing answers on is a refusal, and a URL that answers on a port another checkout leases
+stops the run and names that checkout (#1601). The manifest is a record, not a lease: it
+proves a port only while its `app.serving` is true, its `app.pid` is alive and that process
+works inside this checkout; otherwise the registry lease decides. `E2E_APP_URL` is the escape
+hatch: it can name a preview deployment or a sibling checkout on purpose, but that app must
+answer too, because Playwright starts no server.
 
 ## Running Tests
 
@@ -74,8 +95,8 @@ E2E and QA set `APP_ENV=qa` + `PAYMENT_DRIVER=mock` in the workflow env files.
 
 Integration tests read the stack from the environment
 (`NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
-`SUPABASE_SERVICE_ROLE_KEY`; export them from
-`bunx supabase stack status --output-format json`). `SUPABASE_DB_URL` is
+`SUPABASE_SERVICE_ROLE_KEY`); `bun run env:run -- bun run test:integration` exports
+them from this checkout's stack. `SUPABASE_DB_URL` is
 optional and only `invite-accept.test.ts` reads it: the default-group half of
 `#1067` has to raise inside the `accept_org_invitation()` transaction, which no
 PostgREST call can do, so that one case arms a trigger over the direct

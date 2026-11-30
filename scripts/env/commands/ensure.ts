@@ -34,14 +34,22 @@ import {
   profileSeeds,
   type Capability,
 } from '../profiles';
-import { BUILD_MODE, buildEnvHash, computeBuildFingerprint } from '../lib/fingerprint';
+import { buildEnvHash } from '../lib/fingerprint';
 import {
   rebuildWithRecovery,
   recoverHandover,
   type RebuildRecoveryInput,
   type RebuildRecoveryResult,
 } from '../lib/rebuild';
-import { acquireCheckoutLock, pidAlive, withClaimsLock, type CheckoutLock } from '../lib/locks';
+import {
+  acquireCheckoutLock,
+  buildInProgress,
+  buildInProgressFailure,
+  pidAlive,
+  withClaimsLock,
+  withReleasedCheckoutLock,
+  type CheckoutLock,
+} from '../lib/locks';
 import {
   heartbeatAgeMs,
   isClaimOwnerLive,
@@ -62,14 +70,25 @@ import { appPortCandidates, chooseAppPort } from '../lib/app-port';
 import { readCachedStack, writeCachedStack, type CachedStack } from '../lib/stack-cache';
 import {
   appendEnvLog,
-  buildArtifactPresent,
+  buildFingerprintOrNull,
+  classifyBuildArtifact,
   identityKey,
-  readBuildState,
+  readMigrationsState,
   readStackState,
   writeBuildState,
+  writeMigrationsState,
   writeStackState,
   type StackState,
 } from '../lib/state';
+import {
+  applyMigrations,
+  classifyMigrations,
+  localMigrationVersions,
+  probeMigrations,
+  probeReport,
+  unknownMigrations,
+  type MigrationsReport,
+} from '../lib/migrations';
 import {
   readWebPid,
   recordedWebReadiness,
@@ -82,10 +101,17 @@ import {
 } from '../lib/web';
 import { liveServerConflict } from '../lib/web-owner';
 import { refuseConflict } from '../lib/refusal';
+import {
+  writeEnvManifest,
+  sharedStackFacts,
+  stackFacts,
+  type ManifestStack,
+} from '../lib/manifest';
 import { collectSnapshot } from '../lib/snapshot';
 import { assertSeedingAllowed, runSeeder } from '../lib/seed';
 import { resolveLocalAppEnv, sharedStackEnv } from '../lib/app-env';
 import { printJson, writeStderrLine } from '../lib/output';
+import type { BuildResult } from '../lib/build';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const healthy = (code: number) => code >= 200 && code < 400;
@@ -127,12 +153,213 @@ async function ensureGrafanaBestEffort(): Promise<void> {
   }
 }
 
+/**
+ * Make the stack's schema match the local migration files (#1186).
+ *
+ * A stack applies migrations when the CLI creates it, never again, so a branch
+ * that merges new migrations keeps an old schema until someone remembers
+ * `migration up` — and the failure surfaces as a 500 in an unrelated feature.
+ *
+ * This checkout's own stack is repaired silently: the local set is compared with
+ * `.dev/migrations.json` first (the same claim `env status` reads), and the
+ * database is opened only when that claim no longer covers the files. A record
+ * that claims remote-only versions never takes the cheap path: a `migration
+ * repair` may have dropped them, and only a probe can prove it. A shared stack is
+ * never mutated: its owner applies migrations.
+ */
+function reconcileMigrations(input: {
+  stackName: string | null;
+  dbUrl: string | null;
+  /** Null for a shared stack: it has no identity this checkout may record. */
+  stackId: string | null;
+  shared: boolean;
+  /** A warm run carries no keys, so a named stack is re-read only when probing. */
+  refreshDbUrl?: () => string | null;
+}): MigrationsReport {
+  const local = localMigrationVersions();
+  const record = readMigrationsState();
+  // A record with remote-only versions is not clean: a `migration repair` may
+  // have dropped them, and only a probe can tell. The cheap path needs a record
+  // that covers the local set and claims no drift.
+  const proven =
+    !input.shared &&
+    input.stackId !== null &&
+    record !== null &&
+    record.stackId === input.stackId &&
+    record.remoteOnly.length === 0 &&
+    record.versions.length === local.length &&
+    local.every((version) => record.versions.includes(version));
+  if (proven) return classifyMigrations(record, local, input.stackId);
+
+  const dbUrl = input.refreshDbUrl ? input.refreshDbUrl() : input.dbUrl;
+  // Never let a shared run fall through to the CLI's local target: this checkout
+  // has no stack, and the shared stack is not ours to inspect without its URL.
+  if (input.shared && !dbUrl) {
+    writeStderrLine(
+      'env: shared stack migration state is unknown (SUPABASE_DB_URL is not exported); its owner applies migrations',
+    );
+    return unknownMigrations('the shared stack has no exported database URL');
+  }
+  const checkedAt = new Date().toISOString();
+  const probe = probeMigrations({ stackName: input.stackName, dbUrl });
+  const report = probeReport(probe, checkedAt);
+  if (!probe.ok) {
+    writeStderrLine(
+      `env: could not check the stack's migrations (${report.reason ?? 'probe failed'}); they are not known to be applied`,
+    );
+    return report;
+  }
+  if (probe.pending.length > 0) {
+    if (input.shared) {
+      writeStderrLine(
+        `env: shared stack has ${probe.pending.length} pending migration(s); this checkout does not apply them`,
+      );
+      return report;
+    }
+    // `migration up` refuses this state itself ("remote migration versions not
+    // found"), and choosing which side is stale is the operator's decision.
+    if (probe.remoteOnly.length > 0) {
+      throw new EnvFailure(
+        EXIT_START_FAILED,
+        [
+          `cannot apply ${probe.pending.length} pending migration(s) (${probe.pending.join(', ')}): the database records ${probe.remoteOnly.length} version(s) with no local file (${probe.remoteOnly.join(', ')})`,
+          "restore those files, or drop the history entries with 'bun run env:supa migration repair --status reverted <version>', then re-run 'bun run env:ensure'",
+        ].join('; '),
+      );
+    }
+    const applied = applyMigrations({ stackName: input.stackName, dbUrl });
+    if (!applied.ok) {
+      throw new EnvFailure(
+        EXIT_START_FAILED,
+        `applying ${probe.pending.length} pending migration(s) (${probe.pending.join(', ')}) failed: ${applied.reason ?? 'migration up failed'}; fix the failing migration, then re-run 'bun run env:ensure'`,
+      );
+    }
+    // The exit code says the command ran; only a second read says the schema moved.
+    const after = probeMigrations({ stackName: input.stackName, dbUrl });
+    if (!after.ok) {
+      writeStderrLine(
+        `env: applied ${probe.pending.length} migration(s) but the re-probe failed (${after.reason ?? 'probe failed'})`,
+      );
+      return unknownMigrations(after.reason);
+    }
+    if (after.pending.length > 0) {
+      throw new EnvFailure(
+        EXIT_START_FAILED,
+        `migrations still pending after apply: ${after.pending.join(', ')}`,
+      );
+    }
+    appendEnvLog(
+      `migrations: applied ${probe.pending.length} on stack ${input.stackName ?? 'default'}`,
+    );
+    writeStderrLine(`env: applied ${probe.pending.length} pending migration(s)`);
+    if (input.stackId !== null) {
+      writeMigrationsState({
+        stackId: input.stackId,
+        stackName: input.stackName ?? 'default',
+        checkedAt: new Date().toISOString(),
+        versions: local,
+        remoteOnly: after.remoteOnly,
+      });
+    }
+    return probeReport(after, new Date().toISOString());
+  }
+
+  if (!input.shared && input.stackId !== null) {
+    writeMigrationsState({
+      stackId: input.stackId,
+      stackName: input.stackName ?? 'default',
+      checkedAt,
+      versions: local,
+      remoteOnly: probe.remoteOnly,
+    });
+  }
+  if (probe.remoteOnly.length > 0) {
+    writeStderrLine(
+      `env: the database has ${probe.remoteOnly.length} migration version(s) with no local file; the stack may belong to another branch`,
+    );
+  }
+  return report;
+}
+
 function withPort(contract: Contract, appPort: number): Contract {
   const next = contractWithPort(contract, appPort);
   process.env.APP_PORT = String(next.appPort);
   process.env.APP_URL = next.appUrl;
   process.env.NEXT_PUBLIC_SITE_URL ||= next.appUrl;
   return next;
+}
+
+/**
+ * Record the build this run just made, unless its tree moved while it built.
+ *
+ * A moved fingerprint describes the tree *after* the build, not the source the
+ * artifact was made from: recording it would claim the artifact for a tree that
+ * never built it, and `.dev/build.json` is the only thing `env serve` trusts.
+ * The artifact itself is kept and served; it simply reads as `unrecorded`, so
+ * the next build rebuilds and records it.
+ */
+function recordBuiltArtifact(build: BuildResult, envHash: string): void {
+  if (build.fingerprintMoved) return;
+  writeBuildState({
+    fingerprint: build.fingerprintAfter,
+    envHash,
+    builtAt: new Date().toISOString(),
+  });
+}
+
+/**
+ * Make the leased port serve this run's artifact.
+ *
+ * A server the rebuild already proved healthy is adopted as-is. Otherwise the
+ * port is probed, and a replacement is started only when this run serves and the
+ * recorded server is not (healthy and) serving the leased port. `beforeStart`
+ * runs only on that path: the local-stack branch re-reads a warm stack there,
+ * because the warm path carries no keys.
+ */
+async function serveLeasedPort(input: {
+  appPort: number;
+  appUrl: string;
+  serve: boolean;
+  webPid: number | null;
+  webHttp: number;
+  webStarted: boolean;
+  beforeStart?: () => void;
+}): Promise<{ webPid: number | null; webHttp: number }> {
+  let { webPid, webHttp } = input;
+  if (input.webStarted) return { webPid, webHttp };
+  const warmWeb = recordedWebReadiness(input.appPort);
+  webHttp = await probeHttp(input.appUrl);
+  if (!input.serve || (healthy(webHttp) && warmWeb.ready)) return { webPid, webHttp };
+  input.beforeStart?.();
+  // A port that already answers without a provable owner is refused, and a
+  // server that survives its stop would race the replacement for the port; both
+  // abort instead of starting a second server.
+  refuseAnsweringPort(input.appPort, webHttp, warmWeb);
+  const started = await startWebReplacement({
+    appPort: input.appPort,
+    appUrl: input.appUrl,
+    env: process.env,
+    webPid,
+  });
+  return { webPid: started.pid, webHttp: started.http };
+}
+
+/**
+ * Adopt a finished rebuild: record what it built and take over the server it
+ * started, re-probing when this run has to serve.
+ */
+async function adoptRebuild(
+  outcome: RebuildRecoveryResult,
+  envHash: string,
+  appUrl: string,
+  serve: boolean,
+): Promise<{ webPid: number | null; webHttp: number; webStarted: boolean }> {
+  recordBuiltArtifact(outcome.build, envHash);
+  return {
+    webPid: outcome.webPid,
+    webHttp: serve ? await probeHttp(appUrl) : outcome.webHttp,
+    webStarted: outcome.webStarted,
+  };
 }
 
 /**
@@ -164,6 +391,11 @@ export async function startWebReplacement(input: {
   webPid: number | null;
   timeoutSeconds?: number;
 }): Promise<{ pid: number; http: number }> {
+  // A build in this worktree owns `.next` and holds the mutex for its whole run;
+  // `checkout.lock` is free for it, so this is the only fact that says the
+  // artifact is being written. Refuse before stopping or starting anything.
+  const build = buildInProgress();
+  if (build) throw buildInProgressFailure(build);
   if (input.webPid !== null) stopWebServerForReplacement();
   const pid = startWebServer({
     appPort: input.appPort,
@@ -225,46 +457,10 @@ interface BuildRevalidation {
 }
 
 /**
- * Run the rebuild while `checkout.lock` is free and take it back afterwards.
- *
- * A production build takes minutes; holding the checkout-wide lock for it would
- * block every other env command (`down` included) for that whole time. The
- * handover record written before the build keeps recovery ownership of `.next`,
- * so releasing the lock does not hand the artifact to another process. The lock
- * is re-acquired even when the build fails, so the failure path still owns the
- * lease and the attribution it writes.
- */
-async function rebuildWithoutCheckoutLock(
-  lock: CheckoutLock,
-  request: RebuildRecoveryInput,
-  deps: EnsureDeps,
-): Promise<RebuildRecoveryResult> {
-  await lock.release();
-  let outcome: RebuildRecoveryResult | null = null;
-  let failure: unknown;
-  let failed = false;
-  try {
-    outcome = await deps.rebuild(request);
-  } catch (error) {
-    failed = true;
-    failure = error;
-  }
-  try {
-    await lock.acquire();
-  } catch (error) {
-    // The build failure is the useful report: do not mask it with a lock
-    // conflict from the re-acquire. A successful build must surface it.
-    if (!failed) throw error;
-  }
-  if (failed) throw failure;
-  if (outcome === null) throw new EnvFailure(EXIT_START_FAILED, 'rebuild returned no result');
-  return outcome;
-}
-
-/**
  * Rebuild only when nothing proves the recorded build still matches this
  * environment. The rebuild itself runs without the checkout lock (see
- * `rebuildWithoutCheckoutLock`).
+ * `withReleasedCheckoutLock`): a production build takes minutes and the lock is
+ * checkout-wide, so holding it would block every other env command.
  */
 async function rebuildIfNeeded(
   input: {
@@ -279,24 +475,24 @@ async function rebuildIfNeeded(
   },
   deps: EnsureDeps,
 ): Promise<RebuildRecoveryResult | null> {
-  const state = readBuildState();
   const current =
-    state?.envHash === input.envHash &&
-    state.fingerprint ===
-      computeBuildFingerprint({ root: REPO_ROOT, mode: BUILD_MODE, envHash: input.envHash }) &&
-    buildArtifactPresent();
-  if (!input.force && current) return null;
-  return rebuildWithoutCheckoutLock(
-    input.lock,
-    {
+    classifyBuildArtifact({
+      fingerprint: buildFingerprintOrNull(input.envHash),
       envHash: input.envHash,
-      appPort: input.appPort,
-      appUrl: input.appUrl,
-      env: process.env,
-      serve: input.serve,
-      ...(input.beforeServe ? { beforeServe: input.beforeServe } : {}),
-    },
-    deps,
+    }) === 'current';
+  if (!input.force && current) return null;
+  return withReleasedCheckoutLock(
+    input.lock,
+    () =>
+      deps.rebuild({
+        envHash: input.envHash,
+        appPort: input.appPort,
+        appUrl: input.appUrl,
+        env: process.env,
+        serve: input.serve,
+        ...(input.beforeServe ? { beforeServe: input.beforeServe } : {}),
+      }),
+    'rebuild returned no result',
   );
 }
 
@@ -629,6 +825,7 @@ function stackEnvFromStatus(status: StackStatus): StackEnv {
     publishableKey: null,
     secretKey: null,
     mailUrl: status.mailUrl,
+    mailSmtpPort: status.ports.mailSmtp || null,
     studioUrl: status.studioUrl,
   };
 }
@@ -672,12 +869,11 @@ async function warmFromCache(input: {
     return null;
   }
   if (input.build) {
-    const state = readBuildState();
     const current =
-      state?.envHash === cached.envHash &&
-      state.fingerprint ===
-        computeBuildFingerprint({ root: REPO_ROOT, mode: BUILD_MODE, envHash: cached.envHash }) &&
-      buildArtifactPresent();
+      classifyBuildArtifact({
+        fingerprint: buildFingerprintOrNull(cached.envHash),
+        envHash: cached.envHash,
+      }) === 'current';
     if (!current || cached.appUrl !== input.contract.appUrl) return null;
   }
   if (input.serve) {
@@ -721,12 +917,16 @@ export async function runEnsure(
     shared: baseContract.shared,
   });
   appendEnvLog(`ensure: profile=${options.profile} stack=${cliStackName ?? 'default'}`);
+  // The facts this run proves, so the manifest's exit write does not re-derive
+  // them from a stack-cache record that may have aged past its TTL.
+  let manifestContract: Contract | undefined;
+  let manifestStack: ManifestStack | undefined;
 
   // One lock per checkout: the app-port lease and the web claim are authoritative
-  // while it is held. The build lock is taken later, inside the build, and the
-  // checkout lock is deliberately released around that build (see
-  // `rebuildWithoutCheckoutLock`) so a concurrent `down` is never blocked for
-  // the whole build.
+  // while it is held. The build's slot and per-worktree mutex are taken later,
+  // inside the build, and the checkout lock is deliberately released around that
+  // build (`withReleasedCheckoutLock`) so a concurrent `down` is never blocked
+  // for the whole build.
   const lock = await acquireCheckoutLock();
   try {
     // Settle an artifact left behind by an interrupted rebuild before the lease
@@ -789,6 +989,7 @@ export async function runEnsure(
       warmStack: warm !== null,
     });
     const contract = { ...lease.contract, stackName: cliStackName };
+    manifestContract = contract;
     const { dir, projectId } = lease;
     if (warm && contract.appPort !== warmContract.appPort) {
       // The lease moved between the warm proof and the claim: the web evidence
@@ -811,6 +1012,12 @@ export async function runEnsure(
         );
       }
       applyStackEnv(sharedEnv, { appUrl: contract.appUrl, appEnv });
+      const sharedMigrations = reconcileMigrations({
+        stackName: contract.stackName,
+        dbUrl: sharedEnv.dbUrl,
+        stackId: null,
+        shared: true,
+      });
       if (seed) runSeeder(options.profile, process.env);
       const envHash = buildEnvHash({
         supabaseUrl: sharedEnv.apiUrl,
@@ -847,36 +1054,22 @@ export async function runEnsure(
           if (!fenced) {
             await revalidateSharedStack({ dir, projectId, contract, requested, envHash });
           }
-          writeBuildState({
-            fingerprint: outcome.build.fingerprintAfter,
+          ({ webPid, webHttp, webStarted } = await adoptRebuild(
+            outcome,
             envHash,
-            builtAt: new Date().toISOString(),
-          });
-          webPid = outcome.webPid;
-          webHttp = outcome.webHttp;
-          webStarted = outcome.webStarted;
-          if (options.serve) webHttp = await probeHttp(contract.appUrl);
+            contract.appUrl,
+            options.serve,
+          ));
         }
       }
-      if (!webStarted) {
-        const warmWeb = recordedWebReadiness(contract.appPort);
-        webHttp = await probeHttp(contract.appUrl);
-        if (options.serve && (!healthy(webHttp) || !warmWeb.ready)) {
-          // Any owned server that is not (healthy and) serving the leased port is
-          // replaced, so a foreign listener on the port cannot be mistaken for it.
-          // A port that already answers without a provable owner is refused, and
-          // a stop that leaves the old server alive aborts the replacement.
-          refuseAnsweringPort(contract.appPort, webHttp, warmWeb);
-          const started = await startWebReplacement({
-            appPort: contract.appPort,
-            appUrl: contract.appUrl,
-            env: process.env,
-            webPid,
-          });
-          webPid = started.pid;
-          webHttp = started.http;
-        }
-      }
+      ({ webPid, webHttp } = await serveLeasedPort({
+        appPort: contract.appPort,
+        appUrl: contract.appUrl,
+        serve: options.serve,
+        webPid,
+        webHttp,
+        webStarted,
+      }));
       writeLease(touchLease(lease.lease, { appPort: contract.appPort, ownerPid: webPid ?? 0 }));
       // There is no local stack to describe, but the served web process still
       // needs attribution so a second shared ensure (or a later build) is not
@@ -888,6 +1081,8 @@ export async function runEnsure(
         serve: options.serve,
       });
       if (stackState) writeStackState(stackState);
+      manifestStack = sharedStackFacts();
+      writeEnvManifest({ contract: manifestContract, stack: manifestStack });
       const snapshot = await collectSnapshot({
         contract,
         stack: null,
@@ -898,6 +1093,7 @@ export async function runEnsure(
         ready: true,
         profile: options.profile,
         cold: false,
+        migrations: sharedMigrations,
         warnings: ['shared stack (no mutation)'],
       });
       await ensureGrafanaBestEffort();
@@ -982,9 +1178,21 @@ export async function runEnsure(
 
     // The warm path carries no keys and needs none: it only reuses a server that
     // is already running. Every other path relays the discovered values.
+    manifestStack = stackFacts(stack.status);
     if (!warm) {
       applyStackEnv(stack.env, { appUrl: contract.appUrl, appEnv, stackId: stack.status.id });
     }
+    // Before the seed: the seeders write rows the new schema may define.
+    const migrations = reconcileMigrations({
+      stackName: cliStackName,
+      // A warm read carries no keys, and the default stack needs none.
+      dbUrl: warm ? null : stack.env.dbUrl,
+      stackId: stack.status.id,
+      shared: false,
+      ...(warm && cliStackName
+        ? { refreshDbUrl: () => readStack(cliStackName)?.env.dbUrl ?? null }
+        : {}),
+    });
     if (seed) runSeeder(options.profile, process.env);
 
     const envHash =
@@ -1043,52 +1251,41 @@ export async function runEnsure(
           appEnv,
           stackId: verified.status.id,
         });
-        writeBuildState({
-          fingerprint: outcome.build.fingerprintAfter,
+        ({ webPid, webHttp, webStarted } = await adoptRebuild(
+          outcome,
           envHash,
-          builtAt: new Date().toISOString(),
-        });
-        webPid = outcome.webPid;
-        webHttp = outcome.webHttp;
-        webStarted = outcome.webStarted;
-        if (options.serve) webHttp = await probeHttp(contract.appUrl);
+          contract.appUrl,
+          options.serve,
+        ));
       }
     }
 
-    if (!webStarted) {
-      const warmWeb = recordedWebReadiness(contract.appPort);
-      webHttp = await probeHttp(contract.appUrl);
-      if (options.serve && (!healthy(webHttp) || !warmWeb.ready)) {
-        if (warm) {
-          // The warm path carries no keys, so it may not start a replacement.
-          // The server stopped after the warm probes: re-read the stack (it is
-          // still up — the capability probes just passed) and relay its values.
-          const refreshed = readStack(cliStackName);
-          if (!refreshed) {
-            throw new EnvFailure(
-              EXIT_START_FAILED,
-              `stack '${cliStackName || 'default'}' changed while serving; re-run 'env:ensure'`,
-            );
-          }
-          assertOwnedStack(refreshed, cliStackName);
-          stack = refreshed;
-          warm = null;
-          applyStackEnv(stack.env, { appUrl: contract.appUrl, appEnv, stackId: stack.status.id });
-        }
-        // A port that already answers without a provable owner is refused, and a
-        // server that survives its stop would race the replacement for the port;
-        // both abort instead of starting a second server.
-        refuseAnsweringPort(contract.appPort, webHttp, warmWeb);
-        const started = await startWebReplacement({
-          appPort: contract.appPort,
-          appUrl: contract.appUrl,
-          env: process.env,
-          webPid,
-        });
-        webPid = started.pid;
-        webHttp = started.http;
+    // The warm path carries no keys, so it may not start a replacement: a server
+    // that stopped after the warm probes is re-read here (the stack is still up —
+    // the capability probes just passed) and its values relayed.
+    const refreshWarmStack = (): void => {
+      if (!warm) return;
+      const refreshed = readStack(cliStackName);
+      if (!refreshed) {
+        throw new EnvFailure(
+          EXIT_START_FAILED,
+          `stack '${cliStackName || 'default'}' changed while serving; re-run 'env:ensure'`,
+        );
       }
-    }
+      assertOwnedStack(refreshed, cliStackName);
+      stack = refreshed;
+      warm = null;
+      applyStackEnv(stack.env, { appUrl: contract.appUrl, appEnv, stackId: stack.status.id });
+    };
+    ({ webPid, webHttp } = await serveLeasedPort({
+      appPort: contract.appPort,
+      appUrl: contract.appUrl,
+      serve: options.serve,
+      webPid,
+      webHttp,
+      webStarted,
+      beforeStart: refreshWarmStack,
+    }));
 
     const ready =
       (!options.serve || healthy(webHttp)) &&
@@ -1128,6 +1325,8 @@ export async function runEnsure(
         appUrl: contract.appUrl,
       });
     }
+    manifestStack = stackFacts(stack.status);
+    writeEnvManifest({ contract: manifestContract, stack: manifestStack });
     const snapshot = await collectSnapshot({
       contract,
       stack: stack.status,
@@ -1136,6 +1335,7 @@ export async function runEnsure(
       web: { pid: webPid, http: webHttp },
       supabaseHttp: 200,
       ready,
+      migrations,
       profile: options.profile,
       cold,
     });
@@ -1143,6 +1343,10 @@ export async function runEnsure(
     emit(parsed, snapshot, options.profile, cold, contract.appUrl);
     return 0;
   } finally {
+    // A refused or failed ensure still changed something (a stopped stack, a
+    // started one, a new lease), so the file is refreshed on every exit — with
+    // the facts this run proved, when it got far enough to prove any.
+    writeEnvManifest({ contract: manifestContract, stack: manifestStack });
     await lock.release();
   }
 }

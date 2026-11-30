@@ -1,31 +1,37 @@
 # QA case coverage
 
-Every case in `qa/cases/` mapped to the test that should own it. This is the coverage
-checklist for the phase-2 gate on #173: the lint-debt clean-up must not start until the
-automated cases below are green.
+Every case in `qa/cases/` mapped to the technique that should own it. This is the
+classification, not the scoreboard — what has actually shipped is tracked in `#926`
+(which owns the counts, so this file does not restate a snapshot that goes stale).
 
-- **188 cases**: 170 end-to-end, 10 API-level,
-  8 manual-only (listed with a reason at the bottom).
+- **195 cases**: 177 end-to-end, 10 API-level,
+  8 manual-owned — four of them carry a partial spec, and all eight are listed
+  with the reason automation cannot cover the whole case at the bottom.
 - First pass, generated from each case's front-matter and steps; a case that mixes UI and
   API work is filed under `e2e`, because the UI is what has to be exercised either way.
-- `manual` does not mean "skip": it means no assertion is possible without a print
-  pipeline, CDP network emulation or human judgement. Those stay on the release checklist.
+- `manual` does not mean "skip" and does not mean "no spec": it means the whole
+  case cannot be asserted without a print pipeline, CDP network emulation or
+  human judgement, so it stays on the release checklist even when a spec pins part
+  of it.
+- A case whose product behaviour contradicts its text is an issue, not a spec — `#926`
+  tracks the open ones. Turning a case into a spec:
+  `.agents/skills/studiq-qa-case/SKILL.md`.
 
 ## By area
 
 | area      |     e2e |    api | manual |   total |
 | --------- | ------: | -----: | -----: | ------: |
-| AUT       |      19 |      0 |      0 |      19 |
+| AUT       |      20 |      0 |      0 |      20 |
 | BIL       |       6 |      0 |      0 |       6 |
-| EDU       |      39 |      0 |      2 |      41 |
+| EDU       |      43 |      0 |      2 |      45 |
 | LIM       |       2 |      1 |      1 |       4 |
 | MGR       |      28 |      0 |      0 |      28 |
 | NFR       |       3 |      0 |      5 |       8 |
 | ONB       |      10 |      0 |      0 |      10 |
 | PUB       |       8 |      0 |      0 |       8 |
 | SEC       |       5 |      8 |      0 |      13 |
-| STU       |      50 |      1 |      0 |      51 |
-| **total** | **170** | **10** |  **8** | **188** |
+| STU       |      52 |      1 |      0 |      53 |
+| **total** | **176** | **10** |  **8** | **194** |
 
 ## Cases
 
@@ -50,6 +56,7 @@ automated cases below are green.
 | AUT-17      | AUT  | P1   | e2e    |                                                                      |
 | AUT-18      | AUT  | P1   | e2e    |                                                                      |
 | AUT-19      | AUT  | P1   | e2e    |                                                                      |
+| AUT-20      | AUT  | P1   | e2e    | zakładka `/manage` członka: karta braku dostępu, adres bez zmian     |
 | BIL-01      | BIL  | P2   | e2e    |                                                                      |
 | BIL-02      | BIL  | P2   | e2e    |                                                                      |
 | BIL-03      | BIL  | P1   | e2e    |                                                                      |
@@ -68,12 +75,15 @@ automated cases below are green.
 | EDU-ASG-08  | EDU  | P1   | e2e    |                                                                      |
 | EDU-ASG-09  | EDU  | P2   | e2e    |                                                                      |
 | EDU-ASG-10  | EDU  | P2   | manual | print layout - needs a print/PDF pipeline, not a DOM assertion       |
+| EDU-ASG-11  | EDU  | P2   | e2e    | kartkówka kolegi na liście, szczegół odmówiony (ADR-0015 6e)         |
 | EDU-DECK-01 | EDU  | P2   | e2e    |                                                                      |
 | EDU-DECK-02 | EDU  | P1   | e2e    |                                                                      |
 | EDU-DECK-03 | EDU  | P2   | e2e    |                                                                      |
 | EDU-DECK-04 | EDU  | P2   | e2e    |                                                                      |
 | EDU-DECK-05 | EDU  | P2   | e2e    |                                                                      |
 | EDU-DECK-06 | EDU  | P2   | e2e    |                                                                      |
+| EDU-DECK-07 | EDU  | P1   | e2e    | grupa = odczyt; zapis 403; brak edycji w edytorze ról (#961)         |
+| EDU-DECK-08 | EDU  | P2   | e2e    | filtr/pusta talia/nieudane żądanie = prawdziwy powód; ponów działa   |
 | EDU-GRP-01  | EDU  | P2   | e2e    |                                                                      |
 | EDU-GRP-02  | EDU  | P2   | e2e    |                                                                      |
 | EDU-GRP-03  | EDU  | P2   | e2e    |                                                                      |
@@ -90,6 +100,7 @@ automated cases below are green.
 | EDU-QZ-03   | EDU  | P2   | e2e    |                                                                      |
 | EDU-QZ-04   | EDU  | P2   | manual | offline/online recovery mid-flow - CDP network emulation             |
 | EDU-QZ-05   | EDU  | P2   | e2e    |                                                                      |
+| EDU-QZ-06   | EDU  | P2   | e2e    |                                                                      |
 | EDU-REP-01  | EDU  | P2   | e2e    |                                                                      |
 | EDU-REP-02  | EDU  | P2   | e2e    |                                                                      |
 | EDU-ST-01   | EDU  | P2   | e2e    |                                                                      |
@@ -117,7 +128,7 @@ automated cases below are green.
 | MGR-MEM-04  | MGR  | P2   | e2e    |                                                                      |
 | MGR-MEM-05  | MGR  | P2   | e2e    |                                                                      |
 | MGR-REP-01  | MGR  | P2   | e2e    |                                                                      |
-| MGR-ROL-01  | MGR  | P2   | e2e    |                                                                      |
+| MGR-ROL-01  | MGR  | P2   | e2e    | gate: `org.role.manage` (QA case; e2e deleted)                       |
 | MGR-ROL-02  | MGR  | P2   | e2e    |                                                                      |
 | MGR-ROL-03  | MGR  | P2   | e2e    |                                                                      |
 | MGR-ROL-04  | MGR  | P1   | e2e    |                                                                      |
@@ -219,27 +230,39 @@ automated cases below are green.
 | STU-51      | STU  | P2   | e2e    |                                                                      |
 | STU-52      | STU  | P3   | e2e    |                                                                      |
 | STU-53      | STU  | P3   | e2e    |                                                                      |
+| STU-54      | STU  | P2   | e2e    |                                                                      |
+| STU-55      | STU  | P2   | e2e    |                                                                      |
 
-## Manual-only, with the reason automation cannot cover it
+## Manual-owned, with the reason automation cannot cover the whole case
 
-| case       | reason                                                         |
-| ---------- | -------------------------------------------------------------- |
-| EDU-ASG-10 | print layout - needs a print/PDF pipeline, not a DOM assertion |
-| EDU-QZ-04  | offline/online recovery mid-flow - CDP network emulation       |
-| LIM-02     | mutates plan_limits directly in SQL before the UI check        |
-| NFR-03     | theme sweep across key screens - visual judgement              |
-| NFR-05     | keyboard-only walkthrough - focus order, not assertions        |
-| NFR-06     | offline behaviour across four flows - CDP emulation            |
-| NFR-07     | console/network dependency sweep - judgement over a whole run  |
-| NFR-08     | cross-browser smoke matrix - needs the browser matrix job      |
+| case       | reason                                                         | partial spec  |
+| ---------- | -------------------------------------------------------------- | ------------- |
+| EDU-ASG-10 | print layout - needs a print/PDF pipeline, not a DOM assertion | print view    |
+| EDU-QZ-04  | offline/online recovery mid-flow - CDP network emulation       | —             |
+| LIM-02     | mutates plan_limits directly in SQL before the UI check        | the real caps |
+| NFR-03     | theme sweep across key screens - visual judgement              | —             |
+| NFR-05     | keyboard-only walkthrough - focus order, not assertions        | focus order   |
+| NFR-06     | offline behaviour across four flows - CDP emulation            | —             |
+| NFR-07     | console/network dependency sweep - judgement over a whole run  | smoke journey |
+| NFR-08     | cross-browser smoke matrix - needs the browser matrix job      | —             |
+
+A partial spec pins the part a browser can see; it does not move the case off the
+manual checklist. The four with `—` are the ones with no spec at all.
 
 ## How the automated cases get built
 
-- One spec per case: `__tests__/e2e/cases/<ID>.spec.ts`, `test.describe('@case:<ID> ...')`,
-  so a run reports coverage per case ID and a failure names the case.
-- UI cases use the slot fixtures (`qa/env.json`), a seeded database and the same browser the
-  QA agents use; API cases use Playwright's request context with the seeded session cookie.
-- Run through `qa/tools/qa-playwright` against a slot, and in CI as one job per area, so the
-  suite stays parallel across the eight slots.
-- Gate: every `e2e` and `api` case green on `main`, and the manual list above acknowledged
-  as the only remaining manual coverage.
+- One spec per case in `__tests__/qa/<AREA>/<ID>.spec.ts` — `test.describe()` may
+  carry `@case:<ID>`, so a shard's report names the case that failed.
+- Every case gets an isolated tenant — the default `content` shape, or the one in
+  `__tests__/qa/profiles/<ID>.json` when the case needs another
+  (`bun scripts/qa-tenant.ts <ID>`), read through `loadTenant()`; no spec creates
+  accounts or writes shared rows.
+- UI cases drive the real path with the tenant's own users; API cases use
+  Playwright's request context with the seeded session cookie.
+- Run it with `bun run test:qa __tests__/qa/<AREA>/<ID>.spec.ts` in a shell that
+  has this checkout's stack contract and `QA_APP_URL` exported (the case skill's
+  Commands block); CI seeds a shard's areas once and runs four path-scoped shards,
+  plus `ai-suite` for the AI cases against the fake inference server.
+- Gate: 5/5 independent fresh-tenant runs, a mutation that turns the spec red for
+  the right reason, and the manual list above acknowledged as the only remaining
+  manual coverage.

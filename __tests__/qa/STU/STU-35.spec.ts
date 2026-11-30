@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
+import { FIXTURE_EXPLANATION, FIXTURE_MODEL_ANSWER } from '#test/helpers/question-text';
 
 /**
  * STU-35 — solving a quiz from „Rozpocznij kartkówkę” to „Wyślij”.
@@ -40,8 +41,9 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  *   „Prześlij zdjęcie”, the in-flight label „Przesyłanie...”, the toast
  *   „Dodano zdjęcie: <name>” and the thumbnail under „Dodane zdjęcia”.
  * - „Wyślij” submits and returns to `/app/assignments/<id>`, which shows
- *   „Ukończono” and (results on) „Wynik: 2/3” + „Zobacz podsumowanie”; the list
- *   then shows the quiz under „UKOŃCZONE (n)” with „2/3” and „Ukończono: <date>”.
+ *   „Ukończono” and (results on) „Wynik: 2/2” + „Zobacz podsumowanie” — the open
+ *   question is ungraded and outside the denominator (#1173); the list then shows the
+ *   quiz under „UKOŃCZONE (n)” with „2/2” and „Ukończono: <date>”.
  * - API: the completed attempt returns the three saved answers (two selected
  *   options and the open text), and `GET /api/v1/assignments` reports
  *   `attempts_used: 1` with the completed attempt.
@@ -63,6 +65,11 @@ const COPY = {
   previous: 'Poprzednie',
   next: 'Następne',
   submit: 'Wyślij',
+  confirmSubmit: 'Wyślij odpowiedzi',
+  confirmBack: 'Wróć',
+  quit: 'Wyjdź',
+  continue: 'Kontynuuj',
+  savedPhoto: 'Zapisane zdjęcie 1',
   uploading: 'Przesyłanie...',
   uploadPhoto: 'Prześlij zdjęcie',
   answerPlaceholder: 'Wpisz swoją odpowiedź...',
@@ -196,6 +203,10 @@ async function ensureQuestion(
     bankId,
     type: spec.type,
     content: spec.content,
+    // R16/R17: the authoring artefacts the fixture needs to be a valid item.
+    ...(spec.type === 'open'
+      ? { modelAnswer: FIXTURE_MODEL_ANSWER }
+      : { explanation: FIXTURE_EXPLANATION }),
     answers,
   });
 }
@@ -281,19 +292,22 @@ async function selectOption(page: Page, label: string): Promise<void> {
   );
 }
 
-/**
- * Type the open answer and attach one photo, asserting the in-flight label, the
- * upload response, the success toast and the thumbnail. The upload request is
- * delayed so the transient „Przesyłanie...” state is observable deterministically.
- */
-async function answerOpenQuestion(page: Page): Promise<void> {
-  const textarea = page.locator(`main textarea[placeholder="${COPY.answerPlaceholder}"]`);
-  await expect(
-    textarea,
-    'the open question offers the „Wpisz swoją odpowiedź...” field',
-  ).toBeVisible();
-  await textarea.fill(OPEN_ANSWER);
+/** The open question's text field. */
+function openAnswerField(page: Page): Locator {
+  return page.locator(`main textarea[placeholder="${COPY.answerPlaceholder}"]`);
+}
 
+/** The listed photos of the question on screen. */
+function attachedPhotos(page: Page): Locator {
+  return page.locator(`main ul[aria-label="${COPY.attachedPhotos}"] li`);
+}
+
+/**
+ * Attach one photo, asserting the in-flight label, the upload response, the success
+ * toast and the thumbnail. The upload request is delayed so the transient
+ * „Przesyłanie...” state is observable deterministically.
+ */
+async function attachPhoto(page: Page): Promise<void> {
   const uploadPattern = '**/api/v1/assignments/**/upload-image';
   await page.route(uploadPattern, async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1_200));
@@ -334,10 +348,7 @@ async function answerOpenQuestion(page: Page): Promise<void> {
     page.locator(`main img[alt="${PHOTO_NAME}"]`),
     'the uploaded photo renders as a thumbnail',
   ).toBeVisible();
-  await expect(
-    page.locator(`main ul[aria-label="${COPY.attachedPhotos}"] li`),
-    'exactly one photo is attached',
-  ).toHaveCount(1);
+  await expect(attachedPhotos(page), 'exactly one photo is attached').toHaveCount(1);
 }
 
 /** Assert that a question whose answer was already given still shows it. */
@@ -358,7 +369,7 @@ async function expectAnswerKept(page: Page, content: string): Promise<void> {
       'the open answer survives navigation',
     ).toHaveValue(OPEN_ANSWER);
     await expect(
-      page.locator(`main img[alt="${PHOTO_NAME}"]`),
+      page.locator(`main img[alt="${COPY.savedPhoto}"]`),
       'the attached photo still renders',
     ).toBeVisible();
   }
@@ -439,6 +450,60 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
     expect(startedBody.data.id, 'the start response returns the same attempt').toBe(attemptId);
     await expect(page.getByText('Rozwiązywanie kartkówki', { exact: true })).toBeVisible();
 
+    // --- „Wyślij” with nothing answered lists the questions (#1353) ----------
+    for (let index = 1; index < 3; index += 1) {
+      await page.getByRole('button', { name: COPY.next, exact: true }).click();
+    }
+    await page.getByRole('button', { name: COPY.submit, exact: true }).click();
+    const unanswered = page.getByRole('alertdialog');
+    await expect(unanswered.getByRole('button', { name: /^Pytanie \d$/ })).toHaveCount(3);
+    await unanswered.getByRole('button', { name: 'Pytanie 1', exact: true }).click();
+    await expect(unanswered).toHaveCount(0);
+    await expect(page.getByText('1 / 3', { exact: true }), 'the jump opens it').toBeVisible();
+    await expect(page.locator('[data-question-card]'), 'the focus follows').toBeFocused();
+
+    // --- A photo with no text survives leaving the attempt (#1544) -----------
+    let openPosition = 1;
+    while ((await questionContent(page).innerText()).trim() !== QUESTIONS.open.content) {
+      await page.getByRole('button', { name: COPY.next, exact: true }).click();
+      openPosition += 1;
+      await expect(page.getByText(`${openPosition} / 3`, { exact: true })).toBeVisible();
+    }
+    await attachPhoto(page);
+
+    // In-app leave and „Kontynuuj”: no reload, so a payload kept from before would show here.
+    await page.getByRole('link', { name: COPY.quit }).click();
+    await expect(page).toHaveURL(new RegExp(`/app/assignments/${assignment.id}$`));
+    await page.getByRole('button', { name: COPY.continue, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/take\\?attemptId=${attemptId}`));
+
+    for (let index = 1; index < 3; index += 1) {
+      await page.getByRole('button', { name: COPY.next, exact: true }).click();
+    }
+    await page.getByRole('button', { name: COPY.submit, exact: true }).click();
+    await expect(unanswered).toBeVisible();
+    await expect(unanswered.getByRole('button', { name: /^Pytanie \d$/ })).toHaveCount(2);
+    await expect(
+      unanswered.getByRole('button', { name: `Pytanie ${openPosition}`, exact: true }),
+      'the question with a saved photo counts as answered',
+    ).toHaveCount(0);
+    await unanswered.getByRole('button', { name: COPY.confirmBack, exact: true }).click();
+    await expect(unanswered).toHaveCount(0);
+
+    // Back to the first question for the walk below.
+    for (let index = 2; index > 0; index -= 1) {
+      await page.getByRole('button', { name: COPY.previous, exact: true }).click();
+    }
+
+    // Armed before the walk: the draft that carries the typed answer (#1547).
+    const textSaved = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' &&
+        response.url().endsWith(`/api/v1/quiz/${attemptId}/answers`) &&
+        (response.request().postData() ?? '').includes(OPEN_ANSWER),
+      { timeout: 60_000 },
+    );
+
     // --- Steps 2 + 4: answer each question, navigating back and forth -------
     const seen = new Set<string>();
     for (let index = 0; index < 3; index += 1) {
@@ -456,8 +521,9 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
         await selectOption(page, QUESTIONS.trueFalse.correct);
       } else {
         expect(content, 'the third question is the open one').toBe(QUESTIONS.open.content);
-        // Step 3: „Prześlij zdjęcie” on the open question.
-        await answerOpenQuestion(page);
+        // Step 3: the photo is already there from before the resume; add the text.
+        await expect(attachedPhotos(page), 'the saved photo is listed once').toHaveCount(1);
+        await openAnswerField(page).fill(OPEN_ANSWER);
       }
 
       if (index === 2) break;
@@ -476,6 +542,15 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
       page.getByRole('button', { name: COPY.next, exact: true }),
       'the last question has no „Następne”',
     ).toHaveCount(0);
+
+    // --- A reload keeps every selection and the typed text (#1547) -----------
+    expect((await textSaved).status(), 'PUT the draft').toBe(200);
+    await page.reload();
+    for (let index = 0; index < 3; index += 1) {
+      await expect(page.getByText(`${index + 1} / 3`, { exact: true })).toBeVisible();
+      await expectAnswerKept(page, (await questionContent(page).innerText()).trim());
+      if (index < 2) await page.getByRole('button', { name: COPY.next, exact: true }).click();
+    }
 
     // The option ids the attempt exposes before submission, for the saved-answer checks.
     const before = await getAttempt(page, attemptId);
@@ -498,6 +573,10 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
         response.url().endsWith(`/api/v1/quiz/${attemptId}`),
     );
     await page.getByRole('button', { name: COPY.submit, exact: true }).click();
+    await page
+      .getByRole('alertdialog')
+      .getByRole('button', { name: COPY.confirmSubmit, exact: true })
+      .click();
     const submitted = await submitResponse;
     expect(submitted.status(), `POST /api/v1/quiz/${attemptId}`).toBe(200);
 
@@ -507,8 +586,10 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
       page.getByRole('heading', { level: 1, name: assignment.title, exact: true }),
     ).toBeVisible();
     await expect(page.getByText(COPY.completed, { exact: true })).toBeVisible();
+    // The open question is ungraded and outside the denominator (#1173, R16): the two closed
+    // questions are auto-graded, so the sheet is out of two.
     await expect(
-      page.getByText('Wynik: 2/3', { exact: true }),
+      page.getByText('Wynik: 2/2', { exact: true }),
       'the two closed questions are auto-graded',
     ).toBeVisible();
     // Results are on, but the key is not out yet: the review opens at the close (R5).
@@ -521,6 +602,14 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
       page.getByRole('button', { name: COPY.start, exact: true }),
       'a single-attempt quiz cannot be started again',
     ).toHaveCount(0);
+
+    // The resume uploaded nothing again: the attempt holds the one photo (#1544).
+    const sheet = await api<{ assignment_answer_images: unknown[] }>(
+      teacherPage.request,
+      'GET',
+      `${ASSIGNMENTS_URL}/${assignment.id}/results/${attemptId}`,
+    );
+    expect(sheet.assignment_answer_images).toHaveLength(1);
 
     // The teacher closes the run; the review unlocks for the whole cohort.
     await api<unknown>(
@@ -568,7 +657,9 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
     await expect(page).toHaveURL(
       new RegExp(`/app/assignments/${assignment.id}/review\\?attemptId=${attemptId}$`),
     );
-    await expect(page.getByRole('heading', { level: 1, name: '2 / 3' })).toBeVisible();
+    // The open question is ungraded, so the review's denominator is the two closed questions
+    // (#1173, R16); the review still shows the open answer and its pending state below.
+    await expect(page.getByRole('heading', { level: 1, name: '2 / 2' })).toBeVisible();
     await expect(page.getByText(OPEN_ANSWER, { exact: true })).toBeVisible();
     await expect(page.getByText(COPY.pendingReview, { exact: true })).toBeVisible();
 
@@ -580,7 +671,7 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
     const completedCard = completedSection.locator(`a[href="/app/assignments/${assignment.id}"]`);
     await expect(completedCard, 'the quiz is listed under „Ukończone”').toBeVisible();
     await expect(completedCard).toContainText(assignment.title);
-    await expect(completedCard).toContainText('2/3');
+    await expect(completedCard).toContainText('2/2');
     // `toLocaleDateString('pl')` drops the leading zero on single-digit days
     // and months (e.g. „Ukończono: 1.11.2026”), so allow one or two digits.
     await expect(completedCard).toContainText(/Ukończono: \d{1,2}\.\d{1,2}\.\d{4}/);

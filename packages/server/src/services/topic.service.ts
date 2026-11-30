@@ -1,10 +1,12 @@
-import { AccountType, type RequestContext } from '@studiq/authz';
+import type { RequestContext } from '@studiq/authz';
 import { dbCount, dbRows } from '@studiq/server/lib/supabase/rows';
 import {
   accessibleFilter,
   check,
   Permission,
   resolveGroupResourceIds,
+  resolveScope,
+  shareAudienceToAuthorize,
 } from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
 import type {
@@ -16,11 +18,14 @@ import type {
 } from '@studiq/server/models/topic.model';
 import {
   applyAccessFilter,
+  EMPTY_PAGE,
+  listFilters,
   pageParams,
   pageQuery,
   pickDefined,
-  readPage,
+  readPageWithTotal,
 } from '@studiq/server/lib/query-list';
+import { planShareLinks } from '@studiq/server/lib/share-links';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
@@ -29,12 +34,28 @@ import { createClient } from '@studiq/server/lib/supabase/server';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { groupService } from '@studiq/server/services/group.service';
 
+/**
+ * Default visibility for a new topic, from the caller's `topic.create` scope —
+ * never the persona: `group`/`organization` scope means the caller may share
+ * content to groups, so the topic defaults to class-visible; anything narrower
+ * defaults to `personal`. An explicit `data.visibility` always wins.
+ */
+function defaultTopicVisibility(ctx: RequestContext): 'group' | 'personal' {
+  const scope = resolveScope(ctx, Permission.TOPIC_CREATE);
+  return scope === 'group' || scope === 'organization' ? 'group' : 'personal';
+}
+
+/** A topic write reads its row with the share links, so the audience guard sees what is stored. */
+type TopicWriteRow = Database['public']['Tables']['topics']['Row'] & {
+  topic_groups: { group_id: string }[] | null;
+};
+
 export class TopicService {
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
 
   async create(data: CreateTopicInput, ctx: RequestContext): Promise<ServiceResult<unknown>> {
     const supabase = await this.clientFactory();
-    const topicVisibility = ctx.accountType === AccountType.EDUCATOR ? 'group' : 'personal';
+    const topicVisibility = defaultTopicVisibility(ctx);
 
     const groupIds = data.visibility === 'group' ? [...new Set(data.groupIds ?? [])] : [];
     if (groupIds.length > 0) {
@@ -75,40 +96,50 @@ export class TopicService {
     const supabase = await this.clientFactory();
 
     const filter = await accessibleFilter(ctx, Permission.TOPIC_READ, 'topic');
-    if (isImpossibleFilter(filter)) return success({ items: [], nextCursor: null, hasMore: false });
-
-    let query = applyAccessFilter(
-      supabase.from('topics').select('*, flashcard_count:flashcard_topic_assignments(count)'),
-      filter,
-    );
-
-    // Apply owner filter on top of RBAC
-    if (queryParams?.owner === 'mine') query = query.eq('created_by', ctx.userId);
+    if (isImpossibleFilter(filter)) return success(EMPTY_PAGE);
 
     // Explicit group filter (#595): an extra AND after RBAC, so an unknown/foreign group id
     // can only narrow the result — never widen it.
+    let groupTopicIds: string[] | undefined;
     if (queryParams?.groups?.length) {
-      const groupTopicIds = await resolveGroupResourceIds('topic', queryParams.groups);
-      if (groupTopicIds.length === 0)
-        return success({ items: [], nextCursor: null, hasMore: false });
-      query = query.in('id', groupTopicIds);
+      groupTopicIds = await resolveGroupResourceIds('topic', queryParams.groups);
+      if (groupTopicIds.length === 0) return success(EMPTY_PAGE);
     }
 
-    // Apply search
-    if (queryParams?.q) {
-      query = query.or(`name.ilike.%${queryParams.q}%`);
-    }
-
-    const paging = pageParams(queryParams, { sortBy: 'created_at', limit: 50 });
-    query = pageQuery(query, paging);
-
-    return readPage(query, {
-      ...paging,
-      map: (item) => ({
-        ...item,
-        flashcard_count: dbCount(item.flashcard_count),
-      }),
+    const applyFilters = listFilters(filter, {
+      userId: ctx.userId,
+      params: queryParams,
+      groupIds: groupTopicIds,
+      searchColumns: ['name'],
     });
+
+    const paging = pageParams(queryParams, { sortBy: 'created_at', limit: 24 });
+
+    return readPageWithTotal(
+      pageQuery(
+        applyFilters(
+          supabase
+            .from('topics')
+            .select(
+              '*, flashcard_count:flashcard_topic_assignments(count), topic_groups(group_id)',
+            ),
+        ),
+        paging,
+      ),
+      applyFilters(supabase.from('topics').select('id', { count: 'exact', head: true })),
+      {
+        ...paging,
+        map: (item) => ({
+          ...item,
+          flashcard_count: dbCount(item.flashcard_count),
+          // PostgREST does not order an embed, so sort here: the same share set must
+          // come back in the same order on every read (#1556).
+          groupIds: dbRows(item.topic_groups)
+            .map((group) => group.group_id)
+            .toSorted(),
+        }),
+      },
+    );
   }
 
   async getById(id: string, ctx: RequestContext): Promise<ServiceResult<unknown>> {
@@ -117,11 +148,16 @@ export class TopicService {
 
     const supabase = await this.clientFactory();
     const { data, error } = await applyAccessFilter(
-      supabase.from('topics').select('*').eq('id', id),
+      supabase.from('topics').select('*, topic_groups(group_id)').eq('id', id),
       filter,
     ).maybeSingle();
     if (error || !data) return failure('NOT_FOUND');
-    return success(data);
+    return success({
+      ...data,
+      groupIds: dbRows(data.topic_groups)
+        .map((group) => group.group_id)
+        .toSorted(),
+    });
   }
 
   async update(
@@ -135,13 +171,33 @@ export class TopicService {
     if (isFailure(loaded)) return loaded;
     const topic = loaded.data;
 
-    const requestedGroupIds = data.groupIds !== undefined ? [...new Set(data.groupIds)] : null;
+    // Share links only exist while the topic is group-visible. Deriving the target list from the
+    // RESULTING visibility keeps `visibility` and `topic_groups` consistent for partial bodies:
+    // a `{ visibility: 'personal' }` PUT must clear the links even though it omits `groupIds`.
+    const share = planShareLinks({
+      sentVisibility: data.visibility,
+      sentGroupIds: data.groupIds,
+      storedVisibility: topic.visibility,
+    });
+    if (share.groupWithoutLinks) return failure('UNPROCESSABLE_ENTITY');
+    const requestedGroupIds = share.groupIds;
+
+    // A share change is a teacher decision, on every audience change: an added,
+    // removed or replaced group all need the caller to teach the groups involved.
+    // `planShareLinks` answers the links the update would leave; the stored embed
+    // answers the links it has now. A rename and a re-sent identical list keep the
+    // two equal and stay guard-free; a removal and a flip to personal do not.
+    const storedGroupIds = dbRows(topic.topic_groups).map((row) => row.group_id);
+    const audienceToAuthorize = shareAudienceToAuthorize(
+      storedGroupIds,
+      requestedGroupIds ?? storedGroupIds,
+    );
     // Share links belong to the CONTENT's org, not the caller's current UI org;
     // legacy NULL-org content falls back to the active org.
-    if (requestedGroupIds !== null && requestedGroupIds.length > 0) {
+    if (audienceToAuthorize) {
       const canShare = await groupService.canShareContentToGroups(
         ctx,
-        requestedGroupIds,
+        audienceToAuthorize,
         topic.organization_id ?? ctx.activeOrgId ?? null,
       );
       if (isFailure(canShare)) return failure(canShare.error);
@@ -199,10 +255,10 @@ export class TopicService {
     id: string,
     ctx: RequestContext,
     permission: string,
-  ): Promise<ServiceResult<Database['public']['Tables']['topics']['Row']>> {
+  ): Promise<ServiceResult<TopicWriteRow>> {
     const { data: existing, error } = await supabase
       .from('topics')
-      .select('*')
+      .select('*, topic_groups(group_id)')
       .eq('id', id)
       .maybeSingle();
 
@@ -216,7 +272,7 @@ export class TopicService {
     ctx: RequestContext,
   ): Promise<ServiceResult<unknown>> {
     const supabase = await this.clientFactory();
-    const topicVisibility = ctx.accountType === AccountType.EDUCATOR ? 'group' : 'personal';
+    const topicVisibility = defaultTopicVisibility(ctx);
 
     const topics = data.topics.map((t) => ({
       name: t.name,

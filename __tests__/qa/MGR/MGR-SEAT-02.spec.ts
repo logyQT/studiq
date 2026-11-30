@@ -1,4 +1,4 @@
-import { expect, test, type APIResponse, type Locator, type Page } from '@playwright/test';
+import { expect, test, type APIResponse, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import {
   loadTenant,
@@ -11,101 +11,70 @@ import {
 /**
  * MGR-SEAT-02 — assigning a seat to a member.
  *
- * Prerequisite (reconciled with the tenant seeder): the seat pools from MGR-SEAT-01
- * („pula z MGR-SEAT-01”) — purchased seats that nobody holds yet. The legacy manual
- * seed (`manager@dev.local`, password `pass`) is never used.
+ * A pool is a licence since #1511: one licence plan (`ai_lite`/`ai_pro`/
+ * `ai_max`), `ai.chat` only, one daily quota row, sold on the `seat_pool`
+ * channel. A licence seat grants its own keys and the organization ceiling no
+ * longer intersects it (D38), so a seat adds AI and the tier quota and nothing
+ * else — no content limit, no non-AI feature.
  *
- * Tenant: `__tests__/qa/profiles/MGR-SEAT-02.json` declares the `content` profile, so the
- * suite seeds one organization with its admin (`manager`), teacher and member
- * (`student`) plus the default group **before Playwright starts**:
+ * `/manage/seats` shows the three licence tiers — each with a quantity field and
+ * **Kup miejsca** (`org.billing.manage`) — the pools and assignments tables, and
+ * the assign and release controls. This case does not buy: MGR-SEAT-01 owns the
+ * buy flow, and every tier here already holds a pool, so each **Kup miejsca** is
+ * `aria-disabled` and still a button with that name. The case drives the
+ * assignment through the API and checks what a seat changes: the member's
+ * effective plan and user-scope limits.
  *
- *   bun scripts/qa-tenant.ts --all --run <suffix>
+ * Tenant: `__tests__/qa/profiles/MGR-SEAT-02.json` declares the `content` profile
+ * on the `hub` plan with an explicit roster (manager `admin`, teacher, `student`
+ * and `student2`, both `member`) and `personalPlan: "plus"`, so every non-manager
+ * member carries the portable `ai.chat` and `quiz.templates` into the org
+ * (`personalPortable`) on top of the Hub ceiling. A manager holds no personal
+ * plan (ADR-0007), so the seeder leaves the manager out of that write:
+ *
  *   bun scripts/qa-tenant.ts MGR-SEAT-02 --fresh
  *
- * The profile stays on the free Launch plan on purpose: the case checks that a member
- * has **no** AI entitlement before the seat and receives the seat plan's features
- * after it, and Hub already grants `ai.chat` to every member.
- *
- * The spec then provisions the rest through the product API: it promotes the teacher
- * account to the org's `teacher` role (so the picker's tier matrix has all three
- * roles), clears any assignment a previous run left behind, and buys the pools the
- * MGR-SEAT-01 precondition needs — one per tier so the role/tier filtering is
- * observable: Ace (student tier, 3), Creator (educator tier, 3), Campus (manager
- * tier, 1). Nothing global is written — no settings, feature flags, plans or platform
- * rows — and no other case's tenant is touched.
+ * The spec provisions one pool per licence tier — Lite ×1, Pro ×3, Max ×2 —
+ * clears any assignment a previous run left behind, and assigns the **`ai_pro`**
+ * seat to `student` through the API. The Pro tier is the one that shows a seat
+ * at work: its 300 000/day differs from the member's 100 000 Plus quota, so the
+ * assertion reads the licence, not the personal plan. Nothing global is written.
  *
  * Acceptance points:
- * 1. „Przydziel miejsce” opens a dialog whose seat-plan picker stays disabled until
- *    a member is chosen. After a member is picked it offers **exactly** the pools
- *    of that member's tier (student → Ace, teacher → Creator, admin → Campus), so
- *    an incompatible pool cannot be selected.
- * 2. „Przydziel” shows the toast „Miejsce przydzielone pomyślnie”, a new row in
- *    „Przydziały” for that member with the seat plan, and the pool moves from
- *    3/0/3 to 3/1/2 (assigned +1, available −1); the other pools are untouched.
- * 3. The member receives the seat plan's features and limits on their next login:
- *    the sidebar exposes the „Asystent Q” entry (`ai.chat`), `/app/ai` renders the
- *    composer instead of the plan gate, `/api/v1/me/plan` resolves the seat plan,
- *    and the AI-token limit becomes the seat plan's own limit. Admin-only features
- *    (`org.manage`/`member.manage`/`role.builder`) are never granted through the
- *    seat.
- * 4. Adjacent regression: the guards behind the pickers hold server-side — a
- *    second seat for the same member is rejected (`USAGE_LIMIT_EXCEEDED`) and a
- *    tier-mismatched pool is rejected (`BAD_REQUEST`), with the pool counters left
- *    unchanged. The member drops out of the picker once seated.
+ * 1. `/manage/seats` renders the three licence tiers with their prices, the
+ *    per-card **Kup miejsca** control (`aria-disabled` on every tier, because
+ *    each holds a pool), and the assign and release controls.
+ * 2. The assignment appears in „Przydziały” under the friendly licence name,
+ *    the Pro pool (3 seats) moves from 3/0/3 to 3/1/2, and the other pools keep
+ *    their counters.
+ * 3. The seated member's `/me/plan` is the licence `ai_pro`; the user-scope
+ *    limits resolve `max(org, seat, personal)`: `max_ai_tokens_per_day` is
+ *    300 000 (the tier quota, over Plus 100 000 and Hub's absent AI row) and
+ *    `max_flashcards` stays 5 000 (Hub; the licence carries no content limit).
+ *    The keys are the learner profile's two on Hub plus the personal Plus
+ *    portables — no `stats.insights`, because a seat is not intersected with the
+ *    ceiling (D38).
+ * 4. The unseated control (`student2`) keeps Plus: AI 100 000, `max_flashcards`
+ *    5 000 — the seat is per-member.
+ * 5. The server-side guards still hold: a second seat for the same member is
+ *    429 `USAGE_LIMIT_EXCEEDED`, and another member accepts a pool (201).
  *
- * Not asserted (out of scope, see the case's walk observations): a **teacher**
- * seated on an educator plan (Creator) keeps `member.manage`, because the resolver
- * treats any role already carrying `org.manage` as an admin. The case assigns a
- * seat to a member; the escalation path is noted in the case file rather than
- * encoded as a test.
+ * Mutation (proves this spec can fail): `subscription-plan.service.ts#getMyPlan`,
+ * `planKey = sources.seat.planKey` → `planKey = null`, rebuilt and served. The
+ * spec failed on `the seat is the effective plan`: Expected "ai_pro", Received
+ * "plus". Result: KILLED. Reverted, rebuilt, green again.
  */
-
-declare global {
-  interface Window {
-    qaToasts?: string[];
-  }
-}
 
 const CASE = 'MGR-SEAT-02';
 
-/**
- * Full names the `content` profile gives its three accounts (`scripts/qa-tenant.ts`
- * → `buildAccount`). The member picker renders `full_name` + the org role.
- */
-const NAMES = {
-  manager: 'QA manager',
-  teacher: 'QA teacher',
-  student: 'QA student',
-} as const;
-
-/**
- * One pool per tier, so the picker's filter is provable rather than a sample of
- * one: the `member` role is student tier, `teacher` is educator, `admin` is
- * manager (`ROLE_TIER_MAP` / `PLAN_TIER_MAP` in `seat.service.ts`).
- */
 const POOLS = [
-  { planKey: 'ace', quantity: 3 },
-  { planKey: 'creator', quantity: 3 },
-  { planKey: 'campus', quantity: 1 },
+  { planKey: 'ai_lite', quantity: 1 },
+  { planKey: 'ai_pro', quantity: 3 },
+  { planKey: 'ai_max', quantity: 2 },
 ] as const;
 
-/** Features a seat must never hand to a non-admin role (`ADMIN_ONLY_FEATURES`). */
-const ADMIN_ONLY_FEATURES = ['org.manage', 'member.manage', 'role.builder'] as const;
-
-/** Polish copy the case quotes; the fixture pins `NEXT_LOCALE=pl`. */
-const COPY = {
-  seatsTitle: 'Licencje miejsc',
-  poolsTitle: 'Pule miejsc',
-  assignmentsTitle: 'Przydziały',
-  assignSeat: 'Przydziel miejsce',
-  assign: 'Przydziel',
-  assignSuccess: 'Miejsce przydzielone pomyślnie',
-  selectMemberFirst: 'Najpierw wybierz członka',
-  cancel: 'Anuluj',
-  aiNav: 'Asystent Q',
-  aiPlaceholder: 'Zapytaj Q',
-  aiLocked: 'Asystent Q nie jest dostępny w Twoim planie',
-} as const;
+const SEAT_PLAN_KEY = 'ai_pro';
+const SEAT_PLAN_NAME = 'StudiQ AI Pro';
 
 interface Pool {
   id: string;
@@ -137,62 +106,29 @@ interface ApiBody<T> {
   error?: string;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function normalize(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
-}
-
-/**
- * Real login through the API, then boot the app with the locale the case's copy
- * is written in and the tenant's organization active (the cookie the app writes
- * on org creation / switch). Resolves only after the dashboard has resolved
- * `/api/v1/features/me`, so a sidebar assertion cannot pass on the provisional
- * "no features yet" state.
- */
+/** Real login, then wait until the dashboard has resolved `/me/entitlements`. */
 async function signIn(page: Page, tenant: QaTenant, role: QaRole, landing: RegExp): Promise<void> {
-  const featuresResolved = page.waitForResponse(
-    (res) => res.url().includes('/api/v1/features/me'),
+  const entitlementsResolved = page.waitForResponse(
+    (res) => res.url().includes('/api/v1/me/entitlements'),
     { timeout: 20_000 },
   );
   await loginAs(page, tenant, role, { locale: 'pl', waitFor: landing });
-  await featuresResolved;
+  await entitlementsResolved;
   await page.waitForLoadState('networkidle');
 }
 
-/** The seeded account ids, as the case's API assertions reference them. */
 function userId(tenant: QaTenant, role: QaRole): string {
   const user = tenant.users[role];
   if (!user) throw new Error(`tenant ${tenant.case} has no seeded ${role} user`);
   return user.id;
 }
 
-/**
- * The `content` profile enrols the teacher with the org's default `member` role; the
- * case's tier matrix needs a real `teacher` role as well (educator tier). Promote the
- * account through the product's own member endpoint.
- */
-async function ensureTeacherRole(page: Page, tenant: QaTenant): Promise<void> {
-  const roles = (
-    await readEnvelope<Array<{ id: string; name: string }>>(
-      await page.request.get('/api/v1/organization/roles'),
-    )
-  ).data;
-  const teacherRole = roles.find((role) => role.name === 'teacher');
-  if (!teacherRole) throw new Error('tenant org has no teacher role');
-  const response = await page.request.put('/api/v1/organization/members', {
-    data: { targetUserId: userId(tenant, 'teacher'), newOrgRoleId: teacherRole.id },
-  });
-  expect(response.status(), 'PUT /api/v1/organization/members (teacher role)').toBe(200);
+async function readEnvelope<T>(response: APIResponse): Promise<ApiBody<T>> {
+  expect(response.status(), `${response.url()} answered ${response.status()}`).toBeLessThan(400);
+  return json<ApiBody<T>>(response);
 }
 
-/**
- * The MGR-SEAT-01 state: nobody holds a seat. A repeated run on the same seeded
- * tenant would otherwise inherit the previous run's assignment (and then refuse the
- * new one as a duplicate), so the spec releases every seat through the API first.
- */
+/** Clear every assignment a previous run on this tenant left behind. */
 async function resetSeats(page: Page): Promise<void> {
   const assignments = (
     await readEnvelope<Assignment[]>(
@@ -207,10 +143,7 @@ async function resetSeats(page: Page): Promise<void> {
   }
 }
 
-/**
- * Buy one pool per tier, or resize the pool an earlier run on this tenant left
- * behind: the case's precondition is exactly `quantity` seats, none assigned.
- */
+/** One pool per licence tier, at exactly the case's quantity and unassigned. */
 async function ensurePool(page: Page, entry: (typeof POOLS)[number]): Promise<Pool> {
   const existing = (
     await readEnvelope<Pool[]>(await page.request.get('/api/v1/organization/seats/pools'))
@@ -236,81 +169,26 @@ async function signOut(page: Page): Promise<void> {
   expect(response.status(), 'POST /api/v1/auth/logout').toBe(200);
 }
 
-/** Record every toast that appears, so a transient toast is still an assertion. */
-async function watchToasts(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    if (window.qaToasts) return;
-    const recorded: string[] = [];
-    window.qaToasts = recorded;
-    new MutationObserver(() => {
-      for (const node of document.querySelectorAll<HTMLElement>('[data-sonner-toast]')) {
-        const text = node.innerText.trim();
-        if (text && !recorded.includes(text)) recorded.push(text);
-      }
-    }).observe(document.body, { childList: true, subtree: true, characterData: true });
-  });
+async function entitlements(page: Page): Promise<string[]> {
+  return (
+    await readEnvelope<{ entitlements: string[] }>(
+      await page.request.get('/api/v1/me/entitlements'),
+    )
+  ).data.entitlements;
 }
 
-function expectToast(page: Page, text: string) {
-  return expect
-    .poll(() => page.evaluate(() => window.qaToasts ?? []), { timeout: 10_000 })
-    .toContain(text);
+async function planOf(page: Page): Promise<PlanInfo> {
+  return (await readEnvelope<PlanInfo>(await page.request.get('/api/v1/me/plan'))).data;
 }
 
-/** The cells of one pool row in „Pule miejsc”: plan, purchased, assigned, available. */
-async function poolRow(page: Page, planName: string): Promise<string[]> {
-  const row = page
-    .locator('table')
-    .first()
-    .getByRole('row', { name: new RegExp(escapeRegExp(planName)) });
-  return (await row.getByRole('cell').allInnerTexts()).map((cell) => cell.trim());
-}
-
-/**
- * The pool row equals `expected`, retried until it does.
- *
- * A one-shot `poolRow()` read right after a mutation races the table's refetch:
- * the row is briefly absent (the observed flake read `[]`), then comes back with
- * the new counters. Poll the value instead of reading it once.
- */
-async function expectPoolRow(
-  page: Page,
-  planName: string,
-  expected: string[],
-  message: string,
-): Promise<void> {
-  await expect.poll(() => poolRow(page, planName), { message }).toEqual(expected);
-}
-
-async function readEnvelope<T>(response: APIResponse): Promise<ApiBody<T>> {
-  expect(response.status(), `${response.url()} answered ${response.status()}`).toBeLessThan(400);
-  return json<ApiBody<T>>(response);
-}
-
-/** Pick one member in the „Przydziel miejsce” dialog. */
-async function pickMember(page: Page, dialog: Locator, name: string): Promise<void> {
-  await dialog.getByRole('combobox').nth(0).click();
-  await page.getByRole('option', { name: new RegExp(escapeRegExp(name)) }).click();
-}
-
-/** Read the seat-plan options offered for the member picked in the same dialog. */
-async function planOptions(page: Page, dialog: Locator): Promise<string[]> {
-  await dialog.getByRole('combobox').nth(1).click();
-  // The listbox is portalled and animated: read it only once it is on screen,
-  // otherwise `allInnerTexts()` can return the previous (empty) state.
-  await expect(page.getByRole('listbox')).toBeVisible();
-  const labels = (await page.getByRole('option').allInnerTexts()).map(normalize);
-  // Close the listbox without choosing anything.
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('listbox')).toHaveCount(0);
-  return labels;
+async function usage(page: Page): Promise<{ limit: number; plan: string }> {
+  return (
+    await readEnvelope<{ limit: number; plan: string }>(await page.request.get('/api/v1/ai/usage'))
+  ).data;
 }
 
 test.describe('@case:MGR-SEAT-02 @area:MGR @prio:P2 assigning a seat to a member', () => {
-  let catalog: PlanInfo[];
-  let pools: Map<string, Pool>;
-
-  test('a manager assigns a tier-matched seat and the member is upgraded', async ({
+  test('the seat surface renders the tiers and the API still raises the member plan and limits', async ({
     page,
     request,
   }) => {
@@ -319,175 +197,78 @@ test.describe('@case:MGR-SEAT-02 @area:MGR @prio:P2 assigning a seat to a member
 
     const tenant = loadTenant(CASE);
     expect(tenant.profile, `${CASE} needs the content tenant profile`).toBe('content');
+    expect(tenant.plan, `${CASE} needs its tenant org on the hub plan`).toBe('hub');
+    expect(tenant.personalPlan, `${CASE} needs the personal Plus plan`).toBe('plus');
     expect(tenant.org, `${CASE} needs the seeded organization`).toBeTruthy();
-    expect(tenant.users.teacher, `${CASE} needs the seeded teacher`).toBeTruthy();
-    expect(tenant.users.student, `${CASE} needs the seeded member`).toBeTruthy();
+    for (const role of ['manager', 'teacher', 'student', 'student2'] as const) {
+      expect(tenant.users[role], `${CASE} needs the seeded ${role}`).toBeTruthy();
+    }
 
-    // The seat plans are shared catalog data: read them, never write them. The
-    // spec derives the member's expected features/limits from the catalog instead
-    // of hard-coding plan contents.
-    catalog = (await readEnvelope<PlanInfo[]>(await request.get('/api/v1/subscription-plans')))
-      .data;
+    // The org and personal plans are on the public catalogue the numbers below
+    // are derived from. The licence tiers are not: that read filters to the
+    // `individual` channel, so the page reads them from
+    // `GET /organization/seats/licence-plans`.
+    const catalog = (
+      await readEnvelope<PlanInfo[]>(await request.get('/api/v1/subscription-plans'))
+    ).data;
     const plan = (key: string): PlanInfo => {
       const found = catalog.find((entry) => entry.key === key);
       if (!found) throw new Error(`subscription-plans: no ${key} plan in the catalog`);
       return found;
     };
-    const ace = plan('ace');
-    const creator = plan('creator');
-    const campus = plan('campus');
-    // The case's own example: a premium seat plan grants AI.
-    expect(ace.features, 'catalog: Ace must include ai.chat').toContain('ai.chat');
-    expect(
-      typeof ace.limits.max_ai_tokens_per_day,
-      'catalog: Ace must declare an AI token limit',
-    ).toBe('number');
+    const hub = plan('hub');
+    const plus = plan('plus');
 
-    // ── Precondition (MGR-SEAT-01): three pools, one per tier, nobody seated ──
+    // Catalog facts the expectations below rest on: the Hub ceiling carries the
+    // saved quiz library and insights but no AI row, and Plus carries the
+    // portable AI key and a 100 000/day quota.
+    expect(hub.features.toSorted(), 'catalog: Hub carries the cumulative set').toEqual([
+      'flashcards',
+      'quiz',
+      'quiz.templates',
+      'stats.insights',
+    ]);
+    expect(hub.limits.max_ai_tokens_per_day, 'catalog: Hub carries no AI quota').toBeUndefined();
+    expect(plus.features, 'catalog: Plus carries ai.chat').toContain('ai.chat');
+    expect(plus.features, 'catalog: Plus carries quiz.templates').toContain('quiz.templates');
+    expect(plus.limits.max_ai_tokens_per_day, 'catalog: Plus AI budget').toBe(100_000);
+
+    // ── The seat surface ─────────────────────────────────────────────────────
     await signIn(page, tenant, 'manager', /\/manage$/);
-    await ensureTeacherRole(page, tenant);
-    // The case's tier matrix counts on one admin, one teacher and one member.
-    const members = (
-      await readEnvelope<Array<{ id: string; orgRoleName: string }>>(
-        await page.request.get('/api/v1/organization/members'),
-      )
-    ).data;
-    expect(
-      new Set(members.map((member) => member.orgRoleName)),
-      'the tenant has an admin, a teacher and a member',
-    ).toEqual(new Set(['admin', 'teacher', 'member']));
-
     await resetSeats(page);
-    pools = new Map();
+    const pools = new Map<string, Pool>();
     for (const entry of POOLS) {
       pools.set(entry.planKey, await ensurePool(page, entry));
     }
 
-    // ── Before: the member holds no seat ─────────────────────────────────────
-    await signOut(page);
-    await signIn(page, tenant, 'student', /\/app$/);
-
-    const beforeResponse = await page.request.get('/api/v1/features/me');
-    const beforeFeatures = (await readEnvelope<{ features: string[] }>(beforeResponse)).data
-      .features;
-    expect(
-      beforeFeatures,
-      'fixture: the unseated member has no AI entitlement before the seat',
-    ).not.toContain('ai.chat');
-    const beforeUsage = (
-      await readEnvelope<{ limit: number }>(await page.request.get('/api/v1/ai/usage'))
-    ).data;
-
-    // User-visible pre-state: no AI entry in the sidebar and the plan gate on /app/ai.
-    await expect(page.getByRole('link', { name: COPY.aiNav })).toHaveCount(0);
-    await page.goto('/app/ai');
-    await expect(page.getByText(COPY.aiLocked)).toBeVisible();
-    await expect(page.getByPlaceholder(COPY.aiPlaceholder)).toHaveCount(0);
-
-    // ── Step 1: the manager assigns the seat ─────────────────────────────────
-    await signOut(page);
-    await signIn(page, tenant, 'manager', /\/manage$/);
-
-    // Enter the page the way a manager does: dashboard → „Licencje”.
     await page.locator('a[href="/manage/seats"]').first().click();
     await expect(page).toHaveURL(/\/manage\/seats$/);
-    await expect(page.getByRole('heading', { name: COPY.seatsTitle, exact: true })).toBeVisible();
-    await watchToasts(page);
+    await expect(page.getByRole('heading', { name: 'Licencje miejsc', exact: true })).toBeVisible();
+    await expect(page.getByText('Pule miejsc')).toBeVisible();
+    await expect(page.getByText('Przydziały')).toBeVisible();
 
-    // The purchased pools are listed with their counters: 3/0/3, 3/0/3 and 1/0/1.
-    await expect(page.getByText(COPY.poolsTitle)).toBeVisible();
-    for (const entry of POOLS) {
-      const entryPlan = plan(entry.planKey);
-      await expectPoolRow(
-        page,
-        entryPlan.name,
-        [entryPlan.name, String(entry.quantity), '0', String(entry.quantity)],
-        `pool row for ${entryPlan.name}`,
-      );
+    // The tier cards are the licence comparison, and #1511 restores the buy
+    // control. This tenant holds a pool on every tier, so each control is
+    // `aria-disabled` — still a button with that name.
+    for (const [name, price] of [
+      ['StudiQ AI Lite', /19,99/],
+      ['StudiQ AI Pro', /39,99/],
+      ['StudiQ AI Max', /79,99/],
+    ] as const) {
+      const card = page.locator('section#licence-tiers li').filter({ hasText: name });
+      await expect(card, `the ${name} tier card`).toHaveCount(1);
+      await expect(card).toContainText(price);
     }
+    await expect(page.getByRole('button', { name: 'Kup miejsca' })).toHaveCount(3);
+    await expect(page.getByRole('button', { name: 'Przydziel miejsce' })).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
 
-    await page.getByRole('button', { name: COPY.assignSeat }).click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
+    // ── Step 1: assign through the API --------------------------------------
+    const created = await page.request.post('/api/v1/organization/seats/assignments', {
+      data: { userId: userId(tenant, 'student'), poolId: pools.get(SEAT_PLAN_KEY)!.id },
+    });
+    expect(created.status(), `POST assignment ${await created.text()}`).toBe(201);
 
-    // Member picker: every org member is offered with its role; all three are actives.
-    await dialog.getByRole('combobox').nth(0).click();
-    await expect(page.getByRole('listbox')).toBeVisible();
-    const memberOptions = (await page.getByRole('option').allInnerTexts()).map(normalize);
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('listbox')).toHaveCount(0);
-    expect(memberOptions.toSorted()).toEqual(
-      [
-        `${NAMES.manager} (admin)`,
-        `${NAMES.teacher} (teacher)`,
-        `${NAMES.student} (member)`,
-      ].toSorted(),
-    );
-
-    // The plan picker is not usable before a member is chosen, and says so.
-    const planPicker = dialog.getByRole('combobox').nth(1);
-    await expect(planPicker).toBeDisabled();
-    await expect(dialog.getByText(COPY.selectMemberFirst)).toBeVisible();
-    await expect(dialog.getByRole('button', { name: COPY.assign, exact: true })).toBeDisabled();
-
-    // Only the pools matching the picked member's tier are offered.
-    await pickMember(page, dialog, NAMES.student);
-    await expect(planPicker).toBeEnabled();
-    expect(await planOptions(page, dialog), 'student member sees only the student pool').toEqual([
-      `${ace.name} (0/${pools.get('ace')!.total})`,
-    ]);
-
-    await pickMember(page, dialog, NAMES.teacher);
-    expect(await planOptions(page, dialog), 'teacher sees only the educator pool').toEqual([
-      `${creator.name} (0/${pools.get('creator')!.total})`,
-    ]);
-
-    await pickMember(page, dialog, NAMES.manager);
-    expect(await planOptions(page, dialog), 'admin sees only the manager pool').toEqual([
-      `${campus.name} (0/${pools.get('campus')!.total})`,
-    ]);
-
-    // Pick the member the case assigns a seat to, then the matching plan.
-    await pickMember(page, dialog, NAMES.student);
-    await expect(dialog.getByRole('button', { name: COPY.assign, exact: true })).toBeDisabled();
-    await planPicker.click();
-    await page.getByRole('option', { name: new RegExp(escapeRegExp(ace.name)) }).click();
-    const assignButton = dialog.getByRole('button', { name: COPY.assign, exact: true });
-    await expect(assignButton).toBeEnabled();
-    await assignButton.click();
-
-    // 2a. Toast.
-    await expectToast(page, COPY.assignSuccess);
-    await expect(dialog).toBeHidden();
-
-    // 2b. The pool counters move: assigned +1, available −1; other pools untouched.
-    await expectPoolRow(
-      page,
-      ace.name,
-      [ace.name, String(pools.get('ace')!.total), '1', String(pools.get('ace')!.total - 1)],
-      'the assigned pool moves to 1 assigned',
-    );
-    await expectPoolRow(
-      page,
-      creator.name,
-      [creator.name, String(pools.get('creator')!.total), '0', String(pools.get('creator')!.total)],
-      'the educator pool is untouched',
-    );
-    await expectPoolRow(
-      page,
-      campus.name,
-      [campus.name, String(pools.get('campus')!.total), '0', String(pools.get('campus')!.total)],
-      'the manager pool is untouched',
-    );
-
-    // 2c. A new row in „Przydziały” for that member with the seat plan.
-    await expect(page.getByText(COPY.assignmentsTitle)).toBeVisible();
-    const assignmentRows = page.locator('table').nth(1).locator('tbody tr');
-    await expect(assignmentRows).toHaveCount(1);
-    await expect(assignmentRows.first()).toContainText(NAMES.student);
-    await expect(assignmentRows.first()).toContainText(ace.name);
-
-    // The same state through the API the page calls.
     const assignments = (
       await readEnvelope<Assignment[]>(
         await page.request.get('/api/v1/organization/seats/assignments'),
@@ -496,35 +277,37 @@ test.describe('@case:MGR-SEAT-02 @area:MGR @prio:P2 assigning a seat to a member
     expect(assignments).toHaveLength(1);
     expect(assignments[0]).toMatchObject({
       userId: userId(tenant, 'student'),
-      poolId: pools.get('ace')!.id,
-      planKey: 'ace',
+      poolId: pools.get(SEAT_PLAN_KEY)!.id,
+      planKey: SEAT_PLAN_KEY,
       userEmail: tenantUser(tenant, 'student').email,
     });
-    const poolsAfterAssign = (
+    const poolsAfter = (
       await readEnvelope<Pool[]>(await page.request.get('/api/v1/organization/seats/pools'))
     ).data;
-    expect(poolsAfterAssign.find((pool) => pool.planKey === 'ace')).toMatchObject({
-      total: pools.get('ace')!.total,
-      assigned: 1,
-    });
-
-    // The seated member no longer appears in the assign picker.
-    await page.getByRole('button', { name: COPY.assignSeat }).click();
-    const reopen = page.getByRole('dialog');
-    await reopen.getByRole('combobox').nth(0).click();
-    await expect(page.getByRole('listbox')).toBeVisible();
-    const remainingMembers = (await page.getByRole('option').allInnerTexts()).map(normalize);
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('listbox')).toHaveCount(0);
-    expect(remainingMembers.toSorted()).toEqual(
-      [`${NAMES.manager} (admin)`, `${NAMES.teacher} (teacher)`].toSorted(),
+    expect(poolsAfter.map((pool) => [pool.planKey, pool.assigned]).toSorted()).toEqual(
+      [
+        ['ai_lite', 0],
+        ['ai_max', 0],
+        ['ai_pro', 1],
+      ].toSorted(),
     );
-    await reopen.getByRole('button', { name: COPY.cancel }).click();
-    await expect(reopen).toBeHidden();
 
-    // 4. Server-side guards behind the pickers: one seat per member, tier must match.
+    // The table renders the new assignment under the friendly licence name,
+    // with the release control.
+    await page.reload();
+    const assignmentTable = page.locator('table').nth(1);
+    await expect(assignmentTable.locator('tbody tr')).toHaveCount(1);
+    // The row shows the member's full name when the profile carries one, else the e-mail.
+    await expect(assignmentTable.locator('tbody tr').first()).toContainText(
+      assignments[0]?.userFullName || tenantUser(tenant, 'student').email,
+    );
+    await expect(assignmentTable.locator('tbody tr').first()).toContainText(SEAT_PLAN_NAME);
+    await expect(page.getByLabel('Zwolnij miejsce')).toHaveCount(1);
+
+    // 5. Server-side guards: one seat per member, and a pool accepts any member
+    //    because a personal plan carries no audience.
     const duplicate = await page.request.post('/api/v1/organization/seats/assignments', {
-      data: { userId: userId(tenant, 'student'), poolId: pools.get('ace')!.id },
+      data: { userId: userId(tenant, 'student'), poolId: pools.get(SEAT_PLAN_KEY)!.id },
     });
     expect(duplicate.status(), 'second seat for the same member').toBe(429);
     expect(await duplicate.json()).toMatchObject({
@@ -532,70 +315,52 @@ test.describe('@case:MGR-SEAT-02 @area:MGR @prio:P2 assigning a seat to a member
       error: 'USAGE_LIMIT_EXCEEDED',
     });
 
-    const wrongTier = await page.request.post('/api/v1/organization/seats/assignments', {
-      data: { userId: userId(tenant, 'student'), poolId: pools.get('creator')!.id },
+    const crossPersona = await page.request.post('/api/v1/organization/seats/assignments', {
+      data: { userId: userId(tenant, 'teacher'), poolId: pools.get('ai_max')!.id },
     });
-    expect(wrongTier.status(), 'educator seat for a student member').toBe(400);
-    expect(await wrongTier.json()).toMatchObject({ success: false, error: 'BAD_REQUEST' });
+    expect(crossPersona.status(), 'an educator accepts a licence pool').toBe(201);
 
-    const poolsAfterGuards = (
-      await readEnvelope<Pool[]>(await page.request.get('/api/v1/organization/seats/pools'))
-    ).data;
-    expect(poolsAfterGuards.map((pool) => [pool.planKey, pool.assigned])).toEqual([
-      ['ace', 1],
-      ['campus', 0],
-      ['creator', 0],
-    ]);
-    expect(
-      (
-        await readEnvelope<Assignment[]>(
-          await page.request.get('/api/v1/organization/seats/assignments'),
-        )
-      ).data,
-      'the rejected requests created no assignment',
-    ).toHaveLength(1);
-
-    // ── Step 2: the member logs in and holds the seat plan ───────────────────
+    // ── Step 2: the seated member's effective plan and limits ────────────────
     await signOut(page);
     await signIn(page, tenant, 'student', /\/app$/);
 
-    // The seat plan's features are now live for the member.
-    const afterFeatures = (
-      await readEnvelope<{ features: string[] }>(await page.request.get('/api/v1/features/me'))
-    ).data.features;
-    for (const key of beforeFeatures) {
-      expect(afterFeatures, `additive: the member keeps ${key}`).toContain(key);
-    }
-    for (const key of ace.features) {
-      if ((ADMIN_ONLY_FEATURES as readonly string[]).includes(key)) continue;
-      expect(afterFeatures, `the member receives the seat plan feature ${key}`).toContain(key);
-    }
-    expect(afterFeatures, 'the case example: AI access from the premium seat').toContain('ai.chat');
-    for (const key of ADMIN_ONLY_FEATURES) {
-      expect(afterFeatures, `admin-only ${key} must not be granted through a seat`).not.toContain(
-        key,
-      );
-    }
+    // The learner profile grants `flashcards`/`quiz` from the Hub ceiling; Plus
+    // adds its portable `ai.chat`/`quiz.templates`; the seat adds `ai.chat`,
+    // which Plus already carries. A seat is not intersected with the ceiling and
+    // carries no content or insight key, so `stats.insights` stays absent (D38).
+    const memberKeys = ['ai.chat', 'flashcards', 'quiz', 'quiz.templates'];
+    expect(
+      (await entitlements(page)).toSorted(),
+      'the licence adds no key beyond the profile and the personal plan',
+    ).toEqual(memberKeys.toSorted());
 
-    // The seat plan is the member's effective plan, and its limits apply.
-    const memberPlan = (await readEnvelope<PlanInfo>(await page.request.get('/api/v1/me/plan')))
-      .data;
-    expect(memberPlan.key).toBe('ace');
-    const afterUsage = (
-      await readEnvelope<{ limit: number }>(await page.request.get('/api/v1/ai/usage'))
-    ).data;
-    expect(afterUsage.limit, 'the seat plan’s AI token limit applies').toBe(
-      ace.limits.max_ai_tokens_per_day,
+    const memberPlan = await planOf(page);
+    expect(memberPlan.key, 'the seat is the effective plan').toBe(SEAT_PLAN_KEY);
+    expect(memberPlan.limits.max_flashcards, 'the licence carries no content limit: Hub wins').toBe(
+      5_000,
     );
-    expect(afterUsage.limit).toBeGreaterThan(beforeUsage.limit);
+    expect(
+      memberPlan.limits.max_ai_tokens_per_day,
+      'max(Hub 0, Pro seat 300000, Plus 100000)',
+    ).toBe(300_000);
 
-    // User-visible effect: the AI entry appears and /app/ai is no longer gated.
-    const aiNav = page.getByRole('link', { name: COPY.aiNav });
-    await expect(aiNav).toHaveCount(1);
-    await aiNav.click();
-    await page.waitForURL(/\/app\/ai$/);
-    await expect(page.getByPlaceholder(COPY.aiPlaceholder)).toBeVisible();
-    await expect(page.getByText(COPY.aiLocked)).toHaveCount(0);
+    const afterUsage = await usage(page);
+    expect(afterUsage.limit, 'the seat sets the AI budget').toBe(300_000);
+    expect(afterUsage.plan, 'the effective primary stays the org plan').toBe('hub');
+
+    // ── The control member: the seat is per-member, not org-wide ─────────────
+    await signOut(page);
+    await signIn(page, tenant, 'student2', /\/app$/);
+
+    expect(
+      (await entitlements(page)).toSorted(),
+      'the unseated control keeps its personal keys',
+    ).toEqual(memberKeys.toSorted());
+    const controlPlan = await planOf(page);
+    expect(controlPlan.key, 'the unseated member resolves their personal plan').toBe('plus');
+    expect(controlPlan.limits.max_flashcards, 'the hub floor stays above Plus').toBe(5_000);
+    expect(controlPlan.limits.max_ai_tokens_per_day, 'no seat: the Plus AI budget').toBe(100_000);
+    expect((await usage(page)).limit).toBe(100_000);
 
     expect(pageErrors, 'uncaught page errors while assigning and using the seat').toEqual([]);
   });

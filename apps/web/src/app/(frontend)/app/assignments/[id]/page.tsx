@@ -6,9 +6,10 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
-import { apiPost } from '@/lib/api';
+import { ApiError, apiPost } from '@/lib/api';
 import {
   type AttemptSummary,
   attemptsLeft,
@@ -16,6 +17,7 @@ import {
   type StudentAssignmentAttemptState,
 } from '@/lib/assignment-attempts';
 import { timeUntil } from '@/lib/datetime';
+import { translateErrorCode } from '@/lib/error-messages';
 import { studentAssignmentKeys } from '@/lib/query-keys';
 
 interface AssignmentDetail extends StudentAssignmentAttemptState {
@@ -37,6 +39,7 @@ interface AssignmentDetail extends StudentAssignmentAttemptState {
 
 export default function StudentAssignmentDetailPage() {
   const t = useTranslations('AppAssignmentDetailPage');
+  const tErrors = useTranslations('Errors');
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const locale = useLocale();
@@ -59,11 +62,18 @@ export default function StudentAssignmentDetailPage() {
   });
 
   const handleStart = async () => {
-    const data = await startMutation.mutateAsync(undefined);
-    const deadline = assignment?.deadline
-      ? `&deadline=${encodeURIComponent(assignment.deadline)}`
-      : '';
-    router.push(`/app/assignments/${id}/take?attemptId=${data.id}${deadline}`);
+    try {
+      const data = await startMutation.mutateAsync(undefined);
+      const deadline = assignment?.deadline
+        ? `&deadline=${encodeURIComponent(assignment.deadline)}`
+        : '';
+      router.push(`/app/assignments/${id}/take?attemptId=${data.id}${deadline}`);
+    } catch (error) {
+      // Every start refusal is a 409 product state (`NO_UNSEEN_ITEMS`, `NO_ATTEMPTS_LEFT`,
+      // `ATTEMPTS_CLOSED`, `ATTEMPTS_NOT_OPEN`, `ASSESSMENT_CANCELLED`): say which one instead of
+      // leaving the click silent. `mutateAsync` settles here too, so the button comes back.
+      toast.error(translateErrorCode(tErrors, error instanceof ApiError ? error.code : null));
+    }
   };
 
   const formatDate = (dateStr: string | null) => {
@@ -120,12 +130,12 @@ export default function StudentAssignmentDetailPage() {
         </div>
         {isScheduled && (
           <span className="text-xs bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 px-2 py-0.5 rounded-full">
-            Scheduled
+            {t('scheduled_badge')}
           </span>
         )}
         {isPastDeadline && (
           <span className="text-xs bg-gray-100 text-gray-700 dark:bg-gray-900/30 dark:text-gray-400 px-2 py-0.5 rounded-full">
-            Closed
+            {t('closed_badge')}
           </span>
         )}
       </div>
@@ -169,7 +179,7 @@ export default function StudentAssignmentDetailPage() {
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-1">
-                <Clock className="w-3 h-3" /> Opens
+                <Clock className="w-3 h-3" /> {t('opens')}
               </CardTitle>
             </CardHeader>
             <CardContent>
@@ -195,7 +205,7 @@ export default function StudentAssignmentDetailPage() {
         <Card className="border-purple-200 dark:border-purple-800">
           <CardContent className="pt-6 text-center">
             <Lock className="w-6 h-6 mx-auto mb-2 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">Opens in {countdown}</p>
+            <p className="text-sm text-muted-foreground">{t('opens_in', { countdown })}</p>
           </CardContent>
         </Card>
       )}
@@ -203,7 +213,7 @@ export default function StudentAssignmentDetailPage() {
       {isPastDeadline && !running && (
         <Card className="border-gray-200 dark:border-gray-800 opacity-60">
           <CardContent className="pt-6 text-center">
-            <p className="text-sm text-muted-foreground">This assignment is closed.</p>
+            <p className="text-sm text-muted-foreground">{t('closed_message')}</p>
           </CardContent>
         </Card>
       )}
@@ -226,11 +236,15 @@ export default function StudentAssignmentDetailPage() {
           <CardContent className="space-y-3">
             {assignment.show_results ? (
               <>
+                {/* Open items are ungraded and outside the denominator (R16), so a sheet of
+                    them has `total_points: 0` — that is "not graded yet", not a ratio of 0. */}
                 <p className="text-lg font-bold">
-                  {t('score', {
-                    earned: lastCompleted.score ?? 0,
-                    total: lastCompleted.total_points || lastCompleted.total_questions,
-                  })}
+                  {lastCompleted.total_points === 0
+                    ? t('ungraded')
+                    : t('score', {
+                        earned: lastCompleted.score ?? 0,
+                        total: lastCompleted.total_points ?? lastCompleted.total_questions,
+                      })}
                 </p>
                 {assignment.review_unlocked ? (
                   <Link href={`/app/assignments/${id}/review?attemptId=${lastCompleted.id}`}>

@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test as base, expect, type Page } from '@playwright/test';
+import { openDashboard } from '#test/helpers/dashboard';
+import { qaAppUrl } from '#test/helpers/qa-pointer';
 
 /**
  * The tenant a case runs against. `bun scripts/qa-tenant.ts <CASEID>` writes
@@ -27,8 +29,12 @@ export interface QaTenant {
   /** Account type of the single user in a `bare` tenant. */
   role?: 'teacher' | 'manager' | 'student';
   runSuffix?: string | null;
-  /** Organization plan the seeder applied (`--plan`), e.g. `hub` for `role.builder`. */
+  /** Organization plan the seeder applied (`--plan`). */
   plan?: string | null;
+  /** Personal plan the seeder applied (`--personal-plan`), e.g. `plus`. */
+  personalPlan?: string | null;
+  /** The one account `--personal-role` narrowed the personal plan to. */
+  personalRole?: 'manager' | 'teacher' | 'student' | null;
   org: { id: string; name: string } | null;
   group: { id: string; name: string } | null;
   /**
@@ -56,8 +62,6 @@ export function tenantUser(tenant: QaTenant, role: QaRole): QaUser {
   if (!user) throw new Error(`tenant ${tenant.case} has no seeded ${role} user`);
   return user;
 }
-
-const HOST = new URL(process.env.QA_APP_URL ?? 'http://localhost:3010').hostname;
 
 const TENANTS_DIR = join(process.cwd(), 'qa', '.tenants');
 const tenantCache = new Map<string, QaTenant>();
@@ -158,14 +162,16 @@ export async function loginAs(
     const body = await res.text();
     throw new Error(`login ${role} (${user.email}) failed: ${res.status()} ${body}`);
   }
-  // The suite asserts English copy in places; pin the locale a returning user would have.
+  // The suite asserts English copy in places; pin the locale a returning user would have. The
+  // cookie domain follows the app under test: the same resolution as the config's `baseURL`.
+  const host = new URL(qaAppUrl()).hostname;
   const cookies: {
     name: string;
     value: string;
     domain: string;
     path: string;
     httpOnly?: boolean;
-  }[] = [{ name: 'NEXT_LOCALE', value: options.locale ?? 'en', domain: HOST, path: '/' }];
+  }[] = [{ name: 'NEXT_LOCALE', value: options.locale ?? 'en', domain: host, path: '/' }];
   // The app only writes `active_org_id` when an org is created or switched, so a
   // seeded membership starts with no org context: `withAuth` would scope the
   // first requests to no org at all.
@@ -174,14 +180,15 @@ export async function loginAs(
     cookies.push({
       name: 'active_org_id',
       value: activeOrgId,
-      domain: HOST,
+      domain: host,
       path: '/',
       httpOnly: true,
     });
   }
   await page.context().addCookies(cookies);
-  await page.goto('/login');
-  await page.waitForURL(options.waitFor ?? /\/(edu|app|manage)/, { timeout: 15_000 });
+  // Straight to the account's dashboard: `/login` redirects to the neutral
+  // landing, which resolves the area from the active org's permissions.
+  await openDashboard(page, options.waitFor ?? /\/(edu|app|manage)/);
 }
 
 export const test = base;

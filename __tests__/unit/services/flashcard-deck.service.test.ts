@@ -12,7 +12,7 @@ vi.mock('@studiq/server/lib/authz', async (importOriginal) => {
   return { ...actual, check: vi.fn().mockResolvedValue(undefined) };
 });
 
-vi.mock('@studiq/server/services/limits.resolver', () => ({
+vi.mock('@studiq/server/services/limits', () => ({
   limitsResolver: { checkLimit: vi.fn().mockResolvedValue(undefined) },
 }));
 
@@ -37,6 +37,7 @@ interface QueryBuilder {
   not: ChainMock;
   neq: ChainMock;
   rpc: ChainMock;
+  ilike: ChainMock;
   single: ChainMock;
   maybeSingle: ChainMock;
   then: ChainMock;
@@ -58,6 +59,7 @@ const CHAIN_METHODS = [
   'not',
   'neq',
   'rpc',
+  'ilike',
 ] as const;
 
 function qb(data: unknown, error: unknown = null, count?: number): QueryBuilder {
@@ -78,6 +80,7 @@ function qb(data: unknown, error: unknown = null, count?: number): QueryBuilder 
     not: vi.fn(),
     neq: vi.fn(),
     rpc: vi.fn(),
+    ilike: vi.fn(),
     single: vi.fn().mockResolvedValue(result),
     maybeSingle: vi.fn().mockResolvedValue(result),
     then: vi.fn(promise.then.bind(promise)),
@@ -125,6 +128,16 @@ describe('FlashcardDeckService', () => {
     orgRoleId: null,
     groupIds: [],
     permissionScopes: {},
+  };
+  // A caller with an org role: inside an org the stored row is the whole answer
+  // (ADR-0015 §6.3), so the role's content grants have to be in the context. A
+  // context built without `permissionScopes` is denied — and spreading one of
+  // these and overriding the map is how a test loses the grants.
+  const orgCtx: RequestContext = {
+    ...ctx,
+    activeOrgId: 'org-1',
+    orgRoleId: 'role-1',
+    permissionScopes: { 'deck.create': 'own', 'deck.read': 'own', 'deck.update': 'own' },
   };
 
   /** The builder `from()` returned on its `index`-th call. */
@@ -207,19 +220,6 @@ describe('FlashcardDeckService', () => {
       ]);
     });
 
-    it('inserts deck and returns it', async () => {
-      const mockDeck = { id: 'd-1', name: 'Study Deck', created_by: ctx.userId };
-      mock.from.mockReturnValueOnce(qb([], null, 0));
-      mock.from.mockReturnValueOnce(qb(mockDeck));
-      mock.from.mockReturnValueOnce(qb([], null));
-      mock.from.mockReturnValueOnce(qb(mockDeck));
-
-      const result = await service.create({ name: 'Study Deck' }, ctx);
-
-      expect(result.success).toBe(true);
-      expect(mock.from).toHaveBeenCalledWith('flashcard_decks');
-    });
-
     it('returns INTERNAL_SERVER when insert fails', async () => {
       mock.from.mockReturnValueOnce(qb([], null, 0));
       mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
@@ -237,7 +237,7 @@ describe('FlashcardDeckService', () => {
       mock.from.mockReturnValueOnce(qb([]));
       mock.from.mockReturnValueOnce(qb({ id: 'd-1', name: 'Study Deck' }));
 
-      await service.create({ name: 'Study Deck' }, { ...ctx, activeOrgId: 'org-1' });
+      await service.create({ name: 'Study Deck' }, orgCtx);
 
       expect(countBuilder.eq).toHaveBeenCalledWith('created_by', ctx.userId);
       expect(countBuilder.eq).toHaveBeenCalledWith('organization_id', 'org-1');
@@ -258,10 +258,7 @@ describe('FlashcardDeckService', () => {
 
     // #139 — group visibility without a single share link is only visible to the creator.
     it('rejects a group deck with no groupIds before touching the database', async () => {
-      const result = await service.create(
-        { name: 'Group Deck', visibility: 'group' },
-        { ...ctx, activeOrgId: 'org-1' },
-      );
+      const result = await service.create({ name: 'Group Deck', visibility: 'group' }, orgCtx);
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('UNPROCESSABLE_ENTITY');
@@ -272,7 +269,7 @@ describe('FlashcardDeckService', () => {
     it('rejects a group deck with an empty groupIds list', async () => {
       const result = await service.create(
         { name: 'Group Deck', visibility: 'group', groupIds: [] },
-        { ...ctx, activeOrgId: 'org-1' },
+        orgCtx,
       );
 
       expect(result.success).toBe(false);
@@ -291,7 +288,7 @@ describe('FlashcardDeckService', () => {
 
       const result = await service.create(
         { name: 'Group Deck', visibility: 'group', groupIds: ['g-1'] },
-        { ...ctx, activeOrgId: 'org-1' },
+        orgCtx,
       );
 
       expect(result.success).toBe(true);
@@ -315,7 +312,7 @@ describe('FlashcardDeckService', () => {
 
       const result = await service.create(
         { name: 'Group Deck', visibility: 'group', groupIds: ['g-1', 'g-1'] },
-        { ...ctx, activeOrgId: 'org-1' },
+        orgCtx,
       );
 
       expect(result.success).toBe(true);
@@ -336,7 +333,7 @@ describe('FlashcardDeckService', () => {
 
       const result = await service.create(
         { name: 'Group Deck', visibility: 'group', groupIds: ['g-untaugh'] },
-        { ...ctx, activeOrgId: 'org-1' },
+        orgCtx,
       );
 
       expect(result.success).toBe(false);
@@ -358,7 +355,7 @@ describe('FlashcardDeckService', () => {
 
       const result = await service.create(
         { name: 'Group Deck', visibility: 'group', groupIds: ['g-1'] },
-        { ...ctx, activeOrgId: 'org-1' },
+        orgCtx,
       );
 
       expect(result.success).toBe(false);
@@ -381,20 +378,6 @@ describe('FlashcardDeckService', () => {
   });
 
   describe('list', () => {
-    it('returns decks for user', async () => {
-      const decks = [
-        { id: 'd-1', name: 'Study Deck', flashcard_count: 0, groupIds: [], suspended: false },
-      ];
-      mock.from.mockReturnValueOnce(qb([], null));
-      mock.from.mockReturnValueOnce(qb(decks));
-      mock.from.mockReturnValueOnce(qb(null, null, 1));
-
-      const result = await service.list(ctx);
-
-      expect(result.success).toBe(true);
-      expect(result.data).toBeDefined();
-    });
-
     it('returns the total of all matching decks, independent of page size', async () => {
       const decks = [
         { id: 'd-1', name: 'A' },
@@ -436,7 +419,7 @@ describe('FlashcardDeckService', () => {
       // owner + search filters are applied to both queries
       expect(countQb.eq).toHaveBeenCalledWith('created_by', ctx.userId);
       expect(pageQb.eq).toHaveBeenCalledWith('created_by', ctx.userId);
-      const searchOr = 'name.ilike.%bio%,description.ilike.%bio%';
+      const searchOr = 'name.ilike."%bio%",description.ilike."%bio%"';
       expect(countQb.or).toHaveBeenCalledWith(searchOr);
       expect(pageQb.or).toHaveBeenCalledWith(searchOr);
       // cursor + limit only on the page query
@@ -540,16 +523,6 @@ describe('FlashcardDeckService', () => {
   });
 
   describe('getById', () => {
-    it('returns deck when found', async () => {
-      const deck = { id: 'd-1', name: 'Study Deck' };
-      mock.from.mockReturnValueOnce(qb([], null));
-      mock.from.mockReturnValueOnce(qb(deck));
-
-      const result = await service.getById('d-1', ctx);
-
-      expect(result.success).toBe(true);
-    });
-
     it('returns NOT_FOUND when deck does not exist', async () => {
       mock.from.mockReturnValueOnce(qb([], null));
       mock.from.mockReturnValueOnce(qb(null, null));
@@ -558,6 +531,59 @@ describe('FlashcardDeckService', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('NOT_FOUND');
+    });
+  });
+
+  describe('share payload (#1557)', () => {
+    it('returns the linked group ids from a single read, in sorted order', async () => {
+      const deck = {
+        id: 'd-1',
+        name: 'Deck',
+        visibility: 'group',
+        // PostgREST returns an embed in whatever order it likes.
+        deck_groups: [{ group_id: 'g-b' }, { group_id: 'g-a' }],
+      };
+      mock.from.mockReturnValueOnce(qb([], null)); // suspended_decks
+      mock.from.mockReturnValueOnce(qb(deck));
+
+      const result = await service.getById('d-1', ctx);
+
+      expect(result.success).toBe(true);
+      expect(result.data).toEqual(expect.objectContaining({ groupIds: ['g-a', 'g-b'] }));
+    });
+
+    it('returns an empty group id list for a personal deck', async () => {
+      mock.from.mockReturnValueOnce(qb([], null)); // suspended_decks
+      mock.from.mockReturnValueOnce(
+        qb({ id: 'd-1', name: 'Deck', visibility: 'personal', deck_groups: [] }),
+      );
+
+      const result = await service.getById('d-1', ctx);
+
+      expect(result.success).toBe(true);
+      expect(result.data).toEqual(expect.objectContaining({ groupIds: [] }));
+    });
+
+    it('returns the linked group ids on each list row, in sorted order', async () => {
+      const page = qb([
+        {
+          id: 'd-1',
+          name: 'Deck',
+          visibility: 'group',
+          deck_groups: [{ group_id: 'g-b' }, { group_id: 'g-a' }],
+        },
+        { id: 'd-2', name: 'Personal', visibility: 'personal', deck_groups: [] },
+      ]);
+      mock.from.mockReturnValueOnce(qb([], null)); // suspended_decks
+      mock.from.mockReturnValueOnce(page);
+      mock.from.mockReturnValueOnce(qb(null, null, 2));
+
+      const result = await service.list(ctx);
+
+      expect(pageData(result).items).toEqual([
+        expect.objectContaining({ id: 'd-1', groupIds: ['g-a', 'g-b'] }),
+        expect.objectContaining({ id: 'd-2', groupIds: [] }),
+      ]);
     });
   });
 
@@ -616,11 +642,7 @@ describe('FlashcardDeckService', () => {
         data: false,
       });
 
-      const result = await service.update(
-        'd-1',
-        { groupIds: ['g-untaugh'] },
-        { ...ctx, activeOrgId: 'org-1' },
-      );
+      const result = await service.update('d-1', { groupIds: ['g-untaugh'] }, orgCtx);
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('FORBIDDEN');
@@ -643,11 +665,7 @@ describe('FlashcardDeckService', () => {
       mock.from.mockReturnValueOnce(qb([], null)); // suspended decks
       mock.from.mockReturnValueOnce(qb(linked)); // getById
 
-      const result = await service.update(
-        'd-1',
-        { groupIds: ['g-1'] },
-        { ...ctx, activeOrgId: 'org-1' },
-      );
+      const result = await service.update('d-1', { groupIds: ['g-1'] }, orgCtx);
 
       expect(result.success).toBe(true);
       expect(groupService.canShareContentToGroups).toHaveBeenCalledWith(
@@ -676,7 +694,7 @@ describe('FlashcardDeckService', () => {
       const result = await service.update(
         'd-1',
         { groupIds: ['g-in-B'] },
-        { ...ctx, activeOrgId: 'org-B' },
+        { ...orgCtx, activeOrgId: 'org-B' },
       );
 
       expect(result.success).toBe(false);
@@ -710,7 +728,7 @@ describe('FlashcardDeckService', () => {
       const result = await service.update(
         'd-1',
         { groupIds: ['g-1'] },
-        { ...ctx, activeOrgId: 'org-B' },
+        { ...orgCtx, activeOrgId: 'org-B' },
       );
 
       expect(result.success).toBe(true);
@@ -756,6 +774,100 @@ describe('FlashcardDeckService', () => {
       expect(mock.from).toHaveBeenCalledWith('deck_groups');
     });
 
+    // #1562 — removing the last group is a share change: the stored group must be taught.
+    it('guards the stored group when visibility goes personal', async () => {
+      const existing = {
+        id: 'd-1',
+        name: 'Original',
+        created_by: ctx.userId,
+        visibility: 'group',
+        deck_groups: [{ group_id: 'g-1' }],
+      };
+      mock.from.mockReturnValueOnce(qb(existing)); // existence read
+      mock.from.mockReturnValueOnce(qb({ ...existing, visibility: 'personal' })); // update deck
+      mock.from.mockReturnValueOnce(qb([])); // assigned flashcards
+      mock.from.mockReturnValueOnce(qb(undefined)); // delete links
+      mock.from.mockReturnValueOnce(qb([], null)); // suspended decks
+      mock.from.mockReturnValueOnce(qb({ ...existing, visibility: 'personal', groupIds: [] }));
+
+      const result = await service.update('d-1', { visibility: 'personal' }, orgCtx);
+
+      expect(result.success).toBe(true);
+      expect(groupService.canShareContentToGroups).toHaveBeenCalledWith(
+        expect.anything(),
+        ['g-1'],
+        'org-1',
+      );
+      expect(mock.from).toHaveBeenCalledWith('deck_groups');
+    });
+
+    it('refuses removing a stored group the caller does not teach', async () => {
+      const existing = {
+        id: 'd-1',
+        name: 'Original',
+        created_by: ctx.userId,
+        visibility: 'group',
+        deck_groups: [{ group_id: 'g-1' }],
+      };
+      mock.from.mockReturnValueOnce(qb(existing)); // existence read
+      vi.mocked(groupService.canShareContentToGroups).mockResolvedValue({
+        success: true,
+        data: false,
+      });
+
+      const result = await service.update('d-1', { visibility: 'personal' }, orgCtx);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('FORBIDDEN');
+      expect(groupService.canShareContentToGroups).toHaveBeenCalledWith(
+        expect.anything(),
+        ['g-1'],
+        'org-1',
+      );
+      // Only the existence read happened — no deck update, no group link writes.
+      expect(mock.from).toHaveBeenCalledTimes(1);
+      expect(mock.from).not.toHaveBeenCalledWith('deck_groups');
+    });
+
+    it('leaves the guard off a rename that sends no share fields', async () => {
+      const existing = {
+        id: 'd-1',
+        name: 'Original',
+        created_by: ctx.userId,
+        visibility: 'group',
+        deck_groups: [{ group_id: 'g-1' }],
+      };
+      mock.from.mockReturnValueOnce(qb(existing)); // existence read
+      mock.from.mockReturnValueOnce(qb(existing)); // update deck
+      mock.from.mockReturnValueOnce(qb([], null)); // suspended decks
+      mock.from.mockReturnValueOnce(qb(existing)); // getById
+
+      const result = await service.update('d-1', { name: 'Renamed' }, orgCtx);
+
+      expect(result.success).toBe(true);
+      expect(groupService.canShareContentToGroups).not.toHaveBeenCalled();
+    });
+
+    it('treats a re-sent identical share as unchanged and does not guard it', async () => {
+      const existing = {
+        id: 'd-1',
+        name: 'Original',
+        created_by: ctx.userId,
+        visibility: 'group',
+        deck_groups: [{ group_id: 'g-1' }],
+      };
+      mock.from.mockReturnValueOnce(qb(existing)); // existence read
+      mock.from.mockReturnValueOnce(qb(undefined)); // delete links
+      mock.from.mockReturnValueOnce(qb(undefined)); // insert links
+      mock.from.mockReturnValueOnce(qb([], null)); // suspended decks
+      mock.from.mockReturnValueOnce(qb(existing)); // getById
+
+      const result = await service.update('d-1', { groupIds: ['g-1'] }, orgCtx);
+
+      expect(result.success).toBe(true);
+      expect(groupService.canShareContentToGroups).not.toHaveBeenCalled();
+    });
+
     it('rejects switching a personal deck to group without a groupIds list', async () => {
       const existing = {
         id: 'd-1',
@@ -792,7 +904,7 @@ describe('FlashcardDeckService', () => {
       const result = await service.update('d-1', { visibility: 'personal' }, ctx);
 
       expect(result.success).toBe(true);
-      // No group list was sent, so there is nothing to authorize — the links are just dropped.
+      // The fixture stores no links, so the guard has nothing to authorize; the update drops none.
       expect(groupService.canShareContentToGroups).not.toHaveBeenCalled();
       const linksBuilder = builderAt(4);
       expect(linksBuilder.delete).toHaveBeenCalled();
@@ -832,11 +944,11 @@ describe('FlashcardDeckService', () => {
       const result = await service.update(
         'd-1',
         { visibility: 'personal', groupIds: ['g-1'] },
-        { ...ctx, activeOrgId: 'org-1' },
+        orgCtx,
       );
 
       expect(result.success).toBe(true);
-      // Parity with create(): a personal deck never carries group links, so no share guard runs.
+      // The fixture stores no links, so the guard has nothing to authorize; the sent list is ignored.
       expect(groupService.canShareContentToGroups).not.toHaveBeenCalled();
       const linksBuilder = builderAt(4);
       expect(linksBuilder.delete).toHaveBeenCalled();

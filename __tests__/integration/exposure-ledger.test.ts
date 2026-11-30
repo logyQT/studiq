@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@studiq/server/types/database';
+import { fixtureExplanation } from '#test/helpers/question-text';
 import { type BeforeResult, before } from '#test/helpers/test-user';
 import { asJson, json } from '#test/helpers/json';
 import {
@@ -159,6 +160,7 @@ describe('Exposure ledger (#1171)', () => {
           bankId,
           type: 'mcq',
           content: `ledger-practice-${Date.now()}`,
+          explanation: fixtureExplanation('ledger-practice'),
           answers: [
             { content: 'right', isCorrect: true, orderIndex: 0 },
             { content: 'wrong', isCorrect: false, orderIndex: 1 },
@@ -308,6 +310,51 @@ describe('Exposure ledger (#1171)', () => {
     expect(await events(student.user.id)).toHaveLength(2);
   });
 
+  it('mints events for a directly targeted educator persona, while the author preview mints none (R28, D-5e1)', async () => {
+    // An educator persona on the member role, targeted directly: persona and target disagree,
+    // and the target wins — the render is a learner exposure (#1172).
+    const email = `ledger-edu-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@dev.local`;
+    const { data: created, error: createError } = await service.auth.admin.createUser({
+      email,
+      password: SEEDED_PASSWORD,
+      email_confirm: true,
+      app_metadata: { account_type: 'educator' },
+      user_metadata: { name: 'ledger-edu', account_type: 'educator' },
+    });
+    if (createError) throw new Error(`createUser educator: ${createError.message}`);
+    const educatorId = created.user.id;
+    const { data: memberRole } = await service
+      .from('org_roles')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('name', 'member')
+      .single();
+    await seedOrgMembership({
+      organizationId: orgId,
+      userId: educatorId,
+      orgRoleId: asJson<{ id: string }>(memberRole).id,
+    });
+    await service
+      .from('assignment_targets')
+      .insert({ assignment_id: assignmentId, student_id: educatorId });
+
+    try {
+      const targeted = await review({ id: educatorId, email, role: 'educator' });
+      expect(targeted.status, JSON.stringify(targeted)).toBe(200);
+      expect((await events(educatorId)).map((event) => event.question_id).toSorted()).toEqual(
+        [firstId, secondId].toSorted(),
+      );
+    } finally {
+      await service
+        .from('assignment_targets')
+        .delete()
+        .eq('assignment_id', assignmentId)
+        .eq('student_id', educatorId);
+      await service.from('exposure_events').delete().eq('student_id', educatorId);
+      await service.auth.admin.deleteUser(educatorId);
+    }
+  });
+
   it('records nothing for a staff preview of the cohort review', async () => {
     // The author can read the cohort artefact (the targeting rule allows the author); that read
     // renders the key to a teacher, not to a learner, so it is not an exposure event.
@@ -409,6 +456,166 @@ describe('Exposure ledger (#1171)', () => {
     expect(recorded, 'a practice key render is an exposure too').toHaveLength(1);
     expect(recorded[0]?.organization_id).toBe(orgId);
     expect(recorded[0]?.group_ids, 'practice belongs to no assessment cohort').toEqual([]);
+
+    // A reload renders the same key again; the (student, item) row is the idempotency key.
+    expect((await attemptGet(reviewCall.request, { params: reviewCall.params })).status).toBe(200);
+    expect(await events(student.user.id, practiceId), 'a repeat render adds nothing').toHaveLength(
+      1,
+    );
+  });
+
+  it('does not burn an item whose review renders no key artefact (R8)', async () => {
+    // An open item authored before #1173 has no model answer, and an open item has no key at all:
+    // the review shows the stem and the student's own text, so nothing was exposed and nothing is
+    // burnt. The attempt is written directly so the case does not depend on the practice draw.
+    const { data: bare, error: bareError } = await service
+      .from('questions')
+      .insert({
+        organization_id: orgId,
+        created_by: teacher.user.id,
+        bank_id: bankId,
+        type: 'open',
+        content: `ledger-keyless-${Date.now()}`,
+        visibility: 'group',
+      })
+      .select('id')
+      .single();
+    if (bareError) throw new Error(`keyless item: ${bareError.message}`);
+
+    const { data: attempt, error: attemptError } = await service
+      .from('quiz_attempts')
+      .insert({
+        user_id: student.user.id,
+        score: 0,
+        total_questions: 1,
+        config: { questionTypes: ['open'], questionCount: 1 },
+        completed_at: new Date().toISOString(),
+        is_assignment_attempt: false,
+      })
+      .select('id')
+      .single();
+    if (attemptError) throw new Error(`attempt: ${attemptError.message}`);
+
+    await service
+      .from('quiz_attempt_questions')
+      .insert({ attempt_id: attempt.id, question_id: bare.id, order_index: 0 });
+    await service.from('student_answers').insert({
+      attempt_id: attempt.id,
+      question_id: bare.id,
+      question_type: 'open',
+      text_answer: 'moja odpowiedź',
+      is_correct: false,
+    });
+
+    as(student.user);
+    const reviewCall = createNextRequestWithParams(
+      `http://localhost/api/v1/quiz/${attempt.id}`,
+      { attemptId: attempt.id },
+      {},
+      cookie(),
+    );
+    const response = await attemptGet(reviewCall.request, { params: reviewCall.params });
+    expect(response.status, await response.clone().text()).toBe(200);
+
+    expect(await events(student.user.id, bare.id), 'nothing rendered, nothing burnt').toEqual([]);
+  });
+
+  it('does not burn a keyless open item at the cohort reveal (R8)', async () => {
+    // The same rule on the assessment path: an open item published before #1173 has no model
+    // answer, so the reveal renders its stem and no key. A separate assignment keeps the shared
+    // fixture's item list intact.
+    const { data: bare, error: bareError } = await service
+      .from('questions')
+      .insert({
+        organization_id: orgId,
+        created_by: teacher.user.id,
+        bank_id: bankId,
+        type: 'open',
+        content: `ledger-reveal-keyless-${Date.now()}`,
+        visibility: 'group',
+      })
+      .select('id')
+      .single();
+    if (bareError) throw new Error(`keyless item: ${bareError.message}`);
+
+    as(teacher.user);
+    const created = await createAssignmentPost(
+      createNextRequest(
+        'http://localhost/api/v1/teacher/assignments',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: `ledger-keyless-${Date.now()}`,
+            deadline: FUTURE(),
+            showResults: true,
+          }),
+        },
+        cookie(),
+      ),
+    );
+    expect(created.status, await created.clone().text()).toBe(201);
+    const keylessAssignmentId = (await json<{ data: { id: string } }>(created)).data.id;
+
+    const add = createNextRequestWithParams(
+      `http://localhost/api/v1/teacher/assignments/${keylessAssignmentId}/questions`,
+      { id: keylessAssignmentId },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questionIds: [bare.id] }),
+      },
+      cookie(),
+    );
+    expect((await addQuestionsPost(add.request, { params: add.params })).status).toBe(200);
+
+    const targets = createNextRequestWithParams(
+      `http://localhost/api/v1/teacher/assignments/${keylessAssignmentId}/targets`,
+      { id: keylessAssignmentId },
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ groupIds: [groupId] }),
+      },
+      cookie(),
+    );
+    expect((await targetsPut(targets.request, { params: targets.params })).status).toBe(200);
+
+    const publish = createNextRequestWithParams(
+      `http://localhost/api/v1/teacher/assignments/${keylessAssignmentId}/publish`,
+      { id: keylessAssignmentId },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deadline: FUTURE() }),
+      },
+      cookie(),
+    );
+    expect((await publishPost(publish.request, { params: publish.params })).status).toBe(200);
+
+    const closeCall = createNextRequestWithParams(
+      `http://localhost/api/v1/teacher/assignments/${keylessAssignmentId}/close`,
+      { id: keylessAssignmentId },
+      { method: 'POST' },
+      cookie(),
+    );
+    expect((await closePost(closeCall.request, { params: closeCall.params })).status).toBe(200);
+
+    as(student.user);
+    const reveal = createNextRequestWithParams(
+      `http://localhost/api/v1/assignments/${keylessAssignmentId}/review`,
+      { id: keylessAssignmentId },
+      {},
+      cookie(),
+    );
+    const response = await reviewGet(reveal.request, { params: reveal.params });
+    expect(response.status, await response.clone().text()).toBe(200);
+    const body = await json<{ data?: ReviewPayload }>(response);
+    expect(body.data?.items.map((item) => item.itemId)).toEqual([bare.id]);
+    expect(
+      await events(student.user.id, bare.id),
+      'the reveal rendered no key, so it burnt nothing',
+    ).toEqual([]);
   });
 
   it('lets the student read their own ledger and the staff read their org, and nobody else', async () => {
@@ -436,6 +643,20 @@ describe('Exposure ledger (#1171)', () => {
     expect(staffError?.message).toBeUndefined();
     expect((staffRows ?? []).length, 'staff read the org ledger').toBeGreaterThanOrEqual(2);
     expect((staffRows ?? []).every((row) => row.organization_id === orgId)).toBe(true);
+  });
+
+  it('lets a Member-role learner read only their own events through the org filter (staff arm is stats.read@group, D-5e1)', async () => {
+    // The system Member holds `stats.read` at `own`; `covers_permission` ranks own < group, so the
+    // own-scope row must NOT satisfy the staff branch — an any-scope helper here would leak every
+    // learner's ledger to every member.
+    const member = await signIn(student.user.email);
+    const { data, error } = await member
+      .from('exposure_events')
+      .select('student_id, organization_id')
+      .eq('organization_id', orgId);
+    expect(error?.message).toBeUndefined();
+    expect((data ?? []).length, 'the member’s own events are there').toBeGreaterThan(0);
+    expect(new Set((data ?? []).map((row) => row.student_id))).toEqual(new Set([student.user.id]));
   });
 
   it('refuses a client-supplied exposure insert (writes are server-only)', async () => {

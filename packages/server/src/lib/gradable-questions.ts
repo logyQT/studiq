@@ -8,9 +8,9 @@ import type { Database } from '../types/database';
  * A question is auto-gradable unless it is an open answer (#329).
  *
  * Open answers have no answer key, so they are stored `is_correct = false` and
- * can never contribute to an auto-graded score. A missing type (deleted or
- * RLS-hidden question embed) is treated the same way: it must not sit in the
- * denominator.
+ * can never contribute to an auto-graded score. An absent question embed is
+ * treated the same way: it must not sit in the denominator. The client decides
+ * which embeds arrive (see `gradableQuestionCounts`).
  */
 export function isGradableQuestionType(type: string | null | undefined): boolean {
   return !!type && type !== 'open';
@@ -35,9 +35,12 @@ const ID_CHUNK_SIZE = 100;
  * from the snapshot, so no stored counter is rewritten and no migration is
  * needed.
  *
- * Missing / RLS-hidden question embeds never count as gradable. Rows are paged
- * because a silent truncation at the 1000-row cap would *shrink* the denominator
- * and inflate every percentage.
+ * The count follows the client the caller passes, because RLS decides which
+ * `questions` rows the join can see. Every current caller passes the service
+ * role, so a sealed item still counts: a student's client hides the sealed row
+ * and would shrink the denominator (#1594, #1596). A deleted question has no row
+ * to join, so it stays out. Rows are paged because a silent truncation at the
+ * 1000-row cap would *shrink* the denominator and inflate every percentage.
  */
 export async function gradableQuestionCounts(
   supabase: SupabaseClient<Database>,
@@ -65,8 +68,8 @@ export async function gradableQuestionCounts(
 
       const rows = dbRows(data);
       for (const row of rows) {
-        // PostgREST returns a to-one embed as an object; a missing/RLS-hidden
-        // question is null and must not count as gradable.
+        // PostgREST returns a to-one embed as an object; an absent question must
+        // not count as gradable.
         const type = (row.questions as { type?: string } | null)?.type;
         if (!isGradableQuestionType(type)) continue;
         counts.set(row.attempt_id, (counts.get(row.attempt_id) ?? 0) + 1);

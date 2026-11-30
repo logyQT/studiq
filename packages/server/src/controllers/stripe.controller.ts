@@ -57,7 +57,7 @@ export class StripeController {
       return controllerResponse.error('BAD_REQUEST');
     }
 
-    const { type, session_id, plan_id, user_id, org_id } = parsed.data;
+    const { type, session_id, plan_id, user_id, org_id, kind, quantity } = parsed.data;
 
     // The mock webhook is called by the checkout page itself, so it may only
     // ever act on the caller's own account. This is the only place that reads
@@ -72,6 +72,7 @@ export class StripeController {
         session_id,
         plan_id,
         ...(org_id ? { org_id } : {}),
+        ...(kind === 'pool' && quantity !== undefined ? { kind, quantity } : {}),
       },
     });
 
@@ -103,8 +104,14 @@ export class StripeController {
     }
 
     // The owner is resolved from `ctx` inside BillingService; the portal call
-    // re-checks org admin membership and the customer mapping there.
-    const result = await this.billing.createPortalSession(ctx, parsed.data.locale ?? 'pl');
+    // requires `org.billing.manage` for an org owner and the customer mapping
+    // there. A personal surface names `scope=personal` to open the caller's own
+    // portal instead.
+    const result = await this.billing.createPortalSession(
+      ctx,
+      parsed.data.locale ?? 'pl',
+      parsed.data.scope === 'personal',
+    );
 
     if (isFailure(result)) return controllerResponse.error(result.error);
 

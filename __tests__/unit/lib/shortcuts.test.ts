@@ -1,10 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { SIDEBAR_KEYBOARD_SHORTCUT } from '@studiq/ui';
 import { describe, expect, it } from 'vitest';
 import {
   createSequenceMatcher,
+  deckIdFromPath,
   isApplePlatform,
   isIgnorableKeyEvent,
+  isStudySessionPath,
   isTypingTarget,
   modifierLabels,
   NAV_SHORTCUTS,
@@ -447,5 +450,147 @@ describe('the flashcard is keyboard operable (#674 review)', () => {
     expect(global.indexOf('matcher.reset();', handled)).toBeGreaterThan(handled);
     expect(handled).toBeLessThan(global.indexOf("if (e.key === '?')"));
     expect(handled).toBeLessThan(global.indexOf('matcher.press(e.key)'));
+  });
+});
+
+describe('deckIdFromPath', () => {
+  it('deckIdFromPath names a deck page and nothing else', () => {
+    expect(deckIdFromPath('/app/flashcards/abc')).toBe('abc');
+    expect(deckIdFromPath('/edu/flashcards/abc')).toBe('abc');
+    expect(deckIdFromPath('/edu/flashcards/stats')).toBeNull();
+    expect(deckIdFromPath('/edu/flashcards/stats/difficulty/x')).toBeNull();
+    expect(deckIdFromPath('/app/flashcards')).toBeNull();
+    expect(deckIdFromPath('/app/flashcards/abc/edit')).toBeNull();
+    expect(deckIdFromPath('/manage/flashcards/abc')).toBeNull();
+    expect(deckIdFromPath(null)).toBeNull();
+  });
+});
+
+describe('isStudySessionPath', () => {
+  it('isStudySessionPath names the session and nothing else', () => {
+    expect(isStudySessionPath('/app/study/session/new')).toBe(true);
+    expect(isStudySessionPath('/app/study/session/review')).toBe(true);
+    expect(isStudySessionPath('/app/study/session/cram')).toBe(true);
+    // The quiz runner shares the prefix but has none of the session keys.
+    expect(isStudySessionPath('/app/study/session/quiz/abc')).toBe(false);
+    expect(isStudySessionPath('/app/study/session/quiz/abc/review')).toBe(false);
+    expect(isStudySessionPath('/app/study/session/unknown')).toBe(false);
+    expect(isStudySessionPath('/app/study/session')).toBe(false);
+    expect(isStudySessionPath('/app/study/learn')).toBe(false);
+    expect(isStudySessionPath('/edu')).toBe(false);
+    expect(isStudySessionPath(null)).toBe(false);
+  });
+});
+
+const globalShortcuts = () => read('apps/web/src/components/layout/global-shortcuts.tsx');
+const userMenu = () => read('apps/web/src/components/layout/user-menu.tsx');
+const userMenuItems = () => read('apps/web/src/components/layout/user-menu-content.tsx');
+
+describe('the ? dialog lists every dashboard shortcut (#665)', () => {
+  it('the dialog takes the sidebar chord from the sidebar binding', () => {
+    expect(SIDEBAR_KEYBOARD_SHORTCUT).toBe('b');
+    expect(read('packages/ui/src/index.ts')).toContain('SIDEBAR_KEYBOARD_SHORTCUT,');
+    // The row must read the binding: a renamed shortcut would leave a hard-coded key lying.
+    expect(globalShortcuts()).toContain('SIDEBAR_KEYBOARD_SHORTCUT.toUpperCase()');
+  });
+
+  it('the dialog lists Enter next to Space for the flip', () => {
+    const dialog = globalShortcuts();
+    expect(dialog).toContain("keys={['Space']}");
+    expect(dialog).toContain("keys={['Enter']}");
+  });
+
+  it('the new-card row reads the deck key and is conditional on a deck page', () => {
+    const dialog = globalShortcuts();
+    // The row must read the binding the deck screen handles, not a copy of it.
+    expect(dialog).toContain('DECK_NEW_CARD_KEY.toUpperCase()');
+    expect(dialog).toContain('const deckId = deckIdFromPath(pathname)');
+    // On any other page `n` opens nothing, so the row must not appear.
+    expect(dialog).toContain('{deckId && <Row');
+  });
+
+  it('the session group appears only inside a session', () => {
+    const dialog = globalShortcuts();
+    // Space, Enter, 1-4 and P act only in the session; the description promises page scoping.
+    expect(dialog).toContain('{isStudySessionPath(pathname) && (');
+  });
+
+  it.each(['pl', 'en'])(
+    '%s: the shortcuts copy names the new rows and claims no partial list',
+    (locale) => {
+      const messages = readMessages(locale);
+      const description = messageValue(messages, 'Shortcuts', 'description');
+      expect(description).not.toMatch(/najważniejsze|main ones/);
+      expect(messageValue(messages, 'Shortcuts', 'sidebar_toggle')).toBeTruthy();
+      expect(messageValue(messages, 'Shortcuts', 'new_card')).toBeTruthy();
+      // The flipped card has two keys with different conditions, so two rows and two labels.
+      expect(messageValue(messages, 'Shortcuts', 'study_flip')).toBeTruthy();
+      expect(messageValue(messages, 'Shortcuts', 'study_flip_enter')).toBeTruthy();
+    },
+  );
+});
+
+describe('the shortcuts entry is discoverable from the user menu (#665)', () => {
+  it('the shortcuts entry exists only in the dashboard user menu', () => {
+    const items = userMenuItems();
+    expect(items).toContain('shortcuts = false');
+    expect(items).toContain('{shortcuts && (');
+    expect(items).toContain('new Event(OPEN_SHORTCUTS_EVENT)');
+
+    // Two dashboard calls: the desktop dropdown and the mobile drawer. Both must opt in with the
+    // bare prop; `shortcuts={false}` would render a dead entry.
+    const calls = userMenu().match(/<UserMenuItems[\s\S]*?\/>/g) ?? [];
+    expect(calls).toHaveLength(2);
+    for (const call of calls) expect(call).toMatch(/\sshortcuts\s/);
+
+    // The public Navbar and its account panel mount no dialog, so the row would do nothing.
+    expect(read('apps/web/src/components/layout/Navbar.tsx')).not.toContain('shortcuts');
+    expect(read('apps/web/src/components/layout/navbar/account-panel.tsx')).not.toContain(
+      'shortcuts',
+    );
+  });
+
+  it('the header button and the user menu open the one dialog', () => {
+    const dialog = globalShortcuts();
+    // A single event constant: the dialog listens for it, both openers dispatch it.
+    expect(dialog).toContain('window.addEventListener(OPEN_SHORTCUTS_EVENT, onOpen)');
+    expect(dialog).toContain('new Event(OPEN_SHORTCUTS_EVENT)');
+    expect(userMenuItems()).toContain('new Event(OPEN_SHORTCUTS_EVENT)');
+  });
+
+  it('the user menu skips the close-focus return on both surfaces', () => {
+    const menu = userMenu();
+    // The handler that runs before the menu closes must set the flag.
+    const handlerStart = menu.indexOf('const onOpenLayer = () => {');
+    const handlerEnd = menu.indexOf('window.addEventListener(OPEN_SHORTCUTS_EVENT', handlerStart);
+    expect(handlerStart).toBeGreaterThan(-1);
+    expect(handlerEnd).toBeGreaterThan(handlerStart);
+    expect(menu.slice(handlerStart, handlerEnd)).toContain('skipFocusReturn.current = true;');
+
+    // Both the drawer and the dropdown consume it; a stale flag would skip a later focus return.
+    expect(menu.match(/if \(!skipFocusReturn\.current\) return;/g) ?? []).toHaveLength(2);
+    // A normal open clears it again, so a later close still returns focus.
+    expect(menu.match(/if \(next\) skipFocusReturn\.current = false;/g) ?? []).toHaveLength(2);
+  });
+});
+
+describe('the advertised deck and user-menu keys keep the shared guards (#665 review)', () => {
+  it("the deck's n shortcut ignores typing, modifiers and an open layer", () => {
+    const deck = read('apps/web/src/components/flashcards/screens/deck-detail-screen.tsx');
+    expect(deck).toContain('e.key !== DECK_NEW_CARD_KEY');
+    const guard = deck.indexOf(
+      'isIgnorableKeyEvent(e) || isTypingTarget(document.activeElement) || overlayOpen()',
+    );
+    expect(guard).toBeGreaterThan(-1);
+    // `?` opens the shortcuts dialog; the row now advertises `n`, so it must not fire behind it.
+    expect(guard).toBeLessThan(deck.indexOf('createCardOpen: true'));
+  });
+
+  it('Escape leaves the selection to an open dialog', () => {
+    const selection = read('apps/web/src/hooks/use-selection.ts');
+    // The Esc row promises one of two actions; an open dialog must own the key alone.
+    const guard = selection.indexOf("e.key === 'Escape' && !overlayOpen()");
+    expect(guard).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(selection.indexOf('handleClearSelection();'));
   });
 });

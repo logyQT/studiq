@@ -1,5 +1,6 @@
 /** argv parsing for the `env` surface (spec §2/§3). */
 import { EXIT_USAGE, EnvFailure } from './lib/exit';
+import type { BuildAdmission, BuildApp } from './lib/grant';
 import {
   PROFILE_NAMES,
   PROFILES,
@@ -16,6 +17,7 @@ export type EnvCommand =
   | 'doctor'
   | 'ports'
   | 'supa'
+  | 'run'
   | 'ensure'
   | 'down'
   | 'build'
@@ -25,6 +27,7 @@ export type EnvCommand =
   | 'logs'
   | 'setup'
   | 'verify'
+  | 'share'
   | 'observability'
   | 'help';
 
@@ -54,6 +57,10 @@ export interface DownOptions {
 export interface BuildOptions {
   force: boolean;
   stack: string | null;
+  /** Which Next app to build. */
+  app: BuildApp;
+  /** How the build is admitted; see ADR-0014 decision 6. */
+  admission: BuildAdmission;
 }
 export interface ServeOptions {
   stack: string | null;
@@ -80,6 +87,13 @@ export interface VerifyOptions {
   full: boolean;
 }
 
+export interface ShareOptions {
+  /** Create/refresh `qa/env.json` instead of only printing the pointer. */
+  write: boolean;
+  /** Replace a pointer that names a different app. */
+  force: boolean;
+}
+
 export interface ObservabilityOptions {
   mode: 'status' | 'ensure';
   force: boolean;
@@ -88,7 +102,7 @@ export interface ObservabilityOptions {
 export interface ParsedCommand {
   command: EnvCommand;
   json: boolean;
-  /** `supa` only: arguments forwarded verbatim to `bunx supabase`. */
+  /** `supa`/`run` only: the arguments forwarded verbatim to the child. */
   passthrough: string[];
   ensure: EnsureOptions | null;
   down: DownOptions | null;
@@ -99,6 +113,7 @@ export interface ParsedCommand {
   logs: LogsOptions | null;
   setup: SetupOptions | null;
   verify: VerifyOptions | null;
+  share: ShareOptions | null;
   observability: ObservabilityOptions | null;
   yes: boolean;
   /** Suppress informative stderr lines (`--quiet`). */
@@ -128,26 +143,32 @@ export const USAGE = [
   '  env:ensure   --profile <name> [atoms] [--json]   Idempotent start/seed/build/serve',
   '  env:status   [--json]                           Web/Supabase health, stack identity (read-only)',
   '  env:down     [--all] [--stack <name>] [--yes]   Stop this web server; --all also the stack',
-  '  env:build    [--force] [--json]                 Build @studiq/web (production)',
+  '  env:build    [--force] [--app web|admin] [--no-slot|--no-lock] [--json]',
+  '                                                  Build an app (production); --no-slot is CI/Playwright',
   '  env:serve    [--json]                           Serve the existing production build',
   '  env:dev      [atoms]                            Human-only `next dev` HMR (agents build + serve)',
   '  env:supa     <args…>                            Run `bunx supabase` with the contract exported',
+  '  env:run      -- <command> [args…]               Run a command with this checkout’s env exported',
   '  env:reset-db [--yes]                            Destructive: reset this checkout’s database',
   '  env:logs     [--no-follow]                      Stack logs + .dev/web.log',
   '  env:setup    [--force] [--vault]                Human-only: scaffold .env.local (or optional vault refs)',
   '  env:verify   [--full] [--json]                  Read-only env/schema check (names only)',
+  '  env:share    [--write] [--force] [--json]        Pointer other worktrees read (one app, many agents)',
   '  env:observability [status|ensure] [--force]     Validate/mint the Grafana MCP token (read-only by default)',
   '  env:ports    [--json]                           Print a free APP_PORT',
   '  env:doctor   [--json]                           Explain runtime/stack/registry problems',
   '',
   `Profiles: ${PROFILE_NAMES.join(', ')} (web/qa/e2e build and serve; qa/e2e seed).`,
   '',
-  'Atoms: --db --rest --auth --storage --studio --mail --realtime --functions --analytics',
+  'Atoms: --db --rest --auth --storage --studio --mail --functions --analytics',
   '       --seed --no-seed --web --build --force-build --prod',
   '       --runtime <native|docker> --stack <name> --app-port <n> --wait <s>',
+  '       --app <web|admin> --no-slot --no-lock',
   '       --json --yes --quiet --verbose',
   '',
   '`--web` requires `--prod` (the tool never runs `next dev` outside env:dev).',
+  '`--no-slot` claims no slot or lease (CI, Playwright); `--no-lock` bypasses',
+  'admission and warns on every build. Both still mint the prebuild grant.',
   '`--studio` requires `--rest`. Destructive commands need `--yes` when',
   'non-interactive. status, ports and doctor never read a values file;',
   'verify loads .env.local through varlock and reports key names only.',
@@ -212,6 +233,7 @@ function empty(command: EnvCommand): ParsedCommand {
     logs: null,
     setup: null,
     verify: null,
+    share: null,
     observability: null,
     yes: false,
     quiet: false,
@@ -412,14 +434,18 @@ function parseDown(rest: string[]): ParsedCommand {
 
 /**
  * One loop for the single-stack commands. `flags` maps a value-less flag to its
- * handler; `--stack` takes a value and is handed to the finalizer.
+ * handler; `values` maps a value-taking flag to its parser; `--stack` takes a
+ * value and is handed to the finalizer.
  */
 function parseSingle(
   command: EnvCommand,
   rest: string[],
   flags: Readonly<Record<string, () => void>>,
   finalize: (parsed: ParsedCommand, stack: string | null) => void,
-  options: { allowStack?: boolean } = {},
+  options: {
+    allowStack?: boolean;
+    values?: Readonly<Record<string, (value: string) => void>>;
+  } = {},
 ): ParsedCommand {
   const parsed = empty(command);
   let stack: string | null = null;
@@ -436,6 +462,13 @@ function parseSingle(
       stack = parseStackName(read.value);
       continue;
     }
+    const value = options.values?.[name];
+    if (value) {
+      const read = readValue(name, inline, rest, index);
+      index = read.next;
+      value(read.value);
+      continue;
+    }
     if (inline !== undefined) throw new UsageError(`'${name}' does not take a value`);
     const flag = flags[name];
     if (flag) {
@@ -449,13 +482,31 @@ function parseSingle(
   return parsed;
 }
 
+function parseBuildApp(value: string): BuildApp {
+  if (value === 'web' || value === 'admin') return value;
+  throw new UsageError(`unknown app '${value}' (expected web or admin)`);
+}
+
 function parseBuild(rest: string[]): ParsedCommand {
   let force = false;
+  let app: BuildApp = 'web';
+  let admission: BuildAdmission = 'slot';
   return parseSingle(
     'build',
     rest,
-    { '--force': () => void (force = true) },
-    (parsed, stack) => void (parsed.build = { force, stack }),
+    {
+      '--force': () => void (force = true),
+      '--no-slot': () => {
+        if (admission === 'no-lock') throw new UsageError("'--no-slot' conflicts with '--no-lock'");
+        admission = 'no-slot';
+      },
+      '--no-lock': () => {
+        if (admission === 'no-slot') throw new UsageError("'--no-lock' conflicts with '--no-slot'");
+        admission = 'no-lock';
+      },
+    },
+    (parsed, stack) => void (parsed.build = { force, stack, app, admission }),
+    { values: { '--app': (value) => void (app = parseBuildApp(value)) } },
   );
 }
 
@@ -499,6 +550,29 @@ function parseVerify(rest: string[]): ParsedCommand {
     rest,
     { '--full': () => void (full = true) },
     (parsed) => void (parsed.verify = { full }),
+    { allowStack: false },
+  );
+}
+
+/**
+ * `share` prints, or with `--write` creates, the URL-only pointer other agent
+ * worktrees read. Writing is explicit because every non-lifecycle command
+ * reports by default; `--force` only means something together with `--write`.
+ */
+function parseShare(rest: string[]): ParsedCommand {
+  let write = false;
+  let force = false;
+  return parseSingle(
+    'share',
+    rest,
+    {
+      '--write': () => void (write = true),
+      '--force': () => void (force = true),
+    },
+    (parsed) => {
+      if (force && !write) throw new UsageError("'--force' only applies with '--write'");
+      parsed.share = { write, force };
+    },
     { allowStack: false },
   );
 }
@@ -606,8 +680,8 @@ export function parseCommand(argv: string[]): ParsedCommand {
   const [command, ...rest] = args;
   if (command === undefined) throw new UsageError('missing command');
   if (command === 'help' || command === '--help' || command === '-h') return empty('help');
-  if (command === 'supa') {
-    const parsed = empty('supa');
+  if (command === 'supa' || command === 'run') {
+    const parsed = empty(command);
     parsed.passthrough = rest[0] === '--' ? rest.slice(1) : rest;
     return parsed;
   }
@@ -620,6 +694,7 @@ export function parseCommand(argv: string[]): ParsedCommand {
   if (command === 'logs') return parseLogs(rest);
   if (command === 'setup') return parseSetup(rest);
   if (command === 'verify') return parseVerify(rest);
+  if (command === 'share') return parseShare(rest);
   if (command === 'observability') return parseObservability(rest);
   if (!(FLAG_COMMANDS as ReadonlyArray<string>).includes(command)) {
     throw new UsageError(`unknown command '${command}'`);

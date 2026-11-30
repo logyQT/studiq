@@ -5,6 +5,7 @@ import {
   readAssignmentSnapshots,
   readAttemptQuestions,
   readReviewItems,
+  readServedQuestionIds,
 } from '@studiq/server/lib/assignment-snapshot';
 import { ensureClosed, isAssessmentClosed } from '@studiq/server/lib/assessment-close';
 import {
@@ -15,10 +16,16 @@ import {
 import { recordExposure, recordReviewExposure } from '@studiq/server/lib/exposure-ledger';
 import { gradableQuestionCounts } from '@studiq/server/lib/gradable-questions';
 import { wrapService } from '@studiq/server/lib/observability';
-import { readQuestionKeys, withAnswerKey } from '@studiq/server/lib/question-keys';
+import {
+  carriesAnswerKey,
+  readQuestionKeys,
+  withAnswerKey,
+} from '@studiq/server/lib/question-keys';
+import { heldNoticeForIds, sealFor } from '@studiq/server/lib/question-seal';
 import { isRecord } from '@studiq/server/lib/record';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
+import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
@@ -80,10 +87,34 @@ export type QuizAttemptListItem = Omit<
     | 'started_at'
     | 'completed_at'
     | 'assignment_id'
+    | 'is_assignment_attempt'
     | 'graded_at'
   >,
   'score'
 > & { score: number | null; gradable_questions: number };
+
+/**
+ * question_id → the URLs of the photos attached to it in one attempt, oldest first. The caller
+ * proves that the attempt is theirs before this read.
+ */
+async function readAnswerImages(
+  supabase: SupabaseClient<Database>,
+  attemptId: string,
+): Promise<ServiceResult<Record<string, string[]>>> {
+  const { data, error } = await supabase
+    .from('assignment_answer_images')
+    .select('question_id, image_url')
+    .eq('attempt_id', attemptId)
+    .order('uploaded_at', { ascending: true });
+
+  if (error) return toDbFailure(error);
+
+  const images: Record<string, string[]> = {};
+  for (const row of dbRows(data)) {
+    if (row.question_id) (images[row.question_id] ??= []).push(row.image_url);
+  }
+  return success(images);
+}
 
 export class QuizAttemptService {
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
@@ -258,7 +289,7 @@ export class QuizAttemptService {
       // Drafts are per-question free text; the "Quiz w trakcie" banner never
       // needs them, so they are not part of the list payload (#349).
       .select(
-        'id, user_id, score, total_questions, total_points, config, started_at, completed_at, assignment_id, graded_at',
+        'id, user_id, score, total_questions, total_points, config, started_at, completed_at, assignment_id, is_assignment_attempt, graded_at',
       )
       .eq('user_id', ctx.userId)
       .order('started_at', { ascending: false });
@@ -273,8 +304,13 @@ export class QuizAttemptService {
     // derives it from the attempt snapshot join so no counter is rewritten and
     // no migration is needed — and so the stats aggregates use the same rule
     // (#619).
+    //
+    // The count reads with the service role: a sealed item's `questions` row is hidden from the
+    // caller (R1), so the caller's client would shrink the denominator and the badge would
+    // disagree with the review of the same attempt (#1209). The attempt ids came from
+    // `.eq('user_id', ctx.userId)`, so ownership is already established; only counts leave.
     const gradable = await gradableQuestionCounts(
-      supabase,
+      createServiceClient(),
       attempts.map((attempt) => attempt.id),
     );
     if (isFailure(gradable)) return gradable;
@@ -285,8 +321,12 @@ export class QuizAttemptService {
     }));
 
     // A direct API call must not bypass the teacher's „Pokaż wyniki” switch, even
-    // though the web UI filters assignment attempts out of this list (#374).
-    if (!withGradable.some((attempt) => attempt.assignment_id)) return success(withGradable);
+    // though the web UI filters assignment attempts out of this list (#374). The
+    // durable marker decides what is an assignment attempt: an attempt whose
+    // assignment was deleted (`assignment_id` null) has no `show_results` left to
+    // honour, so its score is withheld too (#1141).
+    if (!withGradable.some((attempt) => attempt.is_assignment_attempt))
+      return success(withGradable);
 
     const hidden = await hiddenResultAssignmentIds(
       supabase,
@@ -296,7 +336,8 @@ export class QuizAttemptService {
 
     return success(
       withGradable.map((attempt) =>
-        attempt.assignment_id && hidden.data.has(attempt.assignment_id)
+        attempt.is_assignment_attempt &&
+        (!attempt.assignment_id || hidden.data.has(attempt.assignment_id))
           ? { ...attempt, score: null }
           : attempt,
       ),
@@ -359,26 +400,33 @@ export class QuizAttemptService {
 
     if (answersError) return toDbFailure(answersError);
 
-    // A finished attempt renders the key (service role): the published key for an assignment,
-    // the live items for practice. A running attempt never gets it (#331).
-    // A finished attempt renders the key. An assignment renders the published key of the items the
-    // review is allowed to show — a held-back item is absent here too (R10) — and practice the live
-    // items. A running attempt never gets it (#331). Every render writes the exposure event (R8).
+    // A finished attempt renders the key (service role): the published key of the items the review
+    // may show — a held-back item is absent here too (R10) — for an assignment, the live item for
+    // practice. A running attempt never gets it (#331). Every render writes the exposure event
+    // (R8), and an item whose review carries no key artefact burns nothing.
     let questions = questionRows;
+    let heldFields: {
+      heldCount: number;
+      heldUntil: string | null;
+      gradable_questions?: number;
+    } | null = null;
     if (isCompleted) {
       if (attempt.assignment_id) {
         const reviewItems = await readReviewItems(attempt.assignment_id);
         if (isFailure(reviewItems)) return reviewItems;
         const byItem = new Map(reviewItems.data.map((item) => [item.questionId, item]));
+        const rendered = new Set<string>();
         questions = questionRows.flatMap((row) => {
           const item = byItem.get(row.id);
-          return item ? [withAnswerKey(item.snapshot, item.key)] : [];
+          if (!item) return [];
+          if (carriesAnswerKey(item.key)) rendered.add(row.id);
+          return [withAnswerKey(item.snapshot, item.key)];
         });
 
         const exposed = await recordReviewExposure({
           studentId: ctx.userId,
           assignmentId: attempt.assignment_id,
-          questionIds: questions.map((question) => question.id),
+          questionIds: [...rendered],
         });
         if (isFailure(exposed)) return exposed;
       } else {
@@ -387,9 +435,41 @@ export class QuizAttemptService {
 
         const exposed = await recordExposure({
           studentId: ctx.userId,
-          questionIds: questions.map((question) => question.id),
+          questionIds: questionRows
+            .filter((question) => carriesAnswerKey(keys.get(question.id)))
+            .map((question) => question.id),
         });
         if (isFailure(exposed)) return exposed;
+      }
+    }
+
+    // A practice attempt keeps its live items, so an assessment that seals one of them hides that
+    // row from the caller's read (R1) — while the attempt runs and in its review. Both report the
+    // held items through the one seal path, instead of serving a shorter list with no explanation
+    // (R4, #1209, #1595). The attempt still runs: the item comes back when the window closes or the
+    // teacher releases it, and the denominator stays the served one.
+    //
+    // A held item is a served item this read lost, so when the caller still sees every served id
+    // nothing is held and the seal queries are skipped. A deleted item also lowers the visible
+    // count; the seal then finds it unheld, which is slower but still correct.
+    if (!attempt.assignment_id) {
+      const served = await readServedQuestionIds(supabase, attempt.id);
+      if (isFailure(served)) return served;
+      if (served.data.size !== questionRows.length) {
+        const seal = await sealFor(ctx);
+        if (isFailure(seal)) return seal;
+        const held = heldNoticeForIds(seal.data, served.data);
+        if (held.heldCount > 0) {
+          heldFields = held;
+          // The completed review's denominator counts the held items too, so it reads the served
+          // types with the service role. Only the count leaves the server (R4), and a running
+          // attempt has no denominator to report.
+          if (isCompleted) {
+            const gradable = await gradableQuestionCounts(createServiceClient(), [attempt.id]);
+            if (isFailure(gradable)) return gradable;
+            heldFields.gradable_questions = gradable.data.get(attempt.id) ?? 0;
+          }
+        }
       }
     }
 
@@ -422,10 +502,31 @@ export class QuizAttemptService {
       Object.assign(answerObj, readDraftAnswers(draftAnswers));
     }
 
+    // Only the items this read renders may name an answer. The seal hides the held item rows, but
+    // nothing removes the answers already stored for them, so a review or a resume would otherwise
+    // carry the selection, the score and the teacher's feedback of an item it does not show (R4,
+    // #1597). One filter covers the practice review, the resumed practice draft and the assignment
+    // review after its close.
+    const renderedIds = new Set(questions.map((question) => question.id));
+    for (const questionId of Object.keys(answerObj)) {
+      if (!renderedIds.has(questionId)) delete answerObj[questionId];
+    }
+
+    // A resumed attempt shows the photos it already has (#1544): a photo is saved by its own
+    // upload, so neither the draft nor the answer rows name it. A review does not use them.
+    let images: Record<string, string[]> = {};
+    if (!isCompleted && attempt.assignment_id) {
+      const saved = await readAnswerImages(supabase, attemptId);
+      if (isFailure(saved)) return saved;
+      images = saved.data;
+    }
+
     return success({
       ...attemptFields,
       questions,
       answers: answerObj,
+      images,
+      ...(heldFields ?? {}),
     });
   }
 
@@ -589,7 +690,13 @@ export class QuizAttemptService {
     if (submitError) return toDbFailure(submitError);
     if (dbRows(completed).length === 0) return failure('BAD_REQUEST');
 
-    return success({ score: showResults ? score : null, totalQuestions: data.answers.length });
+    // R16: a sheet of open items has no gradable point, so it has no score — `null`, not `0`.
+    const gradable = [...attempt.questions.values()].some((question) => question.type !== 'open');
+
+    return success({
+      score: showResults && gradable ? score : null,
+      totalQuestions: data.answers.length,
+    });
   }
 }
 export const quizAttemptService = wrapService(

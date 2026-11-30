@@ -1,44 +1,78 @@
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
 
+/**
+ * The field contract shared by create and update, deliberately default-free: Zod keeps a `.default()`
+ * through `.partial()`, so an update built from a defaulted schema would fill the create defaults in
+ * for every omitted field and rewrite the run's rules on any edit (#1222). Defaults live on the
+ * create schema alone, where an omitted field is a decision the caller made.
+ */
+const teacherAssignmentFields = z.object({
+  title: z
+    .string({ error: ValidationErrorCode.REQUIRED })
+    .nonempty({ error: ValidationErrorCode.REQUIRED })
+    .max(200, { error: ValidationErrorCode.TOO_LONG }),
+  description: z.string().max(2000, { error: ValidationErrorCode.TOO_LONG }).optional(),
+  quizId: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
+  deadline: z.string().datetime().optional(),
+  timeLimitMin: z
+    .number({ error: ValidationErrorCode.NUMBER })
+    .int({ error: ValidationErrorCode.INTEGER })
+    .min(1, { error: ValidationErrorCode.TOO_SMALL })
+    .max(300, { error: ValidationErrorCode.TOO_BIG })
+    .optional(),
+  shuffleQuestions: z.boolean({ error: ValidationErrorCode.BOOL }),
+  shuffleAnswers: z.boolean({ error: ValidationErrorCode.BOOL }),
+  showResults: z.boolean({ error: ValidationErrorCode.BOOL }),
+  maxAttempts: z
+    .number({ error: ValidationErrorCode.NUMBER })
+    .int({ error: ValidationErrorCode.INTEGER })
+    .min(1, { error: ValidationErrorCode.TOO_SMALL })
+    .max(10, { error: ValidationErrorCode.TOO_BIG }),
+  passingScore: z
+    .number({ error: ValidationErrorCode.NUMBER })
+    .int({ error: ValidationErrorCode.INTEGER })
+    .min(0, { error: ValidationErrorCode.TOO_SMALL })
+    .max(100, { error: ValidationErrorCode.TOO_BIG })
+    .optional(),
+  /** R6: serve the same items on a retake instead of a fresh sample. Off by default. */
+  allowSameItemRetake: z.boolean({ error: ValidationErrorCode.BOOL }),
+  /**
+   * R8: exclude items this student has already met (served, answered, key rendered) from their
+   * sample. Off by default — exposure is reported, not excluded; a first attempt serves the whole
+   * pool. Frozen at publish like every other sampling rule.
+   */
+  unseenOnly: z.boolean({ error: ValidationErrorCode.BOOL }),
+  /**
+   * R7: how many items one attempt serves out of the pool. Omitted = leave the column alone,
+   * `null` = the whole pool. The explicit null is what lets the composer clear a count it set
+   * earlier; without it the field could only ever be narrowed or changed, never reopened.
+   */
+  attemptItemCount: z
+    .number({ error: ValidationErrorCode.NUMBER })
+    .int({ error: ValidationErrorCode.INTEGER })
+    .min(1, { error: ValidationErrorCode.TOO_SMALL })
+    .max(100, { error: ValidationErrorCode.TOO_BIG })
+    .nullable()
+    .optional(),
+});
+
 export const CreateTeacherAssignmentSchema = registry.register(
   'CreateTeacherAssignmentRequest',
-  z.object({
-    title: z
-      .string({ error: ValidationErrorCode.REQUIRED })
-      .nonempty({ error: ValidationErrorCode.REQUIRED })
-      .max(200, { error: ValidationErrorCode.TOO_LONG }),
-    description: z.string().max(2000, { error: ValidationErrorCode.TOO_LONG }).optional(),
-    quizId: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
-    deadline: z.string().datetime().optional(),
-    timeLimitMin: z
-      .number({ error: ValidationErrorCode.NUMBER })
-      .int({ error: ValidationErrorCode.INTEGER })
-      .min(1, { error: ValidationErrorCode.TOO_SMALL })
-      .max(300, { error: ValidationErrorCode.TOO_BIG })
-      .optional(),
-    shuffleQuestions: z.boolean({ error: ValidationErrorCode.BOOL }).default(true),
-    shuffleAnswers: z.boolean({ error: ValidationErrorCode.BOOL }).default(true),
-    showResults: z.boolean({ error: ValidationErrorCode.BOOL }).default(false),
-    maxAttempts: z
-      .number({ error: ValidationErrorCode.NUMBER })
-      .int({ error: ValidationErrorCode.INTEGER })
-      .min(1, { error: ValidationErrorCode.TOO_SMALL })
-      .max(10, { error: ValidationErrorCode.TOO_BIG })
-      .default(1),
-    passingScore: z
-      .number({ error: ValidationErrorCode.NUMBER })
-      .int({ error: ValidationErrorCode.INTEGER })
-      .min(0, { error: ValidationErrorCode.TOO_SMALL })
-      .max(100, { error: ValidationErrorCode.TOO_BIG })
-      .optional(),
+  teacherAssignmentFields.extend({
+    shuffleQuestions: teacherAssignmentFields.shape.shuffleQuestions.default(true),
+    shuffleAnswers: teacherAssignmentFields.shape.shuffleAnswers.default(true),
+    showResults: teacherAssignmentFields.shape.showResults.default(false),
+    maxAttempts: teacherAssignmentFields.shape.maxAttempts.default(1),
+    allowSameItemRetake: teacherAssignmentFields.shape.allowSameItemRetake.default(false),
+    unseenOnly: teacherAssignmentFields.shape.unseenOnly.default(false),
   }),
 );
 export type CreateTeacherAssignmentInput = z.infer<typeof CreateTeacherAssignmentSchema>;
 
 export const UpdateTeacherAssignmentSchema = registry.register(
   'UpdateTeacherAssignmentRequest',
-  CreateTeacherAssignmentSchema.partial(),
+  teacherAssignmentFields.partial(),
 );
 export type UpdateTeacherAssignmentInput = z.infer<typeof UpdateTeacherAssignmentSchema>;
 
@@ -129,6 +163,50 @@ export const WithholdItemSchema = registry.register(
   }),
 );
 export type WithholdItemInput = z.infer<typeof WithholdItemSchema>;
+
+/** R9: declare an assessment item taught, so a prior exposure or answer no longer excludes it. */
+export const TaughtItemSchema = registry.register(
+  'TaughtItemRequest',
+  z.object({
+    taught: z.boolean({ error: ValidationErrorCode.BOOL }),
+  }),
+);
+export type TaughtItemInput = z.infer<typeof TaughtItemSchema>;
+
+/**
+ * The new close of an extension (#1174, R12). Only the bound moves: extending delays the reveal for
+ * the whole cohort, and it cannot move backwards — shortening is the manager override (R20).
+ */
+export const ExtendAssignmentSchema = registry.register(
+  'ExtendAssignmentRequest',
+  z.object({
+    closesAt: z
+      .string({ error: ValidationErrorCode.REQUIRED })
+      .datetime({ offset: true, error: ValidationErrorCode.INVALID_INPUT }),
+  }),
+);
+export type ExtendAssignmentInput = z.infer<typeof ExtendAssignmentSchema>;
+
+/** A manager's window override (#1174, R20): either bound, either direction, never past the seal. */
+export const OverrideAssignmentSchema = registry.register(
+  'OverrideAssignmentRequest',
+  z
+    .object({
+      closesAt: z
+        .string()
+        .datetime({ offset: true, error: ValidationErrorCode.INVALID_INPUT })
+        .optional(),
+      opensAt: z
+        .string()
+        .datetime({ offset: true, error: ValidationErrorCode.INVALID_INPUT })
+        .optional(),
+    })
+    .refine((input) => input.closesAt !== undefined || input.opensAt !== undefined, {
+      error: ValidationErrorCode.REQUIRED,
+      path: ['closesAt'],
+    }),
+);
+export type OverrideAssignmentInput = z.infer<typeof OverrideAssignmentSchema>;
 
 /**
  * The publish preconditions, validated against the **stored** assessment plus the request's window.

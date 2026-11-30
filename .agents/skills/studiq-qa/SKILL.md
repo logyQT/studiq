@@ -48,7 +48,7 @@ Accounts, orgs/groups and seeded content are in `qa/context.md`; the alias list 
 1. `qa/context.md` — once per session.
 2. `qa/index.md` — find the case ID, its priority and its `Prereqs`.
 3. `qa/cases/<ID>.md` — the steps **and** the embedded prerequisite chain. If a referenced ID is not embedded, read `qa/cases/<that-ID>.md` too, and reproduce the prerequisite state first.
-4. Case text is Polish and generated: do not edit it, and quote expected copy verbatim (a wording difference is a P3 language remark unless it misleads).
+4. Case text is Polish and maintained in this repository: correct a case the product has moved past, and quote expected copy verbatim (a wording difference is a P3 language remark unless it misleads).
 5. For a PR/branch with no matching case, derive claims from the PR body and the touched UI/API, then take the account, org and plan baseline from `qa/context.md`.
 
 ## Test data
@@ -65,7 +65,7 @@ Accounts, orgs/groups and seeded content are in `qa/context.md`; the alias list 
 - Walk the real user path: click the UI. APIs are for login, setup and confirming persisted state — not a substitute for the clicks the case describes.
 - If the harness has no browser tool, drive Chromium with Playwright in a throwaway spec/script outside the repo (never commit it), or report `BLOCKED: no browser`. A claim verified through API/curl only is not a `PASS`.
 - Capture the visible result, then reload (or SPA-navigate) and confirm the state persisted. A toast is not proof; a 200 is not proof.
-- Feature-gated UI appears only after `/api/v1/features/me` resolves. Wait for it before declaring a menu item or button missing.
+- Feature-gated UI appears only after `/api/v1/me/entitlements` resolves. Wait for it before declaring a menu item or button missing.
 - A full reload clears the React Query cache: reproduce a suspected cache bug with SPA navigation, never a reload.
 - Radix triggers need pointerdown → pointerup → click (real mouse press/release, not a JS `.click()`).
 - Long or ambiguous "note it" expectations: record the actual behaviour and decide per `qa/context.md`; do not invent a pass.
@@ -78,7 +78,7 @@ Run the rows the change can reach; say which you skipped and why.
 
 - **Accounts/roles** — student (`/app`), educator (`/edu`), manager (`/manage`): each on its own surface and on another's route; expect a redirect or 403, never data.
 - **Isolation** — cross-org (S1 vs S2), cross-group (O1G1 vs O1G2), personal vs group content, IDOR on a foreign UUID.
-- **Gates** — plan limit and feature flag both on and off (`/api/v1/me/plan`, `/api/v1/features/me`, `/api/v1/permissions/me`); gated action hidden or `402 FEATURE_REQUIRES_UPGRADE`; limit hit → `USAGE_LIMIT_EXCEEDED`.
+- **Gates** — plan limit and feature flag both on and off (`/api/v1/me/plan`, `/api/v1/me/entitlements`, `/api/v1/me/permissions`); gated action hidden or `402 FEATURE_REQUIRES_UPGRADE`; limit hit → `USAGE_LIMIT_EXCEEDED`.
 - **Direct access** — paste the URL of a forbidden page and call the matching API with a lower role; both must refuse.
 - **States** — empty (new account), loading/skeleton, error, retry, offline → a message, not a blank screen.
 - **Validation/limits** — required fields, max lengths, duplicates, file type/size, attempt/seat/member limits; Zod errors surfaced per field.
@@ -115,7 +115,7 @@ Issue body: scenario ID + step; severity; exact numbered repro from a clean stat
 Labels: `bug` + exactly one severity (`critical|high|medium|low`) + 1–2 areas (`frontend|backend|database|i18n|visual|security|accessibility|performance|payments`) + `manual-testing` for manual runs. English. Design ambiguity is still filed, with `needs-design` and the options.
 **Attach the screenshots themselves** — `gh issue create ... --attach "<path>#<alt text>"` (repeatable), or `gh issue comment <n> --attach ...` to add them afterwards. A filename, a path or a list of `qa-*.png` is **not evidence**: the image must be uploaded onto the issue, and the finding must cite the issue/comment rather than a local file.
 
-Report-only: no code edits, commits, branches or PRs during QA. Only when explicitly asked to turn a confirmed case into a durable test, follow `qa/QA-SUITE-APPROACH.md` — branch `qa/<CASEID>` off `qa-suite` (never `main`, never commit to `qa-suite`), and only after 5/5 green independent runs.
+Report-only: no code edits, commits, branches or PRs during QA. Only when explicitly asked to turn a confirmed case into a durable test, follow `.agents/skills/studiq-qa-case/SKILL.md` — one spec plus a tenant profile, proven red under a mutation and green 5/5 before it lands.
 
 ## Not defects (do not file)
 

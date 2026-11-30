@@ -7,7 +7,6 @@ import type { QueryKey } from '@tanstack/react-query';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRight,
-  CheckCheck,
   Copy,
   Download,
   Eye,
@@ -24,7 +23,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import type { useTranslations } from 'next-intl';
+import { useTranslations } from 'next-intl';
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { FlashcardCard } from '@/components/flashcards/cards/flashcard-card';
@@ -34,13 +33,23 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { BulkActionBar } from '@/components/shared/bulk-action-bar';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { PageGrid } from '@/components/shared/page-grid';
+import { SelectAllRow } from '@/components/shared/select-all-row';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
-import { useFeature } from '@/hooks/use-feature';
+import { useEntitlement } from '@/hooks/use-entitlement';
 import { useOrgs } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
 import { apiDelete, apiPost, apiPut } from '@/lib/api';
+import { saveFailureMessage } from '@/lib/error-messages';
+import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { flashcardKeys, groupKeys, topicKeys } from '@/lib/query-keys';
+import {
+  DECK_NEW_CARD_KEY,
+  isIgnorableKeyEvent,
+  isTypingTarget,
+  overlayOpen,
+} from '@/lib/shortcuts';
+import type { ContentFormValues } from '@/lib/share-fields';
 
 const DeckDetailDialogs = lazy(() =>
   import('@/components/flashcards/dialogs/deck-detail-dialogs').then((mod) => ({
@@ -74,7 +83,7 @@ import { useCursorPagination } from '@/hooks/use-cursor-pagination';
 import { useDebounce } from '@/hooks/use-debounce';
 import { useInfiniteScroll } from '@/hooks/use-infinite-scroll';
 import { usePersistedState } from '@/hooks/use-persisted-state';
-import { isAllSelected, useSelection } from '@/hooks/use-selection';
+import { useSelection } from '@/hooks/use-selection';
 import { getGradientHex } from '@/lib/color-utils';
 import { SrLabel } from '@/components/shared/sr-label';
 
@@ -96,7 +105,8 @@ export function DeckDetailScreen({
   const router = useRouter();
   const queryClient = useQueryClient();
   const permission = usePermission();
-  const feature = useFeature();
+  const tErr = useTranslations('Errors');
+  const entitlement = useEntitlement();
   const { activeOrg, isPending: orgsPending } = useOrgs();
   const { user } = useAuth();
   const headerGrad = getGradientHex(deckId);
@@ -124,6 +134,9 @@ export function DeckDetailScreen({
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
+    isLoading: flashcardsLoading,
+    isError: flashcardsError,
+    refetch: refetchFlashcards,
   } = useCursorPagination<Flashcard>({
     queryKey: ['flashcards', deckId, debouncedSearch, topicFilter, sortBy, sortOrder],
     url: '/api/v1/flashcards',
@@ -143,7 +156,7 @@ export function DeckDetailScreen({
     hasMore: boolean;
   }>({
     queryKey: topicKeys.paginated({}, activeOrg?.id),
-    url: '/api/v1/flashcards/topics?limit=200',
+    url: '/api/v1/topics?limit=200',
     enabled: !orgsPending,
   });
   const { data: currentDeck, isLoading: decksLoading } = useApiQuery<Deck>({
@@ -168,7 +181,9 @@ export function DeckDetailScreen({
   const { data: groupsData } = useApiQuery<Array<{ id: string; name: string }>>({
     queryKey: groupKeys.list(activeOrg?.id),
     url: '/api/v1/organization/groups',
-    enabled: !!activeOrg?.id && feature('group.manage'),
+    // The dialog's visibility switch is for callers who may manage classes —
+    // the `group.manage` permission, not an entitlement (2b-7).
+    enabled: !!activeOrg?.id && permission('group.manage'),
   });
 
   const deckLoading = decksLoading;
@@ -178,6 +193,19 @@ export function DeckDetailScreen({
   const flashcardQueryKey: QueryKey = ['flashcards', deckId];
 
   const loadMoreRef = useInfiniteScroll({ hasNextPage, isFetchingNextPage, fetchNextPage });
+
+  // A deck whose cards a search or topic filter hid is not an empty deck: the
+  // no-results copy must never tell its owner to create a first card.
+  const emptyView = resolveListEmptyView({
+    visibleCount: flashcards.length,
+    query: debouncedSearch,
+    activeFilters: topicFilter === 'all' ? 0 : 1,
+  });
+
+  const clearFilters = () => {
+    setSearchInput('');
+    setTopicFilter('all');
+  };
 
   const deleteFlashcard = useApiMutation({
     mutationFn: (id: string) => apiDelete(`/api/v1/flashcards/${id}`),
@@ -255,10 +283,6 @@ export function DeckDetailScreen({
   });
 
   const selection = useSelection();
-  const allSelected = isAllSelected(
-    flashcards.map((fc) => fc.id),
-    selection.selectedIds,
-  );
   const [importOpen, setImportOpen] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [barStyle, setBarStyle] = useState<React.CSSProperties>({});
@@ -275,6 +299,8 @@ export function DeckDetailScreen({
     moveTargetDeckId: null,
     copyTargetDeckId: null,
     deckEditOpen: false,
+    deckEditError: null,
+    deckEditNonce: 0,
     deckDeleteOpen: false,
 
     viewTopicId: null,
@@ -380,28 +406,26 @@ export function DeckDetailScreen({
     }
   }
 
-  async function handleDeckUpdate(data: {
-    name: string;
-    description: string;
-    visibility?: 'personal' | 'group';
-    groupIds?: string[];
-  }) {
+  async function handleDeckUpdate(data: ContentFormValues) {
     if (!data.name.trim()) {
       toast.error(t('name_required'));
       return;
     }
-    setD((prev) => ({ ...prev, deckEditOpen: false }));
+    setD((prev) => ({ ...prev, deckEditError: null }));
     try {
       await updateDeck.mutateAsync({
         id: deckId,
-        name: data.name,
+        ...data,
         description: data.description || undefined,
-        visibility: data.visibility,
-        groupIds: data.visibility === 'group' ? data.groupIds : [],
       });
+      // Close only after the save lands: a refusal must keep the dialog and the edit.
+      setD((prev) => ({ ...prev, deckEditOpen: false }));
       toast.success(t('deck_updated'));
-    } catch {
-      toast.error(t('save_failed'));
+    } catch (error) {
+      setD((prev) => ({
+        ...prev,
+        deckEditError: saveFailureMessage(error, t('deck_save_failed'), tErr),
+      }));
     }
   }
 
@@ -551,10 +575,16 @@ export function DeckDetailScreen({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key !== 'n') return;
+      // The same guard as the global and session handlers: the key belongs to the user's typing,
+      // to a widget behind a modifier, or to an open dialog. `?` opens the shortcuts list, and `n`
+      // must not open the create-card dialog behind it.
+      if (isIgnorableKeyEvent(e) || isTypingTarget(document.activeElement) || overlayOpen()) return;
+      if (e.key !== DECK_NEW_CARD_KEY) return;
       if (
-        !permission('deck.update', { createdBy: currentDeck?.created_by }) ||
+        !permission('deck.update', {
+          createdBy: currentDeck?.created_by,
+          orgId: currentDeck?.organization_id,
+        }) ||
         !permission('flashcard.create', { createdBy: user?.id })
       )
         return;
@@ -564,7 +594,7 @@ export function DeckDetailScreen({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentDeck?.created_by, user?.id, permission]);
+  }, [currentDeck?.created_by, currentDeck?.organization_id, user?.id, permission]);
 
   if (deckError || (!deckLoading && !currentDeck)) {
     return (
@@ -594,19 +624,29 @@ export function DeckDetailScreen({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {permission('deck.update', { createdBy: currentDeck?.created_by }) && (
+              {permission('deck.update', {
+                createdBy: currentDeck?.created_by,
+                orgId: currentDeck?.organization_id,
+              }) && (
                 <DropdownMenuItem
                   onClick={() =>
                     setD((prev) => ({
                       ...prev,
                       deckEditOpen: true,
+                      deckEditError: null,
+                      // Reopening inside the exit animation keeps the body mounted; the new
+                      // key makes it seed from this open.
+                      deckEditNonce: prev.deckEditNonce + 1,
                     }))
                   }
                 >
                   <Pencil className="h-4 w-4 mr-2" /> {t('menu_edit')}
                 </DropdownMenuItem>
               )}
-              {permission('deck.update', { createdBy: currentDeck?.created_by }) && (
+              {permission('deck.update', {
+                createdBy: currentDeck?.created_by,
+                orgId: currentDeck?.organization_id,
+              }) && (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={() => setImportOpen(true)}>
@@ -633,7 +673,10 @@ export function DeckDetailScreen({
               >
                 <FileDown className="h-4 w-4 mr-2" /> {t('common_export')}
               </DropdownMenuItem>
-              {permission('deck.delete', { createdBy: currentDeck?.created_by }) && (
+              {permission('deck.delete', {
+                createdBy: currentDeck?.created_by,
+                orgId: currentDeck?.organization_id,
+              }) && (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
@@ -738,10 +781,15 @@ export function DeckDetailScreen({
           setSortOrder(so);
         }}
         topics={topics}
-        canGenerate={permission('deck.update', { createdBy: currentDeck?.created_by })}
+        canGenerate={permission('deck.update', {
+          createdBy: currentDeck?.created_by,
+          orgId: currentDeck?.organization_id,
+        })}
         canAddCard={
-          permission('deck.update', { createdBy: currentDeck?.created_by }) &&
-          permission('flashcard.create', { createdBy: user?.id })
+          permission('deck.update', {
+            createdBy: currentDeck?.created_by,
+            orgId: currentDeck?.organization_id,
+          }) && permission('flashcard.create', { createdBy: user?.id })
         }
         onGenerate={() => router.push(aiHref)}
         onCreateNew={() => setD((prev) => ({ ...prev, createCardOpen: true }))}
@@ -751,27 +799,17 @@ export function DeckDetailScreen({
       <h3 className="text-lg font-semibold max-sm:block hidden">{t('flashcards_section')}</h3>
 
       {selection.isSelecting && flashcards.length > 0 && (
-        <div className="flex items-center gap-2 py-1">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              allSelected
-                ? selection.handleDeselectAll()
-                : selection.handleSelectAll(flashcards.map((fc) => fc.id))
-            }
-          >
-            <CheckCheck className="mr-1.5 h-4 w-4" />
-            {allSelected ? t('deselect_all') : t('select_all')}
-          </Button>
-          <span className="text-sm text-muted-foreground">
-            {t('n_selected', { count: selection.selectedIds.size })}
-          </span>
-        </div>
+        <SelectAllRow
+          t={t}
+          selectedCount={selection.selectedIds.size}
+          total={flashcards.length}
+          onSelectAll={() => selection.handleSelectAll(flashcards.map((fc) => fc.id))}
+          onDeselectAll={selection.handleDeselectAll}
+        />
       )}
 
       <PageGrid
-        isLoading={false}
+        isLoading={flashcardsLoading}
         skeleton={
           <Card className="group relative sm:min-h-28 max-sm:py-0">
             <div className="sm:hidden px-3 py-2.5">
@@ -810,11 +848,18 @@ export function DeckDetailScreen({
         isFetchingNextPage={isFetchingNextPage}
         loadMoreRef={loadMoreRef}
         isEmpty={flashcards.length === 0}
+        isError={flashcardsError}
+        onRetry={() => refetchFlashcards()}
+        emptyView={emptyView}
+        onClearFilters={clearFilters}
+        noResultsSubject={t('no_results_subject')}
         emptyIcon={<Layers className="h-10 w-10 text-muted-foreground" />}
         emptyTitle={t('no_flashcards')}
         emptyAction={
-          permission('deck.update', { createdBy: currentDeck?.created_by }) &&
-          permission('flashcard.create', { createdBy: user?.id }) ? (
+          permission('deck.update', {
+            createdBy: currentDeck?.created_by,
+            orgId: currentDeck?.organization_id,
+          }) && permission('flashcard.create', { createdBy: user?.id }) ? (
             <Button
               variant="outline"
               size="sm"
@@ -830,8 +875,14 @@ export function DeckDetailScreen({
           <FlashcardCard
             key={fc.id}
             fc={fc}
-            canUpdate={permission('flashcard.update', { createdBy: fc.created_by })}
-            canDelete={permission('flashcard.delete', { createdBy: fc.created_by })}
+            canUpdate={permission('flashcard.update', {
+              createdBy: fc.created_by,
+              orgId: currentDeck?.organization_id,
+            })}
+            canDelete={permission('flashcard.delete', {
+              createdBy: fc.created_by,
+              orgId: currentDeck?.organization_id,
+            })}
             topics={topics}
             t={t}
             selected={selection.selectedIds.has(fc.id)}
@@ -855,17 +906,29 @@ export function DeckDetailScreen({
         const canBulkTopics =
           selectedFlashcards.length > 0 &&
           selectedFlashcards.every((fc) =>
-            permission('flashcard.update', { createdBy: fc.created_by }),
+            permission('flashcard.update', {
+              createdBy: fc.created_by,
+              orgId: currentDeck?.organization_id,
+            }),
           );
         const canBulkDelete =
           selectedFlashcards.length > 0 &&
           selectedFlashcards.every((fc) =>
-            permission('flashcard.delete', { createdBy: fc.created_by }),
+            permission('flashcard.delete', {
+              createdBy: fc.created_by,
+              orgId: currentDeck?.organization_id,
+            }),
           );
         const canBulkMove =
-          permission('deck.update', { createdBy: currentDeck?.created_by }) &&
+          permission('deck.update', {
+            createdBy: currentDeck?.created_by,
+            orgId: currentDeck?.organization_id,
+          }) &&
           selectedFlashcards.every((fc) =>
-            permission('flashcard.update', { createdBy: fc.created_by }),
+            permission('flashcard.update', {
+              createdBy: fc.created_by,
+              orgId: currentDeck?.organization_id,
+            }),
           );
         return (
           <BulkActionBar
@@ -969,8 +1032,10 @@ export function DeckDetailScreen({
         <div className="sm:hidden">
           <SpeedDial
             items={[
-              ...(permission('deck.update', { createdBy: currentDeck?.created_by }) &&
-              permission('flashcard.create', { createdBy: user?.id })
+              ...(permission('deck.update', {
+                createdBy: currentDeck?.created_by,
+                orgId: currentDeck?.organization_id,
+              }) && permission('flashcard.create', { createdBy: user?.id })
                 ? [
                     {
                       icon: Plus,
@@ -979,7 +1044,7 @@ export function DeckDetailScreen({
                     },
                   ]
                 : []),
-              ...(feature('ai.chat')
+              ...(entitlement('ai.chat')
                 ? [
                     {
                       icon: Sparkles,

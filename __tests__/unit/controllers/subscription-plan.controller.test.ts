@@ -41,11 +41,6 @@ describe('SubscriptionPlanController', () => {
       const response = await controller.listPublic();
       expect(response.success).toBe(true);
     });
-    it('returns plans filtered by account type', async () => {
-      mockService.listActive.mockResolvedValueOnce({ success: true, data: [] });
-      await controller.listPublic('student');
-      expect(mockService.listActive).toHaveBeenCalledWith('student');
-    });
     it('returns error on failure', async () => {
       mockService.listActive.mockResolvedValueOnce({ success: false, error: 'INTERNAL_SERVER' });
       const response = await controller.listPublic();
@@ -55,7 +50,7 @@ describe('SubscriptionPlanController', () => {
 
   describe('getMyPlan', () => {
     it('returns my plan', async () => {
-      mockService.getMyPlan.mockResolvedValueOnce({ success: true, data: { key: 'base' } });
+      mockService.getMyPlan.mockResolvedValueOnce({ success: true, data: { key: 'free' } });
       const response = await controller.getMyPlan(mockCtx);
       expect(response.success).toBe(true);
     });
@@ -68,9 +63,11 @@ describe('SubscriptionPlanController', () => {
 
   describe('getByKey', () => {
     it('returns plan by key', async () => {
-      mockService.getByKey.mockResolvedValueOnce({ success: true, data: { key: 'base' } });
-      const response = await controller.getByKey('base');
+      mockService.getByKey.mockResolvedValueOnce({ success: true, data: { key: 'free' } });
+      const response = await controller.getByKey('free');
       expect(response.success).toBe(true);
+      expect(mockService.getByKey).toHaveBeenCalledWith('free');
+      expect(response.data).toEqual({ key: 'free' });
     });
     it('returns error on failure', async () => {
       mockService.getByKey.mockResolvedValueOnce({ success: false, error: 'NOT_FOUND' });

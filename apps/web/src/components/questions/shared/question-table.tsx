@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import type { useTranslations } from 'next-intl';
 import { ReportQuestionDialog } from '@/components/question-reports/report-question-dialog';
+import { NoResultsState } from '@/components/shared/empty-state';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 
 interface QuestionTableProps {
@@ -42,7 +43,13 @@ interface QuestionTableProps {
   page: number;
   pageSize: number;
   onPageChange: (page: number) => void;
+  /** The text in the box; it echoes every keystroke as typed. */
   search: string;
+  /**
+   * The search the rows answer, not the text in the box: the parent debounces, so this lags
+   * `search` and the empty view must be judged by it.
+   */
+  appliedSearch: string;
   onSearchChange: (value: string) => void;
   typeFilter: string;
   onTypeFilterChange: (value: string) => void;
@@ -94,6 +101,7 @@ export function QuestionTable({
   pageSize,
   onPageChange,
   search,
+  appliedSearch,
   onSearchChange,
   typeFilter,
   onTypeFilterChange,
@@ -114,9 +122,12 @@ export function QuestionTable({
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   // One rule for every list (#666): a filter that hid every row says so, and never reuses the
   // "nothing here yet, create the first one" copy — not even the read-only variant of it.
+  // The rows answer the parent's debounced value, not the text in the box, so the empty view is
+  // judged by that value: after a reset the box clears at once and the applied search is still
+  // the old one until the parent's debounce lands.
   const emptyView = resolveListEmptyView({
     visibleCount: questions.length,
-    query: search,
+    query: appliedSearch,
     activeFilters: typeFilter === 'all' ? 0 : 1,
   });
 
@@ -126,6 +137,11 @@ export function QuestionTable({
     } else {
       onSortChange(field, 'asc');
     }
+  }
+
+  function clearFilters() {
+    onSearchChange('');
+    onTypeFilterChange('all');
   }
 
   if (isLoading) {
@@ -277,10 +293,19 @@ export function QuestionTable({
             )}
             {!isError && questions.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                  {emptyView.kind === 'no-results'
-                    ? t('no_results')
-                    : (emptyText ?? t('no_questions'))}
+                <TableCell colSpan={5} className="p-0">
+                  {emptyView.kind === 'no-results' ? (
+                    <NoResultsState
+                      query={emptyView.query}
+                      subject={t('no_results_subject')}
+                      onClear={clearFilters}
+                      compact
+                    />
+                  ) : (
+                    <p className="py-8 text-center text-muted-foreground">
+                      {emptyText ?? t('no_questions')}
+                    </p>
+                  )}
                 </TableCell>
               </TableRow>
             )}

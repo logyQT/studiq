@@ -44,6 +44,27 @@ export function seedQuizAnswers(
 }
 
 /**
+ * The take page's photo list from the photos the attempt already has (#1544). Only an open
+ * question shows photos. The upload does not keep the file's name, so `nameOf` gives each one
+ * a name by its number within the question, from 1.
+ */
+export function seedQuizPhotos(
+  questions: DraftQuestion[],
+  images: Record<string, string[] | undefined> | undefined,
+  nameOf: (position: number) => string,
+): Record<string, Array<{ url: string; name: string }>> {
+  const seeded: Record<string, Array<{ url: string; name: string }>> = {};
+
+  for (const question of questions) {
+    const urls = question.type === 'open' ? (images?.[question.id] ?? []) : [];
+    if (urls.length === 0) continue;
+    seeded[question.id] = urls.map((url, index) => ({ url, name: nameOf(index + 1) }));
+  }
+
+  return seeded;
+}
+
+/**
  * Build the wire payload for both autosave and submit from the local state.
  * Iterates the questions so an unknown id can never be sent, and emits exactly
  * one entry per question: an explicit `skipped` replaces a dropped entry, which
@@ -60,4 +81,21 @@ export function toSaveAnswersPayload(
       ? { questionId: question.id, textAnswer: value }
       : { questionId: question.id, selectedAnswerId: value };
   });
+}
+
+/**
+ * Positions (from 0) of the questions with no answer: no selected option, or no text beyond
+ * whitespace. An attached photo also answers a question.
+ *
+ * This differs from `toSaveAnswersPayload` on a photo with no text: that payload marks the
+ * question skipped, because the photo is stored by its own upload, not by the submission.
+ */
+export function unansweredIndexes(
+  questions: DraftQuestion[],
+  answers: Record<string, string | undefined>,
+  photos: Record<string, readonly unknown[] | undefined> = {},
+): number[] {
+  return questions.flatMap((question, index) =>
+    answers[question.id]?.trim() || photos[question.id]?.length ? [] : [index],
+  );
 }

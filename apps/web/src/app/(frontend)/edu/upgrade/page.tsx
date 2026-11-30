@@ -1,54 +1,37 @@
 'use client';
 
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
-import { Loader2 } from 'lucide-react';
-import { useTranslations } from 'next-intl';
-import { PlanCard } from '@/app/(frontend)/pricing/_components/pricing-content';
+import { UpgradePlans } from '@/components/billing/upgrade-plans';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
+import { useManagerRedirect } from '@/hooks/use-manager-redirect';
 
 export default function EduUpgradePage() {
-  const ut = useTranslations('UpgradePage');
-  const pt = useTranslations('PricingPage');
+  const isManager = useManagerRedirect('/manage');
   const { user } = useAuth();
 
-  const { data: plans, isLoading } = useApiQuery<PlanInfo[]>({
-    queryKey: ['subscription-plans', 'active', 'educator'],
-    url: '/api/v1/subscription-plans?for=educator',
-  });
-
-  // The effective plan (the seat plan of a seated teacher), the same one the plan page shows (#270).
+  // The badge keeps the effective plan (the seat plan of a seated teacher, #179);
+  // the action gating asks the personal plan, which is the one these rows sell.
   const { data: currentPlan } = useApiQuery<PlanInfo>({
     queryKey: ['me', 'plan'],
     url: '/api/v1/me/plan',
-    enabled: !!user,
+    enabled: !!user && !isManager,
   });
+  const { data: personalPlan, isSuccess: personalLoaded } = useApiQuery<PlanInfo>({
+    queryKey: ['me', 'personal-plan'],
+    url: '/api/v1/me/personal-plan',
+    enabled: !!user && !isManager,
+  });
+  const hasActivePlan = personalLoaded ? personalPlan.priceMonthly > 0 : null;
+
+  if (isManager) return null;
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">{ut('title')}</h1>
-        <p className="text-muted-foreground mt-1">{ut('subtitle')}</p>
-      </div>
-
-      {isLoading ? (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="size-6 animate-spin text-muted-foreground" />
-        </div>
-      ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {(plans ?? []).map((plan) => (
-            <PlanCard
-              key={plan.key}
-              plan={plan}
-              isCurrentPlan={currentPlan?.key === plan.key}
-              user={user}
-              t={pt}
-              accountType="educator"
-            />
-          ))}
-        </div>
-      )}
-    </div>
+    <UpgradePlans
+      scope="personal"
+      currentPlanKey={currentPlan?.key}
+      hasActivePlan={hasActivePlan}
+      billingHref="/edu/billing"
+    />
   );
 }

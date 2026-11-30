@@ -40,7 +40,9 @@ as an action.
    status reports the branch's default stack, so the probes would target the wrong DB.
    `NEXT_PUBLIC_SUPABASE_URL` must be that `API_URL` and `SUPABASE_DB_URL` (when set)
    must be that `DB_URL`; `qa/env.json` overrides the environment, so a QA worktree
-   silently points at the shared `:54421`.
+   silently points at the shared `:54421`. That override is deliberate when the owner
+   created it with `bun run env:share --write` (one app, many agents) — a pointer you did
+   not just copy is stale, and `bun run env:doctor` names it.
 2. **Point the app and the seeder at that stack before building.** `NEXT_PUBLIC_*`
    values are baked in at build time, and the seeder reads root `.env.local`
    (with `qa/env.json` overriding the URL) as its input. Set
@@ -49,7 +51,8 @@ as an action.
    still targets shared QA, seeded users cannot authenticate against the app's
    database and probes hit the wrong database.
 3. **Production build, dedicated stack.** Build the app from the repo root with
-   `bun run build`, then start it with
+   `bun run env:build` (a bare `bun run build` has no grant and exits 6), then
+   start it with
    `cd apps/web && bunx next start -p 3020`. `next dev` behaves differently
    (middleware, source maps, error surfaces) and findings do not transfer.
 4. **Seed your own tenants.** Seed with

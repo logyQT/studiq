@@ -15,6 +15,7 @@ node_modules/
 
 # next.js
 .next/
+apps/web/.next.failed-*/
 apps/web/.next-build-backup-*/
 /out/
 
@@ -57,6 +58,7 @@ test-results
 # dev artifacts
 .dev/
 .worktrees
+.spin-base
 
 # e2e seeder output
 __tests__/e2e/.seed/

@@ -12,6 +12,12 @@ export interface QuizScoreSummaryAttempt {
   isAssignment: boolean;
   startedAt: string;
   questions: readonly { type: string }[];
+  /**
+   * The attempt's served auto-graded denominator. The review supplies it when a seal withholds
+   * questions, because `questions` then holds only the visible items (#1209). Without it the
+   * count is derived from `questions`, exactly as before.
+   */
+  gradableCount?: number;
 }
 
 /**
@@ -62,7 +68,10 @@ export function QuizScoreSummary({
   variant = 'card',
 }: QuizScoreSummaryProps) {
   const openCount = attempt.questions.filter((question) => question.type === 'open').length;
-  const gradableCount = attempt.questions.length - openCount;
+  // `openCount` is the visible one: a held item is absent from `questions`. The payload supplies
+  // the served denominator when a seal withheld an item, so the headline divides by what the
+  // attempt was actually scored on; without it the count is derived from `questions`, as before.
+  const gradableCount = attempt.gradableCount ?? attempt.questions.length - openCount;
   const assignmentTotal = attempt.totalPoints || attempt.totalQuestions;
   const assignmentPercentage =
     assignmentTotal > 0 ? Math.round((attempt.score / assignmentTotal) * 100) : 0;

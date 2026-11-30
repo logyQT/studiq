@@ -21,21 +21,24 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * settings, flags, plans or platform rows) — the plan catalogue is only read.
  *
  * Walk observation (shared app, pl): `/manage/settings` matches the case exactly.
- * The „Logo” section renders the lock card „Własny branding — Ulepsz plan, aby
- * uzyskać dostęp do własnego brandingu” with a „Zobacz plany” button; the upload
+ * The „Logo” section renders the lock card „Własny branding — Własny branding jest
+ * dostępny w planie Campus.” with a „Zobacz plany” button; the upload
  * control, the „Kolor marki” picker and the file input are not rendered at all.
- * „Zobacz plany” goes to `/pricing` (the plan-type chooser), whose „Organizacja”
- * card leads to `/pricing/org`, where Hub/Campus list „Własny branding” and the
- * current Launch card does not. The API enforces the same `branding` gate: a
- * `PUT /api/v1/organization/:id` carrying `brandColor` and a logo upload both
- * return 403 FORBIDDEN, and the org row keeps `brand_color`/`logo_url` null.
+ * „Zobacz plany” goes to the organization ladder of `/pricing`
+ * (`/pricing?audience=organization`), which lists Launch / Team / Hub / Campus:
+ * branding is the Campus feature, so the comparison tabulates the student and
+ * group caps and a branding row that only Campus carries. The API enforces the
+ * same `branding` gate: a `PUT
+ * /api/v1/organization/:id` carrying `brandColor` and a logo upload both return
+ * 403 FORBIDDEN, and the org row keeps `brand_color`/`logo_url` null.
  *
  * Asserted behaviour (the case's expected result):
  * - Instead of the upload control, the „Logo” section shows the branded lock
  *   card with the upgrade copy; there is no brand-colour field.
- * - „Zobacz plany” leads to `/pricing`.
+ * - „Zobacz plany” leads to the organization plans.
  * - Adjacent: the plan feature set (`branding` absent on Launch) and the API
- *   gate agree with the UI, and the upgrade catalogue actually offers branding.
+ *   gate agree with the UI, and the organization ladder's reason to upgrade is
+ *   capacity and the cumulative features, with branding on Campus only.
  */
 
 const CASE = 'MGR-SET-01';
@@ -43,25 +46,27 @@ const CASE = 'MGR-SET-01';
 const SETTINGS_PATH = '/manage/settings';
 const ORG_API = (orgId: string) => `/api/v1/organization/${orgId}`;
 const LOGO_API = (orgId: string) => `/api/v1/organization/${orgId}/logo`;
-const PLANS_API = '/api/v1/subscription-plans?for=manager';
+const PLANS_API = '/api/v1/subscription-plans?scope=organization';
 
 const COPY = {
   pageTitle: 'Ustawienia',
   profileCard: 'Profil uczelni',
   logoLabel: 'Logo',
   lockedTitle: 'Własny branding',
-  lockedDescription: 'Ulepsz plan, aby uzyskać dostęp do własnego brandingu',
+  lockedDescription: 'Własny branding jest dostępny w planie Campus.',
   lockedCta: 'Zobacz plany',
   uploadLogo: 'Wgraj logo',
   noLogo: 'Brak logo',
   brandColorLabel: 'Kolor marki',
-  currentPlan: 'Obecny Plan',
-  pricingHeading: 'Wybierz Swój Plan',
+  currentPlan: 'Twój plan',
+  pricingHeading: 'Wybierz swój plan',
   brandingFeature: 'Własny branding',
+  studentsLimit: 'Maks. studentów',
+  groupsLimit: 'Maks. grup',
 } as const;
 
-interface FeatureSet {
-  features: string[];
+interface EntitlementSet {
+  entitlements: string[];
 }
 
 interface PlanInfo {
@@ -93,11 +98,9 @@ function profileCard(page: Page) {
     .filter({ has: page.getByText(COPY.profileCard, { exact: true }) });
 }
 
-/** A plan card on the organization catalogue, matched by its title. */
-function planCard(page: Page, planName: string) {
-  return page.locator('[data-slot="card"]').filter({
-    has: page.locator('[data-slot="card-title"]', { hasText: planName }),
-  });
+/** A plan row of the organization ladder, addressed by its `h3` handle. */
+function planRow(page: Page, planKey: string) {
+  return page.locator('#pricing-plans li').filter({ has: page.locator(`h3#${planKey}`) });
 }
 
 test.describe('@case:MGR-SET-01 @area:MGR @prio:P2 branding plan gate', () => {
@@ -158,16 +161,20 @@ test.describe('@case:MGR-SET-01 @area:MGR @prio:P2 branding plan gate', () => {
     const plans = await getData<PlanInfo[]>(page, PLANS_API);
     const launchPlan = plans.find((candidate) => candidate.key === 'launch');
     if (!launchPlan) throw new Error('plan catalogue has no launch plan');
+    // The badge names every layer of the union; this manager's personal `free`
+    // layer follows the org plan, so the org layer is asserted as a substring.
     await expect(
       page
         .locator('[data-slot="card"]')
         .filter({ has: page.getByText('Subskrypcja', { exact: true }) })
-        .getByText(launchPlan.name, { exact: true }),
-    ).toBeVisible();
+        .locator('[data-plan-union]'),
+    ).toContainText(launchPlan.name);
 
     // The UI state comes from the same session's entitlement data, not a pin.
-    const features = await getData<FeatureSet>(page, '/api/v1/features/me');
-    expect(features.features, 'branding must be absent on Launch').not.toContain('branding');
+    const entitlements = await getData<EntitlementSet>(page, '/api/v1/me/entitlements');
+    expect(entitlements.entitlements, 'branding must be absent on Launch').not.toContain(
+      'branding',
+    );
     const plan = await getData<PlanInfo>(page, '/api/v1/me/plan');
     expect(plan.key, 'the seeded organization plan').toBe('launch');
     expect(plan.features, 'Launch does not include branding').not.toContain('branding');
@@ -192,35 +199,51 @@ test.describe('@case:MGR-SET-01 @area:MGR @prio:P2 branding plan gate', () => {
     expect(afterWrites.brand_color, 'the rejected colour must not be stored').toBeNull();
     expect(afterWrites.logo_url, 'the rejected logo must not be stored').toBeNull();
 
-    // --- Step 2: „Zobacz plany” leads to /pricing ---------------------------
+    // --- Step 2: „Zobacz plany” leads to the organization ladder -----------
     await profile.getByRole('button', { name: COPY.lockedCta, exact: true }).click();
-    await expect(page).toHaveURL(/\/pricing$/, { timeout: 20_000 });
+    await expect(page).toHaveURL(/\/pricing\?audience=organization$/, { timeout: 20_000 });
     await expect(
       page.getByRole('heading', { level: 1, name: COPY.pricingHeading, exact: true }),
     ).toBeVisible();
+    await expect(
+      page.getByRole('heading', { level: 2, name: 'Dla organizacji', exact: true }),
+    ).toBeVisible();
 
-    // The catalogue is the upgrade path the lock promises: its organization
-    // card lists the plans and marks this org's current plan on /pricing/org.
-    await page.locator('a[href="/pricing/org"]').first().click();
-    await expect(page).toHaveURL(/\/pricing\/org$/, { timeout: 20_000 });
-    const currentPlanCard = planCard(page, launchPlan.name);
-    await expect(currentPlanCard).toHaveCount(1);
-    await expect(currentPlanCard.getByText(COPY.currentPlan, { exact: true })).toBeVisible();
+    // The catalogue is the upgrade path the lock promises: the ladder lists the
+    // plans and marks this org's current plan.
+    const currentPlanRow = planRow(page, launchPlan.key);
+    await expect(currentPlanRow).toHaveCount(1);
+    await expect(currentPlanRow.getByText(COPY.currentPlan, { exact: true })).toBeVisible();
 
-    const entitled = plans.filter((candidate) => candidate.features.includes('branding'));
-    expect(entitled.length, 'the catalogue offers at least one plan with branding').toBeGreaterThan(
-      0,
-    );
-    for (const candidate of entitled) {
-      const card = planCard(page, candidate.name);
-      await expect(card, `plan card ${candidate.name}`).toHaveCount(1);
+    // The organization ladder is four tiers; branding is Campus-only, so it is a
+    // comparison row while Launch withholds it.
+    const ladderRows = page.locator('#pricing-plans li');
+    await expect(ladderRows, 'Launch / Team / Hub / Campus').toHaveCount(4);
+    expect(plans.map((candidate) => candidate.key).toSorted()).toEqual([
+      'campus',
+      'hub',
+      'launch',
+      'team',
+    ]);
+    expect(
+      plans
+        .filter((candidate) => candidate.features.includes('branding'))
+        .map((candidate) => candidate.key),
+      'branding is the Campus tier',
+    ).toEqual(['campus']);
+    await expect(
+      page.getByRole('rowheader', { name: COPY.brandingFeature, exact: true }),
+      'branding compares the tiers',
+    ).toHaveCount(1);
+
+    // The comparison tabs the capacity that separates the tiers: students and
+    // groups are the reason to move up.
+    for (const label of [COPY.studentsLimit, COPY.groupsLimit]) {
       await expect(
-        card.getByText(COPY.brandingFeature, { exact: true }),
-        `${candidate.name} lists branding`,
-      ).toBeVisible();
+        page.getByRole('rowheader', { name: label, exact: true }),
+        `${label} is a comparison row`,
+      ).toHaveCount(1);
     }
-    // Launch really lacks the entitlement — the lock is not a UI-only label.
-    await expect(currentPlanCard.getByText(COPY.brandingFeature, { exact: true })).toHaveCount(0);
 
     expect(pageErrors, 'uncaught page errors').toEqual([]);
   });

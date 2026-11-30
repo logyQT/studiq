@@ -20,9 +20,9 @@ vi.mock('@studiq/server/controllers/organization.controller', () => ({
   },
 }));
 
-const requireFeatureMock = vi.fn<(...args: unknown[]) => unknown>();
-vi.mock('@studiq/server/lib/features', () => ({
-  requireFeature: (...args: unknown[]) => requireFeatureMock(...args),
+const requireEntitlementMock = vi.fn<(...args: unknown[]) => unknown>();
+vi.mock('@studiq/server/lib/entitlements', () => ({
+  requireEntitlement: (...args: unknown[]) => requireEntitlementMock(...args),
 }));
 
 let mockCtx: Record<string, unknown>;
@@ -72,6 +72,7 @@ beforeEach(() => {
     accountType: 'MANAGER',
     activeOrgId: 'org-1',
     orgRoleId: 'role-1',
+    permissionScopes: { 'org.settings.manage': 'organization' },
   };
   // Default: the org exists and has no logo yet, so the cleanup is a no-op.
   getByIdMock.mockResolvedValue({
@@ -170,7 +171,7 @@ describe('POST /api/v1/organization/[id]/logo (#273)', () => {
     expect(await res.json()).toEqual({ success: true, data: { id: 'org-1', logoUrl: url } });
   });
 
-  it('requires the branding feature before uploading', async () => {
+  it('requires the branding entitlement before uploading', async () => {
     uploadToBucketMock.mockResolvedValue({ url: 'https://storage.test/org-logos/org-1/x.png' });
     updateMock.mockResolvedValue({ success: true, statusCode: 200, data: { id: 'org-1' } });
 
@@ -179,10 +180,28 @@ describe('POST /api/v1/organization/[id]/logo (#273)', () => {
       params,
     );
 
-    expect(requireFeatureMock).toHaveBeenCalledWith(mockCtx, 'branding');
-    expect(firstRecorded(requireFeatureMock.mock.invocationCallOrder)).toBeLessThan(
+    expect(requireEntitlementMock).toHaveBeenCalledWith(mockCtx, 'branding');
+    expect(firstRecorded(requireEntitlementMock.mock.invocationCallOrder)).toBeLessThan(
       firstRecorded(uploadToBucketMock.mock.invocationCallOrder),
     );
+  });
+
+  it('refuses a caller without org.settings.manage before the upload', async () => {
+    mockCtx = { ...mockCtx, permissionScopes: {} };
+
+    // withAuth is stubbed in this file (it returns the handler's result), so the
+    // controller's gate surfaces as the AppError it is; the real wrapper maps it
+    // to the 403 asserted in the integration suite.
+    await expect(
+      POST(
+        fakeRequest(() => Promise.resolve(imageFormData())),
+        params,
+      ),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN', statusCode: 403 });
+
+    expect(requireEntitlementMock).not.toHaveBeenCalled();
+    expect(uploadToBucketMock).not.toHaveBeenCalled();
+    expect(updateMock).not.toHaveBeenCalled();
   });
 });
 

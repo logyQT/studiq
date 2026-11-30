@@ -23,6 +23,7 @@ const managerCtx: RequestContext = {
   userId: 'u-9',
   accountType: AccountType.MANAGER,
   activeOrgId: 'org-1',
+  permissionScopes: { 'org.billing.manage': 'organization' },
 };
 
 function createGateway(driver: 'mock' | 'stripe' = 'stripe'): PaymentGateway {
@@ -46,7 +47,8 @@ function createRepository(
 ): StripeBillingRepository {
   return asJson<StripeBillingRepository>({
     getPlan: vi.fn(),
-    isOrgAdmin: vi.fn().mockResolvedValue(success(true)),
+    canManageBilling: vi.fn().mockResolvedValue(success(true)),
+    planIsAssignedToOrg: vi.fn().mockResolvedValue(success(true)),
     findCustomer: vi.fn(),
     insertCustomer: vi.fn(),
     getCustomerDetails: vi.fn(),
@@ -79,13 +81,12 @@ describe('BillingService.reconcileCheckout', () => {
       owner: { type: 'user', userId: 'u-1', accountType: AccountType.STUDENT },
       sessionId: 'cs_1',
     });
-    expect(repository.isOrgAdmin).not.toHaveBeenCalled();
+    expect(repository.canManageBilling).not.toHaveBeenCalled();
   });
 
-  it('re-checks org admin before reconciling an organization session', async () => {
+  it('requires org.billing.manage before reconciling an organization session', async () => {
     await service.reconcileCheckout(managerCtx, 'cs_org');
 
-    expect(repository.isOrgAdmin).toHaveBeenCalledWith('org-1', 'u-9');
     expect(gateway.reconcileCheckout).toHaveBeenCalledWith({
       owner: { type: 'org', orgId: 'org-1', userId: 'u-9', accountType: AccountType.MANAGER },
       sessionId: 'cs_org',
@@ -95,29 +96,21 @@ describe('BillingService.reconcileCheckout', () => {
   it('falls back to the personal owner when a manager has no active org', async () => {
     await service.reconcileCheckout({ ...managerCtx, activeOrgId: null }, 'cs_1');
 
-    expect(repository.isOrgAdmin).not.toHaveBeenCalled();
+    expect(repository.canManageBilling).not.toHaveBeenCalled();
     expect(gateway.reconcileCheckout).toHaveBeenCalledWith({
       owner: { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
       sessionId: 'cs_1',
     });
   });
 
-  it('refuses a non-admin organization caller', async () => {
-    vi.mocked(repository.isOrgAdmin).mockResolvedValueOnce(success(false));
+  it('resolves a caller without org.billing.manage to the personal owner, never the org one', async () => {
+    const memberCtx: RequestContext = { ...managerCtx, permissionScopes: {} };
 
-    await expect(service.reconcileCheckout(managerCtx, 'cs_org')).resolves.toEqual({
-      success: false,
-      error: 'FORBIDDEN',
-    });
-    expect(gateway.reconcileCheckout).not.toHaveBeenCalled();
-  });
+    await service.reconcileCheckout(memberCtx, 'cs_1');
 
-  it('propagates an org membership read failure', async () => {
-    vi.mocked(repository.isOrgAdmin).mockResolvedValueOnce(failure('INTERNAL_SERVER'));
-
-    await expect(service.reconcileCheckout(managerCtx, 'cs_org')).resolves.toEqual({
-      success: false,
-      error: 'INTERNAL_SERVER',
+    expect(gateway.reconcileCheckout).toHaveBeenCalledWith({
+      owner: { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      sessionId: 'cs_1',
     });
   });
 
@@ -130,7 +123,7 @@ describe('BillingService.reconcileCheckout', () => {
     });
   });
 
-  it('reports NOT_FOUND for the mock driver without an org admin lookup', async () => {
+  it('reports NOT_FOUND for the mock driver', async () => {
     gateway = createGateway('mock');
     service = new BillingService(gateway, repository);
 
@@ -138,6 +131,18 @@ describe('BillingService.reconcileCheckout', () => {
       success: false,
       error: 'NOT_FOUND',
     });
-    expect(repository.isOrgAdmin).not.toHaveBeenCalled();
+    expect(repository.canManageBilling).not.toHaveBeenCalled();
+  });
+
+  it('answers NOT_FOUND on the mock driver for a caller without org.billing.manage (personal owner, no provider action)', async () => {
+    gateway = createGateway('mock');
+    service = new BillingService(gateway, repository);
+    const memberCtx: RequestContext = { ...managerCtx, permissionScopes: {} };
+
+    await expect(service.reconcileCheckout(memberCtx, 'cs_1')).resolves.toEqual({
+      success: false,
+      error: 'NOT_FOUND',
+    });
+    expect(gateway.reconcileCheckout).not.toHaveBeenCalled();
   });
 });

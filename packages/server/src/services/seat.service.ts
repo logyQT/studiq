@@ -1,5 +1,8 @@
-import type { RequestContext } from '@studiq/authz';
+import { type RequestContext, SALES_CHANNEL_SEAT_POOL } from '@studiq/authz';
+import { warn as logWarn } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
+import { getPaymentGateway } from '@studiq/server/lib/payment/payment-gateway.factory';
+import type { PaymentDriver } from '@studiq/server/lib/payment/payment-gateway';
 import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -14,46 +17,6 @@ import {
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ZodIssue } from 'zod';
 import type { Database } from '../types/database';
-
-/**
- * Maps plan_key → compatible account tier. Used for role-aware seat
- * assignment: a teacher (educator tier) should only get educator-tier seats,
- * a student (student tier) should only get student-tier seats, etc.
- */
-const PLAN_TIER_MAP: Record<string, string> = {
-  base: 'student',
-  spark: 'student',
-  ace: 'student',
-  pro: 'student',
-  lite: 'educator',
-  guide: 'educator',
-  creator: 'educator',
-  master: 'educator',
-  launch: 'manager',
-  team: 'manager',
-  hub: 'manager',
-  campus: 'manager',
-};
-
-/**
- * Maps org role name → compatible account tier.
- */
-const ROLE_TIER_MAP: Record<string, string> = {
-  admin: 'manager',
-  teacher: 'educator',
-  member: 'student',
-};
-
-/**
- * A to-one embed (`org_roles!inner(name)`) is typed as an object, but the wire
- * can deliver a one-element array for it (the guard `stripe-repository.ts` uses
- * for the same relation on `org_members`). Read both shapes, because
- * `undefined` here would skip the tier check (#1068).
- */
-function embeddedRoleName(value: { name: string } | { name: string }[]): string | null {
-  const related = Array.isArray(value) ? value[0] : value;
-  return related?.name ?? null;
-}
 
 /**
  * The table's `total >= assigned` check. PostgREST reports a check violation as
@@ -72,8 +35,24 @@ function totalTooSmallDetails(): ZodIssue[] {
   return [{ code: 'custom', message: ValidationErrorCode.TOO_SMALL, path: ['total'] }];
 }
 
+/** One pool's API shape, as every pool read/write returns it. */
+type PoolResult = ServiceResult<{ id: string; planKey: string; total: number; assigned: number }>;
+
+/** The API shape of one pool row, shared by every read/write path below. */
+function poolResult(data: { id: string; plan_key: string; total: number; assigned: number }) {
+  return { id: data.id, planKey: data.plan_key, total: data.total, assigned: data.assigned };
+}
+
 export class SeatService {
-  constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
+  constructor(
+    private clientFactory: () => Promise<SupabaseClient<Database>>,
+    /**
+     * Resolved lazily: constructing the Stripe gateway at import time would
+     * make `next build` require production provider secrets. A direct pool write
+     * is a development/QA affordance, refused whenever the real provider bills.
+     */
+    private readonly paymentDriver: () => PaymentDriver = () => getPaymentGateway().driver,
+  ) {}
 
   async listPools(
     ctx: RequestContext,
@@ -85,6 +64,11 @@ export class SeatService {
       .from('org_seat_pools')
       .select('id, plan_key, total, assigned')
       .eq('organization_id', ctx.activeOrgId)
+      // A cancelled pool keeps its row as history: `total = 0` with no
+      // assignments grants nothing and is not current state (#1511 PR3). The
+      // page's "already purchased" lock keys on this read, so hiding the row is
+      // what makes the tier buyable again.
+      .or('total.neq.0,assigned.neq.0')
       .order('plan_key');
 
     if (error) return toDbFailure(error);
@@ -99,23 +83,51 @@ export class SeatService {
     );
   }
 
-  async addPool(
-    ctx: RequestContext,
-    input: CreatePoolInput,
-  ): Promise<ServiceResult<{ id: string; planKey: string; total: number; assigned: number }>> {
+  async addPool(ctx: RequestContext, input: CreatePoolInput): Promise<PoolResult> {
+    // A direct write creates a paid pool without a provider charge. That is a
+    // mock/service-role affordance only: with Stripe the manager must buy the
+    // seats through checkout (#1511 §4.1 step 6).
+    if (this.paymentDriver() === 'stripe') {
+      logWarn('billing.pool_direct_write_refused', {
+        planKey: input.planKey,
+        userId: ctx.userId,
+      });
+      return failure('SERVICE_UNAVAILABLE');
+    }
+
+    // The licence check is catalog truth in one query (D15/D33): the plan must
+    // exist, be active, be `scope='personal'`, be sold on the `seat_pool`
+    // channel (#1511), and every entitlement key it carries must be
+    // `seatEligible` in the live `entitlement_catalog` — a plan with no
+    // entitlements is not a licence. Refuse before writing anything, with the
+    // same field-error shape as the old tier-map refusal.
     if (!ctx.activeOrgId) return failure('FORBIDDEN');
 
-    // `assignSeat` refuses a pool whose plan has no tier, so an unmapped key
-    // here would only create a pool that can never hold a seat. Refuse it at
-    // the door with the same map: a plan sold as a seat add-on has to be mapped
-    // there before its pool can be assigned from.
-    if (!PLAN_TIER_MAP[input.planKey]) {
+    const supabase = await this.clientFactory();
+
+    const { data: plan, error: planError } = await supabase
+      .from('subscription_plans')
+      .select(
+        'key, is_active, scope, sales_channels, plan_entitlements(entitlement_key, entitlement_catalog(seat_eligible))',
+      )
+      .eq('key', input.planKey)
+      .maybeSingle();
+
+    if (planError) return toDbFailure(planError);
+
+    const entitlements = dbRows(plan?.plan_entitlements);
+    const isLicence =
+      !!plan &&
+      !!plan.is_active &&
+      plan.scope === 'personal' &&
+      plan.sales_channels.includes(SALES_CHANNEL_SEAT_POOL) &&
+      entitlements.length > 0 &&
+      entitlements.every((row) => !!dbNested(row.entitlement_catalog)?.seat_eligible);
+    if (!isLicence) {
       return failure('UNPROCESSABLE_ENTITY', [
         { code: 'custom', message: ValidationErrorCode.INVALID_INPUT, path: ['planKey'] },
       ]);
     }
-
-    const supabase = await this.clientFactory();
 
     // Upsert: if a pool for this plan already exists, increment its total.
     const { data: existing } = await supabase
@@ -146,12 +158,7 @@ export class SeatService {
       if (error) return toDbFailure(error);
       if (!data) return failure('INTERNAL_SERVER');
 
-      return success({
-        id: data.id,
-        planKey: data.plan_key,
-        total: data.total,
-        assigned: data.assigned,
-      });
+      return success(poolResult(data));
     }
 
     const { data, error } = await supabase
@@ -167,19 +174,26 @@ export class SeatService {
     if (error) return toDbFailure(error);
     if (!data) return failure('INTERNAL_SERVER');
 
-    return success({
-      id: data.id,
-      planKey: data.plan_key,
-      total: data.total,
-      assigned: data.assigned,
-    });
+    return success(poolResult(data));
   }
 
   async updatePool(
     ctx: RequestContext,
     poolId: string,
     input: UpdatePoolInput,
-  ): Promise<ServiceResult<{ id: string; planKey: string; total: number; assigned: number }>> {
+  ): Promise<PoolResult> {
+    // The same rule as `addPool`: with Stripe the paid seat count is the
+    // subscription's quantity, so a direct total write would sell seats the
+    // provider never charged for (#1511 PR3). Mock/service-role keeps the
+    // development and QA affordance.
+    if (this.paymentDriver() === 'stripe') {
+      logWarn('billing.pool_direct_write_refused', {
+        poolId,
+        userId: ctx.userId,
+      });
+      return failure('SERVICE_UNAVAILABLE');
+    }
+
     if (!ctx.activeOrgId) return failure('FORBIDDEN');
 
     const supabase = await this.clientFactory();
@@ -205,12 +219,7 @@ export class SeatService {
     }
     if (!data) return failure('NOT_FOUND');
 
-    return success({
-      id: data.id,
-      planKey: data.plan_key,
-      total: data.total,
-      assigned: data.assigned,
-    });
+    return success(poolResult(data));
   }
 
   async listAssignments(ctx: RequestContext): Promise<
@@ -282,7 +291,7 @@ export class SeatService {
 
     const supabase = await this.clientFactory();
 
-    // Verify pool belongs to active org
+    // Verify pool belongs to active org.
     const { data: pool, error: poolErr } = await supabase
       .from('org_seat_pools')
       .select('id, plan_key')
@@ -293,42 +302,21 @@ export class SeatService {
     if (poolErr) return toDbFailure(poolErr);
     if (!pool) return failure('NOT_FOUND');
 
-    // Role-aware validation: the pool's plan tier must match the member's org
-    // role tier. Every unresolvable input refuses instead of skipping the check:
-    // skipping is what let a student-tier seat reach a teacher (#1068). A plan
-    // or role without a tier has to be added to the maps above to be assignable.
-    const poolTier = PLAN_TIER_MAP[pool.plan_key];
-    if (!poolTier) return failure('BAD_REQUEST');
-
-    // Verify user exists
-    const { data: profile, error: profileErr } = await supabase
-      .from('profiles')
-      .select('email')
-      .eq('id', input.userId)
-      .maybeSingle();
-
-    if (profileErr) return toDbFailure(profileErr);
-    if (!profile) return failure('NOT_FOUND');
-
+    // A seat is a per-member licence, independent of role (#1146). The pool is
+    // offerable to any member of the organization, and only to a member: the
+    // `org_members` row is the membership proof, and the profile embed supplies
+    // the email the response returns. A non-member is `NOT_FOUND`, never a
+    // write that an unrelated user's seat row would legitimise.
     const { data: member, error: memberErr } = await supabase
       .from('org_members')
-      .select('org_roles!inner(name)')
+      .select('user_id, profiles(email)')
       .eq('organization_id', ctx.activeOrgId)
       .eq('user_id', input.userId)
       .maybeSingle();
 
     if (memberErr) return toDbFailure(memberErr);
-
-    // A target without an org membership holds no org role, so there is no tier
-    // to contradict; the seat grants nothing until they join (org features
-    // resolve through membership). Anything else resolves to a tier or refuses:
-    // an unmapped role, like an unmapped plan, is a refusal because skipping it
-    // is what let a student-tier seat reach a teacher (#1068).
-    if (member) {
-      const roleName = embeddedRoleName(member.org_roles);
-      const userTier = roleName ? ROLE_TIER_MAP[roleName] : undefined;
-      if (userTier !== poolTier) return failure('BAD_REQUEST');
-    }
+    const profile = dbNested(member?.profiles);
+    if (!member || !profile) return failure('NOT_FOUND');
 
     // Check if user already has a seat in this org (will be caught by unique constraint, but let's be explicit)
     const { data: existing } = await supabase

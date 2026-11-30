@@ -235,7 +235,6 @@ export async function cleanupOrganizationDeep(orgId: string) {
     );
   await supabase.from('groups').delete().eq('organization_id', orgId);
   if (roleIds.length > 0) {
-    await supabase.from('org_role_features').delete().in('org_role_id', roleIds);
     await supabase.from('org_role_permissions').delete().in('org_role_id', roleIds);
   }
   await supabase.from('org_roles').delete().eq('organization_id', orgId);
@@ -252,6 +251,19 @@ export async function cleanupOrganizationByName(namePrefix: string) {
   for (const org of orgs ?? []) {
     await cleanupOrganizationDeep(org.id);
   }
+}
+
+/**
+ * Moves an org to another subscription plan through the service-role
+ * `change_org_plan` RPC — the same path a real purchase takes. Fixture orgs
+ * are created on the `launch` default, which carries neither `quiz.templates`
+ * nor `stats.insights`; suites that pin permission behaviour behind those
+ * gates put their org on `hub` with this helper.
+ */
+export async function setOrgPlan(orgId: string, plan: string) {
+  const supabase = createServiceClient();
+  const { error } = await supabase.rpc('change_org_plan', { p_org_id: orgId, p_plan: plan });
+  if (error) throw new Error(`Failed to set org plan to ${plan}: ${error.message}`);
 }
 
 // ============================================================

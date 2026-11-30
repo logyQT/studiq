@@ -21,12 +21,21 @@ interface ReviewedItem {
   content: string;
   options: ReviewedOption[];
   explanation: string | null;
+  modelAnswer: string | null;
   graded: boolean;
   correct: boolean | null;
   selectedOptionId: string | null;
   textAnswer: string | null;
   teacherPoints: number | null;
   teacherFeedback: string | null;
+}
+
+/** One submitted attempt as the review index shows it (R5/R19). */
+interface ReviewedAttempt {
+  attemptId: string;
+  completedAt: string | null;
+  score: { earned: number; possible: number } | null;
+  ungradedCount: number;
 }
 
 interface AssignmentReview {
@@ -36,6 +45,7 @@ interface AssignmentReview {
   score: { earned: number; possible: number } | null;
   ungradedCount: number;
   items: ReviewedItem[];
+  attempts: ReviewedAttempt[];
 }
 
 export default function ReviewAssignmentPage() {
@@ -117,14 +127,43 @@ export default function ReviewAssignmentPage() {
             {review.score.earned} / {review.score.possible}
           </h1>
           <p className="text-muted-foreground mt-1">
-            {review.score.possible > 0
-              ? Math.round((review.score.earned / review.score.possible) * 100)
-              : 0}
-            %
+            {Math.round((review.score.earned / review.score.possible) * 100)}%
           </p>
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">{t('no_attempt')}</p>
+        // A submitted sheet of open items has no score (R16): say that, instead of claiming the
+        // student never sat the assessment.
+        <p className="text-sm text-muted-foreground">
+          {review.attemptId ? t('ungraded_only', { count: review.ungradedCount }) : t('no_attempt')}
+        </p>
+      )}
+
+      {/* A retake is its own attempt with its own score (R5/R19), so the review can be read per
+          attempt instead of only ever showing the latest one. */}
+      {review.attempts.length > 1 && (
+        <nav className="flex flex-wrap gap-2 text-sm" aria-label={t('attempts')}>
+          {review.attempts.map((attempt, index) => {
+            const isCurrent = attempt.attemptId === review.attemptId;
+            return (
+              <Link
+                key={attempt.attemptId}
+                href={`/app/assignments/${id}/review?attemptId=${attempt.attemptId}`}
+                aria-current={isCurrent ? 'page' : undefined}
+                className={`rounded-full border px-3 py-1 ${
+                  isCurrent ? 'border-foreground font-medium' : 'text-muted-foreground'
+                }`}
+              >
+                {t('attempt_n', { n: review.attempts.length - index })} ·{' '}
+                {attempt.score
+                  ? t('attempt_score', {
+                      earned: attempt.score.earned,
+                      possible: attempt.score.possible,
+                    })
+                  : t('attempt_ungraded', { count: attempt.ungradedCount })}
+              </Link>
+            );
+          })}
+        </nav>
       )}
 
       <div className="space-y-4">
@@ -211,10 +250,19 @@ export default function ReviewAssignmentPage() {
                 </div>
               )}
 
-              {item.explanation && (
+              {!isOpen && item.explanation && (
                 <div className="rounded-lg border bg-blue-50 p-3 text-sm">
                   <span className="font-medium">{t('explanation')}: </span>
                   {item.explanation}
+                </div>
+              )}
+
+              {isOpen && (
+                <div className="rounded-lg border bg-blue-50 p-3 text-sm">
+                  <span className="font-medium">{t('model_answer')}: </span>
+                  {/* A snapshot published before #1173 carries no model answer; say so rather
+                      than render an empty box (R11: the frozen item is never re-derived). */}
+                  {item.modelAnswer ?? t('model_answer_not_captured')}
                 </div>
               )}
             </div>

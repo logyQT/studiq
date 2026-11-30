@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
+import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
 
 /** The publish gate requires a close (R2/R5): a published run must be able to end. */
 const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
@@ -21,7 +22,10 @@ const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
  * for both branches of the case: `teacher` owns the content the spec creates,
  * and `teacher2` is an educator of the same organization who never creates any
  * content, so the „no problematic questions” state is reachable on every run
- * (including a retry against an already-used tenant).
+ * (including a retry against an already-used tenant). Campus carries the cumulative set
+ * and the `teacher` role resolves the whole ceiling, so `quiz.templates` (for
+ * `POST /api/v1/teacher/quizzes`) and `stats.insights` (the `/edu` group chart) come from
+ * the org plan.
  *
  * Every execution creates its own deck/cards/bank/questions/quiz/assignment
  * through the product API with a per-execution tag, and the student runs its
@@ -43,6 +47,9 @@ const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
  *    Świetna robota!” instead.
  * 6. The three links („Zobacz wszystkie testy”, „Zobacz szczegóły fiszek”,
  *    „Zobacz szczegóły pytań”) open their own pages.
+ * 7. A problematic question leads to its bank, searched down to it, from the
+ *    three teacher screens that list it (#654); the group chart on `/edu` shows
+ *    its whole „100%” tick.
  */
 
 const CASE = 'EDU-ST-02';
@@ -136,6 +143,7 @@ interface CaseContent {
   cardIds: string[];
   quizName: string;
   assignmentId: string;
+  bankId: string;
   questions: QuestionSeed[];
 }
 
@@ -220,6 +228,7 @@ async function createContent(page: Page, tenant: QaTenant, tag: string): Promise
     }>(page, 'POST', '/api/v1/questions', {
       bankId: bank.id,
       type: 'mcq',
+      explanation: FIXTURE_EXPLANATION,
       content,
       answers: [
         { content: 'tak', isCorrect: true, orderIndex: 0 },
@@ -257,6 +266,9 @@ async function createContent(page: Page, tenant: QaTenant, tag: string): Promise
     quizId: quiz.id,
     showResults: true,
     maxAttempts: ATTEMPTS,
+    // The stats need three *completed* attempts over the same three items; a fresh-sample retake
+    // would have nothing left to draw (#1174, R6), so this is the flagged same-item drill.
+    allowSameItemRetake: true,
     shuffleQuestions: false,
     shuffleAnswers: false,
   });
@@ -269,7 +281,14 @@ async function createContent(page: Page, tenant: QaTenant, tag: string): Promise
     deadline: PUBLISH_DEADLINE,
   });
 
-  return { deckName, cardIds, quizName, assignmentId: assignment.id, questions };
+  return {
+    deckName,
+    cardIds,
+    quizName,
+    assignmentId: assignment.id,
+    bankId: bank.id,
+    questions,
+  };
 }
 
 /**
@@ -367,7 +386,36 @@ async function readDifficulty(page: Page): Promise<Record<string, number>> {
 
 /** The question rows inside „Problematyczne pytania”. */
 function problematicRows(page: Page): Locator {
-  return namedCard(page, COPY.problematic).locator('div.rounded-lg.border');
+  return namedCard(page, COPY.problematic).locator('a.rounded-lg.border');
+}
+
+/**
+ * Clicks the problem question's alert on `screen` and checks that its bank opens
+ * searched down to that one question.
+ */
+async function followAlert(page: Page, screen: string, content: CaseContent): Promise<void> {
+  const [first, second, belowHalf] = content.questions;
+  if (!first || !second || !belowHalf)
+    throw new Error(`${CASE} the case quiz needs three questions`);
+
+  await page.goto(screen);
+  const alert = page
+    .locator(`main a[href^="/edu/questions/${content.bankId}?search="]`)
+    .filter({ hasText: belowHalf.content });
+  await expect(alert, `the alert on ${screen} is one link`).toHaveCount(1);
+  await alert.click();
+
+  await expect(page).toHaveURL(
+    (url) =>
+      url.pathname === `/edu/questions/${content.bankId}` &&
+      url.searchParams.get('search') === belowHalf.content,
+  );
+  await expect(page.locator(`main input[value="${belowHalf.content}"]`)).toBeVisible();
+  await expect(page.locator('main tbody tr'), 'only the searched question').toHaveCount(1);
+  await expect(page.locator('main tbody tr')).toContainText(belowHalf.content);
+  for (const healthy of [first, second]) {
+    await expect(page.getByText(healthy.content, { exact: true })).toHaveCount(0);
+  }
 }
 
 test.describe('@case:EDU-ST-02 @area:EDU @prio:P2 teacher results statistics', () => {
@@ -541,6 +589,19 @@ test.describe('@case:EDU-ST-02 @area:EDU @prio:P2 teacher results statistics', (
       await page.goBack();
       await expect(page).toHaveURL(new RegExp(`${RESULTS_PATH}$`));
     }
+
+    // 7. Every alert leads to its question, and the group chart's top tick is whole.
+    for (const screen of [RESULTS_PATH, '/edu/statistics', '/edu']) {
+      await followAlert(page, screen, content);
+    }
+    await page.goto('/edu');
+    const topTick = page.locator('main svg.recharts-surface text').filter({ hasText: /^100%$/ });
+    await expect(topTick, 'the group chart draws its 100% tick').toBeVisible();
+    const overflow = await topTick.evaluate((tick) => {
+      const chart = tick.closest('svg')!.getBoundingClientRect();
+      return chart.left - tick.getBoundingClientRect().left;
+    });
+    expect(overflow, 'pixels of the „100%” tick cut off at the left edge').toBeLessThanOrEqual(0);
 
     expect(failedRequests, 'no API request may fail during the walk').toEqual([]);
     expect(pageErrors, 'uncaught page errors during the walk').toEqual([]);

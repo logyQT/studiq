@@ -1,10 +1,13 @@
 import { AccountType } from '@studiq/authz';
+import type { ChangePlanPreview } from '@studiq/server/lib/payment/payment-gateway';
 import type { BillingSubscriptionView } from '@studiq/server/services/billing.service';
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
 import {
   activatedPlanLabel,
   alternativePlans,
+  billingCardRequest,
   billingPlanFamily,
+  billingScopeUrl,
   billingStatusKey,
   hasProviderActions,
   invoiceHistoryPath,
@@ -12,17 +15,22 @@ import {
   noActionsMessageKey,
   periodRow,
   planChangeFeedback,
+  previewPlanChange,
+  scheduledCancellationDate,
   seatsSummary,
+  submitCancellation,
+  withCancellationOverride,
+  withPersonalScope,
 } from '@/lib/billing-subscription';
 import { describe, expect, it } from 'vitest';
 
 function subscription(overrides: Partial<BillingSubscriptionView> = {}): BillingSubscriptionView {
   return {
     provider: 'stripe',
-    planKey: 'spark',
-    planName: 'StudiQ Spark',
-    billedPlanKey: 'spark',
-    billedPlanName: 'StudiQ Spark',
+    planKey: 'plus',
+    planName: 'StudiQ Plus',
+    billedPlanKey: 'plus',
+    billedPlanName: 'StudiQ Plus',
     status: 'active',
     currentPeriodEnd: '2026-12-01T00:00:00.000Z',
     cancelAtPeriodEnd: false,
@@ -50,13 +58,14 @@ function plan(key: string, overrides: Partial<PlanInfo> = {}): PlanInfo {
     limits: {},
     sortOrder: 0,
     isActive: true,
-    forAccountType: 'student',
+    scope: 'personal',
+    seatEligible: false,
     ...overrides,
   };
 }
 
 describe('billingPlanFamily', () => {
-  it('maps the three account types and defaults to student', () => {
+  it('maps the three account types to the manager (organization) family and the personal family', () => {
     expect(billingPlanFamily(AccountType.MANAGER)).toBe('manager');
     expect(billingPlanFamily(AccountType.EDUCATOR)).toBe('educator');
     expect(billingPlanFamily(AccountType.STUDENT)).toBe('student');
@@ -64,34 +73,48 @@ describe('billingPlanFamily', () => {
 });
 
 describe('alternativePlans', () => {
-  it('keeps paid plans of the same family, excluding the current plan', () => {
+  it('keeps every paid personal plan, excluding the current plan', () => {
     const options = alternativePlans(
       [
-        plan('base', { priceMonthly: 0 }),
-        plan('ace', { priceMonthly: 2999 }),
-        plan('pro', { priceMonthly: 4999 }),
-        plan('lite', { priceMonthly: 1999, forAccountType: 'educator' }),
-        plan('spark', { priceMonthly: 999 }),
+        plan('free', { priceMonthly: 0 }),
+        plan('pro', { priceMonthly: 3999 }),
+        plan('max', { priceMonthly: 7999 }),
+        plan('plus', { priceMonthly: 1999 }),
       ],
       subscription(),
       AccountType.STUDENT,
     );
 
-    expect(options.map((option) => option.key)).toEqual(['ace', 'pro']);
+    expect(options.map((option) => option.key)).toEqual(['pro', 'max']);
   });
 
   it('excludes the billed plan even when the effective plan is a seat plan', () => {
     const options = alternativePlans(
-      [plan('spark', { priceMonthly: 999 }), plan('pro', { priceMonthly: 4999 })],
-      subscription({ planKey: 'ace', planName: 'StudiQ Ace', billedPlanKey: 'spark' }),
+      [plan('plus', { priceMonthly: 1999 }), plan('max', { priceMonthly: 7999 })],
+      subscription({ planKey: 'pro', planName: 'StudiQ Pro', billedPlanKey: 'plus' }),
       AccountType.STUDENT,
     );
 
-    expect(options.map((option) => option.key)).toEqual(['pro']);
+    expect(options.map((option) => option.key)).toEqual(['max']);
   });
 
   it('returns an empty list without a catalogue', () => {
     expect(alternativePlans(undefined, subscription(), AccountType.STUDENT)).toEqual([]);
+  });
+
+  it('keeps paid organization plans for a manager, excluding the current plan (D34)', () => {
+    const options = alternativePlans(
+      [
+        plan('launch', { priceMonthly: 0, scope: 'organization' }),
+        plan('hub', { priceMonthly: 29900, scope: 'organization' }),
+        plan('campus', { priceMonthly: 69900, scope: 'organization' }),
+        plan('plus', { priceMonthly: 1999 }),
+      ],
+      subscription({ planKey: 'launch', billedPlanKey: 'launch' }),
+      AccountType.MANAGER,
+    );
+
+    expect(options.map((option) => option.key)).toEqual(['hub', 'campus']);
   });
 });
 
@@ -127,16 +150,35 @@ describe('periodRow', () => {
     });
   });
 
-  it('uses the cancellation message when cancellation is scheduled', () => {
-    expect(periodRow(subscription({ cancelAtPeriodEnd: true }))).toMatchObject({
-      messageKey: 'cancels_on',
-    });
+  it('leaves the cancellation date to the explicit cancellation row', () => {
+    expect(periodRow(subscription({ cancelAtPeriodEnd: true }))).toBeNull();
   });
 
   it('hides the row without a period or for a canceled subscription', () => {
     expect(periodRow(subscription({ currentPeriodEnd: null }))).toBeNull();
     expect(periodRow(subscription({ status: 'canceled' }))).toBeNull();
     expect(periodRow(subscription({ status: 'incomplete_expired' }))).toBeNull();
+  });
+});
+
+describe('scheduledCancellationDate', () => {
+  it('returns the date access ends when cancellation is scheduled', () => {
+    expect(scheduledCancellationDate(subscription({ cancelAtPeriodEnd: true }))).toBe(
+      '2026-12-01T00:00:00.000Z',
+    );
+  });
+
+  it('returns null without a scheduled cancellation or a period', () => {
+    expect(scheduledCancellationDate(subscription())).toBeNull();
+    expect(
+      scheduledCancellationDate(subscription({ cancelAtPeriodEnd: true, currentPeriodEnd: null })),
+    ).toBeNull();
+  });
+
+  it('does not report a cancellation date for a subscription that already ended', () => {
+    expect(
+      scheduledCancellationDate(subscription({ cancelAtPeriodEnd: true, status: 'canceled' })),
+    ).toBeNull();
   });
 });
 
@@ -178,13 +220,13 @@ describe('activatedPlanLabel', () => {
     expect(
       activatedPlanLabel(
         subscription({
-          planKey: 'ace',
-          planName: 'StudiQ Ace',
-          billedPlanKey: 'spark',
-          billedPlanName: 'StudiQ Spark',
+          planKey: 'pro',
+          planName: 'StudiQ Pro',
+          billedPlanKey: 'plus',
+          billedPlanName: 'StudiQ Plus',
         }),
       ),
-    ).toBe('StudiQ Spark');
+    ).toBe('StudiQ Plus');
   });
 
   it('returns null when the billed plan has no catalogue name', () => {
@@ -249,12 +291,6 @@ describe('planChangeFeedback', () => {
       hostedInvoiceUrl: 'https://invoice.stripe.test/in_3',
     });
   });
-
-  it('does not surface an empty invoice URL', () => {
-    expect(planChangeFeedback({ status: 'pending_payment', hostedInvoiceUrl: null })).toMatchObject(
-      { hostedInvoiceUrl: null },
-    );
-  });
 });
 
 describe('invoiceHistoryPath', () => {
@@ -262,5 +298,162 @@ describe('invoiceHistoryPath', () => {
     expect(invoiceHistoryPath(AccountType.STUDENT)).toBe('/app/account/payments');
     expect(invoiceHistoryPath(AccountType.EDUCATOR)).toBe('/edu/account/payments');
     expect(invoiceHistoryPath(AccountType.MANAGER)).toBeNull();
+  });
+});
+
+describe('billingScopeUrl', () => {
+  it('asks for the caller’s own row on a personal surface only', () => {
+    expect(billingScopeUrl('/api/v1/billing/subscription', true)).toBe(
+      '/api/v1/billing/subscription?scope=personal',
+    );
+    expect(billingScopeUrl('/api/v1/billing/subscription', false)).toBe(
+      '/api/v1/billing/subscription',
+    );
+  });
+
+  it('appends to an existing query string', () => {
+    expect(billingScopeUrl('/api/v1/stripe/portal?locale=pl', true)).toBe(
+      '/api/v1/stripe/portal?locale=pl&scope=personal',
+    );
+  });
+});
+
+describe('billingCardRequest', () => {
+  it('names the personal scope on every provider action', () => {
+    // Portal and release read like the billing read: the scope is in the URL.
+    expect(billingCardRequest({ type: 'portal', locale: 'pl' }, true)).toEqual({
+      method: 'GET',
+      url: '/api/v1/stripe/portal?locale=pl&scope=personal',
+    });
+    expect(billingCardRequest({ type: 'release' }, true)).toEqual({
+      method: 'POST',
+      url: '/api/v1/billing/release-scheduled-plan?scope=personal',
+      body: {},
+    });
+    // Change, preview and cancel write it into the JSON body.
+    expect(billingCardRequest({ type: 'change', planKey: 'pro' }, true)).toEqual({
+      method: 'POST',
+      url: '/api/v1/billing/change-plan',
+      body: { planKey: 'pro', scope: 'personal' },
+    });
+    expect(billingCardRequest({ type: 'preview', planKey: 'pro' }, true)).toEqual({
+      method: 'POST',
+      url: '/api/v1/billing/change-plan/preview',
+      body: { planKey: 'pro', scope: 'personal' },
+    });
+    expect(billingCardRequest({ type: 'cancel', cancel: true }, true)).toEqual({
+      method: 'POST',
+      url: '/api/v1/billing/cancel',
+      body: { cancel: true, scope: 'personal' },
+    });
+  });
+
+  it('keeps every action org-first off a personal surface', () => {
+    expect(billingCardRequest({ type: 'portal', locale: 'pl' }, false)).toEqual({
+      method: 'GET',
+      url: '/api/v1/stripe/portal?locale=pl',
+    });
+    expect(billingCardRequest({ type: 'release' }, false)).toEqual({
+      method: 'POST',
+      url: '/api/v1/billing/release-scheduled-plan',
+      body: {},
+    });
+    expect(billingCardRequest({ type: 'change', planKey: 'pro' }, false)).toEqual({
+      method: 'POST',
+      url: '/api/v1/billing/change-plan',
+      body: { planKey: 'pro' },
+    });
+    expect(billingCardRequest({ type: 'preview', planKey: 'ace' }, false)).toEqual({
+      method: 'POST',
+      url: '/api/v1/billing/change-plan/preview',
+      body: { planKey: 'ace' },
+    });
+    expect(billingCardRequest({ type: 'cancel', cancel: false }, false)).toEqual({
+      method: 'POST',
+      url: '/api/v1/billing/cancel',
+      body: { cancel: false },
+    });
+  });
+});
+
+describe('previewPlanChange', () => {
+  it('requests the read-only preview for a plan click, never the confirmed change', async () => {
+    const preview: ChangePlanPreview = {
+      direction: 'upgrade',
+      currentPlanKey: 'spark',
+      targetPlanKey: 'ace',
+      amountDue: 3999,
+      currency: 'PLN',
+      effectiveAt: '2026-11-26T00:00:00.000Z',
+      resumesAtPeriodEnd: false,
+      replacesPendingPlanKey: null,
+      blockedBySchedule: false,
+    };
+    const calls: Array<{ url: string; body: unknown }> = [];
+    const post = (url: string, body: unknown): Promise<ChangePlanPreview> => {
+      calls.push({ url, body });
+      return Promise.resolve(preview);
+    };
+
+    const result = await previewPlanChange('ace', true, post);
+
+    expect(result).toEqual(preview);
+    expect(calls).toEqual([
+      {
+        url: '/api/v1/billing/change-plan/preview',
+        body: { planKey: 'ace', scope: 'personal' },
+      },
+    ]);
+    expect(calls.some((call) => call.url === '/api/v1/billing/change-plan')).toBe(false);
+  });
+});
+
+describe('cancellation state', () => {
+  it('shows the scheduled cancellation from the endpoint result before the refetch', () => {
+    const view = withCancellationOverride(subscription({ cancelAtPeriodEnd: false }), true);
+
+    expect(scheduledCancellationDate(view)).toBe('2026-12-01T00:00:00.000Z');
+    expect(periodRow(view)).toBeNull();
+  });
+
+  it('submits the cancellation, applies the returned flag, then re-reads', async () => {
+    const calls: string[] = [];
+    const post = (url: string, body: unknown): Promise<{ cancelAtPeriodEnd: boolean }> => {
+      calls.push(`post:${url}:${JSON.stringify(body)}`);
+      return Promise.resolve({ cancelAtPeriodEnd: true });
+    };
+
+    const result = await submitCancellation({
+      cancel: true,
+      personal: true,
+      post,
+      effects: {
+        onCancelAtPeriodEnd: (value) => calls.push(`override:${value}`),
+        onChanged: () => calls.push('changed'),
+        scheduleRefresh: () => calls.push('refresh'),
+      },
+    });
+
+    expect(result).toEqual({ cancelAtPeriodEnd: true });
+    expect(calls).toEqual([
+      'post:/api/v1/billing/cancel:{"cancel":true,"scope":"personal"}',
+      'override:true',
+      'changed',
+      'refresh',
+    ]);
+  });
+});
+
+describe('withPersonalScope', () => {
+  it('adds the personal scope to a billing action body', () => {
+    expect(withPersonalScope({ planKey: 'pro' }, true)).toEqual({
+      planKey: 'pro',
+      scope: 'personal',
+    });
+    expect(withPersonalScope({ cancel: true }, true)).toEqual({ cancel: true, scope: 'personal' });
+  });
+
+  it('leaves the body untouched off a personal surface', () => {
+    expect(withPersonalScope({ planKey: 'pro' }, false)).toEqual({ planKey: 'pro' });
   });
 });

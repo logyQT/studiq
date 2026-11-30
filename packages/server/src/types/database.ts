@@ -1,26 +1,6 @@
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
 export type Database = {
-  graphql_public: {
-    Tables: {
-      [_ in never]: never;
-    };
-    Views: {
-      [_ in never]: never;
-    };
-    Functions: {
-      graphql: {
-        Args: { extensions?: Json; operationName?: string; query?: string; variables?: Json };
-        Returns: Json;
-      };
-    };
-    Enums: {
-      [_ in never]: never;
-    };
-    CompositeTypes: {
-      [_ in never]: never;
-    };
-  };
   public: {
     Tables: {
       assignment_answer_images: {
@@ -74,6 +54,7 @@ export type Database = {
           snapshot: Json | null;
           snapshot_key: Json | null;
           snapshot_version: number | null;
+          taught_item: boolean;
           withhold_from_review: boolean;
         };
         ComputedFields: never;
@@ -87,6 +68,7 @@ export type Database = {
           snapshot?: Json | null;
           snapshot_key?: Json | null;
           snapshot_version?: number | null;
+          taught_item?: boolean;
           withhold_from_review?: boolean;
         };
         Update: {
@@ -99,6 +81,7 @@ export type Database = {
           snapshot?: Json | null;
           snapshot_key?: Json | null;
           snapshot_version?: number | null;
+          taught_item?: boolean;
           withhold_from_review?: boolean;
         };
         Relationships: [
@@ -222,12 +205,27 @@ export type Database = {
           stripe_customer_id?: string;
           user_id?: string | null;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: 'billing_customers_organization_id_fkey';
+            columns: ['organization_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'billing_customers_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
       };
       billing_subscriptions: {
         Row: {
-          billing_cycle: string;
           billing_customer_id: string;
+          billing_cycle: string;
           cancel_at: string | null;
           cancel_at_period_end: boolean;
           canceled_at: string | null;
@@ -238,12 +236,14 @@ export type Database = {
           entitlement_applied_plan_key: string | null;
           id: string;
           last_event_created: number;
+          licence_pool_id: string | null;
           livemode: boolean;
           organization_id: string | null;
           pending_plan_key: string | null;
           plan_key: string;
           price_id: string;
           purchaser_user_id: string | null;
+          quantity: number;
           snapshot_generation: number;
           status: string;
           stripe_subscription_id: string;
@@ -252,8 +252,8 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
-          billing_cycle?: string;
           billing_customer_id: string;
+          billing_cycle?: string;
           cancel_at?: string | null;
           cancel_at_period_end?: boolean;
           canceled_at?: string | null;
@@ -264,12 +264,14 @@ export type Database = {
           entitlement_applied_plan_key?: string | null;
           id?: string;
           last_event_created?: number;
+          licence_pool_id?: string | null;
           livemode: boolean;
           organization_id?: string | null;
           pending_plan_key?: string | null;
           plan_key: string;
           price_id: string;
           purchaser_user_id?: string | null;
+          quantity?: number;
           snapshot_generation?: number;
           status: string;
           stripe_subscription_id: string;
@@ -277,8 +279,8 @@ export type Database = {
           user_id?: string | null;
         };
         Update: {
-          billing_cycle?: string;
           billing_customer_id?: string;
+          billing_cycle?: string;
           cancel_at?: string | null;
           cancel_at_period_end?: boolean;
           canceled_at?: string | null;
@@ -289,19 +291,64 @@ export type Database = {
           entitlement_applied_plan_key?: string | null;
           id?: string;
           last_event_created?: number;
+          licence_pool_id?: string | null;
           livemode?: boolean;
           organization_id?: string | null;
           pending_plan_key?: string | null;
           plan_key?: string;
           price_id?: string;
           purchaser_user_id?: string | null;
+          quantity?: number;
           snapshot_generation?: number;
           status?: string;
           stripe_subscription_id?: string;
           updated_at?: string;
           user_id?: string | null;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: 'billing_subscriptions_customer_organization_fkey';
+            columns: ['billing_customer_id', 'organization_id', 'livemode'];
+            isOneToOne: false;
+            referencedRelation: 'billing_customers';
+            referencedColumns: ['id', 'organization_id', 'livemode'];
+          },
+          {
+            foreignKeyName: 'billing_subscriptions_customer_user_fkey';
+            columns: ['billing_customer_id', 'user_id', 'livemode'];
+            isOneToOne: false;
+            referencedRelation: 'billing_customers';
+            referencedColumns: ['id', 'user_id', 'livemode'];
+          },
+          {
+            foreignKeyName: 'billing_subscriptions_licence_pool_id_fkey';
+            columns: ['licence_pool_id'];
+            isOneToOne: false;
+            referencedRelation: 'org_seat_pools';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'billing_subscriptions_organization_id_fkey';
+            columns: ['organization_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'billing_subscriptions_purchaser_user_id_fkey';
+            columns: ['purchaser_user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'billing_subscriptions_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
       };
       deck_groups: {
         Row: {
@@ -333,6 +380,73 @@ export type Database = {
             referencedColumns: ['id'];
           },
         ];
+      };
+      entitlement_catalog: {
+        Row: {
+          category: string;
+          key: string;
+          personal_portable: boolean;
+          quota_limit_key: string | null;
+          scope: string;
+          seat_eligible: boolean;
+        };
+        ComputedFields: never;
+        Insert: {
+          category: string;
+          key: string;
+          personal_portable?: boolean;
+          quota_limit_key?: string | null;
+          scope: string;
+          seat_eligible?: boolean;
+        };
+        Update: {
+          category?: string;
+          key?: string;
+          personal_portable?: boolean;
+          quota_limit_key?: string | null;
+          scope?: string;
+          seat_eligible?: boolean;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'entitlement_catalog_quota_limit_key_fkey';
+            columns: ['quota_limit_key'];
+            isOneToOne: false;
+            referencedRelation: 'limit_catalog';
+            referencedColumns: ['key'];
+          },
+        ];
+      };
+      entitlement_flags: {
+        Row: {
+          created_at: string | null;
+          description: string | null;
+          id: string;
+          is_enabled: boolean | null;
+          key: string;
+          name: string;
+          updated_at: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string | null;
+          description?: string | null;
+          id?: string;
+          is_enabled?: boolean | null;
+          key: string;
+          name: string;
+          updated_at?: string | null;
+        };
+        Update: {
+          created_at?: string | null;
+          description?: string | null;
+          id?: string;
+          is_enabled?: boolean | null;
+          key?: string;
+          name?: string;
+          updated_at?: string | null;
+        };
+        Relationships: [];
       };
       exposure_events: {
         Row: {
@@ -386,40 +500,6 @@ export type Database = {
             referencedColumns: ['id'];
           },
         ];
-      };
-      feature_flags: {
-        Row: {
-          created_at: string | null;
-          description: string | null;
-          id: string;
-          is_enabled: boolean | null;
-          key: string;
-          name: string;
-          rollout_percentage: number | null;
-          updated_at: string | null;
-        };
-        ComputedFields: never;
-        Insert: {
-          created_at?: string | null;
-          description?: string | null;
-          id?: string;
-          is_enabled?: boolean | null;
-          key: string;
-          name: string;
-          rollout_percentage?: number | null;
-          updated_at?: string | null;
-        };
-        Update: {
-          created_at?: string | null;
-          description?: string | null;
-          id?: string;
-          is_enabled?: boolean | null;
-          key?: string;
-          name?: string;
-          rollout_percentage?: number | null;
-          updated_at?: string | null;
-        };
-        Relationships: [];
       };
       flashcard_decks: {
         Row: {
@@ -543,6 +623,8 @@ export type Database = {
           last_reviewed_at: string | null;
           learning_state: string;
           learning_step: number;
+          leech_rest_until: string | null;
+          leech_stage: number;
           next_review_at: string;
           repetitions: number;
           sm2_lapse_count: number;
@@ -559,6 +641,8 @@ export type Database = {
           last_reviewed_at?: string | null;
           learning_state?: string;
           learning_step?: number;
+          leech_rest_until?: string | null;
+          leech_stage?: number;
           next_review_at?: string;
           repetitions?: number;
           sm2_lapse_count?: number;
@@ -574,6 +658,8 @@ export type Database = {
           last_reviewed_at?: string | null;
           learning_state?: string;
           learning_step?: number;
+          leech_rest_until?: string | null;
+          leech_stage?: number;
           next_review_at?: string;
           repetitions?: number;
           sm2_lapse_count?: number;
@@ -835,11 +921,13 @@ export type Database = {
           created_at: string;
           email: string;
           expires_at: string;
+          group_id: string | null;
           id: string;
           inviter_id: string | null;
           is_accepted: boolean | null;
           name: string | null;
           organization_id: string | null;
+          target_group_role: string | null;
           target_org_role_id: string;
           token: string;
         };
@@ -848,11 +936,13 @@ export type Database = {
           created_at?: string;
           email: string;
           expires_at: string;
+          group_id?: string | null;
           id?: string;
           inviter_id?: string | null;
           is_accepted?: boolean | null;
           name?: string | null;
           organization_id?: string | null;
+          target_group_role?: string | null;
           target_org_role_id: string;
           token?: string;
         };
@@ -860,15 +950,24 @@ export type Database = {
           created_at?: string;
           email?: string;
           expires_at?: string;
+          group_id?: string | null;
           id?: string;
           inviter_id?: string | null;
           is_accepted?: boolean | null;
           name?: string | null;
           organization_id?: string | null;
+          target_group_role?: string | null;
           target_org_role_id?: string;
           token?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: 'invitations_group_id_fkey';
+            columns: ['group_id'];
+            isOneToOne: false;
+            referencedRelation: 'groups';
+            referencedColumns: ['id'];
+          },
           {
             foreignKeyName: 'invitations_inviter_id_fkey';
             columns: ['inviter_id'];
@@ -892,21 +991,38 @@ export type Database = {
           },
         ];
       };
+      limit_catalog: {
+        Row: {
+          key: string;
+          scope: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          key: string;
+          scope: string;
+        };
+        Update: {
+          key?: string;
+          scope?: string;
+        };
+        Relationships: [];
+      };
       notifications: {
         Row: {
           created_at: string;
           id: string;
           organization_id: string | null;
-          payload: Json;
+          payload: NonNullable<Json>;
           read_at: string | null;
           type: string;
           user_id: string;
         };
+        ComputedFields: never;
         Insert: {
           created_at?: string;
           id?: string;
           organization_id?: string | null;
-          payload?: Json;
+          payload?: NonNullable<Json>;
           read_at?: string | null;
           type: string;
           user_id: string;
@@ -915,7 +1031,7 @@ export type Database = {
           created_at?: string;
           id?: string;
           organization_id?: string | null;
-          payload?: Json;
+          payload?: NonNullable<Json>;
           read_at?: string | null;
           type?: string;
           user_id?: string;
@@ -984,54 +1100,24 @@ export type Database = {
           },
         ];
       };
-      org_role_features: {
-        Row: {
-          feature_key: string;
-          id: string;
-          is_enabled: boolean;
-          org_role_id: string;
-        };
-        ComputedFields: never;
-        Insert: {
-          feature_key: string;
-          id?: string;
-          is_enabled?: boolean;
-          org_role_id: string;
-        };
-        Update: {
-          feature_key?: string;
-          id?: string;
-          is_enabled?: boolean;
-          org_role_id?: string;
-        };
-        Relationships: [
-          {
-            foreignKeyName: 'org_role_features_org_role_id_fkey';
-            columns: ['org_role_id'];
-            isOneToOne: false;
-            referencedRelation: 'org_roles';
-            referencedColumns: ['id'];
-          },
-        ];
-      };
       org_role_permissions: {
         Row: {
           id: string;
           org_role_id: string;
-          permission_name: string;
+          permission_key: string;
           scope: string;
         };
         ComputedFields: never;
         Insert: {
           id?: string;
           org_role_id: string;
-          permission_name: string;
+          permission_key: string;
           scope: string;
         };
         Update: {
           id?: string;
           org_role_id?: string;
-          permission_name?: string;
+          permission_key?: string;
           scope?: string;
         };
         Relationships: [
@@ -1042,12 +1128,20 @@ export type Database = {
             referencedRelation: 'org_roles';
             referencedColumns: ['id'];
           },
+          {
+            foreignKeyName: 'org_role_permissions_permission_key_fkey';
+            columns: ['permission_key'];
+            isOneToOne: false;
+            referencedRelation: 'permissions';
+            referencedColumns: ['key'];
+          },
         ];
       };
       org_roles: {
         Row: {
           description: string | null;
           display_name: string;
+          entitlement_profile: string;
           id: string;
           is_system: boolean | null;
           name: string;
@@ -1057,6 +1151,7 @@ export type Database = {
         Insert: {
           description?: string | null;
           display_name: string;
+          entitlement_profile?: string;
           id?: string;
           is_system?: boolean | null;
           name: string;
@@ -1065,6 +1160,7 @@ export type Database = {
         Update: {
           description?: string | null;
           display_name?: string;
+          entitlement_profile?: string;
           id?: string;
           is_system?: boolean | null;
           name?: string;
@@ -1160,6 +1256,13 @@ export type Database = {
             isOneToOne: false;
             referencedRelation: 'organizations';
             referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'org_seat_pools_plan_key_fkey';
+            columns: ['plan_key'];
+            isOneToOne: false;
+            referencedRelation: 'subscription_plans';
+            referencedColumns: ['key'];
           },
         ];
       };
@@ -1277,50 +1380,100 @@ export type Database = {
       };
       permissions: {
         Row: {
-          id: string;
-          name: string;
+          allowed_scopes: string[];
+          assignable: boolean;
+          category: string;
+          description: string | null;
+          key: string;
         };
         ComputedFields: never;
         Insert: {
-          id?: string;
-          name: string;
+          allowed_scopes?: string[];
+          assignable?: boolean;
+          category?: string;
+          description?: string | null;
+          key: string;
         };
         Update: {
-          id?: string;
-          name?: string;
+          allowed_scopes?: string[];
+          assignable?: boolean;
+          category?: string;
+          description?: string | null;
+          key?: string;
         };
         Relationships: [];
       };
-      plan_features: {
+      plan_assignments: {
+        Row: {
+          created_at: string;
+          organization_id: string;
+          plan_key: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          organization_id: string;
+          plan_key: string;
+        };
+        Update: {
+          created_at?: string;
+          organization_id?: string;
+          plan_key?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'plan_assignments_organization_id_fkey';
+            columns: ['organization_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'plan_assignments_plan_key_fkey';
+            columns: ['plan_key'];
+            isOneToOne: false;
+            referencedRelation: 'subscription_plans';
+            referencedColumns: ['key'];
+          },
+        ];
+      };
+      plan_entitlements: {
         Row: {
           created_at: string | null;
-          feature_key: string;
+          entitlement_key: string;
           id: string;
           plan_key: string;
         };
         ComputedFields: never;
         Insert: {
           created_at?: string | null;
-          feature_key: string;
+          entitlement_key: string;
           id?: string;
           plan_key: string;
         };
         Update: {
           created_at?: string | null;
-          feature_key?: string;
+          entitlement_key?: string;
           id?: string;
           plan_key?: string;
         };
         Relationships: [
           {
-            foreignKeyName: 'plan_features_feature_key_fkey';
-            columns: ['feature_key'];
+            foreignKeyName: 'plan_entitlements_entitlement_key_fkey';
+            columns: ['entitlement_key'];
             isOneToOne: false;
-            referencedRelation: 'feature_flags';
+            referencedRelation: 'entitlement_catalog';
             referencedColumns: ['key'];
           },
           {
-            foreignKeyName: 'plan_features_plan_key_fkey';
+            foreignKeyName: 'plan_entitlements_entitlement_key_flag_fkey';
+            columns: ['entitlement_key'];
+            isOneToOne: false;
+            referencedRelation: 'entitlement_flags';
+            referencedColumns: ['key'];
+          },
+          {
+            foreignKeyName: 'plan_entitlements_plan_key_fkey';
             columns: ['plan_key'];
             isOneToOne: false;
             referencedRelation: 'subscription_plans';
@@ -1353,6 +1506,13 @@ export type Database = {
         };
         Relationships: [
           {
+            foreignKeyName: 'plan_limits_limit_key_fkey';
+            columns: ['limit_key'];
+            isOneToOne: false;
+            referencedRelation: 'limit_catalog';
+            referencedColumns: ['key'];
+          },
+          {
             foreignKeyName: 'plan_limits_plan_key_fkey';
             columns: ['plan_key'];
             isOneToOne: false;
@@ -1363,31 +1523,34 @@ export type Database = {
       };
       profiles: {
         Row: {
+          account_type: Database['public']['Enums']['account_type'];
           created_at: string | null;
           deleted_at: string | null;
           email: string;
           full_name: string | null;
           id: string;
-          personal_plan_key: string;
+          personal_plan_key: string | null;
           purge_at: string | null;
         };
         ComputedFields: never;
         Insert: {
+          account_type?: Database['public']['Enums']['account_type'];
           created_at?: string | null;
           deleted_at?: string | null;
           email: string;
           full_name?: string | null;
           id: string;
-          personal_plan_key?: string;
+          personal_plan_key?: string | null;
           purge_at?: string | null;
         };
         Update: {
+          account_type?: Database['public']['Enums']['account_type'];
           created_at?: string | null;
           deleted_at?: string | null;
           email?: string;
           full_name?: string | null;
           id?: string;
-          personal_plan_key?: string;
+          personal_plan_key?: string | null;
           purge_at?: string | null;
         };
         Relationships: [
@@ -1662,6 +1825,7 @@ export type Database = {
           created_by: string | null;
           explanation: string | null;
           id: string;
+          model_answer: string | null;
           organization_id: string | null;
           search_vector: unknown;
           status: Database['public']['Enums']['question_status'];
@@ -1678,6 +1842,7 @@ export type Database = {
           created_by?: string | null;
           explanation?: string | null;
           id?: string;
+          model_answer?: string | null;
           organization_id?: string | null;
           search_vector?: never;
           status?: Database['public']['Enums']['question_status'];
@@ -1693,6 +1858,7 @@ export type Database = {
           created_by?: string | null;
           explanation?: string | null;
           id?: string;
+          model_answer?: string | null;
           organization_id?: string | null;
           search_vector?: never;
           status?: Database['public']['Enums']['question_status'];
@@ -1919,42 +2085,6 @@ export type Database = {
           },
         ];
       };
-      resource_permissions: {
-        Row: {
-          created_at: string | null;
-          id: string;
-          permission: string;
-          resource_id: string;
-          resource_type: string;
-          user_id: string | null;
-        };
-        ComputedFields: never;
-        Insert: {
-          created_at?: string | null;
-          id?: string;
-          permission: string;
-          resource_id: string;
-          resource_type: string;
-          user_id?: string | null;
-        };
-        Update: {
-          created_at?: string | null;
-          id?: string;
-          permission?: string;
-          resource_id?: string;
-          resource_type?: string;
-          user_id?: string | null;
-        };
-        Relationships: [
-          {
-            foreignKeyName: 'resource_permissions_user_id_fkey';
-            columns: ['user_id'];
-            isOneToOne: false;
-            referencedRelation: 'profiles';
-            referencedColumns: ['id'];
-          },
-        ];
-      };
       stripe_prices: {
         Row: {
           active: boolean;
@@ -2098,49 +2228,95 @@ export type Database = {
       };
       subscription_plans: {
         Row: {
+          billing_mode: string;
           created_at: string | null;
           currency: string;
           description: string | null;
-          for_account_type: string | null;
           id: string;
           is_active: boolean | null;
           key: string;
           name: string;
           price_monthly: number | null;
           price_yearly: number | null;
+          sales_channels: string[];
+          scope: string;
           sort_order: number | null;
           updated_at: string | null;
+          visibility: string;
         };
         ComputedFields: never;
         Insert: {
+          billing_mode?: string;
           created_at?: string | null;
           currency?: string;
           description?: string | null;
-          for_account_type?: string | null;
           id?: string;
           is_active?: boolean | null;
           key: string;
           name: string;
           price_monthly?: number | null;
           price_yearly?: number | null;
+          sales_channels?: string[];
+          scope: string;
           sort_order?: number | null;
           updated_at?: string | null;
+          visibility?: string;
         };
         Update: {
+          billing_mode?: string;
           created_at?: string | null;
           currency?: string;
           description?: string | null;
-          for_account_type?: string | null;
           id?: string;
           is_active?: boolean | null;
           key?: string;
           name?: string;
           price_monthly?: number | null;
           price_yearly?: number | null;
+          sales_channels?: string[];
+          scope?: string;
           sort_order?: number | null;
           updated_at?: string | null;
+          visibility?: string;
         };
         Relationships: [];
+      };
+      suspended_cards: {
+        Row: {
+          created_at: string;
+          flashcard_id: string;
+          reason: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          flashcard_id: string;
+          reason?: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          flashcard_id?: string;
+          reason?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'suspended_cards_flashcard_id_fkey';
+            columns: ['flashcard_id'];
+            isOneToOne: false;
+            referencedRelation: 'flashcards';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'suspended_cards_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
       };
       suspended_decks: {
         Row: {
@@ -2178,6 +2354,8 @@ export type Database = {
       };
       teacher_assignments: {
         Row: {
+          allow_same_item_retake: boolean;
+          attempt_item_count: number | null;
           closed_at: string | null;
           created_at: string | null;
           created_by: string | null;
@@ -2198,10 +2376,13 @@ export type Database = {
           time_limit_min: number | null;
           title: string;
           total_points: number;
+          unseen_only: boolean;
           updated_at: string | null;
         };
         ComputedFields: never;
         Insert: {
+          allow_same_item_retake?: boolean;
+          attempt_item_count?: number | null;
           closed_at?: string | null;
           created_at?: string | null;
           created_by?: string | null;
@@ -2222,9 +2403,12 @@ export type Database = {
           time_limit_min?: number | null;
           title: string;
           total_points?: number;
+          unseen_only?: boolean;
           updated_at?: string | null;
         };
         Update: {
+          allow_same_item_retake?: boolean;
+          attempt_item_count?: number | null;
           closed_at?: string | null;
           created_at?: string | null;
           created_by?: string | null;
@@ -2245,6 +2429,7 @@ export type Database = {
           time_limit_min?: number | null;
           title?: string;
           total_points?: number;
+          unseen_only?: boolean;
           updated_at?: string | null;
         };
         Relationships: [
@@ -2310,6 +2495,7 @@ export type Database = {
           name: string;
           organization_id: string | null;
           search_vector: unknown;
+          updated_at: string | null;
           visibility: Database['public']['Enums']['visibility_type'];
         };
         ComputedFields: never;
@@ -2320,6 +2506,7 @@ export type Database = {
           name: string;
           organization_id?: string | null;
           search_vector?: never;
+          updated_at?: string | null;
           visibility?: Database['public']['Enums']['visibility_type'];
         };
         Update: {
@@ -2329,6 +2516,7 @@ export type Database = {
           name?: string;
           organization_id?: string | null;
           search_vector?: never;
+          updated_at?: string | null;
           visibility?: Database['public']['Enums']['visibility_type'];
         };
         Relationships: [
@@ -2437,7 +2625,7 @@ export type Database = {
             foreignKeyName: 'user_feature_overrides_feature_key_fkey';
             columns: ['feature_key'];
             isOneToOne: false;
-            referencedRelation: 'feature_flags';
+            referencedRelation: 'entitlement_flags';
             referencedColumns: ['key'];
           },
           {
@@ -2495,10 +2683,17 @@ export type Database = {
     Functions: {
       accept_org_invitation: {
         Args: { p_token: string; p_user_id: string };
-        Returns: { organization_id: string; organization_name: string; org_role_id: string }[];
+        Returns: {
+          org_role_id: string;
+          organization_id: string;
+          organization_name: string;
+        }[];
       };
+      activity_stamp_client_write: { Args: Record<PropertyKey, never>; Returns: boolean };
+      actor_may_assign_org_role: { Args: { p_actor: string; p_role_id: string }; Returns: boolean };
       admin_daily_stats: { Args: { p_days?: number }; Returns: Json };
       admin_platform_stats: { Args: Record<PropertyKey, never>; Returns: Json };
+      assign_plan_to_org: { Args: { p_org_id: string; p_plan_key: string }; Returns: undefined };
       apply_entitlement_fenced: {
         Args: {
           p_event_created: number;
@@ -2510,7 +2705,6 @@ export type Database = {
         };
         Returns: boolean;
       };
-      apply_org_plan: { Args: { p_org_id: string; p_plan: string }; Returns: undefined };
       bulk_create_flashcards: {
         Args: {
           p_cards: Json;
@@ -2540,9 +2734,14 @@ export type Database = {
         };
       };
       can_assign_org_role: { Args: { p_actor: string; p_role_id: string }; Returns: boolean };
+      change_org_plan: { Args: { p_org_id: string; p_plan: string }; Returns: undefined };
       count_new_cards: {
         Args: { p_filter_type?: string; p_organization_id?: string; p_user_id: string };
         Returns: number;
+      };
+      covers_permission: {
+        Args: { p_actor: string; p_key: string; p_org: string; p_scope: string };
+        Returns: boolean;
       };
       get_accessible_flashcard_decks: {
         Args: { p_deck_id?: string; p_org_id?: string; p_user_id: string };
@@ -2667,10 +2866,7 @@ export type Database = {
         Args: { p_created_by?: string; p_organization_id?: string; p_user_id: string };
         Returns: Json;
       };
-      get_student_insights: {
-        Args: { p_days?: number; p_user_id: string };
-        Returns: Json;
-      };
+      get_student_insights: { Args: { p_days?: number; p_user_id: string }; Returns: Json };
       get_teacher_activity_feed: {
         Args: { p_limit?: number; p_organization_id: string; p_user_id: string };
         Returns: Json;
@@ -2680,18 +2876,14 @@ export type Database = {
         Returns: Json;
       };
       get_teacher_problematic_questions: {
-        Args: {
-          p_bank_id?: string | null;
-          p_organization_id?: string | null;
-          p_user_id: string;
-        };
+        Args: { p_bank_id?: string; p_organization_id?: string; p_user_id: string };
         Returns: Json;
       };
       get_teacher_stats: {
         Args: {
-          p_deck_id?: string | null;
+          p_deck_id?: string;
           p_flashcard_ids: string[];
-          p_organization_id?: string | null;
+          p_organization_id?: string;
           p_user_id: string;
         };
         Returns: Json;
@@ -2702,16 +2894,29 @@ export type Database = {
           group_id: string;
         }[];
       };
-      has_org_feature: {
-        Args: { p_actor: string; p_feature: string; p_organization_id: string };
+      has_group_permission: {
+        Args: { p_actor: string; p_group_id: string; p_permission: string };
         Returns: boolean;
       };
-      is_org_manager: { Args: { p_actor: string; p_organization_id: string }; Returns: boolean };
+      has_permission: {
+        Args: { p_actor: string; p_organization_id: string; p_permission: string };
+        Returns: boolean;
+      };
+      migrate_org_role_permission_names: { Args: Record<PropertyKey, never>; Returns: undefined };
+      org_report_recipient: { Args: { p_organization_id: string }; Returns: string };
       question_bank_counts: {
         Args: { p_bank_ids: string[] };
         Returns: {
           bank_id: string;
           question_count: number;
+        }[];
+      };
+      reserve_ai_tokens: {
+        Args: { p_day: string; p_input_tokens: number; p_limit: number; p_output_tokens: number };
+        Returns: {
+          accepted: boolean;
+          input_total: number;
+          output_total: number;
         }[];
       };
       rls_audit: {
@@ -2726,11 +2931,29 @@ export type Database = {
         }[];
       };
       rls_caller_can_assign_org_role: { Args: { p_role_id: string }; Returns: boolean };
-      rls_caller_has_org_feature: {
-        Args: { p_feature: string; p_organization_id: string };
+      rls_caller_can_read_assignment_items: { Args: { p_assignment_id: string }; Returns: boolean };
+      rls_caller_can_read_assignment_targets: {
+        Args: { p_assignment_id: string };
         Returns: boolean;
       };
-      rls_caller_is_org_manager: { Args: { p_organization_id: string }; Returns: boolean };
+      rls_caller_covers_permission: {
+        Args: { p_organization_id: string; p_permission: string; p_scope: string };
+        Returns: boolean;
+      };
+      rls_caller_has_group_permission: {
+        Args: { p_group_id: string; p_permission: string };
+        Returns: boolean;
+      };
+      rls_caller_has_permission: {
+        Args: { p_organization_id: string; p_permission: string };
+        Returns: boolean;
+      };
+      rls_caller_is_sealed_item: { Args: { p_question_id: string }; Returns: boolean };
+      rls_caller_may_assign_org_role: { Args: { p_role_id: string }; Returns: boolean };
+      rls_caller_may_set_role_permission: {
+        Args: { p_org_role_id: string; p_permission_key: string; p_scope: string };
+        Returns: boolean;
+      };
       rls_caller_org_ids: {
         Args: Record<PropertyKey, never>;
         Returns: {
@@ -2745,8 +2968,8 @@ export type Database = {
       };
       search_flashcards: {
         Args: {
-          p_organization_id?: string | null;
-          p_user_id?: string | null;
+          p_organization_id?: string;
+          p_user_id?: string;
           result_limit?: number;
           search_query: string;
         };
@@ -2759,14 +2982,17 @@ export type Database = {
           rank: number;
         }[];
       };
+      seed_system_role_permissions: { Args: { p_org_id: string }; Returns: undefined };
       submit_quiz_attempt: {
         Args: { p_answers: Json; p_attempt_id: string; p_score: number; p_user_id: string };
-        Returns: { completed_attempt_id: string }[];
+        Returns: {
+          completed_attempt_id: string;
+        }[];
       };
     };
     Enums: {
       account_type: 'student' | 'educator' | 'manager';
-      assignment_status: 'draft' | 'published';
+      assignment_status: 'draft' | 'published' | 'cancelled';
       question_status: 'open' | 'retired' | 'deleted';
       question_type:
         'mcq' | 'true_false' | 'open' | 'multi_select' | 'matching' | 'ordering' | 'fill_in_blank';
@@ -2868,7 +3094,6 @@ export type Enums<
 
 export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
-    // eslint-disable-next-line @typescript-eslint/no-redundant-type-constituents -- generated Supabase types: this schema has no composite types, so `keyof` is `never`.
     keyof DefaultSchema['CompositeTypes'] | { schema: keyof DatabaseWithoutInternals },
   CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals;
@@ -2882,13 +3107,10 @@ export type CompositeTypes<
     : never;
 
 export const Constants = {
-  graphql_public: {
-    Enums: {},
-  },
   public: {
     Enums: {
       account_type: ['student', 'educator', 'manager'],
-      assignment_status: ['draft', 'published'],
+      assignment_status: ['draft', 'published', 'cancelled'],
       question_status: ['open', 'retired', 'deleted'],
       question_type: [
         'mcq',

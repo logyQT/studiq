@@ -1,4 +1,4 @@
-# Scenario index — 188 cases
+# Scenario index — 195 cases
 
 Prerequisite ids are greppable: `grep -n "EDU-DECK-03" index.md`.
 Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** every id in its Prereqs column.
@@ -7,8 +7,8 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | ----------- | -------------- | -------------------------------------------------------------------- | ----------- | ------------------------------------------------- |
 | PUB-01      | P1 krytyczny   | Strona główna – struktura i nawigacja (niezalogowany)                | —           | PUB – Strony publiczne i nawigacja ogólna         |
 | PUB-02      | P2 ważny       | Strona „Funkcje” (/features)                                         | —           | PUB – Strony publiczne i nawigacja ogólna         |
-| PUB-03      | P1 krytyczny   | Strona „Cennik” (/pricing) – kafelki typów kont                      | —           | PUB – Strony publiczne i nawigacja ogólna         |
-| PUB-04      | P2 ważny       | Podstrona planów (/pricing/student) – karty planów                   | —           | PUB – Strony publiczne i nawigacja ogólna         |
+| PUB-03      | P1 krytyczny   | Strona „Cennik” (/pricing) – przełącznik odbiorcy                    | —           | PUB – Strony publiczne i nawigacja ogólna         |
+| PUB-04      | P2 ważny       | Cennik dla osoby indywidualnej – plany, porównanie i FAQ             | —           | PUB – Strony publiczne i nawigacja ogólna         |
 | PUB-05      | P3 kosmetyczny | Strona Kontakt (/contact)                                            | —           | PUB – Strony publiczne i nawigacja ogólna         |
 | PUB-06      | P3 kosmetyczny | Polityka prywatności i Regulamin                                     | —           | PUB – Strony publiczne i nawigacja ogólna         |
 | PUB-07      | P2 ważny       | Strona 404 (niezalogowany)                                           | —           | PUB – Strony publiczne i nawigacja ogólna         |
@@ -32,6 +32,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | AUT-17      | P1 krytyczny   | Nauczyciel → trasy innych ról                                        | —           | AUT – Uwierzytelnianie i sesja                    |
 | AUT-18      | P1 krytyczny   | Manager → trasy innych ról                                           | —           | AUT – Uwierzytelnianie i sesja                    |
 | AUT-19      | P1 krytyczny   | API bez sesji i z niewłaściwą rolą                                   | —           | AUT – Uwierzytelnianie i sesja                    |
+| AUT-20      | P1 krytyczny   | Zakładka /manage jako członek organizacji (bez dostępu)              | —           | AUT – Uwierzytelnianie i sesja                    |
 | ONB-01      | P2 ważny       | Nauczyciel bez organizacji → /setup                                  | —           | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-02      | P1 krytyczny   | Utworzenie klasy (bez zaproszeń)                                     | ONB-01      | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-03      | P2 ważny       | Dołączenie nauczyciela do istniejącej organizacji kodem              | —           | ONB – Onboarding, organizacje i zaproszenia       |
@@ -93,6 +94,8 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | STU-51      | P2 ważny       | Zmiana hasła w koncie                                                | —           | STU – Panel studenta (/app)                       |
 | STU-52      | P3 kosmetyczny | Historia płatności                                                   | —           | STU – Panel studenta (/app)                       |
 | STU-53      | P3 kosmetyczny | Powiadomienia (centrum powiadomień w nagłówku)                       | —           | STU – Panel studenta (/app)                       |
+| STU-54      | P2 ważny       | Statystyki – część diagnostyczna bez planu (karta planu, 403)        | —           | STU – Panel studenta (/app)                       |
+| STU-55      | P2 ważny       | Statystyki – część diagnostyczna z planem osobistym pro              | —           | STU – Panel studenta (/app)                       |
 | EDU-01      | P2 ważny       | Pulpit nauczyciela (/edu)                                            | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-02      | P2 ważny       | Menu boczne nauczyciela                                              | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-DECK-01 | P2 ważny       | Hub fiszek (/edu/flashcards)                                         | —           | EDU – Panel nauczyciela (/edu)                    |
@@ -101,6 +104,8 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | EDU-DECK-04 | P2 ważny       | Fiszki w talii nauczyciela – CRUD                                    | EDU-DECK-02 | EDU – Panel nauczyciela (/edu)                    |
 | EDU-DECK-05 | P2 ważny       | Przycisk „Twórz z Agentem” (AI)                                      | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-DECK-06 | P2 ważny       | Statystyki fiszek (/edu/flashcards/stats)                            | —           | EDU – Panel nauczyciela (/edu)                    |
+| EDU-DECK-07 | P1 krytyczny   | Udostępnienie talii grupie daje tylko odczyt                         | —           | EDU – Panel nauczyciela (/edu)                    |
+| EDU-DECK-08 | P2 ważny       | Powód pustej listy w talii: filtr, brak fiszek, błąd                 | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-TOP-01  | P2 ważny       | Tematy nauczyciela – CRUD i widoczność                               | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-Q-01    | P2 ważny       | Utworzenie banku dla grupy                                           | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-Q-02    | P1 krytyczny   | Pytanie wielokrotnego wyboru                                         | —           | EDU – Panel nauczyciela (/edu)                    |
@@ -113,6 +118,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | EDU-QZ-03   | P2 ważny       | Zmiana kolejności i punktów pytań                                    | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-QZ-04   | P2 ważny       | Autozapis i zapis ręczny                                             | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-QZ-05   | P2 ważny       | Utworzenie kartkówki z quizu                                         | —           | EDU – Panel nauczyciela (/edu)                    |
+| EDU-QZ-06   | P2 ważny       | Biblioteka testów zablokowana na planie launch (karta planu, 403)    | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-ASG-01  | P1 krytyczny   | Utworzenie kartkówki (formularz)                                     | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-ASG-02  | P2 ważny       | Dodawanie pytań – ręczny wybór                                       | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-ASG-03  | P2 ważny       | Dodawanie pytań – losowanie                                          | —           | EDU – Panel nauczyciela (/edu)                    |
@@ -123,6 +129,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | EDU-ASG-08  | P1 krytyczny   | Ocena odpowiedzi ucznia (per uczeń)                                  | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-ASG-09  | P2 ważny       | Eksport odpowiedzi                                                   | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-ASG-10  | P2 ważny       | Wydruk kartkówki i klucz odpowiedzi                                  | —           | EDU – Panel nauczyciela (/edu)                    |
+| EDU-ASG-11  | P2 ważny       | Kartkówka kolegi z klasy, której uczę                                | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-GRP-01  | P2 ważny       | Lista i tworzenie grup                                               | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-GRP-02  | P2 ważny       | Zarządzanie członkami grupy                                          | EDU-GRP-01  | EDU – Panel nauczyciela (/edu)                    |
 | EDU-GRP-03  | P2 ważny       | Edycja i usuwanie grupy                                              | —           | EDU – Panel nauczyciela (/edu)                    |
@@ -148,8 +155,8 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | MGR-INV-04  | P2 ważny       | Akceptacja zaproszenia dla istniejącego użytkownika                  | —           | MGR – Panel managera organizacji (/manage)        |
 | MGR-GRP-01  | P1 krytyczny   | Lista, tworzenie, edycja i usuwanie grup                             | —           | MGR – Panel managera organizacji (/manage)        |
 | MGR-GRP-02  | P2 ważny       | Członkowie grupy – przypisywanie                                     | —           | MGR – Panel managera organizacji (/manage)        |
-| MGR-ROL-01  | P2 ważny       | Tworzenie roli – plan bez role.builder (Launch)                      | —           | MGR – Panel managera organizacji (/manage)        |
-| MGR-ROL-02  | P2 ważny       | Tworzenie i edycja roli – plan z role.builder                        | BIL-04      | MGR – Panel managera organizacji (/manage)        |
+| MGR-ROL-01  | P2 ważny       | Tworzenie roli – bramka uprawnienia org.role.manage                  | —           | MGR – Panel managera organizacji (/manage)        |
+| MGR-ROL-02  | P2 ważny       | Tworzenie i edycja roli – uprawnienie org.role.manage                | —           | MGR – Panel managera organizacji (/manage)        |
 | MGR-ROL-03  | P2 ważny       | Edytor uprawnień roli                                                | —           | MGR – Panel managera organizacji (/manage)        |
 | MGR-ROL-04  | P1 krytyczny   | Usuwanie ról – ograniczenia                                          | —           | MGR – Panel managera organizacji (/manage)        |
 | MGR-SEAT-01 | P2 ważny       | Zakup miejsc (symulacja)                                             | —           | MGR – Panel managera organizacji (/manage)        |
@@ -199,8 +206,8 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 - PUB – Strony publiczne i nawigacja ogólna — 8 cases
 - AUT – Uwierzytelnianie i sesja — 19 cases
 - ONB – Onboarding, organizacje i zaproszenia — 10 cases
-- STU – Panel studenta (/app) — 51 cases
-- EDU – Panel nauczyciela (/edu) — 41 cases
+- STU – Panel studenta (/app) — 53 cases
+- EDU – Panel nauczyciela (/edu) — 42 cases
 - MGR – Panel managera organizacji (/manage) — 28 cases
 - BIL – Plany, rozliczenia i płatność (symulowana) — 6 cases
 - LIM – Funkcje (feature flags) i limity planów — 4 cases

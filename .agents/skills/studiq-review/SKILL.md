@@ -47,7 +47,7 @@ Read title, body, linked issue, commit messages and labels. Review in a
 
 ```bash
 scripts/spin review/pr-<n>
-cd ../studiq-worktrees/review/pr-<n>
+cd ../review-pr-<n>
 bun install --frozen-lockfile   # fresh worktree: hooks/typecheck need deps
 git fetch origin pull/<n>/head
 git checkout -B review/pr-<n> FETCH_HEAD
@@ -68,6 +68,8 @@ Write `C1..Cn`, one per promise a reader could falsify:
 
 Keep claims behavioural ("a teacher can publish a quiz to one group only"), not
 structural ("adds a service"); structural claims need a code check, not QA.
+**"This is now pinned / covered / tested" is a behavioural claim**, and it implies
+its own check: the regression must turn the named test red.
 
 ## Step 3 — Verify each claim in three places
 
@@ -81,8 +83,29 @@ rg -n "withAuth|routeRules|Permission\.|usePermission|feature\(" <paths>
 Check the shape a StudiQ change must keep: route → controller → model → service,
 `withAuth()` on every non-public API route, `routeRules` for a new UI route,
 `Permission` + `accessibleFilter`/RLS for data scoping, `usePermission`/
-`useFeature` for UI gating, keys in **both** `pl.json` and `en.json`, migration in
-`supabase/migrations/` + `supabase/schemas/` for new tables.
+`useEntitlement` for UI gating, keys in **both** `pl.json` and `en.json`, a migration in
+`supabase/migrations/` for every schema change.
+
+**If the PR claims a fix is pinned, prove the pin.** In the review worktree, on a
+clean tree:
+
+```bash
+bun run mutate -- --file <source> --find "<the guarded line>" --replace "<the regression>" \
+  --test <test file> --name "<exact test title>"
+```
+
+`KILLED` is the evidence; `SURVIVED` is a finding ("tests added" is not evidence);
+`ERROR` is never proof — fix the command before judging the PR. A `-t` title that
+matches nothing is `ERROR`, not a survivor. The tool re-runs a killed test
+unmutated, so a test that is red without the mutation comes back as `ERROR`; a
+**periodic** flake can still read as a kill, so a kill you cannot reproduce is
+not evidence. Method and recipes: `.agents/skills/mutation-gate/SKILL.md`.
+
+For a **Playwright claim** (`__tests__/e2e/`, `__tests__/qa/`) the driver is
+different: `bun run mutate` refuses a spec, and the spec needs a rebuilt app —
+run the mutation loop in `.agents/skills/studiq-qa-case/SKILL.md` Step 5 instead
+(`env:down` → `env:build` → `env:serve` → `env:run -- bun run test:qa …`, then
+restore and confirm green). Same recipes, same judgement, one method.
 
 **Docs** — every factual statement must match the repo: `AGENTS.md`, `docs/`,
 `docs/decisions/`, `README.md`, `qa/`, command tables in `package.json`,
@@ -171,6 +194,7 @@ bun run env:status --json         # APP_URL, stackId, health — the agent contr
 ```
 
 - `bun run review:static -- --changed origin/main` → exit ≠ 0 is a finding; cite the rule id. Only oxlint is diff-scoped: the ast-grep rules scan the whole tree, so a hit outside the PR's files is the repo's ratchet — check `git diff` before citing it against the change.
+- `bun run mutate -- --file … --find … --replace … --test … --name "…"` → `KILLED` / `SURVIVED` / `ERROR` for one mutation, on a clean tree (Step 3).
 
 Never run `env:dev`/`next dev` (human-only) or bare `bun test`. A green suite on a
 broken app is a `FAIL` whose finding names the gap (a service test mocking the
@@ -193,7 +217,7 @@ make a user-visible claim `PASS`.
 | --- | --- | --- |
 | Account type & role | student/educator/manager on their own surface and on another's route; no cross-role data or 404/500 instead of a redirect | AUT-15…AUT-19 |
 | Org isolation | switch active org (`POST /api/v1/me/orgs/switch`); no rows from the other org; nullable-org personal content still visible | SEC-02, SEC-04, ONB-07 |
-| Plan & feature gates | gated action hidden or `402 FEATURE_REQUIRES_UPGRADE`; limit hit → `USAGE_LIMIT_EXCEEDED`; flags from `/api/v1/features/me` | LIM-02, LIM-04, LIM-05, STU-45 |
+| Plan & feature gates | gated action hidden or `402 FEATURE_REQUIRES_UPGRADE`; limit hit → `USAGE_LIMIT_EXCEEDED`; flags from `/api/v1/me/entitlements` | LIM-02, LIM-04, LIM-05, STU-45 |
 | Permissions, deep links, API | direct URL and direct `curl` with a lower role; `withAuth` on every non-public route; IDOR on another user's id; RLS on new tables | SEC-01, SEC-05, SEC-08, SEC-13 |
 | Empty / loading / error / offline | brand-new account with no content; slow/failed request; network off → message, not a blank screen | NFR-06, NFR-07 |
 | i18n PL/EN | key present in both catalogues, no hard-coded copy, no raw key; switch locale without reload losing state | NFR-01, NFR-02 |

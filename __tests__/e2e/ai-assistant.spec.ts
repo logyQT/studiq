@@ -14,15 +14,17 @@ async function login(page: Page, email: string, landing: RegExp) {
   await page.getByLabel(t('LoginPage.email_label')).fill(email);
   await page.getByLabel(t('LoginPage.password_label')).fill(PASSWORD);
   await page.getByRole('button', { name: t('LoginPage.login_button') }).click();
-  await page.waitForURL(landing);
+  // The landing chain (document → /dashboard → orgs/permissions → area) outlives
+  // Playwright's 6 s default.
+  await page.waitForURL(landing, { timeout: 15_000 });
 }
 
 /** Live entitlement, so the spec documents both states without hardcoding a seed. */
 async function aiChatEntitled(page: Page): Promise<boolean> {
-  const res = await page.request.get('/api/v1/features/me');
+  const res = await page.request.get('/api/v1/me/entitlements');
   expect(res.status()).toBe(200);
-  const { features } = (await json<{ data: { features: string[] } }>(res)).data;
-  return features.includes('ai.chat');
+  const { entitlements } = (await json<{ data: { entitlements: string[] } }>(res)).data;
+  return entitlements.includes('ai.chat');
 }
 
 /**
@@ -154,12 +156,14 @@ test.describe('AI assistant routes (#134)', () => {
 
     // Derive the expectation from the live entitlement instead of the seed, so the
     // test stays valid whether or not the fixture account has ai.chat.
-    const featuresResponse = await page.request.get('/api/v1/features/me');
-    expect(featuresResponse.status()).toBe(200);
-    const { features } = (await json<{ data: { features: string[] } }>(featuresResponse)).data;
+    const entitlementsResponse = await page.request.get('/api/v1/me/entitlements');
+    expect(entitlementsResponse.status()).toBe(200);
+    const { entitlements } = (
+      await json<{ data: { entitlements: string[] } }>(entitlementsResponse)
+    ).data;
 
     const aiNav = page.getByRole('link', { name: t('DashboardLayout.ai_chat') });
-    if (features.includes('ai.chat')) {
+    if (entitlements.includes('ai.chat')) {
       await expect(aiNav).toHaveCount(1);
       await aiNav.click();
       await page.waitForURL(/\/edu\/ai$/);
@@ -174,8 +178,10 @@ test.describe('AI assistant routes (#134)', () => {
     await expect(
       page.getByRole('link', { name: t('DashboardLayout.manage_overview') }),
     ).toBeVisible();
-    // Manager AI is denied by the `/api/v1/ai/*` account-type guard, so the entry
-    // that pointed at the never-existing `/manage/ai` is gone rather than dead.
+    // The `/api/v1/ai/*` routes are gated on the `ai.chat` entitlement, not the
+    // account type (ADR-0015 §7), and this seed manager resolves none (org
+    // `launch`, personal `solo`), so the entry that pointed at the
+    // never-existing `/manage/ai` is gone rather than dead.
     await expect(page.locator('a[href="/manage/ai"]')).toHaveCount(0);
   });
 });
@@ -188,7 +194,7 @@ test.describe('AI assistant routes (#134)', () => {
 test.describe('AI assistant plan gate (#375)', () => {
   test('base-plan student sees the locked state, not a silent 429', async ({ page }) => {
     await login(page, STUDENT_EMAIL, /\/app/);
-    // Seed fixture: personal `base`, active org WSB Merito (`launch`) → no ai.chat.
+    // Seed fixture: personal `free`, active org WSB Merito (`launch`) → no ai.chat.
     expect(await aiChatEntitled(page), 'fixture account must not have ai.chat').toBe(false);
 
     const aiRequests: string[] = [];
@@ -286,10 +292,15 @@ test.describe('AI assistant deck context (#386)', () => {
   test('deck toolbar keeps the dashboard and forwards deckId', async ({ page }) => {
     await login(page, STUDENT_EMAIL, /\/app/);
 
-    const featuresResponse = await page.request.get('/api/v1/features/me');
-    expect(featuresResponse.status()).toBe(200);
-    const { features } = (await json<{ data: { features: string[] } }>(featuresResponse)).data;
-    test.skip(!features.includes('ai.chat'), 'ai.chat is not entitled for this fixture account');
+    const entitlementsResponse = await page.request.get('/api/v1/me/entitlements');
+    expect(entitlementsResponse.status()).toBe(200);
+    const { entitlements } = (
+      await json<{ data: { entitlements: string[] } }>(entitlementsResponse)
+    ).data;
+    test.skip(
+      !entitlements.includes('ai.chat'),
+      'ai.chat is not entitled for this fixture account',
+    );
 
     await page.goto(`/app/flashcards/${STUDENT_DECK_ID}`);
     await page.getByRole('button', { name: t('AppFlashcardDeckViewPage.generate') }).click();
@@ -301,10 +312,15 @@ test.describe('AI assistant deck context (#386)', () => {
   test('educator deck toolbar links to /edu/ai instead of /app/ai', async ({ page }) => {
     await login(page, TEACHER_EMAIL, /\/edu/);
 
-    const featuresResponse = await page.request.get('/api/v1/features/me');
-    expect(featuresResponse.status()).toBe(200);
-    const { features } = (await json<{ data: { features: string[] } }>(featuresResponse)).data;
-    test.skip(!features.includes('ai.chat'), 'ai.chat is not entitled for this fixture account');
+    const entitlementsResponse = await page.request.get('/api/v1/me/entitlements');
+    expect(entitlementsResponse.status()).toBe(200);
+    const { entitlements } = (
+      await json<{ data: { entitlements: string[] } }>(entitlementsResponse)
+    ).data;
+    test.skip(
+      !entitlements.includes('ai.chat'),
+      'ai.chat is not entitled for this fixture account',
+    );
 
     await page.goto(`/edu/flashcards/${TEACHER_DECK_ID}`);
     await page.getByRole('button', { name: t('EduDeckViewPage.generate') }).click();

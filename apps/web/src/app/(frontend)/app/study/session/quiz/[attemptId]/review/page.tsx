@@ -11,6 +11,7 @@ import { questionReviewLabels, scoreSummaryLabels } from '@/components/quiz/quiz
 import { QuizQuestionReview } from '@/components/quiz/quiz-question-review';
 import { QuizScoreSummary } from '@/components/quiz/quiz-score-summary';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
+import { HeldNotice } from '@/components/shared/held-notice';
 import { apiGet } from '@/lib/api';
 
 interface Question {
@@ -29,6 +30,8 @@ interface AttemptDetails {
   total_points: number | null;
   /** Non-null only for assignment attempts, whose open answers a teacher grades. */
   assignment_id: string | null;
+  /** Durable marker: stays true after the assignment is deleted and nulls `assignment_id`. */
+  is_assignment_attempt: boolean;
   config: {
     questionTypes?: string[];
     questionCount?: number;
@@ -36,6 +39,12 @@ interface AttemptDetails {
   started_at: string;
   completed_at: string | null;
   questions: Question[];
+  /** Present only when an assessment holds some of this practice attempt's items (R14). */
+  heldCount?: number;
+  /** The latest close among the holding windows; `null` reads "until released". */
+  heldUntil?: string | null;
+  /** The served auto-graded denominator, present with the held notice when items are withheld. */
+  gradable_questions?: number;
   answers: Record<
     string,
     { selected_answer_id: string | null; text_answer: string | null; is_correct: boolean }
@@ -68,7 +77,9 @@ export default function QuizReviewPage() {
   if (!attempt)
     return <EntityNotFound titleKey="attempt_not_found" descriptionKey="attempt_not_found_desc" />;
 
-  const isAssignment = attempt.assignment_id !== null;
+  // The durable marker, not `assignment_id`: deleting the assignment nulls the
+  // FK, and an orphaned attempt must not render as a practice quiz (#1141, #657).
+  const isAssignment = attempt.is_assignment_attempt;
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6">
@@ -89,10 +100,13 @@ export default function QuizReviewPage() {
           isAssignment,
           startedAt: attempt.started_at,
           questions: attempt.questions,
+          gradableCount: attempt.gradable_questions,
         }}
         locale={locale}
         labels={scoreSummaryLabels(t)}
       />
+
+      <HeldNotice heldCount={attempt.heldCount ?? 0} heldUntil={attempt.heldUntil ?? null} />
 
       <div className="flex flex-col gap-4">
         {attempt.questions.map((question, index) => (

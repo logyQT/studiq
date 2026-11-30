@@ -7,6 +7,7 @@ import {
 import {
   type CatalogPlan,
   type ListedPrice,
+  clearSubscriptionPendingPlan,
   readCatalogPlan,
 } from '@studiq/server/lib/payment/stripe-repository';
 import { failure, success, type ServiceResult } from '@studiq/server/lib/service-result';
@@ -86,27 +87,25 @@ export interface SubscriptionMirror {
   cancelAtPeriodEnd: boolean;
   cancelAt: string | null;
   canceledAt: string | null;
+  /** Non-null when this row bills a seat pool (#1511). */
+  licencePoolId: string | null;
+  /** Paid seats: 1 for a plan row, N for a pool row. */
+  quantity: number;
   lastEventCreated: number;
   /** Write-order tiebreaker for same-second events. */
   snapshotGeneration: number;
   livemode: boolean;
 }
 
-export interface SubscriptionUpsert {
-  stripeSubscriptionId: string;
-  billingCustomerId: string;
-  userId: string | null;
-  organizationId: string | null;
-  purchaserUserId: string | null;
-  checkoutSessionId: string | null;
-  planKey: string;
-  priceId: string;
-  status: string;
-  currentPeriodStart: string | null;
-  currentPeriodEnd: string | null;
-  cancelAtPeriodEnd: boolean;
-  cancelAt: string | null;
-  canceledAt: string | null;
+/**
+ * The mirror write omits the row identity and the freshness fields it receives
+ * separately, and adds the event timestamps the CAS needs. Deriving it from
+ * `SubscriptionMirror` keeps the two shapes in one place.
+ */
+export type SubscriptionUpsert = Omit<
+  SubscriptionMirror,
+  'id' | 'lastEventCreated' | 'snapshotGeneration' | 'livemode'
+> & {
   /** Value written to the row (`max(existing, event.created)`). */
   lastEventCreated: number;
   /**
@@ -123,7 +122,7 @@ export interface SubscriptionUpsert {
    */
   expectedGeneration: number;
   livemode: boolean;
-}
+};
 
 /**
  * - `applied`: this snapshot owns the mirror; `generation` is what it wrote.
@@ -141,6 +140,14 @@ export interface SubscriptionSyncResult {
 export interface ActiveSubscriptionRef {
   stripeSubscriptionId: string;
   planKey: string;
+}
+
+/** The product row a pool subscription bills. */
+export interface SeatPoolUpsert {
+  organizationId: string;
+  planKey: string;
+  /** Paid seats; the subscription's line-item quantity. */
+  total: number;
 }
 
 export interface PaymentRowInput {
@@ -175,6 +182,37 @@ export interface StripeWebhookRepository {
   ): Promise<ServiceResult<CustomerRow | null>>;
   ensureCustomer(input: EnsureCustomerInput): Promise<ServiceResult<CustomerRow>>;
   upsertSubscription(input: SubscriptionUpsert): Promise<ServiceResult<SubscriptionSyncResult>>;
+  /**
+   * Write the product truth of a pool: `org_seat_pools.total` is the paid seat
+   * count. An upsert on `(organization_id, plan_key)` keeps a replay identical
+   * and a quantity change in place without touching `assigned`.
+   */
+  upsertSeatPool(input: SeatPoolUpsert): Promise<ServiceResult<{ id: string }>>;
+  /**
+   * The pool row id, created at zero seats when it does not exist yet. The
+   * webhook calls this before the mirror write so the mirror can carry
+   * `licence_pool_id`; it deliberately never sets a total, so a snapshot that
+   * loses the mirror CAS cannot move a pool a newer one owns.
+   */
+  ensureSeatPool(input: Omit<SeatPoolUpsert, 'total'>): Promise<ServiceResult<{ id: string }>>;
+  /**
+   * End a pool's licence (#1511 PR3): delete every assignment of the pool, then
+   * set `total = 0`. That order is the `total >= assigned` CHECK. The pool row
+   * itself stays: the mirror references it with `on delete restrict`, and both
+   * rows are the history of a cancelled purchase.
+   */
+  revokeSeatPool(poolId: string): Promise<ServiceResult<void>>;
+  /**
+   * Whether a subscription other than `stripeSubscriptionId` still pays for
+   * this pool (#1511 PR3). A cancelled subscription keeps its mirror row as
+   * history, and its redelivery may arrive after a replacement took the pool
+   * over; only a live row proves the seats are still paid.
+   */
+  hasOtherLivePoolSubscription(
+    licencePoolId: string,
+    stripeSubscriptionId: string,
+    livemode: boolean,
+  ): Promise<ServiceResult<boolean>>;
   attachCheckoutSession(
     stripeSubscriptionId: string,
     checkoutSessionId: string,
@@ -249,6 +287,8 @@ function mapSubscription(
     cancelAtPeriodEnd: row.cancel_at_period_end,
     cancelAt: row.cancel_at,
     canceledAt: row.canceled_at,
+    licencePoolId: row.licence_pool_id,
+    quantity: row.quantity,
     lastEventCreated: row.last_event_created,
     snapshotGeneration: row.snapshot_generation,
     livemode: row.livemode,
@@ -475,6 +515,8 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
       cancel_at_period_end: input.cancelAtPeriodEnd,
       cancel_at: input.cancelAt,
       canceled_at: input.canceledAt,
+      licence_pool_id: input.licencePoolId ?? null,
+      quantity: input.quantity,
       last_event_created: input.lastEventCreated,
       snapshot_generation: nextGeneration,
       livemode: input.livemode,
@@ -546,6 +588,106 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
   }
 
   /**
+   * The pool's paid seat count. `assigned` is deliberately absent: the trigger
+   * owns it, and an upsert must never rewrite it.
+   */
+  async upsertSeatPool(input: SeatPoolUpsert): Promise<ServiceResult<{ id: string }>> {
+    const supabase = this.createAdminClient();
+    const { data, error } = await supabase
+      .from('org_seat_pools')
+      .upsert(
+        {
+          organization_id: input.organizationId,
+          plan_key: input.planKey,
+          total: input.total,
+        },
+        { onConflict: 'organization_id,plan_key' },
+      )
+      .select('id')
+      .maybeSingle();
+
+    if (error) return toDbFailure(error);
+    if (!data) return failure('INTERNAL_SERVER');
+    return success({ id: data.id });
+  }
+
+  /**
+   * The pool's row id, without touching `total` or `assigned`. Read first so an
+   * existing pool is never rewritten; the insert only lands when the row is
+   * missing, and a concurrent insert falls through to a second read.
+   */
+  async ensureSeatPool(
+    input: Omit<SeatPoolUpsert, 'total'>,
+  ): Promise<ServiceResult<{ id: string }>> {
+    const supabase = this.createAdminClient();
+    const read = () =>
+      supabase
+        .from('org_seat_pools')
+        .select('id')
+        .eq('organization_id', input.organizationId)
+        .eq('plan_key', input.planKey)
+        .maybeSingle();
+
+    const existing = await read();
+    if (existing.error) return toDbFailure(existing.error);
+    if (existing.data) return success({ id: existing.data.id });
+
+    const inserted = await supabase
+      .from('org_seat_pools')
+      .insert({
+        organization_id: input.organizationId,
+        plan_key: input.planKey,
+        total: 0,
+      })
+      .select('id')
+      .maybeSingle();
+    if (!inserted.error && inserted.data) return success({ id: inserted.data.id });
+    if (inserted.error && inserted.error.code !== '23505') return toDbFailure(inserted.error);
+    if (!inserted.error) return failure('INTERNAL_SERVER');
+
+    const raced = await read();
+    if (raced.error) return toDbFailure(raced.error);
+    if (!raced.data) return failure('INTERNAL_SERVER');
+    return success({ id: raced.data.id });
+  }
+
+  /**
+   * The two writes of a revocation are ordered, not atomic: the assignment
+   * trigger decrements `assigned` on each delete, so `total = 0` is only legal
+   * after the last row is gone.
+   */
+  async revokeSeatPool(poolId: string): Promise<ServiceResult<void>> {
+    const supabase = this.createAdminClient();
+
+    const removed = await supabase.from('org_seat_assignments').delete().eq('pool_id', poolId);
+    if (removed.error) return toDbFailure(removed.error);
+
+    const zeroed = await supabase.from('org_seat_pools').update({ total: 0 }).eq('id', poolId);
+    if (zeroed.error) return toDbFailure(zeroed.error);
+
+    return success(undefined);
+  }
+
+  async hasOtherLivePoolSubscription(
+    licencePoolId: string,
+    stripeSubscriptionId: string,
+    livemode: boolean,
+  ): Promise<ServiceResult<boolean>> {
+    const supabase = this.createAdminClient();
+    const { data, error } = await supabase
+      .from('billing_subscriptions')
+      .select('id')
+      .eq('licence_pool_id', licencePoolId)
+      .eq('livemode', livemode)
+      .in('status', ACTIVE_SUBSCRIPTION_STATUSES)
+      .neq('stripe_subscription_id', stripeSubscriptionId)
+      .maybeSingle();
+
+    if (error) return toDbFailure(error);
+    return success(data !== null);
+  }
+
+  /**
    * Fill `checkout_session_id` on a row written by another event, without
    * touching freshness-sensitive state. Used when a Checkout completion loses
    * the race to a later subscription event.
@@ -570,15 +712,7 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
     stripeSubscriptionId: string,
     planKey: string,
   ): Promise<ServiceResult<void>> {
-    const supabase = this.createAdminClient();
-    const { error } = await supabase
-      .from('billing_subscriptions')
-      .update({ pending_plan_key: null })
-      .eq('stripe_subscription_id', stripeSubscriptionId)
-      .eq('pending_plan_key', planKey);
-
-    if (error) return toDbFailure(error);
-    return success(undefined);
+    return clearSubscriptionPendingPlan(this.createAdminClient, stripeSubscriptionId, planKey);
   }
 
   async clearPendingPlan(stripeSubscriptionId: string): Promise<ServiceResult<void>> {
@@ -597,17 +731,14 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
     livemode: boolean,
   ): Promise<ServiceResult<ActiveSubscriptionRef | null>> {
     const supabase = this.createAdminClient();
-    const base = supabase
+    const { data, error } = await supabase
       .from('billing_subscriptions')
       .select('stripe_subscription_id, plan_key')
       .eq('livemode', livemode)
-      .in('status', ACTIVE_SUBSCRIPTION_STATUSES);
-
-    const { data, error } = await (
-      owner.type === 'user'
-        ? base.eq('user_id', owner.userId)
-        : base.eq('organization_id', owner.orgId)
-    ).maybeSingle();
+      .in('status', ACTIVE_SUBSCRIPTION_STATUSES)
+      .is('licence_pool_id', null)
+      .match(owner.type === 'user' ? { user_id: owner.userId } : { organization_id: owner.orgId })
+      .maybeSingle();
 
     if (error) return toDbFailure(error);
     if (!data) return success(null);

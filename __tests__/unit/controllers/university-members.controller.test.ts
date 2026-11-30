@@ -4,11 +4,6 @@ import { failure, success } from '@studiq/server/lib/service-result';
 import { OrganizationMemberService } from '@studiq/server/services/organization-member.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@studiq/server/lib/features', () => ({
-  requireFeature: vi.fn().mockResolvedValue(undefined),
-  getEnabledFeatures: vi.fn().mockResolvedValue([]),
-}));
-
 function createMockService() {
   // The mocked methods never touch the database, so the client factory only
   // has to satisfy the constructor's type.
@@ -26,12 +21,13 @@ const mockCtx: RequestContext = {
   traceId: 'test-trace',
   userId: 'test-user-id',
   accountType: AccountType.STUDENT,
-  orgRoleId: null,
-  activeOrgId: null,
+  orgRoleId: 'role-admin',
+  activeOrgId: 'org-1',
   url: 'http://localhost',
   method: 'GET',
   groupIds: [],
-  permissionScopes: {},
+  // The Admin role's roster key; every method is gated on it (ADR-0015 §7).
+  permissionScopes: { 'org.member.manage': 'organization' },
 };
 
 describe('OrganizationMemberController', () => {

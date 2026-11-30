@@ -1,5 +1,6 @@
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
+import { OptionalLocaleSchema } from './locale.model';
 
 /**
  * `org_seat_pools.total` is a Postgres `integer` (int4). Values above this bound make
@@ -7,6 +8,13 @@ import { registry, z } from '@studiq/server/lib/zod';
  * so the request has to be rejected as 422 at the boundary instead.
  */
 export const MAX_SEAT_POOL_TOTAL = 2_147_483_647;
+
+/** One pool's paid seat count: a positive int4. Shared by create and checkout. */
+const SeatPoolQuantitySchema = z
+  .number({ error: ValidationErrorCode.NUMBER })
+  .int({ error: ValidationErrorCode.INTEGER })
+  .positive({ error: ValidationErrorCode.POSITIVE_NUMBER })
+  .max(MAX_SEAT_POOL_TOTAL, { error: ValidationErrorCode.TOO_BIG });
 
 export const CreateAssignmentSchema = registry.register(
   'CreateAssignmentRequest',
@@ -21,14 +29,24 @@ export const CreatePoolSchema = registry.register(
   'CreatePoolRequest',
   z.object({
     planKey: z.string().nonempty(),
-    quantity: z
-      .number({ error: ValidationErrorCode.NUMBER })
-      .int({ error: ValidationErrorCode.INTEGER })
-      .positive({ error: ValidationErrorCode.POSITIVE_NUMBER })
-      .max(MAX_SEAT_POOL_TOTAL, { error: ValidationErrorCode.TOO_BIG }),
+    quantity: SeatPoolQuantitySchema,
   }),
 );
 export type CreatePoolInput = z.infer<typeof CreatePoolSchema>;
+
+/**
+ * Buy `quantity` seats of one licence tier (#1511 §4.1). `quantity` is the paid
+ * seat count; the pool's `total` is written from it by the completion path.
+ */
+export const StartPoolCheckoutSchema = registry.register(
+  'StartPoolCheckoutRequest',
+  z.object({
+    planKey: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
+    quantity: SeatPoolQuantitySchema,
+    locale: OptionalLocaleSchema,
+  }),
+);
+export type StartPoolCheckoutInput = z.infer<typeof StartPoolCheckoutSchema>;
 
 export const UpdatePoolSchema = registry.register(
   'UpdatePoolRequest',

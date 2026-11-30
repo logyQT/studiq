@@ -115,12 +115,24 @@ test.describe('MGR-ACC-01 — manager user menu', () => {
     await expect(page.getByText('Wybierz plan odpowiedni dla Twoich potrzeb')).toBeVisible();
     await expectNoNotFoundPage(page);
 
-    const managerPlans = await getData<PlanInfo[]>(page, '/api/v1/subscription-plans?for=manager');
-    expect(managerPlans.length, 'the manager plan catalogue is empty').toBeGreaterThan(0);
+    const organizationPlans = await getData<PlanInfo[]>(
+      page,
+      '/api/v1/subscription-plans?scope=organization',
+    );
+    expect(organizationPlans.length, 'the organization plan catalogue is empty').toBeGreaterThan(0);
     // One card per catalogued plan, in catalogue order — the page renders the API.
     await expect(page.locator('[data-slot="card"] [data-slot="card-title"]')).toHaveText(
-      managerPlans.map((plan) => plan.name),
+      organizationPlans.map((plan) => plan.name),
     );
+    // Custom setup is a conversation after the grid, not a fifth card.
+    await expect(
+      page.getByRole('heading', {
+        level: 3,
+        name: 'Potrzebujesz niestandardowego rozwiązania?',
+        exact: true,
+      }),
+      'the custom-setup band follows the grid',
+    ).toBeVisible();
 
     // 3. „Konto” → /manage/account: the manager's own account screen (name, e-mail,
     //    role and the password form), not a 404.
@@ -156,13 +168,14 @@ test.describe('MGR-ACC-01 — manager user menu', () => {
     await expect(page.getByText('Aktualny plan', { exact: true })).toBeVisible();
     await expect(page.getByText('Plan uczelniany', { exact: true })).toBeVisible();
 
-    // The badge names this organization's plan: `/me/plan` resolves the active org
-    // plan first, and the page renders the same row from the catalogue.
+    // The badge names every layer of `/me/plan`'s union, not one plan name: the
+    // org plan is the first source and a manager also carries the free personal
+    // `free` layer, so the org layer is asserted as a substring.
     const activePlan = await getData<PlanInfo>(page, '/api/v1/me/plan');
     const catalogue = await getData<PlanInfo[]>(page, '/api/v1/subscription-plans');
     const expectedPlanName =
       catalogue.find((plan) => plan.key === activePlan.key)?.name ?? activePlan.name;
-    await expect(page.locator('[data-slot="badge"]')).toHaveText(expectedPlanName);
+    await expect(page.locator('[data-plan-union]')).toContainText(expectedPlanName);
 
     // The only action the simulated billing module offers.
     await expect(page.getByRole('link', { name: 'Kontakt z handlowcem' })).toHaveAttribute(

@@ -55,13 +55,16 @@ describe('PlanFeatureService', () => {
 
   describe('getAll', () => {
     it('returns all plan features', async () => {
-      const features = [{ id: 'f-1', plan_key: 'base', feature_key: 'quiz' }];
-      mock.from.mockReturnValueOnce(qb(features));
+      const features = [{ id: 'f-1', plan_key: 'free', entitlement_key: 'quiz' }];
+      const listQb = qb(features);
+      mock.from.mockReturnValueOnce(listQb);
 
       const result = await service.getAll();
 
       expect(result.success).toBe(true);
       expect(result.data).toEqual(features);
+      expect(mock.from).toHaveBeenCalledWith('plan_entitlements');
+      expect(listQb.order).toHaveBeenCalledWith('plan_key', { ascending: true });
     });
 
     it('returns error on DB failure', async () => {
@@ -76,19 +79,21 @@ describe('PlanFeatureService', () => {
 
   describe('getByPlanKey', () => {
     it('returns features for plan key', async () => {
-      const features = [{ id: 'f-1', plan_key: 'base', feature_key: 'quiz' }];
-      mock.from.mockReturnValueOnce(qb(features));
+      const features = [{ id: 'f-1', plan_key: 'free', entitlement_key: 'quiz' }];
+      const listQb = qb(features);
+      mock.from.mockReturnValueOnce(listQb);
 
-      const result = await service.getByPlanKey('base');
+      const result = await service.getByPlanKey('free');
 
       expect(result.success).toBe(true);
       expect(result.data).toEqual(features);
+      expect(listQb.eq).toHaveBeenCalledWith('plan_key', 'free');
     });
 
     it('returns error on DB failure', async () => {
       mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
 
-      const result = await service.getByPlanKey('base');
+      const result = await service.getByPlanKey('free');
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('INTERNAL_SERVER');
@@ -97,19 +102,24 @@ describe('PlanFeatureService', () => {
 
   describe('create', () => {
     it('creates a plan feature', async () => {
-      const feature = { id: 'f-1', plan_key: 'base', feature_key: 'quiz' };
-      mock.from.mockReturnValueOnce(qb(feature));
+      const feature = { id: 'f-1', plan_key: 'free', entitlement_key: 'quiz' };
+      const insertQb = qb(feature);
+      mock.from.mockReturnValueOnce(insertQb);
 
-      const result = await service.create({ planKey: 'base', featureKey: 'quiz' });
+      const result = await service.create({ planKey: 'free', entitlementKey: 'quiz' });
 
       expect(result.success).toBe(true);
       expect(result.data).toEqual(feature);
+      expect(insertQb.insert).toHaveBeenCalledWith({
+        plan_key: 'free',
+        entitlement_key: 'quiz',
+      });
     });
 
     it('returns error on DB failure', async () => {
       mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
 
-      const result = await service.create({ planKey: 'base', featureKey: 'quiz' });
+      const result = await service.create({ planKey: 'free', entitlementKey: 'quiz' });
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('INTERNAL_SERVER');

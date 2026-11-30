@@ -33,9 +33,9 @@ const config: KnipConfig = {
   // interfaces and types are covered here.
   ignoreExportsUsedInFile: { interface: true, type: true },
 
-  // Policy: `flock` is an OS binary invoked by the build lock and `tail` prints
-  // logs; neither is an npm dependency.
-  ignoreBinaries: ['flock', 'tail'],
+  // Policy: `flock` is an OS binary invoked by the build lock, not an npm
+  // dependency.
+  ignoreBinaries: ['flock'],
 
   // Policy: ast-grep is spawned by path from `scripts/review-static.ts`; knip
   // cannot follow a runtime-resolved binary, but the dependency is the binary.
@@ -81,6 +81,12 @@ const config: KnipConfig = {
         // Policy: live operator/dev scripts run by hand or spawned by path (the
         // e2e global setup spawns `e2e-seed.ts`), so they are entry points.
         'scripts/qa-issue.ts',
+        // `scripts/spin` spawns this by path to seed a new worktree's cache
+        // (ADR-0014); a bash caller is invisible to knip's import graph.
+        'scripts/env/seed-cache.ts',
+        // ADR-0014 §5's reproducible harness: run by hand from the ADR's
+        // Reproduce section, never imported by product code.
+        'scripts/bench/cache-equality.ts',
         'scripts/storage-orphan-sweep.ts',
         // `scripts/e2e-seed.ts` is also a live entry, but knip already derives
         // it from `verify.yml` (`bun scripts/e2e-seed.ts …`); listing it here

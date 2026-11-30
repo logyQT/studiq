@@ -1,0 +1,49 @@
+# Squawk lints the migrations a branch changes (`bun run review:changed`).
+#
+# The default rules price locks in downtime and read a dropped or renamed object
+# as a broken client, which assumes a live database. This app is pre-market, so
+# every rule below (lock duration or a planned schema change) is off. The rules
+# that stay on catch a statement that fails or misleads in any environment.
+
+excluded_rules = [
+  # Lock duration: no concurrent traffic while a migration applies.
+  "adding-field-with-default",
+  "adding-foreign-key-constraint",
+  "adding-not-nullable-field",
+  "adding-required-field",
+  "adding-serial-primary-key-field",
+  "changing-column-type",
+  "constraint-missing-not-valid",
+  "disallowed-unique-constraint",
+  "prefer-repack",
+  "require-concurrent-index-creation",
+  "require-concurrent-index-deletion",
+  "require-concurrent-partition-detach",
+  "require-concurrent-reindex",
+  "require-lock-timeout",
+  "require-statement-timeout",
+  # Schema churn: the schema is still moving, so drops and renames are work.
+  "ban-drop-column",
+  "ban-drop-constraint",
+  "ban-drop-default",
+  "ban-drop-domain",
+  "ban-drop-function",
+  "ban-drop-generated-expression",
+  "ban-drop-not-null",
+  "ban-drop-schema",
+  "ban-drop-sequence",
+  "ban-drop-table",
+  "ban-drop-type",
+  "ban-drop-view",
+  "renaming-column",
+  "renaming-object",
+  "renaming-table",
+  # Style rules the migrations on main do not follow; none of them describes a
+  # failure.
+  "prefer-bigint-over-int",
+  "prefer-bigint-over-smallint",
+  "prefer-identity",
+  "prefer-robust-stmts",
+  "prefer-text-field",
+  "require-enum-value-ordering",
+]

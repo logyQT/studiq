@@ -19,16 +19,24 @@ on:
   schedule:
     - cron: '0 3 * * *'
   pull_request:
+  # Native GitHub merge queue. The required contexts on `main` are these job
+  # names, and a queued entry reports them against the queue's synthetic merge
+  # commit, so this trigger has to run the same graph. It is inert until the
+  # `main` ruleset also enables the merge-queue rule; `base_ref` is empty on a
+  # merge-group run, so every base comparison below falls back to
+  # `merge_group.base_ref`/`base_sha`.
+  merge_group:
 
 concurrency:
   group: verify-${{ github.ref }}
   cancel-in-progress: true
 
-# Pinned: `bun lint` is canary-only, and canaries are published to npm but not
-# as GitHub releases (setup-bun resolves releases and 404s on them). Keep in
-# step with scripts/check-bun-version.ts (>= 1.4.4).
+# Pinned: stable Bun 1.4.5 still has no `bun lint` (only `bun fmt`/`bun check`),
+# so the linter comes from a canary. Canaries are published to npm but not as
+# GitHub releases (setup-bun resolves releases and 404s on them). Keep in step
+# with scripts/check-bun-version.ts (>= 1.4.5).
 env:
-  BUN_VERSION: 1.4.4-canary.20261027.1
+  BUN_VERSION: 1.4.5-canary.20261125.1
   # `supabase/config.toml` reads every configurable value through `env()`; an
   # unset numeric variable makes the config fail to parse, so the whole job
   # graph shares one explicit CI stack identity. Each job owns its own native
@@ -96,14 +104,17 @@ jobs:
       - id: diff
         env:
           BASE_REF: ${{ github.base_ref }}
+          # Set only on a merge-queue run; `refs/heads/main` → `main` below.
+          MERGE_BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           set -euo pipefail
+          base="${BASE_REF:-${MERGE_BASE_REF#refs/heads/}}"
           echo "app=true" >> "$GITHUB_OUTPUT"
-          if [ -n "${BASE_REF:-}" ]; then
-            git fetch --no-tags origin "$BASE_REF"
+          if [ -n "$base" ]; then
+            git fetch --no-tags origin "$base"
             # --no-renames: a moved file must appear as a delete + add, so the
             # app/QA filters below never see only one side of a rename.
-            changed=$(git diff --no-renames --name-only "origin/$BASE_REF...HEAD")
+            changed=$(git diff --no-renames --name-only "origin/$base...HEAD")
             echo "changed files:"; echo "$changed"
             # Here-string, not `echo | grep -q`: under `pipefail`, grep exits on
             # the first match and the writer gets SIGPIPE (141), which flipped
@@ -115,7 +126,7 @@ jobs:
               echo "app=false" >> "$GITHUB_OUTPUT"
             fi
           fi
-          python3 - "${BASE_REF:-}" <<'PY' >> "$GITHUB_OUTPUT"
+          python3 - "$base" <<'PY' >> "$GITHUB_OUTPUT"
           import json, subprocess, sys
 
           # Balanced on measured per-area test time, sampled from the per-spec
@@ -170,7 +181,9 @@ jobs:
           AI_OWN = (
               "__tests__/qa/AI/", "scripts/fake-llm/",
               "__tests__/qa/profiles/STU-47.json", "__tests__/qa/profiles/STU-48.json",
+              "__tests__/qa/profiles/EDU-DECK-05.json",
               "qa/cases/STU-47.md", "qa/cases/STU-48.md",
+              "qa/cases/EDU-DECK-05.md",
           )
           # The surface includes the two pages the specs drive, the error/reset
           # helpers the chat is made of and the usage controller behind the counter
@@ -291,10 +304,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # The nightly duplication trend (`--history`) walks the last 30
-          # commits, so a non-PR run needs real history; a PR only needs the
-          # merge base and fetches its base ref explicitly in the gate step.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
+          # Real history in both cases: the nightly duplication trend
+          # (`--history`) walks commits, and the PR duplication gate compares
+          # against the merge base — which a shallow clone does not have, even
+          # with the base ref fetched beside it.
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -333,12 +347,13 @@ jobs:
       # lockfile diff is checked here instead. `--depth=1` is enough: only the
       # base commit's tree is needed, not its history (contrast the `scope` job).
       - name: Lockfile release age
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           BASE_REF: ${{ github.base_ref }}
+          MERGE_BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          git fetch --no-tags --depth=1 origin "${BASE_REF:-${MERGE_BASE_REF#refs/heads/}}"
           bun run check:lockfile-age FETCH_HEAD
       - run: bun install --frozen-lockfile
       - name: Save bun install cache
@@ -366,36 +381,28 @@ jobs:
         run: bun run knip
       - name: Typecheck
         run: bun run typecheck:all
-      # Duplication gate. Existing clones are tolerated: a PR compares against
-      # the base branch's tree (`--baseline-from-ref`) and fails only on clones
-      # that are not already there, so there is no committed baseline file to
-      # maintain. The nightly/dispatch run instead recomputes the trend from git
-      # (`--history`), publishes a dashboard and applies a whole-tree threshold
-      # ratchet. Config: .jscpd.json. See docs/ci.md → Duplication.
-      - name: Duplication gate (new clones vs base)
-        if: github.event_name == 'pull_request'
+      # shell (shellcheck), workflow YAML (actionlint) and migrations (squawk),
+      # changed files only; the tools are pinned in scripts/check-changed-static.ts.
+      # BASE_SHA, not origin/$base: the branch tip moves, and a shallow fetch of
+      # it has no merge base with this run's merge commit (docs/ci.md).
+      - name: Static checks on changed files
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          set -euo pipefail
-          git fetch --no-tags --depth=1 origin \
-            "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
-          if bunx jscpd --baseline-from-ref "origin/$BASE_REF" \
-            --fail-on-new-clones 0 --reporters json --silent \
-            --output "$RUNNER_TEMP/jscpd"; then
-            jq -r '.statistics.total | "Duplication: \(.percentage * 100 | round / 100)% of lines, \(.newClones) new clone(s)"' \
-              "$RUNNER_TEMP/jscpd/jscpd-report.json"
-          else
-            echo "::error::jscpd found duplicate blocks that are not in $BASE_REF"
-            report="$RUNNER_TEMP/jscpd/jscpd-report.json"
-            if [ -f "$report" ]; then
-              jq -r '.duplicates[] | select(.isNew) |
-                "  NEW \(.firstFile.name):\(.firstFile.start) <-> \(.secondFile.name):\(.secondFile.start) (\(.lines) lines, \(.tokens) tokens)"' \
-                "$report"
-            fi
-            echo 'Extract the shared code, or make the copy deliberately different.'
-            exit 1
-          fi
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: bun run review:changed -- --ref "$BASE_SHA"
+      # Duplication gate. Existing clones are tolerated: a PR compares the
+      # working tree against the base branch's tree and fails only on clones
+      # that are new, so there is no committed baseline file to maintain. The
+      # fingerprint is the clone's normalised block and the files holding it,
+      # never the file pair jscpd happened to report or a line number — see
+      # scripts/dup-baseline.ts and docs/ci.md → Duplication. The nightly/dispatch
+      # run instead recomputes the trend from git (`--history`), publishes a
+      # dashboard and applies a whole-tree threshold ratchet. Config: .jscpd.json.
+      - name: Duplication gate (new clones vs base)
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: bun scripts/dup-baseline.ts --ref "$BASE_SHA"
 
       # Nightly/dispatch only: the dashboard prints health, size, duplication,
       # complexity and dead code; `--history` adds the last 30 commits' trend,
@@ -403,12 +410,12 @@ jobs:
       # Reports are written before the threshold is checked, so a red run still
       # publishes the numbers that explain it.
       - name: Duplication dashboard + trend
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
           bunx jscpd --dashboard --history --threshold 6.5 \
             --reporters console,json,markdown --output "$RUNNER_TEMP/jscpd"
       - name: Publish duplication report
-        if: github.event_name != 'pull_request' && !cancelled()
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !cancelled()
         run: |
           report="$RUNNER_TEMP/jscpd/jscpd-dashboard.md"
           if [ -f "$report" ]; then
@@ -419,7 +426,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Upload duplication report
-        if: github.event_name != 'pull_request' && !cancelled()
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: jscpd-dashboard
@@ -484,6 +491,13 @@ jobs:
           SERVICE_ROLE_KEY=$(jq -r .env.SERVICE_ROLE_KEY <<<"$status")
           DB_URL=$(jq -r .env.DB_URL <<<"$status")
           MAILPIT_URL=$(jq -r .env.MAILPIT_URL <<<"$status")
+          # The invitation-mail suites send to Mailpit over SMTP (#1032). The CLI
+          # reports that port only under `endpoints`; without it nothing is sent.
+          MAILPIT_SMTP_PORT=$(jq -r '.endpoints["mail.smtp"].port // empty' <<<"$status")
+          if [ -z "$MAILPIT_SMTP_PORT" ]; then
+            echo "::error::supabase stack status reports no mail.smtp port"
+            exit 1
+          fi
           {
             echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
             echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
@@ -492,6 +506,7 @@ jobs:
             # default-group half of #1067; it is skipped without this URL.
             echo "SUPABASE_DB_URL=$DB_URL"
             echo "MAILPIT_URL=$MAILPIT_URL"
+            echo "MAILPIT_SMTP_PORT=$MAILPIT_SMTP_PORT"
             echo "NEXT_PUBLIC_SITE_URL=http://localhost:3000"
             echo "APP_ENV=test"
             echo "PAYMENT_DRIVER=mock"
@@ -552,9 +567,9 @@ jobs:
 
       - name: Export env
         # The app build reads the process environment (varlock injects it), and
-        # the QA seeder and the specs that seed their own tenant are plain Bun
-        # processes: without these vars in the job environment they fall back to
-        # the shared-VM localhost:54421 and fail with `fetch failed`.
+        # the QA seeder and the Playwright workers are plain Bun processes:
+        # without these vars in the job environment they fall back to the old
+        # shared-VM localhost:54421 and fail with `fetch failed`.
         run: |
           status=$(bunx supabase stack status --output-format json)
           API_URL=$(jq -r .env.API_URL <<<"$status")
@@ -677,7 +692,7 @@ jobs:
         # call. Keep it below Node's 60 s `headersTimeout` (Next has no flag for
         # that one).
         run: |
-          bun run build
+          bun run env:build --no-slot
           (cd apps/web && bunx next start -p 3010 --keepAliveTimeout 55000 > /tmp/qa-app.log 2>&1 &)
           for _ in $(seq 1 60); do
             curl -sf -o /dev/null http://localhost:3010/login && break
@@ -713,16 +728,27 @@ jobs:
         run: bun scripts/qa-tenant.ts --all --areas "${{ join(matrix.shard.areas, ',') }}" --run "ci${{ github.run_id }}"
 
       - name: Run the QA suite
-        run: bunx playwright test -c __tests__/qa/playwright.qa.config.ts --reporter=line ${{ matrix.shard.paths }}
+        # `PLAYWRIGHT_JSON_OUTPUT_DIR` is not optional here: this config lives in
+        # `__tests__/qa`, and a bare NAME resolves against the config's directory,
+        # so the report would land in a folder no step reads.
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_DIR: test-results
+          PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-${{ matrix.shard.name }}.json
+        run: bunx playwright test -c __tests__/qa/playwright.qa.config.ts --reporter=line,json ${{ matrix.shard.paths }}
+
+      - name: Flaky tests (this shard)
+        # A QA case that only passes on retry is a defect in the case, not in the
+        # app; the summary names it without blocking the shard.
+        if: always()
+        run: bun run flaky -- --summary
 
       - name: Upload report
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: qa-suite-report-${{ matrix.shard.name }}
-          path: |
-            playwright-report
-            test-results
+          path: test-results
+          retention-days: 7
           if-no-files-found: ignore
 
       - name: Stop Supabase
@@ -860,7 +886,7 @@ jobs:
         # (see the `qa-suite` job). The job-level `LLM_*` variables are in the
         # environment of both the build and `next start`.
         run: |
-          bun run build
+          bun run env:build --no-slot
           (cd apps/web && bunx next start -p 3010 --keepAliveTimeout 55000 > /tmp/qa-app.log 2>&1 &)
           for _ in $(seq 1 60); do
             curl -sf -o /dev/null http://localhost:3010/login && break
@@ -875,18 +901,26 @@ jobs:
         run: bun scripts/qa-tenant.ts --all --areas AI --run "ci${{ github.run_id }}"
 
       - name: Run the AI suite
-        run: bunx playwright test -c __tests__/qa/playwright.qa.config.ts --reporter=line __tests__/qa/AI
+        # Same config-directory rule as the QA shards: NAME alone is not enough.
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_DIR: test-results
+          PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-ai.json
+        run: bunx playwright test -c __tests__/qa/playwright.qa.config.ts --reporter=line,json __tests__/qa/AI
+
+      - name: Flaky tests (this suite)
+        if: always()
+        run: bun run flaky -- --summary
 
       - name: Upload report
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: ai-suite-report
           path: |
-            playwright-report
             test-results
             /tmp/fake-llm.log
             /tmp/qa-app.log
+          retention-days: 7
           if-no-files-found: ignore
 
       - name: Stop Supabase
@@ -917,9 +951,8 @@ jobs:
       E2E_WORKERS: '4'
       APP_ENV: qa
       PAYMENT_DRIVER: mock
-      # The workflow owns both, in explicit steps below: it builds/starts the app
-      # and seeds this leg's tenants, so Playwright must not repeat either.
-      E2E_SKIP_WEB_WS: '1'
+      # The workflow starts the app and seeds this leg's tenants in explicit
+      # steps below, so Playwright must repeat neither.
       E2E_SKIP_SEED: '1'
     steps:
       - name: No app code changed
@@ -1065,16 +1098,15 @@ jobs:
             next-ubuntu-24.04-
 
       # Same shape as `qa-suite`: the workflow starts the app and seeds, and
-      # Playwright only drives the browser. Before this, the build hid inside
-      # Playwright's `webServer` (~40 s of the "Run Playwright" step) and the
-      # seeding inside `globalSetup`, so neither was visible as a step.
+      # Playwright only drives the browser. The build is its own step, so it is
+      # visible in the run summary.
       - name: Build and start the app
         if: needs.scope.outputs.app == 'true'
         # Same keep-alive reason as the `qa-suite` job: the e2e fixtures talk to
         # the app through Playwright's `APIRequestContext`, which pools sockets
         # for the whole test.
         run: |
-          bun run build
+          bun run env:build --no-slot
           (cd apps/web && bunx next start -p 3000 --keepAliveTimeout 55000 > /tmp/e2e-app.log 2>&1 &)
           for _ in $(seq 1 60); do
             curl -sf -o /dev/null http://localhost:3000/login && break
@@ -1094,16 +1126,33 @@ jobs:
 
       - name: Run Playwright (${{ matrix.project }})
         if: needs.scope.outputs.app == 'true'
-        run: bunx playwright test --project=${{ matrix.project }} --shuffle --reporter=line
+        # `json` alongside `line`: a test that fails and is rescued by a retry is
+        # green here and invisible in the line output, but it is `flaky` in the
+        # machine report. `scripts/flaky-report.ts` reads those reports.
+        #
+        # Both variables are required: `PLAYWRIGHT_JSON_OUTPUT_NAME` alone resolves
+        # against the config file's directory, so a config outside the repo root
+        # (`__tests__/qa`) would write its report where no step reads it — silently.
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_DIR: test-results
+          PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-${{ matrix.project }}.json
+        run: bunx playwright test --project=${{ matrix.project }} --shuffle --reporter=line,json
+
+      - name: Flaky tests (this leg)
+        # Reports, never gates: a retry that rescued a test leaves the leg green,
+        # and this is where that cost becomes visible instead of a log line.
+        if: always() && needs.scope.outputs.app == 'true'
+        run: bun run flaky -- --summary
 
       - name: Upload report
-        if: failure()
+        # `always()`, not `failure()`: a clean leg's JSON report is the ledger's
+        # baseline, and a flaky attempt's trace lands in `test-results/` because
+        # `trace: 'on-first-retry'` writes it for exactly those runs.
+        if: always() && needs.scope.outputs.app == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report-${{ matrix.project }}
-          path: |
-            playwright-report/
-            test-results/
+          path: test-results/
           retention-days: 7
           if-no-files-found: ignore
 

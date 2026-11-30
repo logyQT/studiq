@@ -26,6 +26,7 @@ const managerCtx: RequestContext = {
   userId: 'u-9',
   accountType: AccountType.MANAGER,
   activeOrgId: 'org-1',
+  permissionScopes: { 'org.billing.manage': 'organization' },
 };
 
 function activeSubscription(overrides: Partial<ActiveSubscription> = {}): ActiveSubscription {
@@ -34,6 +35,7 @@ function activeSubscription(overrides: Partial<ActiveSubscription> = {}): Active
     status: 'active',
     planKey: 'hub',
     currentPeriodEnd: '2026-12-01T00:00:00.000Z',
+    cancelAtPeriodEnd: false,
     pendingPlanKey: 'starter',
     ...overrides,
   };
@@ -59,7 +61,8 @@ function createRepository(
 ): StripeBillingRepository {
   return asJson<StripeBillingRepository>({
     getPlan: vi.fn(),
-    isOrgAdmin: vi.fn().mockResolvedValue(success(true)),
+    canManageBilling: vi.fn().mockResolvedValue(success(true)),
+    planIsAssignedToOrg: vi.fn().mockResolvedValue(success(true)),
     findCustomer: vi.fn().mockResolvedValue(success({ stripeCustomerId: 'cus_1' })),
     insertCustomer: vi.fn(),
     getCustomerDetails: vi.fn(),
@@ -97,10 +100,9 @@ describe('BillingService.releaseScheduledChange ("keep current plan")', () => {
     expect(repository.clearPendingPlanIfApplied).toHaveBeenCalledWith('sub_1', 'starter');
   });
 
-  it('re-checks org admin and uses the organization owner', async () => {
+  it('requires org.billing.manage and uses the organization owner', async () => {
     await service.releaseScheduledChange(managerCtx);
 
-    expect(repository.isOrgAdmin).toHaveBeenCalledWith('org-1', 'u-9');
     expect(gateway.releaseScheduledPlan).toHaveBeenCalledWith({
       owner: { type: 'org', orgId: 'org-1', userId: 'u-9', accountType: AccountType.MANAGER },
       customerId: 'cus_1',
@@ -109,15 +111,34 @@ describe('BillingService.releaseScheduledChange ("keep current plan")', () => {
     });
   });
 
-  it('refuses a non-admin org caller without touching Stripe', async () => {
-    vi.mocked(repository.isOrgAdmin).mockResolvedValueOnce(success(false));
+  it('uses the personal owner for a caller without org.billing.manage, never the org row', async () => {
+    const memberCtx: RequestContext = { ...managerCtx, permissionScopes: {} };
 
-    await expect(service.releaseScheduledChange(managerCtx)).resolves.toEqual({
-      success: false,
-      error: 'FORBIDDEN',
-    });
-    expect(repository.findActiveSubscription).not.toHaveBeenCalled();
-    expect(gateway.releaseScheduledPlan).not.toHaveBeenCalled();
+    await service.releaseScheduledChange(memberCtx);
+
+    expect(repository.findActiveSubscription).toHaveBeenCalledWith(
+      { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      false,
+    );
+    expect(gateway.releaseScheduledPlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      }),
+    );
+  });
+
+  it('releases the caller’s own schedule in personal mode even when they may bill the org', async () => {
+    await service.releaseScheduledChange(managerCtx, true);
+
+    expect(repository.findActiveSubscription).toHaveBeenCalledWith(
+      { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      false,
+    );
+    expect(gateway.releaseScheduledPlan).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: { type: 'user', userId: 'u-9', accountType: AccountType.MANAGER },
+      }),
+    );
   });
 
   it('returns NOT_FOUND when there is no active subscription', async () => {
@@ -184,5 +205,17 @@ describe('BillingService.releaseScheduledChange ("keep current plan")', () => {
       error: 'NOT_FOUND',
     });
     expect(repository.findActiveSubscription).not.toHaveBeenCalled();
+  });
+
+  it('answers NOT_FOUND on the mock driver for a caller without org.billing.manage (personal owner, no provider action)', async () => {
+    gateway = createGateway('mock');
+    service = new BillingService(gateway, repository);
+    const memberCtx: RequestContext = { ...managerCtx, permissionScopes: {} };
+
+    await expect(service.releaseScheduledChange(memberCtx)).resolves.toEqual({
+      success: false,
+      error: 'NOT_FOUND',
+    });
+    expect(gateway.releaseScheduledPlan).not.toHaveBeenCalled();
   });
 });

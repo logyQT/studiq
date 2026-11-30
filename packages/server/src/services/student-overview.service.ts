@@ -1,9 +1,11 @@
 import type { RequestContext } from '@studiq/authz';
+import { resultsHidden, reviewState } from '@studiq/server/lib/assignment-visibility';
 import { gradableQuestionCounts } from '@studiq/server/lib/gradable-questions';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isRecord } from '@studiq/server/lib/record';
 import { isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
+import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import type {
   ResumeDeck,
@@ -62,17 +64,23 @@ export function countDraftAnswers(draft: unknown): number {
  * Score as a percentage, 0-100, on the same denominator the review page and /app/stats use:
  * an assignment is in points, a practice quiz is correct answers over the closed (gradable)
  * questions (#329, #619). `null` when there is no denominator, instead of a made-up 0 %.
+ *
+ * An assignment attempt is told apart by the durable `is_assignment_attempt` marker, never by
+ * `assignment_id`: deleting the assignment nulls the FK, and the attempt must not turn into a
+ * practice quiz (#1141, #657).
  */
 function scorePercent(
   row: {
-    assignment_id: string | null;
+    is_assignment_attempt: boolean;
     total_points: number | null;
     total_questions: number;
     score: number | null;
   },
   gradable: number | undefined,
 ): number | null {
-  const max = row.assignment_id ? (row.total_points ?? row.total_questions) : (gradable ?? 0);
+  const max = row.is_assignment_attempt
+    ? (row.total_points ?? row.total_questions)
+    : (gradable ?? 0);
   if (max <= 0) return null;
   return Math.round(Math.min(100, Math.max(0, ((row.score ?? 0) / max) * 100)));
 }
@@ -114,7 +122,7 @@ export class StudentOverviewService {
       supabase
         .from('quiz_attempts')
         .select(
-          'id, score, total_questions, total_points, completed_at, assignment_id, config, teacher_assignments(title, show_results)',
+          'id, score, total_questions, total_points, completed_at, is_assignment_attempt, config, teacher_assignments(id, title, show_results, status, closed_at, deadline)',
         )
         .eq('user_id', ctx.userId)
         .not('completed_at', 'is', null)
@@ -160,9 +168,14 @@ export class StudentOverviewService {
     }
 
     const completedRows = (completed.data ?? []).filter(hasCompletedAt);
+    // Counted with the service role: a sealed item's `questions` row is hidden from the caller
+    // (R1), so the caller's client would lose the denominator and report a completed practice quiz
+    // with no score while the item is sealed (#1596). The ids above came from
+    // `.eq('user_id', ctx.userId)`, so ownership is already established; only counts leave this
+    // call.
     const gradable = await gradableQuestionCounts(
-      supabase,
-      completedRows.filter((a) => a.assignment_id === null).map((a) => a.id),
+      createServiceClient(),
+      completedRows.filter((a) => !a.is_assignment_attempt).map((a) => a.id),
     );
     if (isFailure(gradable)) return gradable;
 
@@ -174,11 +187,20 @@ export class StudentOverviewService {
         cardsStudied: s.cards_studied,
         scorePct: null,
         attemptId: null,
+        assignmentId: null,
+        reviewUnlocked: false,
       })),
       ...completedRows.map((a): StudentActivityItem => {
-        const isAssignment = a.assignment_id !== null;
-        // A teacher may withhold the result of an assignment; the dashboard must not leak it.
-        const hidden = isAssignment && a.teacher_assignments?.show_results !== true;
+        const isAssignment = a.is_assignment_attempt;
+        // A teacher may withhold the result of an assignment; the dashboard must not leak it. An
+        // assignment that was deleted has no `show_results` left to honour, so it stays withheld.
+        const hidden = isAssignment && resultsHidden(a.teacher_assignments);
+        // The student routes serve only a published assignment. `reviewState` does not reject a
+        // draft, so this check is necessary for both links.
+        const published =
+          isAssignment && a.teacher_assignments?.status === 'published'
+            ? a.teacher_assignments
+            : null;
         return {
           kind: isAssignment ? 'assignment_submitted' : 'quiz_completed',
           at: a.completed_at,
@@ -186,6 +208,8 @@ export class StudentOverviewService {
           cardsStudied: null,
           scorePct: hidden ? null : scorePercent(a, gradable.data.get(a.id)),
           attemptId: a.id,
+          assignmentId: published?.id ?? null,
+          reviewUnlocked: reviewState(published, now) === 'open',
         };
       }),
     ]

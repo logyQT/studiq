@@ -1,12 +1,22 @@
 'use client';
 
 import {
+  ENTITLEMENT_PROFILES,
+  type EntitlementProfile,
+  isCatalogScope,
+  isPermissionCatalogKey,
+  isRoleTemplateName,
+  PERMISSIONS,
+  ROLE_TEMPLATE_NAMES,
+  type CatalogScope,
+  type PermissionCatalogKey,
+  type RoleTemplateName,
+} from '@studiq/authz';
+import {
   Badge,
   Button,
   Card,
   CardContent,
-  CardHeader,
-  CardTitle,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -16,6 +26,11 @@ import {
   DialogTrigger,
   Input,
   Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Table,
   TableBody,
   TableCell,
@@ -23,54 +38,65 @@ import {
   TableHeader,
   TableRow,
 } from '@studiq/ui';
-import { Lock, Loader2, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
-import { useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
+import { Loader2, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 import { SrLabel } from '@/components/shared/sr-label';
 import { EmptyState, ErrorState } from '@/components/shared/empty-state';
-import { useFeature } from '@/hooks/use-feature';
-import { useFeatures } from '@/hooks/use-features';
+import { useOrgs } from '@/hooks/use-orgs';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
+import { usePermission } from '@/hooks/use-permission';
+import { usePermissions } from '@/hooks/use-permissions';
 import { ApiError, apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
+import { invalidateAuthority } from '@/lib/query-cache';
+import { type CallerScopeMap, rowAuthority, startScopeFor } from '@/lib/role-grants';
 import { isArrayOf } from '@/lib/unknown-value';
 
-const PERMISSION_GROUPS = [
-  {
-    key: 'section_flashcards',
-    permissions: ['flashcard.read', 'flashcard.create', 'flashcard.update', 'flashcard.delete'],
-  },
-  {
-    key: 'section_decks',
-    permissions: ['deck.read', 'deck.create', 'deck.update', 'deck.delete'],
-  },
-  {
-    key: 'section_topics',
-    permissions: ['topic.read', 'topic.create', 'topic.update', 'topic.delete'],
-  },
-  {
-    key: 'section_question_banks',
-    permissions: [
-      'question_bank.read',
-      'question_bank.create',
-      'question_bank.update',
-      'question_bank.delete',
-    ],
-  },
-  {
-    key: 'section_questions',
-    permissions: ['question.read', 'question.create', 'question.update', 'question.delete'],
-  },
-];
+/** The closed catalog, grouped by key family: content families, then groups, then org. */
+const CATALOG_KEYS: readonly PermissionCatalogKey[] =
+  Object.keys(PERMISSIONS).filter(isPermissionCatalogKey);
 
-const SCOPES = ['own', 'group', 'organization'] as const;
+const CATALOG_SECTIONS = CATALOG_KEYS.reduce<{ family: string; keys: PermissionCatalogKey[] }[]>(
+  (sections, key) => {
+    const family = key.slice(0, key.indexOf('.'));
+    const section = sections.find((candidate) => candidate.family === family);
+    if (section) section.keys.push(key);
+    else sections.push({ family, keys: [key] });
+    return sections;
+  },
+  [],
+);
+
+/** Section heading per catalog family; a family without a message falls back to its name. */
+const SECTION_LABEL_KEYS: Record<string, string> = {
+  flashcard: 'section_flashcards',
+  deck: 'section_decks',
+  topic: 'section_topics',
+  question: 'section_questions',
+  question_bank: 'section_question_banks',
+  quiz: 'section_quizzes',
+  assignment: 'section_assignments',
+  stats: 'section_stats',
+  group: 'section_classes',
+  org: 'section_organization',
+};
+
+/** next-intl's translator, including `has` for catalog keys a locale may not name yet. */
+interface RolesTranslator {
+  (key: string, values?: Record<string, string | number>): string;
+  has: (key: string) => boolean;
+}
+
+type ScopeMap = Record<string, CatalogScope | null>;
 
 interface OrgRole {
   id: string;
   name: string;
   description: string | null;
   isSystem: boolean;
+  entitlementProfile: EntitlementProfile;
   memberCount: number;
   permissionCount: number;
 }
@@ -79,16 +105,24 @@ interface OrgRoleDetail extends OrgRole {
   permissions: { permissionName: string; scope: string }[];
 }
 
+interface RolePermission {
+  permissionName: string;
+  scope: CatalogScope | null;
+}
+
 export default function RolesPage() {
   const t = useTranslations('ManageRolesPage');
-  const router = useRouter();
-  // Role writes are plan-gated (`role.builder`) on the API (#259). The list itself
-  // is ungated and stays readable for every plan — /manage/members uses it too.
-  // `useFeature()` is a provisional `false` until /features/me resolves, so the
-  // write affordances stay fail-closed; `featuresPending` only suppresses the
-  // locked card, so entitled orgs never flash it.
-  const canBuild = useFeature()('role.builder');
-  const { isPending: featuresPending } = useFeatures();
+  const queryClient = useQueryClient();
+  const permission = usePermission();
+  // The raw authority map, so the editor can disable a scope the caller does not
+  // hold instead of letting the server answer 403 after the save.
+  const { data: permissionsData } = usePermissions();
+  const callerScopes = permissionsData?.permissions;
+  const { activeOrg } = useOrgs();
+  // The write gate is `org.role.manage` (ADR-0015 §4.4). `usePermission()` is a
+  // provisional `false` until `/me/permissions` resolves, so the write affordances
+  // stay fail-closed; the list is ungated and stays readable for every member.
+  const canBuild = permission('org.role.manage', { orgId: activeOrg?.id });
   const [data, setData] = useState<OrgRole[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -113,7 +147,10 @@ export default function RolesPage() {
 
   useOrgScopedLoad(load);
 
-  async function handleSave(role: { name: string; description?: string | null }, id?: string) {
+  async function handleSave(
+    role: { name: string; description?: string | null; template?: RoleTemplateName },
+    id?: string,
+  ) {
     try {
       if (id) await apiPut(`/api/v1/organization/roles/${id}`, role);
       else await apiPost('/api/v1/organization/roles', role);
@@ -121,6 +158,9 @@ export default function RolesPage() {
       setEditing(null);
       setCreating(false);
       void load();
+      // A role change can change what its holders may reach, and the editor's
+      // own authority is not exempt from a colleague's edit (ADR-0015 §7.1).
+      invalidateAuthority(queryClient);
     } catch {
       toast.error(t(id ? 'update_failed' : 'create_failed'));
     }
@@ -132,6 +172,7 @@ export default function RolesPage() {
       toast.success(t('role_deleted'));
       setDeleting(null);
       void load();
+      invalidateAuthority(queryClient);
     } catch (error) {
       if (error instanceof ApiError && error.code === 'FORBIDDEN') {
         toast.error(t('cant_delete_system'));
@@ -156,14 +197,23 @@ export default function RolesPage() {
 
   async function handleSavePermissions(
     roleId: string,
-    permissions: { permissionName: string; scope: string }[],
+    permissions: RolePermission[],
+    entitlementProfile: EntitlementProfile | null,
   ) {
     try {
-      await apiPut(`/api/v1/organization/roles/${roleId}/permissions`, { permissions });
+      // One request: the profile rides with the permission rows, so a failed
+      // profile write can no longer leave a half-saved role behind a second PUT.
+      await apiPut(`/api/v1/organization/roles/${roleId}/permissions`, {
+        permissions,
+        entitlementProfile,
+      });
       toast.success(t('perms_saved'));
       setPermDialogOpen(false);
       setPermRole(null);
       void load();
+      // The saved role may be the caller's own (refused server-side) or a
+      // colleague's: either way the nav and the editor gate must re-ask.
+      invalidateAuthority(queryClient);
     } catch {
       toast.error(t('perms_save_failed'));
     }
@@ -200,17 +250,7 @@ export default function RolesPage() {
         )}
       </div>
 
-      {!featuresPending && !canBuild && (
-        <RoleBuilderLockedCard onUpgrade={() => router.push('/pricing/org')} />
-      )}
-
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5" />
-            {t('title')}
-          </CardTitle>
-        </CardHeader>
         <CardContent>
           <Table>
             <TableHeader>
@@ -334,6 +374,7 @@ export default function RolesPage() {
         }}
         role={permRole}
         t={t}
+        callerScopes={callerScopes}
         onSave={handleSavePermissions}
       />
     </div>
@@ -341,60 +382,80 @@ export default function RolesPage() {
 }
 
 /**
- * Locked state shown when the org's plan lacks the `role.builder` feature (#259).
- * Mirrors `BrandingLockedCard` (settings) and the `ai.chat` plan gate: the list
- * stays readable, only the write UI is withheld.
+ * Create/edit form. The template picker is create-only: a template describes the
+ * permission rows a *new* role starts with (D17), so an edit never offers one —
+ * permissions are edited in the permission dialog instead.
  */
-function RoleBuilderLockedCard({ onUpgrade }: { onUpgrade: () => void }) {
-  const t = useTranslations('ManageRolesPage');
-  return (
-    <div className="flex flex-col gap-3 rounded-md border border-dashed bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex items-start gap-2">
-        <Lock aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-        <div>
-          <p className="text-sm font-medium">{t('locked_title')}</p>
-          <p className="text-sm text-muted-foreground">{t('locked_desc')}</p>
-        </div>
-      </div>
-      <Button variant="outline" size="sm" onClick={onUpgrade}>
-        {t('locked_cta')}
-      </Button>
-    </div>
-  );
+interface RoleFormProps {
+  initial?: OrgRole;
+  onSave: (role: {
+    name: string;
+    description?: string | null;
+    template?: RoleTemplateName;
+  }) => Promise<void>;
+  onCancel: () => void;
+  t: RolesTranslator;
 }
 
-function RoleForm({
-  initial,
-  onSave,
-  onCancel,
-  t,
-}: {
-  initial?: OrgRole;
-  onSave: (role: { name: string; description?: string | null }) => Promise<void>;
-  onCancel: () => void;
-  t: (key: string, values?: Record<string, string | number>) => string;
-}) {
-  const [name, setName] = useState(initial?.name ?? '');
-  const [description, setDescription] = useState(initial?.description ?? '');
+function RoleForm({ initial, onSave, onCancel, t }: RoleFormProps) {
+  const [draft, setDraft] = useState({
+    name: initial?.name ?? '',
+    description: initial?.description ?? '',
+    template: 'blank' as RoleTemplateName,
+  });
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     await onSave({
-      name,
-      description: description || null,
+      name: draft.name,
+      description: draft.description || null,
+      ...(initial ? {} : { template: draft.template }),
     });
   }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       <div className="space-y-2">
-        <Label>{t('name_label')}</Label>
-        <Input value={name} onChange={(e) => setName(e.target.value)} required />
+        <Label htmlFor="role-name">{t('name_label')}</Label>
+        <Input
+          id="role-name"
+          value={draft.name}
+          onChange={(e) => setDraft((current) => ({ ...current, name: e.target.value }))}
+          required
+        />
       </div>
       <div className="space-y-2">
-        <Label>{t('description_label')}</Label>
-        <Input value={description} onChange={(e) => setDescription(e.target.value)} />
+        <Label htmlFor="role-description">{t('description_label')}</Label>
+        <Input
+          id="role-description"
+          value={draft.description}
+          onChange={(e) => setDraft((current) => ({ ...current, description: e.target.value }))}
+        />
       </div>
+      {!initial && (
+        <div className="space-y-2">
+          <Label htmlFor="role-template">{t('template_label')}</Label>
+          <Select
+            value={draft.template}
+            onValueChange={(value) => {
+              if (!isRoleTemplateName(value)) return;
+              setDraft((current) => ({ ...current, template: value }));
+            }}
+          >
+            <SelectTrigger id="role-template" className="w-full" aria-label={t('template_label')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ROLE_TEMPLATE_NAMES.map((name) => (
+                <SelectItem key={name} value={name}>
+                  {t(`template_${name}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">{t('template_hint')}</p>
+        </div>
+      )}
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onCancel}>
           {t('common_cancel')}
@@ -410,21 +471,20 @@ function PermissionEditorDialog({
   onOpenChange,
   role,
   t,
+  callerScopes,
   onSave,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   role: OrgRoleDetail | null;
-  t: (key: string, values?: Record<string, string | number>) => string;
+  t: RolesTranslator;
+  callerScopes: CallerScopeMap | undefined;
   onSave: (
     roleId: string,
-    permissions: { permissionName: string; scope: string }[],
+    permissions: RolePermission[],
+    entitlementProfile: EntitlementProfile | null,
   ) => Promise<void>;
 }) {
-  const existingPerms = role
-    ? new Map(role.permissions.map((p) => [p.permissionName, p.scope]))
-    : new Map<string, string>();
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -434,81 +494,230 @@ function PermissionEditorDialog({
         <DialogHeader>
           <DialogTitle>{t('perms_title', { name: role?.name ?? '' })}</DialogTitle>
         </DialogHeader>
-        <div className="space-y-6 py-4">
-          {PERMISSION_GROUPS.map((group) => (
-            <div key={group.key}>
-              <h3 className="text-sm font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
-                {t(group.key)}
-              </h3>
-              <div className="space-y-2">
-                {group.permissions.map((perm) => (
-                  <PermissionRow
-                    key={perm}
-                    permissionName={perm}
-                    selected={existingPerms.get(perm) ?? ''}
-                    t={t}
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {t('common_cancel')}
-          </Button>
-          <Button
-            onClick={() => {
-              if (!role) return;
-              const permissions: { permissionName: string; scope: string }[] = [];
-              const radios = document.querySelectorAll<HTMLInputElement>(
-                'input[data-perm-radio="true"]:checked',
-              );
-              radios.forEach((radio) => {
-                permissions.push({
-                  permissionName: radio.name,
-                  scope: radio.value,
-                });
-              });
-              void onSave(role.id, permissions);
-            }}
-          >
-            {t('perms_save')}
-          </Button>
-        </DialogFooter>
+        {/* Radix unmounts the content on close, so the editor state is rebuilt from
+            the role the page just fetched every time the dialog opens. */}
+        {role && (
+          <PermissionEditorBody
+            role={role}
+            t={t}
+            callerScopes={callerScopes}
+            onSave={onSave}
+            onCancel={() => onOpenChange(false)}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );
 }
 
-function PermissionRow({
-  permissionName,
-  selected,
+/** The role's current scopes, one entry per catalog key (`null` = not granted). */
+function initialScopes(role: OrgRoleDetail): ScopeMap {
+  const storedScopes = new Map(role.permissions.map((p) => [p.permissionName, p.scope]));
+  const scopes: ScopeMap = {};
+
+  for (const key of CATALOG_KEYS) {
+    const stored = storedScopes.get(key);
+    const allowed: readonly string[] = PERMISSIONS[key].allowedScopes;
+    // The old editor accepted free strings, so a stored scope can fall outside the
+    // catalog's allowed set. Such a grant falls back to revoked, never to a wider
+    // scope than the role held (the first allowed scope can be wider — e.g.
+    // `group.invite`, where `any` is not one of `own | group | organization`).
+    scopes[key] =
+      stored !== undefined && isCatalogScope(stored) && allowed.includes(stored) ? stored : null;
+  }
+
+  return scopes;
+}
+
+function actionLabel(key: string, t: RolesTranslator): string {
+  const action = key.slice(key.indexOf('.') + 1).replaceAll('.', '_');
+  const messageKey = `action_${action}`;
+  return t.has(messageKey) ? t(messageKey) : action.replaceAll('_', ' ');
+}
+
+function sectionTitle(family: string, t: RolesTranslator): string {
+  const messageKey = SECTION_LABEL_KEYS[family];
+  return messageKey && t.has(messageKey) ? t(messageKey) : family;
+}
+
+function PermissionEditorBody({
+  role,
   t,
+  callerScopes,
+  onSave,
+  onCancel,
 }: {
-  permissionName: string;
-  selected: string;
-  t: (key: string, values?: Record<string, string | number>) => string;
+  role: OrgRoleDetail;
+  t: RolesTranslator;
+  callerScopes: CallerScopeMap | undefined;
+  onSave: (
+    roleId: string,
+    permissions: RolePermission[],
+    entitlementProfile: EntitlementProfile | null,
+  ) => Promise<void>;
+  onCancel: () => void;
 }) {
-  const label = permissionName.replace(/^[^.]*\./, '').replace(/^./, (c) => c.toUpperCase());
+  const [scopes, setScopes] = useState<ScopeMap>(() => initialScopes(role));
+  const [profile, setProfile] = useState<EntitlementProfile>(role.entitlementProfile);
+
+  function grant(key: PermissionCatalogKey, granted: boolean) {
+    // A granted key starts at the narrowest scope the caller may grant
+    // (ADR-0015 §4.1); an unresolved authority map falls back to the catalog's
+    // first scope, and the server's own 403 is then the answer.
+    const next = granted ? startScopeFor(callerScopes ?? {}, key) : null;
+    setScopes((current) => ({ ...current, [key]: next }));
+  }
+
+  function setScope(key: PermissionCatalogKey, scope: CatalogScope) {
+    setScopes((current) => ({ ...current, [key]: scope }));
+  }
 
   return (
-    <div className="flex items-center justify-between gap-4 text-sm">
-      <span className="flex-1 font-medium">{label}</span>
-      <div className="flex gap-4">
-        {SCOPES.map((scope) => (
-          <label key={scope} className="flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="radio"
-              name={permissionName}
-              value={scope}
-              defaultChecked={selected === scope}
-              data-perm-radio="true"
-              className="size-4"
-            />
-            <span className="text-muted-foreground">{t(`scope_${scope}`)}</span>
-          </label>
+    <>
+      {/* ADR-0015 §4.4: the editor offers only what the caller can grant, but the
+          whole catalog stays visible (a hidden key would delete its grant). */}
+      <p className="text-xs text-muted-foreground">{t('perms_authority_hint')}</p>
+      <p className="text-xs text-muted-foreground">{t('perms_hint')}</p>
+      <div className="space-y-6 py-4">
+        {CATALOG_SECTIONS.map((section) => (
+          <div key={section.family}>
+            <h3 className="text-sm font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
+              {sectionTitle(section.family, t)}
+            </h3>
+            <div className="space-y-2">
+              {section.keys.map((key) => (
+                <PermissionRow
+                  key={key}
+                  permissionKey={key}
+                  scope={scopes[key] ?? null}
+                  callerScopes={callerScopes}
+                  t={t}
+                  onGrant={(granted) => grant(key, granted)}
+                  onScope={(scope) => setScope(key, scope)}
+                />
+              ))}
+            </div>
+          </div>
         ))}
+
+        {/* A system role's profile is what its entitlement surface rests on: the
+            Admin role's `all` must not be movable from the dictionary editor. */}
+        {!role.isSystem && (
+          <fieldset className="space-y-2 border-t pt-4">
+            <legend className="text-sm font-semibold text-muted-foreground mb-2 uppercase tracking-wide">
+              {t('profile_title')}
+            </legend>
+            <p className="text-xs text-muted-foreground">{t('profile_hint')}</p>
+            <div className="flex flex-wrap gap-4">
+              {ENTITLEMENT_PROFILES.map((candidate) => (
+                <label key={candidate} className="flex items-center gap-1.5 text-sm cursor-pointer">
+                  <input
+                    type="radio"
+                    name="entitlement-profile"
+                    value={candidate}
+                    checked={profile === candidate}
+                    onChange={() => setProfile(candidate)}
+                    data-profile-radio="true"
+                    className="size-4"
+                  />
+                  <span>{t(`profile_${candidate}`)}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+      </div>
+      <DialogFooter>
+        <Button variant="outline" onClick={onCancel}>
+          {t('common_cancel')}
+        </Button>
+        <Button
+          onClick={() => {
+            // The payload is the role's whole set: one entry per catalog key, so a
+            // save can never delete a permission it did not render (D24).
+            const permissions: RolePermission[] = CATALOG_KEYS.map((key) => ({
+              permissionName: key,
+              scope: scopes[key] ?? null,
+            }));
+            void onSave(role.id, permissions, role.isSystem ? null : profile);
+          }}
+        >
+          {t('perms_save')}
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+function PermissionRow({
+  permissionKey,
+  scope,
+  callerScopes,
+  t,
+  onGrant,
+  onScope,
+}: {
+  permissionKey: PermissionCatalogKey;
+  scope: CatalogScope | null;
+  /** The raw authority map, or `undefined` while `/me/permissions` is unresolved. */
+  callerScopes: CallerScopeMap | undefined;
+  t: RolesTranslator;
+  onGrant: (granted: boolean) => void;
+  onScope: (scope: CatalogScope) => void;
+}) {
+  const { grantable, locked, canEditCurrent, toggleDisabled, authorityDenied } = rowAuthority(
+    callerScopes,
+    permissionKey,
+    scope,
+  );
+  const granted = scope !== null;
+  const deniedTitle = t('perms_scope_denied');
+
+  return (
+    <div className="flex items-center justify-between gap-4 text-sm" data-perm-row={permissionKey}>
+      <label
+        className="flex flex-1 items-center gap-2 font-medium"
+        title={authorityDenied ? deniedTitle : undefined}
+      >
+        <input
+          type="checkbox"
+          name={permissionKey}
+          checked={granted}
+          disabled={toggleDisabled}
+          onChange={(e) => onGrant(e.target.checked)}
+          data-perm-toggle="true"
+          className="size-4"
+        />
+        <span>{actionLabel(permissionKey, t)}</span>
+      </label>
+      <div className="flex gap-4">
+        {PERMISSIONS[permissionKey].allowedScopes.map((candidate) => {
+          const allowedByCaller = grantable === null || grantable.includes(candidate);
+          const radioDisabled = locked || !granted || !canEditCurrent || !allowedByCaller;
+          // The row's denial already answers a stored grant the caller does not
+          // cover; a narrower authority only adds the candidate it cannot reach.
+          const radioDenied = authorityDenied || (!locked && granted && !allowedByCaller);
+
+          return (
+            <label
+              key={candidate}
+              className={`flex items-center gap-1.5 ${radioDisabled ? 'opacity-50' : 'cursor-pointer'}`}
+              title={radioDenied ? deniedTitle : undefined}
+            >
+              <input
+                type="radio"
+                name={permissionKey}
+                value={candidate}
+                checked={scope === candidate}
+                disabled={radioDisabled}
+                onChange={() => onScope(candidate)}
+                data-perm-radio="true"
+                className="size-4"
+              />
+              <span className="text-muted-foreground">{t(`scope_${candidate}`)}</span>
+            </label>
+          );
+        })}
       </div>
     </div>
   );

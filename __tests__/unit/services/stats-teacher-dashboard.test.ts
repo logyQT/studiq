@@ -6,6 +6,11 @@ import { TeacherDashboardQuerySchema } from '@studiq/server/models/stats.model';
 import { StatsService } from '@studiq/server/services/stats.service';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { asService } from '#test/helpers/service-double';
+
+const requireEntitlementMock = vi.fn<(...args: unknown[]) => Promise<void>>();
+vi.mock('@studiq/server/lib/entitlements', () => ({
+  requireEntitlement: (...args: unknown[]) => requireEntitlementMock(...args),
+}));
 import { asSupabaseClient } from '#test/helpers/supabase-double';
 
 // #654: the teacher dashboard reads two SQL aggregates (per-group results, activity feed). The
@@ -18,9 +23,9 @@ const ctx: RequestContext = {
   url: '',
   method: 'GET',
   activeOrgId: 'org-1',
-  orgRoleId: null,
+  orgRoleId: 'role-1',
   groupIds: [],
-  permissionScopes: {},
+  permissionScopes: { 'stats.read': 'group' },
 };
 
 describe('StatsService teacher dashboard', () => {
@@ -204,7 +209,10 @@ describe('StatsController teacher dashboard', () => {
   };
   const controller = new StatsController(asService<StatsService>(statsService));
 
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    requireEntitlementMock.mockResolvedValue(undefined);
+  });
 
   it('passes the parsed window and limit to the service', async () => {
     statsService.getTeacherGroupPerformance.mockResolvedValue(
@@ -271,8 +279,22 @@ describe('problem questions floor (#654 review)', () => {
       }),
       rpc: vi.fn().mockResolvedValue({
         data: [
-          { id: 'q1', content: 'one answer', type: 'mcq', correctRate: 0, totalAnswers: 1 },
-          { id: 'q2', content: 'three answers', type: 'mcq', correctRate: 0.2, totalAnswers: 3 },
+          {
+            id: 'q1',
+            bankId: 'bank-1',
+            content: 'one answer',
+            type: 'mcq',
+            correctRate: 0,
+            totalAnswers: 1,
+          },
+          {
+            id: 'q2',
+            bankId: 'bank-1',
+            content: 'three answers',
+            type: 'mcq',
+            correctRate: 0.2,
+            totalAnswers: 3,
+          },
         ],
         error: null,
       }),

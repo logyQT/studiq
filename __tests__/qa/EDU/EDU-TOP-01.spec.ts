@@ -22,9 +22,9 @@ import { loadTenant, loginAs, tenantUser, type QaTenant } from '#test/qa/fixture
  *
  * The case was written against the legacy manual seed (`teacher1@dev.local`, groups
  * `O1G1`/`O2G1`, the „Algebra” topic). In the tenant model the educator is an org
- * `member`: `topic.read` is `group`, so it sees its own topics plus the ones shared
- * to `G1`. That is the minimum shape the filter step needs, and it is why the spec
- * prepares three rows through the product API before the walk:
+ * Teacher: `topic.read` is `group` (D29), so it sees its own topics plus the ones
+ * shared to `G1`. That is the minimum shape the filter step needs, and it is why the
+ * spec prepares three rows through the product API before the walk:
  * - `SHARED_TOPIC` — created by the tenant manager (org `admin`) and shared to `G1`,
  *   i.e. visible under „Wszystkie” and filtered out by „Moje”;
  * - `OWN_TOPIC` — created by the educator, so „Moje” still has a row after the case's
@@ -82,10 +82,10 @@ const COPY = {
   deleted: 'Temat usunięty',
   deleteTitle: 'Usunąć temat?',
   deleteDesc: 'To trwale usunie temat. Tej akcji nie można cofnąć.',
-  ownerAll: 'Wszystkie',
+  filters: 'Filtry',
+  filterSearch: 'Szukaj filtrów...',
   ownerMine: 'Moje',
-  groupAny: 'Dowolna grupa',
-  groupMine: 'Moje grupy',
+  groups: 'Grupy',
   viewFlashcards: 'Przeglądaj fiszki',
 } as const;
 
@@ -97,7 +97,7 @@ const SHARED_TOPIC = 'EDU-TOP-01 wspólny';
 const DECK = 'EDU-TOP-01 talia';
 const CARD_FRONTS = ['Pytanie 1', 'Pytanie 2'] as const;
 
-const TOPICS_URL = '/api/v1/flashcards/topics';
+const TOPICS_URL = '/api/v1/topics';
 const DECKS_URL = '/api/v1/flashcards/decks';
 const FLASHCARDS_URL = '/api/v1/flashcards';
 
@@ -135,7 +135,7 @@ async function getData<T>(page: Page, url: string): Promise<T> {
   return body.data;
 }
 
-/** `GET /api/v1/flashcards/topics` — the same list the screen renders. */
+/** `GET /api/v1/topics` — the same list the screen renders. */
 async function listTopics(page: Page, query = ''): Promise<TopicRow[]> {
   const data = await getData<{ items: TopicRow[] }>(page, `${TOPICS_URL}?limit=50${query}`);
   return data.items;
@@ -230,6 +230,23 @@ function moreActions(page: Page, name: string): Locator {
 /** The dialog surface shared by the create/edit form and the delete confirmation. */
 function dialog(page: Page): Locator {
   return page.locator('[data-slot="dialog-content"]');
+}
+
+/**
+ * Close the filter popover. The pointer has to leave the „Grupy” row first: while
+ * it rests there the hover flyout reopens after every Escape, and Escape is spent
+ * closing that layer instead of the popover.
+ */
+async function closeFilterPopover(page: Page): Promise<void> {
+  const content = page.locator('[data-slot="popover-content"]');
+  // The pointer has to leave the „Grupy” row first: while it rests there the hover
+  // flyout reopens after every Escape, and Escape is spent closing that layer.
+  await page.mouse.move(0, 0);
+  for (let attempt = 0; attempt < 3 && (await content.count()) > 0; attempt += 1) {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(150);
+  }
+  await expect(content).toHaveCount(0);
 }
 
 test.describe('@case:EDU-TOP-01 @area:EDU @prio:P2 educator topics CRUD and filters', () => {
@@ -401,28 +418,29 @@ test.describe('@case:EDU-TOP-01 @area:EDU @prio:P2 educator topics CRUD and filt
     await expect(topicCard(page, OWN_TOPIC), 'the educator’s own topic').toBeVisible();
     await expect(topicCard(page, SHARED_TOPIC), 'the G1-shared topic').toBeVisible();
 
-    // Radix `Select` triggers expose their value as the control's text, not its
-    // accessible name, so the scope select is the one quoting „Wszystkie”.
-    const scopeSelect = page
-      .locator('[data-slot="select-trigger"]')
-      .filter({ hasText: COPY.ownerAll });
-    await expect(scopeSelect).toBeVisible();
-    await scopeSelect.click();
+    // One filter control holds every dimension; its accessible name stays
+    // „Filtry” while the chips carry the active filters.
+    const filters = page.getByRole('button', { name: COPY.filters, exact: true });
+    const filterRow = (name: string) => page.getByRole('option', { name, exact: true });
+    const groupRow = (name: string) =>
+      page.locator('[data-slot="hover-card-content"]').getByRole('button', { name, exact: true });
 
-    const scopeOptions = page.getByRole('option');
-    await expect(scopeOptions, 'the scope select has exactly two options').toHaveCount(2);
-    await expect(scopeOptions.nth(0)).toHaveText(COPY.ownerAll);
-    await expect(scopeOptions.nth(1)).toHaveText(COPY.ownerMine);
-    // The retired toggles must not come back as extra scope options.
-    await expect(page.getByRole('option', { name: 'Udostępnione', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('option', { name: 'Grupy', exact: true })).toHaveCount(0);
+    await expect(filters).toBeVisible();
+    await expect(filters).toContainText(COPY.filters);
+    await filters.click();
+
+    await expect(filterRow(COPY.ownerMine)).toBeVisible();
+    await expect(filterRow(COPY.ownerMine)).toHaveAttribute('aria-checked', 'false');
+    // The retired scope values must not come back as filter rows.
+    await expect(page.getByRole('option', { name: 'Udostępnione' })).toHaveCount(0);
 
     const mineRequest = page.waitForRequest((request) => {
       if (!request.url().includes(`${TOPICS_URL}?`)) return false;
       return new URL(request.url()).searchParams.get('owner') === 'mine';
     });
-    await page.getByRole('option', { name: COPY.ownerMine, exact: true }).click();
+    await filterRow(COPY.ownerMine).click();
     await mineRequest;
+    await closeFilterPopover(page);
 
     await expect(topicCard(page, OWN_TOPIC)).toBeVisible();
     await expect(topicCard(page, SHARED_TOPIC), 'not the educator’s topic').toHaveCount(0);
@@ -430,37 +448,84 @@ test.describe('@case:EDU-TOP-01 @area:EDU @prio:P2 educator topics CRUD and filt
       (await listTopics(page, '&owner=mine')).map((topic) => topic.name),
       '„Moje” narrows the API list to the educator’s own topics',
     ).toEqual([OWN_TOPIC]);
+    await expect(filters).toContainText(COPY.ownerMine);
 
-    // Back to „Wszystkie”: the shared topic is readable again.
-    await page.locator('[data-slot="select-trigger"]').filter({ hasText: COPY.ownerMine }).click();
-    await page.getByRole('option', { name: COPY.ownerAll, exact: true }).click();
+    // Turning „Moje” off is the way back to the unfiltered list.
+    await filters.click();
+    await filterRow(COPY.ownerMine).click();
+    await closeFilterPopover(page);
     await expect(topicCard(page, SHARED_TOPIC)).toBeVisible();
     await expect(topicCard(page, OWN_TOPIC)).toBeVisible();
+    await expect(filters).toContainText(COPY.filters);
 
     // ── Step 4b: the group filter ───────────────────────────────────────────
-    // The group filter is the only combobox that is not a Radix `Select` trigger.
-    const groupSelect = page.locator('button[role="combobox"]:not([data-slot="select-trigger"])');
-    await expect(groupSelect, 'the group multi-select starts on „Dowolna grupa”').toContainText(
-      COPY.groupAny,
+    await filters.click();
+    const groupsRow = filterRow(COPY.groups);
+    await expect(groupsRow, 'the group dimension starts off').toHaveAttribute(
+      'aria-checked',
+      'false',
     );
-    const mineGroups = page.getByRole('button', { name: COPY.groupMine, exact: true });
-    await expect(mineGroups, 'the educator belongs to the tenant group').toBeVisible();
-    await expect(mineGroups).toBeEnabled();
 
-    await mineGroups.click();
-    await expect(groupSelect).toContainText(group.name);
+    // The individual groups live in the flyout beside the list, not in it.
+    await groupsRow.hover();
+    await expect(groupRow(group.name)).toBeVisible();
+
+    // ── Step 4c: the filter search (#1244) ─────────────────────────────────
+    // The search box exists to find a group. It must also find the dimension by
+    // its own label, and the flyout it opens must stay beside that row.
+    const filterSearch = page.getByPlaceholder(COPY.filterSearch);
+    await filterSearch.fill(COPY.groups);
+    await expect(groupsRow, '„Grupy” survives a search for its own label').toBeVisible();
+    await page.keyboard.press('ArrowRight');
+    await expect(groupRow(group.name).first(), 'ArrowRight enters the flyout').toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(groupRow(group.name), 'Escape closes the flyout').toHaveCount(0);
+    await groupsRow.hover();
+    await expect(groupRow(group.name), 'the flyout still lists the groups').toBeVisible();
+    const flyoutBox = await page.locator('[data-slot="hover-card-content"]').boundingBox();
+    const rowBox = await groupsRow.boundingBox();
+    expect(
+      flyoutBox?.x ?? -1,
+      'the flyout sits beside the „Grupy” row, not at the viewport corner',
+    ).toBeGreaterThan((rowBox?.x ?? 0) + (rowBox?.width ?? 0) - 2);
+
+    // A query narrows the list but never leaves the flyout with no anchor: the
+    // matching group is an ordinary row, and no panel opens on its own.
+    await filterSearch.fill(group.name);
+    await expect(groupsRow, 'the dimension row is filtered out by a group name').toHaveCount(0);
     await expect(
-      mineGroups,
-      'the quick action is spent once its groups are selected',
-    ).toBeDisabled();
+      page.locator('[data-slot="hover-card-content"]'),
+      'no flyout is force-opened while searching',
+    ).toHaveCount(0);
+    await expect(filterRow(group.name), 'the matching group is listed as a row').toBeVisible();
+    const groupRequest = page.waitForRequest((request) => {
+      if (!request.url().includes(`${TOPICS_URL}?`)) return false;
+      return new URL(request.url()).searchParams.get('groups') === group.id;
+    });
+    await filterRow(group.name).click();
+    await groupRequest;
+    await expect(filterRow(group.name)).toHaveAttribute('aria-checked', 'true');
+    // The educator's only group *is* „Grupy”, so the trigger names the dimension.
+    await expect(filters).toContainText(COPY.groups);
+    await filterRow(group.name).click();
+    await expect(filterRow(group.name)).toHaveAttribute('aria-checked', 'false');
+    await filterSearch.fill('');
+    await expect(groupsRow, 'clearing the query brings the dimension row back').toBeVisible();
+    await expect(filters).toContainText(COPY.filters);
+
+    // Clicking „Grupy” applies every group the educator is in.
+    await groupsRow.click();
+    await closeFilterPopover(page);
+    await expect(filters).toContainText(COPY.groups);
     await expect(topicCard(page, SHARED_TOPIC), 'the G1 topic stays').toBeVisible();
     await expect(topicCard(page, OWN_TOPIC), 'personal topics are outside G1').toHaveCount(0);
 
-    // Clearing the group selection restores the placeholder and the full list.
-    await groupSelect.click();
-    await page.getByRole('option', { name: group.name, exact: true }).click();
-    await expect(groupSelect).toContainText(COPY.groupAny);
-    await expect(mineGroups).toBeEnabled();
+    // Clearing the group selection restores the unfiltered list.
+    await filters.click();
+    await expect(groupsRow).toHaveAttribute('aria-checked', 'true');
+    await groupsRow.click();
+    await closeFilterPopover(page);
+    await expect(filters).toContainText(COPY.filters);
     await expect(topicCard(page, OWN_TOPIC)).toBeVisible();
     await expect(topicCard(page, SHARED_TOPIC)).toBeVisible();
 

@@ -18,14 +18,19 @@ AI włączone.
   flow it covers what a model sometimes does wrong: truncated or unknown tool
   calls, prose instead of a tool call, a runaway tool loop (capped at 30 steps), a
   stream that breaks, a cut connection and a provider that is down.
-- Tenant: `bun scripts/qa-tenant.ts STU-48 --fresh` (`content` on the `hub` plan).
-  The spec signs in as the tenant's `users.student`.
+- Tenant: `bun scripts/qa-tenant.ts STU-48 --fresh` (`content` on the `hub` plan with
+  `personalPlan: "plus"`, so the student's personal Plus plan carries `ai.chat` into an
+  organization whose plan has no AI licence). The spec signs in as the tenant's `users.student`.
 - The model's answers are the fixtures `scripts/fake-llm/cases/STU-48.*.json`.
 - UI notes (walk 2026-11-15): the statuses „Analizuję tematy… / Generuję fiszki… /
   Organizuję w talie…" exist as messages but no component renders them, so they are
-  not asserted. The deck is named by the generation tool („Generated Flashcards"
-  when the model gives no name); „AI Wygenerowane Fiszki" is only the fallback of the
-  name field, so the spec asserts the name the fixture chose. The Expected result's
+  not asserted. Neither tool names the deck (#1212): when the model gives no name,
+  the name field shows the localized default „AI Wygenerowane Fiszki", and the spec
+  has a case for it (`STU-48:unnamed-deck`); when the model names the deck, that name
+  is used, which the main flow asserts. Topics the model
+  gives the cards are kept on save (#1330, `STU-48:topics`): an existing topic is
+  reused whatever its case, only the missing one is created, and the practice
+  topic filter offers both. The Expected result's
   toast „Talia utworzona z N fiszkami" does fire on save (`flashcard_deck_created`);
   the spec asserts the inline saved panel instead, `flashcard_saved` („Zapisano N
   fiszki do talii"), which is the string that stays on screen.

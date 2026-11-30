@@ -8,6 +8,7 @@ import {
   type QaRole,
   type QaTenant,
 } from '#test/qa/fixtures/tenant';
+import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
 
 /** The publish gate requires a close (R2/R5): a published run must be able to end. */
 const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
@@ -390,6 +391,7 @@ async function ensureQuestion(page: Page, bankId: string, content: string): Prom
   const created = await call(page, 'POST', QUESTIONS_URL, {
     bankId,
     type: 'mcq',
+    explanation: FIXTURE_EXPLANATION,
     content,
     answers: [
       { content: 'Odpowiedź A', isCorrect: true, orderIndex: 0 },
@@ -566,9 +568,13 @@ test.describe('@case:SEC-09 @area:SEC @prio:P1 foreign quiz, attempt and results
     page.on('pageerror', (error) => pageErrors.push(error.message));
 
     // --- Step 0: the classroom teacher owns the quiz and its results --------
+    // The landing is permission-based (ADR-0015 §7.1): `teacher2` is the admin of
+    // the classroom org, so it lands on `/manage` (the seeded org's `teacher` role
+    // lands on `/edu` below). The wait accepts the landing's area; the screen the
+    // case needs is opened explicitly.
     await switchUser(page, tenant, 'teacher2', {
       activeOrgId: classroomOrgId,
-      waitFor: /\/edu(\/|$)/,
+      waitFor: /\/(app|edu|manage)(\/|$)/,
     });
     await expectSignedInAs(page, tenant, 'teacher2');
     expect(
@@ -584,7 +590,10 @@ test.describe('@case:SEC-09 @area:SEC @prio:P1 foreign quiz, attempt and results
       organization_id: classroomOrgId,
     });
 
-    const ownResults = await getData<ResultRow[]>(page, `${quizUrl}/results`);
+    const { attempts: ownResults } = await getData<{ attempts: ResultRow[] }>(
+      page,
+      `${quizUrl}/results`,
+    );
     expect(
       ownResults.find((row) => row.id === attemptId),
       'the classroom teacher sees the classroom student’s attempt',

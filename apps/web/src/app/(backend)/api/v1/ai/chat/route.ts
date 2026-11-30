@@ -1,8 +1,7 @@
-import { AccountType, type RequestContext } from '@studiq/authz';
+import type { RequestContext } from '@studiq/authz';
 import { partialList, partialObject, partialText } from '@studiq/server/lib/partial-result';
 import { systemPrompt } from '@studiq/server/agents/system';
 import { askUserTool } from '@studiq/server/agents/tools/generic/ask-user.tool';
-import { createPlanTool } from '@studiq/server/agents/tools/generic/create-plan.tool';
 import { evaluateQualityTool } from '@studiq/server/agents/tools/generic/evaluate-quality.tool';
 import { extractConceptsTool } from '@studiq/server/agents/tools/generic/extract-concepts.tool';
 import { fetchMaterialTool } from '@studiq/server/agents/tools/generic/fetch-material.tool';
@@ -13,12 +12,13 @@ import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool'
 import { chatModel, providerName, reasoningEffort } from '@studiq/server/ai/model';
 import { commandInstruction, commandOfLastMessage } from '@studiq/server/lib/ai/commands';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
+import { requireEntitlement } from '@studiq/server/lib/entitlements';
 import { AppError } from '@studiq/server/lib/errors';
 import { toNextResponse } from '@studiq/server/lib/http-utils';
 import { createRateLimiter } from '@studiq/server/lib/rate-limiter';
 import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { withAuth } from '@studiq/server/lib/with-auth';
-import { limitsResolver, AI_TOKENS_LIMIT_KEY } from '@studiq/server/services/limits.resolver';
+import { limitsResolver, AI_TOKENS_LIMIT_KEY } from '@studiq/server/services/limits';
 import { safeValidateUIMessages, type UIMessage } from 'ai';
 import { convertToModelMessages, hasToolCall, stepCountIs, streamText } from 'ai';
 import { type NextRequest, NextResponse } from 'next/server';
@@ -40,40 +40,41 @@ async function parseMessages(body: unknown): Promise<UIMessage[] | undefined> {
 }
 
 export async function POST(req: NextRequest) {
-  return withAuth(
-    req,
-    async (ctx) => {
-      const rateLimit = rateLimiter.check(ctx.userId);
-      if (!rateLimit.allowed) {
-        return NextResponse.json(
-          { success: false, error: 'RATE_LIMITED', retryAfterMs: rateLimit.retryAfterMs },
-          { status: 429 },
-        );
-      }
+  return withAuth(req, async (ctx) => {
+    // Authority first (ADR-0015 §7): the entitlement gate runs before rate
+    // limiting, body parsing and the usage check, so a caller without
+    // `ai.chat` gets 403 rather than 429/400.
+    await requireEntitlement(ctx, 'ai.chat');
 
-      let body: unknown;
-      try {
-        body = await req.json();
-      } catch {
-        return toNextResponse({ success: false, statusCode: 400, error: 'BAD_REQUEST' });
-      }
+    const rateLimit = rateLimiter.check(ctx.userId);
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { success: false, error: 'RATE_LIMITED', retryAfterMs: rateLimit.retryAfterMs },
+        { status: 429 },
+      );
+    }
 
-      const messages = await parseMessages(body);
-      if (!messages) {
-        return toNextResponse({ success: false, statusCode: 400, error: 'BAD_REQUEST' });
-      }
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return toNextResponse({ success: false, statusCode: 400, error: 'BAD_REQUEST' });
+    }
 
-      const usage = await limitsResolver.getUsage(ctx, AI_TOKENS_LIMIT_KEY);
-      if (usage.limit !== -1 && usage.current >= usage.limit) {
-        throw new AppError('USAGE_LIMIT_EXCEEDED');
-      }
+    const messages = await parseMessages(body);
+    if (!messages) {
+      return toNextResponse({ success: false, statusCode: 400, error: 'BAD_REQUEST' });
+    }
 
-      const conversationId = messages[0]?.id || crypto.randomUUID();
+    const usage = await limitsResolver.getUsage(ctx, AI_TOKENS_LIMIT_KEY);
+    if (usage.limit !== -1 && usage.current >= usage.limit) {
+      throw new AppError('USAGE_LIMIT_EXCEEDED');
+    }
 
-      return runAgentChat(ctx, conversationId, messages);
-    },
-    { allowedAccountTypes: [AccountType.STUDENT, AccountType.EDUCATOR] },
-  );
+    const conversationId = messages[0]?.id || crypto.randomUUID();
+
+    return runAgentChat(ctx, conversationId, messages);
+  });
 }
 
 async function runAgentChat(ctx: RequestContext, conversationId: string, messages: UIMessage[]) {
@@ -109,7 +110,6 @@ ${commandInstruction(command)}`
         : systemPrompt,
       messages: await convertToModelMessages(messages),
       tools: {
-        create_plan: createPlanTool,
         ask_user: askUserTool,
         fetch_material: fetchMaterialTool,
         webfetch: webfetchTool,
@@ -219,6 +219,8 @@ ${commandInstruction(command)}`
       },
     });
 
-    return result.toUIMessageStreamResponse();
+    // The model's reasoning stays server-side: showing it leaks prompt text and
+    // turns the chat into a chain-of-thought viewer instead of a study tool.
+    return result.toUIMessageStreamResponse({ sendReasoning: false });
   });
 }

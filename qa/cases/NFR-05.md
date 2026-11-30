@@ -39,23 +39,25 @@ The suite version uses the case's own tenant and never the legacy accounts.
 - Step 2 needs one dialog on an authenticated page: the tenant `student` opens
   `/app/flashcards` and uses the „Nowa talia” dialog. The dialog is opened and closed without
   saving, so the tenant's data is untouched.
-- Step 3 measures the focus cue on the elements the steps reach: the two form fields and the
-  submit button on `/login`, the account-type trigger on `/register`, and the dialog's close
-  button and trigger.
+- Step 3 measures the focus cue on the elements the steps reach: the „StudiQ” wordmark,
+  the two form fields and the submit button on `/login`, the account-type trigger on
+  `/register`, and the dialog's close button and trigger.
 - Not used: no other tenant, no global admin setting, feature flag, plan row/catalogue,
   platform stat or singleton row. Every test is re-runnable against an already-seeded tenant.
 
 ## Walk observations (shared app, worker qa-env-7, Polish UI)
 
-- `/login` tab order: e-mail → password → „Zaloguj się” → „Zarejestruj się” (then the
-  document body). Shift+Tab walks it backwards. Every stop draws the 3 px
-  `ring-ring/50` ring; the two links fall back to the browser's 1 px `auto` outline.
+- `/login` tab order: „StudiQ” wordmark → e-mail → password → „Zaloguj się” →
+  „Zarejestruj się” (then the document body). Shift+Tab walks it backwards. Every stop
+  draws a ring: the solid 2 px `--ring` at a 2 px offset on the wordmark, the button and
+  the „Zarejestruj się” link, and the kit's 3 px `ring-ring/50` on the fields.
 - Enter in the password field posts `/api/v1/auth/login` (200) and lands on the student
   dashboard — the form is submitted, not just a client-side validation pass.
-- `/register` tab order: name → e-mail → account type → password → „Zarejestruj się” →
-  „Zaloguj się”. The account type is a Radix listbox: Space opens it and focus lands on the
-  first option, Esc closes it without selecting and returns focus to the trigger, Space +
-  ArrowDown + Enter selects „Nauczycielem” (form value `educator`) and returns focus.
+- `/register` tab order: the panel's „StudiQ” wordmark → „Zaloguj się” → name → e-mail →
+  account type → password → „Zarejestruj się”. The account type is a Radix listbox: Space
+  opens it and focus lands on the first option, Esc closes it without selecting and returns
+  focus to the trigger, Space + ArrowDown + Enter selects „Nauczycielem” (form value
+  `educator`) and returns focus.
 - Enter in the register form submits it: with empty required fields the three validation
   messages (name, e-mail, password) render and the user stays on `/register` — no account is
   created.
@@ -72,9 +74,5 @@ The suite version uses the case's own tenant and never the legacy accounts.
     (`tabIndex={-1}`), so a keyboard-only user cannot reach the password-reset flow. The
     spec's order helper tolerates one extra tab stop, so it does not encode either the
     presence or the absence of that link.
-  - `FormControl` applies `aria-invalid` / `aria-describedby` to the wrapper `<div>` around
-    the input (the `<label for>` still points at the input itself), so the field's error is
-    not programmatically associated with the input. Screen-reader association, outside this
-    case's keyboard steps.
   - The dialog close button's accessible name is a hardcoded English „Close” (sr-only) in
     every locale; it is product chrome, not translated copy.

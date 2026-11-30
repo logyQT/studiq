@@ -59,7 +59,11 @@ describe('SubscriptionPlanAdminController', () => {
   describe('create', () => {
     it('creates a plan', async () => {
       mockService.create.mockResolvedValueOnce({ success: true, data: { id: 'p-1' } });
-      const response = await controller.create({ key: 'new', name: 'New' });
+      const response = await controller.create({
+        key: 'new',
+        name: 'New',
+        scope: 'personal',
+      });
       expect(response.success).toBe(true);
       expect(response.statusCode).toBe(201);
     });

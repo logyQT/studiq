@@ -3,23 +3,17 @@
 import { AccountType } from '@studiq/authz';
 import type { BillingSubscriptionView } from '@studiq/server/services/billing.service';
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
-import {
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  Skeleton,
-} from '@studiq/ui';
+import { Button, Card, CardContent, Skeleton } from '@studiq/ui';
 import { Mail, Users } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useQueryClient } from '@tanstack/react-query';
+import { BillingPageShell, CurrentPlanCardHeader } from '@/components/billing/billing-page-parts';
 import { BillingSubscriptionCard } from '@/components/billing/BillingSubscriptionCard';
+import { PlanUnionBadge } from '@/components/billing/plan-union-badge';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgs } from '@/hooks/use-orgs';
+import { invalidateAuthority } from '@/lib/query-cache';
 import { billingKeys } from '@/lib/query-keys';
 
 /**
@@ -61,31 +55,22 @@ export default function ManageBillingPage() {
     staleTime: 0,
   });
 
-  const planName = myPlan ? (plans?.find((p) => p.key === myPlan.key)?.name ?? myPlan.name) : null;
   const seatsTotal = seatPools?.reduce((sum, pool) => sum + pool.total, 0) ?? 0;
   const seatsUsed = seatPools?.reduce((sum, pool) => sum + pool.assigned, 0) ?? 0;
 
   return (
-    <div className="max-w-2xl space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">{t('title')}</h1>
-        <p className="text-muted-foreground mt-1">{t('subtitle')}</p>
-      </div>
-
+    <BillingPageShell>
       <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div>
-              <CardTitle>{t('current_plan')}</CardTitle>
-              <CardDescription>{t('org_plan')}</CardDescription>
-            </div>
-            {planLoading || plansLoading ? (
+        <CurrentPlanCardHeader
+          description={t('org_plan')}
+          badge={
+            planLoading || plansLoading ? (
               <Skeleton className="h-6 w-24" />
-            ) : planName ? (
-              <Badge variant="secondary">{planName}</Badge>
-            ) : null}
-          </div>
-        </CardHeader>
+            ) : myPlan ? (
+              <PlanUnionBadge plan={myPlan} plans={plans} />
+            ) : null
+          }
+        />
         <CardContent className="space-y-4">
           {seatsTotal > 0 && (
             <div className="flex items-center gap-2 text-sm">
@@ -112,10 +97,12 @@ export default function ManageBillingPage() {
         plans={plans}
         accountType={AccountType.MANAGER}
         onChanged={() => {
-          void queryClient.invalidateQueries({ queryKey: ['me', 'plan'] });
+          // A checkout changes the plan layer the resolver reads, so every
+          // derived authority answer is stale, not just the plan badge.
+          invalidateAuthority(queryClient);
           void refetchSubscription();
         }}
       />
-    </div>
+    </BillingPageShell>
   );
 }

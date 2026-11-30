@@ -1,5 +1,13 @@
 import { createServer, type Server } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -103,8 +111,10 @@ const devModule = await loadEnvModule<DevModule>('commands/dev.ts');
 const leaseModule = await loadEnvModule<LeaseModule>('lib/lease.ts');
 const stateModule = await loadEnvModule<{
   identityKey(root: string, branch: string, stack: string): string;
-  readBuildState(): { fingerprint: string; envHash: string; builtAt: string } | null;
-  buildArtifactPresent(): boolean;
+  classifyBuildArtifact(expected: {
+    fingerprint: string | null;
+    envHash: string | null;
+  }): 'current' | 'stale' | 'unrecorded' | 'missing' | null;
 }>('lib/state.ts');
 const repoModule = await loadEnvModule<{ currentBranchRef(): string }>('lib/repo.ts');
 const webModule = await loadEnvModule<{
@@ -115,6 +125,10 @@ const webModule = await loadEnvModule<{
     foreground: boolean;
   }): { pid: number; exit: Promise<number | null> };
 }>('lib/web.ts');
+const locksModule = await loadEnvModule<{
+  worktreeKey(root?: string): string;
+  processStartTime(pid: number): string | null;
+}>('lib/locks.ts');
 const lifecycleModule = await loadEnvModule<{
   applyStackEnv(env: unknown, extras: { appUrl: string; appEnv: string; stackId?: string }): void;
 }>('lib/stack-lifecycle.ts');
@@ -437,6 +451,42 @@ describe('env:dev always relays the stack environment to HMR', () => {
   });
 });
 
+describe('env:dev refuses while a build owns this worktree', () => {
+  it('refuses before stopping a server or spawning HMR', async () => {
+    const harness = newHarness();
+    applyHarnessEnv(harness);
+    // HMR's own stack setup is not what this test is about.
+    vi.spyOn(ensureModule, 'runEnsure').mockResolvedValue(0);
+    process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://localhost:20041';
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon';
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'service';
+    // A live build holds the mutex: HMR writes the same `.next` it is rewriting.
+    const mutex = join(
+      harness.registryDir,
+      'build-slots',
+      'worktrees',
+      locksModule.worktreeKey(REPO_ROOT),
+    );
+    mkdirSync(mutex, { recursive: true, mode: 0o700 });
+    writeFileSync(join(mutex, 'pid'), `${process.pid}\n`);
+    writeFileSync(join(mutex, 'start'), `${locksModule.processStartTime(process.pid)}\n`);
+    writeFileSync(join(mutex, 'token'), 'live-build\n');
+    writeFileSync(join(mutex, 'worktree'), `${REPO_ROOT}\n`);
+    const start = vi.spyOn(webModule, 'startDevServer').mockImplementation(() => {
+      throw new Error('HMR must not start while a build owns .next');
+    });
+
+    const failure = await devModule
+      .runDev(parse(['dev', '--json']))
+      .catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ name: 'EnvFailure', exitCode: 6 });
+    if (!(failure instanceof Error)) throw new Error('expected an EnvFailure');
+    expect(failure.message).toContain(`pid ${process.pid}`);
+    expect(start).not.toHaveBeenCalled();
+  });
+});
+
 describe('env:ensure drops the warm evidence when it restarts the stack', () => {
   it('re-reads, re-applies and re-checks the build after a failed probe', async () => {
     const harness = newHarness();
@@ -477,12 +527,9 @@ describe('env:ensure drops the warm evidence when it restarts the stack', () => 
     vi.spyOn(fingerprintModule, 'computeBuildFingerprint').mockImplementation(
       (input) => `fp-${input.envHash}`,
     );
-    vi.spyOn(stateModule, 'readBuildState').mockReturnValue({
-      fingerprint: `fp-${cachedEnvHash}`,
-      envHash: cachedEnvHash,
-      builtAt: '',
-    });
-    vi.spyOn(stateModule, 'buildArtifactPresent').mockReturnValue(true);
+    vi.spyOn(stateModule, 'classifyBuildArtifact').mockImplementation((expected) =>
+      expected.envHash === cachedEnvHash ? 'current' : 'stale',
+    );
     clearRelayedEnv();
 
     const rebuilds: RebuildRequest[] = [];

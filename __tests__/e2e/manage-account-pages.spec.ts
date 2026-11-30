@@ -19,7 +19,9 @@ async function loginAsManager(page: import('@playwright/test').Page) {
   // first membership and pushes /manage. Wait for that arrival *and* for the
   // switcher to render the active org — that push races any navigation we make
   // before the org switch resolves (see manage-invites.spec.ts).
-  await page.waitForURL(/\/manage\/?$/);
+  // The landing chain (document → /dashboard → orgs/permissions → area) outlives
+  // Playwright's 6 s default.
+  await page.waitForURL(/\/manage\/?$/, { timeout: 15_000 });
   await expect(page.getByRole('button', { name: /WSB Merito/ })).toBeVisible();
 }
 
@@ -70,6 +72,6 @@ test.describe('Manager account and plan pages (#178)', () => {
     // The manager plan grid loaded. Assert on the cheapest paid CTA (a seeded
     // manager plan) rather than plan names/order. Never click it: checkout
     // applies the org plan.
-    await expect(page.getByRole('button', { name: t('PricingPage.cta_team') })).toBeVisible();
+    await expect(page.getByRole('button', { name: t('PricingPage.cta_hub') })).toBeVisible();
   });
 });
