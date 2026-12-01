@@ -2073,7 +2073,7 @@
     "attempts_count": "{count} prób",
     "action_review": "Powtórz",
     "action_cram": "Wkuwaj",
-    "review_nothing_due": "Nic do powtórki",
+    "review_nothing_due": "Nic nie jest do powtórki — powtórka wróci, gdy karta będzie do zrobienia",
     "total_cards": "Wszystkie fiszki",
     "practiced_cards": "Przećwiczone",
     "average_accuracy": "Śr. poprawność",

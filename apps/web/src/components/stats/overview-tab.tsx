@@ -39,7 +39,8 @@ function WeakPointsCard({
   title: string;
   items: WeakDeckItem[] | WeakTopicItem[];
   type: WeakPointScope;
-  due: DueByScope;
+  /** Counts for this card's scope; `undefined` while the read is pending or has failed. */
+  due?: DueByScope;
   canInsights: boolean;
   entitlementsPending: boolean;
   weakLoading: boolean;
@@ -196,7 +197,7 @@ export function OverviewTab() {
           title={t('weak_decks')}
           items={weakPoints?.weakDecks ?? []}
           type="deck"
-          due={dueBreakdown?.byDeck ?? {}}
+          due={dueBreakdown?.byDeck}
           canInsights={canInsights}
           entitlementsPending={entitlementsPending}
           weakLoading={weakLoading}
@@ -205,7 +206,7 @@ export function OverviewTab() {
           title={t('weak_topics')}
           items={weakPoints?.weakTopics ?? []}
           type="topic"
-          due={dueBreakdown?.byTopic ?? {}}
+          due={dueBreakdown?.byTopic}
           canInsights={canInsights}
           entitlementsPending={entitlementsPending}
           weakLoading={weakLoading}

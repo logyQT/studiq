@@ -2092,7 +2092,7 @@
     "attempts_count": "{count} attempts",
     "action_review": "Review",
     "action_cram": "Cram",
-    "review_nothing_due": "Nothing due",
+    "review_nothing_due": "Nothing due — review opens again once a card is due",
     "total_cards": "Total Cards",
     "practiced_cards": "Practiced",
     "average_accuracy": "Avg Accuracy",

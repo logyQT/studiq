@@ -44,7 +44,12 @@ export function cramHref(scope: WeakPointScope, id: string): string {
  * A row with nothing due has no scheduled session to open. Review stays on
  * screen and says why, instead of hiding: it becomes possible again once a card
  * in that deck or topic is due.
+ *
+ * An unknown count is not a zero count: while the breakdown read is pending or
+ * has failed, the count is `undefined` and Review stays available, because a
+ * session opened then shows its own empty state and claiming "Nothing due" for a
+ * read that never answered is a false reason.
  */
 export function isNothingDue(dueCount: number | undefined): boolean {
-  return (dueCount ?? 0) <= 0;
+  return dueCount !== undefined && dueCount <= 0;
 }

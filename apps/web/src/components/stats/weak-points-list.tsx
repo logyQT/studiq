@@ -17,8 +17,8 @@ import { cn } from '@/lib/utils';
 interface WeakPointsListProps {
   items: WeakDeckItem[] | WeakTopicItem[];
   type: WeakPointScope;
-  /** Due cards for this card's scope (`byDeck` or `byTopic` of the breakdown read). */
-  due: DueByScope;
+  /** Due cards for this card's scope (`byDeck` or `byTopic`); `undefined` when unknown. */
+  due?: DueByScope;
 }
 
 export function WeakPointsList({ items, type, due }: WeakPointsListProps) {
@@ -37,7 +37,7 @@ export function WeakPointsList({ items, type, due }: WeakPointsListProps) {
     <div className="space-y-3">
       {items.map((item) => {
         const id = weakPointId(item);
-        const nothingDue = isNothingDue(due[id]);
+        const nothingDue = isNothingDue(due?.[id]);
         const review = (
           <Button
             type="button"
