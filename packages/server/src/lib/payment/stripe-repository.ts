@@ -132,6 +132,17 @@ export interface StripeBillingRepository {
     livemode: boolean,
   ): Promise<ServiceResult<boolean>>;
   /**
+   * Whether a live pool has a scheduled tier move to this key (#1511 PR5). A
+   * purchase of that tier would put a second pool row on it, and the boundary
+   * rekey would collide on `(organization_id, plan_key)`, so the checkout is
+   * refused while the move is pending.
+   */
+  hasPendingSeatPoolTier(
+    orgId: string,
+    planKey: string,
+    livemode: boolean,
+  ): Promise<ServiceResult<boolean>>;
+  /**
    * The organization's pool row for one tier, including its assigned count. The
    * row survives a cancellation as history, so a re-buy must read the
    * assignments before the webhook overwrites `total`.
@@ -139,7 +150,7 @@ export interface StripeBillingRepository {
   getSeatPool(
     orgId: string,
     planKey: string,
-  ): Promise<ServiceResult<{ id: string; assigned: number } | null>>;
+  ): Promise<ServiceResult<{ id: string; assigned: number; total: number } | null>>;
   /** Display-only schedule marker; the webhook still owns the plan write. */
   setPendingPlan(
     stripeSubscriptionId: string,
@@ -444,13 +455,34 @@ export class SupabaseStripeBillingRepository implements StripeBillingRepository 
     planKey: string,
     livemode: boolean,
   ): Promise<ServiceResult<boolean>> {
+    return this.hasPoolMirror(orgId, 'plan_key', planKey, livemode);
+  }
+
+  async hasPendingSeatPoolTier(
+    orgId: string,
+    planKey: string,
+    livemode: boolean,
+  ): Promise<ServiceResult<boolean>> {
+    return this.hasPoolMirror(orgId, 'pending_plan_key', planKey, livemode);
+  }
+
+  /**
+   * Whether a live pool subscription matches `column = planKey` (#1511 PR3,
+   * PR5): the tier it bills, or the tier a scheduled move will bill.
+   */
+  private async hasPoolMirror(
+    orgId: string,
+    column: 'plan_key' | 'pending_plan_key',
+    planKey: string,
+    livemode: boolean,
+  ): Promise<ServiceResult<boolean>> {
     const supabase = this.createAdminClient();
 
     const { data, error } = await supabase
       .from('billing_subscriptions')
       .select('id')
       .eq('organization_id', orgId)
-      .eq('plan_key', planKey)
+      .eq(column, planKey)
       .eq('livemode', livemode)
       .in('status', ACTIVE_SUBSCRIPTION_STATUSES)
       .not('licence_pool_id', 'is', null)
@@ -463,18 +495,18 @@ export class SupabaseStripeBillingRepository implements StripeBillingRepository 
   async getSeatPool(
     orgId: string,
     planKey: string,
-  ): Promise<ServiceResult<{ id: string; assigned: number } | null>> {
+  ): Promise<ServiceResult<{ id: string; assigned: number; total: number } | null>> {
     const supabase = this.createAdminClient();
 
     const { data, error } = await supabase
       .from('org_seat_pools')
-      .select('id, assigned')
+      .select('id, assigned, total')
       .eq('organization_id', orgId)
       .eq('plan_key', planKey)
       .maybeSingle();
     if (error) return toDbFailure(error);
 
-    return success(data ? { id: data.id, assigned: data.assigned } : null);
+    return success(data ? { id: data.id, assigned: data.assigned, total: data.total } : null);
   }
 
   async clearPendingPlanIfApplied(

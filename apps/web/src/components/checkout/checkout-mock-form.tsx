@@ -70,7 +70,10 @@ export function CheckoutMockForm() {
   // the quantity through `pool_quantity`, with no provider call (#1511 PR4).
   const isPool = searchParams.get('kind') === 'pool';
   const isQuantity = searchParams.get('kind') === 'pool_quantity';
-  const isPoolCheckout = isPool || isQuantity;
+  // A licence-tier move is the same form once more: it pays the difference for
+  // the pool's seats and completes the rekey through `pool_tier` (#1511 PR5).
+  const isTierMove = searchParams.get('kind') === 'pool_tier';
+  const isPoolCheckout = isPool || isQuantity || isTierMove;
   // A plan change pays the catalog difference once; the form completes it
   // through `plan_change`, with no provider call (#1610).
   const isPlanChange = searchParams.get('kind') === 'plan_change';
@@ -126,6 +129,11 @@ export function CheckoutMockForm() {
     catalogQuery.data?.find((candidate) => candidate.key === fromPlanKey)?.name ??
     fromPlanKey ??
     '';
+  // A licence tier is filtered out of the public catalogue read, so a tier move
+  // resolves the tier it left from the licence list the form already loads.
+  const fromLicenceName =
+    licencePlansQuery.data?.find((candidate) => candidate.key === fromPlanKey)?.name ??
+    fromPlanName;
   const isOrgPlan = isPoolCheckout || plan?.scope === 'organization';
   // A manager buys organization plans on `/manage`, not a personal checkout the
   // API refuses (ADR-0007). A pool is a personal-scope plan bought by the org,
@@ -185,6 +193,14 @@ export function CheckoutMockForm() {
         ...(isQuantity && poolId
           ? { kind: 'pool_quantity', pool_id: poolId, target_quantity: targetQuantity }
           : {}),
+        ...(isTierMove && poolId && fromPlanKey
+          ? {
+              kind: 'pool_tier',
+              pool_id: poolId,
+              from_plan_id: fromPlanKey,
+              amount: amountDue ?? 0,
+            }
+          : {}),
         ...(isPlanChange
           ? {
               kind: 'plan_change',
@@ -197,11 +213,13 @@ export function CheckoutMockForm() {
       setTimeout(
         () =>
           router.push(
-            isQuantity
-              ? '/manage/seats?purchased=pool_quantity'
-              : isPool
-                ? '/manage/seats?purchased=pool'
-                : '/billing/success?redirect=auto',
+            isTierMove
+              ? '/manage/seats?purchased=pool_tier'
+              : isQuantity
+                ? '/manage/seats?purchased=pool_quantity'
+                : isPool
+                  ? '/manage/seats?purchased=pool'
+                  : '/billing/success?redirect=auto',
           ),
         2000,
       );
@@ -367,14 +385,16 @@ export function CheckoutMockForm() {
                   ? `${plan.name} · ${ct('seats_added', {
                       count: targetQuantity - fromQuantity,
                     })}`
-                  : isPlanChange
-                    ? ct('plan_change_row', { from: fromPlanName, to: plan.name })
-                    : isPool
-                      ? `${plan.name} · ${ct('price_per_seat')}`
-                      : plan.name}
+                  : isTierMove
+                    ? ct('plan_change_row', { from: fromLicenceName, to: plan.name })
+                    : isPlanChange
+                      ? ct('plan_change_row', { from: fromPlanName, to: plan.name })
+                      : isPool
+                        ? `${plan.name} · ${ct('price_per_seat')}`
+                        : plan.name}
               </span>
               <span className="font-medium">
-                {isQuantity || isPlanChange ? (
+                {isQuantity || isPlanChange || isTierMove ? (
                   deltaAmount
                 ) : (
                   <>
@@ -384,6 +404,13 @@ export function CheckoutMockForm() {
                 )}
               </span>
             </div>
+
+            {isTierMove && (
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">{ct('quantity_label')}</span>
+                <span className="font-medium tabular-nums">{quantity}</span>
+              </div>
+            )}
 
             {isPool && (
               <div className="flex justify-between text-sm">
@@ -460,7 +487,7 @@ export function CheckoutMockForm() {
             <div className="flex justify-between text-sm font-medium">
               <span>{ct('total')}</span>
               <span>
-                {isQuantity || isPlanChange ? (
+                {isQuantity || isPlanChange || isTierMove ? (
                   deltaAmount
                 ) : (
                   <>
@@ -586,7 +613,7 @@ export function CheckoutMockForm() {
                       ? ct('processing')
                       : ct('pay', {
                           amount:
-                            isQuantity || isPlanChange
+                            isQuantity || isPlanChange || isTierMove
                               ? deltaAmount
                               : `${isPool ? totalPrice : displayPrice}${pt('period_month')}`,
                         })}

@@ -5,9 +5,11 @@ import {
   controllerResponse,
 } from '@studiq/server/lib/controller-response';
 import { wrapService } from '@studiq/server/lib/observability';
-import { isFailure } from '@studiq/server/lib/service-result';
+import type { ZodType } from 'zod';
+import { isFailure, type ServiceResult } from '@studiq/server/lib/service-result';
 import {
   ChangePoolQuantitySchema,
+  ChangePoolTierSchema,
   CreateAssignmentSchema,
   CreatePoolSchema,
   StartPoolCheckoutSchema,
@@ -116,7 +118,9 @@ export class SeatController {
     poolId: string,
     body: unknown,
   ): Promise<ControllerResponse> {
-    return this.quantityChange(ctx, poolId, body, false);
+    return this.poolChange(ctx, body, ChangePoolQuantitySchema, (input) =>
+      this.service.previewPoolQuantity(ctx, poolId, input),
+    );
   }
 
   /** The confirmed seat-count change. The provider moves before the pool does. */
@@ -125,35 +129,71 @@ export class SeatController {
     poolId: string,
     body: unknown,
   ): Promise<ControllerResponse> {
-    return this.quantityChange(ctx, poolId, body, true);
+    return this.poolChange(ctx, body, ChangePoolQuantitySchema, (input) =>
+      this.service.changePoolQuantity(ctx, poolId, input),
+    );
   }
 
   /**
-   * The shared body of the preview and the apply: one permission gate, one body
-   * schema, one failure mapping. `apply` decides which service call runs, so the
-   * two routes cannot drift apart on authority or validation.
+   * The read-only amount/date preview of a licence-tier move. The tier changes
+   * the provider price, so it needs `org.billing.manage`; `org.seat.manage`
+   * still reads the pools and assigns seats.
    */
-  private async quantityChange(
+  async previewPoolTier(
     ctx: RequestContext,
     poolId: string,
     body: unknown,
-    apply: boolean,
+  ): Promise<ControllerResponse> {
+    return this.poolChange(ctx, body, ChangePoolTierSchema, (input) =>
+      this.service.previewPoolTier(ctx, poolId, input),
+    );
+  }
+
+  /** The confirmed licence-tier move. The provider moves before the pool does. */
+  async changePoolTier(
+    ctx: RequestContext,
+    poolId: string,
+    body: unknown,
+  ): Promise<ControllerResponse> {
+    return this.poolChange(ctx, body, ChangePoolTierSchema, (input) =>
+      this.service.changePoolTier(ctx, poolId, input),
+    );
+  }
+
+  /**
+   * The shared body of every pool preview and apply: one permission gate, one
+   * body schema, one failure mapping, so the four routes cannot drift apart on
+   * authority or validation. Changing the paid count or the tier changes money,
+   * so it needs `org.billing.manage`.
+   */
+  private async poolChange<T>(
+    ctx: RequestContext,
+    body: unknown,
+    schema: ZodType<T>,
+    run: (input: T) => Promise<ServiceResult<unknown>>,
   ): Promise<ControllerResponse> {
     await requirePermission(ctx, Permission.ORG_BILLING_MANAGE);
 
-    const parsed = ChangePoolQuantitySchema.safeParse(body);
+    const parsed = schema.safeParse(body);
     if (!parsed.success)
       return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
 
-    if (apply) {
-      const changed = await this.service.changePoolQuantity(ctx, poolId, parsed.data);
-      if (isFailure(changed)) return controllerResponse.error(changed.error, changed.details);
-      return controllerResponse.success(changed.data);
-    }
+    const result = await run(parsed.data);
+    if (isFailure(result)) return controllerResponse.error(result.error, result.details);
+    return controllerResponse.success(result.data);
+  }
 
-    const preview = await this.service.previewPoolQuantity(ctx, poolId, parsed.data);
-    if (isFailure(preview)) return controllerResponse.error(preview.error, preview.details);
-    return controllerResponse.success(preview.data);
+  /**
+   * Detach a pending pool schedule: "Keep the current seats" or "Keep the
+   * current tier". It changes what the provider will bill, so it needs
+   * `org.billing.manage`.
+   */
+  async releasePoolSchedule(ctx: RequestContext, poolId: string): Promise<ControllerResponse> {
+    await requirePermission(ctx, Permission.ORG_BILLING_MANAGE);
+
+    const result = await this.service.releasePoolSchedule(ctx, poolId);
+    if (isFailure(result)) return controllerResponse.error(result.error, result.details);
+    return controllerResponse.success(result.data);
   }
 
   async listAssignments(ctx: RequestContext): Promise<ControllerResponse> {

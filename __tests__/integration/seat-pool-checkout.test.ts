@@ -289,6 +289,9 @@ describe('seat pool checkout (#1511 PR3)', () => {
     const client = asJson<StripeClient>({
       webhooks: { constructEvent: () => event },
       subscriptions: { retrieve: () => Promise.resolve(subscription) },
+      // The pool tier is resolved from the live price first; this simulated
+      // Price is unmapped, so the subscription metadata decides it.
+      prices: { retrieve: () => Promise.resolve(asJson({ metadata: {} })) },
     });
     const webhook = new StripeWebhookService({
       client,

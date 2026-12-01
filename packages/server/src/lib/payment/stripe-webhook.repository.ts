@@ -95,6 +95,8 @@ export interface SubscriptionMirror {
   /** Display marker of a reduction scheduled for `pendingQuantityAt`. */
   pendingQuantity: number | null;
   pendingQuantityAt: string | null;
+  /** Display marker of a tier move scheduled for `currentPeriodEnd`. */
+  pendingPlanKey: string | null;
   lastEventCreated: number;
   /** Write-order tiebreaker for same-second events. */
   snapshotGeneration: number;
@@ -116,6 +118,8 @@ export type SubscriptionUpsert = Omit<
   // provider snapshot, so a mirror write must leave it in place.
   | 'pendingQuantity'
   | 'pendingQuantityAt'
+  // The same rule for the scheduled tier-move marker.
+  | 'pendingPlanKey'
 > & {
   /** Value written to the row (`max(existing, event.created)`). */
   lastEventCreated: number;
@@ -348,6 +352,7 @@ function mapSubscription(
     quantity: row.quantity,
     pendingQuantity: row.pending_quantity,
     pendingQuantityAt: row.pending_quantity_at,
+    pendingPlanKey: row.pending_plan_key,
     lastEventCreated: row.last_event_created,
     snapshotGeneration: row.snapshot_generation,
     livemode: row.livemode,

@@ -27,6 +27,11 @@ export interface PoolSubscription {
    */
   pendingQuantity: number | null;
   pendingQuantityAt: string | null;
+  /**
+   * A tier move scheduled for the period boundary (display only; the provider
+   * schedule owns the boundary). Null when no tier move is pending.
+   */
+  pendingPlanKey: string | null;
 }
 
 export interface ApplyPoolQuantityInput {
@@ -34,6 +39,16 @@ export interface ApplyPoolQuantityInput {
   subscriptionId: string;
   expectedGeneration: number;
   quantity: number;
+}
+
+export interface ApplyPoolTierInput {
+  poolId: string;
+  subscriptionId: string;
+  expectedGeneration: number;
+  targetPlanKey: string;
+  targetPriceId: string;
+  /** The live provider quantity; a tier move never changes it. */
+  total: number;
 }
 
 /**
@@ -46,6 +61,14 @@ export type ApplyQuantityOutcome = 'applied' | 'stale' | 'below_assigned';
 
 /** What `set_seat_pool_pending_quantity` did. */
 export type SetPendingQuantityOutcome = 'applied' | 'below_assigned' | 'missing';
+
+/**
+ * What `apply_seat_pool_tier` did. `taken` means another pool of the
+ * organization already holds the target key, so the rekey was refused and
+ * nothing was written; `stale` lost the generation fence; `missing` means the
+ * pool row is gone. All three leave both rows untouched.
+ */
+export type ApplyTierOutcome = 'applied' | 'stale' | 'taken' | 'missing';
 
 const TOTAL_FLOOR_CONSTRAINT = 'org_seat_pools_total_not_below_assigned';
 
@@ -115,13 +138,37 @@ export interface SeatPoolQuantityRepository {
     poolId: string,
     quantity: number,
   ): Promise<ServiceResult<'applied' | 'below_assigned' | 'missing'>>;
+  /**
+   * Rekey the pool and the mirror in one fenced statement (#1511 PR5). `taken`
+   * means another pool of the organization already holds the target key and
+   * nothing was written.
+   */
+  applySeatPoolTier(input: ApplyPoolTierInput): Promise<ServiceResult<ApplyTierOutcome>>;
+  /**
+   * Rekey a pool no provider bills (mock/development). `taken` means another
+   * pool already holds the target key.
+   */
+  setPoolPlanKey(
+    poolId: string,
+    planKey: string,
+  ): Promise<ServiceResult<'applied' | 'taken' | 'missing'>>;
+  /** The display marker of a scheduled tier move. `null` clears it. */
+  setPendingPlanKey(subscriptionId: string, planKey: string | null): Promise<ServiceResult<void>>;
+  /**
+   * Clear the tier-move marker only when the provider reached it, so a newer
+   * scheduled target is never discarded.
+   */
+  clearPendingPlanKeyIfApplied(
+    subscriptionId: string,
+    planKey: string,
+  ): Promise<ServiceResult<void>>;
 }
 
 /** The statuses a pool subscription must hold to bill seats (#1511 §4.1). */
 const ENTITLING_STATUSES = ['active', 'trialing', 'past_due'] as const;
 
 const POOL_SUBSCRIPTION_COLUMNS =
-  'stripe_subscription_id, quantity, current_period_end, cancel_at_period_end, snapshot_generation, price_id, plan_key, licence_pool_id, pending_quantity, pending_quantity_at';
+  'stripe_subscription_id, quantity, current_period_end, cancel_at_period_end, snapshot_generation, price_id, plan_key, licence_pool_id, pending_quantity, pending_quantity_at, pending_plan_key';
 
 type PoolSubscriptionRow = {
   stripe_subscription_id: string;
@@ -134,6 +181,7 @@ type PoolSubscriptionRow = {
   licence_pool_id: string | null;
   pending_quantity: number | null;
   pending_quantity_at: string | null;
+  pending_plan_key: string | null;
 };
 
 function mapPoolSubscription(row: PoolSubscriptionRow): PoolSubscription {
@@ -147,6 +195,7 @@ function mapPoolSubscription(row: PoolSubscriptionRow): PoolSubscription {
     planKey: row.plan_key,
     pendingQuantity: row.pending_quantity,
     pendingQuantityAt: row.pending_quantity_at,
+    pendingPlanKey: row.pending_plan_key,
   };
 }
 
@@ -291,6 +340,74 @@ export class SupabaseSeatPoolQuantityRepository implements SeatPoolQuantityRepos
     // The service client bypasses RLS, so zero rows means the pool is gone: a
     // deleted row must not be reported as an applied change.
     return success(data ? 'applied' : 'missing');
+  }
+
+  async applySeatPoolTier(input: ApplyPoolTierInput): Promise<ServiceResult<ApplyTierOutcome>> {
+    const supabase = this.createAdminClient();
+    const { data, error } = await supabase.rpc('apply_seat_pool_tier', {
+      p_pool_id: input.poolId,
+      p_subscription_id: input.subscriptionId,
+      p_expected_generation: input.expectedGeneration,
+      p_target_plan_key: input.targetPlanKey,
+      p_target_price_id: input.targetPriceId,
+      p_total: input.total,
+    });
+
+    // The statement rolls back whole on the check or the unique key, so both
+    // rows keep the values the caller read.
+    if (error) return toDbFailure(error);
+    if (data === 'applied' || data === 'stale' || data === 'taken' || data === 'missing') {
+      return success(data);
+    }
+    return failure('INTERNAL_SERVER');
+  }
+
+  async setPoolPlanKey(
+    poolId: string,
+    planKey: string,
+  ): Promise<ServiceResult<'applied' | 'taken' | 'missing'>> {
+    const supabase = this.createAdminClient();
+    const { data, error } = await supabase
+      .from('org_seat_pools')
+      .update({ plan_key: planKey })
+      .eq('id', poolId)
+      .select('id')
+      .maybeSingle();
+
+    // A concurrent row for the target tier is the same guarded race the RPC
+    // answers with `taken`, not a retryable database fault.
+    if (error?.code === '23505') return success('taken');
+    if (error) return toDbFailure(error);
+    return success(data ? 'applied' : 'missing');
+  }
+
+  async setPendingPlanKey(
+    subscriptionId: string,
+    planKey: string | null,
+  ): Promise<ServiceResult<void>> {
+    const supabase = this.createAdminClient();
+    const { error } = await supabase
+      .from('billing_subscriptions')
+      .update({ pending_plan_key: planKey })
+      .eq('stripe_subscription_id', subscriptionId);
+
+    if (error) return toDbFailure(error);
+    return success(undefined);
+  }
+
+  async clearPendingPlanKeyIfApplied(
+    subscriptionId: string,
+    planKey: string,
+  ): Promise<ServiceResult<void>> {
+    const supabase = this.createAdminClient();
+    const { error } = await supabase
+      .from('billing_subscriptions')
+      .update({ pending_plan_key: null })
+      .eq('stripe_subscription_id', subscriptionId)
+      .eq('pending_plan_key', planKey);
+
+    if (error) return toDbFailure(error);
+    return success(undefined);
   }
 }
 

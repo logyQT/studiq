@@ -168,6 +168,59 @@ export interface ChangeQuantityInput extends ChangeQuantitySelection {
 export type PreviewQuantityInput = ChangeQuantitySelection;
 
 /**
+ * A licence-tier move of one paid seat pool (#1511 PR5). The pool keeps its
+ * paid count and its assignments; only the tier — and with it the per-seat
+ * daily quota and the provider price — changes.
+ *
+ * The money follows the plan-change model (#1610): an increase pays the
+ * prorated difference for the pool's seats today, a decrease schedules the
+ * target price at `current_period_end` with no credit and no refund. The
+ * quantity is unchanged, so it is a fence rather than a target.
+ */
+export interface ChangePoolTierSelection {
+  /** Resolved from `RequestContext` by `SeatService`, never a request body. */
+  owner: PaymentOwner;
+  customerId: string;
+  subscriptionId: string;
+  /** The pool the tier belongs to; the Checkout metadata carries it. */
+  poolId: string;
+  /** The tier the pool bills today. */
+  fromPlanKey: string;
+  /** The tier the pool moves to. */
+  targetPlanKey: string;
+  targetPriceId: string;
+  /** Catalog name of the target tier; the delta Price is labelled with it. */
+  targetPlanName: string;
+  /** The price the mirror records for this subscription today. */
+  currentPriceId: string;
+  /** The pool's paid seats. A tier move never changes it. */
+  quantity: number;
+  /** Minor units per seat per month of the target tier; the mock prices from it. */
+  unitAmount: number;
+  /** Minor units per seat per month of the tier billed today. */
+  currentUnitAmount: number;
+  /** Uppercase ISO currency code, e.g. `PLN`. */
+  currency: string;
+  direction: 'upgrade' | 'downgrade';
+  /** ISO end of the current period; the decrease boundary and key input. */
+  currentPeriodEnd: string | null;
+  /** The mirror generation read before the provider call. */
+  snapshotGeneration: number;
+  locale?: BillingLocale;
+}
+
+export interface ChangePoolTierInput extends ChangePoolTierSelection {
+  /**
+   * Identity of the move: subscription, target tier, period boundary and
+   * mirror generation. A double-click collapses; a retry after a settled move
+   * gets a new key.
+   */
+  idempotencyKey: string;
+}
+
+export type PreviewPoolTierInput = ChangePoolTierSelection;
+
+/**
  * What the confirmed seat-count change started.
  *
  * - `payment_required`: an increase created a hosted Checkout Session for the
@@ -309,11 +362,11 @@ export interface ReconcileCheckoutResult {
   /** `true` when this call (or an earlier webhook) already applied the plan. */
   activated: boolean;
   /**
-   * `seat_quantity` when the session paid a seat-count increase, `plan_change`
-   * when it paid a plan upgrade. The page names the change instead of a generic
-   * purchase.
+   * `seat_quantity` when the session paid a seat-count increase, `pool_tier`
+   * when it paid a licence-tier move, `plan_change` when it paid a plan
+   * upgrade. The page names the change instead of a generic purchase.
    */
-  kind?: 'seat_quantity' | 'plan_change';
+  kind?: 'seat_quantity' | 'plan_change' | 'pool_tier';
   /**
    * A seat increase was paid but its provider quantity update failed, so the
    * payment was refunded idempotently and the paid count is unchanged.
@@ -382,6 +435,23 @@ export interface PaymentGateway {
    * after the payment completion path runs.
    */
   changeQuantity(input: ChangeQuantityInput): Promise<ServiceResult<ChangeQuantityResult>>;
+
+  /**
+   * Read-only preview of a licence-tier move (#1511 PR5). An upgrade answers
+   * the prorated difference for the pool's seats; a decrease answers
+   * `amountDue: 0` and the period end, because the current tier stays until the
+   * renewal. Nothing is written here.
+   */
+  previewPoolTier(input: PreviewPoolTierInput): Promise<ServiceResult<ChangePlanPreview>>;
+
+  /**
+   * Start the licence-tier move (#1511 PR5). An increase creates a hosted
+   * Checkout Session for the prorated difference and changes nothing yet; a
+   * decrease creates a subscription schedule that bills the target price from
+   * the period end. The caller rekeys the pool only when this reports
+   * `applied` or after the payment completion path runs.
+   */
+  changePoolTier(input: ChangePoolTierInput): Promise<ServiceResult<ChangePlanResult>>;
 
   cancelAtPeriodEnd(
     input: CancelAtPeriodEndInput,

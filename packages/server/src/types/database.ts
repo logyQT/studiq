@@ -2728,6 +2728,17 @@ export type Database = {
         };
         Returns: boolean;
       };
+      apply_seat_pool_tier: {
+        Args: {
+          p_expected_generation: number;
+          p_pool_id: string;
+          p_subscription_id: string;
+          p_target_plan_key: string;
+          p_target_price_id: string;
+          p_total: number;
+        };
+        Returns: string;
+      };
       assign_plan_to_org: { Args: { p_org_id: string; p_plan_key: string }; Returns: undefined };
       bulk_create_flashcards: {
         Args: {

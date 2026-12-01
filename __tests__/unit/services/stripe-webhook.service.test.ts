@@ -67,6 +67,18 @@ const CATALOG: Record<string, CatalogPlan> = {
     billingMode: 'stripe',
     salesChannels: ['seat_pool'],
   },
+  ai_pro: {
+    key: 'ai_pro',
+    name: 'StudiQ AI Pro',
+    priceMonthly: 3999,
+    currency: 'PLN',
+    isActive: true,
+    scope: 'personal',
+    sortOrder: 10,
+    visibility: 'public',
+    billingMode: 'stripe',
+    salesChannels: ['seat_pool'],
+  },
 };
 
 const PRICES: Record<string, ListedPrice> = {
@@ -99,6 +111,14 @@ const PRICES: Record<string, ListedPrice> = {
     stripePriceId: 'price_ai_lite',
     currency: 'PLN',
     unitAmount: 1999,
+    interval: 'month',
+    active: true,
+  },
+  price_ai_pro: {
+    planKey: 'ai_pro',
+    stripePriceId: 'price_ai_pro',
+    currency: 'PLN',
+    unitAmount: 3999,
     interval: 'month',
     active: true,
   },
@@ -223,6 +243,7 @@ function makeMirror(overrides: Partial<SubscriptionMirror> = {}): SubscriptionMi
     quantity: 1,
     pendingQuantity: null,
     pendingQuantityAt: null,
+    pendingPlanKey: null,
     lastEventCreated: 1_600_000_000,
     snapshotGeneration: 0,
     livemode: false,
@@ -364,6 +385,9 @@ interface Harness {
     applyQuantity: ReturnType<typeof vi.fn>;
     clearPendingQuantityIfApplied: ReturnType<typeof vi.fn>;
     setPendingQuantity: ReturnType<typeof vi.fn>;
+    applySeatPoolTier: ReturnType<typeof vi.fn>;
+    setPendingPlanKey: ReturnType<typeof vi.fn>;
+    clearPendingPlanKeyIfApplied: ReturnType<typeof vi.fn>;
   };
 }
 
@@ -378,6 +402,9 @@ function createHarness(options: { livemode?: boolean } = {}): Harness {
     applyQuantity: vi.fn().mockResolvedValue(success('applied')),
     clearPendingQuantityIfApplied: vi.fn().mockResolvedValue(success(undefined)),
     setPendingQuantity: vi.fn().mockResolvedValue(success(undefined)),
+    applySeatPoolTier: vi.fn().mockResolvedValue(success('applied')),
+    setPendingPlanKey: vi.fn().mockResolvedValue(success(undefined)),
+    clearPendingPlanKeyIfApplied: vi.fn().mockResolvedValue(success(undefined)),
   };
 
   const service = new StripeWebhookService({
@@ -414,6 +441,23 @@ function poolSubscription(overrides: Record<string, unknown> = {}): Stripe.Subsc
       ],
     },
     ...overrides,
+  });
+}
+
+/** The pool item after a paid tier session moved it to the target price. */
+function tierTargetSubscription(): Stripe.Subscription {
+  return poolSubscription({
+    items: {
+      data: [
+        {
+          id: 'si_pool',
+          current_period_start: 1_700_000_000,
+          current_period_end: 1_702_592_000,
+          price: { id: 'price_ai_pro' },
+          quantity: 3,
+        },
+      ],
+    },
   });
 }
 
@@ -1886,6 +1930,240 @@ describe('StripeWebhookService', () => {
       await sign(harness, makeEvent('customer.subscription.updated', poolSubscription()));
 
       expect(harness.quantities.clearPendingQuantityIfApplied).toHaveBeenCalledWith('sub_1', 1);
+    });
+  });
+
+  describe('pool tier completion (#1511 PR5)', () => {
+    const TIER_METADATA = {
+      ...POOL_METADATA,
+      studiq_plan_key: 'ai_pro',
+      studiq_seat_pool_tier: 'increase',
+      studiq_seat_pool_id: 'pool-1',
+      studiq_seat_pool_subscription_id: 'sub_1',
+      studiq_seat_pool_from_plan_key: 'ai_lite',
+      studiq_seat_pool_target_plan_key: 'ai_pro',
+      studiq_seat_pool_from_price_id: 'price_ai_lite',
+      studiq_seat_pool_target_price_id: 'price_ai_pro',
+      studiq_seat_pool_period_end: new Date(1_702_592_000 * 1000).toISOString(),
+      studiq_seat_pool_generation: '4',
+      studiq_seat_pool_quantity: '3',
+    };
+
+    function tierSession(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+      return makeSession({
+        metadata: TIER_METADATA,
+        subscription: null,
+        client_reference_id: 'org-1',
+        payment_intent: 'pi_tier',
+        amount_total: 6000,
+        currency: 'pln',
+        invoice: 'in_tier_1',
+        ...overrides,
+      });
+    }
+
+    const CUSTOMER_ROW = {
+      id: 'bc_1',
+      stripeCustomerId: 'cus_1',
+      userId: null,
+      organizationId: 'org-1',
+      livemode: false,
+    };
+
+    /** The reads before the provider update: the mirror, the payer, the owner. */
+    function arrangeTierReads(harness: Harness) {
+      vi.mocked(harness.repository.getSubscriptionByStripeId)
+        .mockResolvedValueOnce(success(quantityMirror()))
+        .mockResolvedValueOnce(success(quantityMirror()));
+      vi.mocked(harness.repository.findCustomerByStripeId).mockResolvedValueOnce(
+        success(CUSTOMER_ROW),
+      );
+    }
+
+    it('dispatches the tier marker before the quantity and plan markers', async () => {
+      const harness = createHarness();
+      arrangeTierReads(harness);
+      vi.mocked(harness.client.subscriptions.retrieve)
+        .mockResolvedValueOnce(poolSubscription())
+        .mockResolvedValueOnce(tierTargetSubscription());
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'checkout.session.completed',
+          tierSession({
+            metadata: {
+              ...TIER_METADATA,
+              studiq_seat_pool_quantity: 'increase',
+              studiq_plan_change: 'upgrade',
+            },
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.quantities.applySeatPoolTier).toHaveBeenCalled();
+      expect(harness.quantities.applyQuantity).not.toHaveBeenCalled();
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('moves the price with none and rekeys the pool through the fenced write', async () => {
+      const harness = createHarness();
+      arrangeTierReads(harness);
+      vi.mocked(harness.client.subscriptions.retrieve)
+        .mockResolvedValueOnce(poolSubscription())
+        .mockResolvedValueOnce(tierTargetSubscription());
+
+      const result = await sign(harness, makeEvent('checkout.session.completed', tierSession()));
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.client.subscriptions.update).toHaveBeenCalledWith(
+        'sub_1',
+        { items: [{ id: 'si_pool', price: 'price_ai_pro' }], proration_behavior: 'none' },
+        { idempotencyKey: 'pool-tier-apply:cs_1' },
+      );
+      expect(harness.quantities.applySeatPoolTier).toHaveBeenCalledWith({
+        poolId: 'pool-1',
+        subscriptionId: 'sub_1',
+        expectedGeneration: 4,
+        targetPlanKey: 'ai_pro',
+        targetPriceId: 'price_ai_pro',
+        total: 3,
+      });
+      expect(harness.quantities.clearPendingPlanKeyIfApplied).toHaveBeenCalledWith(
+        'sub_1',
+        'ai_pro',
+      );
+      expect(harness.repository.markPlanChangeApplied).toHaveBeenCalledWith('sub_1', 'cs_1');
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+    });
+
+    it('refunds a session whose period already rolled', async () => {
+      const harness = createHarness();
+      arrangeTierReads(harness);
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'checkout.session.completed',
+          tierSession({
+            metadata: {
+              ...TIER_METADATA,
+              studiq_seat_pool_period_end: '2027-03-01T00:00:00.000Z',
+            },
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.client.subscriptions.update).not.toHaveBeenCalled();
+      expect(harness.quantities.applySeatPoolTier).not.toHaveBeenCalled();
+      expect(harness.client.refunds.create).toHaveBeenCalled();
+    });
+
+    it('refunds when the provider still bills the source price after a failed update', async () => {
+      const harness = createHarness();
+      arrangeTierReads(harness);
+      vi.mocked(harness.client.subscriptions.retrieve)
+        .mockResolvedValueOnce(poolSubscription())
+        .mockResolvedValueOnce(poolSubscription());
+      vi.mocked(harness.client.subscriptions.update).mockRejectedValueOnce(new Error('outage'));
+
+      await sign(harness, makeEvent('checkout.session.completed', tierSession()));
+
+      expect(harness.quantities.applySeatPoolTier).not.toHaveBeenCalled();
+      expect(harness.client.refunds.create).toHaveBeenCalled();
+    });
+
+    it('continues the local write when a failed update had committed the target price (#1635)', async () => {
+      const harness = createHarness();
+      arrangeTierReads(harness);
+      vi.mocked(harness.client.subscriptions.retrieve)
+        .mockResolvedValueOnce(poolSubscription())
+        .mockResolvedValueOnce(tierTargetSubscription())
+        .mockResolvedValueOnce(tierTargetSubscription());
+      vi.mocked(harness.client.subscriptions.update).mockRejectedValueOnce(new Error('outage'));
+
+      const result = await sign(harness, makeEvent('checkout.session.completed', tierSession()));
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+      expect(harness.quantities.applySeatPoolTier).toHaveBeenCalled();
+    });
+
+    it('logs a taken target, keeps the money and never refunds', async () => {
+      const harness = createHarness();
+      arrangeTierReads(harness);
+      vi.mocked(harness.client.subscriptions.retrieve)
+        .mockResolvedValueOnce(poolSubscription())
+        .mockResolvedValueOnce(tierTargetSubscription());
+      vi.mocked(harness.quantities.applySeatPoolTier).mockResolvedValueOnce(success('taken'));
+
+      const result = await sign(harness, makeEvent('checkout.session.completed', tierSession()));
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+      // The provider is at the target, so the session still marks applied.
+      expect(harness.repository.markPlanChangeApplied).toHaveBeenCalledWith('sub_1', 'cs_1');
+    });
+
+    it('retries a stale local write once on the fresh generation', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId)
+        .mockResolvedValueOnce(success(quantityMirror()))
+        .mockResolvedValueOnce(success(quantityMirror()))
+        .mockResolvedValueOnce(success(quantityMirror({ snapshotGeneration: 5 })));
+      vi.mocked(harness.repository.findCustomerByStripeId).mockResolvedValueOnce(
+        success(CUSTOMER_ROW),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve)
+        .mockResolvedValueOnce(poolSubscription())
+        .mockResolvedValueOnce(tierTargetSubscription());
+      vi.mocked(harness.quantities.applySeatPoolTier).mockResolvedValueOnce(success('stale'));
+
+      const result = await sign(harness, makeEvent('checkout.session.completed', tierSession()));
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.quantities.applySeatPoolTier).toHaveBeenCalledTimes(2);
+      expect(harness.quantities.applySeatPoolTier).toHaveBeenLastCalledWith(
+        expect.objectContaining({ expectedGeneration: 5 }),
+      );
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+    });
+
+    it('rekeys the pool at the scheduled phase, derived from the live price', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(quantityMirror()),
+      );
+      const moved = poolSubscription({
+        items: {
+          data: [
+            {
+              id: 'si_pool',
+              current_period_start: 1_700_000_000,
+              current_period_end: 1_702_592_000,
+              price: { id: 'price_ai_pro' },
+              quantity: 3,
+            },
+          ],
+        },
+      });
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(moved);
+
+      await sign(harness, makeEvent('customer.subscription.updated', moved));
+
+      expect(harness.quantities.applySeatPoolTier).toHaveBeenCalledWith({
+        poolId: 'pool-1',
+        subscriptionId: 'sub_1',
+        expectedGeneration: 1,
+        targetPlanKey: 'ai_pro',
+        targetPriceId: 'price_ai_pro',
+        total: 3,
+      });
+      // A tier move never creates a second pool row.
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
     });
   });
 

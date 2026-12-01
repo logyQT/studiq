@@ -4,12 +4,17 @@ import { wrapService } from '@studiq/server/lib/observability';
 import { getPaymentGateway } from '@studiq/server/lib/payment/payment-gateway.factory';
 import type {
   ChangePlanPreview,
+  ChangePlanResult,
+  ChangePoolTierSelection,
   ChangeQuantityResult,
   ChangeQuantitySelection,
   PaymentGateway,
   PaymentOwner,
 } from '@studiq/server/lib/payment/payment-gateway';
-import { changeQuantityIdempotencyKey } from '@studiq/server/lib/payment/checkout-timing';
+import {
+  changePoolTierIdempotencyKey,
+  changeQuantityIdempotencyKey,
+} from '@studiq/server/lib/payment/checkout-timing';
 import {
   type PoolSubscription,
   type SeatPoolQuantityRepository,
@@ -18,6 +23,7 @@ import {
 import {
   type StripeBillingRepository,
   stripeBillingRepository,
+  validateListedPrice,
 } from '@studiq/server/lib/payment/stripe-repository';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
@@ -27,6 +33,7 @@ import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import {
   type ChangePoolQuantityInput,
+  type ChangePoolTierInput,
   type CreateAssignmentInput,
   type CreatePoolInput,
   MAX_SEAT_POOL_TOTAL,
@@ -66,6 +73,51 @@ export interface SeatPoolView {
    */
   pendingQuantity: number | null;
   pendingQuantityAt: string | null;
+  /**
+   * The tier a scheduled move will bill from `pendingQuantityAt`'s boundary
+   * (display only; the provider schedule owns the boundary). Null when no tier
+   * move is pending.
+   */
+  pendingPlanKey: string | null;
+}
+
+/**
+ * The licence test (#1511 §4.1, D33): the plan must be active, personal scope,
+ * sold on the `seat_pool` channel, and every entitlement key it carries must be
+ * `seatEligible` in the live catalog. A plan with no entitlements is not a
+ * licence. Shared by the direct pool write and the tier move, so the two cannot
+ * disagree about what a licence is.
+ */
+function isSeatLicence(
+  plan: {
+    is_active: boolean | null;
+    scope: string;
+    sales_channels: string[];
+    plan_entitlements:
+      | {
+          entitlement_key: string;
+          entitlement_catalog: { seat_eligible: boolean } | null;
+        }[]
+      | null;
+  } | null,
+): boolean {
+  if (!plan) return false;
+  const entitlements = dbRows(plan.plan_entitlements);
+  return (
+    plan.is_active === true &&
+    plan.scope === 'personal' &&
+    plan.sales_channels.includes(SALES_CHANNEL_SEAT_POOL) &&
+    entitlements.length > 0 &&
+    entitlements.every((row) => !!dbNested(row.entitlement_catalog)?.seat_eligible)
+  );
+}
+
+/** One pool row as the change resolvers read it. */
+interface ResolvedPool {
+  id: string;
+  planKey: string;
+  total: number;
+  assigned: number;
 }
 
 /** The API shape of one pool row, shared by every read/write path below. */
@@ -91,6 +143,7 @@ function poolView(
     overAssigned: quantity < data.assigned,
     pendingQuantity,
     pendingQuantityAt: mirror?.pendingQuantityAt ?? null,
+    pendingPlanKey: mirror?.pendingPlanKey ?? null,
   };
 }
 
@@ -105,10 +158,10 @@ export class SeatService {
     private readonly gateway: () => PaymentGateway = getPaymentGateway,
     /** The provider-side pool rows, read and written on the service client. */
     private readonly quantities: SeatPoolQuantityRepository = seatPoolQuantityRepository,
-    /** The Stripe customer mapping a quantity change needs. */
+    /** The Stripe customer mapping and Price a paid change needs. */
     private readonly billing: Pick<
       StripeBillingRepository,
-      'findCustomer'
+      'findCustomer' | 'findListedPrice'
     > = stripeBillingRepository,
     /**
      * The paid-count writes. `total` is money and only the API writes it, so
@@ -184,14 +237,7 @@ export class SeatService {
 
     if (planError) return toDbFailure(planError);
 
-    const entitlements = dbRows(plan?.plan_entitlements);
-    const isLicence =
-      !!plan &&
-      !!plan.is_active &&
-      plan.scope === 'personal' &&
-      plan.sales_channels.includes(SALES_CHANNEL_SEAT_POOL) &&
-      entitlements.length > 0 &&
-      entitlements.every((row) => !!dbNested(row.entitlement_catalog)?.seat_eligible);
+    const isLicence = isSeatLicence(plan);
     if (!isLicence) {
       return failure('UNPROCESSABLE_ENTITY', [
         { code: 'custom', message: ValidationErrorCode.INVALID_INPUT, path: ['planKey'] },
@@ -432,24 +478,12 @@ export class SeatService {
    * seats than are assigned is refused: the manager must unassign first, so the
    * mismatch cannot be hidden behind a quantity change.
    */
-  private async resolveQuantityChange(
-    ctx: RequestContext,
+  /** The pool row every change resolver reads, in the API's shape. */
+  private async readPool(
+    supabase: SupabaseClient<Database>,
+    organizationId: string,
     poolId: string,
-    input: ChangePoolQuantityInput,
-  ): Promise<
-    ServiceResult<{
-      organizationId: string;
-      pool: { id: string; planKey: string; total: number; assigned: number };
-      mirror: PoolSubscription | null;
-      selection: ChangeQuantitySelection;
-    }>
-  > {
-    if (!ctx.activeOrgId) return failure('FORBIDDEN');
-    const organizationId = ctx.activeOrgId;
-    const gateway = this.gateway();
-    const total = input.total;
-
-    const supabase = await this.clientFactory();
+  ): Promise<ServiceResult<ResolvedPool>> {
     const { data: pool, error } = await supabase
       .from('org_seat_pools')
       .select('id, plan_key, total, assigned')
@@ -459,36 +493,43 @@ export class SeatService {
 
     if (error) return toDbFailure(error);
     if (!pool) return failure('NOT_FOUND');
+    return success({
+      id: pool.id,
+      planKey: pool.plan_key,
+      total: pool.total,
+      assigned: pool.assigned,
+    });
+  }
 
-    // `assigned` is the floor: a smaller `total` orphans seats and leaves the
-    // pool permanently full (#1068). The table's check is the race-safe
-    // backstop; this is the field error the caller sees.
-    if (total < pool.assigned) {
-      return failure('UNPROCESSABLE_ENTITY', totalTooSmallDetails());
+  /** The provider row that bills the pool, or `null` when nothing bills it. */
+  private async readPoolMirror(
+    organizationId: string,
+    poolId: string,
+    gateway: PaymentGateway,
+  ): Promise<ServiceResult<PoolSubscription | null>> {
+    return this.quantities.findPoolSubscription(organizationId, poolId, gateway.livemode);
+  }
+
+  /**
+   * The authority every pool change needs, in the brief's order: pending
+   * changes are mutually exclusive (#1511 PR4, PR5), a Stripe pool must be
+   * billed by a subscription, and the provider charge needs the customer
+   * mapping. `allow` names the one pending marker the caller is itself
+   * replacing.
+   */
+  private async resolvePoolChange(
+    ctx: RequestContext,
+    organizationId: string,
+    mirror: PoolSubscription | null,
+    gateway: PaymentGateway,
+    allow: 'quantity' | 'tier' | 'release',
+  ): Promise<ServiceResult<{ owner: PaymentOwner; customerId: string }>> {
+    // A release is the action that clears both markers, so it skips them.
+    if (allow === 'tier' && mirror?.pendingQuantity != null) return failure('CONFLICT');
+    if (allow !== 'release' && mirror?.pendingPlanKey) return failure('CONFLICT');
+    if (allow !== 'release' && gateway.driver === 'stripe' && !mirror) {
+      return failure('CONFLICT');
     }
-
-    const { data: plan, error: planError } = await supabase
-      .from('subscription_plans')
-      .select('key, name, price_monthly, currency')
-      .eq('key', pool.plan_key)
-      .maybeSingle();
-    if (planError) return toDbFailure(planError);
-    if (plan?.price_monthly == null) return failure('SERVICE_UNAVAILABLE');
-
-    const mirrorResult = await this.quantities.findPoolSubscription(
-      organizationId,
-      poolId,
-      gateway.livemode,
-    );
-    if (isFailure(mirrorResult)) return mirrorResult;
-    const mirror = mirrorResult.data;
-
-    const quantity = mirror?.quantity ?? pool.total;
-    if (quantity < pool.assigned) return failure('CONFLICT');
-
-    // With Stripe the pool is only real when a subscription bills it; a row
-    // without one would let a quantity change write a paid count nobody charges.
-    if (gateway.driver === 'stripe' && !mirror) return failure('CONFLICT');
 
     const owner: PaymentOwner = {
       type: 'org',
@@ -496,6 +537,7 @@ export class SeatService {
       userId: ctx.userId,
       accountType: ctx.accountType,
     };
+
     let customerId = '';
     if (mirror) {
       const customer = await this.billing.findCustomer(owner, gateway.livemode);
@@ -507,21 +549,73 @@ export class SeatService {
       }
     }
 
+    return success({ owner, customerId });
+  }
+
+  private async resolveQuantityChange(
+    ctx: RequestContext,
+    poolId: string,
+    input: ChangePoolQuantityInput,
+  ): Promise<
+    ServiceResult<{
+      organizationId: string;
+      pool: ResolvedPool;
+      mirror: PoolSubscription | null;
+      selection: ChangeQuantitySelection;
+    }>
+  > {
+    if (!ctx.activeOrgId) return failure('FORBIDDEN');
+    const organizationId = ctx.activeOrgId;
+    const gateway = this.gateway();
+    const total = input.total;
+
+    const supabase = await this.clientFactory();
+    const poolResult = await this.readPool(supabase, organizationId, poolId);
+    if (isFailure(poolResult)) return poolResult;
+    const pool = poolResult.data;
+
+    // `assigned` is the floor: a smaller `total` orphans seats and leaves the
+    // pool permanently full (#1068). The table's check is the race-safe
+    // backstop; this is the field error the caller sees.
+    if (total < pool.assigned) {
+      return failure('UNPROCESSABLE_ENTITY', totalTooSmallDetails());
+    }
+
+    const { data: plan, error: planError } = await supabase
+      .from('subscription_plans')
+      .select('key, name, price_monthly, currency')
+      .eq('key', pool.planKey)
+      .maybeSingle();
+    if (planError) return toDbFailure(planError);
+    if (plan?.price_monthly == null) return failure('SERVICE_UNAVAILABLE');
+
+    const mirrorResult = await this.readPoolMirror(organizationId, poolId, gateway);
+    if (isFailure(mirrorResult)) return mirrorResult;
+    const mirror = mirrorResult.data;
+
+    const quantity = mirror?.quantity ?? pool.total;
+    if (quantity < pool.assigned) return failure('CONFLICT');
+
+    const ownerResult = await this.resolvePoolChange(
+      ctx,
+      organizationId,
+      mirror,
+      gateway,
+      'quantity',
+    );
+    if (isFailure(ownerResult)) return ownerResult;
+    const { owner, customerId } = ownerResult.data;
+
     return success({
       organizationId,
-      pool: {
-        id: pool.id,
-        planKey: pool.plan_key,
-        total: pool.total,
-        assigned: pool.assigned,
-      },
+      pool,
       mirror,
       selection: {
         owner,
         customerId,
         subscriptionId: mirror?.subscriptionId ?? '',
         poolId: pool.id,
-        planKey: pool.plan_key,
+        planKey: pool.planKey,
         planName: plan.name,
         currentPriceId: mirror?.priceId ?? '',
         currentQuantity: quantity,
@@ -533,6 +627,369 @@ export class SeatService {
         locale: input.locale ?? 'pl',
       },
     });
+  }
+
+  /**
+   * The pool, its source and target licence tiers and its provider row,
+   * resolved the same way for the preview and the confirmed move. Both
+   * directions are allowed between any two distinct tiers; the money rule comes
+   * from `price_monthly` and `sort_order`, which must agree or the move fails
+   * closed (the plan-change rule).
+   */
+  private async resolveTierChange(
+    ctx: RequestContext,
+    poolId: string,
+    input: ChangePoolTierInput,
+  ): Promise<
+    ServiceResult<{
+      organizationId: string;
+      pool: ResolvedPool;
+      mirror: PoolSubscription | null;
+      selection: ChangePoolTierSelection;
+    }>
+  > {
+    if (!ctx.activeOrgId) return failure('FORBIDDEN');
+    const organizationId = ctx.activeOrgId;
+    const gateway = this.gateway();
+
+    const supabase = await this.clientFactory();
+    const poolResult = await this.readPool(supabase, organizationId, poolId);
+    if (isFailure(poolResult)) return poolResult;
+    const pool = poolResult.data;
+
+    // The source tier need not still be sellable: a retired tier's pool is
+    // still live until its provider subscription ends, so a manager may move it.
+    const { data: sourcePlan, error: sourceError } = await supabase
+      .from('subscription_plans')
+      .select('key, name, price_monthly, sort_order, currency')
+      .eq('key', pool.planKey)
+      .maybeSingle();
+    if (sourceError) return toDbFailure(sourceError);
+    if (sourcePlan?.price_monthly == null) return failure('SERVICE_UNAVAILABLE');
+
+    const { data: targetPlan, error: targetError } = await supabase
+      .from('subscription_plans')
+      .select(
+        'key, name, price_monthly, sort_order, currency, is_active, scope, sales_channels, plan_entitlements(entitlement_key, entitlement_catalog(seat_eligible))',
+      )
+      .eq('key', input.planKey)
+      .maybeSingle();
+    if (targetError) return toDbFailure(targetError);
+
+    if (!isSeatLicence(targetPlan) || targetPlan?.price_monthly == null) {
+      return failure('UNPROCESSABLE_ENTITY', [
+        { code: 'custom', message: ValidationErrorCode.INVALID_INPUT, path: ['planKey'] },
+      ]);
+    }
+
+    if (targetPlan.key === pool.planKey) return failure('BAD_REQUEST');
+
+    // One pool row per (organization, plan key). A live row or a zero-total
+    // history row for the target means the move would collide, so it is
+    // refused before the provider is asked for money.
+    const { data: existingTarget, error: targetRowError } = await supabase
+      .from('org_seat_pools')
+      .select('id')
+      .eq('organization_id', organizationId)
+      .eq('plan_key', targetPlan.key)
+      .maybeSingle();
+    if (targetRowError) return toDbFailure(targetRowError);
+    if (existingTarget) return failure('CONFLICT');
+
+    const mirrorResult = await this.readPoolMirror(organizationId, poolId, gateway);
+    if (isFailure(mirrorResult)) return mirrorResult;
+    const mirror = mirrorResult.data;
+
+    const quantity = mirror?.quantity ?? pool.total;
+    if (mirror?.cancelAtPeriodEnd) return failure('CONFLICT');
+    if (quantity < pool.assigned) return failure('CONFLICT');
+    const ownerResult = await this.resolvePoolChange(ctx, organizationId, mirror, gateway, 'tier');
+    if (isFailure(ownerResult)) return ownerResult;
+    const { owner, customerId } = ownerResult.data;
+
+    // Money-affecting direction must not depend on a display-only sort order:
+    // require the catalog price and sort order to agree, and fail closed when a
+    // catalog edit makes them disagree (the plan-change rule, #1610).
+    if (targetPlan.sort_order == null || sourcePlan.sort_order == null) {
+      return failure('SERVICE_UNAVAILABLE');
+    }
+    const priceDirection =
+      targetPlan.price_monthly > sourcePlan.price_monthly
+        ? 'upgrade'
+        : targetPlan.price_monthly < sourcePlan.price_monthly
+          ? 'downgrade'
+          : null;
+    const sortDirection =
+      targetPlan.sort_order > sourcePlan.sort_order
+        ? 'upgrade'
+        : targetPlan.sort_order < sourcePlan.sort_order
+          ? 'downgrade'
+          : null;
+
+    if (!priceDirection && !sortDirection) return failure('BAD_REQUEST');
+    if (priceDirection && sortDirection && priceDirection !== sortDirection) {
+      logWarn('billing.pool_tier_direction_mismatch', {
+        fromPlanKey: pool.planKey,
+        targetPlanKey: targetPlan.key,
+      });
+      return failure('SERVICE_UNAVAILABLE');
+    }
+    const direction: 'upgrade' | 'downgrade' = priceDirection ?? sortDirection ?? 'upgrade';
+
+    let targetPriceId = `mock_price_${targetPlan.key}`;
+    if (gateway.driver === 'stripe') {
+      const listed = await this.billing.findListedPrice(
+        targetPlan.key,
+        'monthly',
+        gateway.livemode,
+      );
+      if (isFailure(listed)) return listed;
+      const mismatch = validateListedPrice(
+        {
+          key: targetPlan.key,
+          currency: targetPlan.currency,
+          priceMonthly: targetPlan.price_monthly,
+        },
+        listed.data,
+      );
+      if (mismatch) {
+        logWarn('billing.price_mismatch', { planKey: targetPlan.key, reason: mismatch });
+        return failure('SERVICE_UNAVAILABLE');
+      }
+      targetPriceId = listed.data?.stripePriceId ?? '';
+    }
+
+    return success({
+      organizationId,
+      pool,
+      mirror,
+      selection: {
+        owner,
+        customerId,
+        subscriptionId: mirror?.subscriptionId ?? '',
+        poolId: pool.id,
+        fromPlanKey: pool.planKey,
+        targetPlanKey: targetPlan.key,
+        targetPriceId,
+        targetPlanName: targetPlan.name,
+        currentPriceId: mirror?.priceId ?? '',
+        quantity,
+        unitAmount: targetPlan.price_monthly,
+        currentUnitAmount: sourcePlan.price_monthly,
+        currency: targetPlan.currency,
+        direction,
+        currentPeriodEnd: mirror?.currentPeriodEnd ?? null,
+        snapshotGeneration: mirror?.snapshotGeneration ?? 0,
+        locale: input.locale ?? 'pl',
+      },
+    });
+  }
+
+  /**
+   * Read-only amount/date preview of a licence-tier move (#1511 PR5). The pool
+   * keeps its paid count and its assignments; an upgrade answers the provider's
+   * prorated difference for those seats, a decrease answers zero and the period
+   * end. Nothing is written here.
+   */
+  async previewPoolTier(
+    ctx: RequestContext,
+    poolId: string,
+    input: ChangePoolTierInput,
+  ): Promise<ServiceResult<ChangePlanPreview>> {
+    const resolved = await this.resolveTierChange(ctx, poolId, input);
+    if (isFailure(resolved)) return resolved;
+
+    return this.gateway().previewPoolTier(resolved.data.selection);
+  }
+
+  /**
+   * Start a licence-tier move of one pool (#1511 PR5).
+   *
+   * An increase creates hosted Checkout for the prorated difference and writes
+   * nothing here; the payment completion path applies the target price with
+   * `proration_behavior: 'none'` and rekeys the pool. A decrease schedules the
+   * target price for the period end, so the local key moves when the provider
+   * bills it; the page records the target as a display marker. The paid count
+   * and the assignments never change.
+   */
+  async changePoolTier(
+    ctx: RequestContext,
+    poolId: string,
+    input: ChangePoolTierInput,
+  ): Promise<ServiceResult<ChangePlanResult>> {
+    const resolved = await this.resolveTierChange(ctx, poolId, input);
+    if (isFailure(resolved)) return resolved;
+    const { pool, mirror, selection } = resolved.data;
+
+    const changed = await this.gateway().changePoolTier({
+      ...selection,
+      idempotencyKey: changePoolTierIdempotencyKey(
+        selection.subscriptionId,
+        selection.targetPlanKey,
+        selection.currentPeriodEnd,
+        mirror?.snapshotGeneration ?? 0,
+      ),
+    });
+    if (isFailure(changed)) return changed;
+
+    switch (changed.data.status) {
+      case 'payment_required':
+        // The provider owns the pending state until the payment lands.
+        // Abandoning this checkout must leave every marker exactly as it was.
+        return changed;
+      case 'scheduled': {
+        if (mirror) {
+          const effectiveAt = changed.data.effectiveAt ?? selection.currentPeriodEnd;
+          if (effectiveAt === null) {
+            await this.releaseTierSchedule(selection);
+            return failure('SERVICE_UNAVAILABLE');
+          }
+
+          const marker = await this.quantities.setPendingPlanKey(
+            mirror.subscriptionId,
+            selection.targetPlanKey,
+          );
+          if (isFailure(marker)) {
+            // The provider schedule already exists. Without its display marker
+            // the page would not name the move, so undo the schedule and report
+            // a retryable failure instead of a half-applied state.
+            logWarn('billing.pool_pending_tier_marker_failed', {
+              subscriptionId: mirror.subscriptionId,
+              targetPlanKey: selection.targetPlanKey,
+            });
+            await this.releaseTierSchedule(selection);
+            return failure('SERVICE_UNAVAILABLE');
+          }
+        }
+        return changed;
+      }
+      default:
+        break;
+    }
+
+    // `applied`: the provider bills the target now (the simulation), or the
+    // difference was applied locally below Stripe's one-off minimum. Rekey the
+    // pool and, when the call released a schedule, clear the marker it named.
+    const written = mirror
+      ? await this.quantities.applySeatPoolTier({
+          poolId: pool.id,
+          subscriptionId: mirror.subscriptionId,
+          expectedGeneration: mirror.snapshotGeneration,
+          targetPlanKey: selection.targetPlanKey,
+          targetPriceId: selection.targetPriceId,
+          total: selection.quantity,
+        })
+      : await this.quantities.setPoolPlanKey(pool.id, selection.targetPlanKey);
+    if (isFailure(written)) return written;
+
+    if (written.data === 'taken') {
+      logWarn('billing.pool_tier_target_taken', {
+        poolId: pool.id,
+        targetPlanKey: selection.targetPlanKey,
+      });
+      return failure('CONFLICT');
+    }
+    if (written.data === 'stale') {
+      // A webhook wrote a newer provider snapshot while the move was in flight.
+      // That snapshot owns the pool; report the change as unsettled.
+      logWarn('billing.pool_tier_fence_lost', {
+        poolId: pool.id,
+        subscriptionId: mirror?.subscriptionId ?? '',
+      });
+      return failure('CONFLICT');
+    }
+    if (written.data === 'missing') return failure('NOT_FOUND');
+
+    if (changed.data.releasedSchedule) await this.clearPendingTier(mirror);
+
+    return changed;
+  }
+
+  /**
+   * "Keep the current seats" / "Keep the current tier" (#1511 PR4, PR5): detach
+   * the provider schedule a pool change created and clear the display markers it
+   * wrote. The pool row is untouched, because the provider never moved it.
+   */
+  async releasePoolSchedule(
+    ctx: RequestContext,
+    poolId: string,
+  ): Promise<ServiceResult<{ released: boolean }>> {
+    if (!ctx.activeOrgId) return failure('FORBIDDEN');
+    const gateway = this.gateway();
+
+    const mirrorResult = await this.readPoolMirror(ctx.activeOrgId, poolId, gateway);
+    if (isFailure(mirrorResult)) return mirrorResult;
+    const mirror = mirrorResult.data;
+    if (!mirror) return failure('NOT_FOUND');
+
+    const ownerResult = await this.resolvePoolChange(
+      ctx,
+      ctx.activeOrgId,
+      mirror,
+      gateway,
+      'release',
+    );
+    if (isFailure(ownerResult)) return ownerResult;
+    if (!ownerResult.data.customerId) return failure('CONFLICT');
+
+    const released = await gateway.releaseQuantitySchedule({
+      customerId: ownerResult.data.customerId,
+      subscriptionId: mirror.subscriptionId,
+    });
+    if (isFailure(released)) return released;
+
+    if (released.data.released) {
+      // The schedule is gone, so both markers describe a change that will never
+      // happen. A failed clear is a bookkeeping fault, not a failed release.
+      const clearedSeats = await this.quantities.setPendingQuantity(
+        mirror.subscriptionId,
+        null,
+        null,
+      );
+      if (isFailure(clearedSeats)) {
+        logWarn('billing.pool_pending_quantity_clear_failed', {
+          subscriptionId: mirror.subscriptionId,
+        });
+      }
+      const clearedTier = await this.quantities.setPendingPlanKey(mirror.subscriptionId, null);
+      if (isFailure(clearedTier)) {
+        logWarn('billing.pool_pending_tier_clear_failed', {
+          subscriptionId: mirror.subscriptionId,
+        });
+      }
+    }
+
+    return success(released.data);
+  }
+
+  /** Detach the provider schedule a refused tier move just created. */
+  private async releaseTierSchedule(selection: ChangePoolTierSelection): Promise<void> {
+    const released = await this.gateway().releaseQuantitySchedule({
+      customerId: selection.customerId,
+      subscriptionId: selection.subscriptionId,
+    });
+    if (isFailure(released)) {
+      logWarn('billing.pool_pending_tier_release_failed', {
+        subscriptionId: selection.subscriptionId,
+      });
+    }
+  }
+
+  /** Drop the display marker of a tier move the provider no longer schedules. */
+  private async clearPendingTier(mirror: PoolSubscription | null): Promise<void> {
+    if (!mirror?.pendingPlanKey) return;
+
+    // Compare-and-clear on the value this call read, so a concurrent newer
+    // scheduled target is never discarded.
+    const cleared = await this.quantities.clearPendingPlanKeyIfApplied(
+      mirror.subscriptionId,
+      mirror.pendingPlanKey,
+    );
+    if (isFailure(cleared)) {
+      logWarn('billing.pool_pending_tier_clear_failed', {
+        subscriptionId: mirror.subscriptionId,
+      });
+    }
   }
 
   async listAssignments(ctx: RequestContext): Promise<
