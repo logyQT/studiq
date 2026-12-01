@@ -36,8 +36,9 @@ as an action.
    built and served app). Before seeding, read the endpoints
    from `bunx supabase status --output-format json` (`API_URL`, `DB_URL`) rather than
    assuming the default `:54321` — stack mode assigns ports per checkout. When
-   `SUPABASE_STACK` names a non-default stack, add `--stack "$SUPABASE_STACK"`: a bare
-   status reports the branch's default stack, so the probes would target the wrong DB.
+   `SUPABASE_STACK` names a non-default stack, pass `--stack "$SUPABASE_STACK"`
+   explicitly: the CLI's `--stack` default is that variable, so an unset shell would
+   report the branch's default stack and the probes would target the wrong DB.
    `NEXT_PUBLIC_SUPABASE_URL` must be that `API_URL` and `SUPABASE_DB_URL` (when set)
    must be that `DB_URL`; `qa/env.json` overrides the environment, so a QA worktree
    silently points at the shared `:54421`. That override is deliberate when the owner

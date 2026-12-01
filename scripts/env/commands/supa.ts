@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { UsageError } from '../atoms';
-import { isSharedMode, readStackName } from '../lib/contract';
+import { isSharedMode, isStackSelector, readStackName } from '../lib/contract';
 import { EnvFailure } from '../lib/exit';
 import { writeStderrLine } from '../lib/output';
 import { assertOwnWorkdir } from '../lib/ownership';
@@ -147,10 +147,24 @@ function stackScopes(args: string[]): string[] {
  * The stack selectors a start or stop actually targets. The CLI's `--stack`
  * default is `SUPABASE_STACK`, so the environment selects the stack when argv
  * names none, and it must pass the same ownership check.
+ *
+ * A selector is validated here, before the lookup: an argv value the CLI cannot
+ * resolve reads as "no stack of this checkout has that name" (exit 6), which an
+ * agent mistakes for an ownership refusal instead of bad input. The shape rule is
+ * shared with `readStackName`, so both paths raise the same usage error (exit 2).
  */
 function effectiveScopes(args: string[]): Scope[] {
   const scopes = stackScopes(args);
-  if (scopes.length > 0) return scopes.map((value) => ({ value, source: 'argv' }));
+  if (scopes.length > 0) {
+    for (const value of scopes) {
+      if (!isStackSelector(value)) {
+        throw new UsageError(
+          `--stack '${value}' is not a valid stack name (letters, digits, - and _).`,
+        );
+      }
+    }
+    return scopes.map((value) => ({ value, source: 'argv' }));
+  }
   const fromEnv = readStackName();
   return fromEnv ? [{ value: fromEnv, source: 'env' }] : [];
 }
@@ -286,9 +300,11 @@ function hasAllFlag(args: string[]): boolean {
  * 3.3.0 the flag takes a name or a unique id prefix, and an id prefix can name
  * any stack on the machine. The CLI resolves a name per project and an id
  * prefix machine-wide, so one value can be both; the guard refuses a foreign
- * stack in either reading. An unreadable list therefore refuses the command
- * instead of forwarding a value that could reach a foreign stack. Usage errors
- * exit 2, ownership conflicts 6, and nothing is ever written to stdout.
+ * stack in either reading. A value that is not a name or an id prefix is a
+ * usage error on both paths, before the lookup. An unreadable list therefore
+ * refuses the command instead of forwarding a value that could reach a foreign
+ * stack. Usage errors exit 2, ownership conflicts 6, and nothing is ever written
+ * to stdout.
  */
 export function runSupa(args: string[]): number {
   const [first, second] = commandWords(args);

@@ -542,6 +542,35 @@ describe('env:supa', () => {
     expect(harness.bunxCalls()).not.toContain('restart');
   });
 
+  it('rejects a malformed --stack value (exit 2) and still accepts a real id prefix', async () => {
+    const variants = [
+      ['start', '--stack', 'bad stack'],
+      ['stop', '--stack', 'bad stack'],
+      ['db', 'start', '--stack', 'bad stack'],
+      ['stack', 'start', '--stack=bad stack'],
+    ];
+    for (const args of variants) {
+      const harness = newHarness();
+      const result = await harness.run(['supa', ...args]);
+      const label = args.join(' ');
+
+      expect(result.status, label).toBe(2);
+      expect(result.stdout, label).toBe('');
+      expect(result.stderr, label).toContain(
+        "--stack 'bad stack' is not a valid stack name (letters, digits, - and _).",
+      );
+      expect(harness.bunxCalls(), label).toBe('');
+    }
+
+    // The shape rule must not reject a legitimate id prefix: the lookup decides
+    // where the value points, not the validation.
+    const harness = newHarness();
+    harness.setListFixture(listFixture());
+    const started = await harness.run(['supa', 'start', '--stack', 'aaaa']);
+    expect(started.status).toBe(0);
+    expect(lastCall(harness)).toBe('start --stack aaaa');
+  });
+
   it('rejects db reset outright (exit 2, no spawn)', async () => {
     const harness = newHarness();
     const result = await harness.run(['supa', 'db', 'reset']);

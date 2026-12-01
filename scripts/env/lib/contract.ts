@@ -38,6 +38,15 @@ export function isSharedMode(): boolean {
 }
 
 /**
+ * A stack selector — a name, or a unique id prefix — is letters, digits, `-` and
+ * `_`. One rule for `SUPABASE_STACK` and for an argv `--stack`: the CLI reads
+ * both into the same flag, so both paths must refuse the same values.
+ */
+export function isStackSelector(value: string): boolean {
+  return /^[A-Za-z0-9_-]+$/.test(value);
+}
+
+/**
  * A validated `SUPABASE_STACK`, or null when it is unset.
  *
  * Exported for callers that act on a stack (`down --all`): the lenient reader
@@ -47,7 +56,7 @@ export function isSharedMode(): boolean {
 export function readStackName(): string | null {
   const raw = process.env.SUPABASE_STACK ?? '';
   if (!raw) return null;
-  if (!/^[A-Za-z0-9_-]+$/.test(raw)) {
+  if (!isStackSelector(raw)) {
     throw new UsageError(
       `SUPABASE_STACK='${raw}' is not a valid stack name (letters, digits, - and _).`,
     );
