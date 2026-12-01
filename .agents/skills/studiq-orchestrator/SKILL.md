@@ -159,7 +159,7 @@ packet instead.
 4. The local gates pass (see Step 4).
 
 **One reviewer is the default.** Dispatch a second, independent reviewer only
-when the change is `size/M` or larger, or touches a migration, RLS/authz,
+when the change is `size/XL`, or touches a migration, RLS/authz,
 Stripe/payments, AI quota/limits, a new API contract, or a security fix. Two
 reviewers receive separate worktrees and must not read each other's artifact.
 
@@ -168,7 +168,7 @@ new head. A one-line renumber of a migration that changes no content may skip QA
 say so explicitly.
 
 External PRs (another author) never enter design or implementation. Dispatch a
-reviewer (a second only for `size/M`+ or a sensitive surface), then QA, then post
+reviewer (a second only for `size/XL` or a sensitive surface), then QA, then post
 **one** consolidated review from the orchestrator:
 
 ```bash
