@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   FAKE_LLM_CASES_DIR,
+  FAKE_LLM_DEMO_DIR,
   FAKE_LLM_ENGINE_FILES,
   loadFakeLlm,
 } from '#test/unit/qa/fake-llm-load';
@@ -28,9 +29,12 @@ describe('fake-llm engine purity', () => {
 });
 
 describe('fake-llm shipped fixtures', () => {
-  it('all load and carry unique keys', async () => {
+  it.each([
+    ['cases', FAKE_LLM_CASES_DIR],
+    ['demo', FAKE_LLM_DEMO_DIR],
+  ])('%s load and carry unique keys', async (_name, dir) => {
     const { loadFixtures } = await loadFakeLlm();
-    const fixtures = loadFixtures(FAKE_LLM_CASES_DIR);
+    const fixtures = loadFixtures(dir);
     expect(fixtures.length).toBeGreaterThan(0);
     expect(new Set(fixtures.map((fixture) => fixture.key)).size).toBe(fixtures.length);
   });

@@ -6,6 +6,9 @@ const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 /** Where the shipped fixtures live. */
 export const FAKE_LLM_CASES_DIR = join(REPO_ROOT, 'scripts', 'fake-llm', 'cases');
 
+/** The visual walkthrough fixture; not a QA case, but it follows the same contract. */
+export const FAKE_LLM_DEMO_DIR = join(REPO_ROOT, 'scripts', 'fake-llm', 'demo');
+
 /** Engine sources, which must stay free of product vocabulary. */
 export const FAKE_LLM_ENGINE_FILES = [
   'server.ts',

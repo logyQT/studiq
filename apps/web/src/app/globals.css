@@ -1,6 +1,20 @@
 @import 'tailwindcss';
+@import './typeset.css';
 @import 'tw-animate-css';
 @import '../styles/highlight.css';
+
+/*
+ * shadcn/typeset preset for Markdown surfaces. The families come from the root
+ * layout's next/font calls; size, leading and flow are per surface.
+ */
+.typeset-docs {
+  --typeset-font-body: var(--font-geist-sans);
+  --typeset-font-heading: var(--font-geist-sans);
+  --typeset-font-mono: var(--font-geist-mono);
+  --typeset-size: 15px;
+  --typeset-leading: 1.75;
+  --typeset-flow: 1.25em;
+}
 
 /*
  * Tailwind v4's automatic content detection doesn't reach outside this
