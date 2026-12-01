@@ -1,4 +1,4 @@
-import { cramHref, isNothingDue, reviewHref, weakPointId } from '@/lib/weak-points';
+import { cramHref, reviewAvailability, reviewHref, weakPointId } from '@/lib/weak-points';
 import { describe, expect, it } from 'vitest';
 
 describe('weak-points row links (#1341)', () => {
@@ -28,16 +28,21 @@ describe('weak-points row links (#1341)', () => {
   });
 });
 
-describe('isNothingDue (#1341)', () => {
+describe('reviewAvailability (#1341)', () => {
+  it('keeps review available while the breakdown has not settled, so a pending read never claims "Nothing due"', () => {
+    expect(reviewAvailability(undefined, 'deck-1')).toBe('unknown');
+    expect(reviewAvailability(undefined, 'topic-1')).toBe('unknown');
+  });
+
+  it('disables review on a settled read with no key for the row, because a missing key is no card due', () => {
+    expect(reviewAvailability({}, 'deck-1')).toBe('disabled');
+  });
+
   it('disables review on a settled, known zero', () => {
-    expect(isNothingDue(0)).toBe(true);
+    expect(reviewAvailability({ 'topic-1': 0 }, 'topic-1')).toBe('disabled');
   });
 
-  it('keeps review enabled on a row with due cards', () => {
-    expect(isNothingDue(2)).toBe(false);
-  });
-
-  it('keeps review enabled while the count is unknown, so a pending read never claims "Nothing due"', () => {
-    expect(isNothingDue(undefined)).toBe(false);
+  it('keeps review enabled on a settled row with due cards', () => {
+    expect(reviewAvailability({ 'deck-1': 3 }, 'deck-1')).toBe('enabled');
   });
 });

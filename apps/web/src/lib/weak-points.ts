@@ -40,16 +40,21 @@ export function cramHref(scope: WeakPointScope, id: string): string {
     : `/app/study/session/cram?topics=${id}`;
 }
 
+export type ReviewAvailability = 'unknown' | 'enabled' | 'disabled';
+
 /**
  * A row with nothing due has no scheduled session to open. Review stays on
  * screen and says why, instead of hiding: it becomes possible again once a card
  * in that deck or topic is due.
  *
- * An unknown count is not a zero count: while the breakdown read is pending or
- * has failed, the count is `undefined` and Review stays available, because a
+ * The presence of the map is the settledness signal. `get_due_breakdown` groups
+ * only rows that have a due card, so a settled read carries no key for a row
+ * with nothing due — a missing key means zero, not unknown. An absent map means
+ * the read is pending or has failed, and Review stays available, because a
  * session opened then shows its own empty state and claiming "Nothing due" for a
  * read that never answered is a false reason.
  */
-export function isNothingDue(dueCount: number | undefined): boolean {
-  return dueCount !== undefined && dueCount <= 0;
+export function reviewAvailability(due: DueByScope | undefined, id: string): ReviewAvailability {
+  if (due === undefined) return 'unknown';
+  return (due[id] ?? 0) > 0 ? 'enabled' : 'disabled';
 }

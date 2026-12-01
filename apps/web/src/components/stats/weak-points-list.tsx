@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl';
 import {
   cramHref,
   type DueByScope,
-  isNothingDue,
+  reviewAvailability,
   reviewHref,
   type WeakPointScope,
   weakPointId,
@@ -37,7 +37,7 @@ export function WeakPointsList({ items, type, due }: WeakPointsListProps) {
     <div className="space-y-3">
       {items.map((item) => {
         const id = weakPointId(item);
-        const nothingDue = isNothingDue(due?.[id]);
+        const nothingDue = reviewAvailability(due, id) === 'disabled';
         const review = (
           <Button
             type="button"
@@ -91,7 +91,7 @@ export function WeakPointsList({ items, type, due }: WeakPointsListProps) {
               {nothingDue ? (
                 <Tooltip>
                   <TooltipTrigger asChild>{review}</TooltipTrigger>
-                  <TooltipContent>{t('review_nothing_due')}</TooltipContent>
+                  <TooltipContent className="max-w-60">{t('review_nothing_due')}</TooltipContent>
                 </Tooltip>
               ) : (
                 review
