@@ -14,6 +14,7 @@ import { CreateFromQuestionDialog } from '@/components/flashcards/dialogs/create
 import { QuestionFormDialog } from '@/components/questions/shared/question-form-dialog';
 import { QuestionTable } from '@/components/questions/shared/question-table';
 import { QuestionBankTransfer } from '@/components/questions/shared/question-transfer';
+import { QuestionStudySheet } from '@/components/questions/study/question-study-sheet';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { HeldNotice } from '@/components/shared/held-notice';
@@ -64,6 +65,7 @@ export function QuestionBankDetailScreen({
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [flashcardSourceQuestion, setFlashcardSourceQuestion] = useState<Question | null>(null);
+  const [studyQuestion, setStudyQuestion] = useState<Question | null>(null);
 
   const {
     data: bank,
@@ -311,6 +313,7 @@ export function QuestionBankDetailScreen({
         }}
         onEdit={openEdit}
         onDelete={setDeleteId}
+        onStudy={setStudyQuestion}
         onCreateFlashcard={basePath.startsWith('/edu') ? setFlashcardSourceQuestion : undefined}
         canUpdate={(q) =>
           access.allowQuestionAction(
@@ -342,6 +345,8 @@ export function QuestionBankDetailScreen({
           if (!open) setFlashcardSourceQuestion(null);
         }}
       />
+
+      <QuestionStudySheet question={studyQuestion} onClose={() => setStudyQuestion(null)} />
 
       <QuestionFormDialog
         open={dialogOpen}

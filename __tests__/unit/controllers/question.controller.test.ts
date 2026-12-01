@@ -40,6 +40,7 @@ function createMockQuestionService() {
     update: vi.fn(),
     delete: vi.fn(),
     exposureLedger: vi.fn(),
+    studyReveal: vi.fn(),
   });
 }
 
@@ -342,6 +343,51 @@ describe('QuestionController', () => {
         permissionScopes: { 'question_bank.update': 'organization' },
       });
       expect(response).toEqual({ success: true, statusCode: 200, data: [] });
+    });
+  });
+
+  describe('studyReveal (#1175)', () => {
+    const reveal = {
+      type: 'mcq' as const,
+      explanation: 'Because A',
+      modelAnswer: null,
+      correctOptionIds: [],
+    };
+
+    it('delegates the parsed body to the service', async () => {
+      mockService.studyReveal.mockResolvedValueOnce(success(reveal));
+
+      const response = await controller.studyReveal('q-1', { includeKey: true }, mockCtx);
+
+      expect(response).toEqual({ success: true, statusCode: 200, data: reveal });
+      expect(mockService.studyReveal).toHaveBeenCalledWith('q-1', { includeKey: true }, mockCtx);
+    });
+
+    it('treats an absent body as an empty reveal request', async () => {
+      mockService.studyReveal.mockResolvedValueOnce(success(reveal));
+
+      await controller.studyReveal('q-1', null, mockCtx);
+
+      expect(mockService.studyReveal).toHaveBeenCalledWith('q-1', {}, mockCtx);
+    });
+
+    it('answers 422 for a malformed body without calling the service', async () => {
+      const response = await controller.studyReveal('q-1', { includeKey: 'yes' }, mockCtx);
+
+      expect(response).toMatchObject({
+        success: false,
+        statusCode: 422,
+        error: 'UNPROCESSABLE_ENTITY',
+      });
+      expect(mockService.studyReveal).not.toHaveBeenCalled();
+    });
+
+    it('maps a sealed or missing item to 404', async () => {
+      mockService.studyReveal.mockResolvedValueOnce(failure('NOT_FOUND'));
+
+      const response = await controller.studyReveal('q-1', {}, mockCtx);
+
+      expect(response).toEqual({ success: false, statusCode: 404, error: 'NOT_FOUND' });
     });
   });
 });

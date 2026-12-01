@@ -20,6 +20,7 @@ import {
 } from '@studiq/ui';
 import {
   ArrowUpDown,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   Layers,
@@ -58,6 +59,8 @@ interface QuestionTableProps {
   onSortChange: (sortBy: string, sortOrder: string) => void;
   onEdit: (question: Question) => void;
   onDelete: (id: string) => void;
+  /** Opens the study sheet; absent where studying is not offered. */
+  onStudy?: (question: Question) => void;
   onCreateFlashcard?: (question: Question) => void;
   canUpdate: (question: Question) => boolean;
   canDelete: (question: Question) => boolean;
@@ -110,6 +113,7 @@ export function QuestionTable({
   onSortChange,
   onEdit,
   onDelete,
+  onStudy,
   onCreateFlashcard,
   canUpdate,
   canDelete,
@@ -237,6 +241,17 @@ export function QuestionTable({
                 <TableCell>{q.question_answers.length}</TableCell>
                 <TableCell className="text-right">
                   <div className="flex justify-end gap-2">
+                    {onStudy && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        title={t('study_title')}
+                        aria-label={t('study_title')}
+                        onClick={() => onStudy(q)}
+                      >
+                        <BookOpen className="h-4 w-4" />
+                      </Button>
+                    )}
                     {onCreateFlashcard && (
                       <Button
                         variant="ghost"
