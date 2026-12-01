@@ -251,7 +251,7 @@ describe('env:supa', () => {
   it('forwards a db start outside shared mode', async () => {
     const harness = newHarness();
 
-    const result = await harness.run(['supa', 'db', 'start']);
+    const result = await harness.run(['supa', 'db', 'start'], { SUPABASE_STACK: '' });
 
     expect(result.status).toBe(0);
     expect(harness.bunxCalls().trim()).toBe('db start');
@@ -506,7 +506,7 @@ describe('env:supa', () => {
 
   it('refuses restart without a stack scope (exit 2, no spawn)', async () => {
     const harness = newHarness();
-    const result = await harness.run(['supa', 'restart']);
+    const result = await harness.run(['supa', 'restart'], { SUPABASE_STACK: '' });
 
     expect(result.status).toBe(2);
     expect(result.stdout).toBe('');
@@ -683,7 +683,7 @@ describe('env:supa', () => {
 
   it('refuses stop without a stack scope (exit 2, no spawn)', async () => {
     const harness = newHarness();
-    const result = await harness.run(['supa', 'stop']);
+    const result = await harness.run(['supa', 'stop'], { SUPABASE_STACK: '' });
 
     expect(result.status).toBe(2);
     expect(result.stdout).toBe('');
@@ -754,6 +754,105 @@ describe('env:supa', () => {
 
     expect(result.status).toBe(0);
     expect(harness.bunxCalls().trim()).toBe('stack list');
+  });
+});
+
+describe('env:supa stack selector from SUPABASE_STACK', () => {
+  it('forwards a start for a SUPABASE_STACK name this checkout owns', async () => {
+    const harness = newHarness();
+    harness.setListFixture(listFixture());
+
+    const result = await harness.run(['supa', 'start'], { SUPABASE_STACK: 'default' });
+
+    expect(result.status).toBe(0);
+    const calls = harness.bunxCalls();
+    expect(calls).toContain('stack list --output-format json');
+    expect(lastCall(harness)).toBe('start');
+  });
+
+  it('forwards a stop for a SUPABASE_STACK name this checkout owns', async () => {
+    const harness = newHarness();
+    harness.setListFixture(listFixture());
+
+    const result = await harness.run(['supa', 'stop'], { SUPABASE_STACK: 'default' });
+
+    expect(result.status).toBe(0);
+    const calls = harness.bunxCalls();
+    expect(calls).toContain('stack list --output-format json');
+    expect(lastCall(harness)).toBe('stop');
+  });
+
+  it('forwards a start for a SUPABASE_STACK name it does not know', async () => {
+    const harness = newHarness();
+    harness.setListFixture(listFixture());
+
+    const result = await harness.run(['supa', 'start'], { SUPABASE_STACK: 'test' });
+
+    expect(result.status).toBe(0);
+    expect(lastCall(harness)).toBe('start');
+  });
+
+  it("refuses a SUPABASE_STACK that reaches another checkout's stack (exit 6, no spawn)", async () => {
+    // `b` is the foreign stack's name and its id prefix; `bbbb` is only a prefix.
+    const cases = [
+      { value: 'b', fixture: foreignNameShadowingIdPrefixFixture() },
+      { value: 'bbbb', fixture: listFixture() },
+    ];
+    for (const { value, fixture } of cases) {
+      for (const verb of ['start', 'stop']) {
+        const harness = newHarness();
+        harness.setListFixture(fixture);
+        const label = `${verb} ${value}`;
+
+        const result = await harness.run(['supa', verb], { SUPABASE_STACK: value });
+
+        expect(result.status, label).toBe(6);
+        expect(result.stdout, label).toBe('');
+        expect(result.stderr, label).toContain('owned by /tmp/foreign-checkout');
+        const calls = harness.bunxCalls();
+        expect(calls, label).toContain('stack list --output-format json');
+        expect(calls, label).not.toContain(`${verb} `);
+      }
+    }
+  });
+
+  it('refuses a SUPABASE_STACK name that no stack has on stop and restart (exit 6)', async () => {
+    for (const verb of ['stop', 'restart']) {
+      const harness = newHarness();
+      harness.setListFixture(listFixture());
+
+      const result = await harness.run(['supa', verb], { SUPABASE_STACK: 'nobody' });
+
+      expect(result.status, verb).toBe(6);
+      expect(result.stdout, verb).toBe('');
+      expect(result.stderr, verb).toContain('no stack of this checkout has that name or id prefix');
+      expect(harness.bunxCalls(), verb).not.toContain(`${verb} `);
+    }
+  });
+
+  it('refuses a malformed SUPABASE_STACK before forwarding (exit 2, no spawn)', async () => {
+    for (const verb of ['start', 'stop']) {
+      const harness = newHarness();
+
+      const result = await harness.run(['supa', verb], { SUPABASE_STACK: 'bad stack' });
+
+      expect(result.status, verb).toBe(2);
+      expect(result.stdout, verb).toBe('');
+      expect(result.stderr, verb).toContain("SUPABASE_STACK='bad stack' is not a valid stack name");
+      expect(harness.bunxCalls(), verb).toBe('');
+    }
+  });
+
+  it('lets an explicit --stack win over SUPABASE_STACK', async () => {
+    const harness = newHarness();
+    harness.setListFixture(listFixture());
+
+    const result = await harness.run(['supa', 'start', '--stack', 'default'], {
+      SUPABASE_STACK: 'bbbb',
+    });
+
+    expect(result.status).toBe(0);
+    expect(lastCall(harness)).toBe('start --stack default');
   });
 });
 

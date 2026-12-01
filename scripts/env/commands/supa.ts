@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { UsageError } from '../atoms';
-import { isSharedMode } from '../lib/contract';
+import { isSharedMode, readStackName } from '../lib/contract';
 import { EnvFailure } from '../lib/exit';
 import { writeStderrLine } from '../lib/output';
 import { assertOwnWorkdir } from '../lib/ownership';
@@ -132,6 +132,18 @@ function stackScopes(args: string[]): string[] {
 }
 
 /**
+ * The stack selectors a start or stop actually targets. The CLI's `--stack`
+ * default is `SUPABASE_STACK`, so the environment selects the stack when argv
+ * names none, and it must pass the same ownership check.
+ */
+function effectiveScopes(args: string[]): string[] {
+  const scopes = stackScopes(args);
+  if (scopes.length > 0) return scopes;
+  const fromEnv = readStackName();
+  return fromEnv ? [fromEnv] : [];
+}
+
+/**
  * `--stack-id` was removed in supabase 3.3.0, so it selects nothing. Without
  * this check a `stop --stack-id …` is refused as unscoped, which hides the real
  * reason. A read-only command keeps the flag; the CLI answers
@@ -245,19 +257,20 @@ function hasAllFlag(args: string[]): boolean {
  * every start-capable, stop-capable or destructive form is refused outright
  * (this checkout does not own the stack); otherwise `stop --all` /
  * `restart --all` and a `destroy` command are refused, `db reset` is refused,
- * `stop`/`restart` must select a stack with `--stack <name or id>`, a start or
- * stop that still carries the removed `--stack-id` is refused with its own
- * message, and a `--workdir`/`SUPABASE_WORKDIR` must resolve to this checkout's
- * root (otherwise the CLI could operate on another checkout's stack).
+ * `stop`/`restart` must select a stack with `--stack <name or id>` or a valid
+ * `SUPABASE_STACK` (the CLI's default for that flag), a start or stop that still
+ * carries the removed `--stack-id` is refused with its own message, and a
+ * `--workdir`/`SUPABASE_WORKDIR` must resolve to this checkout's root
+ * (otherwise the CLI could operate on another checkout's stack).
  *
- * Every `--stack` value is resolved against `stack list` before a start, stop or
- * restart spawns anything: since 3.3.0 the flag takes a name or a unique id
- * prefix, and an id prefix can name any stack on the machine. The CLI resolves a
- * name per project and an id prefix machine-wide, so one value can be both; the
- * guard refuses a foreign stack in either reading. An unreadable list therefore
- * refuses the command instead of forwarding a value that could reach a foreign
- * stack. Usage errors exit 2, ownership conflicts 6, and nothing is ever written
- * to stdout.
+ * Every `--stack` value, and a `SUPABASE_STACK` that supplies it, is resolved
+ * against `stack list` before a start, stop or restart spawns anything: since
+ * 3.3.0 the flag takes a name or a unique id prefix, and an id prefix can name
+ * any stack on the machine. The CLI resolves a name per project and an id
+ * prefix machine-wide, so one value can be both; the guard refuses a foreign
+ * stack in either reading. An unreadable list therefore refuses the command
+ * instead of forwarding a value that could reach a foreign stack. Usage errors
+ * exit 2, ownership conflicts 6, and nothing is ever written to stdout.
  */
 export function runSupa(args: string[]): number {
   const [first, second] = commandWords(args);
@@ -310,13 +323,23 @@ export function runSupa(args: string[]): number {
     if (workdirProblem) return reject(workdirProblem, 6);
   }
 
-  const scopes = stackScopes(args);
   const action: GuardAction = stopCapable ? 'stop/restart' : 'start';
 
   // A start or stop that carries the removed `--stack-id` is not scoped the way
   // its caller meant. Name the removal instead of reporting it as unscoped.
   if ((startCapable || stopCapable) && hasStackIdFlag(args)) {
     return reject(STACK_ID_REMOVED_MESSAGE, 2);
+  }
+
+  let scopes: string[] = [];
+  if (startCapable || stopCapable) {
+    try {
+      scopes = effectiveScopes(args);
+    } catch (error) {
+      // A malformed SUPABASE_STACK is a usage error, not a stack to forward.
+      if (error instanceof UsageError) return reject(`env:supa: ${error.message}`, 2);
+      throw error;
+    }
   }
 
   if (stopCapable && scopes.length === 0) return reject(NO_SCOPE_MESSAGE, 2);
