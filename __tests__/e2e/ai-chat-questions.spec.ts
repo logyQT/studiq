@@ -232,7 +232,8 @@ test.describe('AI chat study questions (#658)', () => {
     await expect(page.getByRole('tooltip').first()).toContainText(
       t('AiChatPage.questions_practise_disabled'),
     );
-    await practise.click();
+    // aria-disabled blocks a normal click; the handler's own guard is what we assert.
+    await practise.click({ force: true });
     await expect(block.getByRole('radio')).toHaveCount(0);
   });
 });
