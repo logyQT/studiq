@@ -1,0 +1,374 @@
+{
+  "key": "DEMO-1640:tour",
+  "case": "DEMO-1640",
+  "match": {
+    "hasTools": true
+  },
+  "maxTurns": 30,
+  "turns": [
+    {
+      "content": [
+        "# Fotosynteza w jednej lekcji\n\n",
+        "Rośliny **nie zjadają** światła — zamieniają je na energię chemiczną. ",
+        "Poniżej jest pełny opis procesu, tabela porównawcza faz i krótki przykład kodu.\n\n",
+        "## Jak to działa\n\n",
+        "1. Chlorofil pochłania fotony.\n",
+        "2. Woda ulega rozszczepieniu (faza jasna).\n",
+        "3. Cykl Calvina wiąże `CO₂` w glukozę.\n\n",
+        "- Faza jasna zachodzi w błonach tylakoidów.\n",
+        "- Cykl Calvina zachodzi w stromie.\n",
+        "- Temperatura i stężenie `CO₂` ograniczają tempo reakcji.\n\n",
+        "> W jednym chloroplastie zachodzą tysiące cykli wzbudzenia na sekundę, a nadmiar energii ",
+        "jest rozpraszany jako ciepło.\n\n",
+        "### Porównanie faz\n\n",
+        "| Faza | Miejsce | Wejście | Wyjście | Czas trwania |\n",
+        "| --- | --- | --- | --- | --- |\n",
+        "| Jasna | błony tylakoidów | światło, woda, NADP⁺, ADP | ATP, NADPH, tlen | milisekundy |\n",
+        "| Ciemna | stroma | ATP, NADPH, dwutlenek węgla | glukoza, ADP, NADP⁺ | sekundy do minut |\n\n",
+        "### Przykład w TypeScripcie\n\n",
+        "```ts\n",
+        "const efficiency = (energyOut: number, energyIn: number): number => {\n",
+        "  if (energyIn <= 0) throw new RangeError('no light to convert: energyIn=' + energyIn);\n",
+        "  return Math.round((energyOut / energyIn) * 10000) / 100;\n",
+        "};\n\n",
+        "const measurement = { lightIntensity: 1200, wavelengthNm: 680, temperatureC: 24, humidity: 0.61, co2Ppm: 420, soilPh: 6.4 };\n",
+        "```\n\n",
+        "Wydajność: $\\eta = \\frac{E_{out}}{E_{in}} \\cdot 100\\%$, gdzie $E$ to energia.\n\n",
+        "Długi identyfikator bez spacji: ",
+        "`photosynthesis_lightDependentReactions_photosystemII_oxygenEvolvingComplex_manganeseCluster_calciumIon_chlorophyllA680nm_plastoquinone_cytochromeB6f`\n"
+      ],
+      "usage": {
+        "input": 320,
+        "output": 420
+      },
+      "delay": {
+        "chunkMs": 8
+      }
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "call_questions",
+          "name": "generate_questions",
+          "arguments": {
+            "task": "Pytania kontrolne o fotosyntezie",
+            "questions": [
+              {
+                "type": "mcq",
+                "content": "Który barwnik w chloroplastach pochłania światło w fazie jasnej?",
+                "answers": [
+                  {
+                    "content": "Chlorofil",
+                    "isCorrect": true
+                  },
+                  {
+                    "content": "Hemoglobina",
+                    "isCorrect": false
+                  },
+                  {
+                    "content": "Melanina",
+                    "isCorrect": false
+                  }
+                ],
+                "explanation": "Barwniki fotosyntetyczne absorbują fotony, a energia wzbudzenia przechodzi do centrum reakcji fotosystemu. Bez tej absorpcji nie powstaje ATP ani NADPH.",
+                "topics": ["faza jasna", "barwniki"]
+              },
+              {
+                "type": "true_false",
+                "content": "Cykl Calvina zachodzi w stromie chloroplastu.",
+                "answers": [
+                  {
+                    "content": "Prawda",
+                    "isCorrect": true
+                  },
+                  {
+                    "content": "Fałsz",
+                    "isCorrect": false
+                  }
+                ],
+                "explanation": "Reakcje niezależne od światła biegną w stromie, gdzie enzymy wiążą dwutlenek węgla i budują cukier z energii przenoszonej przez ATP i NADPH.",
+                "topics": ["cykl Calvina"]
+              },
+              {
+                "type": "open",
+                "content": "Wyjaśnij, dlaczego fotosynteza zatrzymuje się w ciemności.",
+                "modelAnswer": "Bez światła fotosystemy nie wzbudzają elektronów, faza jasna nie produkuje ATP ani NADPH, a cykl Calvina nie ma energii do wiązania dwutlenku węgla.",
+                "topics": ["faza jasna"]
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 900,
+        "output": 360
+      }
+    },
+    {
+      "match": {
+        "hasToolResult": true
+      },
+      "content": "Gotowe. Przejrzyj pytania powyżej: możesz odrzucić każde z nich, a potem zapisać wybrane do banku.",
+      "usage": {
+        "input": 1400,
+        "output": 30
+      }
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "call_notes",
+          "name": "generate_notes",
+          "arguments": {
+            "task": "Notatki o fotosyntezie",
+            "title": "Fotosynteza — notatki",
+            "sections": [
+              {
+                "heading": "Faza jasna",
+                "content": "Zachodzi w błonach tylakoidów. Światło wzbudza elektrony w fotosystemach, woda ulega rozszczepieniu, a produktami są ATP, NADPH i tlen."
+              },
+              {
+                "heading": "Cykl Calvina",
+                "content": "Zachodzi w stromie. Rubisco wiąże dwutlenek węgla, a ATP i NADPH redukują powstałe cząsteczki do glukozy."
+              },
+              {
+                "heading": "Czynniki ograniczające",
+                "content": "Natężenie światła, stężenie dwutlenku węgla i temperatura. Każdy z nich działa jak wąskie gardło całego procesu."
+              }
+            ],
+            "keyTerms": [
+              {
+                "term": "Chlorofil",
+                "definition": "Barwnik, który pochłania światło i przekazuje energię do fotosystemu."
+              },
+              {
+                "term": "Tylakoid",
+                "definition": "Wewnętrzna błona chloroplastu, w której zachodzi faza jasna."
+              },
+              {
+                "term": "Stroma",
+                "definition": "Wnętrze chloroplastu, w którym zachodzi cykl Calvina."
+              }
+            ],
+            "summary": "Fotosynteza zamienia światło, wodę i dwutlenek węgla w glukozę i tlen. Dwie fazy współpracują: faza jasna produkuje ATP i NADPH, a cykl Calvina zużywa je na budowę cukru."
+          }
+        }
+      ],
+      "usage": {
+        "input": 1600,
+        "output": 300
+      }
+    },
+    {
+      "match": {
+        "hasToolResult": true
+      },
+      "content": "Notatki są gotowe. Możesz je skopiować albo od razu zrobić z nich fiszki.",
+      "usage": {
+        "input": 1900,
+        "output": 24
+      }
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "call_cards",
+          "name": "generate_flashcards",
+          "arguments": {
+            "task": "Fiszki o fotosyntezie",
+            "deck_name": "Fotosynteza",
+            "count": 4,
+            "flashcards": [
+              {
+                "front": "Gdzie zachodzi faza jasna?",
+                "back": "W błonach tylakoidów.",
+                "topic": "Faza jasna"
+              },
+              {
+                "front": "Gdzie zachodzi cykl Calvina?",
+                "back": "W stromie chloroplastu.",
+                "topic": "Cykl Calvina"
+              },
+              {
+                "front": "Co powstaje w fazie jasnej?",
+                "back": "ATP, NADPH i tlen.",
+                "topic": "Faza jasna"
+              },
+              {
+                "front": "Który enzym wiąże dwutlenek węgla?",
+                "back": "Rubisco.",
+                "topic": "Cykl Calvina"
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 2100,
+        "output": 220
+      }
+    },
+    {
+      "match": {
+        "hasToolResult": true
+      },
+      "toolCalls": [
+        {
+          "id": "call_finish",
+          "name": "finish",
+          "arguments": {
+            "type": "flashcards",
+            "deckName": "Fotosynteza",
+            "flashcards": [
+              {
+                "front": "Gdzie zachodzi faza jasna?",
+                "back": "W błonach tylakoidów.",
+                "topic": "Faza jasna"
+              },
+              {
+                "front": "Gdzie zachodzi cykl Calvina?",
+                "back": "W stromie chloroplastu.",
+                "topic": "Cykl Calvina"
+              },
+              {
+                "front": "Co powstaje w fazie jasnej?",
+                "back": "ATP, NADPH i tlen.",
+                "topic": "Faza jasna"
+              },
+              {
+                "front": "Który enzym wiąże dwutlenek węgla?",
+                "back": "Rubisco.",
+                "topic": "Cykl Calvina"
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 2400,
+        "output": 80
+      }
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "call_ask",
+          "name": "ask_user",
+          "arguments": {
+            "question": "Który dział chcesz powtórzyć najpierw?",
+            "options": [
+              {
+                "label": "Faza jasna",
+                "value": "light"
+              },
+              {
+                "label": "Cykl Calvina",
+                "value": "calvin"
+              },
+              {
+                "label": "Wszystko po kolei",
+                "value": "all"
+              }
+            ]
+          }
+        }
+      ],
+      "usage": {
+        "input": 2600,
+        "output": 60
+      }
+    },
+    {
+      "content": "Dobrze. Zaczniemy od fazy jasnej: najpierw fotosystem II, potem łańcuch przenośników elektronów i fotosystem I.",
+      "usage": {
+        "input": 2800,
+        "output": 32
+      }
+    },
+    {
+      "content": [
+        "## Powtórka krok po kroku\n\n",
+        "Zacznij od światła. Fotony trafiają do fotosystemu II i wybijają elektrony z wody. ",
+        "Powstaje tlen, a elektrony wędrują przez łańcuch przenośników do fotosystemu I.\n\n",
+        "Potem energia trafia do cyklu Calvina. Enzym Rubisco przyłącza dwutlenek węgla do ",
+        "pięciowęglowego cukru, a powstałe cząsteczki są redukowane do glukozy.\n\n",
+        "Na koniec sprawdź, co ogranicza tempo: natężenie światła, stężenie dwutlenku węgla i temperatura. ",
+        "Każdy z tych czynników działa jak wąskie gardło i zatrzymuje cały łańcuch.\n"
+      ],
+      "usage": {
+        "input": 2900,
+        "output": 120
+      },
+      "delay": {
+        "firstChunkMs": 700,
+        "chunkMs": 220
+      }
+    },
+    {
+      "content": [
+        "## Szeroka tabela i długie linie\n\n",
+        "Ta sekcja sprawdza, czy tabela i blok kodu przewijają się wewnątrz siebie, a nie na stronie.\n\n",
+        "| Enzym | Substrat | Produkt | Temperatura optymalna | pH optymalne | Masa cząsteczkowa | Lokalizacja |\n",
+        "| --- | --- | --- | --- | --- | --- | --- |\n",
+        "| Rubisco | rybulozo-1,5-bisfosforan i CO₂ | dwie cząsteczki 3-fosfoglicerynianu | 25 °C | 8.0 | 550 kDa | stroma |\n",
+        "| ATP syntaza | ADP i fosforan nieorganiczny | ATP | 30 °C | 7.4 | 480 kDa | błona tylakoidu |\n",
+        "| Dehydrogenaza NADP | NADP⁺ i protony | NADPH | 28 °C | 7.8 | 96 kDa | błona tylakoidu |\n\n",
+        "```json\n",
+        "{\"chloroplast\":{\"granum\":{\"thylakoidsPerStack\":15,\"lumenPh\":6.2},\"stroma\":{\"rubiscoSites\":12000,\"ph\":8.0}},\"measuredAt\":\"2026-11-30T08:15:00.000Z\",\"note\":\"jeden bardzo długi obiekt w jednej linii\"}\n",
+        "```\n\n",
+        "- Pierwszy poziom\n",
+        "  - Drugi poziom z długim tekstem, który musi się zawijać na wąskim ekranie bez przewijania strony w poziomie\n",
+        "    - Trzeci poziom z `kodem` i **pogrubieniem**\n"
+      ],
+      "usage": {
+        "input": 3100,
+        "output": 260
+      }
+    },
+    {
+      "content": ["Zaczynam powtarzać materiał o ", "chloroplastach"],
+      "errorFrameAt": 3,
+      "usage": {
+        "input": 3300,
+        "output": 14
+      }
+    },
+    {
+      "http": {
+        "status": 400,
+        "body": {
+          "error": {
+            "message": "Context length exceeded",
+            "type": "invalid_request_error"
+          }
+        }
+      }
+    },
+    {
+      "toolCalls": [
+        {
+          "id": "call_ghost",
+          "name": "make_flashcards",
+          "arguments": {
+            "topic": "fotosynteza",
+            "cards": 3
+          }
+        }
+      ],
+      "usage": {
+        "input": 3500,
+        "output": 20
+      }
+    },
+    {
+      "match": {
+        "hasToolResult": true
+      },
+      "content": "Nie mam takiego narzędzia. Mogę za to napisać notatki albo fiszki z tego, co już omówiliśmy.",
+      "usage": {
+        "input": 3700,
+        "output": 30
+      }
+    }
+  ]
+}
