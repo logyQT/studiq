@@ -1,5 +1,6 @@
 import type { RequestContext } from '@studiq/authz';
 import { accessibleFilter, Permission } from '@studiq/server/lib/authz';
+import { recordExposure } from '@studiq/server/lib/exposure-ledger';
 import { wrapService } from '@studiq/server/lib/observability';
 import { applyAccessFilter } from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
@@ -22,6 +23,8 @@ import { assertTopicsLinkable } from '@studiq/server/lib/topic-access';
 import type {
   CreateQuestionInput,
   QuestionListQuery,
+  StudyReveal,
+  StudyRevealInput,
   UpdateQuestionInput,
 } from '@studiq/server/models/question.model';
 import { limitsResolver } from '@studiq/server/services/limits';
@@ -320,6 +323,57 @@ export class QuestionService {
 
     const [item] = await withKeys([withTopics(question)], ctx);
     return success(item);
+  }
+
+  /**
+   * The study sheet's reveal (#1175, R8): the explanation of a choice item, the model answer of an
+   * open item, and — only when asked for — the correct option ids.
+   *
+   * The item is loaded through the caller's own client first, so RLS decides what is readable and
+   * the service-role key reader only ever sees an id that read already proved. A sealed item
+   * answers `404` exactly like a missing one (R14/R19): the refusal must not tell a learner that
+   * the item is on their assessment.
+   */
+  async studyReveal(
+    id: string,
+    input: StudyRevealInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<StudyReveal>> {
+    const supabase = await this.clientFactory();
+
+    const { data: question, error } = await supabase
+      .from('questions')
+      .select('id, type, status, created_by, organization_id')
+      .eq('id', id)
+      .neq('status', 'deleted')
+      .maybeSingle();
+    if (error) return toDbFailure(error);
+    if (!question) return failure('NOT_FOUND');
+
+    const seal = await sealFor(ctx);
+    if (isFailure(seal)) return seal;
+    if (seal.data.ids.has(question.id)) return failure('NOT_FOUND');
+
+    const key = (await readQuestionKeys([question.id])).get(question.id);
+    const reveal: StudyReveal = {
+      type: question.type,
+      explanation: key?.explanation ?? null,
+      modelAnswer: key?.modelAnswer ?? null,
+      correctOptionIds: input.includeKey === true ? (key?.correctOptionIds ?? []) : [],
+    };
+
+    // R8: the event stands for a key render, not for opening a sheet. An empty reveal burns
+    // nothing, and the upsert keeps a second reveal of the same (student, item) a no-op.
+    const rendersKey =
+      reveal.explanation !== null ||
+      reveal.modelAnswer !== null ||
+      reveal.correctOptionIds.length > 0;
+    if (rendersKey) {
+      const exposure = await recordExposure({ studentId: ctx.userId, questionIds: [question.id] });
+      if (isFailure(exposure)) return exposure;
+    }
+
+    return success(reveal);
   }
 
   /**

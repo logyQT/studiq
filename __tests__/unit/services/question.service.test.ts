@@ -27,6 +27,14 @@ const keyAccess = vi.hoisted(() => ({
     { explanation: string | null; modelAnswer: string | null; correctOptionIds: string[] }
   >(),
 }));
+
+/** The exposure write (#1175): the reveal's only side effect, asserted per test. */
+const exposure = vi.hoisted(() => ({
+  recordExposure: vi.fn().mockResolvedValue({ success: true, data: 1 }),
+}));
+vi.mock('@studiq/server/lib/exposure-ledger', () => ({
+  recordExposure: exposure.recordExposure,
+}));
 vi.mock('@studiq/server/lib/question-keys', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@studiq/server/lib/question-keys')>()),
   canReadQuestionKey: keyAccess.canReadQuestionKey,
@@ -806,6 +814,100 @@ describe('QuestionService', () => {
       });
       // The ids come from the row the caller was authorized to read, never from the request.
       expect(readQuestionKeys).toHaveBeenCalledWith(['q-1']);
+    });
+  });
+
+  describe('studyReveal (#1175)', () => {
+    const item = {
+      id: 'q-1',
+      type: 'mcq',
+      status: 'open',
+      created_by: ctx.userId,
+      organization_id: null,
+    };
+
+    it('returns the explanation and no correct option ids by default', async () => {
+      keyAccess.byId.set('q-1', {
+        explanation: 'Because A',
+        modelAnswer: null,
+        correctOptionIds: ['ans-1'],
+      });
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result).toEqual({
+        success: true,
+        data: {
+          type: 'mcq',
+          explanation: 'Because A',
+          modelAnswer: null,
+          correctOptionIds: [],
+        },
+      });
+    });
+
+    it('returns the correct option ids only when includeKey is true', async () => {
+      keyAccess.byId.set('q-1', {
+        explanation: 'Because A',
+        modelAnswer: null,
+        correctOptionIds: ['ans-1', 'ans-3'],
+      });
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', { includeKey: true }, ctx);
+
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data.correctOptionIds).toEqual(['ans-1', 'ans-3']);
+    });
+
+    it('answers a sealed item like a missing one and reads no key', async () => {
+      sealState.seal.ids = new Set(['q-1']);
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(readQuestionKeys).not.toHaveBeenCalled();
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('answers a deleted or missing item with NOT_FOUND', async () => {
+      mock.from.mockReturnValueOnce(chain(null));
+
+      const result = await service.studyReveal('q-missing', {}, ctx);
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('records no exposure when the item carries no explanation, model answer or key', async () => {
+      keyAccess.byId.set('q-1', {
+        explanation: null,
+        modelAnswer: null,
+        correctOptionIds: [],
+      });
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result).toEqual({
+        success: true,
+        data: { type: 'mcq', explanation: null, modelAnswer: null, correctOptionIds: [] },
+      });
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('records exactly one exposure event with the item id on a normal reveal', async () => {
+      mock.from.mockReturnValueOnce(chain(item));
+
+      await service.studyReveal('q-1', {}, ctx);
+
+      expect(exposure.recordExposure).toHaveBeenCalledTimes(1);
+      expect(exposure.recordExposure).toHaveBeenCalledWith({
+        studentId: ctx.userId,
+        questionIds: ['q-1'],
+      });
     });
   });
 });
