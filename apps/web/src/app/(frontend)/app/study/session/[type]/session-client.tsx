@@ -230,6 +230,12 @@ export default function SessionClient(props: SessionClientProps) {
     [props.deckId, props.decks],
   );
   const topicIds = useMemo(() => props.topics?.split(',').filter(Boolean) ?? [], [props.topics]);
+  /**
+   * A cram session needs a scope: one deck (`deckId`, from the deck picker) or a
+   * set of topics (`topics`, from a weak topic row). Without either there is no
+   * queue to cram (#1341).
+   */
+  const cramScopeReady = Boolean(props.deckId) || topicIds.length > 0;
 
   const sessionIdRef = useRef<string>(generateUUID());
   const [startedAt, setStartedAt] = useState(() => Date.now());
@@ -276,22 +282,25 @@ export default function SessionClient(props: SessionClientProps) {
   const [leechSaving, setLeechSaving] = useState(false);
 
   useEffect(() => {
-    if (isCram && !props.deckId) router.replace('/app/study/cram');
-  }, [isCram, props.deckId, router]);
+    if (isCram && !cramScopeReady) router.replace('/app/study/cram');
+  }, [isCram, cramScopeReady, router]);
 
   useEffect(() => {
     let cancelled = false;
     const fetchInitial = async () => {
-      // `/app/study/session/cram` without a deck has no queue to cram. The
+      // `/app/study/session/cram` without a scope has no queue to cram. The
       // redirect effect above sends the user to the deck picker; returning here
       // keeps the loader up (and avoids loading due cards in cram mode).
-      if (isCram && !props.deckId) return;
+      if (isCram && !cramScopeReady) return;
       setLoading(true);
       setError(null);
       try {
-        if (isCram && props.deckId) {
+        if (isCram) {
+          const params = new URLSearchParams();
+          if (props.deckId) params.set('deckIds', props.deckId);
+          if (topicIds.length > 0) params.set('topicIds', topicIds.join(','));
           const data = await apiGet<unknown>(
-            `/api/v1/flashcards/practice/prepare?deckIds=${props.deckId}`,
+            `/api/v1/flashcards/practice/prepare?${params.toString()}`,
           );
           if (cancelled) return;
           const shuffled = shuffleArray(mapCards(data));
@@ -323,7 +332,7 @@ export default function SessionClient(props: SessionClientProps) {
     return () => {
       cancelled = true;
     };
-  }, [isCram, props.deckId, deckIds, topicIds, isNew]);
+  }, [isCram, cramScopeReady, props.deckId, deckIds, topicIds, isNew]);
 
   const visibleCards = useMemo(
     () => cards.filter((c) => !suspendedIds.has(c.id)),
