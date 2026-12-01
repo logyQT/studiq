@@ -3553,7 +3553,7 @@
   },
   "AppQuizReviewPage": {
     "title": "Quiz Review",
-    "back": "Back to Study",
+    "back": "Back to quizzes",
     "loading": "Loading…",
     "load_failed": "Failed to load quiz",
     "score_percent": "Score: {percentage}%",
