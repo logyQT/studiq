@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 // Save and add another keeps the dialog open, clears the two fields, keeps the topics and counts
 // the cards added, and the deck view refreshes once when the dialog closes, not once per card.
 // The count is the confirmation: it stands in the footer until the close, a failed save takes its
-// slot, and a new attempt clears the failure.
+// slot, and a retry leaves the last result standing until its own result lands.
 
 const EXISTING_CARD = {
   front: 'Existing front',
@@ -99,11 +99,15 @@ describe('a failed save', () => {
     expect(cardDialogNotice(failed)).toStrictEqual({ kind: 'failed' });
   });
 
-  it('stops standing when the next attempt starts', () => {
-    const retried = cardDialogBeforeSave(cardDialogAfterFailedSave(saved));
+  it('a retry keeps the previous result until the retry answers', () => {
+    const failed = cardDialogAfterFailedSave(saved);
+    const retried = cardDialogBeforeSave(failed);
 
-    expect(retried.lastResult).toBeNull();
-    expect(cardDialogNotice(retried)).toStrictEqual({ kind: 'added', count: 1 });
+    expect(retried).toStrictEqual(failed);
+    expect(cardDialogNotice(retried)).toStrictEqual({ kind: 'failed' });
+
+    const answered = cardDialogAfterSave(retried, 'stay').state;
+    expect(cardDialogNotice(answered)).toStrictEqual({ kind: 'added', count: 2 });
   });
 
   it('stands until the dialog closes, which clears it', () => {

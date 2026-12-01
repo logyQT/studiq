@@ -67,15 +67,21 @@ export function cardDialogAfterSave(
 
 /**
  * The state after a failed save-and-stay. The failure takes the confirmation's slot and stands
- * until the next attempt or the close, because a toast disappears while the writer types on.
+ * until the next result or the close, because a toast disappears while the writer types on.
  */
 export function cardDialogAfterFailedSave(state: CardDialogState): CardDialogState {
   return { ...state, lastResult: 'failed' };
 }
 
-/** The state a new attempt starts from: the previous failure stops standing. */
+/**
+ * The state a new attempt starts from.
+ *
+ * An attempt start changes nothing in the footer: the last real result stands until the next real
+ * result lands. Clearing it would announce the previous result while the request is still open,
+ * which is one false announcement per retry.
+ */
 export function cardDialogBeforeSave(state: CardDialogState): CardDialogState {
-  return { ...state, lastResult: null };
+  return state;
 }
 
 /** What the footer line shows, if anything: the failure outranks an earlier confirmation. */

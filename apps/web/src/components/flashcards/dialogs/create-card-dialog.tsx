@@ -135,6 +135,8 @@ export function CreateCardDialog({
       toast.error(t('front_back_required'));
       return;
     }
+    // An attempt start leaves the footer alone: the last result stands until this one lands, so the
+    // live region announces once per result, not once per attempt.
     setDraft(cardDialogBeforeSave);
     try {
       await saveFlashcard.mutateAsync({
