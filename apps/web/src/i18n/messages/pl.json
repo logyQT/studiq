@@ -3512,6 +3512,8 @@
     "attempt_ungraded": "{count, plural, one {# bez oceny} few {# bez oceny} many {# bez oceny} other {# bez oceny}}"
   },
   "AppQuizTakingPage": {
+    "title": "Test",
+    "back": "Wróć do nauki",
     "loading": "Ładowanie…",
     "load_failed": "Nie udało się wczytać testu",
     "save_failed": "Nie udało się zapisać postępu",

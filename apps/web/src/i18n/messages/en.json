@@ -3531,6 +3531,8 @@
     "attempt_ungraded": "{count, plural, one {# ungraded} other {# ungraded}}"
   },
   "AppQuizTakingPage": {
+    "title": "Quiz",
+    "back": "Back to Study",
     "loading": "Loading…",
     "load_failed": "Failed to load the quiz",
     "save_failed": "Failed to save your progress",
