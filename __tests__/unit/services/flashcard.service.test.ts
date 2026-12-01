@@ -5,6 +5,7 @@ import type { ServiceResult } from '@studiq/server/lib/service-result';
 import { FlashcardService } from '@studiq/server/services/flashcard.service';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
+import { linkTable } from '#test/helpers/topic-link-table';
 
 /** Narrows a service result to its data, failing the test when the call failed. */
 function expectSuccess<T>(result: ServiceResult<T>): T {
@@ -118,6 +119,21 @@ describe('FlashcardService', () => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
   });
+
+  /** One card, the topics the caller can read, and a link table that holds `links`. */
+  function routeCardLinks(links: string[], readable: string[] = []) {
+    const store = linkTable('flashcard_id', links);
+    mock.from.mockImplementation((table: string) => {
+      if (table === 'flashcard_topic_assignments') return store.table();
+      if (table === 'topics') return chain(readable.map((id) => ({ id })));
+      const card = { id: 'fc-1', front: 'Q', back: 'A' };
+      const query = chain([card]);
+      query.maybeSingle = vi.fn().mockResolvedValue({ data: card, error: null });
+      query.single = query.maybeSingle;
+      return query;
+    });
+    return store;
+  }
 
   describe('create', () => {
     it('inserts flashcard', async () => {
@@ -340,26 +356,13 @@ describe('FlashcardService', () => {
       expect(result.error).toBe('NOT_FOUND');
     });
 
-    it('updates topic assignments when topicIds provided', async () => {
-      const updated = { id: 'fc-1', front: 'Updated', back: 'A' };
-
-      const clearChain = chain(null);
-      const assignChain = chain(null);
-      mock.from.mockReturnValueOnce(chain(updated));
-      mock.from.mockReturnValueOnce(chain([{ id: 't-1' }]));
-      mock.from.mockReturnValueOnce(chain(updated));
-      mock.from.mockReturnValueOnce(clearChain);
-      mock.from.mockReturnValueOnce(assignChain);
-      mock.from.mockReturnValue(chain(updated));
+    it('replaces the topic links when topicIds are given', async () => {
+      const store = routeCardLinks(['fc-1:t-old'], ['t-1']);
 
       const result = await service.update('fc-1', { front: 'Updated', topicIds: ['t-1'] }, ctx);
 
       expect(result.success).toBe(true);
-      expect(expectSuccess(result)).toBeDefined();
-      // Reassignment is a full replace: clear first, then write the new links.
-      expect(clearChain.delete).toHaveBeenCalled();
-      expect(clearChain.eq).toHaveBeenCalledWith('flashcard_id', 'fc-1');
-      expect(assignChain.insert).toHaveBeenCalledWith([{ flashcard_id: 'fc-1', topic_id: 't-1' }]);
+      expect(store.pairs()).toEqual(['fc-1:t-1']);
     });
 
     it('updates deck_id when deckId provided', async () => {
@@ -380,21 +383,12 @@ describe('FlashcardService', () => {
     });
 
     it('clears topic assignments when topicIds is empty array', async () => {
-      const updated = { id: 'fc-1', front: 'Updated', back: 'A' };
-
-      const clearChain = chain(null);
-      mock.from.mockReturnValueOnce(chain(updated));
-      mock.from.mockReturnValueOnce(chain(updated));
-      mock.from.mockReturnValueOnce(clearChain);
-      mock.from.mockReturnValue(chain(updated));
+      const store = routeCardLinks(['fc-1:t-1', 'fc-2:t-1']);
 
       const result = await service.update('fc-1', { topicIds: [] }, ctx);
 
       expect(result.success).toBe(true);
-      expect(expectSuccess(result)).toBeDefined();
-      // An empty list clears the links: the delete runs even though nothing is inserted.
-      expect(clearChain.delete).toHaveBeenCalled();
-      expect(clearChain.eq).toHaveBeenCalledWith('flashcard_id', 'fc-1');
+      expect(store.pairs()).toEqual(['fc-2:t-1']);
     });
   });
 
@@ -655,16 +649,14 @@ describe('FlashcardService', () => {
     });
 
     it('keeps an unreadable topic that the card already carries', async () => {
-      const writes = chain(card);
-      mock.from.mockReturnValueOnce(chain(card));
-      mock.from.mockReturnValueOnce(chain([]));
-      mock.from.mockReturnValueOnce(chain([{ flashcard_id: 'fc-1', topic_id: 't-x' }]));
-      mock.from.mockReturnValue(writes);
+      const store = routeCardLinks(['fc-1:t-x']);
 
       const result = await service.update('fc-1', { topicIds: ['t-x'] }, ctx);
 
       expect(result.success).toBe(true);
-      expect(writes.insert).toHaveBeenCalledWith([{ flashcard_id: 'fc-1', topic_id: 't-x' }]);
+      expect(store.pairs()).toEqual(['fc-1:t-x']);
+      // Not sent again: a stricter write policy would refuse a topic the caller cannot read.
+      expect(store.inserted()).toEqual([]);
     });
 
     it('refuses batch add of an unreadable topic and inserts no link', async () => {
@@ -715,6 +707,45 @@ describe('FlashcardService', () => {
       expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
       expect(writes.delete).not.toHaveBeenCalled();
       expect(writes.insert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a failed topic link write (#1541)', () => {
+    const failure = { success: false, error: 'INTERNAL_SERVER' };
+
+    it('fails the update and keeps the links the card had', async () => {
+      const store = routeCardLinks(['fc-1:t-old'], ['t-1']);
+      store.fail('insert');
+
+      const result = await service.update('fc-1', { topicIds: ['t-1'] }, ctx);
+
+      expect(result).toMatchObject(failure);
+      expect(store.pairs()).toEqual(['fc-1:t-old']);
+    });
+
+    it('fails batch set when the old links cannot be removed', async () => {
+      const store = routeCardLinks(['fc-1:t-old'], ['t-1']);
+      store.fail('delete');
+
+      const result = await service.batchTopics(
+        { ids: ['fc-1'], operation: 'set', topicIds: ['t-1'] },
+        ctx,
+      );
+
+      expect(result).toMatchObject(failure);
+    });
+
+    it('fails batch add when the existing links cannot be read', async () => {
+      const store = routeCardLinks(['fc-1:t-old'], ['t-1']);
+      store.fail('read');
+
+      const result = await service.batchTopics(
+        { ids: ['fc-1'], operation: 'add', topicIds: ['t-1'] },
+        ctx,
+      );
+
+      expect(result).toMatchObject(failure);
+      expect(store.pairs()).toEqual(['fc-1:t-old']);
     });
   });
 });
