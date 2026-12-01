@@ -52,8 +52,8 @@ override for a PR the operator wants to inspect first.
 **Force `report-only` regardless of the argument** when the target is any of:
 
 - `size/XL`, or more than 400 reviewable lines (`bun run pr:size`);
-- a migration, RLS/authz change, Stripe/payment path, AI quota/limit path, or
-  `apps/admin` change;
+- a migration, RLS/authz change, Stripe/payment path, AI quota/limit path, a new
+  API contract, a security fix, or `apps/admin` change;
 - a harness change: `lefthook.yml`, `.github/`, `scripts/`, `package.json`,
   `bun.lock`, `tsconfig*`, `.agents/skills/**`;
 - a PR by another author (external PR). Never push to it, never merge it.
@@ -64,10 +64,10 @@ Say why you forced the stop: `report-only (size/XL, migration)`.
 
 1. Read `AGENTS.md` once per session. Do not work from memory.
 2. `gh issue view <n> --json number,state,assignees,labels,title,body`.
-   - An assignee other than `logyQT` means **stop**. Say
-     `skipped #<n>: owned by <login>`.
+   - An assignee other than `$QA_OPERATOR_GH` (default `logyQT`) means **stop**.
+     Say `skipped #<n>: owned by <login>`.
    - Claim it before the first commit:
-     `gh issue edit <n> --add-assignee logyQT`.
+     `gh issue edit <n> --add-assignee "${QA_OPERATOR_GH:-logyQT}"`.
    - Refuse a `tracking` or `epic` label. Those never produce a change.
 3. For a PR target: `gh pr view <n> --json number,title,body,headRefName,headRefOid,baseRefName,files,labels,isDraft,author,statusCheckRollup`.
    Read CI first. A red check is a blocking finding, not a reason to rerun.
@@ -75,9 +75,10 @@ Say why you forced the stop: `report-only (size/XL, migration)`.
 
 ## Step 1 — write the packet
 
-The packet is the only thing you author. It replaces the four long prompts. Put
-it at `.dev/track/<id>/packet.md` in the **primary checkout** (`/workspaces/studiq`
-on this VM), so every worktree reads the same file. Create the directory.
+The packet and the findings brief are the only things you author. The packet
+replaces the long dispatch prompts. Put it at `.dev/track/<id>/packet.md` in the
+**primary checkout** (`/workspaces/studiq` on this VM), so every worktree reads
+the same file. Create the directory.
 
 Use `templates/packet.md`. Fill every field. If a field is unknown, write
 `unknown`; do not leave a placeholder.
@@ -91,6 +92,12 @@ Rules for the packet:
 - Record prior artifacts (review, QA, design) with their round number.
 - Keep it under 120 lines. A packet that grows past that is a design document;
   link it, do not inline it.
+
+After a review, write the fixer brief at `.dev/track/<id>/findings-rN.md` from
+the review artifacts. The fixer template reads it as `{{FINDINGS}}`.
+
+Every `{{ARTIFACTS}}` value in a template comes from the packet's `Artifacts:`
+field.
 
 Keep the conversation small: send subagents the **packet path**, not the packet
 text, and never paste a full review or QA artifact back into the session. Read
@@ -134,6 +141,13 @@ scripts/spin feat/quiz-ui
 - For a post-fix re-review, reuse that reviewer's worktree: fetch and detach at
   the new head. A new worktree per round wastes a build slot and a stack.
 
+A reviewer's worktree is detached at the head:
+
+```bash
+git worktree add --detach /workspaces/review-<id> <head>
+git worktree remove /workspaces/review-<id>
+```
+
 ### 3.2 Dispatch
 
 Read the template, fill `{{...}}`, send it as the subagent prompt. Templates:
@@ -153,7 +167,7 @@ packet instead.
 
 ### 3.3 Gate order (never reorder)
 
-1. Reviewer says **APPROVE**. Zero blocking findings.
+1. Every required reviewer says **APPROVE**. Zero blocking findings.
 2. QA says **PASS** on every packet claim and both adjacent paths.
 3. CI is green **at the current head**.
 4. The local gates pass (see Step 4).
@@ -162,14 +176,20 @@ packet instead.
 when the change is `size/XL`, or touches a migration, RLS/authz,
 Stripe/payments, AI quota/limits, a new API contract, or a security fix. Two
 reviewers receive separate worktrees and must not read each other's artifact.
+Every two-reviewer category is also forced report-only, so a two-reviewer PR ends
+at `READY` and the operator merges it. A PR that the loop merges itself has one
+reviewer.
 
 A fix invalidates the review and the QA **of the old head**. Re-run both on the
 new head. A one-line renumber of a migration that changes no content may skip QA;
 say so explicitly.
 
 External PRs (another author) never enter design or implementation. Dispatch a
-reviewer (a second only for `size/XL` or a sensitive surface), then QA, then post
-**one** consolidated review from the orchestrator:
+reviewer (a second for `size/XL` or a sensitive surface: a migration, RLS/authz,
+payments, AI limits, a new API contract or security), then QA. Then post **one**
+consolidated review. The orchestrator **assembles** it from the reviewers'
+artifacts and **adds no finding of its own**. This is the one write it makes to
+GitHub:
 
 ```bash
 gh pr review <n> --approve --body-file <file>
@@ -182,6 +202,8 @@ Never push to an external PR and never merge it. The author merges.
 
 - Round 1 fixer: the **fresh** fixer, never the implementer. The implementer is
   biased toward its own design.
+- The fixer reads `.dev/track/<id>/findings-rN.md`, the brief you wrote from the
+  review artifacts. Send the path, not the review text.
 - Round 2 fixer allowed for a new, unrelated finding.
 - Round 3: **stop**. Report `ESCALATE` with the two findings that keep
   reappearing. The operator decides. Do not ping-pong.
@@ -222,7 +244,7 @@ Run each gate on the head that ships. Report the command and the exit code, neve
 | Dead code | `bun run knip` |
 | Duplication | `bun run dup:base` |
 | PR size | `bun run pr:size` |
-| Mutation proof | `bun run mutate -- --file … --test … --name "…"` |
+| Mutation proof | `bun run mutate -- --file … --find "…" --replace "…" --test … --name "…"` |
 | CI | `gh pr checks <n>` at the head |
 
 - A test that cannot fail is not a test. For every new assertion that guards the
@@ -268,13 +290,17 @@ Then a table when the operator asks, or at the end of a multi-target run:
 
 An open PR is not a stopping point. Nothing wakes you when CI finishes. After a
 push or a PR creation, poll in the same turn in the background and merge when the
-required checks pass:
+required checks pass.
+
+This loop is **merge mode only**. In report-only mode, poll to green, report
+`READY`, and do not merge.
 
 ```bash
 for i in $(seq 1 40); do
   merged=$(gh pr view <n> --json state --jq .state)
   [ "$merged" = "MERGED" ] && { echo merged; break; }
   bad=$(gh pr checks <n> --json state --jq '[.[]|select(.state!="SUCCESS" and .state!="SKIPPED")]|length' 2>/dev/null)
+  # Merge mode only. In report-only mode, report READY and exit the loop here.
   [ "$bad" = "0" ] && bun run merge:queue run <n> && break
   sleep 60
 done
@@ -285,7 +311,9 @@ the same turn. Stop only for a real blocker or an operator decision.
 
 ## Never
 
-- Never edit product code, write a review, or run a QA pass yourself. Dispatch.
+- Never edit product code, write a review finding of your own, or run a QA pass
+  yourself. Dispatch. The external-PR review in 3.3 is the one exception: you
+  assemble it from the reviewers' artifacts and add no finding.
 - Never send a correction back to the agent that implemented the thing. Fresh
   fixer. Fresh reviewer. A reviewer that wrote the code finds nothing.
 - Never merge without the required approvals and one QA pass on the same head.

@@ -17,6 +17,7 @@ output contract.
 - PR: {{#n | none}}
 - Author of the change: {{login}}
 - Round: {{N}}
+- Artifacts: `.dev/track/{{ID}}/`
 
 ## Intent
 
