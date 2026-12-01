@@ -100,6 +100,11 @@ function lastCall(harness: Harness): string {
   return harness.bunxCalls().trim().split('\n').at(-1) ?? '';
 }
 
+/** The `SUPABASE_STACK` the last spawned command received (the CLI's `--stack` default). */
+function lastStackSelector(harness: Harness): string {
+  return harness.bunxStackSelectors().at(-1) ?? '';
+}
+
 function readAppUrl(harness: Harness): string {
   return readFileSync(join(harness.dir, 'supa-app-url.txt'), 'utf8').trim();
 }
@@ -688,6 +693,7 @@ describe('env:supa', () => {
     expect(result.status).toBe(2);
     expect(result.stdout).toBe('');
     expect(result.stderr).toContain('--stack <name or id>');
+    expect(result.stderr).toContain('SUPABASE_STACK');
     expect(harness.bunxCalls()).toBe('');
   });
 
@@ -768,6 +774,8 @@ describe('env:supa stack selector from SUPABASE_STACK', () => {
     const calls = harness.bunxCalls();
     expect(calls).toContain('stack list --output-format json');
     expect(lastCall(harness)).toBe('start');
+    // The CLI's `--stack` default is this variable: dropping it starts `default`.
+    expect(lastStackSelector(harness)).toBe('default');
   });
 
   it('forwards a stop for a SUPABASE_STACK name this checkout owns', async () => {
@@ -780,6 +788,7 @@ describe('env:supa stack selector from SUPABASE_STACK', () => {
     const calls = harness.bunxCalls();
     expect(calls).toContain('stack list --output-format json');
     expect(lastCall(harness)).toBe('stop');
+    expect(lastStackSelector(harness)).toBe('default');
   });
 
   it('forwards a start for a SUPABASE_STACK name it does not know', async () => {
@@ -840,6 +849,33 @@ describe('env:supa stack selector from SUPABASE_STACK', () => {
       expect(result.stdout, verb).toBe('');
       expect(result.stderr, verb).toContain("SUPABASE_STACK='bad stack' is not a valid stack name");
       expect(harness.bunxCalls(), verb).toBe('');
+    }
+  });
+
+  it('names SUPABASE_STACK, not a typed --stack, in an env-sourced refusal', async () => {
+    const cases = [
+      {
+        verb: 'start',
+        value: 'bbbb',
+        list: listFixture(),
+        reason: 'owned by /tmp/foreign-checkout',
+      },
+      { verb: 'stop', value: 'nobody', list: listFixture(), reason: 'has that name or id prefix' },
+      { verb: 'start', value: 'aaaa', list: 'not-json', reason: 'cannot read' },
+    ];
+    for (const { verb, value, list, reason } of cases) {
+      const harness = newHarness();
+      harness.setListFixture(list);
+      const label = `${verb} ${value}`;
+
+      const result = await harness.run(['supa', verb], { SUPABASE_STACK: value });
+
+      expect(result.status, label).toBe(6);
+      expect(result.stdout, label).toBe('');
+      expect(result.stderr, label).toContain(`SUPABASE_STACK=${value}`);
+      expect(result.stderr, label).toContain(reason);
+      expect(result.stderr, label).not.toContain(`--stack ${value}`);
+      expect(harness.bunxCalls(), label).not.toContain(`${verb} `);
     }
   });
 
