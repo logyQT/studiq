@@ -103,7 +103,7 @@ the digest, open the file only for the findings you must route.
 | Issue, no branch, no PR | `designer` (unless a settled brief exists) |
 | Issue with a settled brief in `.dev/` | `implementer` |
 | Branch, no PR | `implementer` |
-| PR open, no review | `reviewer` (pair) |
+| PR open, no review | `reviewer` |
 | PR reviewed, changes requested | `fixer` |
 | PR approved, no QA | `qa` |
 | PR approved + QA pass, CI green | merge gate |
@@ -158,16 +158,18 @@ packet instead.
 3. CI is green **at the current head**.
 4. The local gates pass (see Step 4).
 
-Two reviewers by default. **One reviewer is enough** for a small change: a few
-lines in one file, no migration, no RLS/authz, no API contract, no new route. Say
-`single review (small change)` in the report.
+**One reviewer is the default.** Dispatch a second, independent reviewer only
+when the change is `size/M` or larger, or touches a migration, RLS/authz,
+Stripe/payments, AI quota/limits, a new API contract, or a security fix. Two
+reviewers receive separate worktrees and must not read each other's artifact.
 
 A fix invalidates the review and the QA **of the old head**. Re-run both on the
 new head. A one-line renumber of a migration that changes no content may skip QA;
 say so explicitly.
 
-External PRs (another author) never enter design or implementation. Dispatch the
-review pair, then QA, then post **one** consolidated review from the orchestrator:
+External PRs (another author) never enter design or implementation. Dispatch a
+reviewer (a second only for `size/M`+ or a sensitive surface), then QA, then post
+**one** consolidated review from the orchestrator:
 
 ```bash
 gh pr review <n> --approve --body-file <file>
@@ -253,7 +255,7 @@ dispatch  reviewer     #1712  head 9f2c1ad
 verdict   reviewer     #1712  REQUEST CHANGES  2 blocking
 dispatch  fixer        #1712  head 9f2c1ad  findings R1-1,R1-2
 gate      #1712  lint ok · unit ok · static ok · knip ok · dup ok · size S
-ready     #1712  review 2/2 · qa PASS · CI green
+ready     #1712  review APPROVE · qa PASS · CI green
 merged    #1712  squash 9f2c1ad  branch deleted
 ```
 
