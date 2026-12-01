@@ -197,17 +197,17 @@ describe('SeatService', () => {
 
   describe('listPools', () => {
     it('returns pools for active org and hides a cancelled (zero) pool', async () => {
-      const dbRows = [{ id: 'pool-1', plan_key: 'launch', total: 1, assigned: 0 }];
+      const liveRows = [{ id: 'pool-1', plan_key: 'launch', total: 1, assigned: 0 }];
 
-      const query = chain(dbRows);
+      const query = chain(liveRows);
       mock.from.mockReturnValue(query);
 
       const result = await service.listPools(ctx);
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(result.data).toHaveLength(1);
-      expect(result.data[0]).toEqual({
+      expect(result.data.pools).toHaveLength(1);
+      expect(result.data.pools[0]).toEqual({
         id: 'pool-1',
         planKey: 'launch',
         total: 1,
@@ -223,8 +223,24 @@ describe('SeatService', () => {
       });
       expect(mock.from).toHaveBeenCalledWith('org_seat_pools');
       // A cancelled pool keeps `total = 0` and no assignments as history; it
-      // must not reach the page, which locks a tier that has a pool (#1511).
+      // must not reach the page's live list, which locks a tier that has a pool
+      // (#1511).
       expect(query.or).toHaveBeenCalledWith('total.neq.0,assigned.neq.0');
+    });
+
+    it('reports a zero-total history row as held, never as a live pool', async () => {
+      mock.from
+        .mockReturnValueOnce(chain([{ id: 'pool-1', plan_key: 'ai_lite', total: 3, assigned: 1 }]))
+        .mockReturnValueOnce(chain([{ plan_key: 'ai_lite' }, { plan_key: 'ai_pro' }]));
+
+      const result = await service.listPools(ctx);
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      expect(result.data.pools.map((pool) => pool.planKey)).toEqual(['ai_lite']);
+      // `ai_pro` holds only the cancelled row: the page must offer a re-buy
+      // there, because the server refuses a move onto a held tier.
+      expect(result.data.heldPlanKeys).toEqual(['ai_lite', 'ai_pro']);
     });
 
     it('proposes the assigned count when the pool has spare paid seats', async () => {
@@ -236,7 +252,7 @@ describe('SeatService', () => {
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(result.data[0]?.rightSizeTarget).toBe(3);
+      expect(result.data.pools[0]?.rightSizeTarget).toBe(3);
     });
 
     it('proposes nothing when the paid count equals the assignments', async () => {
@@ -248,7 +264,7 @@ describe('SeatService', () => {
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(result.data[0]?.rightSizeTarget).toBeNull();
+      expect(result.data.pools[0]?.rightSizeTarget).toBeNull();
     });
 
     it('never proposes a zero target: an empty pool is a cancellation, not a right-size', async () => {
@@ -260,7 +276,7 @@ describe('SeatService', () => {
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(result.data[0]?.rightSizeTarget).toBeNull();
+      expect(result.data.pools[0]?.rightSizeTarget).toBeNull();
     });
 
     it('exposes a scheduled reduction and suppresses the same right-size proposal', async () => {
@@ -279,7 +295,7 @@ describe('SeatService', () => {
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(result.data[0]).toMatchObject({
+      expect(result.data.pools[0]).toMatchObject({
         pendingQuantity: 3,
         pendingQuantityAt: '2027-02-01T00:00:00Z',
         // The nudge must not offer the reduction that is already scheduled.
@@ -302,7 +318,7 @@ describe('SeatService', () => {
       // `billing_subscriptions` is visible only to the billing manager, so the
       // read is scoped by the service client, not the caller's session.
       expect(quantities.findPoolSubscriptions).toHaveBeenCalledWith(orgId, ['pool-1'], false);
-      expect(result.data[0]).toMatchObject({
+      expect(result.data.pools[0]).toMatchObject({
         quantity: 2,
         currentPeriodEnd: '2027-02-01T00:00:00Z',
         overAssigned: true,
@@ -322,14 +338,14 @@ describe('SeatService', () => {
       expect(result).toEqual(failure('INTERNAL_SERVER'));
     });
 
-    it('returns empty array when no pools', async () => {
+    it('returns empty pools and no held tier when nothing exists', async () => {
       mock.from.mockReturnValue(chain([]));
 
       const result = await service.listPools(ctx);
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(result.data).toEqual([]);
+      expect(result.data).toEqual({ pools: [], heldPlanKeys: [] });
     });
 
     it('returns FORBIDDEN when no activeOrgId', async () => {
@@ -1187,6 +1203,13 @@ describe('SeatService', () => {
       const result = await service.changePoolTier(ctx, 'pool-1', { planKey: 'ai_pro' });
 
       expect(result).toEqual(failure('CONFLICT'));
+      // The rekey was the only local write it attempted; a refuse writes no
+      // marker, no total and no plan key of its own.
+      expect(quantities.applySeatPoolTier).toHaveBeenCalledTimes(1);
+      expect(quantities.setPoolPlanKey).not.toHaveBeenCalled();
+      expect(quantities.setTotal).not.toHaveBeenCalled();
+      expect(quantities.setPendingPlanKey).not.toHaveBeenCalled();
+      expect(quantities.clearPendingPlanKeyIfApplied).not.toHaveBeenCalled();
     });
 
     it('schedules a decrease and records the target tier marker', async () => {

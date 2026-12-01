@@ -317,6 +317,7 @@ function createRepository(): FakeRepository {
     upsertSubscription: vi.fn().mockResolvedValue(success({ outcome: 'applied', generation: 1 })),
     upsertSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
     ensureSeatPool: vi.fn().mockResolvedValue(success({ id: 'pool-1' })),
+    findSeatPoolPlanKey: vi.fn().mockResolvedValue(success(null)),
     revokeSeatPool: vi.fn().mockResolvedValue(success('revoked')),
     attachCheckoutSession: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlanIfApplied: vi.fn().mockResolvedValue(success(undefined)),
@@ -1946,7 +1947,6 @@ describe('StripeWebhookService', () => {
       studiq_seat_pool_target_price_id: 'price_ai_pro',
       studiq_seat_pool_period_end: new Date(1_702_592_000 * 1000).toISOString(),
       studiq_seat_pool_generation: '4',
-      studiq_seat_pool_quantity: '3',
     };
 
     function tierSession(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -1979,6 +1979,26 @@ describe('StripeWebhookService', () => {
         success(CUSTOMER_ROW),
       );
     }
+
+    it('ignores an unpaid tier session before the metadata check and never refunds it', async () => {
+      const harness = createHarness();
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'checkout.session.completed',
+          tierSession({
+            payment_status: 'unpaid',
+            metadata: { ...TIER_METADATA, studiq_seat_pool_id: '' },
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true, ignored: true } });
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+      expect(harness.repository.insertPayment).not.toHaveBeenCalled();
+      expect(harness.client.subscriptions.update).not.toHaveBeenCalled();
+    });
 
     it('dispatches the tier marker before the quantity and plan markers', async () => {
       const harness = createHarness();
@@ -2137,6 +2157,7 @@ describe('StripeWebhookService', () => {
       vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
         success(quantityMirror()),
       );
+      vi.mocked(harness.repository.findSeatPoolPlanKey).mockResolvedValueOnce(success('ai_lite'));
       const moved = poolSubscription({
         items: {
           data: [
@@ -2165,9 +2186,71 @@ describe('StripeWebhookService', () => {
       // A tier move never creates a second pool row.
       expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
     });
+
+    it('rekeys from the pool row, not the mirror, when a delivery left the mirror ahead', async () => {
+      const harness = createHarness();
+      // A crash between the mirror write and the pool write (or two deliveries
+      // at a phase boundary) leaves the mirror on the target while the moving
+      // pool still holds the source. The mirror must not decide the branch: the
+      // upsert would insert a second row and leave the assignments on the old.
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(quantityMirror({ planKey: 'ai_pro', priceId: 'price_ai_pro' })),
+      );
+      vi.mocked(harness.repository.findSeatPoolPlanKey).mockResolvedValueOnce(success('ai_lite'));
+      const moved = poolSubscription({
+        items: {
+          data: [
+            {
+              id: 'si_pool',
+              current_period_start: 1_700_000_000,
+              current_period_end: 1_702_592_000,
+              price: { id: 'price_ai_pro' },
+              quantity: 3,
+            },
+          ],
+        },
+      });
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(moved);
+
+      const result = await sign(harness, makeEvent('customer.subscription.updated', moved));
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.findSeatPoolPlanKey).toHaveBeenCalledWith('pool-1');
+      // The fresh generation from the mirror write above, so the rekey is fenced.
+      expect(harness.quantities.applySeatPoolTier).toHaveBeenCalledWith({
+        poolId: 'pool-1',
+        subscriptionId: 'sub_1',
+        expectedGeneration: 1,
+        targetPlanKey: 'ai_pro',
+        targetPriceId: 'price_ai_pro',
+        total: 3,
+      });
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+    });
   });
 
   describe('plan upgrade completion (#1610)', () => {
+    it('ignores an unpaid session before the metadata check and never refunds it', async () => {
+      const harness = createHarness();
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'checkout.session.completed',
+          planChangeSession({
+            payment_status: 'unpaid',
+            metadata: { ...PLAN_CHANGE_METADATA, studiq_plan_from_price_id: '' },
+          }),
+        ),
+      );
+
+      // A delayed payment is not money taken: no refund may be attempted for it.
+      expect(result).toMatchObject({ success: true, data: { received: true, ignored: true } });
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+      expect(harness.repository.insertPayment).not.toHaveBeenCalled();
+      expect(harness.client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
     it('moves the price with no proration and no anchor, then applies the plan', async () => {
       const harness = createHarness();
       arrangePlanChange(harness);

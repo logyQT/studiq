@@ -82,6 +82,16 @@ export interface SeatPoolView {
 }
 
 /**
+ * The pool list the page reads: the live pools and every tier the organization
+ * holds a row for. A cancelled pool keeps its zero-total row as history, so its
+ * tier is held even though no live pool appears for it.
+ */
+export interface SeatPoolList {
+  pools: SeatPoolView[];
+  heldPlanKeys: string[];
+}
+
+/**
  * The licence test (#1511 §4.1, D33): the plan must be active, personal scope,
  * sold on the `seat_pool` channel, and every entitlement key it carries must be
  * `seatEligible` in the live catalog. A plan with no entitlements is not a
@@ -171,7 +181,7 @@ export class SeatService {
     private readonly serviceClient: () => SupabaseClient<Database> = createServiceClient,
   ) {}
 
-  async listPools(ctx: RequestContext): Promise<ServiceResult<SeatPoolView[]>> {
+  async listPools(ctx: RequestContext): Promise<ServiceResult<SeatPoolList>> {
     if (!ctx.activeOrgId) return failure('FORBIDDEN');
 
     const supabase = await this.clientFactory();
@@ -188,18 +198,32 @@ export class SeatService {
 
     if (error) return toDbFailure(error);
 
-    const pools = dbRows(data);
+    const live = dbRows(data);
+    // The held set keeps the tiers a cancelled pool left behind: its row is the
+    // reason the server refuses a move onto that tier, so the page must offer a
+    // re-buy there instead of a move the API would answer with CONFLICT.
+    const { data: held, error: heldError } = await supabase
+      .from('org_seat_pools')
+      .select('plan_key')
+      .eq('organization_id', ctx.activeOrgId)
+      .order('plan_key');
+
+    if (heldError) return toDbFailure(heldError);
+
     // The mirror is visible only to the billing manager, and a seat manager must
     // still see a quantity mismatch, so the provider quantity comes from the
     // service client scoped to this organization (#1511 §4.1).
     const mirrors = await this.quantities.findPoolSubscriptions(
       ctx.activeOrgId,
-      pools.map((pool) => pool.id),
+      live.map((pool) => pool.id),
       this.gateway().livemode,
     );
     if (isFailure(mirrors)) return mirrors;
 
-    return success(pools.map((pool) => poolView(pool, mirrors.data.get(pool.id))));
+    return success({
+      pools: live.map((pool) => poolView(pool, mirrors.data.get(pool.id))),
+      heldPlanKeys: dbRows(held).map((row) => row.plan_key),
+    });
   }
 
   async addPool(ctx: RequestContext, input: CreatePoolInput): Promise<ServiceResult<SeatPoolView>> {

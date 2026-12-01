@@ -893,6 +893,19 @@ export class StripeWebhookService {
     session: Stripe.Checkout.Session,
     input: PaidChangeInput,
   ): Promise<DispatchResult> {
+    // The payment is checked before the metadata: a delayed-payment session that
+    // is not paid bought nothing, and refunding it would report money that was
+    // never taken as a failed refund.
+    const paid =
+      session.payment_status === 'paid' || session.payment_status === 'no_payment_required';
+    if (!paid) {
+      log('billing.plan_change_checkout_unpaid', {
+        eventId: input.eventId,
+        sessionId: session.id,
+      });
+      return { ignored: true };
+    }
+
     const metadata = session.metadata ?? {};
     const subscriptionId = metadata[METADATA_PLAN_SUBSCRIPTION] ?? '';
     const fromPriceId = metadata[METADATA_PLAN_FROM_PRICE] ?? '';
@@ -985,6 +998,18 @@ export class StripeWebhookService {
     session: Stripe.Checkout.Session,
     input: PaidChangeInput,
   ): Promise<DispatchResult> {
+    // The payment is checked before the metadata, exactly as the plan path does:
+    // an unpaid session bought nothing, so it must not attempt a refund.
+    const paid =
+      session.payment_status === 'paid' || session.payment_status === 'no_payment_required';
+    if (!paid) {
+      log('billing.pool_tier_checkout_unpaid', {
+        eventId: input.eventId,
+        sessionId: session.id,
+      });
+      return { ignored: true };
+    }
+
     const metadata = session.metadata ?? {};
     const poolId = metadata[METADATA_SEAT_POOL_ID] ?? '';
     const subscriptionId = metadata[METADATA_SEAT_POOL_SUBSCRIPTION] ?? '';
@@ -2284,7 +2309,15 @@ export class StripeWebhookService {
         });
       }
     } else if (input.writePool) {
-      if (mirror && mirror.planKey !== planKey) {
+      // The branch is decided by the pool row's own key, never the mirror read:
+      // `writeMirror` above has just written the resolved key to the mirror, so
+      // a mirror comparison would hide a rekey that a crash, a lost fence or two
+      // deliveries at a phase boundary left undone. That mistake upserts a
+      // second row for the target and leaves the assignments on the old one.
+      const poolPlan = await this.repository.findSeatPoolPlanKey(poolId);
+      if (isFailure(poolPlan)) throw new Error('seat pool read failed');
+
+      if (poolPlan.data !== null && poolPlan.data !== planKey) {
         // A scheduled tier move reached its phase boundary: rekey the existing
         // pool row in place. Upserting the new key would create a second row.
         const rekeyed = await this.quantities.applySeatPoolTier({

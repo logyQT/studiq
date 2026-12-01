@@ -1094,7 +1094,7 @@ export class StripePaymentGateway implements PaymentGateway {
         return success({ status: 'applied', releasedSchedule: released });
       }
 
-      const created = await this.createTierCheckoutSession(input, quantity, amountDue);
+      const created = await this.createTierCheckoutSession(input, amountDue);
       if (isFailure(created)) return created;
       return paymentRequired(created.data);
     } catch (error) {
@@ -1122,7 +1122,6 @@ export class StripePaymentGateway implements PaymentGateway {
    */
   private async createTierCheckoutSession(
     input: ChangePoolTierInput,
-    quantity: number,
     amountDue: number,
   ): Promise<ServiceResult<{ url: string; sessionId: string }>> {
     return this.payPoolDelta({
@@ -1148,7 +1147,6 @@ export class StripePaymentGateway implements PaymentGateway {
         [`${METADATA_PREFIX}_seat_pool_target_price_id`]: input.targetPriceId,
         [`${METADATA_PREFIX}_seat_pool_period_end`]: input.currentPeriodEnd ?? '',
         [`${METADATA_PREFIX}_seat_pool_generation`]: String(input.snapshotGeneration),
-        [`${METADATA_PREFIX}_seat_pool_quantity`]: String(quantity),
       },
     });
   }

@@ -262,6 +262,28 @@ export async function clearSubscriptionPendingPlan(
   return success(undefined);
 }
 
+/**
+ * Write a display-only pending plan marker. Both billing repositories share the
+ * write; a missing mirror row is a fault, because a marker on no subscription
+ * would describe a change nothing bills.
+ */
+export async function setSubscriptionPendingPlan(
+  createAdminClient: () => SupabaseClient<Database>,
+  stripeSubscriptionId: string,
+  planKey: string | null,
+): Promise<ServiceResult<void>> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from('billing_subscriptions')
+    .update({ pending_plan_key: planKey })
+    .eq('stripe_subscription_id', stripeSubscriptionId)
+    .select('id');
+
+  if (error) return toDbFailure(error);
+  if (dbRows(data).length === 0) return failure('NOT_FOUND');
+  return success(undefined);
+}
+
 export class SupabaseStripeBillingRepository implements StripeBillingRepository {
   constructor(
     private readonly createAdminClient: () => SupabaseClient<Database> = createServiceClient,
@@ -520,16 +542,7 @@ export class SupabaseStripeBillingRepository implements StripeBillingRepository 
     stripeSubscriptionId: string,
     planKey: string | null,
   ): Promise<ServiceResult<void>> {
-    const supabase = this.createAdminClient();
-    const { data, error } = await supabase
-      .from('billing_subscriptions')
-      .update({ pending_plan_key: planKey })
-      .eq('stripe_subscription_id', stripeSubscriptionId)
-      .select('id');
-
-    if (error) return toDbFailure(error);
-    if (dbRows(data).length === 0) return failure('NOT_FOUND');
-    return success(undefined);
+    return setSubscriptionPendingPlan(this.createAdminClient, stripeSubscriptionId, planKey);
   }
 }
 

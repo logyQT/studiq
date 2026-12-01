@@ -1307,7 +1307,7 @@
     "move_tier_blocked_pending_seats": "Zaplanowano zmianę liczby miejsc na {quantity} od {date}. Najpierw zachowaj obecne miejsca.",
     "move_tier_blocked_pending_tier": "Zaplanowano zmianę poziomu od {date}. Najpierw zachowaj obecny poziom.",
     "move_tier_title": "Przenieś miejsca na inny poziom",
-    "move_tier_desc": "Przenieś miejsca z {from} na {to}. Liczba miejsc i przydziały się nie zmieniają.",
+    "move_tier_desc": "Limit tokenów AI na miejsce zmienia się w dniu wejścia w życie.",
     "move_tier_from": "Obecny poziom",
     "move_tier_to": "Nowy poziom",
     "move_tier_quota": "Limit tokenów AI / dzień na miejsce",

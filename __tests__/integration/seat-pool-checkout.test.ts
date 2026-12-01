@@ -335,9 +335,15 @@ describe('seat pool checkout (#1511 PR3)', () => {
       createNextRequest(`${baseUrl}/api/v1/organization/seats/pools`, { method: 'GET' }, cookies()),
     );
     expect(listed.status).toBe(200);
-    const pools = await json<{ success: boolean; data: { planKey: string }[] }>(listed);
+    const pools = await json<{
+      success: boolean;
+      data: { pools: { planKey: string }[]; heldPlanKeys: string[] };
+    }>(listed);
     expect(pools.success).toBe(true);
-    expect(pools.data.filter((row) => row.planKey === planKey)).toEqual([]);
+    expect(pools.data.pools.filter((row) => row.planKey === planKey)).toEqual([]);
+    // The cancelled row still holds the tier: the page offers a re-buy there and
+    // never a move onto it (#1511 PR5 review finding 3).
+    expect(pools.data.heldPlanKeys).toContain(planKey);
 
     const rebuy = await startPoolCheckout(
       post('/api/v1/organization/seats/pools/checkout', { planKey, quantity }),

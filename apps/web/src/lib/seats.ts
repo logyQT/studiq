@@ -28,3 +28,25 @@ export function seatRefusal(pool: SeatRefusalPool | undefined): SeatRefusal {
   }
   return { kind: 'full' };
 }
+
+/** What a licence tier card offers for the tier it names. */
+export type TierCardAction = 'current' | 'move' | 'buy';
+
+/**
+ * A tier the organization holds any row for is a Buy, never a Move: a cancelled
+ * pool keeps a zero-total row, the server refuses a second row for the same tier
+ * and refuses a move onto a held tier. A Move needs exactly one live pool, so
+ * the source is never ambiguous (#1511 PR5).
+ */
+export function tierCardAction(input: {
+  /** The organization has a live pool on this tier. */
+  live: boolean;
+  /** The organization has any row (live or zero-total history) on this tier. */
+  held: boolean;
+  /** How many live pools the organization has. */
+  livePoolCount: number;
+}): TierCardAction {
+  if (input.live) return 'current';
+  if (!input.held && input.livePoolCount === 1) return 'move';
+  return 'buy';
+}

@@ -53,6 +53,17 @@ begin
     return 'missing';
   end if;
 
+  -- The row lock serialises the moves of this pool only. Two different pools of
+  -- one organization can move to the same target, pass the check below one after
+  -- the other and leave the second to raise the unique key. The advisory lock is
+  -- keyed on the organization and the target, so the check and the rekey are
+  -- atomic across pools; it is taken after the pool row lock so the two orders
+  -- cannot deadlock.
+  perform pg_advisory_xact_lock(
+    hashtext(v_organization_id::text),
+    hashtext(p_target_plan_key)
+  );
+
   -- One pool per (organization, plan key). Answer the collision instead of
   -- letting the unique key raise, so the caller can log a guarded race.
   if exists (
@@ -143,6 +154,9 @@ begin
   );
   if position('for update' in v_definition) = 0 then
     raise exception 'apply_seat_pool_tier no longer locks the pool row';
+  end if;
+  if position('pg_advisory_xact_lock' in v_definition) = 0 then
+    raise exception 'apply_seat_pool_tier lost its organization/target serialisation';
   end if;
   if position('snapshot_generation = p_expected_generation' in v_definition) = 0 then
     raise exception 'apply_seat_pool_tier lost its mirror generation fence';

@@ -2261,8 +2261,11 @@ describe('StripePaymentGateway', () => {
         studiq_seat_pool_target_price_id: 'price_ai_pro',
         studiq_seat_pool_period_end: '2027-02-14T08:00:00.000Z',
         studiq_seat_pool_generation: '4',
-        studiq_seat_pool_quantity: '3',
       });
+      // The count never changes on a tier move, so no reader consumes a quantity
+      // marker: `_seat_pool_quantity` would route the session to the seat-count
+      // completion.
+      expect(sessionParams.metadata).not.toHaveProperty('studiq_seat_pool_quantity');
       // The org-plan completion must never claim this session.
       expect(sessionParams.metadata).not.toHaveProperty('studiq_plan_change');
       expect(client.subscriptions.update).not.toHaveBeenCalled();

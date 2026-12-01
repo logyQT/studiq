@@ -1325,7 +1325,7 @@
     "move_tier_blocked_pending_seats": "A change to {quantity} seats is scheduled for {date}. Keep the current seats first.",
     "move_tier_blocked_pending_tier": "A tier change is scheduled for {date}. Keep the current tier first.",
     "move_tier_title": "Move seats to another tier",
-    "move_tier_desc": "Move the seats from {from} to {to}. The seat count and the assignments stay.",
+    "move_tier_desc": "The per-seat daily quota changes on the effective date.",
     "move_tier_from": "Current tier",
     "move_tier_to": "New tier",
     "move_tier_quota": "AI tokens / day per seat",

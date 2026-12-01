@@ -1,3 +1,7 @@
+import {
+  clearSubscriptionPendingPlan,
+  setSubscriptionPendingPlan,
+} from '@studiq/server/lib/payment/stripe-repository';
 import { failure, success, type ServiceResult } from '@studiq/server/lib/service-result';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { createServiceClient } from '@studiq/server/lib/supabase/service';
@@ -385,29 +389,14 @@ export class SupabaseSeatPoolQuantityRepository implements SeatPoolQuantityRepos
     subscriptionId: string,
     planKey: string | null,
   ): Promise<ServiceResult<void>> {
-    const supabase = this.createAdminClient();
-    const { error } = await supabase
-      .from('billing_subscriptions')
-      .update({ pending_plan_key: planKey })
-      .eq('stripe_subscription_id', subscriptionId);
-
-    if (error) return toDbFailure(error);
-    return success(undefined);
+    return setSubscriptionPendingPlan(this.createAdminClient, subscriptionId, planKey);
   }
 
   async clearPendingPlanKeyIfApplied(
     subscriptionId: string,
     planKey: string,
   ): Promise<ServiceResult<void>> {
-    const supabase = this.createAdminClient();
-    const { error } = await supabase
-      .from('billing_subscriptions')
-      .update({ pending_plan_key: null })
-      .eq('stripe_subscription_id', subscriptionId)
-      .eq('pending_plan_key', planKey);
-
-    if (error) return toDbFailure(error);
-    return success(undefined);
+    return clearSubscriptionPendingPlan(this.createAdminClient, subscriptionId, planKey);
   }
 }
 

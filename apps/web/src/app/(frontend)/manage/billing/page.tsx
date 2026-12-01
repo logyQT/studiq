@@ -48,15 +48,15 @@ export default function ManageBillingPage() {
     enabled: !!user && !orgsPending,
     staleTime: 0,
   });
-  const { data: seatPools } = useApiQuery<{ total: number; assigned: number }[]>({
+  const { data: seatPools } = useApiQuery<{ pools: { total: number; assigned: number }[] }>({
     queryKey: billingKeys.seatPools(activeOrg?.id),
     url: '/api/v1/organization/seats/pools',
     enabled: !!user && !!activeOrg?.id,
     staleTime: 0,
   });
 
-  const seatsTotal = seatPools?.reduce((sum, pool) => sum + pool.total, 0) ?? 0;
-  const seatsUsed = seatPools?.reduce((sum, pool) => sum + pool.assigned, 0) ?? 0;
+  const seatsTotal = seatPools?.pools.reduce((sum, pool) => sum + pool.total, 0) ?? 0;
+  const seatsUsed = seatPools?.pools.reduce((sum, pool) => sum + pool.assigned, 0) ?? 0;
 
   return (
     <BillingPageShell>

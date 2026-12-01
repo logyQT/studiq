@@ -1,4 +1,4 @@
-import { availableSeats, seatRefusal } from '@/lib/seats';
+import { availableSeats, seatRefusal, tierCardAction } from '@/lib/seats';
 import { describe, expect, it } from 'vitest';
 
 describe('availableSeats (#1068)', () => {
@@ -29,5 +29,25 @@ describe('seatRefusal (#1511 PR4)', () => {
     });
     // The picked pool can be missing from a stale read; the refusal still renders.
     expect(seatRefusal(undefined)).toEqual({ kind: 'full' });
+  });
+});
+
+describe('tierCardAction (#1511 PR5)', () => {
+  it('offers a re-buy when the target tier holds only a cancelled row', () => {
+    // The server refuses a second row for the tier and a move onto a held tier,
+    // so a zero-total history row must show Buy (#1511 PR5 review finding 3).
+    expect(tierCardAction({ live: false, held: true, livePoolCount: 1 })).toBe('buy');
+  });
+
+  it('offers a move when the target holds no row and exactly one pool exists', () => {
+    expect(tierCardAction({ live: false, held: false, livePoolCount: 1 })).toBe('move');
+  });
+
+  it('does not offer a move when two live pools make the source ambiguous', () => {
+    expect(tierCardAction({ live: false, held: false, livePoolCount: 2 })).toBe('buy');
+  });
+
+  it('keeps the quantity control on the tier the organization already bills', () => {
+    expect(tierCardAction({ live: true, held: true, livePoolCount: 1 })).toBe('current');
   });
 });

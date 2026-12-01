@@ -181,7 +181,7 @@ describe('AI seat right-size (#1511 PR4)', () => {
     const pools = await mockSeatService.listPools(ctxFor(fixture.user.id));
     expect(pools.success).toBe(true);
     if (!pools.success) return;
-    expect(pools.data[0]).toMatchObject({
+    expect(pools.data.pools[0]).toMatchObject({
       planKey: 'ai_lite',
       total: 3,
       assigned: 1,
@@ -300,7 +300,7 @@ describe('AI seat right-size (#1511 PR4)', () => {
     const listed = await stripeSeatService.listPools(ctxFor(fixture.user.id));
     expect(listed.success).toBe(true);
     if (!listed.success) return;
-    expect(listed.data.find((row) => row.planKey === 'ai_pro')).toMatchObject({
+    expect(listed.data.pools.find((row) => row.planKey === 'ai_pro')).toMatchObject({
       total: 5,
       quantity: 5,
       pendingQuantity: 3,

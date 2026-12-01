@@ -61,7 +61,7 @@ import { formatDate } from '@/lib/datetime';
 import { formatPlanPrice } from '@/lib/landing-pricing';
 import { formatLimitValue } from '@/lib/pricing-ladders';
 import { invalidateAuthority } from '@/lib/query-cache';
-import { seatRefusal, type SeatRefusal } from '@/lib/seats';
+import { seatRefusal, tierCardAction, type SeatRefusal } from '@/lib/seats';
 
 interface Pool {
   id: string;
@@ -153,6 +153,7 @@ function ManageSeatsContent() {
   });
   const planName = (key: string) => licencePlans?.find((plan) => plan.key === key)?.name ?? key;
   const [pools, setPools] = useState<Pool[]>([]);
+  const [heldPlanKeys, setHeldPlanKeys] = useState<string[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [loading, setLoading] = useState(true);
@@ -179,12 +180,13 @@ function ManageSeatsContent() {
   const loadData = useCallback(() => {
     setLoading(true);
     Promise.all([
-      apiGet<Pool[]>('/api/v1/organization/seats/pools'),
+      apiGet<{ pools: Pool[]; heldPlanKeys: string[] }>('/api/v1/organization/seats/pools'),
       apiGet<Assignment[]>('/api/v1/organization/seats/assignments'),
       apiGet<Member[]>('/api/v1/organization/members'),
     ])
-      .then(([poolRows, assignmentRows, memberRows]) => {
-        setPools(poolRows);
+      .then(([poolList, assignmentRows, memberRows]) => {
+        setPools(poolList.pools);
+        setHeldPlanKeys(poolList.heldPlanKeys);
         setAssignments(assignmentRows);
         setMembers(memberRows);
         setLoading(false);
@@ -537,8 +539,9 @@ function ManageSeatsContent() {
     }
   }
 
-  const aiWindow = LIMIT_WINDOWS[AI_TOKENS_LIMIT_KEY]; // The map names the counted unit; the catalogue names it in the reader's
+  // The map names the counted unit; the catalogue names it in the reader's
   // language, so a limit whose unit is not translated still prints its key.
+  const aiWindow = LIMIT_WINDOWS[AI_TOKENS_LIMIT_KEY];
   const unitKey = aiWindow ? `unit_${aiWindow.unit}` : null;
   const usageUnit =
     unitKey && t.has(unitKey) ? t(unitKey) : (aiWindow?.unit ?? AI_TOKENS_LIMIT_KEY);
@@ -780,15 +783,26 @@ function ManageSeatsContent() {
             {(licencePlans ?? []).map((plan) => {
               const pool = poolFor(plan.key);
               const target = quantityFor(plan.key);
+              const action = tierCardAction({
+                live: !!pool,
+                held: heldPlanKeys.includes(plan.key),
+                livePoolCount: pools.length,
+              });
               const resizeReason = pool?.overAssigned
                 ? t('change_seats_blocked')
                 : pool?.cancelAtPeriodEnd
                   ? t('change_seats_cancelling')
-                  : target < (pool?.assigned ?? 0)
-                    ? t('change_seats_below_assigned', { assigned: pool?.assigned ?? 0 })
-                    : pool?.total === target
-                      ? t('change_seats_current')
-                      : null;
+                  : pool?.pendingPlanKey
+                    ? t('move_tier_blocked_pending_tier', {
+                        date: pool.currentPeriodEnd
+                          ? formatDate(pool.currentPeriodEnd, locale)
+                          : '',
+                      })
+                    : target < (pool?.assigned ?? 0)
+                      ? t('change_seats_below_assigned', { assigned: pool?.assigned ?? 0 })
+                      : pool?.total === target
+                        ? t('change_seats_current')
+                        : null;
               const changeButton = (
                 <Button
                   type="button"
@@ -807,17 +821,19 @@ function ManageSeatsContent() {
                 </Button>
               );
 
-              // A tier card with no pool of its own can move an existing pool
-              // here. The paid count and the assignments travel with it.
-              const moveSource = pool
-                ? undefined
-                : pools.find((candidate) => candidate.planKey !== plan.key);
+              // A tier card with no row of its own can move the one live pool
+              // here. A tier the organization already holds a row for is a
+              // re-buy, because the server refuses a move onto a held tier.
+              const moveSource =
+                action === 'move'
+                  ? pools.find((candidate) => candidate.planKey !== plan.key)
+                  : undefined;
               const moveBlocker = moveSource
                 ? moveSource.overAssigned
                   ? t('move_tier_blocked_over_assigned')
                   : moveSource.cancelAtPeriodEnd
                     ? t('move_tier_blocked_cancelling')
-                    : moveSource.pendingQuantity !== null
+                    : moveSource.pendingQuantity != null
                       ? t('move_tier_blocked_pending_seats', {
                           quantity: moveSource.pendingQuantity,
                           date: moveSource.pendingQuantityAt
@@ -834,9 +850,7 @@ function ManageSeatsContent() {
                 : null;
               const pendingTarget = moveSource?.pendingPlanKey === plan.key;
               const releaseLabel =
-                moveSource?.pendingQuantity !== null
-                  ? t('keep_current_seats')
-                  : t('keep_current_tier');
+                pool?.pendingQuantity != null ? t('keep_current_seats') : t('keep_current_tier');
               const moveButton = (
                 <Button
                   type="button"
@@ -925,6 +939,23 @@ function ManageSeatsContent() {
                           ) : (
                             changeButton
                           )}
+                          {pool.pendingQuantity != null || pool.pendingPlanKey ? (
+                            // The release action sits once, on the tier the
+                            // manager keeps: the target card only names the date.
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="w-full"
+                              disabled={releasingSchedule !== null}
+                              onClick={() => void handleReleaseSchedule(pool)}
+                            >
+                              {releasingSchedule === pool.id && (
+                                <Loader2 className="size-4 mr-2 animate-spin" />
+                              )}
+                              {releaseLabel}
+                            </Button>
+                          ) : null}
                         </>
                       ) : moveSource ? (
                         <div className="space-y-2">
@@ -936,21 +967,6 @@ function ManageSeatsContent() {
                           ) : (
                             moveButton
                           )}
-                          {moveSource.pendingQuantity !== null || moveSource.pendingPlanKey ? (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              className="w-full"
-                              disabled={releasingSchedule !== null}
-                              onClick={() => void handleReleaseSchedule(moveSource)}
-                            >
-                              {releasingSchedule === moveSource.id && (
-                                <Loader2 className="size-4 mr-2 animate-spin" />
-                              )}
-                              {releaseLabel}
-                            </Button>
-                          ) : null}
                           {pendingTarget ? (
                             <p className="text-xs text-muted-foreground">
                               {t('move_tier_scheduled', {
@@ -1144,10 +1160,7 @@ function ManageSeatsContent() {
         open={tierMove !== null}
         state={tierPreview}
         title={t('move_tier_title')}
-        description={t('move_tier_desc', {
-          from: tierMove ? planName(tierMove.pool.planKey) : '',
-          to: tierMove?.plan.name ?? '',
-        })}
+        description={t('move_tier_desc')}
         rows={[
           {
             label: t('move_tier_from'),
