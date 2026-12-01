@@ -50,6 +50,9 @@ vi.mock('@/hooks/use-permissions', () => ({ usePermissions: () => ({ data: undef
 
 const NOT_FOUND = 'EntityNotFound.quiz_not_found';
 const HELD_NOTICE = 'data-testid="held-notice"';
+const HEADER_TITLE = 'AppQuizTakingPage.title';
+const HEADER_BACK = 'AppQuizTakingPage.back';
+const QUIZ_LIST_HREF = 'href="/app/study/quiz"';
 
 function attempt(heldCount?: number): Record<string, unknown> {
   return {
@@ -72,6 +75,20 @@ function renderPage(loaded: Record<string, unknown>): string {
   return renderToStaticMarkup(createElement(QuizTakingPage));
 }
 
+/** An attempt that still serves `count` questions, with `heldCount` items withheld. */
+function servedAttempt(count: number, heldCount?: number): Record<string, unknown> {
+  return {
+    ...attempt(heldCount),
+    total_questions: count + (heldCount ?? 0),
+    questions: Array.from({ length: count }, (_, index) => ({
+      id: `q-${index + 1}`,
+      content: `Stem ${index + 1}`,
+      type: 'mcq',
+      question_answers: [{ id: `q-${index + 1}-a`, content: `Option ${index + 1}` }],
+    })),
+  };
+}
+
 describe('quiz take page with an empty question list (#1595)', () => {
   beforeEach(() => {
     mount.states = [];
@@ -92,5 +109,46 @@ describe('quiz take page with an empty question list (#1595)', () => {
 
     expect(markup).toContain(NOT_FOUND);
     expect(markup).not.toContain(HELD_NOTICE);
+  });
+});
+
+/**
+ * #1609 — with every item held the page used to render the notice alone: no title and no way
+ * back. The header is the review page's, above the notice, and it is part of the loaded view in
+ * every state; only the notice and the question body change.
+ */
+describe('quiz take page header (#1609)', () => {
+  beforeEach(() => {
+    mount.states = [];
+    mount.cursor = 0;
+    mount.effects = [];
+  });
+
+  it('puts the title and the back link above the held notice when every item is held', () => {
+    const markup = renderPage(attempt(2));
+
+    expect(markup).toContain(HEADER_TITLE);
+    expect(markup).toContain(HEADER_BACK);
+    expect(markup).toContain(QUIZ_LIST_HREF);
+    expect(markup.indexOf(HEADER_TITLE)).toBeGreaterThanOrEqual(0);
+    expect(markup.indexOf(HEADER_TITLE)).toBeLessThan(markup.indexOf(HELD_NOTICE));
+  });
+
+  it('renders the same header while a live question is shown', () => {
+    const markup = renderPage(servedAttempt(2));
+
+    expect(markup).toContain(HEADER_TITLE);
+    expect(markup).toContain(HEADER_BACK);
+    expect(markup).toContain(QUIZ_LIST_HREF);
+    expect(markup).toContain('Stem 1');
+    expect(markup).not.toContain(HELD_NOTICE);
+  });
+
+  it('keeps the notice and the question view when only some items are held', () => {
+    const markup = renderPage(servedAttempt(2, 1));
+
+    expect(markup).toContain(HEADER_TITLE);
+    expect(markup).toContain(HELD_NOTICE);
+    expect(markup).toContain('Stem 1');
   });
 });
