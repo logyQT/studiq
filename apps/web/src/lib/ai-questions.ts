@@ -1,3 +1,9 @@
+import type {
+  QuizReviewGivenAnswer,
+  QuizReviewQuestion,
+} from '@/components/quiz/quiz-question-review';
+import type { QuizScoreSummaryAttempt } from '@/components/quiz/quiz-score-summary';
+import type { QuizPlayerAnswer } from '@/hooks/use-quiz-player';
 import { isRecord, readStringField, recordsOf } from '@/lib/unknown-value';
 
 export type GeneratedQuestionType = 'mcq' | 'true_false' | 'open';
@@ -75,5 +81,69 @@ export function toImportBody(questions: readonly GeneratedQuestion[]) {
       ...(question.modelAnswer ? { modelAnswer: question.modelAnswer } : {}),
       topics: question.topics,
     })),
+  };
+}
+
+/**
+ * The generated set in the shape the quiz card and its review read. Ids are the position, so a
+ * re-render of the same set keeps them and the player's answers stay attached to their question.
+ * The tool already enforced the question rules; nothing is dropped or reordered here.
+ */
+export function toQuizQuestions(questions: readonly GeneratedQuestion[]): QuizReviewQuestion[] {
+  return questions.map((question, index) => ({
+    id: `q-${index}`,
+    content: question.content,
+    type: question.type,
+    explanation: question.explanation,
+    model_answer: question.modelAnswer,
+    question_answers: question.answers.map((answer, answerIndex) => ({
+      id: `a-${index}-${answerIndex}`,
+      content: answer.content,
+      is_correct: answer.isCorrect,
+    })),
+  }));
+}
+
+export interface PracticeResult {
+  attempt: QuizScoreSummaryAttempt;
+  /** What was given per question id, as the review card reads it. */
+  given: Record<string, QuizReviewGivenAnswer>;
+}
+
+/**
+ * Grades a practice run. A closed question scores one point when the chosen option is the correct
+ * one; an open question is never graded — it has no answer key, and the score's denominator counts
+ * the closed questions only (that rule lives in `QuizScoreSummary`, which derives it from the
+ * types). Nothing here is persisted: the run is throwaway.
+ */
+export function gradePractice(
+  questions: readonly QuizReviewQuestion[],
+  answerOf: (id: string) => QuizPlayerAnswer,
+  startedAt: string,
+): PracticeResult {
+  const given: Record<string, QuizReviewGivenAnswer> = {};
+  let score = 0;
+  for (const question of questions) {
+    const { optionId, text } = answerOf(question.id);
+    const isOpen = question.type === 'open';
+    const correct =
+      !isOpen && question.question_answers.some((a) => a.id === optionId && a.is_correct);
+    if (correct) score += 1;
+    given[question.id] = {
+      selected_answer_id: isOpen ? null : optionId,
+      text_answer: isOpen ? text : null,
+      is_correct: correct,
+    };
+  }
+  return {
+    attempt: {
+      score,
+      totalQuestions: questions.length,
+      totalPoints: null,
+      isAssignment: false,
+      startedAt,
+      questions: questions.map(({ type }) => ({ type })),
+    },
+    given,
   };
 }

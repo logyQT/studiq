@@ -1,7 +1,7 @@
 'use client';
 
 import { createTranslator, useLocale, useTranslations } from 'next-intl';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo } from 'react';
 import {
   buildQuizDemoResult,
   type QuizDemoResult,
@@ -14,6 +14,7 @@ import {
 import { QuizResultPreview } from '@/components/marketing/previews/quiz-result-preview';
 import { QuizQuestionView } from '@/components/quiz/quiz-question-view';
 import { scoreSummaryLabels } from '@/components/quiz/quiz-review-labels';
+import { useQuizPlayer } from '@/hooks/use-quiz-player';
 import en from '@/i18n/messages/en.json';
 import pl from '@/i18n/messages/pl.json';
 
@@ -39,25 +40,9 @@ export function QuizQuestionPreview() {
   const tLanding = useTranslations('LandingPage');
   const tReview = useTranslations('AppQuizReviewPage');
 
-  const [index, setIndex] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [result, setResult] = useState<QuizDemoResult | null>(null);
-
-  /*
-   * Restart replaces the result with the first question, and the control the
-   * visitor pressed leaves with it: focus would drop to <body> and the next Tab
-   * would start at the top of the page. The stem takes it instead, so the visitor
-   * lands on the question they are being asked again. Only the restart handoff
-   * focuses — the first render has the hero's own reading order to respect.
-   */
-  const headingRef = useRef<HTMLDivElement>(null);
-  const focusHeadingOnRestart = useRef(false);
-
-  useEffect(() => {
-    if (result !== null || !focusHeadingOnRestart.current) return;
-    focusHeadingOnRestart.current = false;
-    headingRef.current?.focus({ preventScroll: true });
-  }, [result]);
+  const total = DEMO_QUESTION_ORDER.length;
+  const player = useQuizPlayer<QuizDemoResult>({ total });
+  const { index, answers, result, headingRef } = player;
 
   const t = useMemo(
     () =>
@@ -72,16 +57,14 @@ export function QuizQuestionPreview() {
   const key = DEMO_QUESTION_ORDER[index] ?? 'biology';
   const fixture = QUIZ_QUESTION_FIXTURES[locale][key];
   const position = index + 1;
-  const total = DEMO_QUESTION_ORDER.length;
-
   const question = {
     ...fixture,
     // The fixtures carry their own numbering for their own screens; here the four
     // of them are one sequence, so the counter comes from the index.
     position,
     total,
-    selectedOptionId: answers[`${key}:option`] ?? null,
-    textAnswer: answers[`${key}:text`] ?? '',
+    selectedOptionId: player.answerOf(key).optionId,
+    textAnswer: player.answerOf(key).text,
   };
 
   /*
@@ -129,16 +112,16 @@ export function QuizQuestionPreview() {
           submitting: t('submitting'),
           answerPlaceholder: t('answer_placeholder'),
         }}
-        onSelectOption={(optionId) =>
-          setAnswers((prev) => ({ ...prev, [`${key}:option`]: optionId }))
-        }
-        onTextChange={(text) => setAnswers((prev) => ({ ...prev, [`${key}:text`]: text }))}
-        onPrevious={() => setIndex((i) => Math.max(0, i - 1))}
-        onNext={() => setIndex((i) => Math.min(total - 1, i + 1))}
+        onSelectOption={(optionId) => player.selectOption(key, optionId)}
+        onTextChange={(text) => player.setText(key, text)}
+        onPrevious={player.previous}
+        onNext={player.next}
         // The last card's action grades the four answers into the result the
         // visitor then sees; the demo has an answer key, so nothing is invented.
         onSubmit={() =>
-          setResult(buildQuizDemoResult({ locale, answers, startedAt: new Date().toISOString() }))
+          player.finish(
+            buildQuizDemoResult({ locale, answers, startedAt: new Date().toISOString() }),
+          )
         }
         result={
           result && (
@@ -152,12 +135,7 @@ export function QuizQuestionPreview() {
                 wrong: tReview('badge_incorrect'),
                 skipped: tReview('no_answer'),
               }}
-              onRestart={() => {
-                focusHeadingOnRestart.current = true;
-                setAnswers({});
-                setIndex(0);
-                setResult(null);
-              }}
+              onRestart={player.restart}
             />
           )
         }

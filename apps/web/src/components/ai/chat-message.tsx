@@ -77,6 +77,14 @@ export const ChatMessage = memo(
       );
     }
 
+    // Generated questions are a card of their own, with their own header, so they take the full
+    // width of the column instead of sitting in an assistant bubble that would only frame them.
+    // Their message is synthetic (`content: ''`); one that carries text keeps the bubble.
+    if (!isUser && message.result?.type === 'questions' && !message.content) {
+      const generated = questionsFromToolOutput(message.result.data);
+      if (generated) return <QuestionsBlock generated={generated} />;
+    }
+
     const isStreaming = message.status === 'streaming';
     const isError = message.status === 'error';
 
