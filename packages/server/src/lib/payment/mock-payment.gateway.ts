@@ -3,6 +3,7 @@ import type {
   ChangePlanInput,
   ChangePlanPreview,
   ChangePlanResult,
+  ChangePoolTierInput,
   ChangeQuantityInput,
   ChangeQuantityResult,
   CreateCheckoutSessionInput,
@@ -11,6 +12,7 @@ import type {
   PaymentWebhookEnvelope,
   PortalSessionResult,
   PreviewChangeInput,
+  PreviewPoolTierInput,
   PreviewQuantityInput,
   ReconcileCheckoutInput,
   ReconcileCheckoutResult,
@@ -209,6 +211,54 @@ export class MockPaymentGateway implements PaymentGateway {
         blockedBySchedule: false,
       }),
     );
+  }
+
+  /**
+   * The simulation prices a tier move from the catalog: the target's monthly
+   * price minus the source's, times the pool's seats, floored at zero. A
+   * decrease applies at once, because the simulated provider keeps no renewal
+   * boundary; Stripe keeps the current tier until the period end.
+   */
+  previewPoolTier(input: PreviewPoolTierInput): Promise<ServiceResult<ChangePlanPreview>> {
+    const delta = Math.max(0, input.unitAmount - input.currentUnitAmount) * input.quantity;
+    return Promise.resolve(
+      success({
+        direction: input.direction,
+        currentPlanKey: input.fromPlanKey,
+        targetPlanKey: input.targetPlanKey,
+        amountDue: input.direction === 'upgrade' ? delta : 0,
+        currency: input.currency,
+        effectiveAt: new Date().toISOString(),
+        targetQuantity: input.quantity,
+        simulated: true,
+        resumesAtPeriodEnd: false,
+        replacesPendingPlanKey: null,
+        blockedBySchedule: false,
+      }),
+    );
+  }
+
+  /**
+   * The simulation has no subscription to update. An increase returns a mock
+   * Checkout URL for the catalog difference, and the form completes it through
+   * `MockStripeService`; a decrease applies at once and the caller rekeys the
+   * pool.
+   */
+  changePoolTier(input: ChangePoolTierInput): Promise<ServiceResult<ChangePlanResult>> {
+    if (input.direction === 'downgrade') {
+      return Promise.resolve(success({ status: 'applied' }));
+    }
+
+    const sessionId = crypto.randomUUID();
+    const delta = Math.max(0, input.unitAmount - input.currentUnitAmount) * input.quantity;
+    const orgParam = input.owner.type === 'org' ? `&org_id=${input.owner.orgId}` : '';
+    const url = `${this.siteUrl()}/checkout?kind=pool_tier&session_id=${sessionId}&plan_id=${
+      input.targetPlanKey
+    }&from=${input.fromPlanKey}&pool_id=${input.poolId}&quantity=${
+      input.quantity
+    }&amount=${delta}${orgParam}`;
+
+    return Promise.resolve(success({ status: 'payment_required', checkoutUrl: url, sessionId }));
   }
 
   cancelAtPeriodEnd(

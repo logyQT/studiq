@@ -156,7 +156,7 @@ describe('AI seat pool over-assigned (#1511 PR4)', () => {
     const pools = await seatService.listPools(ctxFor(fixture.user.id));
     expect(pools.success).toBe(true);
     if (!pools.success) return;
-    expect(pools.data[0]).toMatchObject({
+    expect(pools.data.pools[0]).toMatchObject({
       total: 5,
       assigned: 3,
       quantity: 2,

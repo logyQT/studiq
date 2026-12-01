@@ -112,6 +112,7 @@ function createRepository(
     findListedPrice: vi.fn().mockResolvedValue(success(listedPrice())),
     findActiveSubscription: vi.fn().mockResolvedValue(success(null)),
     hasLiveSeatPool: vi.fn().mockResolvedValue(success(false)),
+    hasPendingSeatPoolTier: vi.fn().mockResolvedValue(success(false)),
     getSeatPool: vi.fn().mockResolvedValue(success(null)),
     setPendingPlan: vi.fn().mockResolvedValue(success(undefined)),
     clearPendingPlanIfApplied: vi.fn().mockResolvedValue(success(undefined)),
@@ -470,6 +471,18 @@ describe('BillingService.startPoolCheckout (#1511)', () => {
 
     expect(result).toEqual(failure('CONFLICT'));
     expect(repository.hasLiveSeatPool).toHaveBeenCalledWith('org-1', 'ai_lite', false);
+    expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
+  });
+
+  it('refuses a purchase of the tier a scheduled move is moving to', async () => {
+    // Buying a second pool on the pending target would collide on
+    // (organization_id, plan_key) when the boundary rekeys the moving pool.
+    vi.mocked(repository.hasPendingSeatPoolTier).mockResolvedValueOnce(success(true));
+
+    const result = await service.startPoolCheckout(managerCtx, 'ai_lite', 3);
+
+    expect(result).toEqual(failure('CONFLICT'));
+    expect(repository.hasPendingSeatPoolTier).toHaveBeenCalledWith('org-1', 'ai_lite', false);
     expect(gateway.createCheckoutSession).not.toHaveBeenCalled();
   });
 

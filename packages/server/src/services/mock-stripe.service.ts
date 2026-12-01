@@ -44,18 +44,19 @@ export type MockWebhookEvent = {
   /**
    * `pool` is a seat-pool purchase; `pool_quantity` is the paid seat increase
    * the mock form completes after a hosted-Checkout simulation (#1511 PR4);
-   * `plan_change` is the difference an upgrade paid in the simulation (#1610).
+   * `pool_tier` is a licence-tier move of a pool (#1511 PR5); `plan_change` is
+   * the difference an upgrade paid in the simulation (#1610).
    */
-  kind?: 'pool' | 'pool_quantity' | 'plan_change';
+  kind?: 'pool' | 'pool_quantity' | 'pool_tier' | 'plan_change';
   /** Paid seats; required for a pool purchase. */
   quantity?: number;
-  /** The pool a quantity increase belongs to. */
+  /** The pool a quantity or tier change belongs to. */
   pool_id?: string;
   /** The paid count an increase moves to. */
   target_quantity?: number;
-  /** `plan_change`: the plan the caller moved from, for the record. */
+  /** `plan_change` / `pool_tier`: the plan or tier the caller moved from. */
   from_plan_id?: string;
-  /** `plan_change`: the difference actually paid, in minor units. */
+  /** `plan_change` / `pool_tier`: the difference actually paid, in minor units. */
   amount?: number;
 };
 
@@ -114,7 +115,12 @@ export class MockStripeService {
     private readonly pools: SeatPoolPurchaseWriter = seatPoolPurchaseWriter,
     private readonly quantities: Pick<
       SeatPoolQuantityRepository,
-      'findPoolSubscription' | 'applyQuantity' | 'setTotal' | 'clearPendingQuantityIfApplied'
+      | 'findPoolSubscription'
+      | 'applyQuantity'
+      | 'setTotal'
+      | 'clearPendingQuantityIfApplied'
+      | 'applySeatPoolTier'
+      | 'setPoolPlanKey'
     > = seatPoolQuantityRepository,
   ) {}
 
@@ -132,6 +138,10 @@ export class MockStripeService {
 
     if (event.kind === 'pool_quantity') {
       return this.handlePoolQuantityWebhook(event, accountType, userId);
+    }
+
+    if (event.kind === 'pool_tier') {
+      return this.handlePoolTierWebhook(event, accountType, userId);
     }
 
     if (event.kind === 'plan_change') {
@@ -374,6 +384,86 @@ export class MockStripeService {
     );
     if (isFailure(cleared)) return cleared;
 
+    return success(undefined);
+  }
+
+  /**
+   * The completion of a simulated tier move (#1511 PR5). The form names the
+   * pool, the tier it moved from and the difference it paid, and all three come
+   * from the browser. The mock therefore re-derives the amount from the
+   * catalogue and requires the pool to belong to the caller's organization and
+   * to still bill the tier it moved from. A replayed session is a no-op: the
+   * mirror's generation has moved, so the fenced write answers `stale` and
+   * changes nothing.
+   */
+  private async handlePoolTierWebhook(
+    event: MockWebhookEvent,
+    accountType: AccountType,
+    userId: string,
+  ): Promise<ServiceResult<void>> {
+    if (!event.pool_id || !event.from_plan_id) return failure('BAD_REQUEST');
+    const amount = event.amount;
+    if (
+      typeof amount !== 'number' ||
+      !Number.isSafeInteger(amount) ||
+      amount < 0 ||
+      amount > 2_147_483_647
+    ) {
+      return failure('BAD_REQUEST');
+    }
+
+    const ownerResult = await this.resolvePoolBillingOwner(event, accountType, userId);
+    if (isFailure(ownerResult)) return ownerResult;
+    const owner = ownerResult.data;
+
+    const targetResult = await resolvePurchasablePoolPlan(this.rules, event.plan_id);
+    if (isFailure(targetResult)) return targetResult;
+    const target = targetResult.data;
+
+    const fromResult = await this.rules.getPlan(event.from_plan_id);
+    if (isFailure(fromResult)) return fromResult;
+    const from = fromResult.data;
+    if (!from || from.key === target.key) return failure('BAD_REQUEST');
+
+    // The event must name this organization's own pool, on the tier it claims
+    // to move from. A replay after the move finds the pool on the target tier
+    // and is a no-op, not a second rekey.
+    const pool = await this.rules.getSeatPool(owner.orgId, from.key);
+    if (isFailure(pool)) return pool;
+    if (pool.data?.id !== event.pool_id) {
+      const moved = await this.rules.getSeatPool(owner.orgId, target.key);
+      if (isFailure(moved)) return moved;
+      return moved.data?.id === event.pool_id ? success(undefined) : failure('NOT_FOUND');
+    }
+
+    const mirror = await this.quantities.findPoolSubscription(owner.orgId, pool.data.id, false);
+    if (isFailure(mirror)) return mirror;
+    if (mirror.data && mirror.data.planKey !== from.key) return failure('BAD_REQUEST');
+
+    const quantity = mirror.data?.quantity ?? pool.data.total;
+    const expected = Math.max(0, target.priceMonthly - from.priceMonthly) * quantity;
+    if (amount !== expected) return failure('BAD_REQUEST');
+
+    if (mirror.data) {
+      const applied = await this.quantities.applySeatPoolTier({
+        poolId: pool.data.id,
+        subscriptionId: mirror.data.subscriptionId,
+        expectedGeneration: mirror.data.snapshotGeneration,
+        targetPlanKey: target.key,
+        targetPriceId: `mock_price_${target.key}`,
+        total: quantity,
+      });
+      if (isFailure(applied)) return applied;
+      if (applied.data === 'taken') return failure('CONFLICT');
+      if (applied.data === 'missing') return failure('NOT_FOUND');
+      // `applied` and a replayed `stale` are both a settled move.
+      return success(undefined);
+    }
+
+    const written = await this.quantities.setPoolPlanKey(pool.data.id, target.key);
+    if (isFailure(written)) return written;
+    if (written.data === 'taken') return failure('CONFLICT');
+    if (written.data === 'missing') return failure('NOT_FOUND');
     return success(undefined);
   }
 

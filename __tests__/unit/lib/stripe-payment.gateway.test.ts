@@ -226,6 +226,57 @@ function createGatewayWithWebhooks(client: StripeClient, repository: StripeBilli
   return { gateway, reconcileCheckout };
 }
 
+/**
+ * A pool subscription whose single item bills `priceId` for three seats. The
+ * tier move keeps that count; only the price changes.
+ */
+function tierPoolSubscription(priceId: string) {
+  return liveQuantitySubscription(3, {
+    items: {
+      data: [
+        {
+          id: 'si_1',
+          quantity: 3,
+          price: { id: priceId },
+          current_period_start: 1_800_000_000,
+          current_period_end: 1_802_592_000,
+        },
+      ],
+    },
+  });
+}
+
+/** The preview invoice of a tier move: one line at the target price. */
+function tierInvoice(amountDue: number, priceId: string) {
+  return previewInvoice({
+    amount_due: amountDue,
+    lines: {
+      data: [
+        {
+          id: 'il_target',
+          pricing: {
+            type: 'price_details',
+            price_details: { price: priceId, product: 'prod_1' },
+          },
+          period: { start: 1_800_000_000, end: 1_802_592_000 },
+        },
+      ],
+    },
+  });
+}
+
+/** The live source price the tier move fences on. */
+function arrangeSourcePrice(
+  repository: StripeBillingRepository,
+  planKey: string,
+  priceId: string,
+  amount: number,
+) {
+  vi.mocked(repository.findPriceById).mockResolvedValueOnce(
+    success(listedPrice({ planKey, stripePriceId: priceId, unitAmount: amount })),
+  );
+}
+
 describe('StripePaymentGateway', () => {
   let client: StripeClient;
   let repository: StripeBillingRepository;
@@ -901,7 +952,7 @@ describe('StripePaymentGateway', () => {
         customer: 'cus_1',
         subscription: 'sub_1',
         subscription_details: {
-          items: [{ id: 'si_1', price: 'price_pro' }],
+          items: [{ id: 'si_1', price: 'price_pro', quantity: 1 }],
           proration_behavior: 'always_invoice',
           cancel_at_period_end: false,
         },
@@ -1489,7 +1540,7 @@ describe('StripePaymentGateway', () => {
         customer: 'cus_1',
         subscription: 'sub_1',
         subscription_details: {
-          items: [{ id: 'si_1', price: 'price_pro' }],
+          items: [{ id: 'si_1', price: 'price_pro', quantity: 1 }],
           proration_behavior: 'always_invoice',
           cancel_at_period_end: false,
         },
@@ -1524,7 +1575,7 @@ describe('StripePaymentGateway', () => {
         customer: 'cus_1',
         subscription: 'sub_1',
         subscription_details: {
-          items: [{ id: 'si_1', price: 'price_pro' }],
+          items: [{ id: 'si_1', price: 'price_pro', quantity: 1 }],
           proration_behavior: 'always_invoice',
         },
       });
@@ -1594,7 +1645,7 @@ describe('StripePaymentGateway', () => {
       expect(client.invoices.createPreview).toHaveBeenCalledWith(
         expect.objectContaining({
           subscription_details: {
-            items: [{ id: 'si_1', price: 'price_pro' }],
+            items: [{ id: 'si_1', price: 'price_pro', quantity: 1 }],
             proration_behavior: 'always_invoice',
             cancel_at_period_end: false,
           },
@@ -2056,6 +2107,245 @@ describe('StripePaymentGateway', () => {
         success: false,
         error: 'FORBIDDEN',
       });
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('previewPoolTier and changePoolTier (#1511 PR5)', () => {
+    const tierInput = {
+      owner: {
+        type: 'org' as const,
+        orgId: 'org-1',
+        userId: 'u-9',
+        accountType: AccountType.MANAGER,
+      },
+      customerId: 'cus_1',
+      subscriptionId: 'sub_1',
+      poolId: 'pool-1',
+      fromPlanKey: 'ai_lite',
+      targetPlanKey: 'ai_pro',
+      targetPriceId: 'price_ai_pro',
+      targetPlanName: 'StudiQ AI Pro',
+      currentPriceId: 'price_ai_lite',
+      quantity: 3,
+      unitAmount: 3999,
+      currentUnitAmount: 1999,
+      currency: 'PLN',
+      direction: 'upgrade' as const,
+      currentPeriodEnd: '2027-02-14T08:00:00.000Z',
+      snapshotGeneration: 4,
+      locale: 'pl' as const,
+      idempotencyKey: 'tier-key',
+    };
+    const downgradeInput = {
+      ...tierInput,
+      fromPlanKey: 'ai_pro',
+      targetPlanKey: 'ai_lite',
+      targetPriceId: 'price_ai_lite',
+      targetPlanName: 'StudiQ AI Lite',
+      currentPriceId: 'price_ai_pro',
+      unitAmount: 1999,
+      currentUnitAmount: 3999,
+      direction: 'downgrade' as const,
+    };
+
+    it('previews a decrease as zero with the period end', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        tierPoolSubscription('price_ai_pro'),
+      );
+      arrangeSourcePrice(repository, 'ai_pro', 'price_ai_pro', 3999);
+
+      const result = await gateway.previewPoolTier(downgradeInput);
+
+      expect(result).toMatchObject({
+        success: true,
+        data: {
+          direction: 'downgrade',
+          currentPlanKey: 'ai_pro',
+          targetPlanKey: 'ai_lite',
+          amountDue: 0,
+          effectiveAt: new Date(1_802_592_000 * 1000).toISOString(),
+          targetQuantity: 3,
+        },
+      });
+      expect(client.invoices.createPreview).not.toHaveBeenCalled();
+    });
+
+    it('previews an increase from the provider for the pool seats', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        tierPoolSubscription('price_ai_lite'),
+      );
+      arrangeSourcePrice(repository, 'ai_lite', 'price_ai_lite', 1999);
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        tierInvoice(6000, 'price_ai_pro'),
+      );
+
+      const result = await gateway.previewPoolTier(tierInput);
+
+      expect(result).toMatchObject({
+        success: true,
+        data: {
+          direction: 'upgrade',
+          amountDue: 6000,
+          targetQuantity: 3,
+          effectiveAt: new Date(1_800_000_000 * 1000).toISOString(),
+        },
+      });
+      expect(client.invoices.createPreview).toHaveBeenCalledWith({
+        customer: 'cus_1',
+        subscription: 'sub_1',
+        subscription_details: {
+          items: [{ id: 'si_1', price: 'price_ai_pro', quantity: 3 }],
+          proration_behavior: 'always_invoice',
+        },
+      });
+    });
+
+    it('starts a paid Upgrade for an increase and carries the tier fence', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        tierPoolSubscription('price_ai_lite'),
+      );
+      arrangeSourcePrice(repository, 'ai_lite', 'price_ai_lite', 1999);
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        tierInvoice(6000, 'price_ai_pro'),
+      );
+      vi.mocked(client.prices.list).mockResolvedValueOnce(
+        asJson<Stripe.ApiList<Stripe.Price>>({ data: [] }),
+      );
+      vi.mocked(client.prices.create).mockResolvedValueOnce(
+        asJson<Stripe.Price>({ id: 'price_tier_delta' }),
+      );
+
+      const result = await gateway.changePoolTier(tierInput);
+
+      expect(result).toEqual(
+        success({
+          status: 'payment_required',
+          checkoutUrl: 'https://checkout.stripe.com/c/pay/cs_1',
+          sessionId: 'cs_1',
+        }),
+      );
+      // A tier delta Price is its own kind, so retiring one flow's Prices
+      // never touches the others.
+      expect(repository.findListedPrice).toHaveBeenCalledWith('ai_pro', 'monthly', false);
+      expect(client.prices.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          unit_amount: 6000,
+          lookup_key: 'studiq_tier_delta_ai_pro_6000',
+          nickname: 'StudiQ AI Pro — tier delta',
+          metadata: { studiq_plan_key: 'ai_pro', studiq_tier_delta: '6000' },
+        }),
+        { idempotencyKey: 'studiq-tier-delta-price:test:ai_pro:6000' },
+      );
+      const [sessionParams, options] = firstCall(vi.mocked(client.checkout.sessions.create));
+      expect(options).toEqual({ idempotencyKey: 'tier-key' });
+      expect(sessionParams).toMatchObject({
+        mode: 'payment',
+        customer: 'cus_1',
+        client_reference_id: 'org-1',
+        line_items: [{ price: 'price_tier_delta', quantity: 1 }],
+        success_url:
+          'https://studiq.test/manage/seats?session_id={CHECKOUT_SESSION_ID}&org_id=org-1',
+        cancel_url: 'https://studiq.test/manage/seats?checkout=canceled&org_id=org-1',
+      });
+      expect(sessionParams.metadata).toMatchObject({
+        studiq_owner_type: 'org',
+        studiq_org_id: 'org-1',
+        studiq_plan_key: 'ai_pro',
+        studiq_seat_pool_tier: 'increase',
+        studiq_seat_pool_id: 'pool-1',
+        studiq_seat_pool_subscription_id: 'sub_1',
+        studiq_seat_pool_from_plan_key: 'ai_lite',
+        studiq_seat_pool_target_plan_key: 'ai_pro',
+        studiq_seat_pool_from_price_id: 'price_ai_lite',
+        studiq_seat_pool_target_price_id: 'price_ai_pro',
+        studiq_seat_pool_period_end: '2027-02-14T08:00:00.000Z',
+        studiq_seat_pool_generation: '4',
+      });
+      // The count never changes on a tier move, so no reader consumes a quantity
+      // marker: `_seat_pool_quantity` would route the session to the seat-count
+      // completion.
+      expect(sessionParams.metadata).not.toHaveProperty('studiq_seat_pool_quantity');
+      // The org-plan completion must never claim this session.
+      expect(sessionParams.metadata).not.toHaveProperty('studiq_plan_change');
+      expect(client.subscriptions.update).not.toHaveBeenCalled();
+    });
+
+    it('applies an increase below the one-off minimum with always_invoice', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        tierPoolSubscription('price_ai_lite'),
+      );
+      arrangeSourcePrice(repository, 'ai_lite', 'price_ai_lite', 1999);
+      vi.mocked(client.invoices.createPreview).mockResolvedValueOnce(
+        tierInvoice(100, 'price_ai_pro'),
+      );
+
+      const result = await gateway.changePoolTier(tierInput);
+
+      expect(result).toEqual(success({ status: 'applied', releasedSchedule: false }));
+      expect(client.subscriptions.update).toHaveBeenCalledWith(
+        'sub_1',
+        {
+          items: [{ id: 'si_1', price: 'price_ai_pro', quantity: 3 }],
+          proration_behavior: 'always_invoice',
+        },
+        { idempotencyKey: 'tier-key:apply' },
+      );
+      expect(client.checkout.sessions.create).not.toHaveBeenCalled();
+    });
+
+    it('schedules a decrease: current price and count to the boundary, then the target price', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        tierPoolSubscription('price_ai_pro'),
+      );
+      arrangeSourcePrice(repository, 'ai_pro', 'price_ai_pro', 3999);
+      vi.mocked(client.subscriptionSchedules.create).mockResolvedValueOnce(
+        asJson<Stripe.SubscriptionSchedule>({ id: 'sched_1' }),
+      );
+      vi.mocked(client.subscriptionSchedules.retrieve).mockResolvedValueOnce(
+        asJson<Stripe.SubscriptionSchedule>({ id: 'sched_1', status: 'active' }),
+      );
+
+      const result = await gateway.changePoolTier(downgradeInput);
+
+      expect(result).toEqual(
+        success({
+          status: 'scheduled',
+          effectiveAt: new Date(1_802_592_000 * 1000).toISOString(),
+        }),
+      );
+      const [scheduleId, params, options] = firstCall(
+        vi.mocked(client.subscriptionSchedules.update),
+      );
+      expect(scheduleId).toBe('sched_1');
+      expect(params).toMatchObject({ end_behavior: 'release' });
+      expect(params.phases).toHaveLength(2);
+      expect(params.phases?.[0]).toMatchObject({
+        start_date: 1_800_000_000,
+        end_date: 1_802_592_000,
+        items: [{ price: 'price_ai_pro', quantity: 3 }],
+        proration_behavior: 'none',
+      });
+      expect(params.phases?.[1]).toMatchObject({
+        start_date: 1_802_592_000,
+        items: [{ price: 'price_ai_lite', quantity: 3 }],
+      });
+      expect(params.phases?.[1]).not.toHaveProperty('end_date');
+      expect(options).toEqual({ idempotencyKey: 'tier-key:phases:sched_1' });
+      // A decrease charges nothing today, so no Preview and no Checkout.
+      expect(client.invoices.createPreview).not.toHaveBeenCalled();
+      expect(client.checkout.sessions.create).not.toHaveBeenCalled();
+    });
+
+    it('answers applied without charging when the provider already bills the target', async () => {
+      vi.mocked(client.subscriptions.retrieve).mockResolvedValueOnce(
+        tierPoolSubscription('price_ai_pro'),
+      );
+
+      const result = await gateway.changePoolTier(tierInput);
+
+      expect(result).toEqual(success({ status: 'applied' }));
+      expect(client.invoices.createPreview).not.toHaveBeenCalled();
       expect(client.subscriptions.update).not.toHaveBeenCalled();
     });
   });

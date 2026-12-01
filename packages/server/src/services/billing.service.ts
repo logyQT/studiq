@@ -288,6 +288,18 @@ export class BillingService {
     if (isFailure(live)) return live;
     if (live.data) return failure('CONFLICT');
 
+    // A scheduled tier move to this key is the same collision one step later:
+    // buying a second pool on the target tier would make the boundary rekey
+    // fail on `(organization_id, plan_key)`. Refuse until the move settles
+    // (#1511 PR5).
+    const pendingTarget = await this.repository.hasPendingSeatPoolTier(
+      owner.orgId,
+      plan.key,
+      this.gateway.livemode,
+    );
+    if (isFailure(pendingTarget)) return pendingTarget;
+    if (pendingTarget.data) return failure('CONFLICT');
+
     // A pool row that outlived its subscription still carries its assignments
     // until the cancel revokes them. A re-buy below that count would hit the
     // table's `total >= assigned` CHECK in the webhook, so refuse it here with
