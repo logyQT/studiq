@@ -140,6 +140,37 @@ describe('seat pool tier move (#1511 PR5)', () => {
     if (member) await service.auth.admin.deleteUser(member.id).catch(() => {});
   });
 
+  it('writes nothing when the paid count differs from the pool total', async () => {
+    const applied = await seatPoolQuantityRepository.applySeatPoolTier({
+      poolId,
+      subscriptionId,
+      expectedGeneration: 1,
+      targetPlanKey: 'ai_pro',
+      targetPriceId: 'mock_price_ai_pro',
+      total: 2,
+    });
+    expect(applied).toEqual(success('quantity_mismatch'));
+
+    // A tier move never changes the paid count: neither row moves.
+    const pool = await service
+      .from('org_seat_pools')
+      .select('plan_key, total')
+      .eq('id', poolId)
+      .single();
+    expect(pool.data).toEqual({ plan_key: 'ai_lite', total: 3 });
+
+    const mirror = await service
+      .from('billing_subscriptions')
+      .select('plan_key, price_id, snapshot_generation')
+      .eq('stripe_subscription_id', subscriptionId)
+      .single();
+    expect(mirror.data).toEqual({
+      plan_key: 'ai_lite',
+      price_id: 'mock_price_ai_lite',
+      snapshot_generation: 1,
+    });
+  });
+
   it('moves the pool through the mock checkout, rekeys both rows and keeps the seats', async () => {
     if (!member) throw new Error('setup did not create the seated member');
 
@@ -237,37 +268,6 @@ describe('seat pool tier move (#1511 PR5)', () => {
       .eq('id', poolId)
       .single();
     expect(afterReplay.data).toEqual({ plan_key: 'ai_pro', total: 3, assigned: 1 });
-  });
-
-  it('writes nothing when the paid count differs from the pool total', async () => {
-    const applied = await seatPoolQuantityRepository.applySeatPoolTier({
-      poolId,
-      subscriptionId,
-      expectedGeneration: 2,
-      targetPlanKey: 'ai_max',
-      targetPriceId: 'mock_price_ai_max',
-      total: 2,
-    });
-    expect(applied).toEqual(success('quantity_mismatch'));
-
-    // A tier move never changes the paid count: neither row moves.
-    const pool = await service
-      .from('org_seat_pools')
-      .select('plan_key, total')
-      .eq('id', poolId)
-      .single();
-    expect(pool.data).toEqual({ plan_key: 'ai_pro', total: 3 });
-
-    const mirror = await service
-      .from('billing_subscriptions')
-      .select('plan_key, price_id, snapshot_generation')
-      .eq('stripe_subscription_id', subscriptionId)
-      .single();
-    expect(mirror.data).toEqual({
-      plan_key: 'ai_pro',
-      price_id: 'mock_price_ai_pro',
-      snapshot_generation: 2,
-    });
   });
 
   it('writes nothing when the mirror generation fence is lost', async () => {
