@@ -1,10 +1,13 @@
 import { isSuccess } from '@studiq/server/lib/service-result';
+import { getSiteUrl } from '@studiq/server/lib/site-url';
 import { subscriptionPlanService } from '@studiq/server/services/subscription-plan.service';
 import type { Metadata } from 'next';
 import { getLocale, getTranslations } from 'next-intl/server';
 import { connection } from 'next/server';
 import { PricingPageClient } from '@/app/(frontend)/pricing/_components/pricing-page-client';
 import { MarketingShell } from '@/components/layout/MarketingShell';
+import { JsonLd } from '@/components/shared/json-ld';
+import { applicationDocument } from '@/lib/structured-data';
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale();
@@ -34,15 +37,18 @@ export default async function PricingPage() {
    * response carries the ladder rows instead of a spinner. The client query still
    * runs and owns later refetches — this is the first paint, not a second source
    * of truth. A failed read passes `undefined`, which leaves the client's own
-   * "catalogue unavailable" line to say so.
+   * "catalogue unavailable" line to say so and keeps the offers out of the
+   * structured data rather than publishing a stale range.
    */
   await connection();
 
   const catalogue = await subscriptionPlanService.listActive();
+  const plans = isSuccess(catalogue) ? catalogue.data : undefined;
 
   return (
     <MarketingShell>
-      <PricingPageClient initialPlans={isSuccess(catalogue) ? catalogue.data : undefined} />
+      <JsonLd data={applicationDocument(getSiteUrl(), plans)} />
+      <PricingPageClient initialPlans={plans} />
     </MarketingShell>
   );
 }

@@ -1,3 +1,4 @@
+import { getSiteUrl } from '@studiq/server/lib/site-url';
 import type { Metadata } from 'next';
 import { getLocale, getTranslations } from 'next-intl/server';
 import { MarketingShell } from '@/components/layout/MarketingShell';
@@ -6,6 +7,8 @@ import { Features } from '@/components/marketing/features';
 import { Hero } from '@/components/marketing/hero';
 import { HowItWorks } from '@/components/marketing/how-it-works';
 import { Pricing } from '@/components/marketing/pricing';
+import { JsonLd } from '@/components/shared/json-ld';
+import { applicationDocument } from '@/lib/structured-data';
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale();
@@ -24,6 +27,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default function HomePage() {
   return (
     <MarketingShell>
+      <JsonLd data={applicationDocument(getSiteUrl())} />
       <Hero />
       <Features />
       <HowItWorks />
