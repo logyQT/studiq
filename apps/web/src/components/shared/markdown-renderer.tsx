@@ -30,6 +30,12 @@ sanitizeSchema.attributes!.div = [
 interface MarkdownRendererProps {
   content: string;
   className?: string;
+  /**
+   * `typeset` drops the per-element classes and lets the global typeset
+   * stylesheet own headings, lists, tables and code. The card surfaces stay on
+   * `components` (the default) until they move over (#1640).
+   */
+  typography?: 'components' | 'typeset';
 }
 
 type MarkdownElementProps<T extends keyof React.JSX.IntrinsicElements> =
@@ -107,6 +113,21 @@ function MarkdownCode({ className: codeClassName, children }: MarkdownElementPro
   return <code className="rounded bg-black/10 px-1 py-0.5 text-sm font-mono">{children}</code>;
 }
 
+/**
+ * Typeset styles inline code and `pre` itself. The fenced block keeps its own
+ * chrome (language label, copy button), so it is excluded from the stylesheet.
+ */
+function MarkdownCodeTypeset({ className: codeClassName, children }: MarkdownElementProps<'code'>) {
+  if (!/language-\w+/.test(codeClassName ?? '')) return <code>{children}</code>;
+  return (
+    <div className="not-typeset">
+      <CodeBlock language={codeClassName?.replace('language-', '')} rawCode={extractText(children)}>
+        {children}
+      </CodeBlock>
+    </div>
+  );
+}
+
 function MarkdownStrong({ children }: MarkdownElementProps<'strong'>) {
   return <strong className="font-semibold">{children}</strong>;
 }
@@ -140,6 +161,15 @@ function MarkdownTable({ children }: MarkdownElementProps<'table'>) {
   return (
     <div className="overflow-x-auto mb-1 last:mb-0 text-left">
       <table className="w-full border-collapse text-sm">{children}</table>
+    </div>
+  );
+}
+
+/** Typeset widens the table to the content and scrolls the wrapper it owns. */
+function MarkdownTableScroll({ children }: MarkdownElementProps<'table'>) {
+  return (
+    <div className="typeset-scroll">
+      <table>{children}</table>
     </div>
   );
 }
@@ -182,7 +212,7 @@ function MarkdownAudio({ src }: MarkdownElementProps<'audio'>) {
   return (
     // User-authored markdown media has no caption file to point a <track> at.
     // eslint-disable-next-line jsx-a11y/media-has-caption -- see above.
-    <audio controls src={src} className="w-full min-w-96 h-9 my-2 rounded-lg" />
+    <audio controls src={src} className="w-full h-9 my-2 rounded-lg" />
   );
 }
 
@@ -212,13 +242,31 @@ const markdownComponents: Components = {
   audio: MarkdownAudio,
 };
 
-function MarkdownRendererContent({ content, className }: MarkdownRendererProps) {
+/**
+ * Only the elements that carry behaviour stay overridden: links, media, the
+ * scroll wrapper a wide table needs, and the fenced block. Every other tag is
+ * left to the `typeset` container.
+ */
+const typesetComponents: Components = {
+  pre: MarkdownPre,
+  code: MarkdownCodeTypeset,
+  a: MarkdownAnchor,
+  table: MarkdownTableScroll,
+  img: MarkdownImage,
+  audio: MarkdownAudio,
+};
+
+function MarkdownRendererContent({
+  content,
+  className,
+  typography = 'components',
+}: MarkdownRendererProps) {
   return (
     <div className={`overflow-hidden break-words whitespace-normal ${className ?? ''}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeRaw, rehypeHighlight, [rehypeSanitize, sanitizeSchema], rehypeKatex]}
-        components={markdownComponents}
+        components={typography === 'typeset' ? typesetComponents : markdownComponents}
       >
         {content}
       </ReactMarkdown>

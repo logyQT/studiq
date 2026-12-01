@@ -59,21 +59,15 @@ export const ChatMessage = memo(
 
     if (isToolCall) {
       return (
-        <div className="flex justify-start">
-          <div className="max-w-[80%]">
-            <ToolCallBlock
-              toolName={message.toolName || ''}
-              label={message.label || ''}
-              status={
-                message.status === 'running' || message.status === 'error'
-                  ? message.status
-                  : 'complete'
-              }
-              args={message.args}
-              result={message.toolResult}
-            />
-          </div>
-        </div>
+        <ToolCallBlock
+          toolName={message.toolName || ''}
+          label={message.label || ''}
+          status={
+            message.status === 'running' || message.status === 'error' ? message.status : 'complete'
+          }
+          args={message.args}
+          result={message.toolResult}
+        />
       );
     }
 
@@ -89,10 +83,9 @@ export const ChatMessage = memo(
       <div className={cn('flex', isUser ? 'justify-end' : 'justify-start')}>
         <div
           className={cn(
-            'max-w-[80%] space-y-2 rounded-2xl px-4 py-3 text-sm',
             isUser
-              ? 'bg-primary text-primary-foreground rounded-br-md'
-              : 'bg-muted/30 text-foreground rounded-bl-md',
+              ? 'max-w-[80%] space-y-2 rounded-2xl rounded-br-md bg-primary px-4 py-3 text-sm text-primary-foreground'
+              : 'min-w-0 w-full space-y-4 text-foreground',
           )}
         >
           {message.file && (
@@ -104,13 +97,17 @@ export const ChatMessage = memo(
 
           {isUser ? (
             <div className="whitespace-pre-wrap break-words">{message.content}</div>
-          ) : isStreaming ? (
-            <div className="whitespace-pre-wrap break-words">
-              {message.content}
-              <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-primary" />
-            </div>
           ) : (
-            <MarkdownRenderer content={message.content} />
+            <div className="typeset typeset-docs">
+              {isStreaming ? (
+                <div className="whitespace-pre-wrap break-words">
+                  {message.content}
+                  <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-primary" />
+                </div>
+              ) : (
+                <MarkdownRenderer content={message.content} typography="typeset" />
+              )}
+            </div>
           )}
 
           {isFlashcardResult &&
