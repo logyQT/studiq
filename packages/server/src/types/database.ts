@@ -2100,6 +2100,33 @@ export type Database = {
           },
         ];
       };
+      seat_pool_daily_activity: {
+        Row: {
+          date: string;
+          pool_id: string;
+          tokens: number;
+        };
+        ComputedFields: never;
+        Insert: {
+          date: string;
+          pool_id: string;
+          tokens?: number;
+        };
+        Update: {
+          date?: string;
+          pool_id?: string;
+          tokens?: number;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'seat_pool_daily_activity_pool_id_fkey';
+            columns: ['pool_id'];
+            isOneToOne: false;
+            referencedRelation: 'org_seat_pools';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       stripe_prices: {
         Row: {
           active: boolean;
@@ -2965,7 +2992,13 @@ export type Database = {
         Returns: undefined;
       };
       reserve_ai_tokens: {
-        Args: { p_day: string; p_input_tokens: number; p_limit: number; p_output_tokens: number };
+        Args: {
+          p_day: string;
+          p_input_tokens: number;
+          p_limit: number;
+          p_org_id: string | null;
+          p_output_tokens: number;
+        };
         Returns: {
           accepted: boolean;
           input_total: number;
@@ -3038,6 +3071,14 @@ export type Database = {
           front: string;
           id: string;
           rank: number;
+        }[];
+      };
+      seat_pool_token_usage: {
+        Args: { p_livemode: boolean; p_org_id: string };
+        Returns: {
+          daily_limit: number;
+          pool_id: string;
+          used: number;
         }[];
       };
       seed_system_role_permissions: { Args: { p_org_id: string }; Returns: undefined };

@@ -2,8 +2,10 @@ import { isLimitKey, type LimitKey, type RequestContext } from '@studiq/authz';
 import { AppError } from '@studiq/server/lib/errors';
 import { warn } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
+import { getPaymentGateway } from '@studiq/server/lib/payment/payment-gateway.factory';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { mapSupabaseError } from '@studiq/server/lib/supabase-errors';
+import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { entitlementResolver } from '@studiq/server/services/entitlement.resolver';
 import {
   AI_TOKENS_LIMIT_KEY,
@@ -12,6 +14,18 @@ import {
 } from '@studiq/server/lib/limit-windows';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
+
+/**
+ * The caller's seat licence for the active org (#1650). `used` and `dailyLimit`
+ * are the pool's own aggregate, not this member's row: a pool of `N` seats gets
+ * `N × tier quota` per day, whatever the membership churn. `dailyLimit` is `-1`
+ * when the tier quota is unlimited.
+ */
+export interface PoolUsage {
+  poolId: string;
+  used: number;
+  dailyLimit: number;
+}
 
 export interface UsageInfo {
   current: number;
@@ -23,6 +37,8 @@ export interface UsageInfo {
    * (`usage_label_<key>`), so a second limit never reuses this one's wording.
    */
   limitKey: LimitKey;
+  /** The seat licence bound, or `null` outside an org or when the caller is unseated. */
+  pool: PoolUsage | null;
 }
 
 /**
@@ -117,6 +133,11 @@ export async function checkOrgLimit(
  * The caller's usage against `limitKey` (read-only). `plan` is the effective
  * primary plan of the resolution (org first, then personal, else `free`) —
  * the union's `sources` ride on `resolveEntitlements` for debugging.
+ *
+ * `pool` is the seat licence's own day (#1650): the chat route refuses when
+ * either this member's row or the licence aggregate reaches its limit. It is
+ * `null` outside an org and for an unseated member. A failed read is a failure,
+ * never `null` — the same rule as the seat plan read (#1373).
  */
 export async function getUsage(ctx: RequestContext, limitKey: LimitKey): Promise<UsageInfo> {
   if (!isLimitKey(limitKey)) {
@@ -141,7 +162,24 @@ export async function getUsage(ctx: RequestContext, limitKey: LimitKey): Promise
 
   const current = (activity?.ai_input_tokens ?? 0) + (activity?.ai_output_tokens ?? 0);
 
-  return { current, limit, plan: resolved.plan.primary, resetsAt, limitKey };
+  let pool: PoolUsage | null = null;
+  if (ctx.activeOrgId) {
+    // The billing mode is a request-time fact, not an import-time one: the
+    // factory would otherwise need the provider's secret during `next build`.
+    // The seats page reads the same value, so a test-mode quantity never bounds
+    // a live allowance.
+    const { data, error } = await supabase.rpc('seat_pool_token_usage', {
+      p_org_id: ctx.activeOrgId,
+      p_livemode: getPaymentGateway().livemode,
+    });
+    if (error) mapSupabaseError(error);
+    const row = dbRows(data)[0];
+    if (row) {
+      pool = { poolId: row.pool_id, used: row.used, dailyLimit: row.daily_limit };
+    }
+  }
+
+  return { current, limit, plan: resolved.plan.primary, resetsAt, limitKey, pool };
 }
 
 /**
@@ -182,6 +220,7 @@ export async function trackTokenUsage(
 
   const { data, error } = await supabase.rpc('reserve_ai_tokens', {
     p_day: today,
+    p_org_id: ctx.activeOrgId,
     p_input_tokens: inputTokens,
     p_output_tokens: outputTokens,
     p_limit: limit,

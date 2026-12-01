@@ -83,6 +83,10 @@ interface Pool {
   pendingQuantityAt: string | null;
   /** The tier a scheduled move will bill at `currentPeriodEnd`. */
   pendingPlanKey: string | null;
+  /** The licence's AI tokens charged today (UTC). */
+  tokensToday: number;
+  /** The licence's daily allowance, `paid seats × tier quota`; `-1` unlimited. */
+  dailyAllowance: number;
 }
 
 interface Member {
@@ -962,6 +966,17 @@ function ManageSeatsContent() {
                           <p className="text-xs font-medium text-muted-foreground">
                             {t('current_tier')}
                           </p>
+                          <div className="flex items-baseline justify-between gap-4">
+                            <span className="text-xs text-muted-foreground">
+                              {t('usage_pool_today')}
+                            </span>
+                            <span className="font-mono text-sm tabular-nums">
+                              {new Intl.NumberFormat(locale).format(pool.tokensToday)} /{' '}
+                              {pool.dailyAllowance === 0
+                                ? '0'
+                                : formatLimitValue(pool.dailyAllowance, locale)}
+                            </span>
+                          </div>
                           {resizeReason ? (
                             <Tooltip>
                               <TooltipTrigger asChild>{changeButton}</TooltipTrigger>

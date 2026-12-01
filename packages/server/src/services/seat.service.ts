@@ -82,13 +82,41 @@ export interface SeatPoolView {
 }
 
 /**
+ * The licence's AI usage for today (#1650), read with the pool list. The pool
+ * aggregate is the cost bound: `tokensToday` is what every member's streams
+ * charged the pool, whatever the membership churn.
+ */
+export interface SeatPoolTodayUsage {
+  /** Tokens charged to this pool today (UTC), from the ledger. */
+  tokensToday: number;
+  /**
+   * `paid seats × tier quota`, in tokens per day. A missing quota is 0; `-1`
+   * means the tier is unlimited.
+   */
+  dailyAllowance: number;
+}
+
+/**
  * The pool list the page reads: the live pools and every tier the organization
  * holds a row for. A cancelled pool keeps its zero-total row as history, so its
  * tier is held even though no live pool appears for it.
  */
 export interface SeatPoolList {
-  pools: SeatPoolView[];
+  pools: (SeatPoolView & SeatPoolTodayUsage)[];
   heldPlanKeys: string[];
+}
+
+/**
+ * The licence's daily token allowance. The paid count is the provider's
+ * quantity when it bills fewer seats than the product's `total`; a pending
+ * reduction keeps the higher count until its boundary, which is what the org
+ * pays. A missing quota is 0, and an unlimited quota stays `-1` rather than
+ * becoming a negative product.
+ */
+function poolDailyAllowance(total: number, quantity: number, quota: number | undefined): number {
+  if (quota === undefined) return 0;
+  if (quota < 0) return -1;
+  return Math.min(total, quantity) * quota;
 }
 
 /**
@@ -220,10 +248,72 @@ export class SeatService {
     );
     if (isFailure(mirrors)) return mirrors;
 
+    const quotas = await this.readPoolQuotas(live.map((pool) => pool.plan_key));
+    if (isFailure(quotas)) return quotas;
+    const charged = await this.readPoolTokensToday(live.map((pool) => pool.id));
+    if (isFailure(charged)) return charged;
+
     return success({
-      pools: live.map((pool) => poolView(pool, mirrors.data.get(pool.id))),
+      pools: live.map((pool) => {
+        const view = poolView(pool, mirrors.data.get(pool.id));
+        return {
+          ...view,
+          tokensToday: charged.data.get(pool.id) ?? 0,
+          dailyAllowance: poolDailyAllowance(
+            pool.total,
+            view.quantity,
+            quotas.data.get(pool.plan_key),
+          ),
+        };
+      }),
       heldPlanKeys: dbRows(held).map((row) => row.plan_key),
     });
+  }
+
+  /**
+   * The tier quota for each live pool's plan, read on the service client. The
+   * catalogue is not organization-scoped; a missing row is 0 (the same
+   * fail-closed rule as the resolver).
+   */
+  private async readPoolQuotas(
+    planKeys: readonly string[],
+  ): Promise<ServiceResult<Map<string, number>>> {
+    const byPlan = new Map<string, number>();
+    if (planKeys.length === 0) return success(byPlan);
+
+    const supabase = this.serviceClient();
+    const { data, error } = await supabase
+      .from('plan_limits')
+      .select('plan_key, limit_value')
+      .eq('limit_key', AI_TOKENS_LIMIT_KEY)
+      .in('plan_key', [...new Set(planKeys)]);
+
+    if (error) return toDbFailure(error);
+    for (const row of dbRows(data)) byPlan.set(row.plan_key, row.limit_value);
+    return success(byPlan);
+  }
+
+  /**
+   * Today's charged tokens per pool, read on the service client: the ledger has
+   * no client grant, and the seats page still needs the aggregate.
+   */
+  private async readPoolTokensToday(
+    poolIds: readonly string[],
+  ): Promise<ServiceResult<Map<string, number>>> {
+    const byPool = new Map<string, number>();
+    if (poolIds.length === 0) return success(byPool);
+
+    const today = new Date().toISOString().slice(0, 10);
+    const supabase = this.serviceClient();
+    const { data, error } = await supabase
+      .from('seat_pool_daily_activity')
+      .select('pool_id, tokens')
+      .in('pool_id', poolIds)
+      .eq('date', today);
+
+    if (error) return toDbFailure(error);
+    for (const row of dbRows(data)) byPool.set(row.pool_id, row.tokens);
+    return success(byPool);
   }
 
   async addPool(ctx: RequestContext, input: CreatePoolInput): Promise<ServiceResult<SeatPoolView>> {
