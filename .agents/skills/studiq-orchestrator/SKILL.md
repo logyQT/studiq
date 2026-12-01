@@ -75,10 +75,11 @@ Say why you forced the stop: `report-only (size/XL, migration)`.
 
 ## Step 1 — write the packet
 
-The packet and the findings brief are the only things you author. The packet
-replaces the long dispatch prompts. Put it at `.dev/track/<id>/packet.md` in the
-**primary checkout** (`/workspaces/studiq` on this VM), so every worktree reads
-the same file. Create the directory.
+You author three documents: the packet, the fixer's findings brief, and an
+external PR's consolidated review body. The packet replaces the long dispatch
+prompts. Put it at `.dev/track/<id>/packet.md` in the **primary checkout**
+(`/workspaces/studiq` on this VM), so every worktree reads the same file. Create
+the directory.
 
 Use `templates/packet.md`. Fill every field. If a field is unknown, write
 `unknown`; do not leave a placeholder.
@@ -96,8 +97,8 @@ Rules for the packet:
 After a review, write the fixer brief at `.dev/track/<id>/findings-rN.md` from
 the review artifacts. The fixer template reads it as `{{FINDINGS}}`.
 
-Every `{{ARTIFACTS}}` value in a template comes from the packet's `Artifacts:`
-field.
+Every `{{ARTIFACTS}}` value in a template is this absolute path in the primary
+checkout.
 
 Keep the conversation small: send subagents the **packet path**, not the packet
 text, and never paste a full review or QA artifact back into the session. Read
@@ -188,8 +189,7 @@ External PRs (another author) never enter design or implementation. Dispatch a
 reviewer (a second for `size/XL` or a sensitive surface: a migration, RLS/authz,
 payments, AI limits, a new API contract or security), then QA. Then post **one**
 consolidated review. The orchestrator **assembles** it from the reviewers'
-artifacts and **adds no finding of its own**. This is the one write it makes to
-GitHub:
+artifacts and **adds no finding of its own**. This is the only review it posts:
 
 ```bash
 gh pr review <n> --approve --body-file <file>
@@ -289,19 +289,18 @@ Then a table when the operator asks, or at the end of a multi-target run:
 ## Step 7 — do not idle on a PR
 
 An open PR is not a stopping point. Nothing wakes you when CI finishes. After a
-push or a PR creation, poll in the same turn in the background and merge when the
-required checks pass.
+push or a PR creation, poll in the same turn in the background.
 
-This loop is **merge mode only**. In report-only mode, poll to green, report
-`READY`, and do not merge.
+This loop waits for CI. It never merges by itself: CI is one gate. Merge only at
+3.5, after every required approval and one QA pass on the same head. In
+report-only mode, poll to green, report `READY`, and stop.
 
 ```bash
 for i in $(seq 1 40); do
   merged=$(gh pr view <n> --json state --jq .state)
   [ "$merged" = "MERGED" ] && { echo merged; break; }
   bad=$(gh pr checks <n> --json state --jq '[.[]|select(.state!="SUCCESS" and .state!="SKIPPED")]|length' 2>/dev/null)
-  # Merge mode only. In report-only mode, report READY and exit the loop here.
-  [ "$bad" = "0" ] && bun run merge:queue run <n> && break
+  [ "$bad" = "0" ] && { echo "CI green: run the gate order (3.3)"; break; }
   sleep 60
 done
 ```
