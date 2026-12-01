@@ -1,3 +1,5 @@
+import { parseWholeNumber } from '@/lib/study-settings-form';
+
 /** Quick picks next to the number field; `0` (off) is a separate button. */
 export const GOAL_PRESETS = [10, 20, 50, 100] as const;
 
@@ -32,13 +34,7 @@ export function goalProgress(reviewedToday: number, goal: number): GoalProgress 
   };
 }
 
-/**
- * Reads the goal field: digits only, 0 to MAX_GOAL. Anything else (empty, text, decimals,
- * negative, too big) is `null`, so the form can refuse it instead of guessing.
- */
+/** Reads the goal field: digits only, 0 to MAX_GOAL (see `parseWholeNumber`). */
 export function parseGoalInput(raw: string): number | null {
-  const text = raw.trim();
-  if (!/^\d+$/.test(text)) return null;
-  const value = Number(text);
-  return value <= MAX_GOAL ? value : null;
+  return parseWholeNumber(raw, MAX_GOAL);
 }
