@@ -96,6 +96,38 @@ export function useRealSupabase() {
   );
 }
 
+/** A client with no session, as an anonymous caller of PostgREST has. */
+export function createAnonClient(): SupabaseClient<Database> {
+  return createClient<Database>(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    { auth: { persistSession: false, autoRefreshToken: false } },
+  );
+}
+
+/** A client with the real session of a fixture user, so RLS and grants apply as in the app. */
+export async function signInClient(user: {
+  email: string;
+  password?: string;
+}): Promise<SupabaseClient<Database>> {
+  const client = createAnonClient();
+  const { error } = await client.auth.signInWithPassword({
+    email: user.email,
+    password: user.password ?? '',
+  });
+  if (error) throw new Error(`signIn failed for ${user.email}: ${error.message}`);
+  return client;
+}
+
+/**
+ * Serves the next requests with the user's real session. `mockUser` serves them with the
+ * service role, which may not execute a function that is granted to `authenticated` only.
+ */
+export async function mockSignedInUser(user: { email: string; password?: string }): Promise<void> {
+  const client = await signInClient(user);
+  vi.mocked(supabaseModule.createClient).mockImplementation(() => Promise.resolve(client));
+}
+
 // ============================================================
 // Auth Mocking
 // Combines mocked getUser() with real Supabase DB operations (app_metadata uses account_type)

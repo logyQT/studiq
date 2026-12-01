@@ -475,16 +475,16 @@ export class QuestionService {
     if (!question || (Array.isArray(question) && question.length === 0))
       return failure('FORBIDDEN');
     if (data.answers) {
-      await supabase.from('question_options').delete().eq('question_id', id);
-      if (data.answers.length > 0) {
-        const answersToInsert = data.answers.map((a) => ({
-          question_id: id,
+      // One function, one transaction: a failed write keeps the old options (#1647).
+      const { error: optionsError } = await supabase.rpc('replace_question_options', {
+        p_question_id: id,
+        p_options: data.answers.map((a) => ({
           content: a.content,
           is_correct: a.isCorrect,
           order_index: a.orderIndex,
-        }));
-        await supabase.from('question_options').insert(answersToInsert);
-      }
+        })),
+      });
+      if (optionsError) return toDbFailure(optionsError);
     }
 
     if (data.bankId !== undefined) {

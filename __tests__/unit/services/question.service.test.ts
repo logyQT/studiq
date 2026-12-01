@@ -655,12 +655,9 @@ describe('QuestionService', () => {
 
     it('clears options when converting a question to open', async () => {
       const updated = { id: 'q-1', content: 'Updated', type: 'open' };
-      const optionsChain = chain(null);
-
+      mock.rpc.mockResolvedValue({ data: null, error: null });
       mock.from.mockReturnValueOnce(chain(CURRENT));
-      mock.from.mockReturnValueOnce(chain(updated));
-      mock.from.mockReturnValueOnce(optionsChain);
-      mock.from.mockReturnValueOnce(chain(updated));
+      mock.from.mockReturnValue(chain(updated));
 
       const result = await service.update(
         'q-1',
@@ -669,32 +666,77 @@ describe('QuestionService', () => {
       );
 
       expect(result.success).toBe(true);
-      expect(mock.from).toHaveBeenCalledWith('question_options');
-      expect(optionsChain.delete).toHaveBeenCalled();
-      expect(optionsChain.insert).not.toHaveBeenCalled();
+      expect(mock.rpc).toHaveBeenCalledWith('replace_question_options', {
+        p_question_id: 'q-1',
+        p_options: [],
+      });
     });
 
-    it('updates question with answers replacement', async () => {
-      const updated = { id: 'q-1', content: 'Updated' };
-
+    it('replaces the answers with one database function call (#1647)', async () => {
+      const row = chain({ id: 'q-1', content: 'Updated' });
+      mock.rpc.mockResolvedValue({ data: null, error: null });
       mock.from.mockReturnValueOnce(chain(CURRENT));
-      mock.from.mockReturnValueOnce(chain(updated));
-      mock.from.mockReturnValueOnce(chain(null));
-      mock.from.mockReturnValueOnce(chain(null));
-      mock.from.mockReturnValueOnce(chain(updated));
+      mock.from.mockReturnValue(row);
+
+      const result = await service.update(
+        'q-1',
+        {
+          content: 'Updated',
+          answers: [
+            { content: 'A1', isCorrect: true, orderIndex: 0 },
+            { content: 'A2', isCorrect: false, orderIndex: 1 },
+          ],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(mock.rpc.mock.calls).toEqual([
+        [
+          'replace_question_options',
+          {
+            p_question_id: 'q-1',
+            p_options: [
+              { content: 'A1', is_correct: true, order_index: 0 },
+              { content: 'A2', is_correct: false, order_index: 1 },
+            ],
+          },
+        ],
+      ]);
+      // A delete or an insert of its own would run outside the transaction of the function.
+      expect(row.delete).not.toHaveBeenCalled();
+      expect(row.insert).not.toHaveBeenCalled();
+    });
+
+    it('fails the update and writes nothing more when the replacement fails (#1647)', async () => {
+      mock.rpc.mockResolvedValue({ data: null, error: { code: 'XX000', message: 'refused' } });
+      mock.from.mockReturnValueOnce(chain(CURRENT));
+      mock.from.mockReturnValue(chain({ id: 'q-1' }));
 
       const result = await service.update(
         'q-1',
         {
           content: 'Updated',
           answers: [{ content: 'A1', isCorrect: true, orderIndex: 0 }],
+          bankId: 'bank-1',
         },
         ctx,
       );
 
+      expect(result).toMatchObject({ success: false, error: 'INTERNAL_SERVER' });
+      // The stored item and the column update: no bank move and no read after the failure.
+      expect(mock.from).toHaveBeenCalledTimes(2);
+    });
+
+    it('leaves the answers alone when the patch has none (#1647)', async () => {
+      mock.rpc.mockResolvedValue({ data: null, error: null });
+      mock.from.mockReturnValueOnce(chain(CURRENT));
+      mock.from.mockReturnValue(chain({ id: 'q-1', content: 'Updated' }));
+
+      const result = await service.update('q-1', { content: 'Updated' }, ctx);
+
       expect(result.success).toBe(true);
-      expect(result.data).toBeDefined();
-      expect(mock.from).toHaveBeenCalledWith('question_options');
+      expect(mock.rpc).not.toHaveBeenCalled();
     });
 
     it('does not filter by organization_id when there is no active org (#148)', async () => {
