@@ -3534,7 +3534,7 @@
   },
   "AppQuizReviewPage": {
     "title": "Wyniki testu",
-    "back": "Wróć do nauki",
+    "back": "Wróć do testów",
     "loading": "Ładowanie…",
     "load_failed": "Nie udało się wczytać testu",
     "score_percent": "Wynik: {percentage}%",
