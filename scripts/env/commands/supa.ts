@@ -109,9 +109,10 @@ function commandWords(args: string[]): string[] {
 }
 
 /**
- * Every `--stack <value>` / `--stack=<value>`. That is the only stack selector
- * 3.3.0 accepts on these commands; `--stack-id` is gone, so the guard does not
- * read it and forwards it to the CLI, which answers `UnrecognizedOption`.
+ * Every `--stack <value>` / `--stack=<value>` — the only stack selector 3.3.0
+ * accepts on these commands. `--stack-id` selects nothing, so this reader skips
+ * it: `hasStackIdFlag` refuses a start or stop that still carries it, and a
+ * read-only command forwards it, where the CLI answers `UnrecognizedOption`.
  */
 function stackScopes(args: string[]): string[] {
   const scopes: string[] = [];
