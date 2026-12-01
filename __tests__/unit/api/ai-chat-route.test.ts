@@ -29,10 +29,17 @@ vi.mock('@studiq/server/lib/rate-limiter', () => ({
 }));
 
 let capturedOnFinish: ((result: unknown) => Promise<void> | void) | undefined;
+let capturedOnStepFinish: ((step: unknown) => void) | undefined;
 let capturedStoreAtCallTime: unknown;
 let capturedStreamOptions: unknown;
-const streamTextMock = vi.fn((config: { onFinish?: (result: unknown) => Promise<void> | void }) => {
+interface CapturedCallbacks {
+  onFinish?: (result: unknown) => Promise<void> | void;
+  onStepFinish?: (step: unknown) => void;
+}
+
+const streamTextMock = vi.fn((config: CapturedCallbacks) => {
   capturedOnFinish = config.onFinish;
+  capturedOnStepFinish = config.onStepFinish;
   capturedStoreAtCallTime = conversationStorage.getStore();
   return {
     toUIMessageStreamResponse: (options?: unknown) => {
@@ -45,13 +52,18 @@ vi.mock('ai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ai')>();
   return {
     ...actual,
-    streamText: (config: { onFinish?: (result: unknown) => Promise<void> | void }) =>
-      streamTextMock(config),
+    streamText: (config: CapturedCallbacks) => streamTextMock(config),
     convertToModelMessages: vi.fn().mockResolvedValue([]),
   };
 });
 
 vi.mock('@studiq/server/lib/trace-queue', () => ({ enqueueTrace: vi.fn() }));
+
+const warnMock = vi.fn<(message: string, attributes?: Record<string, unknown>) => void>();
+vi.mock('@studiq/server/lib/log', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@studiq/server/lib/log')>()),
+  warn: (message: string, attributes?: Record<string, unknown>) => warnMock(message, attributes),
+}));
 
 let mockCtx: Record<string, unknown>;
 vi.mock('@studiq/server/lib/with-auth', () => ({
@@ -71,6 +83,7 @@ vi.mock('@studiq/server/lib/with-auth', () => ({
   },
 }));
 
+import { providerName } from '@studiq/server/ai/model';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { POST } from '@/app/(backend)/api/v1/ai/chat/route';
 
@@ -260,5 +273,82 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
       }),
     ).resolves.toBeUndefined();
     expect(trackTokenUsageMock).toHaveBeenCalledWith(mockCtx, 1, 2);
+  });
+});
+
+describe('POST /api/v1/ai/chat — a step without token usage (#1213)', () => {
+  const MESSAGE = 'POST /api/v1/ai/chat: a model step reported no token usage';
+  const CONTENT = 'private-conversation-text';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capturedOnStepFinish = undefined;
+    mockCtx = { userId: 'user-1', accountType: 'student', activeOrgId: null };
+    requireEntitlementMock.mockResolvedValue(undefined);
+    rateLimitCheckMock.mockReturnValue({ allowed: true });
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+  });
+
+  /** One finished step that carries conversation text everywhere a step can hold it. */
+  async function finishStep(usage: Record<string, number | undefined>, messageId = 'chat-1') {
+    await POST(
+      jsonRequest({
+        messages: [{ id: messageId, role: 'user', parts: [{ type: 'text', text: CONTENT }] }],
+      }),
+    );
+    if (!capturedOnStepFinish) throw new Error('the route passed no onStepFinish');
+    capturedOnStepFinish({
+      stepNumber: 2,
+      finishReason: 'tool-calls',
+      usage,
+      text: CONTENT,
+      reasoningText: CONTENT,
+      toolCalls: [{ toolName: 'ask_user', input: { question: CONTENT } }],
+    });
+  }
+
+  it('warns when a step reports neither token count', async () => {
+    await finishStep({ inputTokens: undefined, outputTokens: undefined });
+
+    expect(warnMock.mock.calls).toEqual([
+      [
+        MESSAGE,
+        {
+          conversationId: 'chat-1',
+          provider: providerName,
+          stepNumber: 2,
+          finishReason: 'tool-calls',
+        },
+      ],
+    ]);
+  });
+
+  it.each([
+    { inputTokens: 12, outputTokens: undefined },
+    { inputTokens: undefined, outputTokens: 7 },
+  ])('warns when one token count is missing: %o', async (usage) => {
+    await finishStep(usage);
+
+    expect(warnMock).toHaveBeenCalledOnce();
+  });
+
+  it('does not warn when a step reports both counts', async () => {
+    await finishStep({ inputTokens: 12, outputTokens: 7 });
+
+    expect(warnMock).not.toHaveBeenCalled();
+  });
+
+  it('does not warn when the provider reports zero tokens', async () => {
+    await finishStep({ inputTokens: 0, outputTokens: 0 });
+
+    expect(warnMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps conversation text out of the warning, also through the client message id', async () => {
+    await finishStep({}, `${CONTENT} with spaces\nand a new line`);
+
+    expect(warnMock).toHaveBeenCalledOnce();
+    expect(JSON.stringify(warnMock.mock.calls)).not.toContain(CONTENT);
+    expect(warnMock.mock.calls[0]?.[1]?.conversationId).toMatch(/^studiq-[0-9a-f]{8}$/);
   });
 });
