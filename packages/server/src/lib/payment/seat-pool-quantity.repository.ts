@@ -69,10 +69,12 @@ export type SetPendingQuantityOutcome = 'applied' | 'below_assigned' | 'missing'
 /**
  * What `apply_seat_pool_tier` did. `taken` means another pool of the
  * organization already holds the target key, so the rekey was refused and
- * nothing was written; `stale` lost the generation fence; `missing` means the
- * pool row is gone. All three leave both rows untouched.
+ * nothing was written; `quantity_mismatch` means the caller's paid count
+ * differs from the pool's total, which a tier move never changes, so both rows
+ * keep their values; `stale` lost the generation fence; `missing` means the
+ * pool row is gone. None of them writes either row.
  */
-export type ApplyTierOutcome = 'applied' | 'stale' | 'taken' | 'missing';
+export type ApplyTierOutcome = 'applied' | 'stale' | 'taken' | 'missing' | 'quantity_mismatch';
 
 const TOTAL_FLOOR_CONSTRAINT = 'org_seat_pools_total_not_below_assigned';
 
@@ -360,7 +362,13 @@ export class SupabaseSeatPoolQuantityRepository implements SeatPoolQuantityRepos
     // The statement rolls back whole on the check or the unique key, so both
     // rows keep the values the caller read.
     if (error) return toDbFailure(error);
-    if (data === 'applied' || data === 'stale' || data === 'taken' || data === 'missing') {
+    if (
+      data === 'applied' ||
+      data === 'stale' ||
+      data === 'taken' ||
+      data === 'missing' ||
+      data === 'quantity_mismatch'
+    ) {
       return success(data);
     }
     return failure('INTERNAL_SERVER');

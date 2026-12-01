@@ -2039,7 +2039,12 @@ describe('StripeWebhookService', () => {
       expect(result).toMatchObject({ success: true, data: { received: true } });
       expect(harness.client.subscriptions.update).toHaveBeenCalledWith(
         'sub_1',
-        { items: [{ id: 'si_pool', price: 'price_ai_pro' }], proration_behavior: 'none' },
+        {
+          // The paid count rides the price update: an omitted quantity would
+          // reset a 3-seat pool to one seat.
+          items: [{ id: 'si_pool', price: 'price_ai_pro', quantity: 3 }],
+          proration_behavior: 'none',
+        },
         { idempotencyKey: 'pool-tier-apply:cs_1' },
       );
       expect(harness.quantities.applySeatPoolTier).toHaveBeenCalledWith({
@@ -2126,6 +2131,30 @@ describe('StripeWebhookService', () => {
       expect(harness.client.refunds.create).not.toHaveBeenCalled();
       // The provider is at the target, so the session still marks applied.
       expect(harness.repository.markPlanChangeApplied).toHaveBeenCalledWith('sub_1', 'cs_1');
+    });
+
+    it('logs a paid-count mismatch, keeps the money and leaves the pending tier', async () => {
+      const harness = createHarness();
+      arrangeTierReads(harness);
+      vi.mocked(harness.client.subscriptions.retrieve)
+        .mockResolvedValueOnce(poolSubscription())
+        .mockResolvedValueOnce(tierTargetSubscription());
+      vi.mocked(harness.quantities.applySeatPoolTier).mockResolvedValueOnce(
+        success('quantity_mismatch'),
+      );
+
+      const result = await sign(harness, makeEvent('checkout.session.completed', tierSession()));
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(consoleError).toHaveBeenCalledWith(
+        expect.stringContaining('billing.pool_tier_quantity_mismatch'),
+      );
+      // The provider is at the target and the money is recorded; a refund would
+      // give away a live tier, and support resolves the drift.
+      expect(harness.client.refunds.create).not.toHaveBeenCalled();
+      expect(harness.repository.markPlanChangeApplied).toHaveBeenCalledWith('sub_1', 'cs_1');
+      // The pool did not move, so the marker that names the target must stay.
+      expect(harness.quantities.clearPendingPlanKeyIfApplied).not.toHaveBeenCalled();
     });
 
     it('retries a stale local write once on the fresh generation', async () => {
@@ -2227,6 +2256,40 @@ describe('StripeWebhookService', () => {
       });
       expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
     });
+
+    it('ignores a paid-count mismatch on the sync path and never creates a second row', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(quantityMirror()),
+      );
+      vi.mocked(harness.repository.findSeatPoolPlanKey).mockResolvedValueOnce(success('ai_lite'));
+      const moved = poolSubscription({
+        items: {
+          data: [
+            {
+              id: 'si_pool',
+              current_period_start: 1_700_000_000,
+              current_period_end: 1_702_592_000,
+              price: { id: 'price_ai_pro' },
+              quantity: 2,
+            },
+          ],
+        },
+      });
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(moved);
+      vi.mocked(harness.quantities.applySeatPoolTier).mockResolvedValueOnce(
+        success('quantity_mismatch'),
+      );
+
+      const result = await sign(harness, makeEvent('customer.subscription.updated', moved));
+
+      expect(result).toEqual({ success: true, data: { received: true, ignored: true } });
+      expect(consoleError).toHaveBeenCalledWith(
+        expect.stringContaining('billing.pool_tier_quantity_mismatch'),
+      );
+      // The pool keeps its key and its total; a second row is never the answer.
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+    });
   });
 
   describe('plan upgrade completion (#1610)', () => {
@@ -2265,7 +2328,7 @@ describe('StripeWebhookService', () => {
       // charge it a second time, and an anchor would start a new period.
       expect(harness.client.subscriptions.update).toHaveBeenCalledWith(
         'sub_1',
-        { items: [{ id: 'si_1', price: 'price_pro' }], proration_behavior: 'none' },
+        { items: [{ id: 'si_1', price: 'price_pro', quantity: 1 }], proration_behavior: 'none' },
         { idempotencyKey: 'plan-change-apply:cs_1' },
       );
       const [updateParams] = firstCall(vi.mocked(harness.client.subscriptions.update));

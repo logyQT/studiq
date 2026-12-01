@@ -952,7 +952,7 @@ describe('StripePaymentGateway', () => {
         customer: 'cus_1',
         subscription: 'sub_1',
         subscription_details: {
-          items: [{ id: 'si_1', price: 'price_pro' }],
+          items: [{ id: 'si_1', price: 'price_pro', quantity: 1 }],
           proration_behavior: 'always_invoice',
           cancel_at_period_end: false,
         },
@@ -1540,7 +1540,7 @@ describe('StripePaymentGateway', () => {
         customer: 'cus_1',
         subscription: 'sub_1',
         subscription_details: {
-          items: [{ id: 'si_1', price: 'price_pro' }],
+          items: [{ id: 'si_1', price: 'price_pro', quantity: 1 }],
           proration_behavior: 'always_invoice',
           cancel_at_period_end: false,
         },
@@ -1575,7 +1575,7 @@ describe('StripePaymentGateway', () => {
         customer: 'cus_1',
         subscription: 'sub_1',
         subscription_details: {
-          items: [{ id: 'si_1', price: 'price_pro' }],
+          items: [{ id: 'si_1', price: 'price_pro', quantity: 1 }],
           proration_behavior: 'always_invoice',
         },
       });
@@ -1645,7 +1645,7 @@ describe('StripePaymentGateway', () => {
       expect(client.invoices.createPreview).toHaveBeenCalledWith(
         expect.objectContaining({
           subscription_details: {
-            items: [{ id: 'si_1', price: 'price_pro' }],
+            items: [{ id: 'si_1', price: 'price_pro', quantity: 1 }],
             proration_behavior: 'always_invoice',
             cancel_at_period_end: false,
           },

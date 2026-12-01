@@ -545,7 +545,9 @@ export class StripePaymentGateway implements PaymentGateway {
       customer: input.customerId,
       subscription: input.subscriptionId,
       subscription_details: {
-        items: [{ id: item.id, price: input.targetPriceId }],
+        // The quantity keeps the preview's per-seat price: an omitted quantity
+        // previews one seat, not the pool's paid count.
+        items: [{ id: item.id, price: input.targetPriceId, quantity: item.quantity ?? 1 }],
         proration_behavior: 'always_invoice',
         // A schedule owns the cancellation behaviour; sending the flag makes
         // Stripe reject the whole preview. The completion releases the schedule

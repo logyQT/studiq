@@ -14,6 +14,8 @@
 --   * `missing`: the pool row no longer exists;
 --   * `taken`: another pool of the organization already holds the target key,
 --     so the `(organization_id, plan_key)` unique key would collide;
+--   * `quantity_mismatch`: the caller's paid count differs from the pool's
+--     total, which a tier move never changes, so both rows keep their values;
 --   * `stale`: a webhook wrote a newer mirror snapshot while the change was in
 --     flight, so nothing is written;
 --   * `applied`: the mirror and the pool now name the target tier.
@@ -39,12 +41,13 @@ as $$
 declare
   v_pool_id uuid;
   v_organization_id uuid;
+  v_total integer;
   v_mirror_id text;
 begin
   -- The pool row lock serialises two tier moves of the same pool and the
   -- assignment trigger's capacity check.
-  select id, organization_id
-    into v_pool_id, v_organization_id
+  select id, organization_id, total
+    into v_pool_id, v_organization_id, v_total
   from public.org_seat_pools
   where id = p_pool_id
   for update;
@@ -74,6 +77,13 @@ begin
       and id <> p_pool_id
   ) then
     return 'taken';
+  end if;
+
+  -- A tier move never changes the paid count. A provider quantity that
+  -- disagrees with the pool total is drift, not a move, so answer it before any
+  -- write and let the caller log it for support.
+  if p_total <> v_total then
+    return 'quantity_mismatch';
   end if;
 
   -- The mirror moves only while it still carries the generation the caller
@@ -114,10 +124,10 @@ grant execute on function public.apply_seat_pool_tier(uuid, text, bigint, text, 
   to service_role;
 
 -- ==========================================================
--- Closing guard (R26): the shape, the lock, the fence, the collision answer and
--- the grant cannot drift. Behaviour — both rows rekey, a stale generation and a
--- taken target write nothing — lives in
--- `__tests__/integration/seat-pool-tier.test.ts`.
+-- Closing guard (R26): the shape, the lock, the fence, the collision answer, the
+-- paid-count guard and the grant cannot drift. Behaviour — both rows rekey, a
+-- stale generation, a taken target and a paid-count mismatch write nothing —
+-- lives in `__tests__/integration/seat-pool-tier.test.ts`.
 -- ==========================================================
 do $$
 declare
@@ -163,6 +173,9 @@ begin
   end if;
   if position('''taken''' in v_definition) = 0 then
     raise exception 'apply_seat_pool_tier lost its target-tier collision answer';
+  end if;
+  if position('''quantity_mismatch''' in v_definition) = 0 then
+    raise exception 'apply_seat_pool_tier lost its paid-count mismatch guard';
   end if;
 
   if has_function_privilege(

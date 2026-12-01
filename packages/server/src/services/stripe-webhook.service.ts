@@ -1115,6 +1115,22 @@ export class StripeWebhookService {
           return { ignored: false, poolApplied: true };
         }
 
+        if (applied.data === 'quantity_mismatch') {
+          // A tier move never changes the paid count, so the provider quantity
+          // and the pool total must agree. They do not, and the write kept both
+          // rows as they were. The provider is at the target and the money is
+          // recorded, so support resolves the drift instead of a refund.
+          logError('billing.pool_tier_quantity_mismatch', {
+            eventId: input.eventId,
+            sessionId: session.id,
+            subscriptionId,
+            poolId,
+            targetPlanKey,
+            providerQuantity: total,
+          });
+          return { ignored: false, poolApplied: true };
+        }
+
         // A scheduled move ends here when the provider reports its target: the
         // marker is display-only and must not outlive the tier it named.
         const cleared = await this.quantities.clearPendingPlanKeyIfApplied(
@@ -1341,7 +1357,16 @@ export class StripeWebhookService {
           await this.client.subscriptions.update(
             subscriptionId,
             {
-              items: [{ id: item.id, price: metadata.targetPriceId }],
+              // A price update without the quantity resets the item to one seat
+              // (Stripe's default), which would shrink a paid pool. A plan item
+              // carries one seat; a pool item carries the paid count.
+              items: [
+                {
+                  id: item.id,
+                  price: metadata.targetPriceId,
+                  quantity: item.quantity ?? 1,
+                },
+              ],
               proration_behavior: 'none',
               // A paid change resumes a subscription that was scheduled to
               // cancel, exactly as the confirmed change would have.
@@ -2341,6 +2366,21 @@ export class StripeWebhookService {
           return { ignored: true };
         }
         if (rekeyed.data === 'missing') throw new Error('seat pool tier write failed');
+        if (rekeyed.data === 'quantity_mismatch') {
+          // The mirror bills a seat count the pool row does not hold. A tier
+          // move never changes the paid count, so a snapshot carrying both a new
+          // key and a new count is provider/base drift. The write kept both rows
+          // as they were; support resolves it, and a second row is never the
+          // answer.
+          logError('billing.pool_tier_quantity_mismatch', {
+            eventId: input.eventId,
+            subscriptionId: subscription.id,
+            licencePoolId: poolId,
+            targetPlanKey: planKey,
+            providerQuantity: quantity,
+          });
+          return { ignored: true };
+        }
         if (rekeyed.data === 'stale') throw new Error('seat pool tier fence lost');
       } else {
         const pool = await this.repository.upsertSeatPool({
