@@ -2922,6 +2922,7 @@
     "next_page": "Następna strona",
     "no_results_subject": "pytań",
     "create_flashcard_title": "Utwórz fiszkę z tego pytania",
+    "duplicate_title": "Duplikuj",
     "study_title": "Ucz się z tego pytania"
   },
   "HeldNotice": {
@@ -3047,7 +3048,10 @@
     "updated": "Pytanie zaktualizowane",
     "deleted": "Pytanie usunięte",
     "save_failed": "Nie udało się zapisać pytania",
-    "delete_failed": "Nie udało się usunąć pytania"
+    "delete_failed": "Nie udało się usunąć pytania",
+    "copy_label": "(kopia)",
+    "duplicated": "Utworzono kopię. Zmień, co ma się różnić, i zapisz.",
+    "duplicate_failed": "Nie udało się zduplikować pytania"
   },
   "AccountPage": {
     "title": "Konto",

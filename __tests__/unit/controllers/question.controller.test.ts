@@ -1,6 +1,7 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 import { QuestionController } from '@studiq/server/controllers/question.controller';
+import { COPY_LABEL_MAX_LENGTH } from '@studiq/server/lib/question-copy';
 import type { ControllerResponse } from '@studiq/server/lib/controller-response';
 import { failure, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -41,6 +42,7 @@ function createMockQuestionService() {
     delete: vi.fn(),
     exposureLedger: vi.fn(),
     studyReveal: vi.fn(),
+    duplicate: vi.fn(),
   });
 }
 
@@ -343,6 +345,82 @@ describe('QuestionController', () => {
         permissionScopes: { 'question_bank.update': 'organization' },
       });
       expect(response).toEqual({ success: true, statusCode: 200, data: [] });
+    });
+  });
+
+  describe('duplicate (#1357)', () => {
+    const inOrg = { ...mockCtx, activeOrgId: 'org-1', orgRoleId: 'role-1' };
+    const copy = { id: 'q-copy' };
+
+    it('answers 201 with the copy', async () => {
+      mockService.duplicate.mockResolvedValueOnce(success(copy));
+
+      const response = await controller.duplicate('q-1', { label: '(kopia)' }, mockCtx);
+
+      expect(response).toEqual({ success: true, statusCode: 201, data: copy });
+      expect(mockService.duplicate).toHaveBeenCalledWith('q-1', { label: '(kopia)' }, mockCtx);
+    });
+
+    it.each([null, undefined, {}])(
+      'treats the body %j as a request with no label',
+      async (body) => {
+        mockService.duplicate.mockResolvedValueOnce(success(copy));
+
+        await controller.duplicate('q-1', body, mockCtx);
+
+        expect(mockService.duplicate).toHaveBeenCalledWith('q-1', {}, mockCtx);
+      },
+    );
+
+    it('trims the label', async () => {
+      mockService.duplicate.mockResolvedValueOnce(success(copy));
+
+      await controller.duplicate('q-1', { label: '  (copy)  ' }, mockCtx);
+
+      expect(mockService.duplicate).toHaveBeenCalledWith('q-1', { label: '(copy)' }, mockCtx);
+    });
+
+    it.each([
+      ['empty', { label: '' }],
+      ['only spaces', { label: '   ' }],
+      ['too long', { label: 'x'.repeat(COPY_LABEL_MAX_LENGTH + 1) }],
+      ['not text', { label: 5 }],
+    ])('answers 422 for a label that is %s, and calls nothing', async (_name, body) => {
+      const response = await controller.duplicate('q-1', body, mockCtx);
+
+      expect(response).toMatchObject({
+        success: false,
+        statusCode: 422,
+        error: 'UNPROCESSABLE_ENTITY',
+      });
+      expect(mockService.duplicate).not.toHaveBeenCalled();
+    });
+
+    it('accepts a label of the longest length', async () => {
+      const label = 'x'.repeat(COPY_LABEL_MAX_LENGTH);
+      mockService.duplicate.mockResolvedValueOnce(success(copy));
+
+      await controller.duplicate('q-1', { label }, mockCtx);
+
+      expect(mockService.duplicate).toHaveBeenCalledWith('q-1', { label }, mockCtx);
+    });
+
+    it('is refused for a caller in an organisation without question.create', async () => {
+      await expect(
+        controller.duplicate('q-1', {}, { ...inOrg, permissionScopes: {} }),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(mockService.duplicate).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['NOT_FOUND', 404],
+      ['FORBIDDEN', 403],
+    ] as const)('maps the service failure %s to %d', async (error, statusCode) => {
+      mockService.duplicate.mockResolvedValueOnce(failure(error));
+
+      const response = await controller.duplicate('q-1', {}, mockCtx);
+
+      expect(response).toEqual({ success: false, statusCode, error });
     });
   });
 

@@ -41,6 +41,15 @@ function request(method: string, body?: unknown) {
 const context = { params: Promise.resolve({ id: 'group-9' }) };
 const ok = () => Promise.resolve({ success: true as const, statusCode: 200 });
 
+/** Runs a route that declares an optional body, and answers the controller that it called. */
+async function readOptional(body?: string) {
+  const controller = vi.fn(ok);
+  await authedRoute(({ json }) => [json], controller, { readsBody: 'optional' })(
+    new NextRequest(BASE, { method: 'POST', ...(body === undefined ? {} : { body }) }),
+  );
+  return controller;
+}
+
 describe('authedRoute', () => {
   beforeEach(() => {
     authed.mockClear();
@@ -79,6 +88,30 @@ describe('authedRoute', () => {
     );
 
     expect(controller).toHaveBeenCalledWith(expect.anything(), { name: 'Grupa C' });
+  });
+
+  describe("a body that is 'optional' (#1357)", () => {
+    it('parses a body that is there', async () => {
+      expect(await readOptional('{"label":"(copy)"}')).toHaveBeenCalledWith(expect.anything(), {
+        label: '(copy)',
+      });
+    });
+
+    it('reads an empty stream as null, not as a 400', async () => {
+      expect(await readOptional()).toHaveBeenCalledWith(expect.anything(), null);
+    });
+
+    it('reads a body that is not JSON as null, and the controller answers', async () => {
+      expect(await readOptional('not json')).toHaveBeenCalledWith(expect.anything(), null);
+    });
+
+    it('still throws on an empty stream when the body is required', async () => {
+      await expect(
+        authedRoute(({ json }) => [json], vi.fn(ok), { readsBody: true })(
+          new NextRequest(BASE, { method: 'POST' }),
+        ),
+      ).rejects.toThrow();
+    });
   });
 
   it('shapes a controller success with the envelope', async () => {

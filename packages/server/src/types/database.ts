@@ -2805,6 +2805,10 @@ export type Database = {
         Args: { p_actor: string; p_key: string; p_org: string; p_scope: string };
         Returns: boolean;
       };
+      create_question_with_options: {
+        Args: { p_options: Json; p_question: Json; p_topic_ids: string[] };
+        Returns: string;
+      };
       get_accessible_flashcard_decks: {
         Args: { p_deck_id?: string; p_org_id?: string; p_user_id: string };
         Returns: {
