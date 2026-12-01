@@ -1,10 +1,11 @@
 # Learning and assessment: the exposure model
 
-**Status:** v6 — **implemented**. Phases 1–6 shipped on `main`; phase 6 (study surface) ships as the
-bank detail's study sheet (2026-11-30). v6 amends decision (g), R8 and R9: exposure is recorded and
-reported, **exclusion is opt-in per assessment** (2026-11-16, see "Model amendment"). This document
-stays normative for behaviour, contracts and rules; the phase issues and their merge commits carry
-the implementation record, and the "Phased build" section below names what landed.
+**Status:** v6 — **implemented**. Phases 1–5 shipped on `main` (2026-11-16); phase 6 (study
+surface) ships with #1175 as the bank detail's study sheet (2026-11-30). v6 amends decision (g), R8
+and R9: exposure is recorded and reported, **exclusion is opt-in per assessment** (2026-11-16, see
+"Model amendment"). This document stays normative for behaviour, contracts and rules; the phase
+issues and their merge commits carry the implementation record, and the "Phased build" section
+below names what landed.
 **Related:** #678 (closed — its framing is superseded by this model), #1165 (the concrete database
 leak, phase 1), epic #1169.
 
@@ -99,7 +100,7 @@ not in shelves. Bank names such as "8A — learning" remain a convenience, never
    attempt rules, fresh-sample retakes and per-attempt review.
 2. **The ledger is defined by what the student sees, not by a screen we have not built.** Today the
    only key render is the post-submission review (practice quizzes are generated and deliver feedback
-   in that review), so phase 2 writes exposure events there; a future study/practice surface writes
+   in that review), so phase 2 writes exposure events there; the bank detail's study sheet writes
    the same event. Phase 3 adds eligibility, `taughtItem` and fairness reporting.
 3. **`ungraded` is expressible**: `score: {earned, possible} | null`, per-item `correct: boolean |
 null` with `graded: boolean`, and an explicit `ungradedCount`. `correct: boolean` alone could not
@@ -604,8 +605,12 @@ shippable PR sequence within the 400-line budget, and 1 → 2 → 3 is a real de
    service-role reader only after the caller's own read of the row succeeded, and writes one
    exposure event per (student, item) at the first reveal; a sealed or `deleted` item answers `404`,
    and an item with no artefact writes nothing. The event excludes the item from a graded sample
-   only under `unseen_only`, where `taughtItem` stays the way back in.
-   **Shipped:** #1175 (2026-11-30).
+   only under `unseen_only`, where `taughtItem` stays the way back in. The boundary is the caller's
+   own RLS read of the row plus the seal and `deleted` checks — wider than `getById`'s
+   `accessibleFilter`, by design: a bank the caller can open is the study set. A caller who already
+   holds the item's key (its author, or staff whose `question_bank.update` scope reaches it) gets
+   the artefact but writes no event, because the ledger means a student saw a key they did not own.
+   **Ships with #1175.**
 
 ## Residual risk
 

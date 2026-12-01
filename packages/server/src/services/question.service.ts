@@ -6,6 +6,7 @@ import { applyAccessFilter } from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
 import {
   canReadQuestionKey,
+  carriesAnswerKey,
   readQuestionKeys,
   type QuestionKeyResource,
   withAnswerKey,
@@ -343,7 +344,7 @@ export class QuestionService {
 
     const { data: question, error } = await supabase
       .from('questions')
-      .select('id, type, status, created_by, organization_id')
+      .select('id, type, created_by, organization_id')
       .eq('id', id)
       .neq('status', 'deleted')
       .maybeSingle();
@@ -362,13 +363,17 @@ export class QuestionService {
       correctOptionIds: input.includeKey === true ? (key?.correctOptionIds ?? []) : [],
     };
 
-    // R8: the event stands for a key render, not for opening a sheet. An empty reveal burns
-    // nothing, and the upsert keeps a second reveal of the same (student, item) a no-op.
-    const rendersKey =
-      reveal.explanation !== null ||
-      reveal.modelAnswer !== null ||
-      reveal.correctOptionIds.length > 0;
-    if (rendersKey) {
+    // R8: the event stands for a key render, not for opening a sheet. Only what this response
+    // actually returns counts, so an empty explanation (or a key not asked for yet) burns nothing.
+    // A caller who already holds the key — the item's author, or staff whose `question_bank.update`
+    // scope reaches it — is not a student seeing it for the first time, so their reveal records
+    // nothing either.
+    const rendersKey = carriesAnswerKey({
+      explanation: reveal.explanation,
+      modelAnswer: reveal.modelAnswer,
+      correctOptionIds: reveal.correctOptionIds,
+    });
+    if (rendersKey && !canReadQuestionKey(ctx, question)) {
       const exposure = await recordExposure({ studentId: ctx.userId, questionIds: [question.id] });
       if (isFailure(exposure)) return exposure;
     }

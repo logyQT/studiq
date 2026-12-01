@@ -2922,7 +2922,8 @@
     "model_answer": "Przykładowa odpowiedź",
     "no_explanation": "To pytanie nie ma jeszcze wyjaśnienia.",
     "correct_answer": "Poprawna odpowiedź",
-    "reveal_failed": "Nie udało się wczytać odpowiedzi. Spróbuj ponownie."
+    "reveal_failed": "Nie udało się wczytać odpowiedzi. Spróbuj ponownie.",
+    "reveal_unavailable": "To pytanie nie jest dostępne do nauki."
   },
   "QuestionReports": {
     "common_loading": "Ładowanie...",

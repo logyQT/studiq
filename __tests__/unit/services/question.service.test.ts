@@ -67,10 +67,13 @@ vi.mock('@studiq/server/services/limits', () => ({
  */
 const sealState = vi.hoisted(() => ({
   seal: { ids: new Set<string>(), bankId: new Map<string, string | null>(), closesAt: new Map() },
+  failure: null as null | { success: false; error: 'INTERNAL_SERVER' },
 }));
 vi.mock('@studiq/server/lib/question-seal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@studiq/server/lib/question-seal')>()),
-  sealFor: vi.fn(() => Promise.resolve({ success: true, data: sealState.seal })),
+  sealFor: vi.fn(() =>
+    Promise.resolve(sealState.failure ?? { success: true, data: sealState.seal }),
+  ),
 }));
 
 type QueryResult = { data: unknown; error: unknown; count?: number };
@@ -139,10 +142,13 @@ describe('QuestionService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
+    keyAccess.canReadQuestionKey.mockReset();
+    keyAccess.canReadQuestionKey.mockReturnValue(false);
     keyAccess.byId.clear();
     sealState.seal.ids = new Set();
     sealState.seal.bankId = new Map();
     sealState.seal.closesAt = new Map();
+    sealState.failure = null;
   });
 
   describe('sealed items', () => {
@@ -872,13 +878,45 @@ describe('QuestionService', () => {
       expect(exposure.recordExposure).not.toHaveBeenCalled();
     });
 
-    it('answers a deleted or missing item with NOT_FOUND', async () => {
+    it('answers a missing row with NOT_FOUND', async () => {
       mock.from.mockReturnValueOnce(chain(null));
 
       const result = await service.studyReveal('q-missing', {}, ctx);
 
       expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(readQuestionKeys).not.toHaveBeenCalled();
       expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('filters a deleted item out of the readable row', async () => {
+      const query = chain(item);
+      mock.from.mockReturnValueOnce(query);
+
+      await service.studyReveal('q-1', {}, ctx);
+
+      expect(query.neq).toHaveBeenCalledWith('status', 'deleted');
+    });
+
+    it('returns a failed seal instead of reading the key', async () => {
+      sealState.failure = { success: false, error: 'INTERNAL_SERVER' };
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+      expect(readQuestionKeys).not.toHaveBeenCalled();
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('returns a failed exposure write instead of a success', async () => {
+      exposure.recordExposure.mockResolvedValueOnce({ success: false, error: 'INTERNAL_SERVER' });
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+      // The key was read, but the caller gets no success without its ledger event.
+      expect(readQuestionKeys).toHaveBeenCalledWith(['q-1']);
     });
 
     it('records no exposure when the item carries no explanation, model answer or key', async () => {
@@ -895,6 +933,25 @@ describe('QuestionService', () => {
         success: true,
         data: { type: 'mcq', explanation: null, modelAnswer: null, correctOptionIds: [] },
       });
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('records no exposure for an empty explanation', async () => {
+      keyAccess.byId.set('q-1', { explanation: '', modelAnswer: '', correctOptionIds: [] });
+      mock.from.mockReturnValueOnce(chain(item));
+
+      await service.studyReveal('q-1', {}, ctx);
+
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('records no exposure when the caller already holds the key', async () => {
+      keyAccess.canReadQuestionKey.mockReturnValue(true);
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result.success).toBe(true);
       expect(exposure.recordExposure).not.toHaveBeenCalled();
     });
 

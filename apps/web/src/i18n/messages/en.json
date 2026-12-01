@@ -2941,7 +2941,8 @@
     "model_answer": "Model answer",
     "no_explanation": "This question has no explanation yet.",
     "correct_answer": "Correct answer",
-    "reveal_failed": "Could not load the answer. Try again."
+    "reveal_failed": "Could not load the answer. Try again.",
+    "reveal_unavailable": "This question is not available to study."
   },
   "QuestionReports": {
     "common_loading": "Loading...",

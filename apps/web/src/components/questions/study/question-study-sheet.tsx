@@ -4,9 +4,10 @@ import type { Question, StudyReveal } from '@studiq/server/models/question.model
 import { Button, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@studiq/ui';
 import { Check } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { apiPost } from '@/lib/api';
+import { ApiError, apiPost } from '@/lib/api';
+import { primaryRevealArtefact } from '@/lib/study-reveal';
 
 interface QuestionStudySheetProps {
   question: Question | null;
@@ -28,33 +29,51 @@ export function QuestionStudySheet({ question, onClose }: QuestionStudySheetProp
   const [reveal, setReveal] = useState<StudyReveal | null>(null);
   const [keyShown, setKeyShown] = useState(false);
   const [pending, setPending] = useState(false);
+  const openIdRef = useRef<string | null>(null);
+  const revealRef = useRef<HTMLDivElement>(null);
 
-  // A different item starts from nothing revealed, and closing drops the previous render.
+  // A different item starts from nothing revealed, and closing drops the previous render. The ref
+  // lets an in-flight response tell whether the sheet still shows the item it asked for.
   useEffect(() => {
+    openIdRef.current = question?.id ?? null;
     setReveal(null);
     setKeyShown(false);
     setPending(false);
   }, [question?.id]);
 
+  // The reveal button unmounts; move focus to what replaced it so keyboard flow continues.
+  useEffect(() => {
+    if (reveal) revealRef.current?.focus();
+  }, [reveal]);
+
   async function requestReveal(includeKey: boolean) {
     if (!question) return;
+    const requestedId = question.id;
     setPending(true);
     try {
-      const result = await apiPost<StudyReveal>(`/api/v1/questions/${question.id}/reveal`, {
+      const result = await apiPost<StudyReveal>(`/api/v1/questions/${requestedId}/reveal`, {
         includeKey,
       });
+      // A late answer for a row the student has left must not render over the current item.
+      if (openIdRef.current !== requestedId) return;
       setReveal(result);
       if (includeKey) setKeyShown(true);
-    } catch {
-      toast.error(t('reveal_failed'));
+    } catch (error) {
+      if (openIdRef.current !== requestedId) return;
+      // A sealed, deleted or unreadable item answers 404 by design: retrying cannot succeed.
+      toast.error(
+        error instanceof ApiError && error.status === 404
+          ? t('reveal_unavailable')
+          : t('reveal_failed'),
+      );
     } finally {
-      setPending(false);
+      if (openIdRef.current === requestedId) setPending(false);
     }
   }
 
   const options = question ? orderedOptions(question) : [];
   const correct = new Set(reveal?.correctOptionIds ?? []);
-  const hasArtefact = !!reveal && (!!reveal.explanation || !!reveal.modelAnswer);
+  const artefact = reveal ? primaryRevealArtefact(reveal) : null;
   // Only a choice item has a key to check; an open item's answer is its model answer.
   const canCheckKey = !!reveal && reveal.type !== 'open';
 
@@ -100,19 +119,16 @@ export function QuestionStudySheet({ question, onClose }: QuestionStudySheetProp
                 {t('show_explanation')}
               </Button>
             ) : (
-              <div className="space-y-3">
-                {reveal.explanation ? (
+              <div ref={revealRef} tabIndex={-1} className="space-y-3 focus:outline-none">
+                {artefact && (
                   <section className="space-y-1">
-                    <h3 className="text-sm font-semibold">{t('explanation')}</h3>
-                    <p className="whitespace-pre-wrap text-sm">{reveal.explanation}</p>
+                    <h3 className="text-sm font-semibold">
+                      {t(artefact.kind === 'explanation' ? 'explanation' : 'model_answer')}
+                    </h3>
+                    <p className="whitespace-pre-wrap text-sm">{artefact.text}</p>
                   </section>
-                ) : reveal.modelAnswer ? (
-                  <section className="space-y-1">
-                    <h3 className="text-sm font-semibold">{t('model_answer')}</h3>
-                    <p className="whitespace-pre-wrap text-sm">{reveal.modelAnswer}</p>
-                  </section>
-                ) : null}
-                {!hasArtefact && correct.size === 0 && (
+                )}
+                {!artefact && correct.size === 0 && (
                   <p className="text-sm text-muted-foreground">{t('no_explanation')}</p>
                 )}
                 {canCheckKey && !keyShown && (
