@@ -146,6 +146,12 @@ export interface Harness {
   writeRegistryEntry(entry: Record<string, unknown>): void;
   writeRawEntry(name: string, entry: unknown): void;
   bunxCalls(): string;
+  /**
+   * The `SUPABASE_STACK` every spawned command received, one entry per
+   * `bunxCalls()` line: `<unset>` when the variable was absent, `<empty>` when
+   * it was set to `''`.
+   */
+  bunxStackSelectors(): string[];
   engineCalls(): string;
   track(closer: () => Promise<void> | void): void;
   cleanup(): Promise<void>;
@@ -168,7 +174,8 @@ export const BUN = (() => {
 
 /**
  * A fake `bunx` stands in for the Supabase CLI so every test is hermetic: it
- * records its arguments, serves the status/list fixtures and echoes the child
+ * records its arguments and the `SUPABASE_STACK` each call received (the CLI's
+ * default for `--stack`), serves the status/list fixtures and echoes the child
  * APP_URL, but it can never touch a real stack.
  */
 const FAKE_BUNX = [
@@ -176,6 +183,7 @@ const FAKE_BUNX = [
   'set -u',
   'if [ "${1:-}" = "supabase" ]; then shift; fi',
   'printf \'%s\\n\' "$*" >> "${FAKE_BUNX_LOG:?}"',
+  'printf \'%s\\n\' "${SUPABASE_STACK-<unset>}" >> "${FAKE_SUPA_STACK_LOG:?}"',
   'if [ "${1:-}" = "stack" ] && [ "${2:-}" = "status" ]; then',
   '  if [ -n "${FAKE_STACK_STATUS_FAILS_FILE:-}" ] && [ -f "$FAKE_STACK_STATUS_FAILS_FILE" ]; then',
   '    left=$(cat "$FAKE_STACK_STATUS_FAILS_FILE")',
@@ -249,6 +257,7 @@ export function createHarness(): Harness {
   }
 
   const bunxLog = join(dir, 'bunx.log');
+  const stackSelectorLog = join(dir, 'supa-stack-selector.txt');
   const engineLog = join(dir, 'engine.log');
   const statusFile = join(dir, 'stack-status.json');
   const listFile = join(dir, 'stack-list.json');
@@ -328,6 +337,7 @@ export function createHarness(): Harness {
     // Isolate the per-stack `.dev` state: every harness gets its own identity.
     SUPABASE_STACK: `env-unit-${process.pid}-${Math.random().toString(36).slice(2, 8)}`,
     FAKE_BUNX_LOG: bunxLog,
+    FAKE_SUPA_STACK_LOG: stackSelectorLog,
     FAKE_ENGINE_LOG: engineLog,
     FAKE_STACK_STATUS_FILE: statusFile,
     FAKE_STACK_LIST_FILE: listFile,
@@ -434,6 +444,14 @@ export function createHarness(): Harness {
     },
     bunxCalls() {
       return readLog(bunxLog);
+    },
+    bunxStackSelectors() {
+      const text = readLog(stackSelectorLog);
+      if (text === '') return [];
+      return text
+        .split('\n')
+        .slice(0, -1)
+        .map((line) => (line === '' ? '<empty>' : line));
     },
     engineCalls() {
       return readLog(engineLog);
