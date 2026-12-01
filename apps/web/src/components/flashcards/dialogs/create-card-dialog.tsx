@@ -12,8 +12,9 @@ import {
   MultiSelect,
 } from '@studiq/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { type KeyboardEvent, useCallback, useEffect, useState } from 'react';
+import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { MarkdownToolbar } from '@/components/flashcards/editor/markdown-toolbar';
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
@@ -24,7 +25,10 @@ import {
   type CardDialogState,
   type CardSaveMode,
   cardDialogAfterClose,
+  cardDialogAfterFailedSave,
   cardDialogAfterSave,
+  cardDialogBeforeSave,
+  cardDialogNotice,
   cardDialogStateForOpen,
   isSaveAndAddAnotherShortcut,
 } from '@/lib/card-dialog-state';
@@ -53,6 +57,7 @@ export function CreateCardDialog({
   const editorT = useTranslations('FlashcardEditorComponent');
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<CardDialogState>(() => cardDialogStateForOpen(null));
+  const noticeRef = useRef<HTMLOutputElement>(null);
 
   const setFront = useCallback((value: string) => {
     setDraft((prev) => ({ ...prev, front: value }));
@@ -93,12 +98,26 @@ export function CreateCardDialog({
       flashcard
         ? apiPut(`/api/v1/flashcards/${flashcard.id}`, data)
         : apiPost('/api/v1/flashcards', { ...data, deckId }),
-    onError: () => {
-      toast.error(t('save_failed'));
-    },
   });
 
   const isSaving = saveFlashcard.isPending;
+
+  // One cue per save, on the container so the text node the live region announces is untouched.
+  // `theme-switch` uses the same Web Animations call for the behaviour the CSS cannot give:
+  // restarting a one-shot animation, and dropping it entirely under reduced motion.
+  const { addedCount, lastResult } = draft;
+  useEffect(() => {
+    const element = noticeRef.current;
+    if (!element || lastResult !== 'added') return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    element.animate(
+      [
+        { opacity: 0.4, transform: 'scale(0.96)' },
+        { opacity: 1, transform: 'scale(1)' },
+      ],
+      { duration: 220, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+    );
+  }, [addedCount, lastResult]);
 
   function closeDialog(state: CardDialogState) {
     const after = cardDialogAfterClose(state);
@@ -116,6 +135,7 @@ export function CreateCardDialog({
       toast.error(t('front_back_required'));
       return;
     }
+    setDraft(cardDialogBeforeSave);
     try {
       await saveFlashcard.mutateAsync({
         front: formatMarkdown(draft.front),
@@ -123,6 +143,10 @@ export function CreateCardDialog({
         topicIds: draft.topicIds.length > 0 ? draft.topicIds : undefined,
       });
     } catch {
+      // Save and add another has no toast: the footer line is its whole result, so a failure must
+      // land there and stay. The regular Save keeps its toast.
+      if (mode === 'stay') setDraft(cardDialogAfterFailedSave);
+      else toast.error(t('save_failed'));
       return;
     }
 
@@ -157,6 +181,7 @@ export function CreateCardDialog({
   }
 
   const topicOptions = topics.map((topic) => ({ label: topic.name, value: topic.id }));
+  const notice = cardDialogNotice(draft);
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -227,11 +252,32 @@ export function CreateCardDialog({
               />
             </div>
 
-            <div className="flex items-center justify-end gap-2 shrink-0 pt-2 border-t sticky bottom-0 bg-background">
-              {/* The live region stays mounted so each save is announced, not only the first. */}
-              <span className="mr-auto text-sm text-muted-foreground" aria-live="polite">
-                {draft.addedCount > 0 ? t('cards_added', { count: draft.addedCount }) : null}
-              </span>
+            <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 pt-2 border-t sticky bottom-0 bg-background">
+              {/* The live region stays mounted so each save is announced, not only the first.
+                  `<output>` carries the status role itself; an explicit `role="status"` fails
+                  `jsx-a11y/prefer-tag-over-role`. */}
+              {!isEdit && (
+                <output
+                  ref={noticeRef}
+                  aria-live="polite"
+                  className="mr-auto flex origin-left items-center gap-1.5 text-base font-medium"
+                >
+                  {notice?.kind === 'added' && (
+                    <>
+                      <CheckCircle2 aria-hidden className="size-5 shrink-0 text-success" />
+                      <span className="text-success">
+                        {t('cards_added', { count: notice.count })}
+                      </span>
+                    </>
+                  )}
+                  {notice?.kind === 'failed' && (
+                    <>
+                      <AlertCircle aria-hidden className="size-5 shrink-0 text-destructive" />
+                      <span className="text-destructive">{t('save_failed')}</span>
+                    </>
+                  )}
+                </output>
+              )}
               <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={isSaving}>
                 {t('cancel')}
               </Button>

@@ -1,6 +1,9 @@
 import {
   cardDialogAfterClose,
+  cardDialogAfterFailedSave,
   cardDialogAfterSave,
+  cardDialogBeforeSave,
+  cardDialogNotice,
   cardDialogStateForOpen,
   isSaveAndAddAnotherShortcut,
 } from '@/lib/card-dialog-state';
@@ -9,6 +12,8 @@ import { describe, expect, it } from 'vitest';
 // #1359 — adding cards by hand was one card per dialog: saving closed it and cleared the topics.
 // Save and add another keeps the dialog open, clears the two fields, keeps the topics and counts
 // the cards added, and the deck view refreshes once when the dialog closes, not once per card.
+// The count is the confirmation: it stands in the footer until the close, a failed save takes its
+// slot, and a new attempt clears the failure.
 
 const EXISTING_CARD = {
   front: 'Existing front',
@@ -17,12 +22,13 @@ const EXISTING_CARD = {
 };
 
 describe('cardDialogStateForOpen', () => {
-  it('starts a new card blank, with no topics and no count', () => {
+  it('starts a new card blank, with no topics, no count and no result', () => {
     expect(cardDialogStateForOpen(null)).toStrictEqual({
       front: '',
       back: '',
       topicIds: [],
       addedCount: 0,
+      lastResult: null,
       savedCount: 0,
     });
   });
@@ -33,6 +39,7 @@ describe('cardDialogStateForOpen', () => {
       back: 'Existing back',
       topicIds: ['topic-a', 'topic-b'],
       addedCount: 0,
+      lastResult: null,
       savedCount: 0,
     });
   });
@@ -44,6 +51,7 @@ describe('cardDialogAfterSave', () => {
     back: 'Back',
     topicIds: ['topic-a', 'topic-b'],
     addedCount: 0,
+    lastResult: null,
     savedCount: 0,
   };
 
@@ -65,12 +73,47 @@ describe('cardDialogAfterSave', () => {
     expect(second.state.topicIds).toStrictEqual(['topic-a', 'topic-b']);
   });
 
+  it('save and add another leaves a confirmation behind', () => {
+    const after = cardDialogAfterSave(draft, 'stay');
+
+    expect(after.state.lastResult).toBe('added');
+    expect(cardDialogNotice(after.state)).toStrictEqual({ kind: 'added', count: 1 });
+  });
+
   it('the regular save asks for the dialog to close and records the save', () => {
     const after = cardDialogAfterSave(draft, 'close');
 
     expect(after.close).toBe(true);
     expect(after.state.savedCount).toBe(1);
     expect(after.state.addedCount).toBe(0);
+  });
+});
+
+describe('a failed save', () => {
+  const saved = cardDialogAfterSave(cardDialogStateForOpen(null), 'stay').state;
+
+  it('takes the confirmation slot and keeps the count', () => {
+    const failed = cardDialogAfterFailedSave(saved);
+
+    expect(failed.addedCount).toBe(1);
+    expect(cardDialogNotice(failed)).toStrictEqual({ kind: 'failed' });
+  });
+
+  it('stops standing when the next attempt starts', () => {
+    const retried = cardDialogBeforeSave(cardDialogAfterFailedSave(saved));
+
+    expect(retried.lastResult).toBeNull();
+    expect(cardDialogNotice(retried)).toStrictEqual({ kind: 'added', count: 1 });
+  });
+
+  it('stands until the dialog closes, which clears it', () => {
+    expect(cardDialogAfterClose(cardDialogAfterFailedSave(saved)).state.lastResult).toBeNull();
+  });
+});
+
+describe('cardDialogNotice', () => {
+  it('shows nothing before the first save', () => {
+    expect(cardDialogNotice(cardDialogStateForOpen(null))).toBeNull();
   });
 });
 
