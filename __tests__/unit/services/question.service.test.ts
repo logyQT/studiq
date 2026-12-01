@@ -649,6 +649,7 @@ describe('QuestionService', () => {
     /** The stored item, the topics the caller can read, and a link table that holds `links`. */
     function routeQuestionLinks(links: string[], readable: string[] = []) {
       const store = linkTable('question_id', links);
+      mock.rpc.mockImplementation(store.rpc);
       const row = { id: 'q-1', question_answers: [], question_topic_assignments: [] };
       const stored = chain(CURRENT);
       const written = chain(row);
@@ -669,7 +670,6 @@ describe('QuestionService', () => {
 
       expect(result.success).toBe(true);
       expect(store.pairs()).toEqual(['q-1:t-x']);
-      expect(store.inserted()).toEqual([]);
     });
 
     it('replaces the topic links of the question', async () => {
@@ -683,7 +683,7 @@ describe('QuestionService', () => {
 
     it('fails the update and keeps the topic links when the new ones cannot be written', async () => {
       const store = routeQuestionLinks(['q-1:t-old'], ['t-1']);
-      store.fail('insert');
+      store.fail('replace');
 
       const result = await service.update('q-1', { topicIds: ['t-1'] }, ctx);
 

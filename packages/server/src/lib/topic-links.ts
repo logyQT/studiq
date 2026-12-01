@@ -1,7 +1,7 @@
 import type { ServiceResult } from '@studiq/server/lib/service-result';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
 const READ_PAGE = 500;
@@ -13,6 +13,21 @@ const ITEM_COLUMN = {
 } as const;
 
 export type TopicLinkTable = keyof typeof ITEM_COLUMN;
+
+/** The database function that replaces the links of each table. */
+const REPLACE_LINKS: Record<
+  TopicLinkTable,
+  (
+    supabase: SupabaseClient<Database>,
+    itemIds: string[],
+    topicIds: string[],
+  ) => PromiseLike<{ error: PostgrestError | null }>
+> = {
+  flashcard_topic_assignments: (supabase, itemIds, topicIds) =>
+    supabase.rpc('replace_flashcard_topics', { p_flashcard_ids: itemIds, p_topic_ids: topicIds }),
+  question_topic_assignments: (supabase, itemIds, topicIds) =>
+    supabase.rpc('replace_question_topics', { p_question_ids: itemIds, p_topic_ids: topicIds }),
+};
 
 /** `<item>:<topic>` of every link that these items already have to these topics. */
 async function readLinks(
@@ -42,17 +57,20 @@ async function readLinks(
   return held;
 }
 
-/**
- * Links every item to every topic that it does not have yet. Only the missing pairs are sent:
- * a write policy checks each proposed row, also one that conflicts. A pair that another
- * request adds in between is ignored. Answers `null` on success.
- */
-export async function addTopicLinks(
+/** A write of topic links for several items. It answers `null` on success. */
+type TopicLinkWrite = (
   supabase: SupabaseClient<Database>,
   table: TopicLinkTable,
   itemIds: readonly string[],
   topicIds: readonly string[],
-): Promise<ServiceResult<never> | null> {
+) => Promise<ServiceResult<never> | null>;
+
+/**
+ * Links every item to every topic that it does not have yet. Only the missing pairs are sent:
+ * a write policy checks each proposed row, also one that conflicts. A pair that another
+ * request adds in between is ignored.
+ */
+export const addTopicLinks: TopicLinkWrite = async (supabase, table, itemIds, topicIds) => {
   const items = [...new Set(itemIds)];
   const topics = [...new Set(topicIds)];
   if (items.length === 0 || topics.length === 0) return null;
@@ -77,32 +95,18 @@ export async function addTopicLinks(
           options,
         );
   return insertError ? toDbFailure(insertError) : null;
-}
+};
 
 /**
- * Gives every item exactly these topics. It adds before it removes, so a database error never
- * leaves an item with fewer links than it had: after a failed removal the item has the old
- * links beside the new ones, and a retry finishes the write.
- *
- * Not atomic: two requests that replace the links of one item at the same time can each
- * remove what the other added (#1541). Answers `null` on success.
+ * Gives every item exactly these topics. One database function does it in one transaction,
+ * with a lock on each item: a failure keeps the old links, and two replacements of one item
+ * run one after the other (#1541).
  */
-export async function replaceTopicLinks(
-  supabase: SupabaseClient<Database>,
-  table: TopicLinkTable,
-  itemIds: readonly string[],
-  topicIds: readonly string[],
-): Promise<ServiceResult<never> | null> {
-  const addFailed = await addTopicLinks(supabase, table, itemIds, topicIds);
-  if (addFailed) return addFailed;
+export const replaceTopicLinks: TopicLinkWrite = async (supabase, table, itemIds, topicIds) => {
+  const items = [...new Set(itemIds)];
+  const topics = [...new Set(topicIds)];
+  if (items.length === 0) return null;
 
-  let removal = supabase
-    .from(table)
-    .delete()
-    .in(ITEM_COLUMN[table], [...new Set(itemIds)]);
-  if (topicIds.length > 0) {
-    removal = removal.not('topic_id', 'in', `(${[...new Set(topicIds)].join(',')})`);
-  }
-  const { error: deleteError } = await removal;
-  return deleteError ? toDbFailure(deleteError) : null;
-}
+  const { error: replaceError } = await REPLACE_LINKS[table](supabase, items, topics);
+  return replaceError ? toDbFailure(replaceError) : null;
+};

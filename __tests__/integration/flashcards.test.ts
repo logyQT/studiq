@@ -12,6 +12,7 @@ import {
   cleanupFlashcards,
   createServiceClient,
   cleanupFlashcardTopics,
+  mockSignedInUser,
   mockUser,
 } from '#test/integration/helpers';
 import {
@@ -457,10 +458,11 @@ describe(`Flashcards Integration`, () => {
     });
   });
 
-  // The unit tests use a double: the upsert and the `not in` removal need the real database.
+  // The unit tests use a double: the upsert and the replace function need the real database.
   describe('topic link writes on a card that carries an unreadable topic (#1541)', () => {
     it('adds, removes and clears links through update and batch topics', async () => {
-      mockUser(teacher.user);
+      // The replace function needs a real session: `service_role` may not execute it.
+      await mockSignedInUser(teacher.user);
       const front = `fc-${suiteId}-link-writes`;
       expect((await createWithTopics(front, deckId, [])).ok).toBe(true);
       const [card] = await listCards(front);
