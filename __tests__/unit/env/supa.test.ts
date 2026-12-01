@@ -566,9 +566,9 @@ describe('env:supa', () => {
     // where the value points, not the validation.
     const harness = newHarness();
     harness.setListFixture(listFixture());
-    const started = await harness.run(['supa', 'start', '--stack', '4ace']);
+    const started = await harness.run(['supa', 'start', '--stack', 'aaaa']);
     expect(started.status).toBe(0);
-    expect(lastCall(harness)).toBe('start --stack 4ace');
+    expect(lastCall(harness)).toBe('start --stack aaaa');
   });
 
   it('rejects db reset outright (exit 2, no spawn)', async () => {
