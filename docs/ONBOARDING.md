@@ -673,9 +673,9 @@ Run the deterministic gates locally before pushing: `bun run lint`,
 > reads its `--stack` default from `SUPABASE_STACK`. To target a stack for one
 > command, pass `--stack <name or id>` to `status`/`list`/`logs`, or to a
 > `start`/`stop` of a stack this checkout owns; an explicit `--stack` wins over
-> the variable. Database commands do not take `--stack` — read the URL, append
-> `sslmode=disable` (the same rule as the Team member workflow above), and pass it
-> as a remote target:
+> the variable. A database command takes the same global `--stack` flag, but it
+> reaches the database by URL — read the URL, append `sslmode=disable` (the same
+> rule as the Team member workflow above), and pass it as a remote target:
 >
 > ```bash
 > DB_URL=$(bun run env:supa status --stack "$SUPABASE_STACK" --output-format json | jq -r .env.DB_URL)
