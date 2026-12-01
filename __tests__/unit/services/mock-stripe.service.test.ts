@@ -86,7 +86,12 @@ type Rules = Pick<
 type Entitlements = Pick<EntitlementService, 'applyPlan'>;
 type Quantities = Pick<
   SeatPoolQuantityRepository,
-  'findPoolSubscription' | 'applyQuantity' | 'setTotal' | 'clearPendingQuantityIfApplied'
+  | 'findPoolSubscription'
+  | 'applyQuantity'
+  | 'setTotal'
+  | 'clearPendingQuantityIfApplied'
+  | 'applySeatPoolTier'
+  | 'setPoolPlanKey'
 >;
 
 describe('MockStripeService', () => {
@@ -129,6 +134,8 @@ describe('MockStripeService', () => {
       applyQuantity: vi.fn().mockResolvedValue(success('applied')),
       setTotal: vi.fn().mockResolvedValue(success('applied')),
       clearPendingQuantityIfApplied: vi.fn().mockResolvedValue(success(undefined)),
+      applySeatPoolTier: vi.fn().mockResolvedValue(success('applied')),
+      setPoolPlanKey: vi.fn().mockResolvedValue(success('applied')),
     };
     service = new MockStripeService(rules, entitlements, payments, pools, quantities);
   });
@@ -729,6 +736,105 @@ describe('MockStripeService', () => {
 
       expect(result).toEqual(failure('FORBIDDEN'));
       expect(pools.recordPoolPurchase).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('simulated tier move (#1511 PR5)', () => {
+    const proPlan: CatalogPlan = {
+      ...poolPlan,
+      key: 'ai_pro',
+      name: 'StudiQ AI Pro',
+      priceMonthly: 3999,
+      sortOrder: 10,
+    };
+
+    const tierEvent = {
+      type: 'checkout.session.completed',
+      session_id: 's-tier',
+      plan_id: 'ai_pro',
+      org_id: 'org-1',
+      kind: 'pool_tier' as const,
+      pool_id: 'pool-1',
+      from_plan_id: 'ai_lite',
+      amount: 6000,
+    };
+
+    function arrangeTierMirror(overrides: Record<string, unknown> = {}) {
+      mockCatalog(poolPlan, proPlan);
+      vi.mocked(rules.getSeatPool).mockResolvedValue(
+        success({ id: 'pool-1', assigned: 1, total: 3 }),
+      );
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValue(
+        success({
+          subscriptionId: 'sub_1',
+          quantity: 3,
+          currentPeriodEnd: '2027-02-01T00:00:00.000Z',
+          cancelAtPeriodEnd: false,
+          snapshotGeneration: 1,
+          priceId: 'mock_price_ai_lite',
+          planKey: 'ai_lite',
+          pendingQuantity: null,
+          pendingQuantityAt: null,
+          pendingPlanKey: null,
+          ...overrides,
+        }),
+      );
+    }
+
+    it('rekeys the pool through the same fenced write the Stripe completion uses', async () => {
+      arrangeTierMirror();
+
+      const result = await service.handleWebhook(tierEvent, AccountType.MANAGER, 'u-1');
+
+      expect(result).toEqual(success(undefined));
+      expect(quantities.applySeatPoolTier).toHaveBeenCalledWith({
+        poolId: 'pool-1',
+        subscriptionId: 'sub_1',
+        expectedGeneration: 1,
+        targetPlanKey: 'ai_pro',
+        targetPriceId: 'mock_price_ai_pro',
+        total: 3,
+      });
+    });
+
+    it('refuses an amount the catalogue did not derive', async () => {
+      arrangeTierMirror();
+
+      const result = await service.handleWebhook(
+        { ...tierEvent, amount: 1 },
+        AccountType.MANAGER,
+        'u-1',
+      );
+
+      expect(result).toEqual(failure('BAD_REQUEST'));
+      expect(quantities.applySeatPoolTier).not.toHaveBeenCalled();
+    });
+
+    it('treats a replayed session as a no-op', async () => {
+      arrangeTierMirror();
+      vi.mocked(quantities.applySeatPoolTier).mockResolvedValueOnce(success('stale'));
+
+      const result = await service.handleWebhook(tierEvent, AccountType.MANAGER, 'u-1');
+
+      expect(result).toEqual(success(undefined));
+    });
+
+    it('refuses a pool that still bills another tier', async () => {
+      arrangeTierMirror({ planKey: 'ai_max' });
+
+      const result = await service.handleWebhook(tierEvent, AccountType.MANAGER, 'u-1');
+
+      expect(result).toEqual(failure('BAD_REQUEST'));
+      expect(quantities.applySeatPoolTier).not.toHaveBeenCalled();
+    });
+
+    it('refuses a taken target key', async () => {
+      arrangeTierMirror();
+      vi.mocked(quantities.applySeatPoolTier).mockResolvedValueOnce(success('taken'));
+
+      const result = await service.handleWebhook(tierEvent, AccountType.MANAGER, 'u-1');
+
+      expect(result).toEqual(failure('CONFLICT'));
     });
   });
 });

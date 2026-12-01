@@ -2,6 +2,7 @@
 
 import type {
   ChangePlanPreview,
+  ChangePlanResult,
   ChangeQuantityResult,
 } from '@studiq/server/lib/payment/payment-gateway';
 import { AI_TOKENS_LIMIT_KEY, LIMIT_WINDOWS } from '@studiq/server/lib/limit-windows';
@@ -60,7 +61,7 @@ import { formatDate } from '@/lib/datetime';
 import { formatPlanPrice } from '@/lib/landing-pricing';
 import { formatLimitValue } from '@/lib/pricing-ladders';
 import { invalidateAuthority } from '@/lib/query-cache';
-import { seatRefusal, type SeatRefusal } from '@/lib/seats';
+import { seatRefusal, tierCardAction, type SeatRefusal } from '@/lib/seats';
 
 interface Pool {
   id: string;
@@ -75,9 +76,13 @@ interface Pool {
   rightSizeTarget: number | null;
   /** The provider bills fewer seats than are assigned. */
   overAssigned: boolean;
+  /** The provider's period end; the boundary a scheduled change names. */
+  currentPeriodEnd: string | null;
   /** A reduction scheduled for `pendingQuantityAt`. */
   pendingQuantity: number | null;
   pendingQuantityAt: string | null;
+  /** The tier a scheduled move will bill at `currentPeriodEnd`. */
+  pendingPlanKey: string | null;
 }
 
 interface Member {
@@ -148,6 +153,7 @@ function ManageSeatsContent() {
   });
   const planName = (key: string) => licencePlans?.find((plan) => plan.key === key)?.name ?? key;
   const [pools, setPools] = useState<Pool[]>([]);
+  const [heldPlanKeys, setHeldPlanKeys] = useState<string[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [loading, setLoading] = useState(true);
@@ -166,16 +172,21 @@ function ManageSeatsContent() {
   const [resizeTarget, setResizeTarget] = useState(0);
   const [resizePreview, setResizePreview] = useState<PlanChangePreviewState | null>(null);
   const [resizing, setResizing] = useState(false);
+  const [tierMove, setTierMove] = useState<{ pool: Pool; plan: PlanInfo } | null>(null);
+  const [tierPreview, setTierPreview] = useState<PlanChangePreviewState | null>(null);
+  const [movingTier, setMovingTier] = useState(false);
+  const [releasingSchedule, setReleasingSchedule] = useState<string | null>(null);
 
   const loadData = useCallback(() => {
     setLoading(true);
     Promise.all([
-      apiGet<Pool[]>('/api/v1/organization/seats/pools'),
+      apiGet<{ pools: Pool[]; heldPlanKeys: string[] }>('/api/v1/organization/seats/pools'),
       apiGet<Assignment[]>('/api/v1/organization/seats/assignments'),
       apiGet<Member[]>('/api/v1/organization/members'),
     ])
-      .then(([poolRows, assignmentRows, memberRows]) => {
-        setPools(poolRows);
+      .then(([poolList, assignmentRows, memberRows]) => {
+        setPools(poolList.pools);
+        setHeldPlanKeys(poolList.heldPlanKeys);
         setAssignments(assignmentRows);
         setMembers(memberRows);
         setLoading(false);
@@ -195,7 +206,13 @@ function ManageSeatsContent() {
   // with `purchased`. The payment completion is reconciled once, re-read, and
   // cleared from the URL so a refresh cannot repeat it.
   useEffect(() => {
-    if (!sessionId && purchased !== 'pool' && purchased !== 'pool_quantity') return () => {};
+    if (
+      !sessionId &&
+      purchased !== 'pool' &&
+      purchased !== 'pool_quantity' &&
+      purchased !== 'pool_tier'
+    )
+      return () => {};
 
     let cancelled = false;
     const run = async () => {
@@ -204,7 +221,7 @@ function ManageSeatsContent() {
       let activated = true;
       let refunded = false;
       let refundFailed = false;
-      let reconciledKind: 'seat_quantity' | undefined;
+      let reconciledKind: 'seat_quantity' | 'pool_tier' | undefined;
       if (sessionId) {
         try {
           // The success URL can name a non-active org. Switch first so the
@@ -218,7 +235,7 @@ function ManageSeatsContent() {
           }
           const reconciled = await apiPost<{
             activated: boolean;
-            kind?: 'seat_quantity';
+            kind?: 'seat_quantity' | 'pool_tier';
             refunded?: boolean;
             refundFailed?: boolean;
           }>('/api/v1/billing/reconcile', { sessionId });
@@ -258,7 +275,9 @@ function ManageSeatsContent() {
       }
 
       setPurchaseNotice(null);
-      if (purchased === 'pool_quantity' || reconciledKind === 'seat_quantity') {
+      if (purchased === 'pool_tier' || reconciledKind === 'pool_tier') {
+        toast.success(t('move_tier_success'));
+      } else if (purchased === 'pool_quantity' || reconciledKind === 'seat_quantity') {
         toast.success(t('right_size_success'));
       } else {
         toast.success(t('purchase_success'));
@@ -440,9 +459,89 @@ function ManageSeatsContent() {
     }
   }
 
-  const aiWindow = LIMIT_WINDOWS[AI_TOKENS_LIMIT_KEY];
+  /** The read-only tier-move preview; nothing is charged until confirm runs. */
+  async function openTierMove(pool: Pool, plan: PlanInfo) {
+    setTierMove({ pool, plan });
+    setTierPreview({ status: 'loading' });
+    try {
+      const preview = await apiPost<ChangePlanPreview>(
+        `/api/v1/organization/seats/pools/${pool.id}/tier/preview`,
+        { planKey: plan.key, locale },
+      );
+      setTierPreview({ status: 'ready', preview });
+    } catch {
+      setTierPreview({ status: 'error' });
+    }
+  }
+
+  async function confirmTierMove() {
+    if (!tierMove || tierPreview?.status !== 'ready') return;
+    setMovingTier(true);
+    try {
+      const result = await apiPatch<ChangePlanResult>(
+        `/api/v1/organization/seats/pools/${tierMove.pool.id}/tier`,
+        { planKey: tierMove.plan.key, locale },
+      );
+      setTierMove(null);
+      setTierPreview(null);
+
+      if (result.status === 'payment_required' && result.checkoutUrl) {
+        // Hosted Checkout (or the mock form). The pool rekeys only after the
+        // payment completes; the return lands here with `session_id`.
+        window.location.assign(result.checkoutUrl);
+        return;
+      }
+
+      if (result.status === 'scheduled') {
+        toast.success(
+          t('move_tier_scheduled', {
+            date: result.effectiveAt ? formatDate(result.effectiveAt, locale) : '',
+          }),
+        );
+      } else {
+        toast.success(t('move_tier_success'));
+      }
+      loadData();
+      // The tier is the seat plan's licence: drop the authority caches so every
+      // seated member resolves the new daily quota on the next read.
+      invalidateAuthority(queryClient);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'CONFLICT') {
+        setTierMove(null);
+        setTierPreview(null);
+        loadData();
+        invalidateAuthority(queryClient);
+        toast.error(t('move_tier_conflict'));
+      } else {
+        toast.error(t('move_tier_failed'));
+      }
+    } finally {
+      setMovingTier(false);
+    }
+  }
+
+  /** "Keep the current seats / tier": detach the provider schedule. */
+  async function handleReleaseSchedule(pool: Pool) {
+    setReleasingSchedule(pool.id);
+    try {
+      const result = await apiPost<{ released: boolean }>(
+        `/api/v1/organization/seats/pools/${pool.id}/release`,
+        {},
+      );
+      if (result.released) toast.success(t('keep_current_success'));
+      else toast.info(t('keep_current_none'));
+      loadData();
+      invalidateAuthority(queryClient);
+    } catch {
+      toast.error(t('keep_current_failed'));
+    } finally {
+      setReleasingSchedule(null);
+    }
+  }
+
   // The map names the counted unit; the catalogue names it in the reader's
   // language, so a limit whose unit is not translated still prints its key.
+  const aiWindow = LIMIT_WINDOWS[AI_TOKENS_LIMIT_KEY];
   const unitKey = aiWindow ? `unit_${aiWindow.unit}` : null;
   const usageUnit =
     unitKey && t.has(unitKey) ? t(unitKey) : (aiWindow?.unit ?? AI_TOKENS_LIMIT_KEY);
@@ -684,15 +783,26 @@ function ManageSeatsContent() {
             {(licencePlans ?? []).map((plan) => {
               const pool = poolFor(plan.key);
               const target = quantityFor(plan.key);
+              const actions = tierCardAction({
+                live: !!pool,
+                held: heldPlanKeys.includes(plan.key),
+                livePoolCount: pools.length,
+              });
               const resizeReason = pool?.overAssigned
                 ? t('change_seats_blocked')
                 : pool?.cancelAtPeriodEnd
                   ? t('change_seats_cancelling')
-                  : target < (pool?.assigned ?? 0)
-                    ? t('change_seats_below_assigned', { assigned: pool?.assigned ?? 0 })
-                    : pool?.total === target
-                      ? t('change_seats_current')
-                      : null;
+                  : pool?.pendingPlanKey
+                    ? t('move_tier_blocked_pending_tier', {
+                        date: pool.currentPeriodEnd
+                          ? formatDate(pool.currentPeriodEnd, locale)
+                          : '',
+                      })
+                    : target < (pool?.assigned ?? 0)
+                      ? t('change_seats_below_assigned', { assigned: pool?.assigned ?? 0 })
+                      : pool?.total === target
+                        ? t('change_seats_current')
+                        : null;
               const changeButton = (
                 <Button
                   type="button"
@@ -708,6 +818,85 @@ function ManageSeatsContent() {
                     <Loader2 className="size-4 mr-2 animate-spin" />
                   ) : null}
                   {t('change_seats')}
+                </Button>
+              );
+
+              // A tier with no row takes a move from the one live pool, and it is
+              // buyable too: a second pool on another tier is allowed. A held
+              // tier is a re-buy only, because the server refuses a move onto it.
+              const moveSource = actions.move
+                ? pools.find((candidate) => candidate.planKey !== plan.key)
+                : undefined;
+              // The scheduled move that names this tier as its target: the move
+              // action is blocked until its source keeps the current tier, and
+              // the checkout guard refuses a second pool on the same target.
+              const pendingTargetPool = pools.find(
+                (candidate) => candidate.pendingPlanKey === plan.key,
+              );
+              const pendingTarget = pendingTargetPool !== undefined;
+              const pendingTierReason = pendingTarget
+                ? t('move_tier_blocked_pending_tier', {
+                    date: pendingTargetPool.currentPeriodEnd
+                      ? formatDate(pendingTargetPool.currentPeriodEnd, locale)
+                      : '',
+                  })
+                : null;
+              const moveBlocker = moveSource
+                ? moveSource.overAssigned
+                  ? t('move_tier_blocked_over_assigned')
+                  : moveSource.cancelAtPeriodEnd
+                    ? t('move_tier_blocked_cancelling')
+                    : moveSource.pendingQuantity != null
+                      ? t('move_tier_blocked_pending_seats', {
+                          quantity: moveSource.pendingQuantity,
+                          date: moveSource.pendingQuantityAt
+                            ? formatDate(moveSource.pendingQuantityAt, locale)
+                            : '',
+                        })
+                      : moveSource.pendingPlanKey
+                        ? t('move_tier_blocked_pending_tier', {
+                            date: moveSource.currentPeriodEnd
+                              ? formatDate(moveSource.currentPeriodEnd, locale)
+                              : '',
+                          })
+                        : null
+                : null;
+              const releaseLabel =
+                pool?.pendingQuantity != null ? t('keep_current_seats') : t('keep_current_tier');
+              const moveButton = (
+                <Button
+                  type="button"
+                  className="w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
+                  aria-disabled={moveBlocker || movingTier ? 'true' : undefined}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    if (!moveSource || moveBlocker || movingTier) return;
+                    void openTierMove(moveSource, plan);
+                  }}
+                >
+                  {movingTier && tierMove?.pool.id === moveSource?.id ? (
+                    <Loader2 className="size-4 mr-2 animate-spin" />
+                  ) : null}
+                  {t('move_seats_here')}
+                </Button>
+              );
+              // Buying a second pool on another tier stays available next to a
+              // move. The pending-target checkout guard is the only rule that
+              // refuses it, so it is disabled with the same reason instead of a
+              // button that fails on the server.
+              const buyButton = (
+                <Button
+                  className="w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
+                  aria-disabled={pendingTarget || buyingPlan !== null ? 'true' : undefined}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    if (pendingTarget || buyingPlan !== null) return;
+                    void handleBuy(plan);
+                  }}
+                  disabled={buyingPlan !== null}
+                >
+                  {buyingPlan === plan.key && <Loader2 className="size-4 mr-2 animate-spin" />}
+                  {t('buy_seats')}
                 </Button>
               );
 
@@ -769,25 +958,68 @@ function ManageSeatsContent() {
                       </div>
 
                       {pool ? (
-                        resizeReason ? (
-                          <Tooltip>
-                            <TooltipTrigger asChild>{changeButton}</TooltipTrigger>
-                            <TooltipContent>{resizeReason}</TooltipContent>
-                          </Tooltip>
-                        ) : (
-                          changeButton
-                        )
-                      ) : (
-                        <Button
-                          className="w-full"
-                          onClick={() => handleBuy(plan)}
-                          disabled={buyingPlan !== null}
-                        >
-                          {buyingPlan === plan.key && (
-                            <Loader2 className="size-4 mr-2 animate-spin" />
+                        <>
+                          <p className="text-xs font-medium text-muted-foreground">
+                            {t('current_tier')}
+                          </p>
+                          {resizeReason ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>{changeButton}</TooltipTrigger>
+                              <TooltipContent>{resizeReason}</TooltipContent>
+                            </Tooltip>
+                          ) : (
+                            changeButton
                           )}
-                          {t('buy_seats')}
-                        </Button>
+                          {pool.pendingQuantity != null || pool.pendingPlanKey ? (
+                            // The release action sits once, on the tier the
+                            // manager keeps: the target card only names the date.
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="w-full"
+                              disabled={releasingSchedule !== null}
+                              onClick={() => void handleReleaseSchedule(pool)}
+                            >
+                              {releasingSchedule === pool.id && (
+                                <Loader2 className="size-4 mr-2 animate-spin" />
+                              )}
+                              {releaseLabel}
+                            </Button>
+                          ) : null}
+                        </>
+                      ) : (
+                        <div className="space-y-2">
+                          {moveSource ? (
+                            moveBlocker ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>{moveButton}</TooltipTrigger>
+                                <TooltipContent>{moveBlocker}</TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              moveButton
+                            )
+                          ) : null}
+                          {actions.buy ? (
+                            pendingTierReason ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>{buyButton}</TooltipTrigger>
+                                <TooltipContent>{pendingTierReason}</TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              buyButton
+                            )
+                          ) : null}
+                          {pendingTargetPool ? (
+                            <p className="text-xs text-muted-foreground">
+                              {t('move_tier_scheduled', {
+                                date: pendingTargetPool.currentPeriodEnd
+                                  ? formatDate(pendingTargetPool.currentPeriodEnd, locale)
+                                  : '',
+                              })}
+                            </p>
+                          ) : null}
+                        </div>
                       )}
                     </div>
                   ) : null}
@@ -953,6 +1185,42 @@ function ManageSeatsContent() {
         onKeepCurrentPlan={() => {
           setResizePool(null);
           setResizePreview(null);
+        }}
+      />
+
+      <PlanChangeDialog
+        open={tierMove !== null}
+        state={tierPreview}
+        title={t('move_tier_title')}
+        description={t('move_tier_desc')}
+        rows={[
+          {
+            label: t('move_tier_from'),
+            value: tierMove ? planName(tierMove.pool.planKey) : '',
+          },
+          { label: t('move_tier_to'), value: tierMove?.plan.name ?? '' },
+          {
+            label: t('move_tier_quota'),
+            value: formatLimitValue(tierMove?.plan.limits[AI_TOKENS_LIMIT_KEY], locale),
+          },
+        ]}
+        replacedPlanName=""
+        keptPlanName={tierMove ? planName(tierMove.pool.planKey) : ''}
+        settlement="plan"
+        confirmLabel={t('move_tier_confirm')}
+        applying={movingTier}
+        onOpenChange={(open) => {
+          if (open || movingTier) return;
+          setTierMove(null);
+          setTierPreview(null);
+        }}
+        onConfirm={() => void confirmTierMove()}
+        onRetry={() => {
+          if (tierMove) void openTierMove(tierMove.pool, tierMove.plan);
+        }}
+        onKeepCurrentPlan={() => {
+          setTierMove(null);
+          setTierPreview(null);
         }}
       />
     </div>

@@ -112,6 +112,30 @@ export function quantityApplyIdempotencyKey(sessionId: string): string {
 }
 
 /**
+ * Deterministic key for a licence-tier move of a seat pool (#1511 PR5). Same
+ * identity rule as a seat-count change: the subscription, the target tier, the
+ * period boundary and the mirror generation read before the provider call. The
+ * generation is what keeps a same-key replay from lying after our own write or
+ * a webhook moved the mirror.
+ */
+export function changePoolTierIdempotencyKey(
+  subscriptionId: string,
+  targetPlanKey: string,
+  currentPeriodEnd: string | null,
+  generation: number,
+): string {
+  return `change-pool-tier:${subscriptionId}:${targetPlanKey}:${currentPeriodEnd ?? 'none'}:gen${generation}`;
+}
+
+/**
+ * The price update a paid tier-move Checkout settles. The session id is the
+ * mutation's identity, so the return reconcile and the webhook send one update.
+ */
+export function poolTierApplyIdempotencyKey(sessionId: string): string {
+  return `pool-tier-apply:${sessionId}`;
+}
+
+/**
  * The price update a paid plan-upgrade Checkout settles. Same rule as the seat
  * update: the session id is the mutation, so the return reconcile and the
  * webhook send one update even when both run.

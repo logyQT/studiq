@@ -69,6 +69,7 @@ function mirror(overrides: Partial<PoolSubscription> = {}): PoolSubscription {
     planKey: 'ai_lite',
     pendingQuantity: null,
     pendingQuantityAt: null,
+    pendingPlanKey: null,
     ...overrides,
   };
 }
@@ -80,6 +81,28 @@ function tooSmall() {
   ]);
 }
 
+/** A licence tier as the catalog read returns it. */
+function licenceTier(
+  key: string,
+  priceMonthly: number,
+  sortOrder: number,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    key,
+    name: `StudiQ ${key}`,
+    price_monthly: priceMonthly,
+    sort_order: sortOrder,
+    currency: 'PLN',
+    is_active: true,
+    scope: 'personal',
+    sales_channels: ['seat_pool'],
+    plan_entitlements: [
+      { entitlement_key: 'ai.chat', entitlement_catalog: { seat_eligible: true } },
+    ],
+    ...overrides,
+  };
+}
 describe('SeatService', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
   const orgId = '00000000-0000-4000-8000-000000000001';
@@ -120,6 +143,21 @@ describe('SeatService', () => {
         }),
       ),
       changeQuantity: vi.fn().mockResolvedValue(success({ status: 'applied' })),
+      previewPoolTier: vi.fn().mockResolvedValue(
+        success({
+          direction: 'upgrade',
+          currentPlanKey: 'ai_lite',
+          targetPlanKey: 'ai_pro',
+          amountDue: 6000,
+          currency: 'PLN',
+          effectiveAt: '2026-11-29T00:00:00.000Z',
+          targetQuantity: 3,
+          resumesAtPeriodEnd: false,
+          replacesPendingPlanKey: null,
+          blockedBySchedule: false,
+        }),
+      ),
+      changePoolTier: vi.fn().mockResolvedValue(success({ status: 'applied' })),
       releaseQuantitySchedule: vi.fn().mockResolvedValue(success({ released: true })),
     });
     quantities = asJson<SeatPoolQuantityRepository>({
@@ -130,9 +168,23 @@ describe('SeatService', () => {
       setScheduledPendingQuantity: vi.fn().mockResolvedValue(success('applied')),
       clearPendingQuantityIfApplied: vi.fn().mockResolvedValue(success(undefined)),
       setTotal: vi.fn().mockResolvedValue(success('applied')),
+      applySeatPoolTier: vi.fn().mockResolvedValue(success('applied')),
+      setPoolPlanKey: vi.fn().mockResolvedValue(success('applied')),
+      setPendingPlanKey: vi.fn().mockResolvedValue(success(undefined)),
+      clearPendingPlanKeyIfApplied: vi.fn().mockResolvedValue(success(undefined)),
     });
-    billing = asJson<Pick<StripeBillingRepository, 'findCustomer'>>({
+    billing = asJson<Pick<StripeBillingRepository, 'findCustomer' | 'findListedPrice'>>({
       findCustomer: vi.fn().mockResolvedValue(success({ stripeCustomerId: 'cus_1' })),
+      findListedPrice: vi.fn().mockResolvedValue(
+        success({
+          planKey: 'ai_pro',
+          stripePriceId: 'price_ai_pro',
+          currency: 'PLN',
+          unitAmount: 3999,
+          interval: 'month',
+          active: true,
+        }),
+      ),
     });
     service = new SeatService(
       () => Promise.resolve(mock),
@@ -145,17 +197,17 @@ describe('SeatService', () => {
 
   describe('listPools', () => {
     it('returns pools for active org and hides a cancelled (zero) pool', async () => {
-      const dbRows = [{ id: 'pool-1', plan_key: 'launch', total: 1, assigned: 0 }];
+      const liveRows = [{ id: 'pool-1', plan_key: 'launch', total: 1, assigned: 0 }];
 
-      const query = chain(dbRows);
+      const query = chain(liveRows);
       mock.from.mockReturnValue(query);
 
       const result = await service.listPools(ctx);
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(result.data).toHaveLength(1);
-      expect(result.data[0]).toEqual({
+      expect(result.data.pools).toHaveLength(1);
+      expect(result.data.pools[0]).toEqual({
         id: 'pool-1',
         planKey: 'launch',
         total: 1,
@@ -167,11 +219,28 @@ describe('SeatService', () => {
         overAssigned: false,
         pendingQuantity: null,
         pendingQuantityAt: null,
+        pendingPlanKey: null,
       });
       expect(mock.from).toHaveBeenCalledWith('org_seat_pools');
       // A cancelled pool keeps `total = 0` and no assignments as history; it
-      // must not reach the page, which locks a tier that has a pool (#1511).
+      // must not reach the page's live list, which locks a tier that has a pool
+      // (#1511).
       expect(query.or).toHaveBeenCalledWith('total.neq.0,assigned.neq.0');
+    });
+
+    it('reports a zero-total history row as held, never as a live pool', async () => {
+      mock.from
+        .mockReturnValueOnce(chain([{ id: 'pool-1', plan_key: 'ai_lite', total: 3, assigned: 1 }]))
+        .mockReturnValueOnce(chain([{ plan_key: 'ai_lite' }, { plan_key: 'ai_pro' }]));
+
+      const result = await service.listPools(ctx);
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      expect(result.data.pools.map((pool) => pool.planKey)).toEqual(['ai_lite']);
+      // `ai_pro` holds only the cancelled row: the page must offer a re-buy
+      // there, because the server refuses a move onto a held tier.
+      expect(result.data.heldPlanKeys).toEqual(['ai_lite', 'ai_pro']);
     });
 
     it('proposes the assigned count when the pool has spare paid seats', async () => {
@@ -183,7 +252,7 @@ describe('SeatService', () => {
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(result.data[0]?.rightSizeTarget).toBe(3);
+      expect(result.data.pools[0]?.rightSizeTarget).toBe(3);
     });
 
     it('proposes nothing when the paid count equals the assignments', async () => {
@@ -195,7 +264,7 @@ describe('SeatService', () => {
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(result.data[0]?.rightSizeTarget).toBeNull();
+      expect(result.data.pools[0]?.rightSizeTarget).toBeNull();
     });
 
     it('never proposes a zero target: an empty pool is a cancellation, not a right-size', async () => {
@@ -207,7 +276,7 @@ describe('SeatService', () => {
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(result.data[0]?.rightSizeTarget).toBeNull();
+      expect(result.data.pools[0]?.rightSizeTarget).toBeNull();
     });
 
     it('exposes a scheduled reduction and suppresses the same right-size proposal', async () => {
@@ -226,7 +295,7 @@ describe('SeatService', () => {
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(result.data[0]).toMatchObject({
+      expect(result.data.pools[0]).toMatchObject({
         pendingQuantity: 3,
         pendingQuantityAt: '2027-02-01T00:00:00Z',
         // The nudge must not offer the reduction that is already scheduled.
@@ -249,7 +318,7 @@ describe('SeatService', () => {
       // `billing_subscriptions` is visible only to the billing manager, so the
       // read is scoped by the service client, not the caller's session.
       expect(quantities.findPoolSubscriptions).toHaveBeenCalledWith(orgId, ['pool-1'], false);
-      expect(result.data[0]).toMatchObject({
+      expect(result.data.pools[0]).toMatchObject({
         quantity: 2,
         currentPeriodEnd: '2027-02-01T00:00:00Z',
         overAssigned: true,
@@ -269,14 +338,14 @@ describe('SeatService', () => {
       expect(result).toEqual(failure('INTERNAL_SERVER'));
     });
 
-    it('returns empty array when no pools', async () => {
+    it('returns empty pools and no held tier when nothing exists', async () => {
       mock.from.mockReturnValue(chain([]));
 
       const result = await service.listPools(ctx);
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(result.data).toEqual([]);
+      expect(result.data).toEqual({ pools: [], heldPlanKeys: [] });
     });
 
     it('returns FORBIDDEN when no activeOrgId', async () => {
@@ -352,6 +421,7 @@ describe('SeatService', () => {
         overAssigned: false,
         pendingQuantity: null,
         pendingQuantityAt: null,
+        pendingPlanKey: null,
       });
       expect(write.insert).toHaveBeenCalledWith({
         organization_id: orgId,
@@ -944,6 +1014,270 @@ describe('SeatService', () => {
       const result = await service.changePoolQuantity(ctx, 'pool-1', { total: 3 });
 
       expect(result).toEqual(failure('INTERNAL_SERVER'));
+    });
+  });
+
+  /**
+   * The four reads `resolveTierChange` performs, in order: the pool, its source
+   * tier, the target tier and any existing row on the target tier.
+   */
+  function seedTierChange(input: {
+    pool?: { id: string; plan_key: string; total: number; assigned: number };
+    source?: Record<string, unknown>;
+    target?: Record<string, unknown> | null;
+    existingTarget?: { id: string } | null;
+  }) {
+    mock.from
+      .mockReturnValueOnce(
+        chain(input.pool ?? { id: 'pool-1', plan_key: 'ai_lite', total: 3, assigned: 1 }),
+      )
+      .mockReturnValueOnce(chain(input.source ?? licenceTier('ai_lite', 1999, 9)))
+      .mockReturnValueOnce(
+        chain(input.target === undefined ? licenceTier('ai_pro', 3999, 10) : input.target),
+      )
+      .mockReturnValueOnce(chain(input.existingTarget ?? null));
+  }
+
+  describe('previewPoolTier and changePoolTier (#1511 PR5)', () => {
+    it('previews the target tier for the pool seats, keeping the count', async () => {
+      seedTierChange({});
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success(mirror({ quantity: 3, snapshotGeneration: 4 })),
+      );
+
+      const result = await service.previewPoolTier(ctx, 'pool-1', { planKey: 'ai_pro' });
+
+      expect(result).toMatchObject({ success: true, data: { amountDue: 6000 } });
+      expect(gateway.previewPoolTier).toHaveBeenCalledWith(
+        expect.objectContaining({
+          poolId: 'pool-1',
+          fromPlanKey: 'ai_lite',
+          targetPlanKey: 'ai_pro',
+          targetPriceId: 'mock_price_ai_pro',
+          currentPriceId: 'price_ai_lite',
+          quantity: 3,
+          unitAmount: 3999,
+          currentUnitAmount: 1999,
+          direction: 'upgrade',
+          snapshotGeneration: 4,
+          locale: 'pl',
+        }),
+      );
+      // Read-only: nothing is rekeyed.
+      expect(quantities.applySeatPoolTier).not.toHaveBeenCalled();
+      expect(quantities.setPoolPlanKey).not.toHaveBeenCalled();
+    });
+
+    it('refuses a target that is not a licence with a planKey field error', async () => {
+      seedTierChange({ target: licenceTier('hub', 29900, 7, { scope: 'organization' }) });
+
+      const result = await service.previewPoolTier(ctx, 'pool-1', { planKey: 'hub' });
+
+      expect(result.success).toBe(false);
+      if (result.success) return;
+      expect(result.error).toBe('UNPROCESSABLE_ENTITY');
+      expect(result.details?.[0]?.path).toEqual(['planKey']);
+      expect(gateway.previewPoolTier).not.toHaveBeenCalled();
+    });
+
+    it('refuses the tier the pool already bills', async () => {
+      seedTierChange({ target: licenceTier('ai_lite', 1999, 9) });
+
+      const result = await service.previewPoolTier(ctx, 'pool-1', { planKey: 'ai_lite' });
+
+      expect(result).toEqual(failure('BAD_REQUEST'));
+    });
+
+    it('refuses a move when the organization already has a row for the target tier', async () => {
+      seedTierChange({ existingTarget: { id: 'pool-old' } });
+
+      const result = await service.previewPoolTier(ctx, 'pool-1', { planKey: 'ai_pro' });
+
+      expect(result).toEqual(failure('CONFLICT'));
+      expect(gateway.previewPoolTier).not.toHaveBeenCalled();
+    });
+
+    it('refuses a cancelling pool', async () => {
+      seedTierChange({});
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success(mirror({ cancelAtPeriodEnd: true })),
+      );
+
+      const result = await service.previewPoolTier(ctx, 'pool-1', { planKey: 'ai_pro' });
+
+      expect(result).toEqual(failure('CONFLICT'));
+    });
+
+    it('refuses an over-assigned pool', async () => {
+      seedTierChange({ pool: { id: 'pool-1', plan_key: 'ai_lite', total: 3, assigned: 3 } });
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success(mirror({ quantity: 1 })),
+      );
+
+      const result = await service.previewPoolTier(ctx, 'pool-1', { planKey: 'ai_pro' });
+
+      expect(result).toEqual(failure('CONFLICT'));
+    });
+
+    it('refuses a move while a seat reduction is scheduled', async () => {
+      seedTierChange({});
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success(mirror({ pendingQuantity: 2, pendingQuantityAt: '2027-02-01T00:00:00Z' })),
+      );
+
+      const result = await service.previewPoolTier(ctx, 'pool-1', { planKey: 'ai_pro' });
+
+      expect(result).toEqual(failure('CONFLICT'));
+      expect(gateway.previewPoolTier).not.toHaveBeenCalled();
+    });
+
+    it('refuses a second tier move while one is already scheduled', async () => {
+      seedTierChange({});
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success(mirror({ pendingPlanKey: 'ai_max' })),
+      );
+
+      const result = await service.previewPoolTier(ctx, 'pool-1', { planKey: 'ai_pro' });
+
+      expect(result).toEqual(failure('CONFLICT'));
+    });
+
+    it('refuses a quantity change while a tier move is scheduled', async () => {
+      seedPool(3, 1);
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success(mirror({ pendingPlanKey: 'ai_pro' })),
+      );
+
+      const result = await service.changePoolQuantity(ctx, 'pool-1', { total: 5 });
+
+      expect(result).toEqual(failure('CONFLICT'));
+      expect(gateway.changeQuantity).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when the catalog price and sort order disagree on direction', async () => {
+      seedTierChange({
+        source: licenceTier('ai_lite', 1999, 10),
+        target: licenceTier('ai_pro', 3999, 5),
+      });
+
+      const result = await service.previewPoolTier(ctx, 'pool-1', { planKey: 'ai_pro' });
+
+      expect(result).toEqual(failure('SERVICE_UNAVAILABLE'));
+      expect(gateway.previewPoolTier).not.toHaveBeenCalled();
+    });
+
+    it('rekeys a pool no provider bills through the direct write (mock)', async () => {
+      seedTierChange({});
+
+      const result = await service.changePoolTier(ctx, 'pool-1', { planKey: 'ai_pro' });
+
+      expect(result).toEqual(success({ status: 'applied' }));
+      expect(quantities.setPoolPlanKey).toHaveBeenCalledWith('pool-1', 'ai_pro');
+      expect(quantities.applySeatPoolTier).not.toHaveBeenCalled();
+    });
+
+    it('rekeys the pool and its mirror in one fenced write when a provider bills it', async () => {
+      seedTierChange({});
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success(mirror({ quantity: 3, snapshotGeneration: 4 })),
+      );
+
+      const result = await service.changePoolTier(ctx, 'pool-1', { planKey: 'ai_pro' });
+
+      expect(result).toEqual(success({ status: 'applied' }));
+      expect(quantities.applySeatPoolTier).toHaveBeenCalledWith({
+        poolId: 'pool-1',
+        subscriptionId: 'sub_1',
+        expectedGeneration: 4,
+        targetPlanKey: 'ai_pro',
+        targetPriceId: 'mock_price_ai_pro',
+        total: 3,
+      });
+    });
+
+    it('reports a taken target as 409 and writes nothing else', async () => {
+      seedTierChange({});
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(success(mirror()));
+      vi.mocked(quantities.applySeatPoolTier).mockResolvedValueOnce(success('taken'));
+
+      const result = await service.changePoolTier(ctx, 'pool-1', { planKey: 'ai_pro' });
+
+      expect(result).toEqual(failure('CONFLICT'));
+      // The rekey was the only local write it attempted; a refuse writes no
+      // marker, no total and no plan key of its own.
+      expect(quantities.applySeatPoolTier).toHaveBeenCalledTimes(1);
+      expect(quantities.setPoolPlanKey).not.toHaveBeenCalled();
+      expect(quantities.setTotal).not.toHaveBeenCalled();
+      expect(quantities.setPendingPlanKey).not.toHaveBeenCalled();
+      expect(quantities.clearPendingPlanKeyIfApplied).not.toHaveBeenCalled();
+    });
+
+    it('schedules a decrease and records the target tier marker', async () => {
+      seedTierChange({
+        pool: { id: 'pool-1', plan_key: 'ai_pro', total: 3, assigned: 1 },
+        source: licenceTier('ai_pro', 3999, 10),
+        target: licenceTier('ai_lite', 1999, 9),
+      });
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success(mirror({ planKey: 'ai_pro', quantity: 3 })),
+      );
+      vi.mocked(gateway.changePoolTier).mockResolvedValueOnce(
+        success({ status: 'scheduled', effectiveAt: '2027-02-01T00:00:00.000Z' }),
+      );
+
+      const result = await service.changePoolTier(ctx, 'pool-1', { planKey: 'ai_lite' });
+
+      expect(result).toEqual(
+        success({ status: 'scheduled', effectiveAt: '2027-02-01T00:00:00.000Z' }),
+      );
+      expect(quantities.setPendingPlanKey).toHaveBeenCalledWith('sub_1', 'ai_lite');
+      // The pool key moves only when the provider bills the target.
+      expect(quantities.applySeatPoolTier).not.toHaveBeenCalled();
+    });
+
+    it('releases the schedule when the tier marker cannot be written', async () => {
+      seedTierChange({
+        pool: { id: 'pool-1', plan_key: 'ai_pro', total: 3, assigned: 1 },
+        source: licenceTier('ai_pro', 3999, 10),
+        target: licenceTier('ai_lite', 1999, 9),
+      });
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success(mirror({ planKey: 'ai_pro' })),
+      );
+      vi.mocked(gateway.changePoolTier).mockResolvedValueOnce(
+        success({ status: 'scheduled', effectiveAt: '2027-02-01T00:00:00.000Z' }),
+      );
+      vi.mocked(quantities.setPendingPlanKey).mockResolvedValueOnce(failure('INTERNAL_SERVER'));
+
+      const result = await service.changePoolTier(ctx, 'pool-1', { planKey: 'ai_lite' });
+
+      expect(result).toEqual(failure('SERVICE_UNAVAILABLE'));
+      expect(gateway.releaseQuantitySchedule).toHaveBeenCalledWith({
+        customerId: 'cus_1',
+        subscriptionId: 'sub_1',
+      });
+    });
+
+    it('releases a pending schedule and clears both markers', async () => {
+      vi.mocked(quantities.findPoolSubscription).mockResolvedValueOnce(
+        success(
+          mirror({
+            pendingQuantity: 2,
+            pendingQuantityAt: '2027-02-01T00:00:00Z',
+            pendingPlanKey: 'ai_pro',
+          }),
+        ),
+      );
+
+      const result = await service.releasePoolSchedule(ctx, 'pool-1');
+
+      expect(result).toEqual(success({ released: true }));
+      expect(gateway.releaseQuantitySchedule).toHaveBeenCalledWith({
+        customerId: 'cus_1',
+        subscriptionId: 'sub_1',
+      });
+      expect(quantities.setPendingQuantity).toHaveBeenCalledWith('sub_1', null, null);
+      expect(quantities.setPendingPlanKey).toHaveBeenCalledWith('sub_1', null);
     });
   });
 

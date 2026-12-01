@@ -67,3 +67,20 @@ export const ChangePoolQuantitySchema = registry.register(
   }),
 );
 export type ChangePoolQuantityInput = z.infer<typeof ChangePoolQuantitySchema>;
+
+/**
+ * Move one pool to another licence tier (#1511 PR5). The tier is a catalog plan
+ * **key**; the amount, the target price and the direction are resolved
+ * server-side. The paid seat count is not part of the body: a tier move never
+ * changes it.
+ *
+ * `locale` is the language hosted Checkout renders in; the preview ignores it.
+ */
+export const ChangePoolTierSchema = registry.register(
+  'ChangePoolTierRequest',
+  z.object({
+    planKey: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
+    locale: OptionalLocaleSchema,
+  }),
+);
+export type ChangePoolTierInput = z.infer<typeof ChangePoolTierSchema>;
