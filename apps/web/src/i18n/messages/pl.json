@@ -1297,6 +1297,7 @@
     "reconcile_refund_failed": "Płatność przeszła, ale nie udało się dodać miejsc i zwrot nie doszedł. Pomoc techniczna zwróci płatność.",
     "usage_current_column": "{unit} {window, select, day {dzisiaj} month {w tym miesiącu} other {dzisiaj}}",
     "usage_month_column": "{unit} w tym miesiącu",
+    "usage_pool_today": "AI dziś (pula)",
     "usage_quota_column": "Limit planu",
     "unit_tokens": "Tokeny",
     "change_seats_below_assigned": "Co najmniej {assigned} miejsc jest przydzielonych.",

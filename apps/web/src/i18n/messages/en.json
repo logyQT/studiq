@@ -1315,6 +1315,7 @@
     "reconcile_refund_failed": "The payment went through, but the seats could not be added and the refund did not go through. Support will refund it.",
     "usage_current_column": "{unit} {window, select, day {today} month {this month} other {today}}",
     "usage_month_column": "{unit} this month",
+    "usage_pool_today": "AI today (pool)",
     "usage_quota_column": "Tier quota",
     "unit_tokens": "Tokens",
     "change_seats_below_assigned": "At least {assigned} seats are assigned.",

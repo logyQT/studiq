@@ -202,6 +202,61 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     expect(streamTextMock).toHaveBeenCalledOnce();
   });
 
+  it('blocks when the seat pool is at its daily limit and the member is under their own', async () => {
+    // The #1650 rotation: the member's row is empty (a newly assigned seat), but
+    // the licence already spent its allowance on the member before them.
+    getUsageMock.mockResolvedValue({
+      current: 0,
+      limit: 100000,
+      plan: 'hub',
+      resetsAt: '',
+      pool: { poolId: 'pool-1', used: 100000, dailyLimit: 100000 },
+    });
+
+    const res = await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    expect(res.status).toBe(429);
+    const body = await json<{ error: string }>(res);
+    expect(body.error).toBe('USAGE_LIMIT_EXCEEDED');
+    expect(streamTextMock).not.toHaveBeenCalled();
+  });
+
+  it('allows a member whose seat pool is under its daily limit', async () => {
+    getUsageMock.mockResolvedValue({
+      current: 0,
+      limit: 100000,
+      plan: 'hub',
+      resetsAt: '',
+      pool: { poolId: 'pool-1', used: 60_000, dailyLimit: 100000 },
+    });
+
+    const res = await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(streamTextMock).toHaveBeenCalledOnce();
+  });
+
+  it('never blocks on an unlimited seat pool (-1)', async () => {
+    getUsageMock.mockResolvedValue({
+      current: 0,
+      limit: 100000,
+      plan: 'campus',
+      resetsAt: '',
+      pool: { poolId: 'pool-1', used: 9_999_999, dailyLimit: -1 },
+    });
+
+    const res = await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(streamTextMock).toHaveBeenCalledOnce();
+  });
+
   it('never sends the model reasoning to the client', async () => {
     getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
 

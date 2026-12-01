@@ -97,6 +97,12 @@ export async function POST(req: NextRequest) {
     if (usage.limit !== -1 && usage.current >= usage.limit) {
       throw new AppError('USAGE_LIMIT_EXCEEDED');
     }
+    // The licence's own day (#1650): rotating members through one paid seat must
+    // not multiply its allowance. The gate runs before the stream, so a refusal
+    // writes nothing.
+    if (usage.pool && usage.pool.dailyLimit !== -1 && usage.pool.used >= usage.pool.dailyLimit) {
+      throw new AppError('USAGE_LIMIT_EXCEEDED');
+    }
 
     const conversationId = messages[0]?.id || crypto.randomUUID();
 
