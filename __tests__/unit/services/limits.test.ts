@@ -9,7 +9,11 @@ import {
   trackTokenUsage,
 } from '@studiq/server/services/limits';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { chain, mockResolverTables } from '#test/helpers/entitlement-resolver-mock';
+import {
+  chain,
+  mockResolverTables,
+  STATEMENT_TIMEOUT,
+} from '#test/helpers/entitlement-resolver-mock';
 import { asJson } from '#test/helpers/json';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 import { asSupabaseClient } from '#test/helpers/supabase-double';
@@ -218,6 +222,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
           ? chain({ ai_input_tokens: 10, ai_output_tokens: 5 })
           : baseImpl(table),
       );
+      mock.rpc.mockResolvedValue({ data: [], error: null });
       const ctx = freshCtx({ activeOrgId: 'org-1', orgRoleId: 'role-member' });
 
       const usage = await getUsage(ctx, AI_TOKENS_LIMIT_KEY);
@@ -245,6 +250,72 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
       expect(usage.current).toBe(0);
       expect(usage.limit).toBe(5000);
       expect(usage.plan).toBe('free');
+      // No org context: there is no licence to ask about.
+      expect(usage.pool).toBeNull();
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+
+    it('reads the seat licence bound for the active org and returns it', async () => {
+      mockResolverTables(mock, {
+        orgPlan: 'hub',
+        roleProfile: 'learner',
+        personalPlanKey: 'free',
+        planLimits: { hub: ORG_LIMITS, free: PERSONAL_LIMITS },
+      });
+      const baseImpl: (table: string) => unknown = vi.mocked(mock.from).getMockImplementation()!;
+      mock.from.mockImplementation((table: string) =>
+        table === 'user_daily_activity'
+          ? chain({ ai_input_tokens: 10, ai_output_tokens: 5 })
+          : baseImpl(table),
+      );
+      mock.rpc.mockResolvedValue({
+        data: [{ pool_id: 'pool-1', used: 40_000, daily_limit: 100_000 }],
+        error: null,
+      });
+      const ctx = freshCtx({ activeOrgId: 'org-1', orgRoleId: 'role-member' });
+
+      const usage = await getUsage(ctx, AI_TOKENS_LIMIT_KEY);
+
+      expect(usage.pool).toEqual({ poolId: 'pool-1', used: 40_000, dailyLimit: 100_000 });
+      const [fn, args] = asJson<[string, { p_org_id: string }]>(mock.rpc.mock.calls[0]);
+      expect(fn).toBe('seat_pool_token_usage');
+      expect(args).toEqual({ p_org_id: 'org-1' });
+    });
+
+    it('reports no pool when the function answers zero rows (unseated member)', async () => {
+      mockResolverTables(mock, {
+        orgPlan: 'hub',
+        roleProfile: 'learner',
+        personalPlanKey: 'free',
+        planLimits: { hub: ORG_LIMITS, free: PERSONAL_LIMITS },
+      });
+      const baseImpl: (table: string) => unknown = vi.mocked(mock.from).getMockImplementation()!;
+      mock.from.mockImplementation((table: string) =>
+        table === 'user_daily_activity' ? chain(null) : baseImpl(table),
+      );
+      mock.rpc.mockResolvedValue({ data: [], error: null });
+      const ctx = freshCtx({ activeOrgId: 'org-1', orgRoleId: 'role-member' });
+
+      const usage = await getUsage(ctx, AI_TOKENS_LIMIT_KEY);
+
+      expect(usage.pool).toBeNull();
+    });
+
+    it('fails the read when the seat licence read fails, instead of reporting no pool', async () => {
+      mockResolverTables(mock, {
+        orgPlan: 'hub',
+        roleProfile: 'learner',
+        personalPlanKey: 'free',
+        planLimits: { hub: ORG_LIMITS, free: PERSONAL_LIMITS },
+      });
+      const baseImpl: (table: string) => unknown = vi.mocked(mock.from).getMockImplementation()!;
+      mock.from.mockImplementation((table: string) =>
+        table === 'user_daily_activity' ? chain(null) : baseImpl(table),
+      );
+      mock.rpc.mockResolvedValue({ data: null, error: STATEMENT_TIMEOUT });
+      const ctx = freshCtx({ activeOrgId: 'org-1', orgRoleId: 'role-member' });
+
+      await expect(getUsage(ctx, AI_TOKENS_LIMIT_KEY)).rejects.toThrow('statement timeout');
     });
   });
 
@@ -271,14 +342,38 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
       const [fn, args] = asJson<
         [
           string,
-          { p_day: string; p_input_tokens: number; p_output_tokens: number; p_limit: number },
+          {
+            p_day: string;
+            p_org_id: string | null;
+            p_input_tokens: number;
+            p_output_tokens: number;
+            p_limit: number;
+          },
         ]
       >(mock.rpc.mock.calls[0]);
       expect(fn).toBe('reserve_ai_tokens');
-      expect(args).toMatchObject({ p_input_tokens: 4, p_output_tokens: 5, p_limit: TOKEN_LIMIT });
+      expect(args).toMatchObject({
+        p_org_id: null,
+        p_input_tokens: 4,
+        p_output_tokens: 5,
+        p_limit: TOKEN_LIMIT,
+      });
       expect(args.p_day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       // No read-modify-write: the service never reads the activity table.
       expect(mock.from).not.toHaveBeenCalledWith('user_daily_activity');
+    });
+
+    it('passes the active org to the RPC so the reservation charges the licence', async () => {
+      mockTokenLimit();
+      mock.rpc.mockResolvedValue({
+        data: [{ accepted: true, input_total: 4, output_total: 5 }],
+        error: null,
+      });
+
+      await trackTokenUsage(freshCtx({ activeOrgId: 'org-1' }), 4, 5);
+
+      const [, args] = asJson<[string, { p_org_id: string | null }]>(mock.rpc.mock.calls[0]);
+      expect(args.p_org_id).toBe('org-1');
     });
 
     it('reports a write past the ceiling as a typed result and logs it, never throwing', async () => {

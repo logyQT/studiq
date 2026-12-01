@@ -1,9 +1,15 @@
 import { readFileSync } from 'node:fs';
+import { AccountType, type RequestContext } from '@studiq/authz';
+import { SeatService } from '@studiq/server/services/seat.service';
 import type { Database } from '@studiq/server/types/database';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createServiceClient } from '#test/integration/helpers';
+import {
+  cleanupOrganizationDeep,
+  createServiceClient,
+  seedOrgMembership,
+} from '#test/integration/helpers';
 import { latestShippedFunction } from '#test/integration/test-utils';
 
 // ADR-0015 phase 7, R29/R41: daily AI token accounting is one atomic statement.
@@ -42,11 +48,12 @@ function requireLocalDatabaseUrl(): string {
 }
 
 /**
- * Install the shipped body over the direct connection. A copy here could pass
+ * Install the shipped bodies over the direct connection. A copy here could pass
  * while production ships something else, and a mutation to the migration has to
  * reach the database to turn this suite red.
  */
 const SHIPPED_FUNCTION = latestShippedFunction('reserve_ai_tokens');
+const SHIPPED_USAGE_FUNCTION = latestShippedFunction('seat_pool_token_usage');
 
 /**
  * The migration's own DELETE revoke, replayed on the running stack (it is
@@ -82,6 +89,7 @@ async function installShippedRevokes(): Promise<void> {
   const sql = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
   try {
     await sql.unsafe(SHIPPED_FUNCTION);
+    await sql.unsafe(SHIPPED_USAGE_FUNCTION);
     // The review trigger runs as the caller when it is not definer, so the
     // revokes below are only safe with the shipped body installed.
     await sql.unsafe(latestShippedFunction('increment_reviews'));
@@ -92,6 +100,9 @@ async function installShippedRevokes(): Promise<void> {
     for (const statement of shippedActivityRevokes()) {
       await sql.unsafe(statement);
     }
+    // PostgREST keeps its own catalog: a function installed here is invisible to
+    // `.rpc()` until it reloads.
+    await sql.unsafe("notify pgrst, 'reload schema'");
   } finally {
     await sql.end();
   }
@@ -124,6 +135,38 @@ function anonClient(): SupabaseClient<Database> {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     { auth: { persistSession: false, autoRefreshToken: false } },
   );
+}
+
+/** A fresh organization with its role set, for the licence fixtures. */
+async function createOrg(service: SupabaseClient<Database>, name: string): Promise<string> {
+  const { data, error } = await service
+    .from('organizations')
+    .insert({ name })
+    .select('id')
+    .single();
+  if (error) throw new Error(`org create failed: ${error.message}`);
+  return data.id;
+}
+
+async function memberRoleId(
+  service: SupabaseClient<Database>,
+  organizationId: string,
+): Promise<string> {
+  const { data, error } = await service
+    .from('org_roles')
+    .select('id')
+    .eq('organization_id', organizationId)
+    .eq('name', 'member')
+    .single();
+  if (error) throw new Error(`member role not found: ${error.message}`);
+  return data.id;
+}
+
+async function signInAs(userEmail: string): Promise<SupabaseClient<Database>> {
+  const client = anonClient();
+  const { error } = await client.auth.signInWithPassword({ email: userEmail, password: PASSWORD });
+  if (error) throw new Error(`signIn failed: ${error.message}`);
+  return client;
 }
 
 describe('reserve_ai_tokens', () => {
@@ -237,7 +280,7 @@ describe('reserve_ai_tokens', () => {
         await db`select set_config('request.jwt.claims', ${claims}, true)`;
         return db<Array<{ accepted: boolean; input_total: number; output_total: number }>>`
           select accepted, input_total, output_total
-          from public.reserve_ai_tokens(${day}::date, 4, 4, 10)
+          from public.reserve_ai_tokens(${day}::date, null, 4, 4, 10)
         `;
       }
 
@@ -289,6 +332,7 @@ describe('reserve_ai_tokens', () => {
 
     const { data, error } = await session.rpc('reserve_ai_tokens', {
       p_day: day,
+      p_org_id: null,
       p_input_tokens: 6,
       p_output_tokens: 6,
       p_limit: 10,
@@ -304,12 +348,14 @@ describe('reserve_ai_tokens', () => {
 
     const first = await session.rpc('reserve_ai_tokens', {
       p_day: day,
+      p_org_id: null,
       p_input_tokens: 50,
       p_output_tokens: 50,
       p_limit: -1,
     });
     const second = await session.rpc('reserve_ai_tokens', {
       p_day: day,
+      p_org_id: null,
       p_input_tokens: 50,
       p_output_tokens: 50,
       p_limit: -1,
@@ -331,6 +377,7 @@ describe('reserve_ai_tokens', () => {
 
     const seeded = await session.rpc('reserve_ai_tokens', {
       p_day: day,
+      p_org_id: null,
       p_input_tokens: 5,
       p_output_tokens: 5,
       p_limit: -1,
@@ -342,6 +389,7 @@ describe('reserve_ai_tokens', () => {
     // unlimited limit, which used to decrement its own counter through the RPC.
     const attack = await session.rpc('reserve_ai_tokens', {
       p_day: day,
+      p_org_id: null,
       p_input_tokens: -1_000_000,
       p_output_tokens: -1_000_000,
       p_limit: -1,
@@ -356,6 +404,7 @@ describe('reserve_ai_tokens', () => {
     await clear();
     const { error: reserveError } = await session.rpc('reserve_ai_tokens', {
       p_day: day,
+      p_org_id: null,
       p_input_tokens: 3,
       p_output_tokens: 4,
       p_limit: -1,
@@ -402,7 +451,7 @@ describe('reserve_ai_tokens', () => {
       // NULL actor.
       await sql`set role authenticated`;
       await expect(
-        sql`select * from public.reserve_ai_tokens(${day}::date, 1, 1, 10)`,
+        sql`select * from public.reserve_ai_tokens(${day}::date, null, 1, 1, 10)`,
       ).rejects.toThrow(/requires an authenticated actor/);
     } finally {
       await sql.end();
@@ -445,6 +494,7 @@ describe('reserve_ai_tokens', () => {
     await clear();
     const { error: reserveError } = await session.rpc('reserve_ai_tokens', {
       p_day: day,
+      p_org_id: null,
       p_input_tokens: 3,
       p_output_tokens: 4,
       p_limit: -1,
@@ -557,6 +607,389 @@ describe('reserve_ai_tokens', () => {
     expect(await storedReviewCounters()).toMatchObject({
       reviews_count: 1,
       reviews_correct: 1,
+    });
+  });
+
+  // ==========================================================
+  // #1650: the licence bound. `reserve_ai_tokens` charges the pool in the same
+  // call, and `seat_pool_token_usage` answers the pool's day to the gate.
+  // ==========================================================
+  describe('seat pool daily bound', () => {
+    let db: postgres.Sql;
+    let orgA: string;
+    let orgB: string;
+    let roleA: string;
+    let roleB: string;
+    let poolA: string;
+    let poolB: string;
+    let userB: string;
+    let sessionB: SupabaseClient<Database>;
+
+    const secondEmail = `reserve-pool-b-${Date.now()}@dev.local`;
+
+    async function createSecondUser(): Promise<string> {
+      const { data, error } = await service.auth.admin.createUser({
+        email: secondEmail,
+        password: PASSWORD,
+        email_confirm: true,
+        user_metadata: { name: 'reserve-pool-b', account_type: 'student' },
+      });
+      if (error) throw new Error(`createUser failed: ${error.message}`);
+      return data.user.id;
+    }
+
+    /** The ledger row for the day, read on the owner connection (no client grant). */
+    async function poolTokens(poolId: string): Promise<number> {
+      const rows = await db<Array<{ tokens: number }>>`
+        select tokens::int as tokens
+        from public.seat_pool_daily_activity
+        where pool_id = ${poolId} and date = ${day}
+      `;
+      return rows[0]?.tokens ?? 0;
+    }
+
+    async function userTotal(id: string): Promise<number> {
+      const rows = await db<Array<{ total: number }>>`
+        select (ai_input_tokens + ai_output_tokens)::int as total
+        from public.user_daily_activity
+        where user_id = ${id} and date = ${day}
+      `;
+      return rows[0]?.total ?? 0;
+    }
+
+    async function insertMirror(quantity: number): Promise<void> {
+      // One customer per organization and mode is the table's rule, and the
+      // subscription cascades from it.
+      const existing = await db<Array<{ id: string }>>`
+        select id from public.billing_customers
+        where organization_id = ${orgA} and livemode = false
+      `;
+      let customer = existing[0];
+      if (!customer) {
+        const created = await db<Array<{ id: string }>>`
+          insert into public.billing_customers (organization_id, stripe_customer_id, livemode)
+          values (${orgA}, ${`cus_pool_${Date.now()}`}, false)
+          returning id
+        `;
+        customer = created[0];
+      }
+      if (!customer) throw new Error('mirror customer insert returned no row');
+      await db`
+        insert into public.billing_subscriptions
+          (stripe_subscription_id, billing_customer_id, organization_id, plan_key,
+           price_id, status, livemode, licence_pool_id, quantity)
+        values
+          (${`sub_pool_${Date.now()}`}, ${customer.id}, ${orgA}, 'ai_lite',
+           'price_ai_lite', 'active', false, ${poolA}, ${quantity})
+      `;
+    }
+
+    /**
+     * Every case starts from one 1-seat Lite pool in org A with A seated, B a
+     * member without a seat, an empty ledger and an empty member row.
+     */
+    async function resetDay(): Promise<void> {
+      await db`delete from public.seat_pool_daily_activity where pool_id in (${poolA}, ${poolB})`;
+      await db`delete from public.user_daily_activity where user_id in (${userId}, ${userB}) and date = ${day}`;
+      await db`delete from public.billing_customers where organization_id in (${orgA}, ${orgB})`;
+      await db`delete from public.org_seat_assignments where organization_id = ${orgA}`;
+      await db`update public.org_seat_pools set total = 1 where id in (${poolA}, ${poolB})`;
+      await db`insert into public.org_seat_assignments (organization_id, pool_id, user_id)
+               values (${orgA}, ${poolA}, ${userId})`;
+      await db`update public.profiles set personal_plan_key = 'free' where id = ${userId}`;
+    }
+
+    beforeAll(async () => {
+      db = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
+      const suffix = `${Date.now()}`;
+      orgA = await createOrg(service, `reserve-pool-a-${suffix}`);
+      orgB = await createOrg(service, `reserve-pool-b-${suffix}`);
+      roleA = await memberRoleId(service, orgA);
+      roleB = await memberRoleId(service, orgB);
+      userB = await createSecondUser();
+
+      await seedOrgMembership({ organizationId: orgA, userId, orgRoleId: roleA });
+      await seedOrgMembership({ organizationId: orgA, userId: userB, orgRoleId: roleA });
+      await seedOrgMembership({ organizationId: orgB, userId: userB, orgRoleId: roleB });
+
+      const { data: poolARow, error: poolAError } = await service
+        .from('org_seat_pools')
+        .insert({ organization_id: orgA, plan_key: 'ai_lite', total: 1 })
+        .select('id')
+        .single();
+      if (poolAError) throw new Error(`pool A create failed: ${poolAError.message}`);
+      poolA = poolARow.id;
+
+      const { data: poolBRow, error: poolBError } = await service
+        .from('org_seat_pools')
+        .insert({ organization_id: orgB, plan_key: 'ai_lite', total: 1 })
+        .select('id')
+        .single();
+      if (poolBError) throw new Error(`pool B create failed: ${poolBError.message}`);
+      poolB = poolBRow.id;
+
+      // B holds a seat in org B too, so a reservation that drops the caller
+      // filter would reach another member's licence instead of answering no
+      // pool. A is not a member of org B, which is the case the test names.
+      const { error: seatBError } = await service
+        .from('org_seat_assignments')
+        .insert({ organization_id: orgB, pool_id: poolB, user_id: userB });
+      if (seatBError) throw new Error(`org B seat failed: ${seatBError.message}`);
+
+      sessionB = await signInAs(secondEmail);
+    });
+
+    afterAll(async () => {
+      await db.end();
+      if (orgA) await cleanupOrganizationDeep(orgA).catch(() => {});
+      if (orgB) await cleanupOrganizationDeep(orgB).catch(() => {});
+      if (userB) await service.auth.admin.deleteUser(userB).catch(() => {});
+    });
+
+    // The reservation writes the member row and the pool row in one call.
+    it('writes the member row and the pool row in one call, charging the increment', async () => {
+      await resetDay();
+
+      const { data, error } = await session.rpc('reserve_ai_tokens', {
+        p_day: day,
+        p_org_id: orgA,
+        p_input_tokens: 30,
+        p_output_tokens: 12,
+        p_limit: 100_000,
+      });
+
+      expect(error).toBeNull();
+      expect(data?.[0]).toMatchObject({ accepted: true, input_total: 30, output_total: 12 });
+      expect(await userTotal(userId)).toBe(42);
+      expect(await poolTokens(poolA)).toBe(42);
+    });
+
+    it('writes no pool row for a member with no seat', async () => {
+      await resetDay();
+
+      const { error } = await sessionB.rpc('reserve_ai_tokens', {
+        p_day: day,
+        p_org_id: orgA,
+        p_input_tokens: 7,
+        p_output_tokens: 3,
+        p_limit: 100_000,
+      });
+
+      expect(error).toBeNull();
+      expect(await userTotal(userB)).toBe(10);
+      expect(await poolTokens(poolA)).toBe(0);
+    });
+
+    it('writes no pool row for an org the caller does not belong to', async () => {
+      await resetDay();
+
+      // A holds a seat in org A and names org B: the membership proof must
+      // reject the charge instead of reaching A's own licence.
+      const { error } = await session.rpc('reserve_ai_tokens', {
+        p_day: day,
+        p_org_id: orgB,
+        p_input_tokens: 9,
+        p_output_tokens: 0,
+        p_limit: 100_000,
+      });
+
+      expect(error).toBeNull();
+      expect(await userTotal(userId)).toBe(9);
+      expect(await poolTokens(poolA)).toBe(0);
+      expect(await poolTokens(poolB)).toBe(0);
+    });
+
+    // The #1650 leak: rotate members through one paid seat. The second member
+    // starts with an empty row, but the licence is already spent.
+    it('refuses the next member at the pool cap after a rotation', async () => {
+      await resetDay();
+
+      const spent = await session.rpc('reserve_ai_tokens', {
+        p_day: day,
+        p_org_id: orgA,
+        p_input_tokens: 60_000,
+        p_output_tokens: 40_000,
+        p_limit: 100_000,
+      });
+      expect(spent.error).toBeNull();
+      expect(await poolTokens(poolA)).toBe(100_000);
+
+      // A is unassigned and B takes the one seat.
+      await db`delete from public.org_seat_assignments
+               where organization_id = ${orgA} and user_id = ${userId}`;
+      await db`insert into public.org_seat_assignments (organization_id, pool_id, user_id)
+               values (${orgA}, ${poolA}, ${userB})`;
+
+      // B's own row is empty, so the per-member gate would let another 100k
+      // through. The licence aggregate is the bound.
+      expect(await userTotal(userB)).toBe(0);
+      const gate = await sessionB.rpc('seat_pool_token_usage', { p_org_id: orgA });
+      expect(gate.error).toBeNull();
+      expect(gate.data).toEqual([{ pool_id: poolA, used: 100_000, daily_limit: 100_000 }]);
+
+      const row = gate.data?.[0];
+      expect(row && row.used >= row.daily_limit).toBe(true);
+      // The pre-stream gate writes nothing.
+      expect(await poolTokens(poolA)).toBe(100_000);
+    });
+
+    // A member whose personal plan is larger must not drain the pool.
+    it('charges the pool at most one tier quota for a member with a larger personal plan', async () => {
+      await resetDay();
+      await db`update public.profiles set personal_plan_key = 'pro' where id = ${userId}`;
+
+      const first = await session.rpc('reserve_ai_tokens', {
+        p_day: day,
+        p_org_id: orgA,
+        p_input_tokens: 200_000,
+        p_output_tokens: 0,
+        p_limit: 500_000,
+      });
+      expect(first.error).toBeNull();
+      expect(await userTotal(userId)).toBe(200_000);
+      expect(await poolTokens(poolA)).toBe(100_000);
+
+      const second = await session.rpc('reserve_ai_tokens', {
+        p_day: day,
+        p_org_id: orgA,
+        p_input_tokens: 50_000,
+        p_output_tokens: 0,
+        p_limit: 500_000,
+      });
+      expect(second.error).toBeNull();
+      expect(await userTotal(userId)).toBe(250_000);
+      expect(await poolTokens(poolA)).toBe(100_000);
+    });
+
+    it('never subtracts from the ledger with a negative increment', async () => {
+      await resetDay();
+
+      const seeded = await session.rpc('reserve_ai_tokens', {
+        p_day: day,
+        p_org_id: orgA,
+        p_input_tokens: 5_000,
+        p_output_tokens: 0,
+        p_limit: 100_000,
+      });
+      expect(seeded.error).toBeNull();
+      expect(await poolTokens(poolA)).toBe(5_000);
+
+      const attack = await session.rpc('reserve_ai_tokens', {
+        p_day: day,
+        p_org_id: orgA,
+        p_input_tokens: -1_000_000,
+        p_output_tokens: -1_000_000,
+        p_limit: 100_000,
+      });
+      expect(attack.error).toBeNull();
+      expect(await poolTokens(poolA)).toBe(5_000);
+    });
+
+    // The pre-stream read: the caller's own licence, its day and its allowance.
+    it('answers the caller pool with used tokens and seats × quota', async () => {
+      await resetDay();
+      await db`update public.org_seat_pools set total = 2 where id = ${poolA}`;
+
+      const spent = await session.rpc('reserve_ai_tokens', {
+        p_day: day,
+        p_org_id: orgA,
+        p_input_tokens: 3_000,
+        p_output_tokens: 2_000,
+        p_limit: 200_000,
+      });
+      expect(spent.error).toBeNull();
+
+      const gate = await session.rpc('seat_pool_token_usage', { p_org_id: orgA });
+
+      expect(gate.error).toBeNull();
+      expect(gate.data).toEqual([{ pool_id: poolA, used: 5_000, daily_limit: 200_000 }]);
+    });
+
+    it('answers no row when the caller is not seated in that org', async () => {
+      await resetDay();
+
+      // B is a member of org A without a seat.
+      const unseated = await sessionB.rpc('seat_pool_token_usage', { p_org_id: orgA });
+      expect(unseated.error).toBeNull();
+      expect(unseated.data).toEqual([]);
+
+      // A is seated in org A but is not a member of org B.
+      const foreign = await session.rpc('seat_pool_token_usage', { p_org_id: orgB });
+      expect(foreign.error).toBeNull();
+      expect(foreign.data).toEqual([]);
+    });
+
+    it('uses the provider quantity when it bills fewer seats than the pool total', async () => {
+      await resetDay();
+      await db`update public.org_seat_pools set total = 2 where id = ${poolA}`;
+      await insertMirror(1);
+
+      const gate = await session.rpc('seat_pool_token_usage', { p_org_id: orgA });
+
+      expect(gate.error).toBeNull();
+      expect(gate.data?.[0]?.daily_limit).toBe(100_000);
+    });
+
+    it('answers a zero allowance when the paid seat count is zero', async () => {
+      await resetDay();
+      await db`update public.org_seat_pools set total = 2 where id = ${poolA}`;
+      await insertMirror(0);
+
+      const gate = await session.rpc('seat_pool_token_usage', { p_org_id: orgA });
+
+      expect(gate.error).toBeNull();
+      expect(gate.data?.[0]?.daily_limit).toBe(0);
+    });
+
+    it('answers no row for a cancelled pool, whose seat is gone', async () => {
+      await resetDay();
+      await db`delete from public.org_seat_assignments
+               where organization_id = ${orgA} and user_id = ${userId}`;
+      await db`update public.org_seat_pools set total = 0 where id = ${poolA}`;
+
+      const gate = await session.rpc('seat_pool_token_usage', { p_org_id: orgA });
+
+      expect(gate.error).toBeNull();
+      expect(gate.data).toEqual([]);
+    });
+
+    // The seats page reads the ledger and the quota on the service client.
+    it('reports tokensToday and the daily allowance on the pool list', async () => {
+      await resetDay();
+      await db`update public.org_seat_pools set total = 2 where id = ${poolA}`;
+
+      const spent = await session.rpc('reserve_ai_tokens', {
+        p_day: day,
+        p_org_id: orgA,
+        p_input_tokens: 4_000,
+        p_output_tokens: 3_000,
+        p_limit: 200_000,
+      });
+      expect(spent.error).toBeNull();
+
+      const seats = new SeatService(() => Promise.resolve(service));
+      const ctx: RequestContext = {
+        traceId: `pool-list-${Date.now()}`,
+        userId,
+        accountType: AccountType.STUDENT,
+        orgRoleId: roleA,
+        activeOrgId: orgA,
+        url: '/manage/seats',
+        method: 'GET',
+        groupIds: [],
+        permissionScopes: {},
+      };
+
+      const listed = await seats.listPools(ctx);
+
+      expect(listed.success).toBe(true);
+      if (!listed.success) return;
+      expect(listed.data.pools.find((pool) => pool.id === poolA)).toMatchObject({
+        total: 2,
+        quantity: 2,
+        tokensToday: 7_000,
+        dailyAllowance: 200_000,
+      });
     });
   });
 });

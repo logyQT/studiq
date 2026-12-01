@@ -200,7 +200,13 @@ describe('SeatService', () => {
       const liveRows = [{ id: 'pool-1', plan_key: 'launch', total: 1, assigned: 0 }];
 
       const query = chain(liveRows);
-      mock.from.mockReturnValue(query);
+      // The list reads three tables: the pools, the tier quota and today's
+      // ledger. Only the pool read is a live row here.
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'plan_limits') return chain([{ plan_key: 'launch', limit_value: 0 }]);
+        if (table === 'seat_pool_daily_activity') return chain([]);
+        return query;
+      });
 
       const result = await service.listPools(ctx);
 
@@ -220,6 +226,8 @@ describe('SeatService', () => {
         pendingQuantity: null,
         pendingQuantityAt: null,
         pendingPlanKey: null,
+        tokensToday: 0,
+        dailyAllowance: 0,
       });
       expect(mock.from).toHaveBeenCalledWith('org_seat_pools');
       // A cancelled pool keeps `total = 0` and no assignments as history; it
@@ -229,18 +237,63 @@ describe('SeatService', () => {
     });
 
     it('reports a zero-total history row as held, never as a live pool', async () => {
-      mock.from
-        .mockReturnValueOnce(chain([{ id: 'pool-1', plan_key: 'ai_lite', total: 3, assigned: 1 }]))
-        .mockReturnValueOnce(chain([{ plan_key: 'ai_lite' }, { plan_key: 'ai_pro' }]));
+      const live = chain([{ id: 'pool-1', plan_key: 'ai_lite', total: 3, assigned: 1 }]);
+      const held = chain([{ plan_key: 'ai_lite' }, { plan_key: 'ai_pro' }]);
+      let poolReads = 0;
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'org_seat_pools') {
+          poolReads += 1;
+          return poolReads === 1 ? live : held;
+        }
+        if (table === 'plan_limits') return chain([{ plan_key: 'ai_lite', limit_value: 100000 }]);
+        if (table === 'seat_pool_daily_activity') {
+          return chain([{ pool_id: 'pool-1', tokens: 5000 }]);
+        }
+        return chain(null);
+      });
 
       const result = await service.listPools(ctx);
 
       expect(result.success).toBe(true);
       if (!result.success) return;
       expect(result.data.pools.map((pool) => pool.planKey)).toEqual(['ai_lite']);
+      // The page renders the licence's day from the ledger and the tier quota.
+      expect(result.data.pools[0]).toMatchObject({ tokensToday: 5000, dailyAllowance: 300000 });
       // `ai_pro` holds only the cancelled row: the page must offer a re-buy
       // there, because the server refuses a move onto a held tier.
       expect(result.data.heldPlanKeys).toEqual(['ai_lite', 'ai_pro']);
+    });
+
+    it('derives the allowance from the paid count and keeps an unlimited quota unlimited', async () => {
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'org_seat_pools') {
+          return chain([
+            { id: 'pool-1', plan_key: 'ai_lite', total: 5, assigned: 1 },
+            { id: 'pool-2', plan_key: 'ai_pro', total: 2, assigned: 1 },
+          ]);
+        }
+        if (table === 'plan_limits') {
+          return chain([
+            { plan_key: 'ai_lite', limit_value: 100000 },
+            { plan_key: 'ai_pro', limit_value: -1 },
+          ]);
+        }
+        if (table === 'seat_pool_daily_activity') return chain([]);
+        return chain(null);
+      });
+      // The provider bills fewer seats than the pool's total, so the allowance
+      // follows what the org pays.
+      vi.mocked(quantities.findPoolSubscriptions).mockResolvedValue(
+        success(new Map([['pool-1', mirror({ quantity: 2 })]])),
+      );
+
+      const result = await service.listPools(ctx);
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      expect(result.data.pools[0]).toMatchObject({ dailyAllowance: 200000 });
+      // `-1 × seats` would be a negative cap; unlimited stays `-1`.
+      expect(result.data.pools[1]).toMatchObject({ dailyAllowance: -1 });
     });
 
     it('proposes the assigned count when the pool has spare paid seats', async () => {
