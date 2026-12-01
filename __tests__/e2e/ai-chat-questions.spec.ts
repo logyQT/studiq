@@ -117,7 +117,9 @@ test.describe('AI chat study questions (#658)', () => {
   }) => {
     const { block } = await askForQuestions(page);
 
-    await expect(block.getByText('Where does photosynthesis take place?')).toBeVisible();
+    await expect(
+      block.getByText('Where does photosynthesis take place?', { exact: true }),
+    ).toBeVisible();
     await expect(block.getByText('Plants release oxygen during photosynthesis.')).toBeVisible();
     await expect(block.getByText('Describe what the Calvin cycle produces.')).toBeVisible();
     // The model answer of the open item and the explanation of a choice item both show.
@@ -175,7 +177,9 @@ test.describe('AI chat study questions (#658)', () => {
     await expect(block.getByText('Where does photosynthesis take place?')).toHaveCount(0);
     await block.getByRole('button', { name: t('AiChatPage.questions_practise') }).click();
 
-    await expect(block.getByText('Where does photosynthesis take place?')).toBeVisible();
+    await expect(
+      block.getByText('Where does photosynthesis take place?', { exact: true }),
+    ).toBeVisible();
     await block.getByRole('radio', { name: 'Chloroplast' }).click();
     await block.getByRole('button', { name: t('AppQuizTakingPage.next') }).click();
 
@@ -195,7 +199,9 @@ test.describe('AI chat study questions (#658)', () => {
 
     // Try again starts over on the first question with nothing chosen.
     await block.getByRole('button', { name: t('AiChatPage.questions_try_again') }).click();
-    await expect(block.getByText('Where does photosynthesis take place?')).toBeVisible();
+    await expect(
+      block.getByText('Where does photosynthesis take place?', { exact: true }),
+    ).toBeVisible();
     await expect(block.getByRole('radio', { name: 'Chloroplast' })).not.toBeChecked();
 
     // A run that ends in a wrong answer scores it, and the way back is the review list.
