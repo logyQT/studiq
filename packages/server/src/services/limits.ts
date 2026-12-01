@@ -2,6 +2,7 @@ import { isLimitKey, type LimitKey, type RequestContext } from '@studiq/authz';
 import { AppError } from '@studiq/server/lib/errors';
 import { warn } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
+import { getPaymentGateway } from '@studiq/server/lib/payment/payment-gateway.factory';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { mapSupabaseError } from '@studiq/server/lib/supabase-errors';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
@@ -163,8 +164,13 @@ export async function getUsage(ctx: RequestContext, limitKey: LimitKey): Promise
 
   let pool: PoolUsage | null = null;
   if (ctx.activeOrgId) {
+    // The billing mode is a request-time fact, not an import-time one: the
+    // factory would otherwise need the provider's secret during `next build`.
+    // The seats page reads the same value, so a test-mode quantity never bounds
+    // a live allowance.
     const { data, error } = await supabase.rpc('seat_pool_token_usage', {
       p_org_id: ctx.activeOrgId,
+      p_livemode: getPaymentGateway().livemode,
     });
     if (error) mapSupabaseError(error);
     const row = dbRows(data)[0];

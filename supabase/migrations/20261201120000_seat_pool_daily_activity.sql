@@ -52,11 +52,16 @@ comment on table public.seat_pool_daily_activity is
 --    page; the owner keeps its rights and is the definer that writes.
 --    RLS is enabled with no policy, so a future grant still cannot open a
 --    client read or write.
+--
+--    The whole privilege set is revoked, not just INSERT/UPDATE/DELETE:
+--    TRUNCATE bypasses RLS and erases every pool's day in one statement, and
+--    REFERENCES/TRIGGER have no client caller either. `service_role` gets the
+--    read back.
 -- ==========================================================
 revoke all on public.seat_pool_daily_activity from public;
 revoke all on public.seat_pool_daily_activity from anon;
 revoke all on public.seat_pool_daily_activity from authenticated;
-revoke insert, update, delete on public.seat_pool_daily_activity from service_role;
+revoke all on public.seat_pool_daily_activity from service_role;
 grant select on public.seat_pool_daily_activity to service_role;
 
 alter table public.seat_pool_daily_activity enable row level security;
@@ -178,8 +183,14 @@ grant execute on function public.reserve_ai_tokens(date, uuid, integer, integer,
 -- The caller is `auth.uid()`; there is no user-id parameter, so a signed-in
 -- user cannot ask for another member's licence. A caller who is not seated in
 -- `p_org_id` gets zero rows, and the chat route treats that as "no pool bound".
+--
+-- `p_livemode` picks the mirror row for the billing mode the process runs in.
+-- `billing_subscriptions` holds one active row per organization, pool and mode,
+-- and a test-mode quantity must never lower (or raise) a live allowance.
 -- ==========================================================
-create or replace function public.seat_pool_token_usage(p_org_id uuid)
+drop function if exists public.seat_pool_token_usage(uuid);
+
+create or replace function public.seat_pool_token_usage(p_org_id uuid, p_livemode boolean)
 returns table (pool_id uuid, used bigint, daily_limit bigint)
 language plpgsql
 security definer
@@ -228,9 +239,10 @@ begin
   if v_quota = -1 then
     daily_limit := -1;
   else
-    -- What the org pays: the provider's quantity when it bills fewer seats than
-    -- the product's total, else the total. A pending reduction keeps the higher
-    -- paid count until the boundary, which is what the org is charged.
+    -- What the org pays: the provider's quantity for this mode when it bills
+    -- fewer seats than the product's total, else the total. A pending reduction
+    -- keeps the higher paid count until the boundary, which is what the org is
+    -- charged.
     v_seats := least(
       v_total,
       coalesce(
@@ -238,6 +250,7 @@ begin
           select billed.quantity
           from public.billing_subscriptions as billed
           where billed.licence_pool_id = v_pool_id
+            and billed.livemode = p_livemode
             and billed.status in ('active', 'trialing', 'past_due')
           order by billed.snapshot_generation desc
           limit 1
@@ -249,12 +262,14 @@ begin
   end if;
 
   pool_id := v_pool_id;
+  -- The write and the page use the JS UTC date; the read must use the same day
+  -- whatever the database's `TimeZone` is, or a non-UTC server reads yesterday.
   used := coalesce(
     (
       select ledger.tokens
       from public.seat_pool_daily_activity as ledger
       where ledger.pool_id = v_pool_id
-        and ledger.date = current_date
+        and ledger.date = (now() at time zone 'utc')::date
     ),
     0
   );
@@ -262,14 +277,12 @@ begin
 end;
 $$;
 
-revoke all on function public.seat_pool_token_usage(uuid) from public;
-revoke all on function public.seat_pool_token_usage(uuid) from anon;
--- `authenticated` is the client read; `service_role` is the backend's own
--- client (the seats page and integration callers run on it). The function
--- derives the actor, so a service call without a JWT answers zero rows and
--- reveals no member's licence.
-grant execute on function public.seat_pool_token_usage(uuid) to authenticated;
-grant execute on function public.seat_pool_token_usage(uuid) to service_role;
+revoke all on function public.seat_pool_token_usage(uuid, boolean) from public;
+revoke all on function public.seat_pool_token_usage(uuid, boolean) from anon;
+-- The read is `authenticated` only: it derives the actor, so a service-role
+-- call with no JWT would answer zero rows and the surface has no such user.
+revoke all on function public.seat_pool_token_usage(uuid, boolean) from service_role;
+grant execute on function public.seat_pool_token_usage(uuid, boolean) to authenticated;
 
 -- ==========================================================
 -- 5. Closing guard (R26): the table, the grants and both functions keep the
@@ -359,13 +372,19 @@ begin
   if has_table_privilege('authenticated', 'public.seat_pool_daily_activity', 'SELECT')
      or has_table_privilege('authenticated', 'public.seat_pool_daily_activity', 'INSERT')
      or has_table_privilege('authenticated', 'public.seat_pool_daily_activity', 'UPDATE')
-     or has_table_privilege('authenticated', 'public.seat_pool_daily_activity', 'DELETE') then
+     or has_table_privilege('authenticated', 'public.seat_pool_daily_activity', 'DELETE')
+     or has_table_privilege('authenticated', 'public.seat_pool_daily_activity', 'TRUNCATE')
+     or has_table_privilege('authenticated', 'public.seat_pool_daily_activity', 'REFERENCES')
+     or has_table_privilege('authenticated', 'public.seat_pool_daily_activity', 'TRIGGER') then
     raise exception 'guard: authenticated holds a privilege on seat_pool_daily_activity';
   end if;
   if has_table_privilege('anon', 'public.seat_pool_daily_activity', 'SELECT')
      or has_table_privilege('anon', 'public.seat_pool_daily_activity', 'INSERT')
      or has_table_privilege('anon', 'public.seat_pool_daily_activity', 'UPDATE')
-     or has_table_privilege('anon', 'public.seat_pool_daily_activity', 'DELETE') then
+     or has_table_privilege('anon', 'public.seat_pool_daily_activity', 'DELETE')
+     or has_table_privilege('anon', 'public.seat_pool_daily_activity', 'TRUNCATE')
+     or has_table_privilege('anon', 'public.seat_pool_daily_activity', 'REFERENCES')
+     or has_table_privilege('anon', 'public.seat_pool_daily_activity', 'TRIGGER') then
     raise exception 'guard: anon holds a privilege on seat_pool_daily_activity';
   end if;
 
@@ -374,7 +393,10 @@ begin
   end if;
   if has_table_privilege('service_role', 'public.seat_pool_daily_activity', 'INSERT')
      or has_table_privilege('service_role', 'public.seat_pool_daily_activity', 'UPDATE')
-     or has_table_privilege('service_role', 'public.seat_pool_daily_activity', 'DELETE') then
+     or has_table_privilege('service_role', 'public.seat_pool_daily_activity', 'DELETE')
+     or has_table_privilege('service_role', 'public.seat_pool_daily_activity', 'TRUNCATE')
+     or has_table_privilege('service_role', 'public.seat_pool_daily_activity', 'REFERENCES')
+     or has_table_privilege('service_role', 'public.seat_pool_daily_activity', 'TRIGGER') then
     raise exception 'guard: service_role must only read seat_pool_daily_activity';
   end if;
 
@@ -452,13 +474,16 @@ begin
     raise exception 'guard: reserve_ai_tokens does not derive accepted from the stored totals';
   end if;
 
-  if to_regprocedure('public.seat_pool_token_usage(uuid)') is null then
-    raise exception 'guard: seat_pool_token_usage(uuid) is missing';
+  if to_regprocedure('public.seat_pool_token_usage(uuid)') is not null then
+    raise exception 'guard: the one-argument seat_pool_token_usage overload still exists';
+  end if;
+  if to_regprocedure('public.seat_pool_token_usage(uuid, boolean)') is null then
+    raise exception 'guard: seat_pool_token_usage(uuid, boolean) is missing';
   end if;
 
   select * into v_proc
   from pg_proc
-  where oid = 'public.seat_pool_token_usage(uuid)'::regprocedure;
+  where oid = 'public.seat_pool_token_usage(uuid, boolean)'::regprocedure;
 
   if not v_proc.prosecdef then
     raise exception 'guard: seat_pool_token_usage must be security definer';
@@ -468,23 +493,32 @@ begin
   ) then
     raise exception 'guard: seat_pool_token_usage must pin an empty search_path';
   end if;
-  if not has_function_privilege('authenticated', 'public.seat_pool_token_usage(uuid)', 'EXECUTE') then
+  if not has_function_privilege(
+    'authenticated',
+    'public.seat_pool_token_usage(uuid, boolean)',
+    'EXECUTE'
+  ) then
     raise exception 'guard: authenticated cannot execute seat_pool_token_usage';
   end if;
-  if has_function_privilege('anon', 'public.seat_pool_token_usage(uuid)', 'EXECUTE') then
+  if has_function_privilege('anon', 'public.seat_pool_token_usage(uuid, boolean)', 'EXECUTE') then
     raise exception 'guard: anon must not execute seat_pool_token_usage';
   end if;
-  if not has_function_privilege('service_role', 'public.seat_pool_token_usage(uuid)', 'EXECUTE') then
-    raise exception 'guard: service_role lost execute on seat_pool_token_usage';
+  if has_function_privilege(
+    'service_role',
+    'public.seat_pool_token_usage(uuid, boolean)',
+    'EXECUTE'
+  ) then
+    raise exception 'guard: service_role must not execute seat_pool_token_usage';
   end if;
 
   v_body := regexp_replace(lower(v_proc.prosrc), '\s+', ' ', 'g');
 
-  -- The actor is the only input: a user-id parameter would let a caller read
-  -- another member's licence.
-  if v_proc.pronargs <> 1
-     or v_proc.proargtypes[0] <> 'uuid'::regtype then
-    raise exception 'guard: seat_pool_token_usage must take the org id alone';
+  -- The actor is the only identity input: a user-id parameter would let a
+  -- caller read another member's licence.
+  if v_proc.pronargs <> 2
+     or v_proc.proargtypes[0] <> 'uuid'::regtype
+     or v_proc.proargtypes[1] <> 'boolean'::regtype then
+    raise exception 'guard: seat_pool_token_usage must take the org id and the billing mode';
   end if;
   if position('auth.uid()' in v_body) = 0 then
     raise exception 'guard: seat_pool_token_usage does not derive the actor from auth.uid()';

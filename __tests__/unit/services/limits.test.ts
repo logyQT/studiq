@@ -277,9 +277,12 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
       const usage = await getUsage(ctx, AI_TOKENS_LIMIT_KEY);
 
       expect(usage.pool).toEqual({ poolId: 'pool-1', used: 40_000, dailyLimit: 100_000 });
-      const [fn, args] = asJson<[string, { p_org_id: string }]>(mock.rpc.mock.calls[0]);
+      const [fn, args] = asJson<[string, { p_org_id: string; p_livemode: boolean }]>(
+        mock.rpc.mock.calls[0],
+      );
       expect(fn).toBe('seat_pool_token_usage');
-      expect(args).toEqual({ p_org_id: 'org-1' });
+      // The test suite runs `PAYMENT_DRIVER=mock`, so the mode is test mode.
+      expect(args).toEqual({ p_org_id: 'org-1', p_livemode: false });
     });
 
     it('reports no pool when the function answers zero rows (unseated member)', async () => {

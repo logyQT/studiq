@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { AccountType, type RequestContext } from '@studiq/authz';
+import * as supabaseModule from '@studiq/server/lib/supabase/server';
+import { AI_TOKENS_LIMIT_KEY, getUsage } from '@studiq/server/services/limits';
 import { SeatService } from '@studiq/server/services/seat.service';
 import type { Database } from '@studiq/server/types/database';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import postgres from 'postgres';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   cleanupOrganizationDeep,
   createServiceClient,
@@ -657,18 +659,21 @@ describe('reserve_ai_tokens', () => {
       return rows[0]?.total ?? 0;
     }
 
-    async function insertMirror(quantity: number): Promise<void> {
+    async function insertMirror(
+      quantity: number,
+      { livemode = false, generation = 0 }: { livemode?: boolean; generation?: number } = {},
+    ): Promise<void> {
       // One customer per organization and mode is the table's rule, and the
       // subscription cascades from it.
       const existing = await db<Array<{ id: string }>>`
         select id from public.billing_customers
-        where organization_id = ${orgA} and livemode = false
+        where organization_id = ${orgA} and livemode = ${livemode}
       `;
       let customer = existing[0];
       if (!customer) {
         const created = await db<Array<{ id: string }>>`
           insert into public.billing_customers (organization_id, stripe_customer_id, livemode)
-          values (${orgA}, ${`cus_pool_${Date.now()}`}, false)
+          values (${orgA}, ${`cus_pool_${livemode ? 'live' : 'test'}_${Date.now()}`}, ${livemode})
           returning id
         `;
         customer = created[0];
@@ -677,10 +682,11 @@ describe('reserve_ai_tokens', () => {
       await db`
         insert into public.billing_subscriptions
           (stripe_subscription_id, billing_customer_id, organization_id, plan_key,
-           price_id, status, livemode, licence_pool_id, quantity)
+           price_id, status, livemode, licence_pool_id, quantity, snapshot_generation)
         values
-          (${`sub_pool_${Date.now()}`}, ${customer.id}, ${orgA}, 'ai_lite',
-           'price_ai_lite', 'active', false, ${poolA}, ${quantity})
+          (${`sub_pool_${livemode ? 'live' : 'test'}_${Date.now()}`}, ${customer.id}, ${orgA},
+           'ai_lite', 'price_ai_lite', 'active', ${livemode}, ${poolA}, ${quantity},
+           ${generation})
       `;
     }
 
@@ -800,8 +806,10 @@ describe('reserve_ai_tokens', () => {
     });
 
     // The #1650 leak: rotate members through one paid seat. The second member
-    // starts with an empty row, but the licence is already spent.
-    it('refuses the next member at the pool cap after a rotation', async () => {
+    // starts with an empty row, but the licence is already spent. `getUsage` is
+    // the read the chat route gates on, so this pins the real RPC and mapping,
+    // not a comparison of the row with itself.
+    it('reports the pool at its cap to the next member after a rotation', async () => {
       await resetDay();
 
       const spent = await session.rpc('reserve_ai_tokens', {
@@ -823,12 +831,32 @@ describe('reserve_ai_tokens', () => {
       // B's own row is empty, so the per-member gate would let another 100k
       // through. The licence aggregate is the bound.
       expect(await userTotal(userB)).toBe(0);
-      const gate = await sessionB.rpc('seat_pool_token_usage', { p_org_id: orgA });
-      expect(gate.error).toBeNull();
-      expect(gate.data).toEqual([{ pool_id: poolA, used: 100_000, daily_limit: 100_000 }]);
 
-      const row = gate.data?.[0];
-      expect(row && row.used >= row.daily_limit).toBe(true);
+      const ctxB: RequestContext = {
+        traceId: `pool-rotation-${Date.now()}`,
+        userId: userB,
+        accountType: AccountType.STUDENT,
+        orgRoleId: roleA,
+        activeOrgId: orgA,
+        url: '/api/v1/ai/chat',
+        method: 'POST',
+        groupIds: [],
+        permissionScopes: {},
+      };
+      vi.mocked(supabaseModule.createClient).mockImplementation(() => Promise.resolve(sessionB));
+      try {
+        const usage = await getUsage(ctxB, AI_TOKENS_LIMIT_KEY);
+
+        expect(usage.current).toBeLessThan(usage.limit);
+        const pool = usage.pool;
+        expect(pool).not.toBeNull();
+        if (!pool) return;
+        expect(pool.poolId).toBe(poolA);
+        expect(pool.used).toBeGreaterThanOrEqual(pool.dailyLimit);
+      } finally {
+        vi.mocked(supabaseModule.createClient).mockReset();
+      }
+
       // The pre-stream gate writes nothing.
       expect(await poolTokens(poolA)).toBe(100_000);
     });
@@ -899,7 +927,10 @@ describe('reserve_ai_tokens', () => {
       });
       expect(spent.error).toBeNull();
 
-      const gate = await session.rpc('seat_pool_token_usage', { p_org_id: orgA });
+      const gate = await session.rpc('seat_pool_token_usage', {
+        p_org_id: orgA,
+        p_livemode: false,
+      });
 
       expect(gate.error).toBeNull();
       expect(gate.data).toEqual([{ pool_id: poolA, used: 5_000, daily_limit: 200_000 }]);
@@ -909,12 +940,18 @@ describe('reserve_ai_tokens', () => {
       await resetDay();
 
       // B is a member of org A without a seat.
-      const unseated = await sessionB.rpc('seat_pool_token_usage', { p_org_id: orgA });
+      const unseated = await sessionB.rpc('seat_pool_token_usage', {
+        p_org_id: orgA,
+        p_livemode: false,
+      });
       expect(unseated.error).toBeNull();
       expect(unseated.data).toEqual([]);
 
       // A is seated in org A but is not a member of org B.
-      const foreign = await session.rpc('seat_pool_token_usage', { p_org_id: orgB });
+      const foreign = await session.rpc('seat_pool_token_usage', {
+        p_org_id: orgB,
+        p_livemode: false,
+      });
       expect(foreign.error).toBeNull();
       expect(foreign.data).toEqual([]);
     });
@@ -924,10 +961,63 @@ describe('reserve_ai_tokens', () => {
       await db`update public.org_seat_pools set total = 2 where id = ${poolA}`;
       await insertMirror(1);
 
-      const gate = await session.rpc('seat_pool_token_usage', { p_org_id: orgA });
+      const gate = await session.rpc('seat_pool_token_usage', {
+        p_org_id: orgA,
+        p_livemode: false,
+      });
 
       expect(gate.error).toBeNull();
       expect(gate.data?.[0]?.daily_limit).toBe(100_000);
+    });
+
+    // A test-mode row must never change a live allowance. The table holds one
+    // active row per (organization, pool, mode); the read must pick its own.
+    it('reads the mirror row for the requested billing mode', async () => {
+      await resetDay();
+      await db`update public.org_seat_pools set total = 2 where id = ${poolA}`;
+      await insertMirror(2, { livemode: true, generation: 1 });
+      // The test row is newer. Without the mode filter it would win the
+      // generation order and halve the live allowance.
+      await insertMirror(1, { livemode: false, generation: 9 });
+
+      const live = await session.rpc('seat_pool_token_usage', {
+        p_org_id: orgA,
+        p_livemode: true,
+      });
+      expect(live.error).toBeNull();
+      expect(live.data?.[0]?.daily_limit).toBe(200_000);
+
+      const test = await session.rpc('seat_pool_token_usage', {
+        p_org_id: orgA,
+        p_livemode: false,
+      });
+      expect(test.error).toBeNull();
+      expect(test.data?.[0]?.daily_limit).toBe(100_000);
+    });
+
+    // The write and the page use the JS UTC date. A session zone whose date is
+    // guaranteed to differ from UTC must still read the UTC day.
+    it('reads the ledger day in UTC whatever the session time zone is', async () => {
+      await resetDay();
+      await db`insert into public.seat_pool_daily_activity (pool_id, date, tokens)
+               values (${poolA}, ${day}::date, 5000),
+                      (${poolA}, ${day}::date - 1, 111),
+                      (${poolA}, ${day}::date + 1, 222)`;
+
+      const zone = new Date().getUTCHours() >= 10 ? 'Pacific/Kiritimati' : 'Etc/GMT+12';
+      await db.unsafe('begin');
+      try {
+        await db.unsafe('set local role authenticated');
+        await db`select set_config('request.jwt.claims', ${claims}, true)`;
+        await db.unsafe(`set local time zone '${zone}'`);
+        const rows = await db<Array<{ used: number }>>`
+          select used::int as used
+          from public.seat_pool_token_usage(${orgA}, false)
+        `;
+        expect(rows[0]?.used).toBe(5_000);
+      } finally {
+        await db.unsafe('rollback');
+      }
     });
 
     it('answers a zero allowance when the paid seat count is zero', async () => {
@@ -935,7 +1025,10 @@ describe('reserve_ai_tokens', () => {
       await db`update public.org_seat_pools set total = 2 where id = ${poolA}`;
       await insertMirror(0);
 
-      const gate = await session.rpc('seat_pool_token_usage', { p_org_id: orgA });
+      const gate = await session.rpc('seat_pool_token_usage', {
+        p_org_id: orgA,
+        p_livemode: false,
+      });
 
       expect(gate.error).toBeNull();
       expect(gate.data?.[0]?.daily_limit).toBe(0);
@@ -947,7 +1040,10 @@ describe('reserve_ai_tokens', () => {
                where organization_id = ${orgA} and user_id = ${userId}`;
       await db`update public.org_seat_pools set total = 0 where id = ${poolA}`;
 
-      const gate = await session.rpc('seat_pool_token_usage', { p_org_id: orgA });
+      const gate = await session.rpc('seat_pool_token_usage', {
+        p_org_id: orgA,
+        p_livemode: false,
+      });
 
       expect(gate.error).toBeNull();
       expect(gate.data).toEqual([]);

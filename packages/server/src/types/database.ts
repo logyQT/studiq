@@ -3074,7 +3074,7 @@ export type Database = {
         }[];
       };
       seat_pool_token_usage: {
-        Args: { p_org_id: string };
+        Args: { p_livemode: boolean; p_org_id: string };
         Returns: {
           daily_limit: number;
           pool_id: string;

@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { type BeforeResult, before } from '#test/helpers/test-user';
-import { cleanupOrganizationDeep, createServiceClient, mockUser } from '#test/integration/helpers';
+import {
+  cleanupOrganizationDeep,
+  createServiceClient,
+  mockSignedInUser,
+} from '#test/integration/helpers';
 import { createNextRequest } from '#test/integration/test-utils';
 import { type FakeLlmApi, loadFakeLlm } from '#test/unit/qa/fake-llm-load';
 import { POST as chatPost } from '@/app/(backend)/api/v1/ai/chat/route';
@@ -34,7 +38,6 @@ const realFetch = globalThis.fetch;
 
 /** Sends a transcript to the chat route and returns what the model was asked. */
 async function ask(transcript: { role: 'user' | 'assistant'; text: string; asked?: boolean }[]) {
-  mockUser(teacher.user);
   const response = await chatPost(
     createNextRequest(
       'http://localhost/api/v1/ai/chat',
@@ -157,6 +160,10 @@ describe('AI chat route: slash commands (#1150)', () => {
       .from('org_seat_assignments')
       .insert({ organization_id: orgId, pool_id: pool.id, user_id: teacher.user.id });
     if (seatError) throw new Error(`[setup] seat assignment failed: ${seatError.message}`);
+    // The route reads the seat licence through `seat_pool_token_usage`, which is
+    // granted to `authenticated` only. A service-role mock has no actor, so the
+    // request must carry the teacher's real session.
+    await mockSignedInUser({ email: teacher.email, password: teacher.user.password });
   });
 
   beforeEach(() => {
@@ -295,7 +302,6 @@ describe('AI chat route: slash commands (#1150)', () => {
     async (label, expected) => {
       // An attachment travels as its own text part (#1153): it must not glue onto the command, and the
       // file's text is what a bare /summary then summarises.
-      mockUser(teacher.user);
       const response = await chatPost(
         createNextRequest(
           'http://localhost/api/v1/ai/chat',
