@@ -3,8 +3,9 @@
 import type { StateBreakdown } from '@studiq/server/models/flashcard-practice.model';
 import type {
   ActivityResponse,
-  WeakItem,
+  WeakDeckItem,
   WeakPointsResponse,
+  WeakTopicItem,
 } from '@studiq/server/models/stats.model';
 import { Card, CardContent, CardHeader, CardTitle, Skeleton, StatCard } from '@studiq/ui';
 import { AlertTriangle, Brain, CalendarDays, CheckCircle2, Target, TrendingUp } from 'lucide-react';
@@ -19,6 +20,7 @@ import { useEntitlement } from '@/hooks/use-entitlement';
 import { useEntitlements } from '@/hooks/use-entitlements';
 import { flashcardKeys } from '@/lib/query-keys';
 import { summarizeWeeklyActivity, todayReviewCount } from '@/lib/stats';
+import type { DueBreakdown, DueByScope, WeakPointScope } from '@/lib/weak-points';
 
 /**
  * One weak-points card. The read is a diagnostic (phase 5d): gated on
@@ -29,13 +31,15 @@ function WeakPointsCard({
   title,
   items,
   type,
+  due,
   canInsights,
   entitlementsPending,
   weakLoading,
 }: {
   title: string;
-  items: WeakItem[];
-  type: 'deck' | 'topic';
+  items: WeakDeckItem[] | WeakTopicItem[];
+  type: WeakPointScope;
+  due: DueByScope;
   canInsights: boolean;
   entitlementsPending: boolean;
   weakLoading: boolean;
@@ -56,7 +60,7 @@ function WeakPointsCard({
             cta={t('locked_cta')}
           />
         ) : (
-          <WeakPointsList items={items} type={type} />
+          <WeakPointsList items={items} type={type} due={due} />
         )}
       </CardContent>
     </Card>
@@ -86,6 +90,14 @@ export function OverviewTab() {
   const { data: weakPoints, isLoading: weakLoading } = useApiQuery<WeakPointsResponse>({
     queryKey: [...flashcardKeys.all, 'stats', 'weak-points'],
     url: '/api/v1/stats/weak-points',
+    enabled: canInsights,
+  });
+
+  // The rows' Review action needs the due count of each deck and topic. Same
+  // gate as the lists above, so a free student never fires the read (#1341).
+  const { data: dueBreakdown } = useApiQuery<DueBreakdown>({
+    queryKey: flashcardKeys.practice.dueBreakdown,
+    url: '/api/v1/flashcards/practice/due/breakdown',
     enabled: canInsights,
   });
 
@@ -184,6 +196,7 @@ export function OverviewTab() {
           title={t('weak_decks')}
           items={weakPoints?.weakDecks ?? []}
           type="deck"
+          due={dueBreakdown?.byDeck ?? {}}
           canInsights={canInsights}
           entitlementsPending={entitlementsPending}
           weakLoading={weakLoading}
@@ -192,6 +205,7 @@ export function OverviewTab() {
           title={t('weak_topics')}
           items={weakPoints?.weakTopics ?? []}
           type="topic"
+          due={dueBreakdown?.byTopic ?? {}}
           canInsights={canInsights}
           entitlementsPending={entitlementsPending}
           weakLoading={weakLoading}
