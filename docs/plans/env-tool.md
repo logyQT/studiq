@@ -114,7 +114,7 @@ auto-detection. **No automatic fallback**: native unavailable or failing → exi
 (`bun run env:ensure --runtime docker …` or `SUPABASE_RUNTIME=docker bun run env:ensure …`). An existing stack
 keeps its runtime; a Docker stack warns on observation. A runtime conversion is a manual operation: resolve the
 stack's **name + branch**, verify the stack belongs to this checkout (`project_root` match) and that its branch matches
-the current branch, then `bunx supabase stack destroy --stack <name>` (or `--stack-id <id>`) and `env:ensure --runtime …
+the current branch, then `bunx supabase stack destroy --stack <name or id>` and `env:ensure --runtime …
 --stack <name>` — `--stack` only for a named stack, so a blank name keeps branch-default selection. A first-class
 command is deferred. Never mix runtimes in one stack. `status --json` reports `runtime`; CI calls `supabase stack` directly.
 
