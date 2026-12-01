@@ -146,8 +146,10 @@ async function resetSeats(page: Page): Promise<void> {
 /** One pool per licence tier, at exactly the case's quantity and unassigned. */
 async function ensurePool(page: Page, entry: (typeof POOLS)[number]): Promise<Pool> {
   const existing = (
-    await readEnvelope<Pool[]>(await page.request.get('/api/v1/organization/seats/pools'))
-  ).data.find((pool) => pool.planKey === entry.planKey);
+    await readEnvelope<{ pools: Pool[] }>(
+      await page.request.get('/api/v1/organization/seats/pools'),
+    )
+  ).data.pools.find((pool) => pool.planKey === entry.planKey);
   if (existing) {
     // #1511 PR4: the paid count is a PATCH under `org.billing.manage`, and it
     // answers the change result, not the pool row.
@@ -165,8 +167,10 @@ async function ensurePool(page: Page, entry: (typeof POOLS)[number]): Promise<Po
     );
   }
   const rows = (
-    await readEnvelope<Pool[]>(await page.request.get('/api/v1/organization/seats/pools'))
-  ).data;
+    await readEnvelope<{ pools: Pool[] }>(
+      await page.request.get('/api/v1/organization/seats/pools'),
+    )
+  ).data.pools;
   const pool = rows.find((row) => row.planKey === entry.planKey);
   expect(pool, `pool ${entry.planKey}`).toMatchObject({
     planKey: entry.planKey,
@@ -294,8 +298,10 @@ test.describe('@case:MGR-SEAT-02 @area:MGR @prio:P2 assigning a seat to a member
       userEmail: tenantUser(tenant, 'student').email,
     });
     const poolsAfter = (
-      await readEnvelope<Pool[]>(await page.request.get('/api/v1/organization/seats/pools'))
-    ).data;
+      await readEnvelope<{ pools: Pool[] }>(
+        await page.request.get('/api/v1/organization/seats/pools'),
+      )
+    ).data.pools;
     expect(poolsAfter.map((pool) => [pool.planKey, pool.assigned]).toSorted()).toEqual(
       [
         ['ai_lite', 0],

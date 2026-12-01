@@ -187,7 +187,7 @@ async function ensurePool(page: Page, tenant: QaTenant): Promise<Pool> {
   const orgId = tenant.org?.id;
   if (!orgId) throw new Error(`tenant ${tenant.case} has no organization`);
 
-  const existing = (await call<Pool[]>(page, POOLS_URL)).find(
+  const existing = (await call<{ pools: Pool[] }>(page, POOLS_URL)).pools.find(
     (pool) => pool.planKey === SEAT_PLAN_KEY,
   );
 
@@ -216,7 +216,7 @@ async function ensurePool(page: Page, tenant: QaTenant): Promise<Pool> {
     });
   }
 
-  const pool = (await call<Pool[]>(page, POOLS_URL)).find(
+  const pool = (await call<{ pools: Pool[] }>(page, POOLS_URL)).pools.find(
     (candidate) => candidate.planKey === SEAT_PLAN_KEY,
   );
   if (!pool) throw new Error(`the ${SEAT_PLAN_KEY} pool is missing after the reset`);
@@ -229,7 +229,7 @@ function poolsCard(page: Page): Locator {
 }
 
 async function readPool(page: Page): Promise<Pool> {
-  const pool = (await call<Pool[]>(page, POOLS_URL)).find(
+  const pool = (await call<{ pools: Pool[] }>(page, POOLS_URL)).pools.find(
     (candidate) => candidate.planKey === SEAT_PLAN_KEY,
   );
   if (!pool) throw new Error(`no ${SEAT_PLAN_KEY} pool`);
