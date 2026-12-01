@@ -66,6 +66,25 @@ function ownedPairFixture(): unknown {
   };
 }
 
+/**
+ * This checkout's stack plus a foreign stack whose name `b` is also the prefix of
+ * its own id. The CLI misses the name in this project, then matches the id.
+ */
+function foreignNameShadowingIdPrefixFixture(): unknown {
+  return {
+    stacks: [
+      stackEntry({ id: OWN_ID, name: 'default' }),
+      stackEntry({
+        id: 'b'.repeat(64),
+        name: 'b',
+        projectRoot: '/tmp/foreign-checkout',
+        branch: 'refs/heads/other',
+        runtime: 'docker',
+      }),
+    ],
+  };
+}
+
 afterEach(async () => {
   for (const harness of harnesses.splice(0)) await harness.cleanup();
 });
@@ -74,6 +93,11 @@ function newHarness(): Harness {
   const harness = createHarness();
   harnesses.push(harness);
   return harness;
+}
+
+/** The last spawned command: a substring match cannot show that nothing else ran. */
+function lastCall(harness: Harness): string {
+  return harness.bunxCalls().trim().split('\n').at(-1) ?? '';
 }
 
 function readAppUrl(harness: Harness): string {
@@ -184,7 +208,7 @@ describe('env:supa', () => {
       'x',
     ]);
     expect(start.status).toBe(0);
-    expect(harness.bunxCalls()).toContain('--output-format json stack start --stack x');
+    expect(lastCall(harness)).toBe('--output-format json stack start --stack x');
   });
 
   it('skips separated boolean global values before the command', async () => {
@@ -221,7 +245,7 @@ describe('env:supa', () => {
     const result = await harness.run(['supa', 'start', '--stack', 'stop']);
 
     expect(result.status).toBe(0);
-    expect(harness.bunxCalls()).toContain('start --stack stop');
+    expect(lastCall(harness)).toBe('start --stack stop');
   });
 
   it('forwards a db start outside shared mode', async () => {
@@ -267,6 +291,23 @@ describe('env:supa', () => {
     const calls = harness.bunxCalls();
     expect(calls).toContain('stack list --output-format json');
     expect(calls).toContain('start --stack foreign');
+  });
+
+  it("refuses a --stack value that is another checkout's name and id prefix (exit 6)", async () => {
+    for (const verb of ['start', 'stop']) {
+      const harness = newHarness();
+      harness.setListFixture(foreignNameShadowingIdPrefixFixture());
+
+      const result = await harness.run(['supa', verb, '--stack', 'b']);
+
+      expect(result.status, verb).toBe(6);
+      expect(result.stdout, verb).toBe('');
+      expect(result.stderr, verb).toContain('owned by /tmp/foreign-checkout');
+      expect(result.stderr, verb).toContain('--stack b');
+      const calls = harness.bunxCalls();
+      expect(calls, verb).toContain('stack list --output-format json');
+      expect(calls, verb).not.toContain(`${verb} `);
+    }
   });
 
   it('forwards a start for an id prefix this checkout owns', async () => {
@@ -650,6 +691,43 @@ describe('env:supa', () => {
     expect(harness.bunxCalls()).toBe('');
   });
 
+  it('rejects a stop that still carries the removed --stack-id (exit 2, no spawn)', async () => {
+    const variants = [
+      ['stop', '--stack-id', 'deadbeef'],
+      ['stack', 'stop', '--stack-id=deadbeef'],
+    ];
+    for (const args of variants) {
+      const harness = newHarness();
+      const result = await harness.run(['supa', ...args]);
+      const label = args.join(' ');
+
+      expect(result.status, label).toBe(2);
+      expect(result.stdout, label).toBe('');
+      expect(result.stderr, label).toContain("'--stack-id' was removed in supabase 3.3.0");
+      expect(result.stderr, label).toContain("'--stack <name or id>'");
+      expect(harness.bunxCalls(), label).toBe('');
+    }
+  });
+
+  it('rejects a start that still carries the removed --stack-id (exit 2, no spawn)', async () => {
+    const harness = newHarness();
+    const result = await harness.run(['supa', 'start', '--stack-id', 'deadbeef']);
+
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain("'--stack-id' was removed in supabase 3.3.0");
+    expect(harness.bunxCalls()).toBe('');
+  });
+
+  it('forwards a read-only command that carries --stack-id to the CLI', async () => {
+    const harness = newHarness();
+    const result = await harness.run(['supa', 'stack', 'logs', '--stack-id', 'deadbeef']);
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(lastCall(harness)).toBe('stack logs --stack-id deadbeef');
+  });
+
   it('rejects stack destroy outright (exit 2, no spawn)', async () => {
     const harness = newHarness();
     const result = await harness.run(['supa', 'stack', 'destroy', '--stack', 'default']);
@@ -736,7 +814,7 @@ describe('env:supa under SUPABASE_SHARED=1', () => {
     const result = await harness.run(['supa', 'stack', 'start', '--stack', 'test']);
 
     expect(result.status).toBe(0);
-    expect(harness.bunxCalls()).toContain('stack start --stack test');
+    expect(lastCall(harness)).toBe('stack start --stack test');
   });
 
   it('still forwards read-only forms', async () => {

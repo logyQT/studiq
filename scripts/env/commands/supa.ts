@@ -23,6 +23,10 @@ const NO_SCOPE_MESSAGE =
   "env:supa: 'stop'/'restart' requires --stack <name or id> (id prefixes are accepted); " +
   'refusing an unscoped stack operation.';
 
+const STACK_ID_REMOVED_MESSAGE =
+  "env:supa: '--stack-id' was removed in supabase 3.3.0; " +
+  "select a stack with '--stack <name or id>'.";
+
 type GuardAction = 'start' | 'stop/restart';
 
 /** A start may name a stack that does not exist yet; a stop/restart may not. */
@@ -126,6 +130,16 @@ function stackScopes(args: string[]): string[] {
   return scopes.filter((value) => value.length > 0);
 }
 
+/**
+ * `--stack-id` was removed in supabase 3.3.0, so it selects nothing. Without
+ * this check a `stop --stack-id …` is refused as unscoped, which hides the real
+ * reason. A read-only command keeps the flag; the CLI answers
+ * `UnrecognizedOption`.
+ */
+function hasStackIdFlag(args: string[]): boolean {
+  return args.some((token) => token === '--stack-id' || token.startsWith('--stack-id='));
+}
+
 function ownedByProblem(action: GuardAction, value: string, stack: ListedStack): string {
   const owner = stack.projectRoot || 'another checkout';
   return (
@@ -142,21 +156,21 @@ function notFoundProblem(action: GuardAction, value: string): string {
 }
 
 /**
- * Resolve one `--stack` value against `stack list`, the way the CLI resolves it:
- * a name first (per project, so another project's name describes a stack this
- * checkout owns by that name), then a unique id prefix among every stack.
+ * Resolve one `--stack` value against `stack list`, in the order the CLI uses:
+ * a name this checkout owns first, then a unique id prefix among every stack.
  *
- * Ownership is checked here, before anything is spawned to start or stop: an id
- * prefix can select any stack on the machine. An unresolved value is a new name
- * for a start, and an error for a stop/restart.
+ * The CLI resolves a name per project and an id prefix machine-wide. One value
+ * can therefore be another checkout's name and also a prefix of a foreign id.
+ * Only a name this checkout owns counts as a name match; every other value
+ * falls through to the id lookup, which refuses a foreign stack.
+ *
+ * Ownership is checked here, before anything spawns: an id prefix can select any
+ * stack on the machine. A value that matches nothing is a new name for a start,
+ * and an error for a stop/restart.
  */
 function resolveScope(stacks: ListedStack[], value: string, action: GuardAction): ScopeResolution {
-  const named = stacks.filter((stack) => stack.name === value);
-  const ours = named.filter((stack) => isThisCheckout(stack.projectRoot));
+  const ours = stacks.filter((stack) => stack.name === value && isThisCheckout(stack.projectRoot));
   if (ours.length > 0) return { stack: ours[0] as ListedStack };
-  // Another checkout's name does not open that checkout's stack: the CLI scopes
-  // name resolution to this project, so the value names a new stack here.
-  if (named.length > 0) return { newName: value };
 
   const matches = stacks.filter((stack) => stack.id === value || stack.id.startsWith(value));
   if (matches.length > 1) {
@@ -230,17 +244,19 @@ function hasAllFlag(args: string[]): boolean {
  * every start-capable, stop-capable or destructive form is refused outright
  * (this checkout does not own the stack); otherwise `stop --all` /
  * `restart --all` and a `destroy` command are refused, `db reset` is refused,
- * `stop`/`restart` must select a stack with `--stack <name or id>`, and a
- * `--workdir`/`SUPABASE_WORKDIR` must resolve to this checkout's root
- * (otherwise the CLI could operate on another checkout's stack).
+ * `stop`/`restart` must select a stack with `--stack <name or id>`, a start or
+ * stop that still carries the removed `--stack-id` is refused with its own
+ * message, and a `--workdir`/`SUPABASE_WORKDIR` must resolve to this checkout's
+ * root (otherwise the CLI could operate on another checkout's stack).
  *
  * Every `--stack` value is resolved against `stack list` before a start, stop or
  * restart spawns anything: since 3.3.0 the flag takes a name or a unique id
- * prefix, and an id prefix can name any stack on the machine. A name is resolved
- * per project, so another checkout's name is a new stack here, not a foreign one.
- * An unreadable list therefore refuses the command instead of forwarding a value
- * that could reach a foreign stack. Usage errors exit 2, ownership conflicts 6,
- * and nothing is ever written to stdout.
+ * prefix, and an id prefix can name any stack on the machine. The CLI resolves a
+ * name per project and an id prefix machine-wide, so one value can be both; the
+ * guard refuses a foreign stack in either reading. An unreadable list therefore
+ * refuses the command instead of forwarding a value that could reach a foreign
+ * stack. Usage errors exit 2, ownership conflicts 6, and nothing is ever written
+ * to stdout.
  */
 export function runSupa(args: string[]): number {
   const [first, second] = commandWords(args);
@@ -295,6 +311,12 @@ export function runSupa(args: string[]): number {
 
   const scopes = stackScopes(args);
   const action: GuardAction = stopCapable ? 'stop/restart' : 'start';
+
+  // A start or stop that carries the removed `--stack-id` is not scoped the way
+  // its caller meant. Name the removal instead of reporting it as unscoped.
+  if ((startCapable || stopCapable) && hasStackIdFlag(args)) {
+    return reject(STACK_ID_REMOVED_MESSAGE, 2);
+  }
 
   if (stopCapable && scopes.length === 0) return reject(NO_SCOPE_MESSAGE, 2);
 
