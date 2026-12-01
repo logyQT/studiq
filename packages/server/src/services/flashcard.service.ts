@@ -9,6 +9,7 @@ import { failure, isFailure, type ServiceResult, success } from '@studiq/server/
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { assertTopicsLinkable, readableTopicIds } from '@studiq/server/lib/topic-access';
+import { addTopicLinks, replaceTopicLinks } from '@studiq/server/lib/topic-links';
 import type {
   BatchCopyInput,
   BatchDeleteInput,
@@ -275,14 +276,13 @@ export class FlashcardService {
     }
 
     if (data.topicIds !== undefined) {
-      await supabase.from('flashcard_topic_assignments').delete().eq('flashcard_id', id);
-      if (data.topicIds.length > 0) {
-        const assignments = data.topicIds.map((topicId) => ({
-          flashcard_id: id,
-          topic_id: topicId,
-        }));
-        await supabase.from('flashcard_topic_assignments').insert(assignments);
-      }
+      const updateLinksFailed = await replaceTopicLinks(
+        supabase,
+        'flashcard_topic_assignments',
+        [id],
+        data.topicIds,
+      );
+      if (updateLinksFailed) return updateLinksFailed;
     }
 
     if (data.deckId !== undefined) {
@@ -435,33 +435,20 @@ export class FlashcardService {
     const loaded = await this.loadBatchFor(supabase, data.ids, ctx, Permission.FLASHCARD_UPDATE);
     if (isFailure(loaded)) return loaded;
 
-    // Before any write: `set` deletes the old links first. `remove` links nothing.
+    // Before any write. `remove` links nothing.
     if (op !== 'remove') {
       const refused = await this.assertTopicsLinkable(supabase, topicIds, ctx, data.ids);
       if (refused) return refused;
     }
 
-    if (op === 'add' && topicIds.length > 0) {
-      const existing = await supabase
-        .from('flashcard_topic_assignments')
-        .select('flashcard_id, topic_id')
-        .in('flashcard_id', data.ids)
-        .in('topic_id', topicIds);
-
-      const existingSet = new Set(
-        (existing.data ?? []).map((a) => `${a.flashcard_id}:${a.topic_id}`),
+    if (op === 'add') {
+      const addFailed = await addTopicLinks(
+        supabase,
+        'flashcard_topic_assignments',
+        data.ids,
+        topicIds,
       );
-
-      const toInsert = data.ids.flatMap((fcId) =>
-        topicIds
-          .filter((tId) => !existingSet.has(`${fcId}:${tId}`))
-          .map((tId) => ({ flashcard_id: fcId, topic_id: tId })),
-      );
-
-      if (toInsert.length > 0) {
-        const { error } = await supabase.from('flashcard_topic_assignments').insert(toInsert);
-        if (error) return toDbFailure(error);
-      }
+      if (addFailed) return addFailed;
     } else if (op === 'remove' && topicIds.length > 0) {
       const { error } = await supabase
         .from('flashcard_topic_assignments')
@@ -471,15 +458,13 @@ export class FlashcardService {
 
       if (error) return toDbFailure(error);
     } else if (op === 'set') {
-      await supabase.from('flashcard_topic_assignments').delete().in('flashcard_id', data.ids);
-
-      if (topicIds.length > 0) {
-        const assignments = data.ids.flatMap((flashcardId) =>
-          topicIds.map((topicId) => ({ flashcard_id: flashcardId, topic_id: topicId })),
-        );
-        const { error } = await supabase.from('flashcard_topic_assignments').insert(assignments);
-        if (error) return toDbFailure(error);
-      }
+      const setFailed = await replaceTopicLinks(
+        supabase,
+        'flashcard_topic_assignments',
+        data.ids,
+        topicIds,
+      );
+      if (setFailed) return setFailed;
     }
 
     return success({ updated: data.ids.length });

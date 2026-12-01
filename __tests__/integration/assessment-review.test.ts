@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type BeforeResult, before } from '#test/helpers/test-user';
 import { asJson, json } from '#test/helpers/json';
 import {
+  mockSignedInUser,
   cleanupOrganizationDeep,
   cleanupQuestions,
   cleanupQuizAttempts,
@@ -326,8 +327,8 @@ describe('Assignment review: locked before close, revealed at close (#1171)', ()
 
   it('reveals the frozen key and explanation to the whole cohort at the close (R5/R11)', async () => {
     // The author edits the bound item after publish: the review must still render the published
-    // version and its published key (R11).
-    as(teacher.user);
+    // version and its published key (R11). The option write needs the author's session (#1647).
+    await mockSignedInUser(teacher.user);
     const edit = createNextRequestWithParams(
       `http://localhost/api/v1/questions/${items.id}`,
       { id: items.id },

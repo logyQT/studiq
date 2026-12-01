@@ -2708,7 +2708,6 @@ export type Database = {
       actor_may_assign_org_role: { Args: { p_actor: string; p_role_id: string }; Returns: boolean };
       admin_daily_stats: { Args: { p_days?: number }; Returns: Json };
       admin_platform_stats: { Args: Record<PropertyKey, never>; Returns: Json };
-      assign_plan_to_org: { Args: { p_org_id: string; p_plan_key: string }; Returns: undefined };
       apply_entitlement_fenced: {
         Args: {
           p_event_created: number;
@@ -2729,6 +2728,7 @@ export type Database = {
         };
         Returns: boolean;
       };
+      assign_plan_to_org: { Args: { p_org_id: string; p_plan_key: string }; Returns: undefined };
       bulk_create_flashcards: {
         Args: {
           p_cards: Json;
@@ -2949,6 +2949,10 @@ export type Database = {
           question_count: number;
         }[];
       };
+      replace_question_options: {
+        Args: { p_options: Json; p_question_id: string };
+        Returns: undefined;
+      };
       reserve_ai_tokens: {
         Args: { p_day: string; p_input_tokens: number; p_limit: number; p_output_tokens: number };
         Returns: {
@@ -2972,6 +2976,7 @@ export type Database = {
           table_name: string;
         }[];
       };
+      rls_caller_answered_question: { Args: { p_question_id: string }; Returns: boolean };
       rls_caller_can_assign_org_role: { Args: { p_role_id: string }; Returns: boolean };
       rls_caller_can_read_assignment_items: { Args: { p_assignment_id: string }; Returns: boolean };
       rls_caller_can_read_assignment_targets: {
@@ -3026,12 +3031,7 @@ export type Database = {
       };
       seed_system_role_permissions: { Args: { p_org_id: string }; Returns: undefined };
       set_seat_pool_pending_quantity: {
-        Args: {
-          p_at: string;
-          p_pool_id: string;
-          p_quantity: number;
-          p_subscription_id: string;
-        };
+        Args: { p_at: string; p_pool_id: string; p_quantity: number; p_subscription_id: string };
         Returns: string;
       };
       submit_quiz_attempt: {
