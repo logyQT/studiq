@@ -232,7 +232,14 @@ async function topicOf(userId: string, organizationId: string | null, label: str
 }
 
 beforeAll(async () => {
-  owner = await before({ role: 'educator', org: true, decks: 1, questions: 1 });
+  // Not the default name: other files delete every `seed-org-` organization while this one
+  // runs, and its topics go with it.
+  owner = await before({
+    role: 'educator',
+    org: `links-org-${suiteId}`,
+    decks: 1,
+    questions: 1,
+  });
   orgId = owner.orgId ?? '';
   deckId = requiredAt(owner.created.decks, 0, 'seeded deck');
   const seeded = await service
@@ -474,6 +481,37 @@ describe('shared content and topic access (#1541)', () => {
     await seedLink(flashcards, hiddenCard, ownTopic);
 
     expect(await flashcards.topics(hiddenCard, ownerClient)).toEqual([ownTopic]);
+  });
+
+  // A second SELECT policy shows the link of an answered question to the student. The row then
+  // passes every read check, so only the write policies keep it unchanged.
+  it('lets a student read, but not change, the link of an answered question they cannot see', async () => {
+    const answered = await questions.item(stranger.user.id, null);
+    await seedLink(questions, answered, ownTopic);
+    const ownQuestion = await questions.item(owner.user.id, orgId);
+    const attempt = idOf(
+      await service
+        .from('quiz_attempts')
+        .insert({ user_id: owner.user.id, organization_id: orgId, total_questions: 1 })
+        .select('id')
+        .single(),
+    );
+    try {
+      const answer = await service
+        .from('student_answers')
+        .insert({ attempt_id: attempt, question_id: answered, question_type: 'open' });
+      if (answer.error) throw new Error(answer.error.message);
+      expect(await questions.topics(answered, ownerClient)).toEqual([ownTopic]);
+
+      await questions.retarget(ownerClient, answered, ownTopic, { topicId: secondTopic });
+      await questions.retarget(ownerClient, answered, ownTopic, { itemId: ownQuestion });
+      await questions.remove(ownerClient, answered, ownTopic);
+
+      expect(await questions.topics(answered)).toEqual([ownTopic]);
+      expect(await questions.topics(ownQuestion)).toEqual([]);
+    } finally {
+      await service.from('quiz_attempts').delete().eq('id', attempt);
+    }
   });
 
   it('lets a member link their own card to a topic of the organization', async () => {
