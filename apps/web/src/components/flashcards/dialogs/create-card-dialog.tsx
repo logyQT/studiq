@@ -142,7 +142,7 @@ export function CreateCardDialog({
   }
 
   function handleFieldKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (isEdit || !isSaveAndAddAnotherShortcut(event.nativeEvent)) return;
+    if (isSaving || isEdit || !isSaveAndAddAnotherShortcut(event.nativeEvent)) return;
     event.preventDefault();
     void persist('stay');
   }
