@@ -30,6 +30,28 @@ export function weekdayNames(locale: string, width: 'short' | 'long' = 'short'):
   return Array.from({ length: 7 }, (_, i) => formatter.format(new Date(Date.UTC(2024, 0, 1 + i))));
 }
 
+type WeekdayKey =
+  'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday';
+
+const WEEKDAY_KEYS = [
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+  'sunday',
+] as const satisfies readonly WeekdayKey[];
+
+/**
+ * Message key of the weekday at `index` (0 = Monday). A locale's `busiest_day` branches on it
+ * because Polish needs the accusative and `we` before `wtorek`; no copy lives here. An
+ * out-of-range index falls back to Monday so the line always renders.
+ */
+export function weekdayKey(index: number): WeekdayKey {
+  return WEEKDAY_KEYS[index] ?? WEEKDAY_KEYS[0];
+}
+
 /** Reviews per bucket below this are too few to read a trend from. */
 export const MIN_BUCKET_REVIEWS = 5;
 

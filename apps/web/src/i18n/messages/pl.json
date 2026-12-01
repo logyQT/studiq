@@ -2018,7 +2018,7 @@
     "active_days": "Dni z nauką",
     "by_weekday": "Czas nauki według dni tygodnia",
     "minutes": "Minuty",
-    "busiest_day": "Najwięcej uczysz się w: {day}.",
+    "busiest_day": "Najwięcej uczysz się {dayIndex, select, monday {w poniedziałek} tuesday {we wtorek} wednesday {w środę} thursday {w czwartek} friday {w piątek} saturday {w sobotę} sunday {w niedzielę} other {{day}}}.",
     "duration_min": "{minutes} min",
     "duration_h": "{hours} h",
     "duration_h_min": "{hours} h {minutes} min",
