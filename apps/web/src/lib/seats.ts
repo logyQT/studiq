@@ -30,13 +30,21 @@ export function seatRefusal(pool: SeatRefusalPool | undefined): SeatRefusal {
 }
 
 /** What a licence tier card offers for the tier it names. */
-export type TierCardAction = 'current' | 'move' | 'buy';
+export interface TierCardActions {
+  /** The organization bills this tier: the quantity control and "Current tier". */
+  current: boolean;
+  /** Move the one live pool here. */
+  move: boolean;
+  /** Buy a pool on this tier, in addition to any other pool. */
+  buy: boolean;
+}
 
 /**
- * A tier the organization holds any row for is a Buy, never a Move: a cancelled
- * pool keeps a zero-total row, the server refuses a second row for the same tier
- * and refuses a move onto a held tier. A Move needs exactly one live pool, so
- * the source is never ambiguous (#1511 PR5).
+ * The actions a licence tier card offers (#1511 PR5). A live pool of its own
+ * makes the card the current tier. A cancelled pool keeps a zero-total row, so
+ * the tier is held: the server refuses a move onto a held tier, so it is a
+ * re-buy only. A tier with no row is buyable, and it also takes a move when
+ * exactly one live pool exists, so the source is never ambiguous.
  */
 export function tierCardAction(input: {
   /** The organization has a live pool on this tier. */
@@ -45,8 +53,9 @@ export function tierCardAction(input: {
   held: boolean;
   /** How many live pools the organization has. */
   livePoolCount: number;
-}): TierCardAction {
-  if (input.live) return 'current';
-  if (!input.held && input.livePoolCount === 1) return 'move';
-  return 'buy';
+}): TierCardActions {
+  if (input.live) return { current: true, move: false, buy: false };
+  if (input.held) return { current: false, move: false, buy: true };
+  if (input.livePoolCount === 1) return { current: false, move: true, buy: true };
+  return { current: false, move: false, buy: true };
 }

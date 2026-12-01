@@ -783,7 +783,7 @@ function ManageSeatsContent() {
             {(licencePlans ?? []).map((plan) => {
               const pool = poolFor(plan.key);
               const target = quantityFor(plan.key);
-              const action = tierCardAction({
+              const actions = tierCardAction({
                 live: !!pool,
                 held: heldPlanKeys.includes(plan.key),
                 livePoolCount: pools.length,
@@ -821,13 +821,26 @@ function ManageSeatsContent() {
                 </Button>
               );
 
-              // A tier card with no row of its own can move the one live pool
-              // here. A tier the organization already holds a row for is a
-              // re-buy, because the server refuses a move onto a held tier.
-              const moveSource =
-                action === 'move'
-                  ? pools.find((candidate) => candidate.planKey !== plan.key)
-                  : undefined;
+              // A tier with no row takes a move from the one live pool, and it is
+              // buyable too: a second pool on another tier is allowed. A held
+              // tier is a re-buy only, because the server refuses a move onto it.
+              const moveSource = actions.move
+                ? pools.find((candidate) => candidate.planKey !== plan.key)
+                : undefined;
+              // The scheduled move that names this tier as its target: the move
+              // action is blocked until its source keeps the current tier, and
+              // the checkout guard refuses a second pool on the same target.
+              const pendingTargetPool = pools.find(
+                (candidate) => candidate.pendingPlanKey === plan.key,
+              );
+              const pendingTarget = pendingTargetPool !== undefined;
+              const pendingTierReason = pendingTarget
+                ? t('move_tier_blocked_pending_tier', {
+                    date: pendingTargetPool.currentPeriodEnd
+                      ? formatDate(pendingTargetPool.currentPeriodEnd, locale)
+                      : '',
+                  })
+                : null;
               const moveBlocker = moveSource
                 ? moveSource.overAssigned
                   ? t('move_tier_blocked_over_assigned')
@@ -848,7 +861,6 @@ function ManageSeatsContent() {
                           })
                         : null
                 : null;
-              const pendingTarget = moveSource?.pendingPlanKey === plan.key;
               const releaseLabel =
                 pool?.pendingQuantity != null ? t('keep_current_seats') : t('keep_current_tier');
               const moveButton = (
@@ -866,6 +878,25 @@ function ManageSeatsContent() {
                     <Loader2 className="size-4 mr-2 animate-spin" />
                   ) : null}
                   {t('move_seats_here')}
+                </Button>
+              );
+              // Buying a second pool on another tier stays available next to a
+              // move. The pending-target checkout guard is the only rule that
+              // refuses it, so it is disabled with the same reason instead of a
+              // button that fails on the server.
+              const buyButton = (
+                <Button
+                  className="w-full aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-primary"
+                  aria-disabled={pendingTarget || buyingPlan !== null ? 'true' : undefined}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    if (pendingTarget || buyingPlan !== null) return;
+                    void handleBuy(plan);
+                  }}
+                  disabled={buyingPlan !== null}
+                >
+                  {buyingPlan === plan.key && <Loader2 className="size-4 mr-2 animate-spin" />}
+                  {t('buy_seats')}
                 </Button>
               );
 
@@ -957,37 +988,38 @@ function ManageSeatsContent() {
                             </Button>
                           ) : null}
                         </>
-                      ) : moveSource ? (
+                      ) : (
                         <div className="space-y-2">
-                          {moveBlocker ? (
-                            <Tooltip>
-                              <TooltipTrigger asChild>{moveButton}</TooltipTrigger>
-                              <TooltipContent>{moveBlocker}</TooltipContent>
-                            </Tooltip>
-                          ) : (
-                            moveButton
-                          )}
-                          {pendingTarget ? (
+                          {moveSource ? (
+                            moveBlocker ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>{moveButton}</TooltipTrigger>
+                                <TooltipContent>{moveBlocker}</TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              moveButton
+                            )
+                          ) : null}
+                          {actions.buy ? (
+                            pendingTierReason ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>{buyButton}</TooltipTrigger>
+                                <TooltipContent>{pendingTierReason}</TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              buyButton
+                            )
+                          ) : null}
+                          {pendingTargetPool ? (
                             <p className="text-xs text-muted-foreground">
                               {t('move_tier_scheduled', {
-                                date: moveSource.currentPeriodEnd
-                                  ? formatDate(moveSource.currentPeriodEnd, locale)
+                                date: pendingTargetPool.currentPeriodEnd
+                                  ? formatDate(pendingTargetPool.currentPeriodEnd, locale)
                                   : '',
                               })}
                             </p>
                           ) : null}
                         </div>
-                      ) : (
-                        <Button
-                          className="w-full"
-                          onClick={() => handleBuy(plan)}
-                          disabled={buyingPlan !== null}
-                        >
-                          {buyingPlan === plan.key && (
-                            <Loader2 className="size-4 mr-2 animate-spin" />
-                          )}
-                          {t('buy_seats')}
-                        </Button>
                       )}
                     </div>
                   ) : null}

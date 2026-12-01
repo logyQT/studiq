@@ -47,13 +47,23 @@ describe('manage seats tier cards', () => {
     expect(source.match(/\{releaseLabel\}/g)).toHaveLength(1);
   });
 
-  it('decides Buy or Move from the held set, not from a live pool alone', () => {
+  it('offers the move and the buy from the held set, not from a live pool alone', () => {
     const source = pageSource();
 
+    expect(source).toContain('const actions = tierCardAction({');
     expect(source).toContain('held: heldPlanKeys.includes(plan.key)');
     expect(source).toContain('livePoolCount: pools.length');
-    expect(source).toContain('const moveSource =');
-    expect(source).toContain("action === 'move'");
+    expect(source).toContain('const moveSource = actions.move');
+    expect(source).toContain('{actions.buy ?');
+  });
+
+  it('disables the buy on a pending target instead of letting the guard refuse it', () => {
+    const source = pageSource();
+
+    expect(source).toContain('candidate.pendingPlanKey === plan.key');
+    expect(source).toContain('aria-disabled={pendingTarget || buyingPlan !== null');
+    expect(source).toContain('if (pendingTarget || buyingPlan !== null) return;');
+    expect(source).toMatch(/pendingTierReason \? \(\s*<Tooltip>/);
   });
 
   it('keeps the from/to rows and drops their restatement from the dialog description', () => {
