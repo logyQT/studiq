@@ -43,7 +43,7 @@ decision and is not built. The tool leases only the app port and discovers stack
    post-stability migration after #1077 and #1078).
 4. **Native is the default and the only auto-selected runtime.** Every start passes the selected runtime explicitly; Docker only
    via `--runtime docker` / `SUPABASE_RUNTIME=docker`, with no silent fallback. A runtime conversion is a manual operation
-   (`bunx supabase stack destroy --stack <name>` or `--stack-id <id>`, after an ownership/`project_root` check, then
+   (`bunx supabase stack destroy --stack <name or id>`, after an ownership/`project_root` check, then
    `env:ensure --runtime …`); a first-class command is deferred.
 5. **Identity is `projectRoot + branch + stackName`; one environment per checkout.** A second server, or rebuilding the `.next`
    another server serves for a different stack/profile, exits 6; `--attach` is future work.
