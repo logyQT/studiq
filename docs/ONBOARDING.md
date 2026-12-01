@@ -345,9 +345,10 @@ app-port lease and the build's slot and worktree mutex; the passthrough refuses
 unscoped or foreign stop/restart. Destroying a stack is a manual,
 ownership-checked `bunx supabase stack destroy --stack <name>`; v1 has no
 command for it. A database command takes the same global `--stack` flag and
-targets that stack's local database by default; `--remote` selects a remote
-target by ref, branch or URL instead, so the Author workflow (Team
-Collaboration) below reads the URL first for that case. To drop and re-seed
+targets that stack's local database by default. Commands that also take
+`--remote` accept an explicit target instead: a linked project ref or branch,
+or a database URL (a named local stack's, or a hosted project's). The Author
+workflow (Team Collaboration) below reads the URL first for that case. To drop and re-seed
 this branch's database, use `bun run env:reset-db --yes`.
 
 #### The vault is optional
@@ -676,10 +677,11 @@ Run the deterministic gates locally before pushing: `bun run lint`,
 > command, pass `--stack <name or id>` to `status`/`list`/`logs`, or to a
 > `start`/`stop` of a stack this checkout owns; an explicit `--stack` wins over
 > the variable. A database command takes the same global `--stack` flag and
-> targets that stack's local database by default; `--remote` selects a remote
-> target by ref, branch or URL instead. Read the URL first only for a remote
-> target, and append `sslmode=disable` (the same rule as the Author workflow
-> above):
+> targets that stack's local database by default. Commands that also take
+> `--remote` accept an explicit target instead: a linked project ref or branch,
+> or a database URL (a named local stack's, or a hosted project's). Read the URL
+> first when you use that route, and append `sslmode=disable` (the same rule as
+> the Author workflow above):
 >
 > ```bash
 > DB_URL=$(bun run env:supa status --stack "$SUPABASE_STACK" --output-format json | jq -r .env.DB_URL)
