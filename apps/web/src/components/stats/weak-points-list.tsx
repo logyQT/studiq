@@ -55,14 +55,14 @@ export function WeakPointsList({ items, type, due }: WeakPointsListProps) {
         );
 
         return (
-          <div key={id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <div className="flex-1 min-w-0">
+          <div key={id} className="space-y-2">
+            <div>
               <p className="text-sm font-medium truncate">{item.name}</p>
               <p className="text-xs text-muted-foreground">
                 {t('attempts_count', { count: item.totalAttempts })}
               </p>
             </div>
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-3">
               <div className="h-2 w-24 rounded-full bg-muted overflow-hidden">
                 <div
                   className={cn(
