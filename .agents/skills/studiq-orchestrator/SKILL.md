@@ -94,11 +94,12 @@ Rules for the packet:
 - Keep it under 120 lines. A packet that grows past that is a design document;
   link it, do not inline it.
 
-After a review, write the fixer brief at `.dev/track/<id>/findings-rN.md` from
-the review artifacts. The fixer template reads it as `{{FINDINGS}}`.
+After a review, write the fixer brief at
+`/workspaces/studiq/.dev/track/<id>/findings-rN.md` from the review artifacts.
+The fixer template reads it as `{{FINDINGS}}`.
 
-Every `{{ARTIFACTS}}` value in a template is this absolute path in the primary
-checkout.
+Every `{{ARTIFACTS}}` value in a template is
+`/workspaces/studiq/.dev/track/<id>/` in the primary checkout.
 
 Keep the conversation small: send subagents the **packet path**, not the packet
 text, and never paste a full review or QA artifact back into the session. Read
@@ -160,7 +161,7 @@ Read the template, fill `{{...}}`, send it as the subagent prompt. Templates:
 | Reviewer | `templates/reviewer.md` | no | verdict + findings |
 | Fixer | `templates/fixer.md` | yes | fix commit |
 | QA | `templates/qa.md` | no | PASS/FAIL/BLOCKED per claim |
-| Handoff | `templates/handoff.md` | no | `.dev/handoff-<id>.md` |
+| Handoff | `templates/handoff.md` | no | `/workspaces/studiq/.dev/handoff-<id>.md` |
 
 A subagent has fresh context. The template is self-contained on purpose. Do not
 abbreviate it and do not add a summary of the conversation; add facts to the
@@ -202,8 +203,8 @@ Never push to an external PR and never merge it. The author merges.
 
 - Round 1 fixer: the **fresh** fixer, never the implementer. The implementer is
   biased toward its own design.
-- The fixer reads `.dev/track/<id>/findings-rN.md`, the brief you wrote from the
-  review artifacts. Send the path, not the review text.
+- The fixer reads `/workspaces/studiq/.dev/track/<id>/findings-rN.md`, the brief
+  you wrote from the review artifacts. Send the path, not the review text.
 - Round 2 fixer allowed for a new, unrelated finding.
 - Round 3: **stop**. Report `ESCALATE` with the two findings that keep
   reappearing. The operator decides. Do not ping-pong.
