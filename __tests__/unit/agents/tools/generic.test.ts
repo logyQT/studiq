@@ -23,6 +23,7 @@ vi.mock('node:dns/promises', () => ({
   lookup: (...args: unknown[]) => dnsLookupMock(...args),
 }));
 
+import { systemPrompt } from '@studiq/server/agents/system';
 import { askUserTool } from '@studiq/server/agents/tools/generic/ask-user.tool';
 import { extractConceptsTool } from '@studiq/server/agents/tools/generic/extract-concepts.tool';
 import { fetchMaterialTool } from '@studiq/server/agents/tools/generic/fetch-material.tool';
@@ -34,7 +35,7 @@ import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool'
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import type { TransferQuestion } from '@studiq/server/models/question-transfer.model';
 import { notesFromToolOutput } from '@/lib/ai-notes';
-import { generateText, type ToolExecutionOptions } from 'ai';
+import { asSchema, generateText, type ToolExecutionOptions } from 'ai';
 import type { Mock } from 'vitest';
 
 /** The agent context the tool implementations (and these tests) read. */
@@ -101,6 +102,19 @@ function isTermsToolResult(value: unknown): value is TermsToolResult {
     isRecord(value) &&
     (!('terms' in value) || value.terms === undefined || Array.isArray(value.terms))
   );
+}
+
+/**
+ * Runs the value through a tool's input schema the way the SDK does before it calls `execute`,
+ * so a test can tell whether the model's input would ever reach the tool.
+ */
+async function acceptsToolInput(
+  schema: Parameters<typeof asSchema>[0],
+  value: unknown,
+): Promise<boolean> {
+  const validate = asSchema(schema).validate;
+  if (!validate) throw new Error('the tool input schema has no validate function');
+  return (await validate(value)).success;
 }
 
 function mockCtx(
@@ -259,6 +273,21 @@ describe('webfetchTool', () => {
   });
 });
 
+describe('systemPrompt', () => {
+  const flashcardPaths = systemPrompt.slice(
+    systemPrompt.indexOf('For flashcard requests'),
+    systemPrompt.indexOf('For study notes'),
+  );
+
+  // #1445: the tools take a deck name, but only the prompt can make a real provider send one.
+  it('asks for a topic-specific deck name on every flashcard call and the same name on finish', () => {
+    expect(flashcardPaths).toContain('Every generate_flashcards call passes deck_name');
+    expect(flashcardPaths).toContain('generate_flashcards(task, deck_name');
+    expect(flashcardPaths).toContain("2–6 words in the user's language");
+    expect(flashcardPaths).toContain('call finish with the same name as deckName');
+  });
+});
+
 describe('finishTool', () => {
   it('returns flashcards from input args', async () => {
     const ctx = mockCtx();
@@ -274,6 +303,29 @@ describe('finishTool', () => {
     expect(result.type).toBe('flashcards');
     expect(result.flashcards).toHaveLength(1);
     expect(result.deckName).toBe('Test Deck');
+  });
+
+  it.each([
+    ['a blank name', ''],
+    ['a whitespace-only name', '   '],
+    ['a name longer than the deck API accepts', 'a'.repeat(129)],
+  ])('rejects %s at the input schema, before any card is saved', async (_label, deckName) => {
+    expect(
+      await acceptsToolInput(finishTool.inputSchema, {
+        type: 'flashcards',
+        flashcards: [{ front: 'Q', back: 'A' }],
+        deckName,
+      }),
+    ).toBe(false);
+  });
+
+  it('accepts a name of exactly the 128 characters the deck API allows', async () => {
+    const parsed = await acceptsToolInput(finishTool.inputSchema, {
+      type: 'flashcards',
+      flashcards: [{ front: 'Q', back: 'A' }],
+      deckName: 'a'.repeat(128),
+    });
+    expect(parsed).toBe(true);
   });
 
   // #1212: no name from the model stays no name, so the client can apply the localized default
@@ -402,6 +454,11 @@ describe('generateNotesTool', () => {
 
 describe('generateFlashcardsTool', () => {
   const cards = [{ front: 'Q', back: 'A' }];
+  const inputWithName = (deckName: string) => ({
+    task: 'solar system',
+    deck_name: deckName,
+    flashcards: cards,
+  });
 
   it('keeps the deck name the model chose', async () => {
     const result = await generateFlashcardsTool.execute(
@@ -409,6 +466,22 @@ describe('generateFlashcardsTool', () => {
       mockCtx(),
     );
     expect(result).toMatchObject({ type: 'flashcards', deckName: 'Układ Słoneczny' });
+  });
+
+  it.each([
+    ['a blank name', ''],
+    ['a whitespace-only name', '   '],
+    ['a name longer than the deck API accepts', 'a'.repeat(129)],
+  ])('rejects %s at the input schema, before any card is saved', async (_label, deckName) => {
+    expect(
+      await acceptsToolInput(generateFlashcardsTool.inputSchema, inputWithName(deckName)),
+    ).toBe(false);
+  });
+
+  it('accepts a name of exactly the 128 characters the deck API allows', async () => {
+    expect(
+      await acceptsToolInput(generateFlashcardsTool.inputSchema, inputWithName('a'.repeat(128))),
+    ).toBe(true);
   });
 
   it.each([undefined, ''])(
