@@ -52,7 +52,7 @@ const NOT_FOUND = 'EntityNotFound.quiz_not_found';
 const HELD_NOTICE = 'data-testid="held-notice"';
 const HEADER_TITLE = 'AppQuizTakingPage.title';
 const HEADER_BACK = 'AppQuizTakingPage.back';
-const STUDY_HREF = 'href="/app/study"';
+const QUIZ_LIST_HREF = 'href="/app/study/quiz"';
 
 function attempt(heldCount?: number): Record<string, unknown> {
   return {
@@ -129,7 +129,7 @@ describe('quiz take page header (#1609)', () => {
 
     expect(markup).toContain(HEADER_TITLE);
     expect(markup).toContain(HEADER_BACK);
-    expect(markup).toContain(STUDY_HREF);
+    expect(markup).toContain(QUIZ_LIST_HREF);
     expect(markup.indexOf(HEADER_TITLE)).toBeGreaterThanOrEqual(0);
     expect(markup.indexOf(HEADER_TITLE)).toBeLessThan(markup.indexOf(HELD_NOTICE));
   });
@@ -139,7 +139,7 @@ describe('quiz take page header (#1609)', () => {
 
     expect(markup).toContain(HEADER_TITLE);
     expect(markup).toContain(HEADER_BACK);
-    expect(markup).toContain(STUDY_HREF);
+    expect(markup).toContain(QUIZ_LIST_HREF);
     expect(markup).toContain('Stem 1');
     expect(markup).not.toContain(HELD_NOTICE);
   });

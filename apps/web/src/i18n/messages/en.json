@@ -3532,7 +3532,7 @@
   },
   "AppQuizTakingPage": {
     "title": "Quiz",
-    "back": "Back to Study",
+    "back": "Back to quizzes",
     "loading": "Loading…",
     "load_failed": "Failed to load the quiz",
     "save_failed": "Failed to save your progress",

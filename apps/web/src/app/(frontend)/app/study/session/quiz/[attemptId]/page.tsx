@@ -136,7 +136,7 @@ export default function QuizTakingPage() {
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">{t('title')}</h2>
         <Button variant="outline" size="sm" asChild>
-          <Link href="/app/study">
+          <Link href="/app/study/quiz">
             <ArrowLeft data-icon="inline-start" /> {t('back')}
           </Link>
         </Button>

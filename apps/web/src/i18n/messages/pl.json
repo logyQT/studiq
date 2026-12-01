@@ -3513,7 +3513,7 @@
   },
   "AppQuizTakingPage": {
     "title": "Test",
-    "back": "Wróć do nauki",
+    "back": "Wróć do testów",
     "loading": "Ładowanie…",
     "load_failed": "Nie udało się wczytać testu",
     "save_failed": "Nie udało się zapisać postępu",
