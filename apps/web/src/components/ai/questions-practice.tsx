@@ -2,7 +2,7 @@
 
 import { Button } from '@studiq/ui';
 import { useLocale, useTranslations } from 'next-intl';
-import { useMemo } from 'react';
+import { useState } from 'react';
 import { QuizQuestionReview } from '@/components/quiz/quiz-question-review';
 import { QuizQuestionView } from '@/components/quiz/quiz-question-view';
 import { questionReviewLabels, scoreSummaryLabels } from '@/components/quiz/quiz-review-labels';
@@ -33,7 +33,8 @@ export function QuestionsPractice({ questions, onBackToReview }: QuestionsPracti
   const tReview = useTranslations('AppQuizReviewPage');
   const locale = useLocale();
 
-  const quiz = useMemo(() => toQuizQuestions(questions), [questions]);
+  // Each run shuffles the options anew, so trying again is not a replay of the same positions.
+  const [quiz, setQuiz] = useState(() => toQuizQuestions(questions, Math.random));
   const player = useQuizPlayer<PracticeResult>({ total: quiz.length });
   const current = quiz[player.index];
   if (!current) return null;
@@ -68,7 +69,10 @@ export function QuestionsPractice({ questions, onBackToReview }: QuestionsPracti
         }}
         headingRef={player.headingRef}
         labels={{
-          questionOf: tTaking('question_of', { current: player.index + 1, total: quiz.length }),
+          // A finished run is no longer on a question; the card documents that the caller words it.
+          questionOf: player.result
+            ? t('questions_practice_finished')
+            : tTaking('question_of', { current: player.index + 1, total: quiz.length }),
           typeLabel,
           previous: tTaking('previous'),
           next: tTaking('next'),
@@ -103,7 +107,13 @@ export function QuestionsPractice({ questions, onBackToReview }: QuestionsPracti
                 />
               ))}
               <div className="flex flex-wrap gap-2">
-                <Button type="button" onClick={player.restart}>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setQuiz(toQuizQuestions(questions, Math.random));
+                    player.restart();
+                  }}
+                >
                   {t('questions_try_again')}
                 </Button>
                 <Button type="button" variant="outline" onClick={onBackToReview}>

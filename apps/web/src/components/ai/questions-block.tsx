@@ -8,6 +8,9 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from '@studiq/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, ExternalLink, HelpCircle, Loader2, Trash2 } from 'lucide-react';
@@ -116,16 +119,28 @@ export function QuestionsBlock({ generated }: QuestionsBlockProps) {
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant={view === 'practice' ? 'default' : 'outline'}
-            aria-pressed={view === 'practice'}
-            disabled={kept.length === 0}
-            onClick={() => setView(view === 'practice' ? 'collapsed' : 'practice')}
-          >
-            {t('questions_practise')}
-          </Button>
+          {/* Not yet possible (nothing is kept), so the button stays and says why. */}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="sm"
+                variant={view === 'practice' ? 'default' : 'outline'}
+                aria-pressed={view === 'practice'}
+                aria-disabled={kept.length === 0 || undefined}
+                onClick={() => {
+                  if (kept.length === 0) return;
+                  setView(view === 'practice' ? 'collapsed' : 'practice');
+                }}
+                className={cn(kept.length === 0 && 'cursor-not-allowed opacity-50')}
+              >
+                {t('questions_practise')}
+              </Button>
+            </TooltipTrigger>
+            {kept.length === 0 && (
+              <TooltipContent>{t('questions_practise_disabled')}</TooltipContent>
+            )}
+          </Tooltip>
           <Button
             type="button"
             size="sm"

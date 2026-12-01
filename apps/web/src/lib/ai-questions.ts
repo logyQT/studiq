@@ -4,6 +4,7 @@ import type {
 } from '@/components/quiz/quiz-question-review';
 import type { QuizScoreSummaryAttempt } from '@/components/quiz/quiz-score-summary';
 import type { QuizPlayerAnswer } from '@/hooks/use-quiz-player';
+import { type Rng, shuffle } from '@studiq/server/lib/random';
 import { isRecord, readStringField, recordsOf } from '@/lib/unknown-value';
 
 export type GeneratedQuestionType = 'mcq' | 'true_false' | 'open';
@@ -84,23 +85,38 @@ export function toImportBody(questions: readonly GeneratedQuestion[]) {
   };
 }
 
+function orderOf<T>(items: T[], shuffleWith: Rng | undefined): T[] {
+  return shuffleWith ? shuffle(items, shuffleWith) : items;
+}
+
 /**
  * The generated set in the shape the quiz card and its review read. Ids are the position, so a
  * re-render of the same set keeps them and the player's answers stay attached to their question.
  * The tool already enforced the question rules; nothing is dropped or reordered here.
+ *
+ * `shuffleWith` shuffles each question's options (the ids stay with their option, so grading is
+ * unaffected). The model writes the correct option first, so a player that kept the generated
+ * order would let anyone score full marks by pressing the first option; the review list keeps the
+ * generated order and does not ask for it.
  */
-export function toQuizQuestions(questions: readonly GeneratedQuestion[]): QuizReviewQuestion[] {
+export function toQuizQuestions(
+  questions: readonly GeneratedQuestion[],
+  shuffleWith?: Rng,
+): QuizReviewQuestion[] {
   return questions.map((question, index) => ({
     id: `q-${index}`,
     content: question.content,
     type: question.type,
     explanation: question.explanation,
     model_answer: question.modelAnswer,
-    question_answers: question.answers.map((answer, answerIndex) => ({
-      id: `a-${index}-${answerIndex}`,
-      content: answer.content,
-      is_correct: answer.isCorrect,
-    })),
+    question_answers: orderOf(
+      question.answers.map((answer, answerIndex) => ({
+        id: `a-${index}-${answerIndex}`,
+        content: answer.content,
+        is_correct: answer.isCorrect,
+      })),
+      shuffleWith,
+    ),
   }));
 }
 

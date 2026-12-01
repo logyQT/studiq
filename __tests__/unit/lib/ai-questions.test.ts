@@ -170,3 +170,25 @@ describe('gradePractice', () => {
     expect(skipped.given['q-0']?.selected_answer_id).toBeNull();
   });
 });
+
+describe('toQuizQuestions with shuffled options', () => {
+  const generated = questionsFromToolOutput({ type: 'questions', questions: [mcq, open] });
+
+  it('moves the options but keeps each id with its own option and its correctness', () => {
+    // An rng that always picks the last item of the pool reverses the options.
+    const mapped = toQuizQuestions(generated?.questions ?? [], () => 0.999);
+    expect(mapped[0]?.question_answers).toEqual([
+      { id: 'a-0-1', content: 'Mitochondrion', is_correct: false },
+      { id: 'a-0-0', content: 'Chloroplast', is_correct: true },
+    ]);
+    // The generated order is the default, and an open question has nothing to shuffle.
+    expect(toQuizQuestions(generated?.questions ?? [])[0]?.question_answers[0]?.id).toBe('a-0-0');
+    expect(mapped[1]?.question_answers).toEqual([]);
+  });
+
+  it('still grades by the option that was chosen, wherever it sits', () => {
+    const mapped = toQuizQuestions(generated?.questions ?? [], () => 0.999);
+    const graded = gradePractice(mapped, answering({ 'q-0': { optionId: 'a-0-0' } }), 'now');
+    expect(graded.attempt.score).toBe(1);
+  });
+});

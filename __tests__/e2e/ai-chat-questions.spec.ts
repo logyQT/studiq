@@ -175,7 +175,8 @@ test.describe('AI chat study questions (#658)', () => {
 
     // Collapsed: the header and its two actions, none of the questions.
     await expect(block.getByText('Where does photosynthesis take place?')).toHaveCount(0);
-    await block.getByRole('button', { name: t('AiChatPage.questions_practise') }).click();
+    const practise = block.getByRole('button', { name: t('AiChatPage.questions_practise') });
+    await practise.click();
 
     await expect(
       block.getByText('Where does photosynthesis take place?', { exact: true }),
@@ -216,5 +217,22 @@ test.describe('AI chat study questions (#658)', () => {
     await expect(
       block.getByRole('button', { name: t('AiChatPage.questions_discard') }).first(),
     ).toBeVisible();
+  });
+
+  test('practise stays visible with a reason when every question was discarded', async ({
+    page,
+  }) => {
+    const { block } = await askForQuestions(page);
+    const discard = block.getByRole('button', { name: t('AiChatPage.questions_discard') });
+    for (let i = 0; i < 3; i += 1) await discard.first().click();
+
+    const practise = block.getByRole('button', { name: t('AiChatPage.questions_practise') });
+    await expect(practise).toHaveAttribute('aria-disabled', 'true');
+    await practise.hover();
+    await expect(page.getByRole('tooltip').first()).toContainText(
+      t('AiChatPage.questions_practise_disabled'),
+    );
+    await practise.click();
+    await expect(block.getByRole('radio')).toHaveCount(0);
   });
 });
