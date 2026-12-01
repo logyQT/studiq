@@ -2644,7 +2644,7 @@
     "open_deck": "Otwórz talię",
     "flashcards_generated": "Wygenerowano {count, plural, one {# fiszkę} few {# fiszki} many {# fiszek} other {# fiszki}}",
     "flashcards_preview": "Wygenerowano {count} fiszek;podgląd",
-    "status_thinking": "Analizuję tematy...",
+    "status_thinking": "Analizuję…",
     "status_generating": "Generuję fiszki...",
     "status_organizing": "Organizuję w talie...",
     "status_almost_done": "Prawie gotowe...",
