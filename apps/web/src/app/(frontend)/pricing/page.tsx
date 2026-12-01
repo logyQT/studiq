@@ -7,7 +7,7 @@ import { connection } from 'next/server';
 import { PricingPageClient } from '@/app/(frontend)/pricing/_components/pricing-page-client';
 import { MarketingShell } from '@/components/layout/MarketingShell';
 import { JsonLd } from '@/components/shared/json-ld';
-import { applicationDocument } from '@/lib/structured-data';
+import { applicationDocument, marketingDocument } from '@/lib/structured-data';
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale();
@@ -44,10 +44,12 @@ export default async function PricingPage() {
 
   const catalogue = await subscriptionPlanService.listActive();
   const plans = isSuccess(catalogue) ? catalogue.data : undefined;
+  const siteUrl = getSiteUrl();
 
   return (
     <MarketingShell>
-      <JsonLd data={applicationDocument(getSiteUrl(), plans)} />
+      <JsonLd data={marketingDocument(siteUrl)} />
+      <JsonLd data={applicationDocument(siteUrl, plans)} />
       <PricingPageClient initialPlans={plans} />
     </MarketingShell>
   );

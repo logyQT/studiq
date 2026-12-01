@@ -8,7 +8,7 @@ import { Hero } from '@/components/marketing/hero';
 import { HowItWorks } from '@/components/marketing/how-it-works';
 import { Pricing } from '@/components/marketing/pricing';
 import { JsonLd } from '@/components/shared/json-ld';
-import { applicationDocument } from '@/lib/structured-data';
+import { applicationDocument, marketingDocument } from '@/lib/structured-data';
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale();
@@ -25,9 +25,12 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default function HomePage() {
+  const siteUrl = getSiteUrl();
+
   return (
     <MarketingShell>
-      <JsonLd data={applicationDocument(getSiteUrl())} />
+      <JsonLd data={marketingDocument(siteUrl)} />
+      <JsonLd data={applicationDocument(siteUrl)} />
       <Hero />
       <Features />
       <HowItWorks />

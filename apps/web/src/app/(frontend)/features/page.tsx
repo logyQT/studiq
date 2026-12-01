@@ -1,6 +1,5 @@
 'use client';
 
-import { getSiteUrl } from '@studiq/server/lib/site-url';
 import { ArrowRight } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { MarketingShell } from '@/components/layout/MarketingShell';
@@ -10,8 +9,6 @@ import { QuizReviewPreview } from '@/components/marketing/previews/quiz-review-p
 import { SeatPoolsPreview } from '@/components/marketing/previews/seat-pools-preview';
 import { CtaButton } from '@/components/marketing/ui/cta-button';
 import { FOCUS_RING } from '@/components/shared/focus-ring';
-import { JsonLd } from '@/components/shared/json-ld';
-import { applicationDocument } from '@/lib/structured-data';
 
 interface Capability {
   title: string;
@@ -187,7 +184,6 @@ export default function FeaturesPage() {
 
   return (
     <MarketingShell>
-      <JsonLd data={applicationDocument(getSiteUrl())} />
       {/*
        * The hero is an index, not a poster: the claim and the actions sit in the
        * seven-column rail, the page's four areas are the four-column rail beside
