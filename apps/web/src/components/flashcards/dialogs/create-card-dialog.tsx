@@ -13,13 +13,21 @@ import {
 } from '@studiq/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState } from 'react';
+import { type KeyboardEvent, useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { MarkdownToolbar } from '@/components/flashcards/editor/markdown-toolbar';
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
 import { useDebounce } from '@/hooks/use-debounce';
 import { useMarkdownEditor } from '@/hooks/use-markdown-editor';
 import { apiPost, apiPut } from '@/lib/api';
+import {
+  type CardDialogState,
+  type CardSaveMode,
+  cardDialogAfterClose,
+  cardDialogAfterSave,
+  cardDialogStateForOpen,
+  isSaveAndAddAnotherShortcut,
+} from '@/lib/card-dialog-state';
 import { formatMarkdown } from '@/lib/format-markdown';
 import { flashcardKeys } from '@/lib/query-keys';
 
@@ -44,9 +52,17 @@ export function CreateCardDialog({
   const t = useTranslations('AppFlashcardDeckViewPage');
   const editorT = useTranslations('FlashcardEditorComponent');
   const queryClient = useQueryClient();
-  const [front, setFront] = useState('');
-  const [back, setBack] = useState('');
-  const [topicIds, setTopicIds] = useState<string[]>([]);
+  const [draft, setDraft] = useState<CardDialogState>(() => cardDialogStateForOpen(null));
+
+  const setFront = useCallback((value: string) => {
+    setDraft((prev) => ({ ...prev, front: value }));
+  }, []);
+  const setBack = useCallback((value: string) => {
+    setDraft((prev) => ({ ...prev, back: value }));
+  }, []);
+  const setTopicIds = useCallback((ids: string[]) => {
+    setDraft((prev) => ({ ...prev, topicIds: ids }));
+  }, []);
 
   const {
     setActiveSide,
@@ -61,16 +77,14 @@ export function CreateCardDialog({
     frontRef,
     backRef,
     fileInputRef,
-  } = useMarkdownEditor(front, back, setFront, setBack);
+  } = useMarkdownEditor(draft.front, draft.back, setFront, setBack);
 
-  const debouncedFront = useDebounce(front, 300);
-  const debouncedBack = useDebounce(back, 300);
+  const debouncedFront = useDebounce(draft.front, 300);
+  const debouncedBack = useDebounce(draft.back, 300);
 
   useEffect(() => {
     if (open) {
-      setFront(flashcard?.front ?? '');
-      setBack(flashcard?.back ?? '');
-      setTopicIds(flashcard?.flashcard_topic_assignments?.map((a) => a.topic_id) ?? []);
+      setDraft(cardDialogStateForOpen(flashcard));
     }
   }, [open, flashcard]);
 
@@ -79,46 +93,70 @@ export function CreateCardDialog({
       flashcard
         ? apiPut(`/api/v1/flashcards/${flashcard.id}`, data)
         : apiPost('/api/v1/flashcards', { ...data, deckId }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['flashcards', deckId] });
-      void queryClient.invalidateQueries({ queryKey: flashcardKeys.decks.all });
-      void queryClient.invalidateQueries({ queryKey: flashcardKeys.decks.detail(deckId) });
-      toast.success(t(isEdit ? 'flashcard_updated' : 'flashcard_created'));
-      onOpenChange(false);
-      onSuccess?.();
-      setFront('');
-      setBack('');
-      setTopicIds([]);
-    },
     onError: () => {
       toast.error(t('save_failed'));
     },
   });
 
-  async function handleSave() {
-    if (!front.trim() || !back.trim()) {
+  const isSaving = saveFlashcard.isPending;
+
+  function closeDialog(state: CardDialogState) {
+    const after = cardDialogAfterClose(state);
+    if (after.refreshDeck) {
+      void queryClient.invalidateQueries({ queryKey: ['flashcards', deckId] });
+      void queryClient.invalidateQueries({ queryKey: flashcardKeys.decks.all });
+      void queryClient.invalidateQueries({ queryKey: flashcardKeys.decks.detail(deckId) });
+    }
+    setDraft(after.state);
+    onOpenChange(false);
+  }
+
+  async function persist(mode: CardSaveMode) {
+    if (!draft.front.trim() || !draft.back.trim()) {
       toast.error(t('front_back_required'));
       return;
     }
-    await saveFlashcard.mutateAsync({
-      front: formatMarkdown(front),
-      back: formatMarkdown(back),
-      topicIds: topicIds.length > 0 ? topicIds : undefined,
-    });
+    try {
+      await saveFlashcard.mutateAsync({
+        front: formatMarkdown(draft.front),
+        back: formatMarkdown(draft.back),
+        topicIds: draft.topicIds.length > 0 ? draft.topicIds : undefined,
+      });
+    } catch {
+      return;
+    }
+
+    const after = cardDialogAfterSave(draft, mode);
+
+    if (after.close) {
+      toast.success(t(isEdit ? 'flashcard_updated' : 'flashcard_created'));
+      closeDialog(after.state);
+      onSuccess?.();
+      return;
+    }
+
+    setDraft(after.state);
+    // The cleared value reaches the textarea after this frame; focusing before it would keep the
+    // old value's selection.
+    requestAnimationFrame(() => frontRef.current?.focus());
   }
 
-  const topicOptions = topics.map((topic) => ({ label: topic.name, value: topic.id }));
-  const isSaving = saveFlashcard.isPending;
+  function handleFieldKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (isEdit || !isSaveAndAddAnotherShortcut(event.nativeEvent)) return;
+    event.preventDefault();
+    void persist('stay');
+  }
 
   function handleOpenChange(nextOpen: boolean) {
-    if (!nextOpen && isSaving) return;
     if (!nextOpen) {
-      setFront('');
-      setBack('');
-      setTopicIds([]);
+      if (isSaving) return;
+      closeDialog(draft);
+      return;
     }
     onOpenChange(nextOpen);
   }
+
+  const topicOptions = topics.map((topic) => ({ label: topic.name, value: topic.id }));
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -156,9 +194,10 @@ export function CreateCardDialog({
               </span>
               <textarea
                 ref={frontRef}
-                value={front}
+                value={draft.front}
                 onChange={(e) => setFront(e.target.value)}
                 onFocus={() => setActiveSide('front')}
+                onKeyDown={handleFieldKeyDown}
                 className="flex-1 min-h-32 w-full resize-none rounded-lg border bg-background p-3 font-mono text-sm outline-none focus:ring-2 focus:ring-ring"
                 placeholder={editorT('front_placeholder')}
               />
@@ -170,9 +209,10 @@ export function CreateCardDialog({
               </span>
               <textarea
                 ref={backRef}
-                value={back}
+                value={draft.back}
                 onChange={(e) => setBack(e.target.value)}
                 onFocus={() => setActiveSide('back')}
+                onKeyDown={handleFieldKeyDown}
                 className="flex-1 min-h-32 w-full resize-none rounded-lg border bg-background p-3 font-mono text-sm outline-none focus:ring-2 focus:ring-ring"
                 placeholder={editorT('back_placeholder')}
               />
@@ -181,17 +221,26 @@ export function CreateCardDialog({
             <div className="shrink-0">
               <MultiSelect
                 options={topicOptions}
-                selected={topicIds}
+                selected={draft.topicIds}
                 onChange={setTopicIds}
                 placeholder={t('topics_placeholder')}
               />
             </div>
 
             <div className="flex items-center justify-end gap-2 shrink-0 pt-2 border-t sticky bottom-0 bg-background">
+              {/* The live region stays mounted so each save is announced, not only the first. */}
+              <span className="mr-auto text-sm text-muted-foreground" aria-live="polite">
+                {draft.addedCount > 0 ? t('cards_added', { count: draft.addedCount }) : null}
+              </span>
               <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={isSaving}>
                 {t('cancel')}
               </Button>
-              <Button onClick={handleSave} disabled={isSaving}>
+              {!isEdit && (
+                <Button variant="outline" onClick={() => void persist('stay')} disabled={isSaving}>
+                  {t('save_and_add_another')}
+                </Button>
+              )}
+              <Button onClick={() => void persist('close')} disabled={isSaving}>
                 {isSaving ? t('saving') : t(isEdit ? 'update' : 'create')}
               </Button>
             </div>
