@@ -290,7 +290,8 @@ export function CreateCardDialog({
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 pt-2 border-t sticky bottom-0 bg-background">
+            {/* One button per row on a phone: the column is narrower than the longest label (#1682). */}
+            <div className="flex flex-col items-stretch gap-2 shrink-0 pt-2 border-t sticky bottom-0 bg-background sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
               {/* The live region stays mounted so each save is announced, not only the first.
                 `<output>` carries the status role itself; an explicit `role="status"` fails
                 `jsx-a11y/prefer-tag-over-role`. */}
@@ -320,7 +321,12 @@ export function CreateCardDialog({
                 {t('cancel')}
               </Button>
               {!isEdit && (
-                <Button variant="outline" onClick={() => void persist('stay')} disabled={isSaving}>
+                <Button
+                  variant="outline"
+                  className="h-auto min-h-9 whitespace-normal sm:h-9 sm:whitespace-nowrap"
+                  onClick={() => void persist('stay')}
+                  disabled={isSaving}
+                >
                   {t('save_and_add_another')}
                 </Button>
               )}
