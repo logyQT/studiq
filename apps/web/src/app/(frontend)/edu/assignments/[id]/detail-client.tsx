@@ -774,11 +774,11 @@ export default function AssignmentDetailClient() {
         <div className="flex flex-wrap justify-end gap-2">
           {isDraft && (
             <>
-              <Link href={`/edu/assignments/${id}/edit`}>
-                <Button variant="outline" size="sm">
+              <Button variant="outline" size="sm" asChild>
+                <Link href={`/edu/assignments/${id}/edit`}>
                   <Edit className="w-4 h-4 mr-1" /> {t('edit')}
-                </Button>
-              </Link>
+                </Link>
+              </Button>
               <Button variant="destructive" size="sm" onClick={() => setDeleteOpen(true)}>
                 <Trash2 className="w-4 h-4 mr-1" /> {t('delete')}
               </Button>
@@ -787,24 +787,24 @@ export default function AssignmentDetailClient() {
           {/* A published run's window can still be corrected (#1191): the deadline may move, the
               item set may not (R13), and ending it now stays the Close action. */}
           {isPublished && !isClosed && !isCancelled && (
-            <Link href={`/edu/assignments/${id}/edit`}>
-              <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" asChild>
+              <Link href={`/edu/assignments/${id}/edit`}>
                 <Edit className="w-4 h-4 mr-1" /> {t('edit')}
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           )}
           {isPublished && (
-            <Link href={`/edu/assignments/${id}/results`}>
-              <Button variant="outline" size="sm">
+            <Button variant="outline" size="sm" asChild>
+              <Link href={`/edu/assignments/${id}/results`}>
                 <Users className="w-4 h-4 mr-1" /> {t('results')}
-              </Button>
-            </Link>
-          )}
-          <Link href={`/edu/assignments/${id}/print`}>
-            <Button variant="outline" size="sm">
-              <Printer className="w-4 h-4 mr-1" /> {t('print')}
+              </Link>
             </Button>
-          </Link>
+          )}
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/edu/assignments/${id}/print`}>
+              <Printer className="w-4 h-4 mr-1" /> {t('print')}
+            </Link>
+          </Button>
           {isPublished && (
             <Button
               variant="outline"
@@ -1363,17 +1363,17 @@ export default function AssignmentDetailClient() {
             <CardTitle className="text-base">{t('actions')}</CardTitle>
           </CardHeader>
           <CardContent className="flex gap-3">
-            <Link href={`/edu/assignments/${id}/print`}>
-              <Button variant="outline">
+            <Button variant="outline" asChild>
+              <Link href={`/edu/assignments/${id}/print`}>
                 <Printer className="w-4 h-4 mr-1.5" /> {t('print_blank')}
-              </Button>
-            </Link>
-            {isPublished && (
-              <Link href={`/edu/assignments/${id}/results`}>
-                <Button variant="outline">
-                  <Users className="w-4 h-4 mr-1.5" /> {t('view_results')}
-                </Button>
               </Link>
+            </Button>
+            {isPublished && (
+              <Button variant="outline" asChild>
+                <Link href={`/edu/assignments/${id}/results`}>
+                  <Users className="w-4 h-4 mr-1.5" /> {t('view_results')}
+                </Link>
+              </Button>
             )}
             <Button variant="outline" asChild>
               <a

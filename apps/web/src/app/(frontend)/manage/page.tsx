@@ -79,22 +79,22 @@ export default function ManageOverviewPage() {
             <CardDescription>{t('quick_actions_desc')}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
-            <Link href="/manage/invites">
-              <Button variant="outline" className="w-full justify-between">
+            <Button variant="outline" className="w-full justify-between" asChild>
+              <Link href="/manage/invites">
                 <span className="flex items-center gap-2">
                   <Plus className="h-4 w-4" /> {t('invite_members')}
                 </span>
                 <ArrowRight className="h-4 w-4" />
-              </Button>
-            </Link>
-            <Link href="/manage/members">
-              <Button variant="outline" className="w-full justify-between">
+              </Link>
+            </Button>
+            <Button variant="outline" className="w-full justify-between" asChild>
+              <Link href="/manage/members">
                 <span className="flex items-center gap-2">
                   <Users className="h-4 w-4" /> {t('manage_members')}
                 </span>
                 <ArrowRight className="h-4 w-4" />
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           </CardContent>
         </Card>
 
