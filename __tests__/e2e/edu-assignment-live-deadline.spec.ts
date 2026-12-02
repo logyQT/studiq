@@ -1,5 +1,6 @@
-import { expect, type Page, test } from '@playwright/test';
-import { t, waitForDashboardArea } from '#test/e2e/utils';
+import type { Page } from '@playwright/test';
+import { expect, signIn, test } from '#test/e2e/fixtures/tenant';
+import { t } from '#test/e2e/utils';
 import { dbToDatetimeLocal } from '@/lib/datetime';
 import { json } from '#test/helpers/json';
 
@@ -11,60 +12,40 @@ import { json } from '#test/helpers/json';
  * The spec drives the edit form the teacher actually sees: the guidance appears as soon as the field
  * holds a past instant, the save is refused with the field error, the item stays sealed — and the
  * future shrink that is a normal correction still saves, still sealed. Close is the path that ends it.
+ *
+ * Each test owns a tenant and its own item. A live run seals every item it binds for every learner
+ * it targets, so a shared item would stay sealed while any other live run held it and the release
+ * check would read `404` for a reason that has nothing to do with this run (#1693).
  */
-
-const PASSWORD = 'pass';
-const TEACHER_EMAIL = 'teacher-classroom@dev.local';
-const STUDENT_EMAIL = 'student-classroom@dev.local';
-const STUDENT_ID = '00000000-0000-4000-8001-00000000000B';
 
 function inHours(hours: number): string {
   return new Date(Date.now() + hours * 3_600_000).toISOString();
 }
 
-async function login(page: Page, email: string) {
-  await page.goto('/login');
-  await page.getByLabel(t('LoginPage.email_label')).fill(email);
-  await page.getByLabel(t('LoginPage.password_label')).fill(PASSWORD);
-  await page.getByRole('button', { name: t('LoginPage.login_button') }).click();
-  await waitForDashboardArea(page);
-
-  await expect
-    .poll(
-      async () => {
-        const res = await page.request.get('/api/v1/me/orgs');
-        if (!res.ok()) return false;
-        const { data } = await json<{ data?: Array<{ isActive: boolean }> }>(res);
-        return (data ?? []).some((org) => org.isActive);
-      },
-      { timeout: 15_000 },
-    )
-    .toBe(true);
-  await waitForDashboardArea(page);
-}
-
 /** Ids a run owns, recorded one by one so a later failure can still delete them. */
 interface CreatedRun {
   assignmentId?: string;
-  questionId?: string;
+  bankId?: string;
 }
 
 /**
- * One item of the run's own, in the seed's group bank so the Classroom student may read it after
- * the release. A live run seals its items for every learner it targets: a shared seed item would
- * stay sealed while any other live run held it (this file's second test, or another spec), and
- * the release would look broken.
+ * A group bank of this tenant plus one item in it, readable by the student after the release.
+ * `created.bankId` is recorded before the item exists, so cleanup can drop the bank either way.
  */
-async function createRunItem(page: Page, title: string): Promise<string> {
-  const questionsRes = await page.request.get('/api/v1/questions');
-  expect(questionsRes.ok()).toBeTruthy();
-  const { data: questions } = await json<{
-    data?: Array<{ bank_id: string; visibility: string }>;
-  }>(questionsRes);
-  const bankId = questions?.find((question) => question.visibility === 'group')?.bank_id;
-  if (!bankId) throw new Error('The Classroom seed must contain a group question bank');
+async function createRunItem(
+  page: Page,
+  title: string,
+  groupId: string,
+  created: CreatedRun,
+): Promise<string> {
+  const bankRes = await page.request.post('/api/v1/questions/banks', {
+    data: { name: `${title} bank`, visibility: 'group', groupIds: [groupId] },
+  });
+  expect(bankRes.status(), await bankRes.text()).toBe(201);
+  const bankId = (await json<{ data: { id: string } }>(bankRes)).data.id;
+  created.bankId = bankId;
 
-  const createRes = await page.request.post('/api/v1/questions', {
+  const questionRes = await page.request.post('/api/v1/questions', {
     data: {
       bankId,
       type: 'true_false',
@@ -77,23 +58,22 @@ async function createRunItem(page: Page, title: string): Promise<string> {
       ],
     },
   });
-  expect(createRes.status(), await createRes.text()).toBe(201);
-  return (await json<{ data: { id: string } }>(createRes)).data.id;
+  expect(questionRes.status(), await questionRes.text()).toBe(201);
+  return (await json<{ data: { id: string } }>(questionRes)).data.id;
 }
 
 /**
- * A run that opened two hours ago, built through the API the way the Classroom teacher would. A
- * start two hours back is what makes the run live, and it leaves room for a past deadline that is
- * still after the start: the case the live rule decides, not the window rule. `created` records
- * each id as soon as it exists, so the caller can clean up even when a later step fails.
+ * A run that opened two hours ago, built through the API the way a teacher would. A start two hours
+ * back is what makes the run live, and it leaves room for a past deadline that is still after the
+ * start: the case the live rule decides, not the window rule.
  */
 async function publishLiveRun(
   page: Page,
   title: string,
+  tenant: { studentId: string; groupId: string },
   created: CreatedRun,
 ): Promise<{ assignmentId: string; questionId: string }> {
-  const questionId = await createRunItem(page, title);
-  created.questionId = questionId;
+  const questionId = await createRunItem(page, title, tenant.groupId, created);
 
   const createRes = await page.request.post('/api/v1/teacher/assignments', {
     data: { title, showResults: true },
@@ -112,7 +92,7 @@ async function publishLiveRun(
   expect(
     (
       await page.request.put(`/api/v1/teacher/assignments/${assignmentId}/targets`, {
-        data: { studentIds: [STUDENT_ID] },
+        data: { studentIds: [tenant.studentId] },
       })
     ).ok(),
   ).toBeTruthy();
@@ -123,23 +103,41 @@ async function publishLiveRun(
   return { assignmentId, questionId };
 }
 
+/** Drops the run and its bank; deleting the assignment first leaves the item unbound. */
+async function deleteRun(page: Page, created: CreatedRun): Promise<void> {
+  if (created.assignmentId) {
+    await page.request
+      .delete(`/api/v1/teacher/assignments/${created.assignmentId}`)
+      .catch(() => undefined);
+  }
+  if (created.bankId) {
+    await page.request.delete(`/api/v1/questions/banks/${created.bankId}`).catch(() => undefined);
+  }
+}
+
 test.describe('a live assessment deadline may move, but not end the run (#1191)', () => {
   test('the field refuses a past close, a future shrink saves, and Close ends the run', async ({
     page,
     browser,
     baseURL,
+    tenant,
   }) => {
     const created: CreatedRun = {};
     const studentContext = await browser.newContext({ baseURL });
+    const runs = { studentId: tenant.users.student.id, groupId: tenant.ids.group };
 
     try {
-      await login(page, TEACHER_EMAIL);
-
-      const run = await publishLiveRun(page, `E2E live deadline #1191 ${Date.now()}`, created);
+      await signIn(page, 'teacher');
+      const run = await publishLiveRun(
+        page,
+        `E2E live deadline #1191 ${Date.now()}`,
+        runs,
+        created,
+      );
       const { assignmentId, questionId } = run;
 
       const studentPage = await studentContext.newPage();
-      await login(studentPage, STUDENT_EMAIL);
+      await signIn(studentPage, 'student');
       /** The sealed item's student read: 404 while held, 200 once the run releases it. */
       const sealed = async () =>
         (await studentPage.request.get(`/api/v1/questions/${questionId}`)).status();
@@ -203,25 +201,25 @@ test.describe('a live assessment deadline may move, but not end the run (#1191)'
       expect((await closed).status()).toBe(200);
       expect(await sealed(), 'the close releases the item').toBe(200);
     } finally {
-      if (created.assignmentId) {
-        await page.request
-          .delete(`/api/v1/teacher/assignments/${created.assignmentId}`)
-          .catch(() => undefined);
-      }
-      if (created.questionId) {
-        await page.request.delete(`/api/v1/questions/${created.questionId}`).catch(() => undefined);
-      }
+      await deleteRun(page, created);
       await studentContext.close();
     }
   });
 
   test('the sampling rules are frozen on a live run, and the rest still saves (#1300)', async ({
     page,
+    tenant,
   }) => {
     const created: CreatedRun = {};
+    const runs = { studentId: tenant.users.student.id, groupId: tenant.ids.group };
     try {
-      await login(page, TEACHER_EMAIL, /\/edu/);
-      const run = await publishLiveRun(page, `E2E frozen sampling #1300 ${Date.now()}`, created);
+      await signIn(page, 'teacher');
+      const run = await publishLiveRun(
+        page,
+        `E2E frozen sampling #1300 ${Date.now()}`,
+        runs,
+        created,
+      );
 
       await page.goto(`/edu/assignments/${run.assignmentId}/edit`);
       // No control that always refuses: the three frozen rules are disabled and say why.
@@ -253,14 +251,7 @@ test.describe('a live assessment deadline may move, but not end the run (#1191)'
       expect(refused.status()).toBe(409);
       expect(refused.headers()['x-error-code']).toBe('ASSESSMENT_LIVE');
     } finally {
-      if (created.assignmentId) {
-        await page.request
-          .delete(`/api/v1/teacher/assignments/${created.assignmentId}`)
-          .catch(() => undefined);
-      }
-      if (created.questionId) {
-        await page.request.delete(`/api/v1/questions/${created.questionId}`).catch(() => undefined);
-      }
+      await deleteRun(page, created);
     }
   });
 });
