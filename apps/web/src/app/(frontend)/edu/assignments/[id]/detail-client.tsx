@@ -36,7 +36,6 @@ import {
   MultiSelect,
 } from '@studiq/ui';
 import {
-  ArrowLeft,
   BookOpen,
   Dices,
   Download,
@@ -54,6 +53,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { AssignmentNotFound } from '@/components/edu/assignment-not-found';
+import { BackLink } from '@/components/shared/back-link';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { useOrgs } from '@/hooks/use-orgs';
@@ -733,12 +733,7 @@ export default function AssignmentDetailClient() {
 
   return (
     <div className="p-6 space-y-6 max-w-4xl mx-auto">
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Link href="/edu/assignments" className="hover:text-foreground">
-          <ArrowLeft className="w-4 h-4 inline mr-1" />
-          {t('back')}
-        </Link>
-      </div>
+      <BackLink href="/edu/assignments" label={t('back')} />
 
       <div className="flex items-start justify-between">
         <div>

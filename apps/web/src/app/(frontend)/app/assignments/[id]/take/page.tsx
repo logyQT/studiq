@@ -1,14 +1,14 @@
 'use client';
 
 import { Button, Label, RadioGroup, RadioGroupItem, Textarea } from '@studiq/ui';
-import { ArrowLeft, Check, Clock, ImagePlus, Upload } from 'lucide-react';
+import { Check, Clock, ImagePlus, Upload } from 'lucide-react';
 import Image from 'next/image';
-import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { SubmitConfirmDialog } from '@/components/assignments/submit-confirm-dialog';
+import { BackLink } from '@/components/shared/back-link';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { useQuizDraftAutosave } from '@/hooks/use-quiz-draft-autosave';
@@ -266,13 +266,7 @@ export default function TakeAssignmentPage() {
   return (
     <div className="p-6 max-w-2xl mx-auto space-y-6">
       <div className="flex items-center justify-between">
-        <Link
-          href={`/app/assignments/${id}`}
-          className="text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="w-4 h-4 inline mr-1" />
-          {t('quit')}
-        </Link>
+        <BackLink href={`/app/assignments/${id}`} label={t('quit')} />
         {remainingMs !== null && remainingMs > 0 && (
           <span
             className={`text-sm font-mono ${remainingMs < 60000 ? 'text-red-600 font-bold' : 'text-muted-foreground'}`}
