@@ -194,7 +194,10 @@ export class StudentOverviewService {
         const isAssignment = a.is_assignment_attempt;
         // A teacher may withhold the result of an assignment; the dashboard must not leak it. An
         // assignment that was deleted has no `show_results` left to honour, so it stays withheld.
-        const hidden = isAssignment && resultsHidden(a.teacher_assignments);
+        // A cancelled run has no reveal at all (see `reviewState`), so it has no percentage (#1519).
+        const hidden =
+          isAssignment &&
+          (resultsHidden(a.teacher_assignments) || a.teacher_assignments?.status === 'cancelled');
         // The student routes serve only a published assignment. `reviewState` does not reject a
         // draft, so this check is necessary for both links.
         const published =

@@ -376,17 +376,26 @@ describe('StudentOverviewService.getOverview', () => {
   const FUTURE = '2026-10-28T12:00:00Z';
 
   it.each([
-    ['published, results on, closed', 'published', true, PAST, null, 'as-3', true],
-    ['published, only the deadline passed', 'published', true, null, PAST, 'as-3', true],
-    ['published, the deadline is now', 'published', true, null, NOW.toISOString(), 'as-3', true],
-    ['published, still open', 'published', true, null, FUTURE, 'as-3', false],
-    ['published, results off, closed', 'published', false, PAST, null, 'as-3', false],
-    ['cancelled', 'cancelled', true, PAST, null, null, false],
-    ['a draft', 'draft', true, null, FUTURE, null, false],
-    ['a draft with a past deadline', 'draft', true, null, PAST, null, false],
+    ['published, results on, closed', 'published', true, PAST, null, 'as-3', true, 70],
+    ['published, only the deadline passed', 'published', true, null, PAST, 'as-3', true, 70],
+    [
+      'published, the deadline is now',
+      'published',
+      true,
+      null,
+      NOW.toISOString(),
+      'as-3',
+      true,
+      70,
+    ],
+    ['published, still open', 'published', true, null, FUTURE, 'as-3', false, 70],
+    ['published, results off, closed', 'published', false, PAST, null, 'as-3', false, null],
+    ['cancelled', 'cancelled', true, PAST, null, null, false, null],
+    ['a draft', 'draft', true, null, FUTURE, null, false, 70],
+    ['a draft with a past deadline', 'draft', true, null, PAST, null, false, 70],
   ] as const)(
-    'sets the link fields of an assignment that is %s',
-    async (_label, status, showResults, closedAt, deadline, assignmentId, reviewUnlocked) => {
+    'sets the link fields and the percentage of an assignment that is %s',
+    async (_label, status, showResults, closedAt, deadline, assignmentId, reviewUnlocked, pct) => {
       const { service: s } = service({
         completed: [
           {
@@ -414,7 +423,7 @@ describe('StudentOverviewService.getOverview', () => {
       expect(result.success && result.data.activity[0]).toMatchObject({
         assignmentId,
         reviewUnlocked,
-        scorePct: showResults ? 70 : null,
+        scorePct: pct,
       });
     },
   );
