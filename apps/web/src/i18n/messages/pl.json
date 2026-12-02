@@ -311,7 +311,6 @@
     "account_type_manager_desc": "Chcę zarządzać organizacjami i ustawieniami"
   },
   "SetupPage": {
-    "back": "Wróć",
     "back_to_dashboard": "Wróć do panelu",
     "title": "Witaj w StudiQ",
     "desc": "Skonfiguruj swoją klasę, aby rozpocząć.",

@@ -1,12 +1,13 @@
 'use client';
 
 import { Button, Card, CardContent, CardHeader, CardTitle } from '@studiq/ui';
-import { ArrowLeft, Award, Clock, FileQuestion, Lock, Timer } from 'lucide-react';
+import { Award, Clock, FileQuestion, Lock, Timer } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { BackLink } from '@/components/shared/back-link';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { ApiError, apiPost } from '@/lib/api';
@@ -115,10 +116,7 @@ export default function StudentAssignmentDetailPage() {
   return (
     <div className="p-6 max-w-2xl mx-auto space-y-6">
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Link href="/app/assignments" className="hover:text-foreground">
-          <ArrowLeft className="w-4 h-4 inline mr-1" />
-          {t('back')}
-        </Link>
+        <BackLink href="/app/assignments" label={t('back')} />
       </div>
 
       <div className="flex items-start justify-between">

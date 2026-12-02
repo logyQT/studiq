@@ -280,7 +280,6 @@
     "account_type_manager_desc": "I want to manage organizations and settings"
   },
   "SetupPage": {
-    "back": "Back",
     "back_to_dashboard": "Back to dashboard",
     "title": "Welcome to StudiQ",
     "desc": "Set up your classroom to get started.",

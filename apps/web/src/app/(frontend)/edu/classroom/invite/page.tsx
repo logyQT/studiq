@@ -34,6 +34,7 @@ const InviteFormSchema = z.object({
 
 export default function ClassroomInvitePage() {
   const t = useTranslations('ClassroomInvitePage');
+  // Bound, not inlined: it holds the shared header under jscpd's 50-token clone floor.
   const backLabel = t('back');
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);

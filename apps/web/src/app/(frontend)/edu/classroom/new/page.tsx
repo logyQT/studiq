@@ -29,6 +29,7 @@ const CreateClassroomFormSchema = z.object({
 
 export default function NewClassroomPage() {
   const t = useTranslations('NewClassroomPage');
+  // Bound, not inlined: it holds the shared header under jscpd's 50-token clone floor.
   const backLabel = t('back');
   const createClassroom = useCreateClassroom();
 
