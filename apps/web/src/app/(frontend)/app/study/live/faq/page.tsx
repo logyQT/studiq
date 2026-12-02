@@ -28,7 +28,7 @@ export default async function LiveFaqPage() {
 
   return (
     <div className="max-w-2xl mx-auto space-y-10">
-      <BackLink href="/app/study/live" label={t('title')} />
+      <BackLink href="/app/study/live" label={t('title')} className="gap-1.5 transition-colors" />
 
       <div className="space-y-2">
         <h1 className="text-3xl font-bold tracking-tight">{t('faq_title')}</h1>
