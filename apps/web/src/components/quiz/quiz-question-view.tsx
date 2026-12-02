@@ -13,8 +13,8 @@ import {
   RadioGroupItem,
   Textarea,
 } from '@studiq/ui';
-import { ArrowLeft, ArrowRight, Send } from 'lucide-react';
 import type { ReactNode, Ref } from 'react';
+import { PrevNext } from '@/components/shared/prev-next';
 
 /** One selectable answer; `id` is the value the attempt persists as the answer. */
 export interface QuizQuestionOption {
@@ -44,8 +44,6 @@ export interface QuizQuestionViewLabels {
    */
   questionOf: string;
   typeLabel: string;
-  previous: string;
-  next: string;
   submit: string;
   submitting: string;
   answerPlaceholder: string;
@@ -99,6 +97,8 @@ export function QuizQuestionView({
   headingRef,
 }: QuizQuestionViewProps) {
   const progress = question.total > 0 ? (question.position / question.total) * 100 : 0;
+  const isLastQuestion = question.position === question.total;
+  const submitLabel = isLastQuestion ? (submitting ? labels.submitting : labels.submit) : undefined;
 
   return (
     /*
@@ -210,19 +210,17 @@ export function QuizQuestionView({
                 360px the two of them cannot share a row in either locale, so they
                 stack — a full-width pair always fits, and it keeps the footer one
                 fixed height instead of wrapping on some questions and not others. */}
-            <CardFooter className="flex flex-wrap justify-between gap-2 max-[359px]:flex-col max-[359px]:items-stretch">
-              <Button variant="outline" disabled={question.position === 1} onClick={onPrevious}>
-                <ArrowLeft data-icon="inline-start" /> {labels.previous}
-              </Button>
-              {question.position < question.total ? (
-                <Button onClick={onNext}>
-                  {labels.next} <ArrowRight data-icon="inline-end" />
-                </Button>
-              ) : (
-                <Button onClick={onSubmit} disabled={submitting}>
-                  {submitting ? labels.submitting : labels.submit} <Send data-icon="inline-end" />
-                </Button>
-              )}
+            <CardFooter>
+              <PrevNext
+                onPrevious={onPrevious}
+                onNext={onNext}
+                onSubmit={onSubmit}
+                submitLabel={submitLabel}
+                submitIcon="send"
+                disablePrevious={question.position === 1}
+                disabled={submitting}
+                className="max-[359px]:flex-col max-[359px]:items-stretch"
+              />
             </CardFooter>
           </>
         )}
