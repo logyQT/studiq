@@ -29,7 +29,9 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * 2. „Aktualizuj” PUTs `/api/v1/flashcards/<id>`, shows the toast „Fiszka
  *    zaktualizowana pomyślnie”, closes the dialog and the card re-renders in place
  *    from the invalidated list (no reload needed).
- * 3. „Anuluj” closes the dialog without a toast and without writing.
+ * 3. A changed draft asks before it is lost: „Anuluj” opens „Masz niezapisane zmiany”;
+ *    „Wróć do edycji” keeps the text and returns focus to the front field, and
+ *    „Odrzuć zmiany” closes without a toast and without writing.
  * 4. An empty side is refused with „Zarówno przód jak i tył są wymagane”; the
  *    dialog stays open and nothing is written.
  *
@@ -37,8 +39,8 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * immediately after saving, and the same values in `GET /api/v1/flashcards/:id`
  * after a reload (the update is persisted, not just an optimistic cache entry).
  * Adjacent regressions on the same surface: the form starts from the stored
- * content, „Anuluj” writes nothing, and the required-content validation refuses
- * an empty side.
+ * content, „Anuluj” on a changed draft asks before discarding and writes nothing,
+ * and the required-content validation refuses an empty side.
  */
 
 const CASE = 'STU-23';
@@ -55,6 +57,9 @@ const COPY = {
   backPlaceholder: 'Wprowadź odpowiedź lub wyjaśnienie...',
   update: 'Aktualizuj',
   cancel: 'Anuluj',
+  unsavedTitle: 'Masz niezapisane zmiany',
+  discard: 'Odrzuć zmiany',
+  keepEditing: 'Wróć do edycji',
   updatedToast: 'Fiszka zaktualizowana pomyślnie',
   requiredToast: 'Zarówno przód jak i tył są wymagane',
 } as const;
@@ -120,6 +125,14 @@ async function openEditDialog(page: Page, front: string): Promise<Locator> {
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: COPY.dialogTitle })).toBeVisible();
   return dialog;
+}
+
+/** A changed draft makes every close path ask; „Odrzuć zmiany” then closes the form. */
+async function discardEdits(page: Page, dialog: Locator): Promise<void> {
+  const confirm = page.getByRole('alertdialog', { name: COPY.unsavedTitle });
+  await expect(confirm, 'the unsaved-changes confirm').toBeVisible();
+  await confirm.getByRole('button', { name: COPY.discard, exact: true }).click();
+  await expect(dialog, 'the form closes after discarding').toHaveCount(0);
 }
 
 test.describe('@case:STU-23 @area:STU @prio:P2 flashcard edit', () => {
@@ -236,7 +249,21 @@ test.describe('@case:STU-23 @area:STU @prio:P2 flashcard edit', () => {
     await cancelDialog.getByPlaceholder(COPY.frontPlaceholder).fill(CARD.cancelled);
     await cancelDialog.getByRole('button', { name: COPY.cancel, exact: true }).click();
 
-    await expect(cancelDialog, '„Anuluj” closes the form').toHaveCount(0);
+    // A changed draft asks first; „Wróć do edycji” keeps the text and the focus.
+    const confirm = page.getByRole('alertdialog', { name: COPY.unsavedTitle });
+    await expect(confirm, '„Anuluj” on a changed draft asks before closing').toBeVisible();
+    await confirm.getByRole('button', { name: COPY.keepEditing, exact: true }).click();
+    await expect(confirm, '„Wróć do edycji” closes only the confirm').toHaveCount(0);
+    await expect(cancelDialog, 'the form stays open').toBeVisible();
+    await expect(
+      cancelDialog.getByPlaceholder(COPY.frontPlaceholder),
+      '„Wróć do edycji” keeps the typed text',
+    ).toHaveValue(CARD.cancelled);
+    await expect(cancelDialog.getByPlaceholder(COPY.frontPlaceholder)).toBeFocused();
+
+    await cancelDialog.getByRole('button', { name: COPY.cancel, exact: true }).click();
+    await discardEdits(page, cancelDialog);
+
     await expect(page.locator('[data-sonner-toast]'), 'no toast on cancel').toHaveCount(0);
     await expect(flashcardCard(page, CARD.edited.front), 'the card is unchanged').toHaveCount(1);
     await expect(
@@ -259,7 +286,7 @@ test.describe('@case:STU-23 @area:STU @prio:P2 flashcard edit', () => {
     );
 
     await validationDialog.getByRole('button', { name: COPY.cancel, exact: true }).click();
-    await expect(validationDialog, 'the form closes after cancelling').toHaveCount(0);
+    await discardEdits(page, validationDialog);
     await expect(flashcardCard(page, CARD.edited.front)).toHaveCount(1);
 
     expect(failedCardWrites, 'no flashcard update was rejected by the API').toEqual([]);
