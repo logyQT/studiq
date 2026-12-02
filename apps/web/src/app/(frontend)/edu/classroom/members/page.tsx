@@ -14,10 +14,10 @@ import {
   TableHeader,
   TableRow,
 } from '@studiq/ui';
-import { ArrowLeft, Users } from 'lucide-react';
-import Link from 'next/link';
+import { Users } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useState } from 'react';
+import { BackLink } from '@/components/shared/back-link';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
 import { apiGet } from '@/lib/api';
 import { formatDate } from '@/lib/datetime';
@@ -49,13 +49,7 @@ export default function ClassroomMembersPage() {
 
   return (
     <div className="max-w-3xl mx-auto pt-12">
-      <Link
-        href="/edu"
-        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-6"
-      >
-        <ArrowLeft className="size-4" />
-        {t('back')}
-      </Link>
+      <BackLink href="/edu" className="mb-6" />
 
       <Card>
         <CardHeader>

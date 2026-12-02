@@ -17,10 +17,10 @@ import {
   FormMessage,
   Input,
 } from '@studiq/ui';
-import { ArrowLeft, Loader2, School } from 'lucide-react';
-import Link from 'next/link';
+import { Loader2, School } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useForm } from 'react-hook-form';
+import { BackLink } from '@/components/shared/back-link';
 import { useCreateClassroom } from '@/hooks/use-create-classroom';
 
 const CreateClassroomFormSchema = z.object({
@@ -44,13 +44,7 @@ export default function NewClassroomPage() {
 
   return (
     <div className="max-w-lg mx-auto pt-12">
-      <Link
-        href="/edu"
-        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-6"
-      >
-        <ArrowLeft className="size-4" />
-        {t('back')}
-      </Link>
+      <BackLink href="/edu" className="mb-6" />
 
       <Card>
         <CardHeader>

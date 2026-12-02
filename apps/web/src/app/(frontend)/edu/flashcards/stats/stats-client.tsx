@@ -2,7 +2,6 @@
 
 import type { TeacherFlashcardStatsResponse } from '@studiq/server/models/flashcard-stats.model';
 import {
-  Button,
   Card,
   CardContent,
   CardHeader,
@@ -21,7 +20,6 @@ import {
   TableRow,
 } from '@studiq/ui';
 import {
-  ArrowLeft,
   BarChart3,
   BookOpen,
   Brain,
@@ -34,6 +32,7 @@ import {
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { DeckDetailSkeleton } from '@/components/flashcards/shared/deck-detail-skeleton';
+import { BackLink } from '@/components/shared/back-link';
 import { useApiQuery } from '@/hooks/use-api';
 import { flashcardKeys } from '@/lib/query-keys';
 
@@ -50,11 +49,7 @@ export default function EduFlashcardStatsClient() {
     return (
       <div className="space-y-6">
         <div className="flex items-center gap-4">
-          <Link href="/edu/flashcards">
-            <Button variant="ghost" size="sm">
-              <ArrowLeft className="mr-2 h-4 w-4" /> {t('back')}
-            </Button>
-          </Link>
+          <BackLink href="/edu/flashcards" variant="ghost" />
           <h2 className="text-2xl font-bold">{t('title')}</h2>
         </div>
         <Empty>
@@ -81,11 +76,7 @@ export default function EduFlashcardStatsClient() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <Link href="/edu/flashcards">
-          <Button variant="ghost" size="sm">
-            <ArrowLeft className="mr-2 h-4 w-4" /> {t('back')}
-          </Button>
-        </Link>
+        <BackLink href="/edu/flashcards" variant="ghost" />
         <h2 className="text-2xl font-bold">{t('title')}</h2>
       </div>
 

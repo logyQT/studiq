@@ -1,13 +1,12 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft } from 'lucide-react';
 import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { QuizBackLink } from '@/components/quiz/quiz-back-link';
 import { QuizQuestionView } from '@/components/quiz/quiz-question-view';
+import { BackLink } from '@/components/shared/back-link';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { HeldNotice } from '@/components/shared/held-notice';
 import { useQuizDraftAutosave } from '@/hooks/use-quiz-draft-autosave';
@@ -134,7 +133,7 @@ export default function QuizTakingPage() {
     <div className="mx-auto flex max-w-3xl flex-col gap-6">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">{t('title')}</h2>
-        <QuizBackLink icon={ArrowLeft} label={t('back')} />
+        <BackLink href="/app/study/quiz" variant="outline" label={t('back')} />
       </div>
       <HeldNotice heldCount={attempt.heldCount ?? 0} heldUntil={attempt.heldUntil ?? null} />
       {currentQuestion && (

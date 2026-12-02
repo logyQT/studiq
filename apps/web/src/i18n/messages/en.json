@@ -1,5 +1,6 @@
 {
   "Common": {
+    "common_back": "Back",
     "common_loading": "Loading...",
     "common_cancel": "Cancel",
     "common_create": "Create",
