@@ -85,7 +85,7 @@ export default function QuizReviewPage() {
     <div className="mx-auto flex max-w-3xl flex-col gap-6">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">{t('title')}</h2>
-        <Link href="/app/study">
+        <Link href="/app/study/quiz">
           <Button variant="outline" size="sm">
             <Eye data-icon="inline-start" /> {t('back')}
           </Button>

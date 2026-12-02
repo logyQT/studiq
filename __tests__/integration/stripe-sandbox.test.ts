@@ -1,7 +1,7 @@
 import { AccountType } from '@studiq/authz';
 import { StripePaymentGateway } from '@studiq/server/lib/payment/stripe-payment.gateway';
 import { SupabaseStripeBillingRepository } from '@studiq/server/lib/payment/stripe-repository';
-import { createStripeClient } from '@studiq/server/lib/payment/stripe-client';
+import { createStripeClient, STRIPE_API_VERSION } from '@studiq/server/lib/payment/stripe-client';
 import { SupabaseStripeWebhookRepository } from '@studiq/server/lib/payment/stripe-webhook.repository';
 import { EntitlementService } from '@studiq/server/services/entitlement.service';
 import { StripeWebhookService } from '@studiq/server/services/stripe-webhook.service';
@@ -36,7 +36,6 @@ if (requested && !process.env.STRIPE_SECRET_KEY) {
 }
 const enabled = requested && Boolean(process.env.STRIPE_SECRET_KEY);
 
-const API_VERSION = '2026-10-28.endive';
 const SANDBOX_PASSWORD = 'StripeSandbox662!';
 
 type PaidPlan = {
@@ -69,7 +68,7 @@ describe.skipIf(!enabled)('Stripe test-mode sandbox (#662)', () => {
     const secretKey = process.env.STRIPE_SECRET_KEY!;
     expect(/^(sk|rk)_test_/.test(secretKey)).toBe(true);
 
-    stripe = new Stripe(secretKey, { apiVersion: API_VERSION });
+    stripe = new Stripe(secretKey, { apiVersion: STRIPE_API_VERSION });
     service = createServiceClient();
     checkoutUser = await createTestUser({ role: 'student', password: SANDBOX_PASSWORD });
 
@@ -369,7 +368,7 @@ describe.skipIf(!enabled)('Stripe subscription lifecycle with test clocks (#662 
     expect(/^(sk|rk)_test_/.test(secretKey)).toBe(true);
 
     service = createServiceClient();
-    stripe = new Stripe(secretKey, { apiVersion: API_VERSION });
+    stripe = new Stripe(secretKey, { apiVersion: STRIPE_API_VERSION });
     lifecycleUser = await createTestUser({ role: 'student', password: SANDBOX_PASSWORD });
     userId = lifecycleUser.id;
     webhookService = new StripeWebhookService({

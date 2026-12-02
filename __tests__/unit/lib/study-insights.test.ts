@@ -25,6 +25,7 @@ import {
   retentionSample,
   splitDuration,
   visibleMastery,
+  weekdayKey,
   weekdayNames,
 } from '@/lib/study-insights';
 
@@ -72,6 +73,25 @@ describe('weekdayNames', () => {
     ]);
     expect(weekdayNames('pl', 'long')[0]).toBe('poniedziałek');
     expect(weekdayNames('pl')).toHaveLength(7);
+  });
+});
+
+describe('weekdayKey', () => {
+  it('is the message key of the weekday, Monday = 0', () => {
+    expect([0, 1, 2, 3, 4, 5, 6].map(weekdayKey)).toEqual([
+      'monday',
+      'tuesday',
+      'wednesday',
+      'thursday',
+      'friday',
+      'saturday',
+      'sunday',
+    ]);
+  });
+
+  it('falls back to Monday outside 0-6, so a line always renders', () => {
+    expect(weekdayKey(7)).toBe('monday');
+    expect(weekdayKey(-1)).toBe('monday');
   });
 });
 

@@ -33,11 +33,9 @@ import {
   resolveAppEnv,
 } from '@studiq/server/lib/app-env';
 import { parseStripeKey } from '@studiq/server/lib/payment/stripe-key';
+import { STRIPE_API_VERSION } from '@studiq/server/lib/payment/stripe-client';
 import { getSiteUrl } from '@studiq/server/lib/site-url';
 import { createServiceClient } from '@studiq/server/lib/supabase/service';
-
-/** Pinned in the design; the SDK ships the same literal in `ApiVersion`. */
-const API_VERSION = '2026-10-28.endive';
 
 class BootstrapError extends Error {
   constructor(message: string) {
@@ -196,7 +194,7 @@ async function main(): Promise<void> {
   const prices = await loadValidatedPrices();
 
   const stripe = new Stripe(secretKey, {
-    apiVersion: API_VERSION,
+    apiVersion: STRIPE_API_VERSION,
     maxNetworkRetries: 2,
     timeout: 20_000,
   });

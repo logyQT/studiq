@@ -14,6 +14,7 @@ import { AiChatInput } from '@/components/ai/ai-chat-input';
 import { AiChatLockedState } from '@/components/ai/ai-chat-locked-state';
 import { ChatErrorAlert } from '@/components/ai/chat-error-alert';
 import { ChatHistory } from '@/components/ai/chat-history';
+import { aiGenerationStatus } from '@/lib/ai-generation-status';
 import { materialErrorKey } from '@/lib/ai-material';
 import { greetingName } from '@/lib/greeting-name';
 import type { DeckTarget } from '@/components/ai/flashcard-block';
@@ -80,6 +81,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
   const { containerRef: scrollRef, handleScroll, isAtBottom, scrollToBottom } = useScrollToBottom();
 
   const isActive = messages.length > 0 || isStreaming;
+  const generationStatus = aiGenerationStatus(messages, isStreaming);
 
   const validDeckId = deckId && UUID_RE.test(deckId) ? deckId : undefined;
   // `/me/plan` is the one read that says whether the effective limit comes from
@@ -218,7 +220,12 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
         <div className="relative flex-1 min-h-0">
           <div ref={scrollRef} className="absolute inset-0 overflow-y-auto" onScroll={handleScroll}>
             <div className="mx-auto max-w-3xl px-4 py-6">
-              <ChatHistory messages={messages} onAnswer={handleAnswer} deckTarget={deckTarget} />
+              <ChatHistory
+                messages={messages}
+                onAnswer={handleAnswer}
+                deckTarget={deckTarget}
+                status={generationStatus}
+              />
               <div className="pt-4">
                 {hasError && (
                   <div className="mb-2">
