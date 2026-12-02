@@ -1327,6 +1327,7 @@
     "keep_current_failed": "Nie udało się wycofać zaplanowanej zmiany."
   },
   "ManageMembersPage": {
+    "export_csv": "Eksportuj CSV",
     "title": "Członkowie",
     "total_count": "{count} łącznie",
     "search_placeholder": "Szukaj członków...",

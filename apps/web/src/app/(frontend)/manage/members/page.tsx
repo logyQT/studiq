@@ -33,7 +33,7 @@ import {
   TableRow,
   UserAvatar,
 } from '@studiq/ui';
-import { Search, Shield, UserMinus, Users } from 'lucide-react';
+import { Download, Search, Shield, UserMinus, Users } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
@@ -130,6 +130,10 @@ export default function MembersPage() {
     const matchesRole = filterRole === 'all' || m.orgRoleName === filterRole;
     return matchesSearch && matchesRole;
   });
+  const exportParams = new URLSearchParams();
+  if (search) exportParams.set('q', search);
+  if (filterRole !== 'all') exportParams.set('role', filterRole);
+
   const emptyView = resolveListEmptyView({
     visibleCount: filtered.length,
     query: search,
@@ -252,8 +256,8 @@ export default function MembersPage() {
         </span>
       </div>
 
-      <div className="flex gap-3">
-        <div className="relative flex-1">
+      <div className="flex flex-wrap gap-3">
+        <div className="relative min-w-48 flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             placeholder={t('search_placeholder')}
@@ -275,6 +279,11 @@ export default function MembersPage() {
             ))}
           </SelectContent>
         </Select>
+        <Button variant="outline" asChild>
+          <a href={`/api/v1/organization/members/export?${exportParams.toString()}`}>
+            <Download data-icon="inline-start" /> {t('export_csv')}
+          </a>
+        </Button>
       </div>
 
       <Card>

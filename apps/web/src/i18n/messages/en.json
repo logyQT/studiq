@@ -1345,6 +1345,7 @@
     "keep_current_failed": "The scheduled change could not be released."
   },
   "ManageMembersPage": {
+    "export_csv": "Export CSV",
     "title": "Members",
     "total_count": "{count} total",
     "search_placeholder": "Search members...",
