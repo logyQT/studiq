@@ -32,10 +32,10 @@ ready to merge". Do **not** use it for read-only exploration of `main` with no d
    **uploaded, not named**: attach them to the review with
    `gh pr comment <n> --attach "<path>#<alt text>"` and cite the resulting URL — a
    filename or local path is not evidence. The same holds for an appendix:
-   there is no "local evidence" section, and `/workspaces/…` or `.dev/…` is noise
-   on a pull request — run `bun scripts/check-public-text.ts --file <body>`
-   before you post the review. Conventions live in `AGENTS.md`; link
-   to them, do not restate them.
+   there is no "local evidence" section, and `/workspaces/…` or another absolute
+   path is noise on a pull request — run
+   `bun scripts/check-public-text.ts --file <body>` before you post the review.
+   Conventions live in `AGENTS.md`; link to them, do not restate them.
 
 ## Step 1 — Collect the change
 

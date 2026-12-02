@@ -25,6 +25,13 @@ success, which satisfies their context.
 added to the ruleset. The check-run name is `pr-triage` because that is the job
 id; the workflow is also named `pr-triage`, so the two match on purpose.
 
+`pr-text` is separate and currently advisory. It fails a pull-request title or
+body that names a location on this machine (see `AGENTS.md`, Writing Style). The
+check-run name is `pr-text` because that is the job id, and the workflow is also
+named `pr-text`, so the two match. Add `pr-text` to the ruleset to block such a
+merge; until then it only reports red. `scripts/pr` runs the same check for the
+pull requests agents create.
+
 ## Merging
 
 `main` also requires an up-to-date head (`strict_required_status_checks_policy`),
@@ -89,6 +96,7 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
 | ---------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------- |
 | `.github/workflows/verify.yml`     | every PR, nightly 03:00 UTC, manual                    | The gate: `scope` router → `checks` + unit/integration/QA/e2e |
 | `.github/workflows/pr-triage.yml`  | PR opened/synchronize/reopened/ready/labeled/unlabeled | Size label; optional budget gate                              |
+| `.github/workflows/pr-text.yml`    | PR opened/edited/reopened                              | Fails a title or body that names a location on this machine   |
 | `.github/workflows/cache-warm.yml` | push to `main`, manual                                 | Refreshes bun/Playwright/Next caches; not a gate              |
 
 ### `verify.yml` jobs
@@ -440,7 +448,8 @@ for the account and the local workflow.
 
 ## Pinned versions
 
-- Bun: `BUN_VERSION` in `verify.yml`, `cache-warm.yml` and `pr-triage.yml`.
+- Bun: `BUN_VERSION` in `verify.yml`, `cache-warm.yml`, `pr-triage.yml` and
+  `pr-text.yml`.
   It is a **canary** (`1.4.5-canary.*`): stable Bun 1.4.5 ships `bun fmt` and
   `bun check` but not `bun lint`, which the repo's lint gate needs.
   Keeping these in step with the version pinned in `scripts/check-bun-version.ts`
