@@ -31,8 +31,11 @@ ready to merge". Do **not** use it for read-only exploration of `main` with no d
    screenshot, network entry (`x-trace-id`) or Grafana trace. Screenshots must be
    **uploaded, not named**: attach them to the review with
    `gh pr comment <n> --attach "<path>#<alt text>"` and cite the resulting URL — a
-   filename or local path is not evidence. Conventions live in `AGENTS.md`; link
-   to them, do not restate them.
+   filename or local path is not evidence. The same holds for an appendix:
+   there is no "local evidence" section, and `/workspaces/…` or another absolute
+   path is noise on a pull request — run
+   `bun scripts/check-public-text.ts --file <body>` before you post the review.
+   Conventions live in `AGENTS.md`; link to them, do not restate them.
 
 ## Step 1 — Collect the change
 
@@ -268,7 +271,7 @@ What this review did not cover and why (feature area, browser, data volume, load
 Explicit list: claim/element · reason (`BLOCKED: env would not start`, `no LLM key`).
 
 ### Evidence index
-Uploaded screenshot URLs (not local filenames), `x-trace-id`s, spans, commands run.
+Uploaded screenshot URLs (not local filenames), `x-trace-id`s, spans, commands run — never a path on this machine, not even as a list.
 ```
 
 Post with `gh pr review <n> --comment|--request-changes --body-file <file>` (write
