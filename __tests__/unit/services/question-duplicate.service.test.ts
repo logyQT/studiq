@@ -1,5 +1,5 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
-import { check } from '@studiq/server/lib/authz';
+import { accessibleFilter, check } from '@studiq/server/lib/authz';
 import { readQuestionKeys } from '@studiq/server/lib/question-keys';
 import { AppError } from '@studiq/server/lib/errors';
 import { readableTopicIds } from '@studiq/server/lib/topic-access';
@@ -141,18 +141,21 @@ describe('QuestionService.duplicate (#1357)', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
   let questions: QueryChain;
   let banks: QueryChain;
+  let scoped: QueryChain;
   const service = new QuestionService(() => Promise.resolve(mock));
 
   /** Routes `from`: the source row first, then the count that the limit check reads. */
   function route(source: unknown = SOURCE, owned = 4) {
     questions = chain(source, { count: owned });
     const count = chain(null, { count: owned });
+    scoped = chain({ id: 'q-1' });
     let reads = 0;
     banks = chain({ id: 'bank-1', created_by: 'author', organization_id: 'org-1' });
     mock.from.mockImplementation((table: string) => {
       if (table === 'question_banks') return banks;
       reads += 1;
-      return reads === 1 ? questions : count;
+      if (reads === 1) return questions;
+      return reads === 2 ? scoped : count;
     });
   }
 
@@ -303,10 +306,37 @@ describe('QuestionService.duplicate (#1357)', () => {
     expect(mock.rpc).not.toHaveBeenCalled();
   });
 
-  it('copies a personal item of its author while an organisation is active', async () => {
-    route({ ...SOURCE, organization_id: null });
+  it('checks the source against the read scope of the caller', async () => {
+    vi.mocked(accessibleFilter).mockResolvedValueOnce({ organization_id: 'org-1' });
+
+    await service.duplicate('q-1', {}, ctx);
+
+    expect(scoped.eq).toHaveBeenCalledWith('organization_id', 'org-1');
+  });
+
+  it('answers NOT_FOUND to a caller who can read no question, and writes nothing', async () => {
+    vi.mocked(accessibleFilter).mockResolvedValueOnce({ _impossible: true });
 
     const result = await service.duplicate('q-1', {}, ctx);
+
+    expect(result).toEqual({ success: false, error: 'NOT_FOUND' });
+    expect(mock.rpc).not.toHaveBeenCalled();
+  });
+
+  it('answers NOT_FOUND for a source outside the read scope, and writes nothing', async () => {
+    route();
+    scoped.maybeSingle?.mockResolvedValue({ data: null, error: null });
+
+    const result = await service.duplicate('q-1', {}, ctx);
+
+    expect(result).toEqual({ success: false, error: 'NOT_FOUND' });
+    expect(mock.rpc).not.toHaveBeenCalled();
+  });
+
+  it('copies a personal item of its author while no organisation is active', async () => {
+    route({ ...SOURCE, organization_id: null });
+
+    const result = await service.duplicate('q-1', {}, { ...ctx, activeOrgId: null });
 
     expect(result.success).toBe(true);
     expect(rpcPayload().p_question.organization_id).toBeNull();

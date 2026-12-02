@@ -577,6 +577,8 @@ export class QuestionService {
    * reaches the item), because the copy carries it. The item is loaded through the caller's own
    * client first, so RLS decides what exists for them, and only then does the service-role key
    * reader see its id. A sealed, deleted, unreadable or foreign-organisation item is `NOT_FOUND`.
+   * Before the write the source must also pass the read scope of `getById`, which answers the copy:
+   * outside it (a personal item while an organisation is active) the copy would be stored, then 404.
    * The copy belongs to the caller. One function call writes the question, the options and the
    * topic links, so a failure leaves nothing behind.
    */
@@ -599,12 +601,20 @@ export class QuestionService {
       .neq('status', 'deleted')
       .maybeSingle();
     if (error) return toDbFailure(error);
-    // A question of another organisation is indistinguishable from a missing one (ADR-0015 §7.1);
-    // a personal question (organization_id NULL) stays reachable for its author.
+    // A question of another organisation is indistinguishable from a missing one (ADR-0015 §7.1).
     if (!source || (source.organization_id && source.organization_id !== ctx.activeOrgId)) {
       return failure('NOT_FOUND');
     }
     if (!canReadQuestionKey(ctx, source)) return failure('FORBIDDEN');
+
+    const filter = await accessibleFilter(ctx, Permission.QUESTION_READ, 'question');
+    if (isImpossibleFilter(filter)) return failure('NOT_FOUND');
+    const { data: readableSource, error: readError } = await applyAccessFilter(
+      supabase.from('questions').select('id').eq('id', source.id),
+      filter,
+    ).maybeSingle();
+    if (readError) return toDbFailure(readError);
+    if (!readableSource) return failure('NOT_FOUND');
 
     const { data: bank, error: bankError } = await supabase
       .from('question_banks')

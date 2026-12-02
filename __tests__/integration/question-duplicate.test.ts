@@ -441,6 +441,16 @@ describe('POST /api/v1/questions/:id/duplicate (#1357)', () => {
     expect(await questionsInBank()).toEqual([questionId]);
   });
 
+  it('answers 404 for a personal item while an organisation is active, and writes nothing', async () => {
+    const personal = await plant({ organization_id: null });
+    const inBank = await questionsInBank();
+
+    const { status } = await copyAs(author.user, personal);
+
+    expect(status).toBe(404);
+    expect(await questionsInBank()).toEqual(inBank);
+  });
+
   it('answers 404 for an item that does not exist, and 404 for a deleted one', async () => {
     const gone = await plant({ content: `dup-${suiteId}-gone`, status: 'deleted' });
 
