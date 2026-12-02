@@ -253,7 +253,7 @@ test.describe('@case:EDU-ASG-05 @area:EDU @prio:P1 unpublish a quiz', () => {
       // draft actions take its place.
       await expect(page.locator('h1 + span')).toHaveText(COPY.draft);
       await expect(unpublishButton).toHaveCount(0);
-      await expect(page.getByRole('button', { name: COPY.edit, exact: true })).toBeVisible();
+      await expect(page.getByRole('link', { name: COPY.edit, exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: COPY.delete, exact: true })).toBeVisible();
 
       const detail = await api<AssignmentDetail>(
