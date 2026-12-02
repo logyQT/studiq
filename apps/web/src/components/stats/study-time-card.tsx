@@ -15,7 +15,7 @@ import { InsightsError } from '@/components/stats/insights-error';
 import { InsightsGate } from '@/components/stats/insights-gate';
 import { type InsightRange, InsightsRange } from '@/components/stats/insights-range';
 import { useStudentInsightsGate } from '@/hooks/use-student-insights';
-import { busiestWeekday, splitDuration, weekdayNames } from '@/lib/study-insights';
+import { busiestWeekday, splitDuration, weekdayKey, weekdayNames } from '@/lib/study-insights';
 
 /** Time spent studying: totals, the average active day and which weekdays are busiest. */
 export function StudyTimeCard() {
@@ -105,9 +105,9 @@ export function StudyTimeCard() {
                   </BarChart>
                 </ChartContainer>
                 <p className="text-xs text-muted-foreground">{t('study_time_note')}</p>
-                {busiestDay !== null && (
+                {busiest !== null && busiestDay !== null && (
                   <p className="text-sm text-muted-foreground">
-                    {t('busiest_day', { day: busiestDay })}
+                    {t('busiest_day', { day: busiestDay, dayIndex: weekdayKey(busiest) })}
                   </p>
                 )}
               </div>
