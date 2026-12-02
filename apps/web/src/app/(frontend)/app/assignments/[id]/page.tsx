@@ -245,9 +245,11 @@ export default function StudentAssignmentDetailPage() {
                       })}
                 </p>
                 {assignment.review_unlocked ? (
-                  <Link href={`/app/assignments/${id}/review?attemptId=${lastCompleted.id}`}>
-                    <Button variant="outline">{t('view_review')}</Button>
-                  </Link>
+                  <Button variant="outline" asChild>
+                    <Link href={`/app/assignments/${id}/review?attemptId=${lastCompleted.id}`}>
+                      {t('view_review')}
+                    </Link>
+                  </Button>
                 ) : (
                   <p className="text-sm text-muted-foreground">{t('review_locked')}</p>
                 )}
@@ -264,9 +266,9 @@ export default function StudentAssignmentDetailPage() {
         <Card>
           <CardContent className="pt-6 space-y-3">
             <p className="text-sm text-muted-foreground">{t('review_available')}</p>
-            <Link href={`/app/assignments/${id}/review`}>
-              <Button variant="outline">{t('view_review')}</Button>
-            </Link>
+            <Button variant="outline" asChild>
+              <Link href={`/app/assignments/${id}/review`}>{t('view_review')}</Link>
+            </Button>
           </CardContent>
         </Card>
       )}

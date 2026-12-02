@@ -117,11 +117,11 @@ export function QuizDetailClient() {
               </Button>
             </>
           )}
-          <Link href={`/edu/assignments/new?quizId=${id}`}>
-            <Button variant="outline" size="sm">
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/edu/assignments/new?quizId=${id}`}>
               <Send className="w-4 h-4 mr-1" /> {t('create_assignment')}
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       </div>
 
