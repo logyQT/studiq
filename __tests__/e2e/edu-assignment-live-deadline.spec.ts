@@ -43,29 +43,64 @@ async function login(page: Page, email: string) {
   await waitForDashboardArea(page);
 }
 
+/** Ids a run owns, recorded one by one so a later failure can still delete them. */
+interface CreatedRun {
+  assignmentId?: string;
+  questionId?: string;
+}
+
+/**
+ * One item of the run's own, in the seed's group bank so the Classroom student may read it after
+ * the release. A live run seals its items for every learner it targets: a shared seed item would
+ * stay sealed while any other live run held it (this file's second test, or another spec), and
+ * the release would look broken.
+ */
+async function createRunItem(page: Page, title: string): Promise<string> {
+  const questionsRes = await page.request.get('/api/v1/questions');
+  expect(questionsRes.ok()).toBeTruthy();
+  const { data: questions } = await json<{
+    data?: Array<{ bank_id: string; visibility: string }>;
+  }>(questionsRes);
+  const bankId = questions?.find((question) => question.visibility === 'group')?.bank_id;
+  if (!bankId) throw new Error('The Classroom seed must contain a group question bank');
+
+  const createRes = await page.request.post('/api/v1/questions', {
+    data: {
+      bankId,
+      type: 'true_false',
+      content: `${title} — przedmiot`,
+      explanation:
+        'Ten opis wyjaśnia regułę, od której zależy ocena zdania, i pokazuje, że wynik wynika z definicji, a nie z pamięci szczegółu.',
+      answers: [
+        { content: 'Prawda', isCorrect: true, orderIndex: 0 },
+        { content: 'Fałsz', isCorrect: false, orderIndex: 1 },
+      ],
+    },
+  });
+  expect(createRes.status(), await createRes.text()).toBe(201);
+  return (await json<{ data: { id: string } }>(createRes)).data.id;
+}
+
 /**
  * A run that opened two hours ago, built through the API the way the Classroom teacher would. A
  * start two hours back is what makes the run live, and it leaves room for a past deadline that is
- * still after the start: the case the live rule decides, not the window rule. `onCreated` reports
- * the id as soon as it exists, so the caller can clean up even when a later step fails.
+ * still after the start: the case the live rule decides, not the window rule. `created` records
+ * each id as soon as it exists, so the caller can clean up even when a later step fails.
  */
 async function publishLiveRun(
   page: Page,
   title: string,
-  onCreated: (assignmentId: string) => void,
+  created: CreatedRun,
 ): Promise<{ assignmentId: string; questionId: string }> {
-  const questionsRes = await page.request.get('/api/v1/questions');
-  expect(questionsRes.ok()).toBeTruthy();
-  const { data: questions } = await json<{ data?: Array<{ id: string }> }>(questionsRes);
-  const questionId = questions?.[0]?.id;
-  if (!questionId) throw new Error('The Classroom seed must contain a question');
+  const questionId = await createRunItem(page, title);
+  created.questionId = questionId;
 
   const createRes = await page.request.post('/api/v1/teacher/assignments', {
     data: { title, showResults: true },
   });
   expect(createRes.ok()).toBeTruthy();
   const assignmentId = (await json<{ data: { id: string } }>(createRes)).data.id;
-  onCreated(assignmentId);
+  created.assignmentId = assignmentId;
 
   expect(
     (
@@ -94,15 +129,13 @@ test.describe('a live assessment deadline may move, but not end the run (#1191)'
     browser,
     baseURL,
   }) => {
-    const created: { id: string | null } = { id: null };
+    const created: CreatedRun = {};
     const studentContext = await browser.newContext({ baseURL });
 
     try {
       await login(page, TEACHER_EMAIL);
 
-      const run = await publishLiveRun(page, `E2E live deadline #1191 ${Date.now()}`, (id) => {
-        created.id = id;
-      });
+      const run = await publishLiveRun(page, `E2E live deadline #1191 ${Date.now()}`, created);
       const { assignmentId, questionId } = run;
 
       const studentPage = await studentContext.newPage();
@@ -170,10 +203,13 @@ test.describe('a live assessment deadline may move, but not end the run (#1191)'
       expect((await closed).status()).toBe(200);
       expect(await sealed(), 'the close releases the item').toBe(200);
     } finally {
-      if (created.id) {
+      if (created.assignmentId) {
         await page.request
-          .delete(`/api/v1/teacher/assignments/${created.id}`)
+          .delete(`/api/v1/teacher/assignments/${created.assignmentId}`)
           .catch(() => undefined);
+      }
+      if (created.questionId) {
+        await page.request.delete(`/api/v1/questions/${created.questionId}`).catch(() => undefined);
       }
       await studentContext.close();
     }
@@ -182,12 +218,10 @@ test.describe('a live assessment deadline may move, but not end the run (#1191)'
   test('the sampling rules are frozen on a live run, and the rest still saves (#1300)', async ({
     page,
   }) => {
-    const created: { id: string | null } = { id: null };
+    const created: CreatedRun = {};
     try {
       await login(page, TEACHER_EMAIL, /\/edu/);
-      const run = await publishLiveRun(page, `E2E frozen sampling #1300 ${Date.now()}`, (id) => {
-        created.id = id;
-      });
+      const run = await publishLiveRun(page, `E2E frozen sampling #1300 ${Date.now()}`, created);
 
       await page.goto(`/edu/assignments/${run.assignmentId}/edit`);
       // No control that always refuses: the three frozen rules are disabled and say why.
@@ -219,10 +253,13 @@ test.describe('a live assessment deadline may move, but not end the run (#1191)'
       expect(refused.status()).toBe(409);
       expect(refused.headers()['x-error-code']).toBe('ASSESSMENT_LIVE');
     } finally {
-      if (created.id) {
+      if (created.assignmentId) {
         await page.request
-          .delete(`/api/v1/teacher/assignments/${created.id}`)
+          .delete(`/api/v1/teacher/assignments/${created.assignmentId}`)
           .catch(() => undefined);
+      }
+      if (created.questionId) {
+        await page.request.delete(`/api/v1/questions/${created.questionId}`).catch(() => undefined);
       }
     }
   });
