@@ -2767,6 +2767,10 @@ export type Database = {
         Returns: string;
       };
       assign_plan_to_org: { Args: { p_org_id: string; p_plan_key: string }; Returns: undefined };
+      attempt_awaits_grade: {
+        Args: { p_assignment_id: string; p_attempt_id: string; p_organization_id: string };
+        Returns: boolean;
+      };
       bulk_create_flashcards: {
         Args: {
           p_cards: Json;
