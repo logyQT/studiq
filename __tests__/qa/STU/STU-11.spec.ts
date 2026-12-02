@@ -256,6 +256,19 @@ test.describe('@case:STU-11 @area:STU @prio:P1 quiz review', () => {
       'the way back to the quiz list',
     ).toHaveAttribute('href', '/app/study/quiz');
 
+    // The header back control is one anchor, not a button inside a link (#1683).
+    const reviewHeader = page.locator('h2').filter({ hasText: 'Wyniki testu' }).locator('..');
+    const backToQuizzes = reviewHeader.getByRole('link', {
+      name: 'Wróć do testów',
+      exact: true,
+    });
+    await expect(backToQuizzes, 'the header back control is the link').toHaveCount(1);
+    await expect(backToQuizzes.locator('button'), 'no button inside the back link').toHaveCount(0);
+    await expect(
+      reviewHeader.getByRole('button', { name: 'Wróć do testów', exact: true }),
+      'no button carries the back label in the header',
+    ).toHaveCount(0);
+
     // 2a. Wrong multiple-choice question: selected option struck through + X,
     //     correct option green + check, and the explanation below.
     const q1Card = questionCard(page, MCQ_WITH_EXPLANATION.content);
