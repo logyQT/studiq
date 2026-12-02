@@ -15,7 +15,7 @@ export const finishTool = tool({
   inputSchema: z.object({
     type: z.enum(['chat', 'flashcards']).describe('Type of result to return'),
     message: z.string().optional().describe('Summary message for chat results'),
-    deckName: z.string().optional().describe('Name of the flashcard deck'),
+    deckName: z.string().trim().min(1).max(128).optional().describe('Same name as deck_name'),
     flashcards: z.array(flashcardSchema).optional().describe('Generated flashcards'),
   }),
   execute: ({ type, message, deckName, flashcards }) => {

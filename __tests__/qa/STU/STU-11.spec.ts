@@ -252,9 +252,9 @@ test.describe('@case:STU-11 @area:STU @prio:P1 quiz review', () => {
     await expect(page.getByText('Wynik: 33%', { exact: true })).toBeVisible();
     await expect(page.getByText('1 z 3 poprawnych', { exact: true })).toBeVisible();
     await expect(
-      page.getByRole('link', { name: 'Wróć do nauki', exact: true }),
-      'the way back to study',
-    ).toHaveAttribute('href', '/app/study');
+      page.getByRole('link', { name: 'Wróć do testów', exact: true }),
+      'the way back to the quiz list',
+    ).toHaveAttribute('href', '/app/study/quiz');
 
     // 2a. Wrong multiple-choice question: selected option struck through + X,
     //     correct option green + check, and the explanation below.

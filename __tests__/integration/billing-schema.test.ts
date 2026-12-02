@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { STRIPE_API_VERSION } from '@studiq/server/lib/payment/stripe-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestUser, type TestUserFixture } from '#test/helpers/test-user';
 import { createServiceClient } from '#test/integration/helpers';
@@ -283,7 +284,7 @@ describe('billing schema (#662)', () => {
       const event = {
         id: `evt_${RUN}`,
         type: 'invoice.paid',
-        api_version: '2026-10-28.endive',
+        api_version: STRIPE_API_VERSION,
         livemode: false,
         event_created: Math.floor(Date.now() / 1000),
       };

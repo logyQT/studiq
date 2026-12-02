@@ -6,7 +6,7 @@ import Stripe from 'stripe';
  * default change silently: payload shapes (e.g. period dates moving into
  * `subscription.items.data[]`) change between versions.
  */
-export const STRIPE_API_VERSION = '2026-10-28.endive' as const;
+export const STRIPE_API_VERSION = '2026-11-18.endive' as const;
 
 export interface StripeRequestOptions {
   idempotencyKey?: string;

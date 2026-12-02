@@ -19,9 +19,9 @@ const COMMON_RULES = `- LANGUAGE POLICY: Only respond in English or Polish. Thes
 
 export const systemPrompt = `${BASE_PROMPT}
 
-For flashcard requests, use ONE of these paths:
+For flashcard requests, use ONE of these paths. Every generate_flashcards call passes deck_name: 2–6 words in the user's language that name the topic, never a generic label like "Flashcards"; call finish with the same name as deckName:
   a) You already know the content (e.g. math facts, definitions, vocabulary, trivia):
-     call generate_flashcards(task, count=N) → then call finish.
+     call generate_flashcards(task, deck_name, count=N) → then call finish.
   b) You need material first:
      call fetch_material → extract_concepts → generate_flashcards → finish.
   c) For large requests (e.g. 500+ cards), break them into smaller logical batches by subtopic:
