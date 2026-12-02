@@ -206,7 +206,7 @@ describe('scripts/pr', () => {
     expect(t.onOrigin('feat/child')).toBe('');
   });
 
-  it('refuses a body that names a path on this machine, before it pushes', () => {
+  it('refuses to open a pull request whose body names a path on this machine', () => {
     const t = setup();
     writeFileSync(
       join(t.repo, 'body.md'),
@@ -216,9 +216,43 @@ describe('scripts/pr', () => {
     const result = t.run(['--body-file', 'body.md']);
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain('The text names a location on this machine.');
+    expect(result.stderr).toContain('The published text names a location on this machine.');
     expect(created(t.calls())).toEqual([]);
-    expect(t.onOrigin('feat/child')).toBe('');
+    // The branch is pushed first, so an open PR can still print its URL.
+    expect(t.onOrigin('feat/child')).toBe(git(t.repo, 'rev-parse', 'HEAD'));
+  });
+
+  it('refuses a commit subject that gh --fill publishes as the title', () => {
+    const t = setup();
+    commit(t.repo, 'feat: see /workspaces/studiq/x');
+
+    const result = t.run([]);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('commit ');
+    expect(result.stderr).toContain('/workspaces/');
+    expect(created(t.calls())).toEqual([]);
+  });
+
+  it('refuses a title that names a path on this machine', () => {
+    const t = setup();
+
+    const result = t.run(['feat: see /workspaces/studiq/x']);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('title:1');
+    expect(created(t.calls())).toEqual([]);
+  });
+
+  it('prints the URL of an open PR even when the body names a path', () => {
+    const t = setup();
+    writeFileSync(join(t.repo, 'body.md'), 'Local evidence: /workspaces/studiq/x\n');
+
+    const result = t.run(['--body-file', 'body.md'], { env: { GH_OPEN_PR: OPEN_PR_URL } });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`${OPEN_PR_URL}\n`);
+    expect(created(t.calls())).toEqual([]);
   });
 
   it('pushes before it creates the PR, also when origin has an older branch', () => {

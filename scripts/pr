@@ -26,6 +26,8 @@ Usage: scripts/pr [title] [--base <branch>] [--body-file <file>] [--draft]
   --draft, -d         Create as draft PR
 
 The script pushes the current branch to origin before it creates the PR.
+The title, the body and the text --fill takes from the commits must not name a
+location on this machine (see AGENTS.md, Writing Style).
 EOF
 }
 
@@ -90,21 +92,6 @@ if ! git rev-parse --verify --quiet "refs/remotes/origin/$BASE_BRANCH^{commit}" 
   origin/<branch> ref will not do."
 fi
 
-# ── Published text ─────────────────────────────────────────────
-# The reader has no copy of this machine, so a path such as /workspaces/… is
-# noise. Check the body, or the commit text that gh --fill uses. The guard sits
-# next to this script, so a checkout with a relative invocation still finds it.
-GUARD="$(dirname "$0")/check-public-text.ts"
-if [ -f "$GUARD" ] && command -v bun >/dev/null 2>&1; then
-  if [ -n "$BODY_FILE" ]; then
-    bun "$GUARD" --file "$BODY_FILE" \
-      || fail "The text names a location on this machine. Fix the lines above."
-  else
-    bun "$GUARD" --commits "origin/$BASE_BRANCH..HEAD" \
-      || fail "A commit message names a location on this machine. Amend it, then run again."
-  fi
-fi
-
 # ── Push ───────────────────────────────────────────────────────
 # Every time: a branch that is already on origin can still be behind this checkout.
 # Hook and git output goes to stderr, so stdout carries only the PR URL.
@@ -119,6 +106,21 @@ if [ -n "$EXISTING_URL" ]; then
   printf '%s\n' "$EXISTING_URL"
   exit 0
 fi
+
+# ── Published text ─────────────────────────────────────────────
+# The reader has no copy of this machine, so a path such as /workspaces/… is
+# noise. Check what gh will publish: the title, the body, and the text --fill
+# takes from the commits. The guard sits next to this script, so a relative
+# invocation still finds it.
+GUARD="$(dirname "$0")/check-public-text.ts"
+[ -f "$GUARD" ] || fail "Missing '$GUARD'. The published-text check cannot run."
+command -v bun >/dev/null 2>&1 \
+  || fail "bun is not installed, so the published-text check cannot run. Install bun."
+CHECK=(--commits "origin/$BASE_BRANCH..HEAD")
+if [ -n "$TITLE" ]; then CHECK+=(--title "$TITLE"); fi
+if [ -n "$BODY_FILE" ]; then CHECK+=(--file "$BODY_FILE"); fi
+bun "$GUARD" "${CHECK[@]}" \
+  || fail "The published text names a location on this machine. Fix the lines above."
 
 # ── Create ─────────────────────────────────────────────────────
 # --fill supplies the title and body; an explicit --title or --body-file wins.

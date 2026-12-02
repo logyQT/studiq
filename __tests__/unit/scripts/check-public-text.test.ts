@@ -1,9 +1,9 @@
 /**
- * The published-text guard is a merge gate for a pull-request body, so it must
- * fail on the line that started it (`Local evidence: /workspaces/…`) and stay
- * quiet on text a reader can act on: a commit SHA, a CI run URL, `path:line`,
- * and a `localhost` command inside a fenced block. Each test drives the real
- * script.
+ * The published-text guard is a merge gate for a pull-request title and body, so
+ * it must fail on the line that started it (`Local evidence: /workspaces/…`) and
+ * stay quiet on text a reader can act on: a commit SHA, a CI run URL, `path:line`,
+ * a repo-relative name, and a `localhost` command in code. Each test drives the
+ * real script.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -34,6 +34,27 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+/** A throwaway repository with one commit, committed with `message`. */
+function repoWith(message: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'public-text-git-'));
+  dirs.push(dir);
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: dir, env: ENV, encoding: 'utf8' });
+  git('init', '-q', '-b', 'main');
+  git(
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@example.test',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    message,
+  );
+  return dir;
+}
+
 describe('check-public-text', () => {
   it('fails a body that cites a worktree path, and names the line', () => {
     const result = run(['--stdin'], {
@@ -46,24 +67,40 @@ describe('check-public-text', () => {
   });
 
   it.each([
-    ['a relative .dev path', 'See `.dev/track/1678/findings.md`.'],
     ['a home path', 'Logs are in ~/studiq.log.'],
     ['a temp path', 'The report is at /tmp/opencode/run.json.'],
     ['a file URL', 'Open file:///home/node/report.html.'],
+    ['a macOS home path', 'Saved to /Users/me/report.html.'],
+    ['a Linux home path', 'Saved to /home/node/report.html.'],
   ])('fails %s', (_label, body) => {
     expect(run(['--stdin'], { input: body }).status).toBe(1);
+  });
+
+  it.each([
+    ['after a colon', 'Local evidence:/workspaces/x'],
+    ['after an equals sign', 'Evidence=/workspaces/x'],
+    ['in a table cell', '| a |/workspaces/x | b |'],
+  ])('fails a path %s', (_label, body) => {
+    expect(run(['--stdin'], { input: body }).status).toBe(1);
+  });
+
+  it('keeps a repo-relative name, which every checkout writes', () => {
+    expect(run(['--stdin'], { input: 'Read `.dev/env.json` first.\n' }).status).toBe(0);
+  });
+
+  it('keeps a prefix that is not a directory name', () => {
+    expect(run(['--stdin'], { input: 'The module lives in /tmpfoo/x.\n' }).status).toBe(0);
   });
 
   it('fails a localhost claim in prose', () => {
     expect(run(['--stdin'], { input: 'Reproduced on localhost:3000, then 404.\n' }).status).toBe(1);
   });
 
-  it('accepts a localhost command in a fenced block', () => {
-    const body = ['Run it:', '', '```bash', 'curl -s localhost:3000/api/v1/me', '```', ''].join(
-      '\n',
-    );
-
-    expect(run(['--stdin'], { input: body }).status).toBe(0);
+  it.each([
+    ['a fenced block', ['Run it:', '', '```bash', 'curl -s localhost:3000/api/v1/me', '```', '']],
+    ['an inline code span', ['Run `curl localhost:3000/api/v1/me` from the checkout.']],
+  ])('accepts a localhost command in %s', (_label, lines) => {
+    expect(run(['--stdin'], { input: lines.join('\n') }).status).toBe(0);
   });
 
   it('accepts the text that replaced the noise', () => {
@@ -76,12 +113,42 @@ describe('check-public-text', () => {
     expect(run(['--stdin'], { input: body }).status).toBe(0);
   });
 
-  it('keeps a line that says why it needs a local path', () => {
-    const body =
-      '<!-- allow-local-paths: the fixture is generated at build time -->\n' +
-      '/workspaces/studiq/.dev/track/1/x.md\n';
+  it('keeps the paragraph under a lone marker, and checks the next one', () => {
+    const body = [
+      '<!-- allow-local-paths: the PR quotes the line it removes -->',
+      'Local evidence: /workspaces/studiq/.dev/track/1678/',
+      '',
+      'Next paragraph /workspaces/studiq/other',
+    ].join('\n');
 
-    expect(run(['--stdin'], { input: body }).status).toBe(0);
+    const result = run(['--stdin'], { input: body });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('/workspaces/studiq/other');
+    expect(result.stderr).not.toContain('track/1678');
+  });
+
+  it('keeps an inline marker on its own line only', () => {
+    const body = [
+      'Local evidence: /workspaces/a <!-- allow-local-paths: quoted from the review -->',
+      'And /workspaces/b',
+    ].join('\n');
+
+    const result = run(['--stdin'], { input: body });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('/workspaces/b');
+    expect(result.stderr).not.toContain('/workspaces/a');
+  });
+
+  it.each([
+    ['an empty reason', '<!-- allow-local-paths: -->'],
+    ['the usage placeholder', 'add <!-- allow-local-paths: <reason> --> to the text'],
+  ])('does not let %s waive the text', (_label, marker) => {
+    const result = run(['--stdin'], { input: `${marker}\n/workspaces/leak\n` });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('/workspaces/leak');
   });
 
   it('reads a file and reports it by path', () => {
@@ -96,29 +163,42 @@ describe('check-public-text', () => {
     expect(result.stderr).toContain(`${file}:1`);
   });
 
-  it('reads the commit text that gh --fill uses', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'public-text-git-'));
-    dirs.push(dir);
-    const git = (...args: string[]) =>
-      execFileSync('git', args, { cwd: dir, env: ENV, encoding: 'utf8' });
-    git('init', '-q', '-b', 'main');
-    git(
-      '-c',
-      'user.name=t',
-      '-c',
-      'user.email=t@example.test',
-      'commit',
-      '-q',
-      '--allow-empty',
-      '-m',
-      'fix: see /workspaces/studiq/.dev/track/1/x.md',
-    );
+  it('checks a title, which gh publishes beside the body', () => {
+    const result = run(['--title', 'feat: see /workspaces/studiq/x']);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('title:1');
+  });
+
+  it('reads the whole message of one commit, which gh publishes whole', () => {
+    const dir = repoWith('feat: a clean subject\n\nSee /workspaces/studiq/x.md');
 
     const result = run(['--commits', 'HEAD'], { cwd: dir });
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('commit ');
     expect(result.stderr).toContain('/workspaces/');
+  });
+
+  it('reads subjects only when the branch has more than one commit', () => {
+    const dir = repoWith('fix: a clean subject\n\nSee /workspaces/studiq/x.md');
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@example.test',
+        'commit',
+        '-q',
+        '--allow-empty',
+        '-m',
+        'test: a second commit',
+      ],
+      { cwd: dir, env: ENV, encoding: 'utf8' },
+    );
+
+    expect(run(['--commits', 'HEAD'], { cwd: dir }).status).toBe(0);
   });
 
   it('refuses to run with no source', () => {
