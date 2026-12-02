@@ -49,7 +49,7 @@ export default function EduFlashcardStatsClient() {
     return (
       <div className="space-y-6">
         <div className="flex items-center gap-4">
-          <BackLink href="/edu/flashcards" variant="ghost" />
+          <BackLink href="/edu/flashcards" variant="ghost" label={t('back')} />
           <h2 className="text-2xl font-bold">{t('title')}</h2>
         </div>
         <Empty>
@@ -76,7 +76,7 @@ export default function EduFlashcardStatsClient() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <BackLink href="/edu/flashcards" variant="ghost" />
+        <BackLink href="/edu/flashcards" variant="ghost" label={t('back')} />
         <h2 className="text-2xl font-bold">{t('title')}</h2>
       </div>
 
