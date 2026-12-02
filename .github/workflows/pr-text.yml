@@ -9,9 +9,12 @@ name: pr-text
 # `edited` is required: a body-only fix fires no push, so without it the red
 # check would never clear.
 #
+# `synchronize` is required because `pr-text` is a required context: a required
+# check must exist on the head SHA, and a new commit creates a new SHA. Without
+# it, every push would leave the check missing and block the merge.
+#
 # The job id is `pr-text`, the same as the workflow name, so the required check
-# context is `pr-text` (the convention `pr-triage` follows). It is advisory until
-# it is added to the `main` ruleset; docs/ci.md records that.
+# context is `pr-text` (the convention `pr-triage` follows).
 #
 # Review bodies are not covered here. A `pull_request_review` job cannot be a
 # required check, because a pull request with no review would wait for it
@@ -19,7 +22,7 @@ name: pr-text
 # reviewer runs the same script before it posts.
 on:
   pull_request:
-    types: [opened, edited, reopened]
+    types: [opened, edited, reopened, synchronize]
 
 permissions:
   contents: read

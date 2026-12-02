@@ -5,7 +5,7 @@ target it directly.
 
 ## Required checks
 
-The `main` ruleset requires seven contexts:
+The `main` ruleset requires eight contexts:
 
 - `checks`
 - `unit`
@@ -14,6 +14,7 @@ The `main` ruleset requires seven contexts:
 - `e2e (firefox)`
 - `qa-suite`
 - `ai-suite`
+- `pr-text`
 
 `qa-suite` is an aggregate over the QA shards: the matrix job reports
 `qa-suite (<shard>)` and the `qa-suite-gate` job reports `qa-suite`, so a new
@@ -25,12 +26,13 @@ success, which satisfies their context.
 added to the ruleset. The check-run name is `pr-triage` because that is the job
 id; the workflow is also named `pr-triage`, so the two match on purpose.
 
-`pr-text` is separate and currently advisory. It fails a pull-request title or
-body that names a location on this machine (see `AGENTS.md`, Writing Style). The
-check-run name is `pr-text` because that is the job id, and the workflow is also
-named `pr-text`, so the two match. Add `pr-text` to the ruleset to block such a
-merge; until then it only reports red. `scripts/pr` runs the same check for the
-pull requests agents create.
+`pr-text` is a required check. It fails a pull-request title or body that names
+a location on this machine (see `AGENTS.md`, Writing Style). The check-run name
+is `pr-text` because that is the job id, and the workflow is also named
+`pr-text`, so the two match. The workflow runs on `opened`, `edited`, `reopened`
+and `synchronize`: `edited` clears a body-only fix, and `synchronize` gives the
+required context a run on every new head SHA. `scripts/pr` runs the same check
+for the pull requests agents create.
 
 ## Merging
 
@@ -96,7 +98,7 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
 | ---------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------- |
 | `.github/workflows/verify.yml`     | every PR, nightly 03:00 UTC, manual                    | The gate: `scope` router → `checks` + unit/integration/QA/e2e |
 | `.github/workflows/pr-triage.yml`  | PR opened/synchronize/reopened/ready/labeled/unlabeled | Size label; optional budget gate                              |
-| `.github/workflows/pr-text.yml`    | PR opened/edited/reopened                              | Fails a title or body that names a location on this machine   |
+| `.github/workflows/pr-text.yml`    | PR opened/edited/reopened/synchronize                  | Fails a title or body that names a location on this machine   |
 | `.github/workflows/cache-warm.yml` | push to `main`, manual                                 | Refreshes bun/Playwright/Next caches; not a gate              |
 
 ### `verify.yml` jobs
