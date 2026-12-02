@@ -206,6 +206,21 @@ describe('scripts/pr', () => {
     expect(t.onOrigin('feat/child')).toBe('');
   });
 
+  it('refuses a body that names a path on this machine, before it pushes', () => {
+    const t = setup();
+    writeFileSync(
+      join(t.repo, 'body.md'),
+      'Verdict: PASS\n\nLocal evidence: `/workspaces/studiq/.dev/track/1678/`.\n',
+    );
+
+    const result = t.run(['--body-file', 'body.md']);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('The text names a location on this machine.');
+    expect(created(t.calls())).toEqual([]);
+    expect(t.onOrigin('feat/child')).toBe('');
+  });
+
   it('pushes before it creates the PR, also when origin has an older branch', () => {
     const t = setup();
     git(t.repo, 'push', '-q', 'origin', 'feat/child');
