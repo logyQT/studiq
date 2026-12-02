@@ -139,6 +139,8 @@ export function QuizContent() {
 
   return (
     <div className="flex flex-col gap-6">
+      <h2 className="text-2xl font-bold">{tQuiz('title')}</h2>
+
       {inProgressAttempt && (
         <Card className="border-amber-200 bg-amber-50/50 dark:border-amber-800 dark:bg-amber-950/20">
           <CardContent className="flex items-center justify-between gap-4 py-4">
