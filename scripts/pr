@@ -70,6 +70,14 @@ if [ -n "$BODY_FILE" ] && [ "$BODY_FILE" != "-" ]; then
   [ -f "$BODY_FILE" ] && [ -r "$BODY_FILE" ] || fail "Cannot read body file '$BODY_FILE'"
 fi
 
+# A stdin body is read once, so the text guard and gh see the same text.
+if [ "$BODY_FILE" = "-" ]; then
+  BODY_TMP=$(mktemp "${TMPDIR:-/tmp}/studiq-pr-body.XXXXXX")
+  trap 'rm -f "$BODY_TMP"' EXIT
+  cat > "$BODY_TMP"
+  BODY_FILE="$BODY_TMP"
+fi
+
 # ── Resolve the base ───────────────────────────────────────────
 # gh resolves --base against the base repository, never your local refs, so a
 # local-only branch cannot be a PR base. Fetch first, then look at
@@ -80,6 +88,21 @@ if ! git rev-parse --verify --quiet "refs/remotes/origin/$BASE_BRANCH^{commit}" 
   Push it first:  git push -u origin '$BASE_BRANCH'
   Pass the branch name as it exists on origin; a local-only branch or an
   origin/<branch> ref will not do."
+fi
+
+# ── Published text ─────────────────────────────────────────────
+# The reader has no copy of this machine, so a path such as /workspaces/… is
+# noise. Check the body, or the commit text that gh --fill uses. The guard sits
+# next to this script, so a checkout with a relative invocation still finds it.
+GUARD="$(dirname "$0")/check-public-text.ts"
+if [ -f "$GUARD" ] && command -v bun >/dev/null 2>&1; then
+  if [ -n "$BODY_FILE" ]; then
+    bun "$GUARD" --file "$BODY_FILE" \
+      || fail "The text names a location on this machine. Fix the lines above."
+  else
+    bun "$GUARD" --commits "origin/$BASE_BRANCH..HEAD" \
+      || fail "A commit message names a location on this machine. Amend it, then run again."
+  fi
 fi
 
 # ── Push ───────────────────────────────────────────────────────

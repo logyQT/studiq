@@ -1,0 +1,45 @@
+name: pr-text
+
+# Fails a pull-request body that points at a machine the reader cannot open
+# (`/workspaces/…`, `.dev/…`, a prose `localhost:…`). The rule is in AGENTS.md;
+# this job is its mechanical part. `scripts/pr` checks the body before it creates
+# the pull request, but a body edited on GitHub reaches only this job.
+#
+# `edited` is required: a body-only fix fires no push, so without it the red
+# check would never clear.
+#
+# Review bodies are not covered here. A `pull_request_review` job cannot be a
+# required check, because a pull request with no review would wait for it
+# forever, so `.agents/skills/studiq-review/SKILL.md` carries that rule and the
+# reviewer runs the same script before it posts.
+on:
+  pull_request:
+    types: [opened, edited, reopened]
+
+permissions:
+  contents: read
+
+env:
+  # Keep in step with verify.yml (stable 1.4.5 still has no `bun lint`).
+  BUN_VERSION: 1.4.5-canary.20261125.1
+
+jobs:
+  pr-body:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The guard needs `scripts/` only, but a cone-mode checkout keeps the
+          # root files that Bun reads.
+          sparse-checkout: scripts
+
+      - name: Install Bun (pinned canary)
+        run: npm install -g bun@${{ env.BUN_VERSION }}
+
+      - name: Check the pull-request text
+        # The body travels through the environment, never through the command
+        # line, so a backtick or a `$` in it is data.
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s' "$PR_BODY" | bun scripts/check-public-text.ts --stdin
