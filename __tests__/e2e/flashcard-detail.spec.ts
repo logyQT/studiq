@@ -10,6 +10,9 @@ async function openDeck(page: Page, base: '/edu/flashcards' | '/app/flashcards',
   await page.goto(base);
 
   const card = page.locator('.group:visible').filter({ hasText: name }).first();
+  // The list arrives after the page hydrates and reads the decks; the card is a data wait, not
+  // the 4 s action budget. The click below only proves the list was ready.
+  await expect(card).toBeVisible({ timeout: 10_000 });
   await card.getByRole('button', { name: manageDeck }).click();
   await page.waitForURL(deckUrl);
 }
