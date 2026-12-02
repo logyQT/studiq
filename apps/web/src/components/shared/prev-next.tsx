@@ -61,18 +61,23 @@ export function PrevNext({
 
   return (
     <div className={cn('flex w-full flex-wrap items-center justify-between gap-2', className)}>
-      <Button variant="outline" disabled={disablePrevious} onClick={onPrevious}>
+      <Button
+        variant="outline"
+        className="min-w-28"
+        disabled={disablePrevious}
+        onClick={onPrevious}
+      >
         <ArrowLeft data-icon="inline-start" />
         {previousLabel ?? t('common_previous')}
       </Button>
 
       {submitLabel === undefined ? (
-        <Button disabled={disableNext} onClick={onNext}>
+        <Button className="min-w-28" disabled={disableNext} onClick={onNext}>
           {nextLabel ?? t('common_next')}
           <ArrowRight data-icon="inline-end" />
         </Button>
       ) : (
-        <Button disabled={disabled} onClick={onSubmit ?? onNext}>
+        <Button className="min-w-28" disabled={disabled} onClick={onSubmit ?? onNext}>
           {submitLabel}
           {SubmitIcon && <SubmitIcon data-icon="inline-end" />}
         </Button>
