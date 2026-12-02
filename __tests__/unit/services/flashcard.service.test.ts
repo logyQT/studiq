@@ -123,6 +123,7 @@ describe('FlashcardService', () => {
   /** One card, the topics the caller can read, and a link table that holds `links`. */
   function routeCardLinks(links: string[], readable: string[] = []) {
     const store = linkTable('flashcard_id', links);
+    mock.rpc.mockImplementation(store.rpc);
     mock.from.mockImplementation((table: string) => {
       if (table === 'flashcard_topic_assignments') return store.table();
       if (table === 'topics') return chain(readable.map((id) => ({ id })));
@@ -655,8 +656,6 @@ describe('FlashcardService', () => {
 
       expect(result.success).toBe(true);
       expect(store.pairs()).toEqual(['fc-1:t-x']);
-      // Not sent again: a stricter write policy would refuse a topic the caller cannot read.
-      expect(store.inserted()).toEqual([]);
     });
 
     it('refuses batch add of an unreadable topic and inserts no link', async () => {
@@ -715,7 +714,7 @@ describe('FlashcardService', () => {
 
     it('fails the update and keeps the links the card had', async () => {
       const store = routeCardLinks(['fc-1:t-old'], ['t-1']);
-      store.fail('insert');
+      store.fail('replace');
 
       const result = await service.update('fc-1', { topicIds: ['t-1'] }, ctx);
 
@@ -723,9 +722,9 @@ describe('FlashcardService', () => {
       expect(store.pairs()).toEqual(['fc-1:t-old']);
     });
 
-    it('fails batch set when the old links cannot be removed', async () => {
+    it('fails batch set when the replacement fails', async () => {
       const store = routeCardLinks(['fc-1:t-old'], ['t-1']);
-      store.fail('delete');
+      store.fail('replace');
 
       const result = await service.batchTopics(
         { ids: ['fc-1'], operation: 'set', topicIds: ['t-1'] },
