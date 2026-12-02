@@ -8,7 +8,7 @@ export const UserStudySettingsSchema = registry.register(
     learningSteps: z.array(
       z.number().int().positive({ error: ValidationErrorCode.POSITIVE_NUMBER }),
     ),
-    newCardsPerDay: z.number().int().positive({ error: ValidationErrorCode.POSITIVE_NUMBER }),
+    newCardsPerDay: z.number().int().nonnegative({ error: ValidationErrorCode.TOO_SMALL }),
     leechThreshold: z.number().int().positive({ error: ValidationErrorCode.POSITIVE_NUMBER }),
     newCardsIntroduced: z.number().int().nonnegative({ error: ValidationErrorCode.TOO_SMALL }),
     dailyResetDate: z.string({ error: ValidationErrorCode.REQUIRED }),
@@ -24,16 +24,32 @@ export const UserStudySettingsSchema = registry.register(
 /** Most reviews a day the goal may ask for; 0 turns the goal off. */
 export const MAX_DAILY_REVIEW_GOAL = 1000;
 
-/** Body of `PUT /api/v1/flashcards/practice/settings`: what a student may change themselves. */
+/** Most new cards a day a student may ask for; 0 pauses new cards (#1352). */
+export const MAX_NEW_CARDS_PER_DAY = 500;
+
+/** A whole number from 0 to `max`: the shape of every setting a student may change. */
+const boundedCount = (max: number) =>
+  z
+    .number({ error: ValidationErrorCode.NUMBER })
+    .int({ error: ValidationErrorCode.INTEGER })
+    .min(0, { error: ValidationErrorCode.TOO_SMALL })
+    .max(max, { error: ValidationErrorCode.TOO_BIG });
+
+/**
+ * Body of `PUT /api/v1/flashcards/practice/settings`: what a student may change themselves.
+ * Each field is optional, so a body with one field leaves the other as it is; a body with none
+ * is refused.
+ */
 export const UpdateStudySettingsSchema = registry.register(
   'UpdateStudySettings',
-  z.object({
-    dailyReviewGoal: z
-      .number({ error: ValidationErrorCode.NUMBER })
-      .int({ error: ValidationErrorCode.INTEGER })
-      .min(0, { error: ValidationErrorCode.TOO_SMALL })
-      .max(MAX_DAILY_REVIEW_GOAL, { error: ValidationErrorCode.TOO_BIG }),
-  }),
+  z
+    .object({
+      dailyReviewGoal: boundedCount(MAX_DAILY_REVIEW_GOAL).optional(),
+      newCardsPerDay: boundedCount(MAX_NEW_CARDS_PER_DAY).optional(),
+    })
+    .refine((body) => body.dailyReviewGoal !== undefined || body.newCardsPerDay !== undefined, {
+      error: ValidationErrorCode.REQUIRED,
+    }),
 );
 
 export type UserStudySettings = z.infer<typeof UserStudySettingsSchema>;

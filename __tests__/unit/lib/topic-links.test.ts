@@ -1,117 +1,60 @@
 import { addTopicLinks, replaceTopicLinks } from '@studiq/server/lib/topic-links';
-import { describe, expect, it } from 'vitest';
+import type { Database } from '@studiq/server/types/database';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { describe, expect, it, vi } from 'vitest';
 import { type LinkStep, linkTable } from '#test/helpers/topic-link-table';
 
 const TABLE = 'flashcard_topic_assignments';
 const links = (...pairs: string[]) => linkTable('flashcard_id', pairs);
 
-describe('replaceTopicLinks (#1541)', () => {
-  it('leaves the item with exactly the wanted topics', async () => {
-    const store = links('fc-1:old', 'fc-1:kept', 'fc-other:old');
+function rpcClient(error: { code: string; message: string } | null) {
+  const rpc = vi.fn().mockResolvedValue({ data: null, error });
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- partial SupabaseClient test double
+  return { client: { rpc } as unknown as SupabaseClient<Database>, rpc };
+}
 
-    const failed = await replaceTopicLinks(store.client, TABLE, ['fc-1'], ['kept', 'new']);
+describe('replaceTopicLinks (#1541)', () => {
+  it.each([
+    ['flashcard_topic_assignments', 'replace_flashcard_topics', 'p_flashcard_ids'],
+    ['question_topic_assignments', 'replace_question_topics', 'p_question_ids'],
+  ] as const)('sends one %s replacement to %s', async (table, name, itemArg) => {
+    const { client, rpc } = rpcClient(null);
+
+    const failed = await replaceTopicLinks(client, table, ['i-1', 'i-2', 'i-1'], ['a', 'a']);
 
     expect(failed).toBeNull();
-    expect(store.pairs()).toEqual(['fc-1:kept', 'fc-1:new', 'fc-other:old']);
+    // One call is one transaction. A query of its own would run outside it.
+    expect(rpc.mock.calls).toEqual([[name, { [itemArg]: ['i-1', 'i-2'], p_topic_ids: ['a'] }]]);
   });
 
-  // A stricter write policy checks every proposed row, also one that conflicts, so a link that
-  // the item already has must not be sent again.
-  it('inserts only the missing pairs of each item', async () => {
-    const store = links('fc-1:a', 'fc-2:b');
+  it('sends an empty topic list, which removes every link of the items', async () => {
+    const { client, rpc } = rpcClient(null);
 
-    await replaceTopicLinks(store.client, TABLE, ['fc-1', 'fc-2'], ['a', 'b']);
+    await replaceTopicLinks(client, TABLE, ['fc-1'], []);
 
-    expect(store.inserted()).toEqual(['fc-1:b', 'fc-2:a']);
-    expect(store.pairs()).toEqual(['fc-1:a', 'fc-1:b', 'fc-2:a', 'fc-2:b']);
+    expect(rpc.mock.calls).toEqual([
+      ['replace_flashcard_topics', { p_flashcard_ids: ['fc-1'], p_topic_ids: [] }],
+    ]);
   });
 
-  it('adds the new links before it removes the old ones', async () => {
-    const store = links('fc-1:old');
+  it('sends no call without an item', async () => {
+    const { client, rpc } = rpcClient(null);
 
-    await replaceTopicLinks(store.client, TABLE, ['fc-1'], ['new']);
+    const failed = await replaceTopicLinks(client, TABLE, [], ['a']);
 
-    expect(store.steps()).toEqual(['read', 'insert', 'delete']);
+    expect(failed).toBeNull();
+    expect(rpc).not.toHaveBeenCalled();
   });
 
-  it('sends no insert when no pair is missing', async () => {
-    const store = links('fc-1:a', 'fc-1:b');
+  it.each([
+    ['XX000', 'INTERNAL_SERVER'],
+    ['42501', 'FORBIDDEN'],
+  ])('maps the database error %s to %s', async (code, error) => {
+    const { client } = rpcClient({ code, message: 'refused' });
 
-    await replaceTopicLinks(store.client, TABLE, ['fc-1'], ['a']);
+    const failed = await replaceTopicLinks(client, TABLE, ['fc-1'], ['a']);
 
-    expect(store.steps()).toEqual(['read', 'delete']);
-    expect(store.pairs()).toEqual(['fc-1:a']);
-  });
-
-  it('removes every link of the items for an empty list, without a read or an insert', async () => {
-    const store = links('fc-1:a', 'fc-1:b', 'fc-other:a');
-
-    await replaceTopicLinks(store.client, TABLE, ['fc-1'], []);
-
-    expect(store.steps()).toEqual(['delete']);
-    expect(store.pairs()).toEqual(['fc-other:a']);
-  });
-
-  it.each<[LinkStep, LinkStep[]]>([
-    ['read', ['read']],
-    ['insert', ['read', 'insert']],
-  ])('writes no change when the %s fails', async (step, steps) => {
-    const store = links('fc-1:old');
-    store.fail(step);
-
-    const failed = await replaceTopicLinks(store.client, TABLE, ['fc-1'], ['new']);
-
-    expect(failed).toEqual({ success: false, error: 'INTERNAL_SERVER' });
-    expect(store.steps()).toEqual(steps);
-    expect(store.pairs()).toEqual(['fc-1:old']);
-  });
-
-  it('reports a failed delete, and keeps the old links beside the new ones', async () => {
-    const store = links('fc-1:old');
-    store.fail('delete');
-
-    const failed = await replaceTopicLinks(store.client, TABLE, ['fc-1'], ['new']);
-
-    expect(failed).toEqual({ success: false, error: 'INTERNAL_SERVER' });
-    expect(store.pairs()).toEqual(['fc-1:new', 'fc-1:old']);
-  });
-
-  it('keeps the mapped code of a refused write', async () => {
-    const store = links();
-    store.fail('insert', '42501');
-
-    const failed = await replaceTopicLinks(store.client, TABLE, ['fc-1'], ['a']);
-
-    expect(failed).toEqual({ success: false, error: 'FORBIDDEN' });
-  });
-
-  it('reads every page of the existing links', async () => {
-    // More links than one page and than the API row limit of 1000.
-    const ids = Array.from({ length: 1201 }, (_, i) => `fc-${String(i).padStart(4, '0')}`);
-    const store = linkTable(
-      'flashcard_id',
-      ids.map((id) => `${id}:a`),
-    );
-
-    await replaceTopicLinks(store.client, TABLE, ids, ['a']);
-
-    expect(store.inserted()).toEqual([]);
-  });
-
-  it('sends a repeated item or topic once', async () => {
-    const store = links();
-
-    await replaceTopicLinks(store.client, TABLE, ['fc-1', 'fc-1'], ['a', 'a']);
-
-    expect(store.inserted()).toEqual(['fc-1:a']);
-  });
-
-  it('writes the question table with its own item column', async () => {
-    const store = linkTable('question_id', ['q-1:old']);
-
-    await replaceTopicLinks(store.client, 'question_topic_assignments', ['q-1'], ['new']);
-
-    expect(store.pairs()).toEqual(['q-1:new']);
+    expect(failed).toEqual({ success: false, error });
   });
 });
 
@@ -132,5 +75,51 @@ describe('addTopicLinks (#1541)', () => {
     await addTopicLinks(store.client, TABLE, ['fc-1'], []);
 
     expect(store.steps()).toEqual([]);
+  });
+
+  // The write policy checks every proposed row, also one that conflicts, so a link that the
+  // item already has must not be sent again.
+  it('inserts only the missing pairs of each item', async () => {
+    const store = links('fc-1:a', 'fc-2:b');
+
+    await addTopicLinks(store.client, TABLE, ['fc-1', 'fc-2'], ['a', 'b']);
+
+    expect(store.inserted()).toEqual(['fc-1:b', 'fc-2:a']);
+    expect(store.pairs()).toEqual(['fc-1:a', 'fc-1:b', 'fc-2:a', 'fc-2:b']);
+  });
+
+  it.each<[LinkStep, LinkStep[]]>([
+    ['read', ['read']],
+    ['insert', ['read', 'insert']],
+  ])('writes no change when the %s fails', async (step, steps) => {
+    const store = links('fc-1:old');
+    store.fail(step);
+
+    const failed = await addTopicLinks(store.client, TABLE, ['fc-1'], ['new']);
+
+    expect(failed).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+    expect(store.steps()).toEqual(steps);
+    expect(store.pairs()).toEqual(['fc-1:old']);
+  });
+
+  it('reads every page of the existing links', async () => {
+    // More links than one page and than the API row limit of 1000.
+    const ids = Array.from({ length: 1201 }, (_, i) => `fc-${String(i).padStart(4, '0')}`);
+    const store = linkTable(
+      'flashcard_id',
+      ids.map((id) => `${id}:a`),
+    );
+
+    await addTopicLinks(store.client, TABLE, ids, ['a']);
+
+    expect(store.inserted()).toEqual([]);
+  });
+
+  it('sends a repeated item or topic once', async () => {
+    const store = links();
+
+    await addTopicLinks(store.client, TABLE, ['fc-1', 'fc-1'], ['a', 'a']);
+
+    expect(store.inserted()).toEqual(['fc-1:a']);
   });
 });

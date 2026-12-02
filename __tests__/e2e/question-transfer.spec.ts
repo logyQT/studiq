@@ -75,6 +75,12 @@ const ROUND_TRIP_QUESTIONS = [MCQ, TF, OPEN];
 
 const ANSWER_COLUMNS = 10;
 
+/**
+ * Seeding and list reads are API round trips, not UI steps: with eight browsers on one app a POST
+ * or a list read can outlast the 4 s action budget, and a slow round trip is not a failed one.
+ */
+const DATA_TIMEOUT_MS = 10_000;
+
 // The two round-trip tests walk one long flow (create, seed, export, delete, create, import,
 // edit, delete) that needs ~25-30 s on the CI Firefox leg, i.e. the whole 30 s default
 // (#1431). A step that is merely slow must not fail the test, so give the flow real headroom.
@@ -145,7 +151,9 @@ async function deleteBankFromMenu(page: Page, name: string) {
 async function openBank(page: Page, name: string): Promise<string> {
   await cardFor(page, name).click({ position: { x: 24, y: 24 } });
   await expect(page).toHaveURL(/\/edu\/questions\/[0-9a-f-]{36}/);
-  await expect(page.getByRole('button', { name: MENU_LABEL })).toBeVisible();
+  await expect(page.getByRole('button', { name: MENU_LABEL })).toBeVisible({
+    timeout: DATA_TIMEOUT_MS,
+  });
   return page.url().split('/').pop()!;
 }
 
@@ -264,6 +272,7 @@ interface SeedQuestion {
 async function seedTopic(page: Page, name: string): Promise<string> {
   const response = await page.request.post('/api/v1/topics', {
     data: { name },
+    timeout: DATA_TIMEOUT_MS,
   });
   expect(response.ok(), await response.text()).toBe(true);
   return (await json<{ data: { id: string } }>(response)).data.id;
@@ -288,6 +297,7 @@ async function seedQuestions(page: Page, bankId: string, questions: SeedQuestion
           orderIndex,
         })),
       },
+      timeout: DATA_TIMEOUT_MS,
     });
     expect(response.status(), await response.text()).toBe(201);
   }
@@ -381,7 +391,7 @@ test.describe('Question bank transfer', () => {
       { ...OPEN, topicIds: [] },
     ]);
     await page.reload();
-    await expect(questionRow(page, MCQ.content)).toBeVisible();
+    await expect(questionRow(page, MCQ.content)).toBeVisible({ timeout: DATA_TIMEOUT_MS });
 
     const download = await exportFile(page, EXPORT_CSV);
     expect(download.suggestedFilename()).toBe(
@@ -459,7 +469,7 @@ test.describe('Question bank transfer', () => {
       { ...OPEN, topicIds: [] },
     ]);
     await page.reload();
-    await expect(questionRow(page, MCQ.content)).toBeVisible();
+    await expect(questionRow(page, MCQ.content)).toBeVisible({ timeout: DATA_TIMEOUT_MS });
 
     const download = await exportFile(page, EXPORT_JSON);
     expect(download.suggestedFilename()).toMatch(/^questions-.+\.json$/);
@@ -567,7 +577,9 @@ test.describe('Question bank transfer', () => {
       },
     ]);
     await page.reload();
-    await expect(questionRow(page, 'Pytanie z jedenastoma odpowiedziami.')).toBeVisible();
+    await expect(questionRow(page, 'Pytanie z jedenastoma odpowiedziami.')).toBeVisible({
+      timeout: DATA_TIMEOUT_MS,
+    });
 
     const exported = page.waitForResponse(
       (response) =>

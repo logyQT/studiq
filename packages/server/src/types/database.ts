@@ -2991,8 +2991,16 @@ export type Database = {
           question_count: number;
         }[];
       };
+      replace_flashcard_topics: {
+        Args: { p_flashcard_ids: string[]; p_topic_ids: string[] };
+        Returns: undefined;
+      };
       replace_question_options: {
         Args: { p_options: Json; p_question_id: string };
+        Returns: undefined;
+      };
+      replace_question_topics: {
+        Args: { p_question_ids: string[]; p_topic_ids: string[] };
         Returns: undefined;
       };
       reserve_ai_tokens: {

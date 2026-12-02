@@ -3,7 +3,9 @@ import { FlashcardPracticeController } from '@studiq/server/controllers/flashcar
 import { failure, success } from '@studiq/server/lib/service-result';
 import {
   MAX_DAILY_REVIEW_GOAL,
+  MAX_NEW_CARDS_PER_DAY,
   UpdateStudySettingsSchema,
+  UserStudySettingsSchema,
 } from '@studiq/server/models/study-settings.model';
 import { FlashcardPracticeService } from '@studiq/server/services/flashcard-practice.service';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
@@ -14,6 +16,7 @@ import { GOAL_PRESETS, goalProgress, MAX_GOAL, parseGoalInput } from '@/lib/goal
 
 // #656: the daily review goal. The column and the chart line existed; nothing could set the
 // goal and nothing showed progress towards it.
+// #1352: the new cards per day were enforced everywhere, but a student could not change them.
 
 vi.mock('@studiq/server/lib/authz', () => ({
   buildQueryFilter: vi.fn(() => ({})),
@@ -57,8 +60,57 @@ describe('UpdateStudySettingsSchema', () => {
     expect(UpdateStudySettingsSchema.safeParse({ dailyReviewGoal }).success).toBe(false);
   });
 
-  it('needs the field', () => {
-    expect(UpdateStudySettingsSchema.safeParse({}).success).toBe(false);
+  it.each([0, 20, MAX_NEW_CARDS_PER_DAY])('accepts %d new cards per day', (newCardsPerDay) => {
+    expect(UpdateStudySettingsSchema.safeParse({ newCardsPerDay }).success).toBe(true);
+  });
+
+  it.each([
+    ['negative', -1],
+    ['too big', MAX_NEW_CARDS_PER_DAY + 1],
+    ['fractional', 2.5],
+    ['text', '20'],
+    ['null', null],
+    ['not a number', Number.NaN],
+  ])('rejects %s new cards per day', (_name, newCardsPerDay) => {
+    expect(UpdateStudySettingsSchema.safeParse({ newCardsPerDay }).success).toBe(false);
+  });
+
+  it('accepts one field or both, and keeps the one that is missing out of the result', () => {
+    expect(UpdateStudySettingsSchema.parse({ newCardsPerDay: 60 })).toStrictEqual({
+      newCardsPerDay: 60,
+    });
+    expect(UpdateStudySettingsSchema.parse({ dailyReviewGoal: 10 })).toStrictEqual({
+      dailyReviewGoal: 10,
+    });
+    expect(
+      UpdateStudySettingsSchema.parse({ dailyReviewGoal: 10, newCardsPerDay: 60 }),
+    ).toStrictEqual({ dailyReviewGoal: 10, newCardsPerDay: 60 });
+  });
+
+  it.each([
+    ['an empty body', {}],
+    ['an undefined goal', { dailyReviewGoal: undefined }],
+    ['an undefined limit', { newCardsPerDay: undefined }],
+  ])('needs at least one field: refuses %s', (_name, body) => {
+    expect(UpdateStudySettingsSchema.safeParse(body).success).toBe(false);
+  });
+
+  it('refuses a body with one valid and one invalid field', () => {
+    expect(
+      UpdateStudySettingsSchema.safeParse({ dailyReviewGoal: 10, newCardsPerDay: -1 }).success,
+    ).toBe(false);
+  });
+
+  it('serves a paused limit of 0 in the response schema', () => {
+    const served = {
+      userId: '00000000-0000-4000-8000-000000000001',
+      learningSteps: [1, 10],
+      newCardsPerDay: 0,
+      leechThreshold: 8,
+      newCardsIntroduced: 0,
+      dailyResetDate: '2026-12-01',
+    };
+    expect(UserStudySettingsSchema.safeParse(served).success).toBe(true);
   });
 
   it('ignores fields a student may not change', () => {
@@ -162,6 +214,59 @@ describe('FlashcardPracticeService settings', () => {
     expect(result.success && result.data).toMatchObject({ reviewedToday: 12 });
   });
 
+  // A body with one field must leave the other column out of the update. `toHaveBeenCalledWith`
+  // ignores a property that is `undefined`, so the exact object is read from the call.
+  it.each([
+    [{ newCardsPerDay: 60 }, { new_cards_per_day: 60 }],
+    [{ dailyReviewGoal: 40 }, { daily_review_goal: 40 }],
+    [
+      { dailyReviewGoal: 40, newCardsPerDay: 0 },
+      { daily_review_goal: 40, new_cards_per_day: 0 },
+    ],
+  ])('writes only the fields of %j', async (input, expected) => {
+    const result = await service.updateSettings(ctx, input);
+
+    const settings = requiredValue(tables.user_study_settings, 'user_study_settings');
+    expect(settings.update.mock.calls).toHaveLength(1);
+    expect(requiredValue(settings.update.mock.calls[0], 'the update call')[0]).toStrictEqual(
+      expected,
+    );
+    expect(settings.eq).toHaveBeenCalledWith('user_id', 'student-1');
+    expect(result.success).toBe(true);
+  });
+
+  const remaining = async (limit: number, introduced: number, available: number) => {
+    tables.user_study_settings = builder({
+      data: { ...settingsRow, new_cards_per_day: limit, new_cards_introduced: introduced },
+      error: null,
+    });
+    rpc.mockResolvedValue({ data: available, error: null });
+    const result = await service.getSettings(ctx);
+    return result.success ? result.data : null;
+  };
+
+  describe('the remaining new cards after a change of the limit (#1352)', () => {
+    it('is the limit minus what was introduced today', async () => {
+      expect(await remaining(5, 3, 10)).toMatchObject({ newCardsPerDay: 5, remainingNewCards: 2 });
+    });
+
+    it('is 0, and nothing is undone, when the limit drops below what was introduced', async () => {
+      expect(await remaining(2, 3, 10)).toMatchObject({
+        newCardsPerDay: 2,
+        newCardsIntroduced: 3,
+        remainingNewCards: 0,
+      });
+    });
+
+    it('is 0 for a paused limit', async () => {
+      expect(await remaining(0, 0, 10)).toMatchObject({ newCardsPerDay: 0, remainingNewCards: 0 });
+    });
+
+    it('grows again when the limit is raised', async () => {
+      expect(await remaining(60, 3, 10)).toMatchObject({ remainingNewCards: 10 });
+    });
+  });
+
   it('fails when the update fails', async () => {
     // The row exists (first read); the update is a separate builder that errors.
     const settings = builder({ data: settingsRow, error: null });
@@ -191,15 +296,28 @@ describe('FlashcardPracticeController.updateSettings', () => {
     expect(response).toMatchObject({ success: true, statusCode: 200 });
   });
 
-  it.each([{ dailyReviewGoal: -5 }, { dailyReviewGoal: 5000 }, {}, null])(
-    'answers 422 for %j without calling the service',
-    async (body) => {
-      const response = await controller.updateSettings(body, ctx);
+  it('passes the parsed limit of new cards to the service', async () => {
+    practice.updateSettings.mockResolvedValue(success({ newCardsPerDay: 60 }));
 
-      expect(response).toMatchObject({ success: false, statusCode: 422 });
-      expect(practice.updateSettings).not.toHaveBeenCalled();
-    },
-  );
+    const response = await controller.updateSettings({ newCardsPerDay: 60 }, ctx);
+
+    expect(practice.updateSettings).toHaveBeenCalledWith(ctx, { newCardsPerDay: 60 });
+    expect(response).toMatchObject({ success: true, statusCode: 200 });
+  });
+
+  it.each([
+    { dailyReviewGoal: -5 },
+    { dailyReviewGoal: 5000 },
+    { newCardsPerDay: -1 },
+    { newCardsPerDay: MAX_NEW_CARDS_PER_DAY + 1 },
+    {},
+    null,
+  ])('answers 422 for %j without calling the service', async (body) => {
+    const response = await controller.updateSettings(body, ctx);
+
+    expect(response).toMatchObject({ success: false, statusCode: 422 });
+    expect(practice.updateSettings).not.toHaveBeenCalled();
+  });
 
   it('maps a service failure to its HTTP error', async () => {
     practice.updateSettings.mockResolvedValue(failure('INTERNAL_SERVER'));

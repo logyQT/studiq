@@ -18,12 +18,12 @@ import {
   FormMessage,
   Input,
 } from '@studiq/ui';
-import { ArrowLeft, Copy, Loader2, Send } from 'lucide-react';
-import Link from 'next/link';
+import { Copy, Loader2, Send } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
+import { BackLink } from '@/components/shared/back-link';
 import { SrLabel } from '@/components/shared/sr-label';
 import { apiPost } from '@/lib/api';
 
@@ -34,6 +34,7 @@ const InviteFormSchema = z.object({
 
 export default function ClassroomInvitePage() {
   const t = useTranslations('ClassroomInvitePage');
+  const backLabel = t('back');
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
 
@@ -64,13 +65,7 @@ export default function ClassroomInvitePage() {
 
   return (
     <div className="max-w-lg mx-auto pt-12">
-      <Link
-        href="/edu"
-        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-6"
-      >
-        <ArrowLeft className="size-4" />
-        {t('back')}
-      </Link>
+      <BackLink href="/edu" label={backLabel} className="mb-6" />
 
       <Card>
         <CardHeader>
