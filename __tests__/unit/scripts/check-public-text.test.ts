@@ -85,7 +85,10 @@ describe('check-public-text', () => {
   });
 
   it('keeps a repo-relative name, which every checkout writes', () => {
-    expect(run(['--stdin'], { input: 'Read `.dev/env.json` first.\n' }).status).toBe(0);
+    expect(
+      run(['--stdin'], { input: 'Read `.dev/env.json`, then `.tmp/jscpd-baseline.json`.\n' })
+        .status,
+    ).toBe(0);
   });
 
   it('keeps a prefix that is not a directory name', () => {
@@ -143,12 +146,53 @@ describe('check-public-text', () => {
 
   it.each([
     ['an empty reason', '<!-- allow-local-paths: -->'],
-    ['the usage placeholder', 'add <!-- allow-local-paths: <reason> --> to the text'],
+    ['the usage placeholder', '<!-- allow-local-paths: <reason> -->'],
   ])('does not let %s waive the text', (_label, marker) => {
     const result = run(['--stdin'], { input: `${marker}\n/workspaces/leak\n` });
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('/workspaces/leak');
+  });
+
+  it('keeps a local path that sits inside a URL query or fragment', () => {
+    const body = [
+      'See https://example.com/?path=/tmp/x',
+      'and https://example.com/redirect?to=/home/user',
+      'and https://example.com/docs#/workspaces/x',
+    ].join('\n');
+
+    expect(run(['--stdin'], { input: body }).status).toBe(0);
+  });
+
+  it('ignores a marker inside a fenced example', () => {
+    const body = [
+      '```md',
+      '<!-- allow-local-paths: quoted example -->',
+      '```',
+      '/workspaces/leak',
+    ].join('\n');
+
+    expect(run(['--stdin'], { input: body }).status).toBe(1);
+  });
+
+  it('accepts a reason that starts with a dash or contains a bracket', () => {
+    const body = [
+      '<!-- allow-local-paths: - quoted line from the review -->',
+      '/workspaces/quoted',
+      '',
+      '<!-- allow-local-paths: a > b in the diff -->',
+      '/workspaces/other',
+    ].join('\n');
+
+    expect(run(['--stdin'], { input: body }).status).toBe(0);
+  });
+
+  it('refuses an empty commit range without leaking git output', () => {
+    const result = run(['--commits', '']);
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("'--commits' needs a value.");
+    expect(result.stderr).not.toContain('fatal:');
   });
 
   it('reads a file and reports it by path', () => {

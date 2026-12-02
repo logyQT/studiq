@@ -31,13 +31,12 @@ import { readFileSync } from 'node:fs';
 // without a hand-written list of separators, so `Evidence=/workspaces/x` and a
 // table cell `| /workspaces/x |` both match.
 const MACHINE_PATH =
-  /(?<![\w/])(?:\/workspaces(?=\/|\b)|\/home\/[^/\s]+(?=\/|\b)|\/Users\/[^/\s]+(?=\/|\b)|\/tmp(?=\/|\b)|~\/|file:\/\/)[^\s`"'<>|),;]*/;
+  /(?<![\w/])(?:\/workspaces(?=\/|\b)|\/home\/[^/\s]+(?=\/|\b)|\/Users\/[^/\s]+(?=\/|\b)|\/tmp(?=\/|\b)|~\/|file:\/\/)[^\s`"'<>|),;]*/g;
 const LOCAL_HOST = /\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?\b/;
 const INLINE_CODE = /`[^`]*`/g;
-// `(?![-<])` rejects an empty reason and the literal placeholder in the help
-// text, so pasting this file's own usage cannot waive a document.
-const ALLOW = /<!--\s*allow-local-paths:\s*(?![-<])\S[^>]*-->/;
-const ALLOW_ALONE = /^\s*<!--\s*allow-local-paths:\s*(?![-<])\S[^>]*-->\s*$/;
+// A marker takes any reason except none, and except the placeholder the help
+// text carries, so pasting this file's own usage cannot waive a document.
+const MARKER = /<!--\s*allow-local-paths:\s*(.*?)\s*-->/;
 const FENCE = /^\s*(?:```|~~~)/;
 
 type Hit = { source: string; line: number; text: string };
@@ -51,18 +50,52 @@ function usage(reason: string): never {
   process.exit(2);
 }
 
+/** The reason in a marker on this line, or null when the marker does not count. */
+function markerReason(line: string): string | null {
+  const reason = (MARKER.exec(line)?.[1] ?? '').trim();
+  return reason === '' || reason === '<reason>' ? null : reason;
+}
+
 /** Line indexes a marker waives: its own line, and the paragraph under a lone marker. */
 function waived(lines: string[]): Set<number> {
   const allowed = new Set<number>();
+  let fenced = false;
   for (const [index, line] of lines.entries()) {
-    if (!ALLOW.test(line)) continue;
+    if (FENCE.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    // A marker inside a fenced example quotes the rule; it waives nothing.
+    if (fenced) continue;
+    if (markerReason(line) === null) continue;
     allowed.add(index);
-    if (!ALLOW_ALONE.test(line)) continue;
+    if (!(line.trim().startsWith('<!--') && line.trim().endsWith('-->'))) continue;
     for (let next = index + 1; next < lines.length && (lines[next] ?? '').trim() !== ''; next++) {
       allowed.add(next);
     }
   }
   return allowed;
+}
+
+/** True when the position falls inside a URL token, where a path is not this machine's. */
+function inUrl(line: string, index: number): boolean {
+  let offset = 0;
+  for (const part of line.split(/(\s+)/)) {
+    if (index >= offset && index < offset + part.length) {
+      const token = part.replace(/^[(`"'<[]+/, '');
+      return /^[a-z][a-z0-9+.-]*:\/\//i.test(token) && !/^file:/i.test(token);
+    }
+    offset += part.length;
+  }
+  return false;
+}
+
+/** The first path match that is not part of a URL. */
+function firstPath(line: string): string | undefined {
+  for (const match of line.matchAll(MACHINE_PATH)) {
+    if (!inUrl(line, match.index)) return match[0];
+  }
+  return undefined;
 }
 
 function scan(source: string, text: string): Hit[] {
@@ -76,7 +109,7 @@ function scan(source: string, text: string): Hit[] {
       continue;
     }
     if (allowed.has(index)) continue;
-    const path = MACHINE_PATH.exec(line)?.[0];
+    const path = firstPath(line);
     const host = fenced ? undefined : LOCAL_HOST.exec(line.replace(INLINE_CODE, ''))?.[0];
     const found = path ?? host;
     if (found) hits.push({ source, line: index + 1, text: found });
@@ -126,7 +159,9 @@ for (let index = 0; index < args.length; index++) {
   if (flag !== '--file' && flag !== '--title' && flag !== '--commits') {
     usage(`Unknown argument '${flag ?? ''}'.`);
   }
-  if (value === undefined) usage(`'${flag}' needs a value.`);
+  if (value === undefined || (value === '' && flag !== '--title')) {
+    usage(`'${flag}' needs a value.`);
+  }
   if (flag === '--file') sources.push(() => scan(value, readSource(value)));
   else if (flag === '--title') sources.push(() => scan('title', value));
   else sources.push(() => commits(value));

@@ -92,6 +92,16 @@ if ! git rev-parse --verify --quiet "refs/remotes/origin/$BASE_BRANCH^{commit}" 
   origin/<branch> ref will not do."
 fi
 
+# ── Commit text ────────────────────────────────────────────────
+# The push below publishes these commits, so check them before it happens. The
+# guard sits next to this script, so a relative invocation still finds it.
+GUARD="$(dirname "$0")/check-public-text.ts"
+[ -f "$GUARD" ] || fail "Missing '$GUARD'. The published-text check cannot run."
+command -v bun >/dev/null 2>&1 \
+  || fail "bun is not installed, so the published-text check cannot run. Install bun."
+bun "$GUARD" --commits "origin/$BASE_BRANCH..HEAD" \
+  || fail "A commit message names a location on this machine. Amend it, then run again."
+
 # ── Push ───────────────────────────────────────────────────────
 # Every time: a branch that is already on origin can still be behind this checkout.
 # Hook and git output goes to stderr, so stdout carries only the PR URL.
@@ -108,19 +118,16 @@ if [ -n "$EXISTING_URL" ]; then
 fi
 
 # ── Published text ─────────────────────────────────────────────
-# The reader has no copy of this machine, so a path such as /workspaces/… is
-# noise. Check what gh will publish: the title, the body, and the text --fill
-# takes from the commits. The guard sits next to this script, so a relative
-# invocation still finds it.
-GUARD="$(dirname "$0")/check-public-text.ts"
-[ -f "$GUARD" ] || fail "Missing '$GUARD'. The published-text check cannot run."
-command -v bun >/dev/null 2>&1 \
-  || fail "bun is not installed, so the published-text check cannot run. Install bun."
-CHECK=(--commits "origin/$BASE_BRANCH..HEAD")
+# gh publishes the title and the body only when it opens the PR, and a re-run on
+# a branch that already has one exits above. The commit text was checked before
+# the push, so a dirty body here cannot be published.
+CHECK=()
 if [ -n "$TITLE" ]; then CHECK+=(--title "$TITLE"); fi
 if [ -n "$BODY_FILE" ]; then CHECK+=(--file "$BODY_FILE"); fi
-bun "$GUARD" "${CHECK[@]}" \
-  || fail "The published text names a location on this machine. Fix the lines above."
+if [ "${#CHECK[@]}" -gt 0 ]; then
+  bun "$GUARD" "${CHECK[@]}" \
+    || fail "The published text names a location on this machine. Fix the lines above."
+fi
 
 # ── Create ─────────────────────────────────────────────────────
 # --fill supplies the title and body; an explicit --title or --body-file wins.

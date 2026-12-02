@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -222,7 +230,7 @@ describe('scripts/pr', () => {
     expect(t.onOrigin('feat/child')).toBe(git(t.repo, 'rev-parse', 'HEAD'));
   });
 
-  it('refuses a commit subject that gh --fill publishes as the title', () => {
+  it('refuses a commit subject before it pushes, so a dirty commit stays local', () => {
     const t = setup();
     commit(t.repo, 'feat: see /workspaces/studiq/x');
 
@@ -232,6 +240,49 @@ describe('scripts/pr', () => {
     expect(result.stderr).toContain('commit ');
     expect(result.stderr).toContain('/workspaces/');
     expect(created(t.calls())).toEqual([]);
+    expect(t.onOrigin('feat/child')).toBe('');
+  });
+
+  it('refuses a dirty commit even when the branch has an open pull request', () => {
+    const t = setup();
+    commit(t.repo, 'feat: see /workspaces/studiq/x');
+
+    const result = t.run([], { env: { GH_OPEN_PR: OPEN_PR_URL } });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).not.toContain(OPEN_PR_URL);
+    expect(t.onOrigin('feat/child')).toBe('');
+  });
+
+  it('fails when bun is not installed, instead of publishing unchecked', () => {
+    const t = setup();
+    const path = (t.env.PATH ?? '')
+      .split(':')
+      .filter((dir) => !existsSync(join(dir, 'bun')))
+      .join(':');
+
+    const result = t.run([], { env: { PATH: path } });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('bun is not installed');
+    expect(t.onOrigin('feat/child')).toBe('');
+  });
+
+  it('fails when the guard is not next to it', () => {
+    const t = setup();
+    const solo = join(t.parent, 'solo');
+    mkdirSync(solo);
+    copyFileSync(PR_SCRIPT, join(solo, 'pr'));
+
+    const result = spawnSync('bash', [join(solo, 'pr')], {
+      cwd: t.repo,
+      encoding: 'utf8',
+      env: t.env,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('The published-text check cannot run.');
+    expect(t.onOrigin('feat/child')).toBe('');
   });
 
   it('refuses a title that names a path on this machine', () => {
