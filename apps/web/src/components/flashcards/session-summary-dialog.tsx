@@ -15,6 +15,7 @@ import {
 } from '@studiq/ui';
 import { ArrowLeft, CheckCircle2, RotateCcw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { type MissedCard, SessionMissedCards } from '@/components/flashcards/session-missed-cards';
 
 interface SessionSummaryData {
   cardsStudied: number;
@@ -27,6 +28,8 @@ interface SessionSummaryDialogProps {
   data: SessionSummaryData;
   /** The session ended because the queue has no cards left — nothing can be re-run. */
   queueExhausted?: boolean;
+  /** Given for a review session only: a cram round keeps no list of misses. */
+  missed?: { cards: MissedCard[]; onCram: () => void };
   onPracticeAgain?: () => void;
   onBackToSetup: () => void;
 }
@@ -43,6 +46,7 @@ function isSessionModeKey(value: string): value is SessionModeKey {
 export function SessionSummaryDialog({
   data,
   queueExhausted = false,
+  missed,
   onPracticeAgain,
   onBackToSetup,
 }: SessionSummaryDialogProps) {
@@ -64,7 +68,7 @@ export function SessionSummaryDialog({
 
   return (
     <Dialog open>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
         <DialogHeader className="text-center">
           <DialogTitle className="text-2xl">{t('session_complete_title')}</DialogTitle>
           <DialogDescription>
@@ -105,6 +109,8 @@ export function SessionSummaryDialog({
             <p className="text-xl font-semibold">{cardsPerMinute}</p>
           </div>
         </div>
+
+        {missed && <SessionMissedCards cards={missed.cards} onCram={missed.onCram} />}
 
         {queueExhausted && (
           <Alert className="border-emerald-500/30 bg-emerald-500/5">

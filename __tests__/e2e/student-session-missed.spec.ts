@@ -1,0 +1,66 @@
+import type { Page } from '@playwright/test';
+import { expect, signIn, test } from '#test/e2e/fixtures/tenant';
+import { t } from '#test/e2e/utils';
+import { json } from '#test/helpers/json';
+
+/**
+ * The summary of a review session lists the missed cards and crams only those (#1350). A cram
+ * must not move the schedule that the review wrote.
+ */
+
+async function createDeck(page: Page, count: number) {
+  const deck = await page.request.post('/api/v1/flashcards/decks', {
+    data: { name: 'Missed cards' },
+  });
+  expect(deck.ok(), await deck.text()).toBe(true);
+  const { id } = (await json<{ data: { id: string } }>(deck)).data;
+  for (let index = 1; index <= count; index++) {
+    const card = await page.request.post('/api/v1/flashcards', {
+      data: { deckId: id, front: `missed front ${index}`, back: `missed back ${index}` },
+    });
+    expect(card.ok(), await card.text()).toBe(true);
+  }
+  return id;
+}
+
+/** Flips the card on screen, rates it with the key, and answers its front. */
+async function rate(page: Page, key: string) {
+  const front = page.getByText(/missed front \d/).first();
+  await expect(front).toBeVisible();
+  const text = (await front.innerText()).trim();
+  await page.keyboard.press('Space');
+  await expect(page.getByText(text.replace('front', 'back'))).toBeVisible();
+  await page.keyboard.press(key);
+  await expect(page.getByText(text.replace('front', 'back'))).toBeHidden();
+  return text;
+}
+
+async function schedule(page: Page, deckId: string) {
+  const response = await page.request.get(`/api/v1/flashcards/practice/prepare?deckIds=${deckId}`);
+  const cards = (await json<{ data: Array<{ id: string; reviewState: unknown }> }>(response)).data;
+  return cards.toSorted((a, b) => a.id.localeCompare(b.id)).map((c) => [c.id, c.reviewState]);
+}
+
+test('the summary lists the two missed cards and crams only those', async ({ page }) => {
+  await signIn(page, 'student');
+  const deckId = await createDeck(page, 5);
+  await page.goto(`/app/study/session/new?deckId=${deckId}`);
+
+  const missed = [await rate(page, '1'), await rate(page, '1')];
+  for (let index = 0; index < 3; index++) await rate(page, '3');
+
+  const summary = page.getByRole('dialog');
+  await summary.getByText('Missed (2)').or(summary.getByText('Błędne (2)')).click();
+  await expect(summary.getByRole('listitem')).toHaveCount(2);
+  for (const front of missed) await expect(summary.getByText(front)).toBeVisible();
+
+  const before = await schedule(page, deckId);
+  await summary.getByRole('button', { name: /Cram these 2 now|Wkuj teraz 2 karty/ }).click();
+
+  const crammed = [await rate(page, '3'), await rate(page, '3')];
+  expect(crammed.toSorted()).toEqual(missed.toSorted());
+  await expect(
+    summary.getByText(t('AppFlashcardSessionPage.session_complete_title')),
+  ).toBeVisible();
+  expect(await schedule(page, deckId)).toEqual(before);
+});
