@@ -3,6 +3,7 @@ import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { warn } from '@studiq/server/lib/log';
 import { accessibleFilter, buildQueryFilter, Permission } from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
+import { pickDefined } from '@studiq/server/lib/query-list';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
 import { type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -318,7 +319,10 @@ export class FlashcardPracticeService {
     });
   }
 
-  /** The student's own study settings; today only the daily review goal (0 = off). */
+  /**
+   * The student's own study settings: the daily review goal (0 = off) and the new cards per day
+   * (0 = paused). Only the fields in `input` change.
+   */
   async updateSettings(
     ctx: RequestContext,
     input: UpdateStudySettingsInput,
@@ -329,7 +333,12 @@ export class FlashcardPracticeService {
     const supabase = await this.clientFactory();
     const { error } = await supabase
       .from('user_study_settings')
-      .update({ daily_review_goal: input.dailyReviewGoal })
+      .update(
+        pickDefined({
+          daily_review_goal: input.dailyReviewGoal,
+          new_cards_per_day: input.newCardsPerDay,
+        }),
+      )
       .eq('user_id', ctx.userId);
     if (error) return toDbFailure(error);
 

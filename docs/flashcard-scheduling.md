@@ -85,6 +85,13 @@ Learning steps are per-user data: the array length is the step count
 path reads it to limit a session, only to return it to the client
 (`flashcard-practice.service.ts:316`).
 
+`new_cards_per_day` is the one scheduling setting a student changes: 0 to 500, where 0
+pauses new cards. The student sets it in the daily study settings card on the Learn page, with
+`PUT /api/v1/flashcards/practice/settings` (#1352). The body names `dailyReviewGoal`,
+`newCardsPerDay` or both, and a field that is not in the body does not change. The remaining
+budget of the day is `max(0, new_cards_per_day - new_cards_introduced)`, so a limit that drops
+below the number of cards introduced today leaves 0 and undoes nothing.
+
 **Fuzz.** `getFuzzRangeDays` returns 0 below 3 days, and otherwise
 `max(1, min(round(interval × 0.05), 3))` (`flashcard-spaced-repetition.service.ts:24-27`):
 ±1 day at 3–29 days, ±2 at 30–49, ±3 from 50. It applies only to a `review` write
