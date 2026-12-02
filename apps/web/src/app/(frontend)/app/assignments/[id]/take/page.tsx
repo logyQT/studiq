@@ -1,7 +1,7 @@
 'use client';
 
 import { Button, Label, RadioGroup, RadioGroupItem, Textarea } from '@studiq/ui';
-import { Check, Clock, ImagePlus, Upload } from 'lucide-react';
+import { Clock, ImagePlus, Upload } from 'lucide-react';
 import Image from 'next/image';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { SubmitConfirmDialog } from '@/components/assignments/submit-confirm-dialog';
 import { BackLink } from '@/components/shared/back-link';
+import { PrevNext } from '@/components/shared/prev-next';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { useQuizDraftAutosave } from '@/hooks/use-quiz-draft-autosave';
@@ -258,6 +259,12 @@ export default function TakeAssignmentPage() {
   const isMcq = question.type === 'mcq' || question.type === 'true_false';
   const isOpen = question.type === 'open';
   const progress = `${currentIndex + 1} / ${attempt.questions.length}`;
+  const submitLabel =
+    currentIndex === attempt.questions.length - 1
+      ? submitting
+        ? t('submitting')
+        : t('submit')
+      : undefined;
 
   const remainingSeconds = remainingMs !== null ? Math.floor(remainingMs / 1000) : null;
   const minutesLeft = remainingSeconds !== null ? Math.floor(remainingSeconds / 60) : null;
@@ -382,24 +389,15 @@ export default function TakeAssignmentPage() {
         )}
       </div>
 
-      <div className="flex justify-between">
-        <Button
-          variant="outline"
-          onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-          disabled={currentIndex === 0}
-        >
-          {t('previous')}
-        </Button>
-
-        {currentIndex < attempt.questions.length - 1 ? (
-          <Button onClick={() => setCurrentIndex((i) => i + 1)}>{t('next')}</Button>
-        ) : (
-          <Button onClick={() => setConfirmOpen(true)} disabled={submitting}>
-            <Check className="w-4 h-4 mr-1" />
-            {submitting ? t('submitting') : t('submit')}
-          </Button>
-        )}
-      </div>
+      <PrevNext
+        onPrevious={() => setCurrentIndex((i) => Math.max(0, i - 1))}
+        onNext={() => setCurrentIndex((i) => i + 1)}
+        onSubmit={() => setConfirmOpen(true)}
+        submitLabel={submitLabel}
+        submitIcon="check"
+        disablePrevious={currentIndex === 0}
+        disabled={submitting}
+      />
 
       <SubmitConfirmDialog
         open={confirmOpen}

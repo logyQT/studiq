@@ -1,6 +1,8 @@
 {
   "Common": {
     "common_back": "Wróć",
+    "common_previous": "Wstecz",
+    "common_next": "Dalej",
     "common_loading": "Ładowanie...",
     "common_cancel": "Anuluj",
     "common_create": "Utwórz",
@@ -3476,8 +3478,6 @@
     "upload_photo": "Prześlij zdjęcie",
     "photo_attached": "Dodano zdjęcie: {name}",
     "attached_photos": "Dodane zdjęcia",
-    "previous": "Poprzednie",
-    "next": "Następne",
     "submitting": "Wysyłanie...",
     "submit": "Wyślij",
     "submit_failed": "Nie udało się wysłać odpowiedzi. Spróbuj ponownie.",
@@ -3513,8 +3513,6 @@
     "save_failed": "Nie udało się zapisać postępu",
     "submit_failed": "Nie udało się przesłać testu",
     "question_of": "Pytanie {current} z {total}",
-    "previous": "Poprzednie",
-    "next": "Następne",
     "submit": "Zakończ test",
     "submitting": "Wysyłanie…",
     "answer_placeholder": "Wpisz swoją odpowiedź…",
