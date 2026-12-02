@@ -1,10 +1,12 @@
 import type { RequestContext } from '@studiq/authz';
 import { accessibleFilter, Permission } from '@studiq/server/lib/authz';
+import { recordExposure } from '@studiq/server/lib/exposure-ledger';
 import { wrapService } from '@studiq/server/lib/observability';
 import { applyAccessFilter } from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
 import {
   canReadQuestionKey,
+  carriesAnswerKey,
   readQuestionKeys,
   type QuestionKeyResource,
   withAnswerKey,
@@ -19,9 +21,12 @@ import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { assertTopicsLinkable } from '@studiq/server/lib/topic-access';
+import { replaceTopicLinks } from '@studiq/server/lib/topic-links';
 import type {
   CreateQuestionInput,
   QuestionListQuery,
+  StudyReveal,
+  StudyRevealInput,
   UpdateQuestionInput,
 } from '@studiq/server/models/question.model';
 import { limitsResolver } from '@studiq/server/services/limits';
@@ -323,6 +328,61 @@ export class QuestionService {
   }
 
   /**
+   * The study sheet's reveal (#1175, R8): the explanation of a choice item, the model answer of an
+   * open item, and — only when asked for — the correct option ids.
+   *
+   * The item is loaded through the caller's own client first, so RLS decides what is readable and
+   * the service-role key reader only ever sees an id that read already proved. A sealed item
+   * answers `404` exactly like a missing one (R14/R19): the refusal must not tell a learner that
+   * the item is on their assessment.
+   */
+  async studyReveal(
+    id: string,
+    input: StudyRevealInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<StudyReveal>> {
+    const supabase = await this.clientFactory();
+
+    const { data: question, error } = await supabase
+      .from('questions')
+      .select('id, type, created_by, organization_id')
+      .eq('id', id)
+      .neq('status', 'deleted')
+      .maybeSingle();
+    if (error) return toDbFailure(error);
+    if (!question) return failure('NOT_FOUND');
+
+    const seal = await sealFor(ctx);
+    if (isFailure(seal)) return seal;
+    if (seal.data.ids.has(question.id)) return failure('NOT_FOUND');
+
+    const key = (await readQuestionKeys([question.id])).get(question.id);
+    const reveal: StudyReveal = {
+      type: question.type,
+      explanation: key?.explanation ?? null,
+      modelAnswer: key?.modelAnswer ?? null,
+      correctOptionIds: input.includeKey === true ? (key?.correctOptionIds ?? []) : [],
+    };
+
+    // R8: the event stands for a key render, not for opening a sheet. Only what this response
+    // actually returns counts, so an empty explanation (or a key not asked for yet) burns nothing.
+    // A caller who already holds the key — the item's author, or staff whose `question_bank.update`
+    // scope reaches it — is not a student seeing it for the first time, so their reveal records
+    // nothing either.
+    const rendersKey = carriesAnswerKey({
+      explanation: reveal.explanation,
+      modelAnswer: reveal.modelAnswer,
+      correctOptionIds: reveal.correctOptionIds,
+    });
+    if (rendersKey && !canReadQuestionKey(ctx, question)) {
+      const exposure = await recordExposure({ studentId: ctx.userId, questionIds: [question.id] });
+      if (isFailure(exposure)) return exposure;
+    }
+
+    return success(reveal);
+  }
+
+  /**
    * The exposure ledger of one item (#1172, R8): which students the system showed its key or
    * explanation to, when, and which classes they shared with the run — plus the pre-exposed count.
    *
@@ -475,16 +535,16 @@ export class QuestionService {
     if (!question || (Array.isArray(question) && question.length === 0))
       return failure('FORBIDDEN');
     if (data.answers) {
-      await supabase.from('question_options').delete().eq('question_id', id);
-      if (data.answers.length > 0) {
-        const answersToInsert = data.answers.map((a) => ({
-          question_id: id,
+      // One function, one transaction: a failed write keeps the old options (#1647).
+      const { error: optionsError } = await supabase.rpc('replace_question_options', {
+        p_question_id: id,
+        p_options: data.answers.map((a) => ({
           content: a.content,
           is_correct: a.isCorrect,
           order_index: a.orderIndex,
-        }));
-        await supabase.from('question_options').insert(answersToInsert);
-      }
+        })),
+      });
+      if (optionsError) return toDbFailure(optionsError);
     }
 
     if (data.bankId !== undefined) {
@@ -497,14 +557,13 @@ export class QuestionService {
     }
 
     if (data.topicIds !== undefined) {
-      await supabase.from('question_topic_assignments').delete().eq('question_id', id);
-      if (data.topicIds.length > 0) {
-        const topicAssignments = data.topicIds.map((topicId) => ({
-          question_id: id,
-          topic_id: topicId,
-        }));
-        await supabase.from('question_topic_assignments').insert(topicAssignments);
-      }
+      const topicLinksFailed = await replaceTopicLinks(
+        supabase,
+        'question_topic_assignments',
+        [id],
+        data.topicIds,
+      );
+      if (topicLinksFailed) return topicLinksFailed;
     }
 
     return this.getById(id, ctx);

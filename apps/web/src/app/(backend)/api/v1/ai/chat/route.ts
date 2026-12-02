@@ -10,7 +10,7 @@ import { generateFlashcardsTool } from '@studiq/server/agents/tools/generic/gene
 import { generateNotesTool } from '@studiq/server/agents/tools/generic/generate-notes.tool';
 import { generateQuestionsTool } from '@studiq/server/agents/tools/generic/generate-questions.tool';
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
-import { chatModel, providerName, reasoningEffort } from '@studiq/server/ai/model';
+import { chatModel, providerName, reasoningEffort, toSessionId } from '@studiq/server/ai/model';
 import {
   commandInstruction,
   commandOfLastMessage,
@@ -21,6 +21,7 @@ import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { requireEntitlement } from '@studiq/server/lib/entitlements';
 import { AppError } from '@studiq/server/lib/errors';
 import { toNextResponse } from '@studiq/server/lib/http-utils';
+import { warn } from '@studiq/server/lib/log';
 import { createRateLimiter } from '@studiq/server/lib/rate-limiter';
 import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { withAuth } from '@studiq/server/lib/with-auth';
@@ -94,6 +95,12 @@ export async function POST(req: NextRequest) {
 
     const usage = await limitsResolver.getUsage(ctx, AI_TOKENS_LIMIT_KEY);
     if (usage.limit !== -1 && usage.current >= usage.limit) {
+      throw new AppError('USAGE_LIMIT_EXCEEDED');
+    }
+    // The licence's own day (#1650): rotating members through one paid seat must
+    // not multiply its allowance. The gate runs before the stream, so a refusal
+    // writes nothing.
+    if (usage.pool && usage.pool.dailyLimit !== -1 && usage.pool.used >= usage.pool.dailyLimit) {
       throw new AppError('USAGE_LIMIT_EXCEEDED');
     }
 
@@ -177,6 +184,16 @@ ${commandInstruction(command)}`
 
       onStepFinish: (step) => {
         const usage = partialObject(step.usage);
+        // Per step: the turn total hides a missing step, because it adds up the others.
+        if (usage.inputTokens === undefined || usage.outputTokens === undefined) {
+          warn('POST /api/v1/ai/chat: a model step reported no token usage', {
+            // The client supplies this id, so it never reaches the log as it is.
+            conversationId: toSessionId(conversationId),
+            provider: providerName,
+            stepNumber: step.stepNumber,
+            finishReason: step.finishReason,
+          });
+        }
         const toolCalls = partialList(step.toolCalls);
         if (toolCalls.length) {
           for (const tc of toolCalls) {

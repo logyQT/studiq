@@ -14,7 +14,9 @@ import { AiChatInput } from '@/components/ai/ai-chat-input';
 import { AiChatLockedState } from '@/components/ai/ai-chat-locked-state';
 import { ChatErrorAlert } from '@/components/ai/chat-error-alert';
 import { ChatHistory } from '@/components/ai/chat-history';
+import { aiGenerationStatus } from '@/lib/ai-generation-status';
 import { materialErrorKey } from '@/lib/ai-material';
+import { greetingName } from '@/lib/greeting-name';
 import type { DeckTarget } from '@/components/ai/flashcard-block';
 import { UsageBadge } from '@/components/ai/usage-badge';
 import { useAuth } from '@/components/providers/AuthProvider';
@@ -79,6 +81,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
   const { containerRef: scrollRef, handleScroll, isAtBottom, scrollToBottom } = useScrollToBottom();
 
   const isActive = messages.length > 0 || isStreaming;
+  const generationStatus = aiGenerationStatus(messages, isStreaming);
 
   const validDeckId = deckId && UUID_RE.test(deckId) ? deckId : undefined;
   // `/me/plan` is the one read that says whether the effective limit comes from
@@ -117,8 +120,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
 
   // `user_metadata` is an untyped Supabase map; `name` must be narrowed.
   const rawName: unknown = user?.user_metadata.name;
-  const firstName =
-    (typeof rawName === 'string' ? rawName.split(' ')[0] : undefined) ?? user?.email?.split('@')[0];
+  const userName = typeof rawName === 'string' ? greetingName(rawName) : user?.email?.split('@')[0];
 
   // The URL is the single source of truth for the target, so a same-route
   // replace keeps the chat state and restores correctly on back/forward.
@@ -218,7 +220,12 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
         <div className="relative flex-1 min-h-0">
           <div ref={scrollRef} className="absolute inset-0 overflow-y-auto" onScroll={handleScroll}>
             <div className="mx-auto max-w-3xl px-4 py-6">
-              <ChatHistory messages={messages} onAnswer={handleAnswer} deckTarget={deckTarget} />
+              <ChatHistory
+                messages={messages}
+                onAnswer={handleAnswer}
+                deckTarget={deckTarget}
+                status={generationStatus}
+              />
               <div className="pt-4">
                 {hasError && (
                   <div className="mb-2">
@@ -261,7 +268,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
         <div className="flex flex-1 flex-col items-center justify-center">
           <div className="w-full max-w-3xl px-4">
             <AnimatePresence>
-              <AiChatGreeting userName={firstName} onSuggestion={handleSuggestion} />
+              <AiChatGreeting userName={userName} onSuggestion={handleSuggestion} />
             </AnimatePresence>
 
             {hasError && (

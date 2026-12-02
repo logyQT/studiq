@@ -1,6 +1,9 @@
 'use client';
 
+import { Button } from '@studiq/ui';
 import { useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft } from 'lucide-react';
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
@@ -130,6 +133,14 @@ export default function QuizTakingPage() {
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6">
+      <div className="flex items-center justify-between">
+        <h2 className="text-2xl font-bold">{t('title')}</h2>
+        <Button variant="outline" size="sm" asChild>
+          <Link href="/app/study/quiz">
+            <ArrowLeft data-icon="inline-start" /> {t('back')}
+          </Link>
+        </Button>
+      </div>
       <HeldNotice heldCount={attempt.heldCount ?? 0} heldUntil={attempt.heldUntil ?? null} />
       {currentQuestion && (
         <QuizQuestionView

@@ -26,9 +26,11 @@ export const CreateCheckoutSessionSchema = registry.register(
  * `kind: 'pool'` is a seat-pool purchase (#1511): `quantity` is then required
  * and is the number of paid seats. `kind: 'pool_quantity'` is the paid seat
  * increase the mock Checkout form completes (#1511 PR4): it names the pool and
- * the paid count the increase moves to. `kind: 'plan_change'` is the difference
- * an upgrade paid in the simulation (#1610): it names the plan it moved from and
- * the minor units it paid. A plan completion omits all of them.
+ * the paid count the increase moves to. `kind: 'pool_tier'` is a licence-tier
+ * move of a pool (#1511 PR5): it names the pool, the tier it moved from and the
+ * difference it paid. `kind: 'plan_change'` is the difference an upgrade paid in
+ * the simulation (#1610): it names the plan it moved from and the minor units
+ * it paid. A plan completion omits all of them.
  */
 export const MockWebhookEventSchema = registry.register(
   'MockWebhookEventRequest',
@@ -39,7 +41,7 @@ export const MockWebhookEventSchema = registry.register(
       plan_id: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
       user_id: z.string().nonempty({ error: ValidationErrorCode.REQUIRED }),
       org_id: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
-      kind: z.enum(['pool', 'pool_quantity', 'plan_change']).optional(),
+      kind: z.enum(['pool', 'pool_quantity', 'pool_tier', 'plan_change']).optional(),
       quantity: z
         .number({ error: ValidationErrorCode.NUMBER })
         .int({ error: ValidationErrorCode.INTEGER })
@@ -67,6 +69,14 @@ export const MockWebhookEventSchema = registry.register(
         data.kind !== 'pool_quantity' ||
         (data.pool_id !== undefined && data.target_quantity !== undefined),
       { error: ValidationErrorCode.REQUIRED, path: ['target_quantity'] },
+    )
+    .refine(
+      (data) =>
+        data.kind !== 'pool_tier' ||
+        (data.pool_id !== undefined &&
+          data.from_plan_id !== undefined &&
+          data.amount !== undefined),
+      { error: ValidationErrorCode.REQUIRED, path: ['pool_id'] },
     )
     .refine((data) => data.kind !== 'plan_change' || data.from_plan_id !== undefined, {
       error: ValidationErrorCode.REQUIRED,

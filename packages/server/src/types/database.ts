@@ -2100,6 +2100,33 @@ export type Database = {
           },
         ];
       };
+      seat_pool_daily_activity: {
+        Row: {
+          date: string;
+          pool_id: string;
+          tokens: number;
+        };
+        ComputedFields: never;
+        Insert: {
+          date: string;
+          pool_id: string;
+          tokens?: number;
+        };
+        Update: {
+          date?: string;
+          pool_id?: string;
+          tokens?: number;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'seat_pool_daily_activity_pool_id_fkey';
+            columns: ['pool_id'];
+            isOneToOne: false;
+            referencedRelation: 'org_seat_pools';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       stripe_prices: {
         Row: {
           active: boolean;
@@ -2708,7 +2735,6 @@ export type Database = {
       actor_may_assign_org_role: { Args: { p_actor: string; p_role_id: string }; Returns: boolean };
       admin_daily_stats: { Args: { p_days?: number }; Returns: Json };
       admin_platform_stats: { Args: Record<PropertyKey, never>; Returns: Json };
-      assign_plan_to_org: { Args: { p_org_id: string; p_plan_key: string }; Returns: undefined };
       apply_entitlement_fenced: {
         Args: {
           p_event_created: number;
@@ -2729,6 +2755,18 @@ export type Database = {
         };
         Returns: boolean;
       };
+      apply_seat_pool_tier: {
+        Args: {
+          p_expected_generation: number;
+          p_pool_id: string;
+          p_subscription_id: string;
+          p_target_plan_key: string;
+          p_target_price_id: string;
+          p_total: number;
+        };
+        Returns: string;
+      };
+      assign_plan_to_org: { Args: { p_org_id: string; p_plan_key: string }; Returns: undefined };
       bulk_create_flashcards: {
         Args: {
           p_cards: Json;
@@ -2949,8 +2987,18 @@ export type Database = {
           question_count: number;
         }[];
       };
+      replace_question_options: {
+        Args: { p_options: Json; p_question_id: string };
+        Returns: undefined;
+      };
       reserve_ai_tokens: {
-        Args: { p_day: string; p_input_tokens: number; p_limit: number; p_output_tokens: number };
+        Args: {
+          p_day: string;
+          p_input_tokens: number;
+          p_limit: number;
+          p_org_id: string | null;
+          p_output_tokens: number;
+        };
         Returns: {
           accepted: boolean;
           input_total: number;
@@ -2972,6 +3020,7 @@ export type Database = {
           table_name: string;
         }[];
       };
+      rls_caller_answered_question: { Args: { p_question_id: string }; Returns: boolean };
       rls_caller_can_assign_org_role: { Args: { p_role_id: string }; Returns: boolean };
       rls_caller_can_read_assignment_items: { Args: { p_assignment_id: string }; Returns: boolean };
       rls_caller_can_read_assignment_targets: {
@@ -3024,14 +3073,17 @@ export type Database = {
           rank: number;
         }[];
       };
+      seat_pool_token_usage: {
+        Args: { p_livemode: boolean; p_org_id: string };
+        Returns: {
+          daily_limit: number;
+          pool_id: string;
+          used: number;
+        }[];
+      };
       seed_system_role_permissions: { Args: { p_org_id: string }; Returns: undefined };
       set_seat_pool_pending_quantity: {
-        Args: {
-          p_at: string;
-          p_pool_id: string;
-          p_quantity: number;
-          p_subscription_id: string;
-        };
+        Args: { p_at: string; p_pool_id: string; p_quantity: number; p_subscription_id: string };
         Returns: string;
       };
       submit_quiz_attempt: {

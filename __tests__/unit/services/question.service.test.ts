@@ -2,6 +2,7 @@ import { AccountType, type RequestContext } from '@studiq/authz';
 import { QuestionService } from '@studiq/server/services/question.service';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
+import { linkTable } from '#test/helpers/topic-link-table';
 import { firstCall } from '#test/mocks/recorded';
 import { readQuestionKeys } from '@studiq/server/lib/question-keys';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
@@ -26,6 +27,14 @@ const keyAccess = vi.hoisted(() => ({
     string,
     { explanation: string | null; modelAnswer: string | null; correctOptionIds: string[] }
   >(),
+}));
+
+/** The exposure write (#1175): the reveal's only side effect, asserted per test. */
+const exposure = vi.hoisted(() => ({
+  recordExposure: vi.fn().mockResolvedValue({ success: true, data: 1 }),
+}));
+vi.mock('@studiq/server/lib/exposure-ledger', () => ({
+  recordExposure: exposure.recordExposure,
 }));
 vi.mock('@studiq/server/lib/question-keys', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@studiq/server/lib/question-keys')>()),
@@ -59,10 +68,13 @@ vi.mock('@studiq/server/services/limits', () => ({
  */
 const sealState = vi.hoisted(() => ({
   seal: { ids: new Set<string>(), bankId: new Map<string, string | null>(), closesAt: new Map() },
+  failure: null as null | { success: false; error: 'INTERNAL_SERVER' },
 }));
 vi.mock('@studiq/server/lib/question-seal', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@studiq/server/lib/question-seal')>()),
-  sealFor: vi.fn(() => Promise.resolve({ success: true, data: sealState.seal })),
+  sealFor: vi.fn(() =>
+    Promise.resolve(sealState.failure ?? { success: true, data: sealState.seal }),
+  ),
 }));
 
 type QueryResult = { data: unknown; error: unknown; count?: number };
@@ -131,10 +143,13 @@ describe('QuestionService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
+    keyAccess.canReadQuestionKey.mockReset();
+    keyAccess.canReadQuestionKey.mockReturnValue(false);
     keyAccess.byId.clear();
     sealState.seal.ids = new Set();
     sealState.seal.bankId = new Map();
     sealState.seal.closesAt = new Map();
+    sealState.failure = null;
   });
 
   describe('sealed items', () => {
@@ -631,17 +646,49 @@ describe('QuestionService', () => {
       expect(writes.insert).not.toHaveBeenCalled();
     });
 
+    /** The stored item, the topics the caller can read, and a link table that holds `links`. */
+    function routeQuestionLinks(links: string[], readable: string[] = []) {
+      const store = linkTable('question_id', links);
+      const row = { id: 'q-1', question_answers: [], question_topic_assignments: [] };
+      const stored = chain(CURRENT);
+      const written = chain(row);
+      let questionReads = 0;
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'question_topic_assignments') return store.table();
+        if (table === 'topics') return chain(readable.map((id) => ({ id })));
+        questionReads += 1;
+        return questionReads === 1 ? stored : written;
+      });
+      return store;
+    }
+
     it('keeps an unreadable topic that the question already has (#1541)', async () => {
-      const writes = chain({ id: 'q-1', question_answers: [], question_topic_assignments: [] });
-      mock.from.mockReturnValueOnce(chain(CURRENT));
-      mock.from.mockReturnValueOnce(chain([]));
-      mock.from.mockReturnValueOnce(chain([{ question_id: 'q-1', topic_id: 't-x' }]));
-      mock.from.mockReturnValue(writes);
+      const store = routeQuestionLinks(['q-1:t-x']);
 
       const result = await service.update('q-1', { topicIds: ['t-x'] }, ctx);
 
       expect(result.success).toBe(true);
-      expect(writes.insert).toHaveBeenCalledWith([{ question_id: 'q-1', topic_id: 't-x' }]);
+      expect(store.pairs()).toEqual(['q-1:t-x']);
+      expect(store.inserted()).toEqual([]);
+    });
+
+    it('replaces the topic links of the question', async () => {
+      const store = routeQuestionLinks(['q-1:t-old', 'q-2:t-old'], ['t-1']);
+
+      const result = await service.update('q-1', { topicIds: ['t-1'] }, ctx);
+
+      expect(result.success).toBe(true);
+      expect(store.pairs()).toEqual(['q-1:t-1', 'q-2:t-old']);
+    });
+
+    it('fails the update and keeps the topic links when the new ones cannot be written', async () => {
+      const store = routeQuestionLinks(['q-1:t-old'], ['t-1']);
+      store.fail('insert');
+
+      const result = await service.update('q-1', { topicIds: ['t-1'] }, ctx);
+
+      expect(result).toMatchObject({ success: false, error: 'INTERNAL_SERVER' });
+      expect(store.pairs()).toEqual(['q-1:t-old']);
     });
 
     it('returns FORBIDDEN when question not owned by user', async () => {
@@ -655,12 +702,9 @@ describe('QuestionService', () => {
 
     it('clears options when converting a question to open', async () => {
       const updated = { id: 'q-1', content: 'Updated', type: 'open' };
-      const optionsChain = chain(null);
-
+      mock.rpc.mockResolvedValue({ data: null, error: null });
       mock.from.mockReturnValueOnce(chain(CURRENT));
-      mock.from.mockReturnValueOnce(chain(updated));
-      mock.from.mockReturnValueOnce(optionsChain);
-      mock.from.mockReturnValueOnce(chain(updated));
+      mock.from.mockReturnValue(chain(updated));
 
       const result = await service.update(
         'q-1',
@@ -669,32 +713,77 @@ describe('QuestionService', () => {
       );
 
       expect(result.success).toBe(true);
-      expect(mock.from).toHaveBeenCalledWith('question_options');
-      expect(optionsChain.delete).toHaveBeenCalled();
-      expect(optionsChain.insert).not.toHaveBeenCalled();
+      expect(mock.rpc).toHaveBeenCalledWith('replace_question_options', {
+        p_question_id: 'q-1',
+        p_options: [],
+      });
     });
 
-    it('updates question with answers replacement', async () => {
-      const updated = { id: 'q-1', content: 'Updated' };
-
+    it('replaces the answers with one database function call (#1647)', async () => {
+      const row = chain({ id: 'q-1', content: 'Updated' });
+      mock.rpc.mockResolvedValue({ data: null, error: null });
       mock.from.mockReturnValueOnce(chain(CURRENT));
-      mock.from.mockReturnValueOnce(chain(updated));
-      mock.from.mockReturnValueOnce(chain(null));
-      mock.from.mockReturnValueOnce(chain(null));
-      mock.from.mockReturnValueOnce(chain(updated));
+      mock.from.mockReturnValue(row);
+
+      const result = await service.update(
+        'q-1',
+        {
+          content: 'Updated',
+          answers: [
+            { content: 'A1', isCorrect: true, orderIndex: 0 },
+            { content: 'A2', isCorrect: false, orderIndex: 1 },
+          ],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(mock.rpc.mock.calls).toEqual([
+        [
+          'replace_question_options',
+          {
+            p_question_id: 'q-1',
+            p_options: [
+              { content: 'A1', is_correct: true, order_index: 0 },
+              { content: 'A2', is_correct: false, order_index: 1 },
+            ],
+          },
+        ],
+      ]);
+      // A delete or an insert of its own would run outside the transaction of the function.
+      expect(row.delete).not.toHaveBeenCalled();
+      expect(row.insert).not.toHaveBeenCalled();
+    });
+
+    it('fails the update and writes nothing more when the replacement fails (#1647)', async () => {
+      mock.rpc.mockResolvedValue({ data: null, error: { code: 'XX000', message: 'refused' } });
+      mock.from.mockReturnValueOnce(chain(CURRENT));
+      mock.from.mockReturnValue(chain({ id: 'q-1' }));
 
       const result = await service.update(
         'q-1',
         {
           content: 'Updated',
           answers: [{ content: 'A1', isCorrect: true, orderIndex: 0 }],
+          bankId: 'bank-1',
         },
         ctx,
       );
 
+      expect(result).toMatchObject({ success: false, error: 'INTERNAL_SERVER' });
+      // The stored item and the column update: no bank move and no read after the failure.
+      expect(mock.from).toHaveBeenCalledTimes(2);
+    });
+
+    it('leaves the answers alone when the patch has none (#1647)', async () => {
+      mock.rpc.mockResolvedValue({ data: null, error: null });
+      mock.from.mockReturnValueOnce(chain(CURRENT));
+      mock.from.mockReturnValue(chain({ id: 'q-1', content: 'Updated' }));
+
+      const result = await service.update('q-1', { content: 'Updated' }, ctx);
+
       expect(result.success).toBe(true);
-      expect(result.data).toBeDefined();
-      expect(mock.from).toHaveBeenCalledWith('question_options');
+      expect(mock.rpc).not.toHaveBeenCalled();
     });
 
     it('does not filter by organization_id when there is no active org (#148)', async () => {
@@ -806,6 +895,151 @@ describe('QuestionService', () => {
       });
       // The ids come from the row the caller was authorized to read, never from the request.
       expect(readQuestionKeys).toHaveBeenCalledWith(['q-1']);
+    });
+  });
+
+  describe('studyReveal (#1175)', () => {
+    const item = {
+      id: 'q-1',
+      type: 'mcq',
+      status: 'open',
+      created_by: ctx.userId,
+      organization_id: null,
+    };
+
+    it('returns the explanation and no correct option ids by default', async () => {
+      keyAccess.byId.set('q-1', {
+        explanation: 'Because A',
+        modelAnswer: null,
+        correctOptionIds: ['ans-1'],
+      });
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result).toEqual({
+        success: true,
+        data: {
+          type: 'mcq',
+          explanation: 'Because A',
+          modelAnswer: null,
+          correctOptionIds: [],
+        },
+      });
+    });
+
+    it('returns the correct option ids only when includeKey is true', async () => {
+      keyAccess.byId.set('q-1', {
+        explanation: 'Because A',
+        modelAnswer: null,
+        correctOptionIds: ['ans-1', 'ans-3'],
+      });
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', { includeKey: true }, ctx);
+
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data.correctOptionIds).toEqual(['ans-1', 'ans-3']);
+    });
+
+    it('answers a sealed item like a missing one and reads no key', async () => {
+      sealState.seal.ids = new Set(['q-1']);
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(readQuestionKeys).not.toHaveBeenCalled();
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('answers a missing row with NOT_FOUND', async () => {
+      mock.from.mockReturnValueOnce(chain(null));
+
+      const result = await service.studyReveal('q-missing', {}, ctx);
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(readQuestionKeys).not.toHaveBeenCalled();
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('filters a deleted item out of the readable row', async () => {
+      const query = chain(item);
+      mock.from.mockReturnValueOnce(query);
+
+      await service.studyReveal('q-1', {}, ctx);
+
+      expect(query.neq).toHaveBeenCalledWith('status', 'deleted');
+    });
+
+    it('returns a failed seal instead of reading the key', async () => {
+      sealState.failure = { success: false, error: 'INTERNAL_SERVER' };
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+      expect(readQuestionKeys).not.toHaveBeenCalled();
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('returns a failed exposure write instead of a success', async () => {
+      exposure.recordExposure.mockResolvedValueOnce({ success: false, error: 'INTERNAL_SERVER' });
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+      // The key was read, but the caller gets no success without its ledger event.
+      expect(readQuestionKeys).toHaveBeenCalledWith(['q-1']);
+    });
+
+    it('records no exposure when the item carries no explanation, model answer or key', async () => {
+      keyAccess.byId.set('q-1', {
+        explanation: null,
+        modelAnswer: null,
+        correctOptionIds: [],
+      });
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result).toEqual({
+        success: true,
+        data: { type: 'mcq', explanation: null, modelAnswer: null, correctOptionIds: [] },
+      });
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('records no exposure for an empty explanation', async () => {
+      keyAccess.byId.set('q-1', { explanation: '', modelAnswer: '', correctOptionIds: [] });
+      mock.from.mockReturnValueOnce(chain(item));
+
+      await service.studyReveal('q-1', {}, ctx);
+
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('records no exposure when the caller already holds the key', async () => {
+      keyAccess.canReadQuestionKey.mockReturnValue(true);
+      mock.from.mockReturnValueOnce(chain(item));
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result.success).toBe(true);
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('records exactly one exposure event with the item id on a normal reveal', async () => {
+      mock.from.mockReturnValueOnce(chain(item));
+
+      await service.studyReveal('q-1', {}, ctx);
+
+      expect(exposure.recordExposure).toHaveBeenCalledTimes(1);
+      expect(exposure.recordExposure).toHaveBeenCalledWith({
+        studentId: ctx.userId,
+        questionIds: ['q-1'],
+      });
     });
   });
 });

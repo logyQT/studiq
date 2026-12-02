@@ -335,17 +335,21 @@ bun run env:supa status            # human-readable endpoints + service state
 bun run env:supa status --output-format json | jq .env   # the stack's URLs/keys (APP_URL exported)
 ```
 
-For a named stack, set `SUPABASE_STACK` (e.g. `export SUPABASE_STACK=test`) and
-add `--stack "$SUPABASE_STACK"` to `bun run env:supa status|logs`. The stack
+For a named stack, set `SUPABASE_STACK` (e.g. `export SUPABASE_STACK=test`): the
+CLI reads its `--stack` default from that variable, so `bun run env:supa status`
+targets that stack, and a `start`/`stop`/`restart` of it is ownership-checked. The stack
 lifecycle goes through `env:ensure` / `env:down` / `env:reset-db`, which own the
 app-port lease and the build's slot and worktree mutex; the passthrough refuses
 `stop --all` /
 `restart --all`, `destroy`, `db reset`, `migration down`, `storage rm`, and any
 unscoped or foreign stop/restart. Destroying a stack is a manual,
 ownership-checked `bunx supabase stack destroy --stack <name>`; v1 has no
-command for it. Database commands do
-not accept `--stack`; use the `DB_URL` + `--remote` form in the Author and Team
-member workflows (Team Collaboration) below, or `bun run env:reset-db --yes`.
+command for it. A database command takes the same global `--stack` flag and
+targets that stack's local database by default. Commands that also take
+`--remote` accept an explicit target instead: a linked project ref or branch,
+or a database URL (a named local stack's, or a hosted project's). The Author
+workflow (Team Collaboration) below reads the URL first for that case. To drop and re-seed
+this branch's database, use `bun run env:reset-db --yes`.
 
 #### The vault is optional
 
@@ -600,7 +604,7 @@ bun run env:reset-db --yes         # (optional) reloads fresh seed data, this br
 merge that adds migrations cannot leave the database behind the code (#1186). It
 applies a pending file even when its version is older than the newest applied one.
 `env:status` prints `migrations pending N` from the recorded set without opening a
-database connection, and `env:doctor` probes the default stack live. If the
+database connection, and `env:doctor` probes this checkout's stack live. If the
 database records a version with no local file (a branch switch), restore the file
 or drop the history entry with `bun run env:supa migration repair --status reverted
 <version>`. With nothing pending, `env:ensure` warns and still succeeds (exit 0);
@@ -652,7 +656,7 @@ Run the deterministic gates locally before pushing: `bun run lint`,
 | `bun run env:supa status`               | This stack's URLs, keys and service state                                        |
 | `bun run env:supa db diff -f <name>`    | Generate migration from current changes                                          |
 | `bun run env:supa migration new <name>` | Create an empty migration manually                                               |
-| `bun run env:supa db push`              | Push migrations to the **default** stack (named stack: see Team member workflow) |
+| `bun run env:supa db push`              | Push migrations to this checkout's stack (named stack: see Team member workflow) |
 | `bun run env:dev`                       | Human-only web `next dev` HMR; agents use build+serve                            |
 | `bun run dev:web`                       | Raw web dev server (human-only shortcut, no env handling)                        |
 | `bun run dev:admin`                     | `apps/admin` HMR on `127.0.0.1:4000` (human-only; no `env` equivalent)           |
@@ -667,13 +671,17 @@ Run the deterministic gates locally before pushing: `bun run lint`,
 | `scripts/pr`                            | Push the current branch and open its PR via `gh`                                 |
 | `scripts/spin <branch>`                 | Create worktree + branch for isolated work                                       |
 
-> `bun run env:supa status|list|db …` targets this branch's **default** stack
-> because `supabase/config.toml` enables `[experimental] stack = true`.
-> For a named stack, set `SUPABASE_STACK` (e.g. `export SUPABASE_STACK=test`)
-> and add `--stack "$SUPABASE_STACK"` to `status`/`list`/`logs`, or to a
-> `start`/`stop` of a stack this checkout owns; database commands do not take
-> `--stack` — read the URL, append `sslmode=disable` (the same rule as the
-> Team member workflow above), and pass it as a remote target:
+> `bun run env:supa status|list|db …` targets the stack `SUPABASE_STACK` names,
+> and this branch's **default** stack only when that variable is unset: the CLI
+> reads its `--stack` default from `SUPABASE_STACK`. To target a stack for one
+> command, pass `--stack <name or id>` to `status`/`list`/`logs`, or to a
+> `start`/`stop` of a stack this checkout owns; an explicit `--stack` wins over
+> the variable. A database command takes the same global `--stack` flag and
+> targets that stack's local database by default. Commands that also take
+> `--remote` accept an explicit target instead: a linked project ref or branch,
+> or a database URL (a named local stack's, or a hosted project's). Read the URL
+> first when you use that route, and append `sslmode=disable` (the same rule as
+> the Author workflow above):
 >
 > ```bash
 > DB_URL=$(bun run env:supa status --stack "$SUPABASE_STACK" --output-format json | jq -r .env.DB_URL)
@@ -688,8 +696,11 @@ Run the deterministic gates locally before pushing: `bun run lint`,
 > `env:supa` is a guarded passthrough: `stop --all`/`restart --all`, `destroy`,
 > `db reset`, `migration down`, `storage rm`, and unscoped or foreign
 > stop/restart forms are refused (every stack mutation is refused under
-> `SUPABASE_SHARED=1`). Use `env:ensure` / `env:down` / `env:reset-db`; they own
-> the port lease and the build's slot and worktree mutex.
+> `SUPABASE_SHARED=1`). It resolves the stack from `--stack` or `SUPABASE_STACK`
+> and runs the same ownership check on a `start`, `stop`, `restart` and `db start`;
+> a malformed value or another usage error exits 2, an ownership or lookup refusal
+> exits 6. Use `env:ensure` / `env:down` / `env:reset-db`; they own the port lease
+> and the build's slot and worktree mutex.
 
 ---
 

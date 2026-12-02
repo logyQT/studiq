@@ -95,6 +95,8 @@ export interface SubscriptionMirror {
   /** Display marker of a reduction scheduled for `pendingQuantityAt`. */
   pendingQuantity: number | null;
   pendingQuantityAt: string | null;
+  /** Display marker of a tier move scheduled for `currentPeriodEnd`. */
+  pendingPlanKey: string | null;
   lastEventCreated: number;
   /** Write-order tiebreaker for same-second events. */
   snapshotGeneration: number;
@@ -116,6 +118,8 @@ export type SubscriptionUpsert = Omit<
   // provider snapshot, so a mirror write must leave it in place.
   | 'pendingQuantity'
   | 'pendingQuantityAt'
+  // The same rule for the scheduled tier-move marker.
+  | 'pendingPlanKey'
 > & {
   /** Value written to the row (`max(existing, event.created)`). */
   lastEventCreated: number;
@@ -224,6 +228,12 @@ export interface StripeWebhookRepository {
    * loses the mirror CAS cannot move a pool a newer one owns.
    */
   ensureSeatPool(input: Omit<SeatPoolUpsert, 'total'>): Promise<ServiceResult<{ id: string }>>;
+  /**
+   * The tier the pool row itself holds, or `null` when the row is gone. A tier
+   * move is decided from this and not from the mirror, because the mirror write
+   * that precedes the pool write already names the resolved tier (#1511 PR5).
+   */
+  findSeatPoolPlanKey(poolId: string): Promise<ServiceResult<string | null>>;
   /**
    * End a pool's licence (#1511 PR3, PR4): refuse when a replacement
    * subscription still pays the pool, delete every assignment and set
@@ -348,6 +358,7 @@ function mapSubscription(
     quantity: row.quantity,
     pendingQuantity: row.pending_quantity,
     pendingQuantityAt: row.pending_quantity_at,
+    pendingPlanKey: row.pending_plan_key,
     lastEventCreated: row.last_event_created,
     snapshotGeneration: row.snapshot_generation,
     livemode: row.livemode,
@@ -724,6 +735,22 @@ export class SupabaseStripeWebhookRepository implements StripeWebhookRepository 
     if (raced.error) return toDbFailure(raced.error);
     if (!raced.data) return failure('INTERNAL_SERVER');
     return success({ id: raced.data.id });
+  }
+
+  /**
+   * The tier the pool row itself holds. The caller compares it with the tier
+   * the provider bills, so a rekey that a crash or a lost fence left undone is
+   * never hidden by the mirror write that already names the target.
+   */
+  async findSeatPoolPlanKey(poolId: string): Promise<ServiceResult<string | null>> {
+    const supabase = this.createAdminClient();
+    const { data, error } = await supabase
+      .from('org_seat_pools')
+      .select('plan_key')
+      .eq('id', poolId)
+      .maybeSingle();
+    if (error) return toDbFailure(error);
+    return success(data ? data.plan_key : null);
   }
 
   /**

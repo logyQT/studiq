@@ -18,6 +18,7 @@ type QueryResult = { data: unknown; error: unknown };
 type QueryChain = {
   select: Mock<(...args: unknown[]) => QueryChain>;
   update: Mock<(...args: unknown[]) => QueryChain>;
+  delete: Mock<(...args: unknown[]) => QueryChain>;
   eq: Mock<(...args: unknown[]) => QueryChain>;
   maybeSingle: Mock<(...args: unknown[]) => Promise<QueryResult>>;
   then: Promise<QueryResult>['then'];
@@ -30,6 +31,7 @@ function qb(data: unknown, error: unknown = null) {
   const b: QueryChain = {
     select: vi.fn(() => b),
     update: vi.fn(() => b),
+    delete: vi.fn(() => b),
     eq: vi.fn(() => b),
     maybeSingle: vi.fn().mockResolvedValue({ data: data ?? null, error }),
     then: promise.then.bind(promise),
@@ -53,6 +55,18 @@ function memberRow(overrides: Partial<MemberRow> = {}): MemberRow {
     ...overrides,
   };
 }
+
+const ctx: RequestContext = {
+  userId: 'manager-1',
+  accountType: AccountType.MANAGER,
+  traceId: 'test',
+  url: '',
+  method: 'PUT',
+  activeOrgId: 'org-1',
+  orgRoleId: 'role-manager',
+  groupIds: [],
+  permissionScopes: { 'org.member.manage': 'organization' },
+};
 
 describe('toMemberRows', () => {
   it('maps the profile account_type to the roster row accountType', () => {
@@ -136,18 +150,6 @@ describe('toMemberRows', () => {
 describe('OrganizationMemberService.changeRole — §4.4 assignment gate', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
   let service: OrganizationMemberService;
-  const ctx: RequestContext = {
-    userId: 'manager-1',
-    accountType: AccountType.MANAGER,
-    traceId: 'test',
-    url: '',
-    method: 'PUT',
-    activeOrgId: 'org-1',
-    orgRoleId: 'role-manager',
-    groupIds: [],
-    permissionScopes: { 'org.member.manage': 'organization' },
-  };
-
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
@@ -208,5 +210,36 @@ describe('OrganizationMemberService.changeRole — §4.4 assignment gate', () =>
     expect(result).toEqual({ success: false, error: 'FORBIDDEN' });
     expect(mock.rpc).not.toHaveBeenCalled();
     expect(mock.from).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('OrganizationMemberService.removeMember', () => {
+  let mock: ReturnType<typeof mockSupabaseClient>;
+  let service: OrganizationMemberService;
+
+  beforeEach(() => {
+    mock = mockSupabaseClient();
+    service = new OrganizationMemberService(() => Promise.resolve(mock));
+    // Answers the seat delete, so that a lost guard fails on the result and not on the double.
+    mock.from.mockReturnValue(qb(null));
+  });
+
+  it('answers INTERNAL_SERVER, not NOT_FOUND, when the member delete fails', async () => {
+    mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
+
+    const result = await service.removeMember(ctx, 'member-1');
+
+    expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+    expect(mock.from).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers NOT_FOUND and keeps the seats when the delete matches no member', async () => {
+    mock.from.mockReturnValueOnce(qb([]));
+
+    const result = await service.removeMember(ctx, 'member-unknown');
+
+    expect(result).toEqual({ success: false, error: 'NOT_FOUND' });
+    expect(mock.from).toHaveBeenCalledTimes(1);
+    expect(mock.from).toHaveBeenCalledWith('org_members');
   });
 });

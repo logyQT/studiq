@@ -79,6 +79,12 @@ function isQueueRecord(value: unknown): value is QueueRecord {
   );
 }
 
+// `SECONDS` in bash counts whole clock seconds, so a limit of 2 can end after
+// little more than 1 second. Only a test that expects TIMEOUT uses it. The other
+// tests get a limit that a slow computer does not reach.
+const SHORT_TIMEOUT_SECONDS = 2;
+const DEFAULT_TIMEOUT_SECONDS = 20;
+
 type Verdict = {
   state?: string;
   mergeable?: string;
@@ -96,7 +102,7 @@ describe('scripts/merge-queue.sh', () => {
   function setup(
     verdict: Verdict,
     buckets: Array<{ name: string; bucket: string }>,
-    options: { checksExit?: number } = {},
+    options: { checksExit?: number; timeoutSeconds?: number } = {},
   ) {
     const parent = mkdtempSync(join(tmpdir(), 'merge-queue-test-'));
     tempDirs.push(parent);
@@ -131,7 +137,7 @@ describe('scripts/merge-queue.sh', () => {
       QUEUE_FILE: queueFile,
       STATE_DIR: stateDir,
       POLL_SECONDS: '1',
-      PR_TIMEOUT_SECONDS: '2',
+      PR_TIMEOUT_SECONDS: String(options.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS),
       BASE_BRANCH: 'main',
     };
 
@@ -171,7 +177,9 @@ describe('scripts/merge-queue.sh', () => {
   });
 
   it('does not merge CLEAN while mergeable is CONFLICTING', () => {
-    const t = setup({ mergeable: 'CONFLICTING' }, [{ name: 'checks', bucket: 'pass' }]);
+    const t = setup({ mergeable: 'CONFLICTING' }, [{ name: 'checks', bucket: 'pass' }], {
+      timeoutSeconds: SHORT_TIMEOUT_SECONDS,
+    });
 
     const result = t.run();
 
@@ -193,9 +201,11 @@ describe('scripts/merge-queue.sh', () => {
   });
 
   it('waits out BLOCKED with only pending buckets, then times out', () => {
-    const t = setup({ mergeable: 'UNKNOWN', mergeStateStatus: 'BLOCKED' }, [
-      { name: 'checks', bucket: 'pending' },
-    ]);
+    const t = setup(
+      { mergeable: 'UNKNOWN', mergeStateStatus: 'BLOCKED' },
+      [{ name: 'checks', bucket: 'pending' }],
+      { timeoutSeconds: SHORT_TIMEOUT_SECONDS },
+    );
 
     const result = t.run();
 
@@ -209,6 +219,7 @@ describe('scripts/merge-queue.sh', () => {
   it('keeps waiting BLOCKED when the checks call itself fails', () => {
     const t = setup({ mergeable: 'UNKNOWN', mergeStateStatus: 'BLOCKED' }, [], {
       checksExit: 1,
+      timeoutSeconds: SHORT_TIMEOUT_SECONDS,
     });
 
     const result = t.run();
@@ -239,7 +250,8 @@ describe('scripts/merge-queue.sh', () => {
 
     const result = t.run();
 
-    expect(result.status).toBe(0);
+    // The script output names the reason for a halt.
+    expect(result.status, result.stdout + result.stderr).toBe(0);
     expect(updates(t.calls())).toEqual([['pr', 'update-branch', String(PR), '--rebase']]);
     expect(merges(t.calls())).toHaveLength(1);
     const order = t.calls().map(([a, b]) => `${a} ${b}`);

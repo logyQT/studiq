@@ -40,7 +40,7 @@ const SESSION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
  * token becomes a stable FNV-1a digest — still one id per conversation, but a
  * newline (or a non-ASCII id) can no longer fail the request.
  */
-function toSessionId(raw: string | undefined): string {
+export function toSessionId(raw: string | undefined): string {
   if (!raw) return processSessionId;
   if (SESSION_ID_PATTERN.test(raw)) return raw;
   let hash = 0x811c9dc5;
@@ -72,5 +72,7 @@ export const chatModel = createOpenAICompatible({
   name: provider,
   baseURL,
   apiKey,
+  // Some providers report the usage of a streamed reply only on request (#1213).
+  includeUsage: true,
   fetch: sessionFetch,
 }).chatModel(modelName);

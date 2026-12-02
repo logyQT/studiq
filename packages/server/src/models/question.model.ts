@@ -7,6 +7,7 @@ import { groupsParamSchema } from '@studiq/server/lib/query-list';
 import { QUESTION_SEARCH_MAX_LENGTH } from '@studiq/server/lib/question-search';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
+import type { Database } from '@studiq/server/types/database';
 
 export const QuestionTypeEnum = z.enum(['mcq', 'true_false', 'open']);
 
@@ -134,9 +135,19 @@ export const UpdateQuestionSchema = registry.register(
     ),
 );
 
+/**
+ * Body of `POST /api/v1/questions/:id/reveal`. The key is opt-in: the study sheet asks for the
+ * explanation first and for the correct options only when the student chooses to check (R8).
+ */
+export const StudyRevealSchema = registry.register(
+  'StudyRevealRequest',
+  z.object({ includeKey: z.boolean({ error: ValidationErrorCode.BOOL }).optional() }),
+);
+
 export type QuestionListQuery = z.infer<typeof QuestionListQuerySchema>;
 export type CreateQuestionInput = z.infer<typeof CreateQuestionSchema>;
 export type UpdateQuestionInput = z.infer<typeof UpdateQuestionSchema>;
+export type StudyRevealInput = z.infer<typeof StudyRevealSchema>;
 
 export interface QuestionAnswer {
   id: string;
@@ -160,6 +171,14 @@ export interface Question {
   updated_at: string;
   question_answers: QuestionAnswer[];
   topics?: Array<{ id: string; name: string }>;
+}
+
+/** Answer of `POST /api/v1/questions/:id/reveal` — the key render of the study sheet (R8). */
+export interface StudyReveal {
+  type: Database['public']['Enums']['question_type'];
+  explanation: string | null;
+  modelAnswer: string | null;
+  correctOptionIds: string[];
 }
 
 /** Answer of `GET /api/v1/questions` when `page` is given. */

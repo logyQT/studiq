@@ -40,8 +40,11 @@ interface SeatPool {
 /** Single pool payload (`{ success, data }`). */
 type PoolBody = { success: boolean; data: SeatPool };
 
-/** Pool list payload. */
-type PoolListBody = { success: boolean; data: SeatPool[] };
+/** Pool list payload: the live pools and every tier the org holds a row for. */
+type PoolListBody = {
+  success: boolean;
+  data: { pools: SeatPool[]; heldPlanKeys: string[] };
+};
 
 /** Seat assignment resource — the fields read below. */
 interface SeatAssignment {
@@ -154,13 +157,16 @@ describe(`Seats Integration`, () => {
 
       expect(response.status).toBe(200);
       expect(body.success).toBe(true);
-      expect(body.data).toBeInstanceOf(Array);
-      expect(body.data.length).toBeGreaterThanOrEqual(1);
+      expect(body.data.pools).toBeInstanceOf(Array);
+      expect(body.data.pools.length).toBeGreaterThanOrEqual(1);
 
-      const pool = body.data.find((p) => p.planKey === 'ai_lite');
+      const pool = body.data.pools.find((p) => p.planKey === 'ai_lite');
       expect(pool).toBeDefined();
       expect(pool!.total).toBe(10);
       expect(pool!.assigned).toBe(0);
+      // The read also names every tier the org holds a row for, so the page can
+      // offer a re-buy on a cancelled tier (#1511 PR5 review finding 3).
+      expect(body.data.heldPlanKeys).toContain('ai_lite');
     });
 
     it('returns 403 for non-manager users', async () => {
@@ -460,7 +466,7 @@ describe(`Seats Integration`, () => {
     );
     const response = await getPools(req);
     const body = await json<PoolListBody>(response);
-    return body.data;
+    return body.data.pools;
   };
 
   describe('Seat quantity bounds (#266)', () => {

@@ -8,6 +8,7 @@ import {
   cleanupTeacherAssignments,
   createServiceClient,
   mockUser,
+  seedGroupMembership,
   seedOrgMembership,
 } from '#test/integration/helpers';
 import {
@@ -62,6 +63,9 @@ interface ResultsRow {
 
 interface ResultsPayload {
   attempts: ResultsRow[];
+  notStarted: Array<{ userId: string; email: string | null; groupNames: string[] }>;
+  run_closed: boolean;
+  targeted_count: number;
   auto_graded_item_ids: string[];
 }
 
@@ -94,6 +98,9 @@ describe('Teacher assignment results payload (#1230)', () => {
   let teacher!: BeforeResult;
   let answering!: BeforeResult;
   let silent!: BeforeResult;
+  let absent!: BeforeResult;
+  let coTeacher!: BeforeResult;
+  const groupName = `results-class-${Date.now()}`;
   let assignmentId!: string;
   let questionId!: string;
   let openQuestionId!: string;
@@ -178,6 +185,8 @@ describe('Teacher assignment results payload (#1230)', () => {
     teacher = await before({ role: 'educator', org: true, questions: 2 });
     answering = await before({ role: 'student' });
     silent = await before({ role: 'student' });
+    absent = await before({ role: 'student' });
+    coTeacher = await before({ role: 'educator' });
     if (!teacher.orgId) throw new Error('the teacher fixture has no organisation');
 
     const service = createServiceClient();
@@ -187,13 +196,22 @@ describe('Teacher assignment results payload (#1230)', () => {
       .eq('organization_id', teacher.orgId)
       .eq('name', 'member')
       .single();
-    for (const student of [answering, silent]) {
+    for (const person of [answering, silent, absent, coTeacher]) {
       await seedOrgMembership({
         organizationId: teacher.orgId,
-        userId: student.user.id,
+        userId: person.user.id,
         orgRoleId: asJson<{ id: string }>(memberRole).id,
       });
     }
+
+    const { data: group, error: groupError } = await service
+      .from('groups')
+      .insert({ organization_id: teacher.orgId, name: groupName })
+      .select('id')
+      .single();
+    if (groupError) throw new Error(groupError.message);
+    await seedGroupMembership({ groupId: group.id, userId: coTeacher.user.id, role: 'teacher' });
+    await seedGroupMembership({ groupId: group.id, userId: absent.user.id, role: 'member' });
 
     const questionIds = teacher.created.questions.slice(0, 2);
     questionId = requiredAt(questionIds, 0, 'the choice question');
@@ -247,7 +265,10 @@ describe('Teacher assignment results payload (#1230)', () => {
         {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ studentIds: [answering.user.id, silent.user.id] }),
+          body: JSON.stringify({
+            studentIds: [answering.user.id, silent.user.id, absent.user.id],
+            groupIds: [group.id],
+          }),
         },
         cookie(),
       ).request,
@@ -315,6 +336,27 @@ describe('Teacher assignment results payload (#1230)', () => {
     expect(answer, 'the answer for the graded question is embedded').toBeDefined();
     expect(answer?.teacher_points, 'a submitted answer starts ungraded').toBeNull();
     expect(row?.assignment_answer_images, 'the photo rows travel too').toBeInstanceOf(Array);
+  });
+
+  it('lists the targeted student who has no attempt, and only that one (#1340)', async () => {
+    const payload = await resultsPayload();
+
+    // An attempt with no answers still counts as started.
+    expect(payload.notStarted.map((student) => student.userId)).toEqual([absent.user.id]);
+    expect(payload.notStarted[0]?.email).toBe(absent.user.email);
+    expect(payload.run_closed).toBe(false);
+    expect(payload.targeted_count).toBe(3);
+  });
+
+  it('takes the members of a targeted group and leaves out its co-teacher (#1340)', async () => {
+    const payload = await resultsPayload();
+
+    expect(payload.notStarted.map((student) => student.userId)).not.toContain(coTeacher.user.id);
+    // The name shows that the group resolved through the organisation of the assignment.
+    expect(payload.notStarted.find((s) => s.userId === absent.user.id)?.groupNames).toEqual([
+      groupName,
+    ]);
+    expect(payload.targeted_count, 'a direct target in a group counts once').toBe(3);
   });
 
   it('returns empty answer arrays for an attempt with no answers', async () => {

@@ -24,22 +24,23 @@ The route stores `{ conversationId, requestContext }` in `AsyncLocalStorage` for
 
 ### Key files
 
-| File                                                    | Role                                                                  |
-| ------------------------------------------------------- | --------------------------------------------------------------------- |
-| `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`    | Entry point: auth, entitlement, rate limit, budget, `streamText`      |
-| `packages/server/src/agents/system.ts`                  | Agent Q system prompt                                                 |
-| `packages/server/src/agents/tools/generic/*.tool.ts`    | The nine registered tools                                             |
-| `packages/server/src/agents/tools/generic/url-guard.ts` | SSRF guard used by `webfetch`                                         |
-| `packages/server/src/ai/model.ts`                       | The single chat model and the `x-opencode-session` header             |
-| `packages/server/src/lib/conversation-context.ts`       | `AsyncLocalStorage` for conversation id and `RequestContext`          |
-| `packages/server/src/lib/trace-queue.ts`                | Fire-and-forget trace write                                           |
-| `packages/server/src/services/agent-trace.service.ts`   | Trace storage in SQLite (`.dev/traces.db`)                            |
-| `packages/server/src/lib/entitlements.ts`               | `requireEntitlement()`                                                |
-| `packages/server/src/services/limits.ts`                | Daily token budget: `getUsage`, `trackTokenUsage`                     |
-| `apps/web/src/hooks/use-ai-chat.ts`                     | Client hook: `useChat`, transport, part-to-transcript mapping         |
-| `apps/web/src/components/ai/`                           | Chat screen, flashcard block, question block, tool-call block         |
-| `packages/server/src/lib/ai/commands.ts`                | Slash-command registry and parser, read by the composer and the route |
-| `apps/web/src/components/ai/ai-command-menu.tsx`        | The command menu above the composer                                   |
+| File                                                     | Role                                                                      |
+| -------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`     | Entry point: auth, entitlement, rate limit, budget, `streamText`          |
+| `packages/server/src/agents/system.ts`                   | Agent Q system prompt                                                     |
+| `packages/server/src/agents/tools/generic/*.tool.ts`     | The nine registered tools                                                 |
+| `packages/server/src/agents/tools/generic/url-guard.ts`  | SSRF guard used by `webfetch`                                             |
+| `packages/server/src/agents/tools/generic/safe-fetch.ts` | Guarded GET for the tools that read the web: redirects, timeout, size cap |
+| `packages/server/src/ai/model.ts`                        | The single chat model and the `x-opencode-session` header                 |
+| `packages/server/src/lib/conversation-context.ts`        | `AsyncLocalStorage` for conversation id and `RequestContext`              |
+| `packages/server/src/lib/trace-queue.ts`                 | Fire-and-forget trace write                                               |
+| `packages/server/src/services/agent-trace.service.ts`    | Trace storage in SQLite (`.dev/traces.db`)                                |
+| `packages/server/src/lib/entitlements.ts`                | `requireEntitlement()`                                                    |
+| `packages/server/src/services/limits.ts`                 | Daily token budget: `getUsage`, `trackTokenUsage`                         |
+| `apps/web/src/hooks/use-ai-chat.ts`                      | Client hook: `useChat`, transport, part-to-transcript mapping             |
+| `apps/web/src/components/ai/`                            | Chat screen, flashcard block, question block, tool-call block             |
+| `packages/server/src/lib/ai/commands.ts`                 | Slash-command registry and parser, read by the composer and the route     |
+| `apps/web/src/components/ai/ai-command-menu.tsx`         | The command menu above the composer                                       |
 
 ---
 
@@ -51,7 +52,7 @@ The chat route registers these nine tools:
 | --------------------- | ------------------------------------------------------------------------------------ | --------------- |
 | `ask_user`            | Returns a question object with optional options. Stops the stream.                   | Trace row       |
 | `fetch_material`      | Calls `generateText()` with `GENERATE_MATERIAL_PROMPT` to create content.            | Nested LLM call |
-| `webfetch`            | Checks the URL with `assertSafeExternalUrl()`, then fetches it.                      | Outbound HTTP   |
+| `webfetch`            | Fetches the URL through `safeFetchText()` (guarded, bounded).                        | Outbound HTTP   |
 | `extract_concepts`    | Returns the `terms` array that the model supplies in the tool input.                 | Trace row       |
 | `evaluate_quality`    | Grades one learner answer: verdict, feedback and a next-difficulty hint (see below). | Nested LLM call |
 | `generate_flashcards` | Validates cards with `parseFlashcards()` and returns them.                           | Trace row       |
@@ -101,7 +102,7 @@ The model writes the questions in the tool call (`type` `mcq` / `true_false` / `
 
 The tool answers `{ type: 'questions', questions, dropped, issues }` with the questions that passed and, for those that did not, `{ question, field, code }` so the model can rewrite them; when none passes it answers `{ type: 'error' }`. Nothing is saved by the tool: the user reviews the questions and saves them into a bank through the existing import endpoint (`POST /api/v1/questions/banks/:id/import`), so permission checks and plan limits are the endpoint's.
 
-`questions-block.tsx` shows the questions for review: the type, the options with the correct ones marked, and the explanation or model answer. The user can discard single questions, picks a bank from `GET /api/v1/questions/banks` and saves the kept ones with `POST /api/v1/questions/banks/:id/import` (`toImportBody` in `lib/ai-questions.ts`). The save control is shown only to a user who holds `question.create` (`usePermission`); anyone else can read the questions. Nothing is written before the save, and the raw tool call is hidden once it succeeded (it stays visible while it runs and when it fails). `ChatResultType` gains `'questions'`.
+`questions-block.tsx` renders at the full width of the chat column (the message is synthetic, `content: ''`, so `chat-message.tsx` skips the assistant bubble for it). It starts collapsed: one header row with the count, the question types and two actions. **Practise** runs the kept set as a quiz in the chat (`questions-practice.tsx`): the same `QuizQuestionView` card as the real quiz, driven by `useQuizPlayer` (shared with the landing-page demo), with `toQuizQuestions` and `gradePractice` in `lib/ai-questions.ts` mapping and grading it. A closed question scores one point when the chosen option is correct; an open one is never graded (it is outside the score's denominator and shows its model answer as a self-check). The run is client-side practice only: the transcript lives in memory, so no attempt row, stats or quota are written and the result says so. The options of each question are shuffled per run (the model writes the correct one first; `toQuizQuestions(questions, rng)`), and Try again reshuffles; the review list keeps the generated order. **Practise** is a disabled-with-reason control (tooltip) when every question was discarded. **Review** shows the list: the type, the options with the correct ones marked, and the explanation or model answer. The user can discard single questions (practice and save use the kept ones), picks a bank from `GET /api/v1/questions/banks` (the save row is also shown in the collapsed state, never during practice) and saves them with `POST /api/v1/questions/banks/:id/import` (`toImportBody`). The save control is shown only to a user who holds `question.create` (`usePermission`); anyone else can read and practise the questions. Nothing is written before the save, and the raw tool call is hidden once it succeeded (it stays visible while it runs and when it fails). `ChatResultType` gains `'questions'`.
 
 ### Design rule: tools never touch the database
 
@@ -259,6 +260,8 @@ The account type is not a gate. Access is the `ai.chat` entitlement, so no perso
 | Account access                     | Gated by the `ai.chat` entitlement, not by account type.                                     |
 
 `webfetch` resolves DNS itself and fails closed when resolution fails. It blocks a public hostname that resolves to a private address. There is no domain allowlist.
+
+`safeFetchText()` (`safe-fetch.ts`) is the fetch behind it and behind any tool that reads the web. It follows redirects itself (`redirect: 'manual'`, at most five) and runs every hop through `assertSafeExternalUrl()`, so a public URL that redirects to `169.254.169.254` or to a host that resolves to a private address is refused before it is requested. The whole exchange, body included, is bounded to ten seconds, and the body is cut at 512 KB (`truncated: true` in the result) instead of being buffered whole.
 
 ### Architectural constraints
 

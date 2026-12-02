@@ -202,30 +202,32 @@ failure far from the file that caused it.
 | No usage chunk                            | `totalUsage` is `{}` → the daily counter records 0                                                                      |
 | Loop of valid calls                       | stops at `stepCountIs(30)`, `finishReason: "tool-calls"`, no error                                                      |
 
-The last two matter beyond the harness: the provider never sends `stream_options.include_usage`
-(verified in `dist/index.js:541,1075`), so **streaming turns currently meter zero tokens**. The nested
-`fetch_material` call is metered (`trackNestedUsage`, #1153). The usage fixtures make both
-visible: the unit test pins the first, `STU-48` the second (its nested call reports 2 000
-tokens that reach the counter together with the outer turns).
+The usage rows matter beyond the harness. The app model client sets `includeUsage`, so a streamed
+request carries `stream_options.include_usage` (#1213). The chat route logs a warning for each step
+that reports no input or output token count. A missing count adds 0 to the daily counter. The fake
+server sends the usage of a fixture with and without this option, so it does not show how a real
+provider reacts to the option. A unit test examines the request, and `STU-48` examines the counter:
+its nested `fetch_material` call (`trackNestedUsage`, #1153) reports 2 000 tokens that reach the
+counter together with the outer turns.
 
 ### What building the suite showed about the product
 
 Each is pinned or documented in the specs, and none is changed here (#1210 and #1212 have
-since been fixed). Issues #1211, #1213 and #1214 track the rest; the others have no issue yet.
+since been fixed). Issues #1213 and #1214 track the rest; the others have no issue yet.
 
-| Finding                                                                                                                                                                                                                  | Where                                                |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| The model's reasoning is never sent to the client (#1210): the chat shows no reasoning toggle, so prompt text cannot reach the user through a reasoning trace                                                            | `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts` |
-| `AiChatPage.status_thinking` / `status_generating` / `status_organizing` exist but nothing renders them; the case expects them — **#1211**                                                                               | `AiChatPage` messages                                |
-| ~~The saved deck is named by the tool („Generated Flashcards", untranslated)~~ — **fixed, #1212**: neither tool names it now and the name field applies the localized default                                            | `generate-flashcards.tool.ts`, `flashcard-block.tsx` |
-| A streamed turn requests no usage from the provider, so a fully streamed answer can meter 0 tokens (#1213); the nested `fetch_material` call is metered by `trackNestedUsage` (#1153)                                    | `packages/server/src/ai/model.ts`, `use-ai-chat.ts`  |
-| The greeting chips are canned local replies that still become part of the history sent to the model — **#1214**                                                                                                          | `ai-chat-screen.tsx` `handleSuggestion`              |
-| A stopped answer meters 0 tokens: the Stop probe in STU-47 measured `1280 → 1280`                                                                                                                                        | `use-ai-chat.ts` (`stop`)                            |
-| The tool and result labels are hardcoded English: `Generated N characters of material`, `Found N key concepts`, `Summary ready` / `Quiz questions ready` / `Explanation ready`                                           | `use-ai-chat.ts`, `chat-message.tsx`                 |
-| The flashcard preview shows `(N removed)` untranslated                                                                                                                                                                   | `flashcard-block.tsx`                                |
-| The AI chat copy has no Polish plural forms („Wygenerowano 4 fiszek"); the preview and save strings fixed here still sit beside `flashcards_preview` and `flashcard_deck_created`, which do not inflect („z 1 fiszkami") | `apps/web/src/i18n/messages/pl.json`                 |
-| A tool call with truncated or unknown input is fed back to the model as a tool error and has no UI                                                                                                                       | `use-ai-chat.ts`                                     |
-| The counter is in tokens; the case document says „zapytań" (requests)                                                                                                                                                    | `usage-badge.tsx`                                    |
+| Finding                                                                                                                                                                                                                                                                        | Where                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| The model's reasoning is never sent to the client (#1210): the chat shows no reasoning toggle, so prompt text cannot reach the user through a reasoning trace                                                                                                                  | `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts` |
+| ~~`AiChatPage.status_thinking` / `status_generating` / `status_organizing` exist but nothing renders them~~ — **fixed, #1211**: one `aria-live` phase line under the message list, selected by the tool calls of the running turn (`apps/web/src/lib/ai-generation-status.ts`) | `AiChatPage` messages                                |
+| ~~The saved deck is named by the tool („Generated Flashcards", untranslated)~~ — **fixed, #1212**: neither tool names it now and the name field applies the localized default                                                                                                  | `generate-flashcards.tool.ts`, `flashcard-block.tsx` |
+| ~~A streamed turn requests no usage and can meter 0 tokens~~: the client requests it now (#1213), verified against the production provider on 2026-12-01: it answers 200 and sends `usage`, with tools too. `trackNestedUsage` meters the nested `fetch_material` call (#1153) | `packages/server/src/ai/model.ts`, `chat/route.ts`   |
+| The greeting chips are canned local replies that still become part of the history sent to the model — **#1214**                                                                                                                                                                | `ai-chat-screen.tsx` `handleSuggestion`              |
+| A stopped answer meters 0 tokens: the Stop probe in STU-47 measured `1280 → 1280`                                                                                                                                                                                              | `use-ai-chat.ts` (`stop`)                            |
+| The tool and result labels are hardcoded English: `Generated N characters of material`, `Found N key concepts`, `Summary ready` / `Quiz questions ready` / `Explanation ready`                                                                                                 | `use-ai-chat.ts`, `chat-message.tsx`                 |
+| The flashcard preview shows `(N removed)` untranslated                                                                                                                                                                                                                         | `flashcard-block.tsx`                                |
+| The AI chat copy has no Polish plural forms („Wygenerowano 4 fiszek"); the preview and save strings fixed here still sit beside `flashcards_preview` and `flashcard_deck_created`, which do not inflect („z 1 fiszkami")                                                       | `apps/web/src/i18n/messages/pl.json`                 |
+| A tool call with truncated or unknown input is fed back to the model as a tool error and has no UI                                                                                                                                                                             | `use-ai-chat.ts`                                     |
+| The counter is in tokens; the case document says „zapytań" (requests)                                                                                                                                                                                                          | `usage-badge.tsx`                                    |
 
 ## 5. How this was validated
 
@@ -343,9 +345,10 @@ issues.
 1. **`interrupted`** — v7 defines it, but the openai-compatible path does not emit it (§5). If
    a future provider adapter starts emitting it, the fixture `finish` enum and one taxonomy row
    change; nothing structural.
-2. **Streaming token accounting** — should the provider opt into `includeUsage`, or should the
-   fake server always send a usage chunk so the counter is exercised? Product decision, and the
-   fixtures work either way.
+2. **Streaming token accounting** — the app model client sets `includeUsage` (#1213). Verified
+   against the production provider (`opencode-go`, `deepseek-v4.1-flash`) on 2026-12-01: HTTP
+   200 with `usage`, with and without the option and with tools. A provider that sends no usage
+   still answers; the route warns once per step and meters 0.
 3. **Where the engine lives long-term** — it shipped in `scripts/fake-llm/`, with its client in
    `__tests__/qa/AI/`; the first draft said `qa/`, which is the markdown case corpus.
 4. **Parallelism** — one worker is enough for 11 tests. If the suite grows, scope `reset` and the

@@ -130,7 +130,7 @@ async function resetSeatPools(page: Page): Promise<Pool> {
     await call<undefined>(page, `${ASSIGNMENTS_URL}/${assignment.id}`, { method: 'DELETE' });
   }
 
-  const existing = (await call<Pool[]>(page, POOLS_URL)).find(
+  const existing = (await call<{ pools: Pool[] }>(page, POOLS_URL)).pools.find(
     (pool) => pool.planKey === SEAT_PLAN_KEY,
   );
 
@@ -148,7 +148,7 @@ async function resetSeatPools(page: Page): Promise<Pool> {
     });
   }
 
-  const pool = (await call<Pool[]>(page, POOLS_URL)).find(
+  const pool = (await call<{ pools: Pool[] }>(page, POOLS_URL)).pools.find(
     (candidate) => candidate.planKey === SEAT_PLAN_KEY,
   );
   if (!pool) throw new Error(`the ${SEAT_PLAN_KEY} pool is missing after the reset`);
@@ -224,7 +224,7 @@ test('releasing a seat through the API frees the pool counter and returns the me
     throw new Error('seat assignments were not listed after creation');
   }
 
-  const poolsBefore = await call<Pool[]>(page, POOLS_URL);
+  const poolsBefore = (await call<{ pools: Pool[] }>(page, POOLS_URL)).pools;
   expect(poolsBefore.find((candidate) => candidate.id === pool.id)).toMatchObject({
     total: POOL_SEATS,
     assigned: 2,
@@ -333,7 +333,7 @@ test('releasing a seat through the API frees the pool counter and returns the me
   await expect(page.getByLabel('Zwolnij miejsce')).toHaveCount(1);
 
   // --- API cross-check: exactly the control assignment remains -------------
-  const poolsAfter = await call<Pool[]>(page, POOLS_URL);
+  const poolsAfter = (await call<{ pools: Pool[] }>(page, POOLS_URL)).pools;
   expect(poolsAfter.find((candidate) => candidate.id === pool.id)).toMatchObject({
     total: POOL_SEATS,
     assigned: 1,

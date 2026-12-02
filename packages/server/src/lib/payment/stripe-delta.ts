@@ -23,11 +23,12 @@ const METADATA_PREFIX = 'studiq';
  * so each flow reuses its own Prices and retiring one flow's superseded Prices
  * never touches the other's.
  */
-export type DeltaKind = 'seat' | 'plan';
+export type DeltaKind = 'seat' | 'plan' | 'tier';
 
 const DELTA_KINDS: Record<DeltaKind, { tag: string; label: string; priceKey: string }> = {
   seat: { tag: 'seat_delta', label: 'seat delta', priceKey: 'seat-delta-price' },
   plan: { tag: 'plan_delta', label: 'plan delta', priceKey: 'plan-delta-price' },
+  tier: { tag: 'tier_delta', label: 'tier delta', priceKey: 'tier-delta-price' },
 };
 
 function idOf(value: string | { id: string } | null | undefined): string | null {
@@ -247,7 +248,7 @@ async function retireSupersededDeltaPrices(
 export async function refundDeltaPayment(input: {
   client: StripeClient;
   session: Pick<Stripe.Checkout.Session, 'id' | 'payment_intent'>;
-  scope?: 'pool_quantity' | 'plan_change';
+  scope?: 'pool_quantity' | 'plan_change' | 'pool_tier';
 }): Promise<{ outcome: 'refunded' } | { outcome: 'failed'; paymentIntentId: string }> {
   const { client, session } = input;
   const scope = input.scope ?? 'pool_quantity';

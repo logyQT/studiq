@@ -3,6 +3,7 @@ import pl from '@/i18n/messages/pl.json';
 import adminEn from '@admin/i18n/messages/en.json';
 import adminPl from '@admin/i18n/messages/pl.json';
 import { translateErrorCode } from '@/lib/error-messages';
+import { weekdayKey } from '@/lib/study-insights';
 import { ROLE_TEMPLATE_NAMES } from '@studiq/authz';
 import { APP_ERRORS } from '@studiq/server/lib/errors';
 import { START_REFUSAL_CODES } from '#test/helpers/start-refusals';
@@ -473,6 +474,61 @@ describe('error copy for the API codes (#1258)', () => {
       }
     },
   );
+});
+
+/**
+ * #1673 — Polish needs the accusative and `we` before `wtorek`, and the old template
+ * printed `w: wtorek`. The message branches on the weekday key, so pin all seven forms
+ * in both locales: one wrong day is as visible as the one the operator reported.
+ */
+const BUSIEST_DAY = [
+  ['monday', 'w poniedziałek', 'Monday'],
+  ['tuesday', 'we wtorek', 'Tuesday'],
+  ['wednesday', 'w środę', 'Wednesday'],
+  ['thursday', 'w czwartek', 'Thursday'],
+  ['friday', 'w piątek', 'Friday'],
+  ['saturday', 'w sobotę', 'Saturday'],
+  ['sunday', 'w niedzielę', 'Sunday'],
+] as const;
+
+function insightsTranslator(locale: 'en' | 'pl') {
+  return createTranslator({ locale, messages: locales[locale], namespace: 'StudentInsights' });
+}
+
+describe('study time busiest day (#1673)', () => {
+  it('names the weekday in the accusative with the right Polish preposition', () => {
+    const t = insightsTranslator('pl');
+
+    for (const [dayIndex, phrase] of BUSIEST_DAY) {
+      expect(t('busiest_day', { day: 'ignored', dayIndex }), dayIndex).toBe(
+        `Najwięcej uczysz się ${phrase}.`,
+      );
+    }
+  });
+
+  it('keeps the English line unchanged for every weekday', () => {
+    const t = insightsTranslator('en');
+
+    for (const [dayIndex, , day] of BUSIEST_DAY) {
+      expect(t('busiest_day', { day, dayIndex }), dayIndex).toBe(`You study most on ${day}.`);
+    }
+  });
+
+  /** An unexpected key must not throw or drop the sentence: `other` falls back to the day name. */
+  it('falls back to the day name for a weekday the select does not know', () => {
+    const t = insightsTranslator('pl');
+
+    expect(t('busiest_day', { day: 'wtorek', dayIndex: 'unexpected' })).toBe(
+      'Najwięcej uczysz się wtorek.',
+    );
+  });
+
+  /** The helper's keys are what the message branches on; a renamed key would hit `other`. */
+  it('maps every weekday index to the key the message branches on', () => {
+    BUSIEST_DAY.forEach(([key], index) => {
+      expect(weekdayKey(index), String(index)).toBe(key);
+    });
+  });
 });
 
 describe('deck view bulk action copy (#364)', () => {

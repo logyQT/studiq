@@ -34,6 +34,7 @@ import { OnboardingChecklist } from '@/components/app/onboarding-checklist';
 import { useAuth } from '@/components/providers/AuthProvider';
 import type { StudentOverview } from '@studiq/server/models/student-overview.model';
 import { useApiQuery } from '@/hooks/use-api';
+import { greetingName } from '@/lib/greeting-name';
 import { studentStatsKeys } from '@/lib/query-keys';
 import { formatScorePercent } from '@/lib/stats';
 
@@ -89,8 +90,7 @@ export default function AppOverviewPage() {
 
   // `user_metadata` is an untyped Supabase map; `name` must be narrowed.
   const rawName: unknown = user?.user_metadata.name;
-  const fullName = typeof rawName === 'string' ? rawName : '';
-  const userName = fullName.split(' ')[0] || fullName;
+  const userName = greetingName(typeof rawName === 'string' ? rawName : '');
 
   return (
     <div className="space-y-8">

@@ -13,6 +13,7 @@ import {
   cleanupOrganizationByName,
   cleanupQuestions,
   createServiceClient,
+  mockSignedInUser,
   mockUser,
 } from '#test/integration/helpers';
 import {
@@ -595,10 +596,54 @@ describe(`Questions Integration`, () => {
       expect(body.data.content).toBe('Updated');
     });
 
+    // The unit tests use a double: the upsert and the `not in` removal need the real database.
+    it('adds, removes and clears topic links beside a carried unreadable topic (#1541)', async () => {
+      const ownTopicId = await createTopic(`copy-${suiteId}-topic-links-${Date.now()}`);
+      const foreignTopicId = requiredAt(stranger.created.topics, 0, 'foreign topic');
+      const { id } = await createQuestion('Link writes');
+      const service = createServiceClient();
+      const { error } = await service
+        .from('question_topic_assignments')
+        .insert({ question_id: id, topic_id: foreignTopicId });
+      if (error) throw new Error(error.message);
+
+      // `content` is sent too: an update with no column field answers 403 before the links.
+      const content = `copy-${suiteId}-link-writes`;
+
+      async function putAndReadLinks(topicIds: string[]): Promise<string[]> {
+        mockUser(educator.user);
+        const { request, params } = createNextRequestWithParams(
+          `http://localhost/api/v1/questions/${id}`,
+          { id },
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content, topicIds }),
+          },
+          orgCookies(),
+        );
+        const response = await PUT(request, { params });
+        expect(response.status, await response.clone().text()).toBe(200);
+        const { data, error: readError } = await service
+          .from('question_topic_assignments')
+          .select('topic_id')
+          .eq('question_id', id);
+        if (readError) throw new Error(readError.message);
+        return data.map((link) => link.topic_id).toSorted();
+      }
+
+      expect(await putAndReadLinks([foreignTopicId, ownTopicId])).toEqual(
+        [ownTopicId, foreignTopicId].toSorted(),
+      );
+      expect(await putAndReadLinks([foreignTopicId])).toEqual([foreignTopicId]);
+      expect(await putAndReadLinks([])).toEqual([]);
+    });
+
     it('converts an mcq question to open and clears its options', async () => {
       const { id } = await createQuestion('Convert Me');
 
-      mockUser(educator.user);
+      // The option write needs the author's own session (#1647).
+      await mockSignedInUser(educator.user);
       const { request, params } = createNextRequestWithParams(
         `http://localhost/api/v1/questions/${id}`,
         { id },

@@ -1,10 +1,11 @@
 # Learning and assessment: the exposure model
 
 **Status:** v6 — **implemented**. Phases 1–5 shipped on `main` (2026-11-16); phase 6 (study
-surface) is deferred by the operator. v6 amends decision (g), R8 and R9: exposure is recorded and
-reported, **exclusion is opt-in per assessment** (2026-11-16, see "Model amendment"). This document
-stays normative for behaviour, contracts and rules; the phase issues and their merge commits carry
-the implementation record, and the "Phased build" section below names what landed.
+surface) ships with #1175 as the bank detail's study sheet (2026-11-30). v6 amends decision (g), R8
+and R9: exposure is recorded and reported, **exclusion is opt-in per assessment** (2026-11-16, see
+"Model amendment"). This document stays normative for behaviour, contracts and rules; the phase
+issues and their merge commits carry the implementation record, and the "Phased build" section
+below names what landed.
 **Related:** #678 (closed — its framing is superseded by this model), #1165 (the concrete database
 leak, phase 1), epic #1169.
 
@@ -99,7 +100,7 @@ not in shelves. Bank names such as "8A — learning" remain a convenience, never
    attempt rules, fresh-sample retakes and per-attempt review.
 2. **The ledger is defined by what the student sees, not by a screen we have not built.** Today the
    only key render is the post-submission review (practice quizzes are generated and deliver feedback
-   in that review), so phase 2 writes exposure events there; a future study/practice surface writes
+   in that review), so phase 2 writes exposure events there; the bank detail's study sheet writes
    the same event. Phase 3 adds eligibility, `taughtItem` and fairness reporting.
 3. **`ungraded` is expressible**: `score: {earned, possible} | null`, per-item `correct: boolean |
 null` with `graded: boolean`, and an explicit `ungradedCount`. `correct: boolean` alone could not
@@ -275,9 +276,9 @@ attempt is possible; a makeup is a new assessment over items with no exposure ev
 _Test:_ retake after close → `409 ATTEMPTS_CLOSED`; retake sample disjoint from prior attempts.
 
 **R8 — Any key render is recorded; exclusion is the assessment's choice.** An exposure event is
-written whenever the system shows a student a key or explanation — today that is the
-post-submission review (practice quizzes deliver their feedback through it); a future study/practice
-surface writes the same event. One event per (item, student). The event is **reported** — publish
+written whenever the system shows a student a key or explanation — the post-submission review
+(practice quizzes deliver their feedback through it) and the bank detail's study sheet both write
+it. One event per (item, student). The event is **reported** — publish
 warning, staff ledger, fairness — and it excludes the item from that student's graded sample **only
 when the assessment sets `unseen_only`**; a first attempt of a default assessment draws from the
 whole bound pool. _Test:_ open a reviewed item → publish warning count in both modes → the student's
@@ -390,8 +391,9 @@ used-in count.
 
 Today a student learns from the **post-submission review**: sealed items are absent from the bank
 (R14), and opening a reviewed item writes the exposure event (R8). Practice quizzes deliver their
-feedback through the same review. A dedicated in-bank study/practice surface with immediate feedback
-and a revisit queue is #1175 (needs-design); it writes the same event when it exists.
+feedback through the same review. The bank detail also opens a study sheet (#1175): the item and
+its options with no key, a first reveal of the explanation or model answer, and a second reveal of
+the correct option(s). It writes the same event and has no attempt, score or quota.
 
 ### 4. Take
 
@@ -596,8 +598,19 @@ shippable PR sequence within the 400-line budget, and 1 → 2 → 3 is a real de
    fresh-sample retakes (and same-item retake flag), per-attempt review, makeup semantics.
    **Shipped:** `fd866dc7` (cancel), `35dbee7c` (extend + manager override), `f383a441`
    (fresh-sample retakes + budget), `c4f751cf` (per-attempt review).
-6. **Study surface** (#1175, needs-design): open items + explanations without an attempt; writes the
-   same exposure event. Not blocking 1–5. **Deferred by the operator (2026-11-15).**
+6. **Study surface** (#1175): the bank detail (`/app/questions/[bankId]`) opens a study sheet — the
+   item and its options, no key; **Pokaż wyjaśnienie** reveals the explanation (choice) or model
+   answer (open), and a second **Pokaż poprawną odpowiedź** marks the correct option(s). No score,
+   attempt row, timer or quota. `POST /api/v1/questions/:id/reveal` reads the key through the
+   service-role reader only after the caller's own read of the row succeeded, and writes one
+   exposure event per (student, item) at the first reveal; a sealed or `deleted` item answers `404`,
+   and an item with no artefact writes nothing. The event excludes the item from a graded sample
+   only under `unseen_only`, where `taughtItem` stays the way back in. The boundary is the caller's
+   own RLS read of the row plus the seal and `deleted` checks — wider than `getById`'s
+   `accessibleFilter`, by design: a bank the caller can open is the study set. A caller who already
+   holds the item's key (its author, or staff whose `question_bank.update` scope reaches it) gets
+   the artefact but writes no event, because the ledger means a student saw a key they did not own.
+   **Ships with #1175.**
 
 ## Residual risk
 
@@ -612,8 +625,10 @@ shippable PR sequence within the 400-line budget, and 1 → 2 → 3 is a real de
 ## Open questions
 
 - Should `withholdFromReview` default to on for items re-used within 12 months?
-- Is a dedicated **study set** surface (open items + explanations, no attempts) needed for mandatory
-  explanations to pay off?
+- ~~Is a dedicated **study set** surface (open items + explanations, no attempts) needed for
+  mandatory explanations to pay off?~~ Answered (2026-11-30): no separate study-set object. The bank
+  is the set, and its detail opens the two-step study sheet (#1175); a teacher who wants a smaller
+  surface makes a smaller bank.
 - Open-text grading: manual now, or `ungraded` until a rubric workflow exists?
 - Does the org-wide toggle need a manager approval, or is the teacher's acknowledgement enough?
 - Is a same-item retake worth shipping at all, given it shows the same items twice inside one window?

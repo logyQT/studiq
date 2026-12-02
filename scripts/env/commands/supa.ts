@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { UsageError } from '../atoms';
-import { isSharedMode } from '../lib/contract';
+import { isSharedMode, isStackSelector, readStackName } from '../lib/contract';
 import { EnvFailure } from '../lib/exit';
 import { writeStderrLine } from '../lib/output';
 import { assertOwnWorkdir } from '../lib/ownership';
@@ -20,20 +20,29 @@ const DB_RESET_MESSAGE =
   'and reset it explicitly.';
 
 const NO_SCOPE_MESSAGE =
-  "env:supa: 'stop'/'restart' requires --stack <name> or --stack-id <id>; " +
-  'refusing an unscoped stack operation.';
+  "env:supa: 'stop'/'restart' requires --stack <name or id> or SUPABASE_STACK " +
+  '(id prefixes are accepted); refusing an unscoped stack operation.';
 
-const NO_START_ID_MESSAGE =
-  "env:supa: refusing to start: '--stack-id' requires a stack id owned by this checkout.";
+const STACK_ID_REMOVED_MESSAGE =
+  "env:supa: '--stack-id' was removed in supabase 3.3.0; " +
+  "select a stack with '--stack <name or id>'.";
 
 type GuardAction = 'start' | 'stop/restart';
 
-interface StackScope {
-  kind: 'name' | 'id';
+/**
+ * A stack selector and where it came from. A refusal names the argv flag only
+ * when the caller typed one; an env-sourced value names the variable, so the
+ * message never reports a `--stack` nobody passed.
+ */
+type ScopeSource = 'argv' | 'env';
+
+interface Scope {
   value: string;
+  source: ScopeSource;
 }
 
-type ScopeResolution = { stack: ListedStack } | { problem: string };
+/** A start may name a stack that does not exist yet; a stop/restart may not. */
+type ScopeResolution = { stack: ListedStack } | { newName: Scope } | { problem: string };
 
 /**
  * Global flags that consume the next token as their value. Every one must be
@@ -47,7 +56,6 @@ const VALUE_FLAGS = new Set([
   '--output',
   '--workdir',
   '--stack',
-  '--stack-id',
   '--profile',
   '--log-level',
   '--network-id',
@@ -112,76 +120,113 @@ function commandWords(args: string[]): string[] {
   return words;
 }
 
-/** `--stack <name>`, `--stack=<name>`, `--stack-id <id>`, `--stack-id=<id>`. */
-function stackScopes(args: string[]): StackScope[] {
-  const scopes: StackScope[] = [];
+/**
+ * Every `--stack <value>` / `--stack=<value>` — the only stack selector 3.3.0
+ * accepts on these commands. `--stack-id` selects nothing, so this reader skips
+ * it: `hasStackIdFlag` refuses a start or stop that still carries it, and a
+ * read-only command forwards it, where the CLI answers `UnrecognizedOption`.
+ */
+function stackScopes(args: string[]): string[] {
+  const scopes: string[] = [];
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index];
-    if (token === '--stack' || token === '--stack-id') {
+    if (token === '--stack') {
       const value = args[index + 1];
-      if (value && !value.startsWith('-')) {
-        scopes.push({ kind: token === '--stack' ? 'name' : 'id', value });
-      }
+      if (value && !value.startsWith('-')) scopes.push(value);
       index += 1;
       continue;
     }
     if (token?.startsWith('--stack=')) {
-      scopes.push({ kind: 'name', value: token.slice('--stack='.length) });
-    } else if (token?.startsWith('--stack-id=')) {
-      scopes.push({ kind: 'id', value: token.slice('--stack-id='.length) });
+      scopes.push(token.slice('--stack='.length));
     }
   }
-  return scopes.filter((scope) => scope.value.length > 0);
+  return scopes.filter((value) => value.length > 0);
 }
 
-/** `--stack-id` was supplied, even without a usable value. */
+/**
+ * The stack selectors a start or stop actually targets. The CLI's `--stack`
+ * default is `SUPABASE_STACK`, so the environment selects the stack when argv
+ * names none, and it must pass the same ownership check.
+ *
+ * A selector is validated here, before the lookup: an argv value the CLI cannot
+ * resolve reads as "no stack of this checkout has that name" (exit 6), which an
+ * agent mistakes for an ownership refusal instead of bad input. The shape rule is
+ * shared with `readStackName`, so both paths raise the same usage error (exit 2).
+ */
+function effectiveScopes(args: string[]): Scope[] {
+  const scopes = stackScopes(args);
+  if (scopes.length > 0) {
+    for (const value of scopes) {
+      if (!isStackSelector(value)) {
+        throw new UsageError(
+          `--stack '${value}' is not a valid stack name (letters, digits, - and _).`,
+        );
+      }
+    }
+    return scopes.map((value) => ({ value, source: 'argv' }));
+  }
+  const fromEnv = readStackName();
+  return fromEnv ? [{ value: fromEnv, source: 'env' }] : [];
+}
+
+/** How a refusal names a selector: the argv flag it was typed as, or the variable. */
+function selectorLabel(scope: Scope): string {
+  return scope.source === 'argv' ? `--stack ${scope.value}` : `SUPABASE_STACK=${scope.value}`;
+}
+
+/**
+ * `--stack-id` was removed in supabase 3.3.0, so it selects nothing. Without
+ * this check a `stop --stack-id …` is refused as unscoped, which hides the real
+ * reason. A read-only command keeps the flag; the CLI answers
+ * `UnrecognizedOption`.
+ */
 function hasStackIdFlag(args: string[]): boolean {
   return args.some((token) => token === '--stack-id' || token.startsWith('--stack-id='));
 }
 
-function ownedByProblem(action: GuardAction, scope: StackScope, stack: ListedStack): string {
+function ownedByProblem(action: GuardAction, scope: Scope, stack: ListedStack): string {
   const owner = stack.projectRoot || 'another checkout';
-  return `env:supa: refusing to ${action} stack '${scope.value}': it is owned by ${owner}, not this checkout (${REPO_ROOT}).`;
+  return (
+    `env:supa: refusing to ${action} '${selectorLabel(scope)}': that stack is owned by ${owner}, ` +
+    `not this checkout (${REPO_ROOT}).`
+  );
 }
 
-function notFoundProblem(action: GuardAction, scope: StackScope): string {
-  const label = scope.kind === 'id' ? 'stack-id' : 'stack';
-  return `env:supa: refusing to ${action} ${label} '${scope.value}': not found in 'supabase stack list'.`;
+function notFoundProblem(action: GuardAction, scope: Scope): string {
+  return (
+    `env:supa: refusing to ${action} '${selectorLabel(scope)}': ` +
+    'no stack of this checkout has that name or id prefix.'
+  );
 }
 
 /**
- * Resolve the requested scope against `stack list`, accepting a name or a
- * unique id prefix (matching what `supabase stack` accepts). Ownership is
- * checked here, before anything is spawned to start or stop.
+ * Resolve one stack selector against `stack list`, in the order the CLI uses:
+ * a name this checkout owns first, then a unique id prefix among every stack.
+ *
+ * The CLI resolves a name per project and an id prefix machine-wide. One value
+ * can therefore be another checkout's name and also a prefix of a foreign id.
+ * Only a name this checkout owns counts as a name match; every other value
+ * falls through to the id lookup, which refuses a foreign stack.
+ *
+ * Ownership is checked here, before anything spawns: an id prefix can select any
+ * stack on the machine. A value that matches nothing is a new name for a start,
+ * and an error for a stop/restart.
  */
-function resolveScope(
-  stacks: ListedStack[],
-  scope: StackScope,
-  action: GuardAction,
-): ScopeResolution {
-  if (scope.kind === 'id') {
-    const matches = stacks.filter(
-      (stack) => stack.id === scope.value || stack.id.startsWith(scope.value),
-    );
-    if (matches.length === 0) return { problem: notFoundProblem(action, scope) };
-    if (matches.length > 1) {
-      return {
-        problem: `env:supa: refusing to ${action} stack-id '${scope.value}': the prefix matches more than one stack.`,
-      };
-    }
-    const stack = matches[0] as ListedStack;
-    if (!isThisCheckout(stack.projectRoot))
-      return { problem: ownedByProblem(action, scope, stack) };
-    return { stack };
-  }
+function resolveScope(stacks: ListedStack[], scope: Scope, action: GuardAction): ScopeResolution {
+  const { value } = scope;
+  const ours = stacks.filter((stack) => stack.name === value && isThisCheckout(stack.projectRoot));
+  if (ours.length > 0) return { stack: ours[0] as ListedStack };
 
-  const matches = stacks.filter((stack) => stack.name === scope.value);
-  if (matches.length === 0) return { problem: notFoundProblem(action, scope) };
-  const ours = matches.filter((stack) => isThisCheckout(stack.projectRoot));
-  if (ours.length === 0) {
-    return { problem: ownedByProblem(action, scope, matches[0] as ListedStack) };
+  const matches = stacks.filter((stack) => stack.id === value || stack.id.startsWith(value));
+  if (matches.length > 1) {
+    return {
+      problem: `env:supa: refusing to ${action} '${selectorLabel(scope)}': the id prefix matches more than one stack.`,
+    };
   }
-  return { stack: ours[0] as ListedStack };
+  if (matches.length === 0) return { newName: scope };
+  const stack = matches[0] as ListedStack;
+  if (!isThisCheckout(stack.projectRoot)) return { problem: ownedByProblem(action, scope, stack) };
+  return { stack };
 }
 
 function reject(message: string, code: 2 | 6): number {
@@ -244,11 +289,22 @@ function hasAllFlag(args: string[]): boolean {
  * every start-capable, stop-capable or destructive form is refused outright
  * (this checkout does not own the stack); otherwise `stop --all` /
  * `restart --all` and a `destroy` command are refused, `db reset` is refused,
- * a start or `stop`/`restart` that selects a stack by `--stack-id` must name a
- * stack this checkout owns, `stop`/`restart` must be scoped at all, and a
+ * `stop`/`restart` must select a stack with `--stack <name or id>` or a valid
+ * `SUPABASE_STACK` (the CLI's default for that flag), a start or stop that still
+ * carries the removed `--stack-id` is refused with its own message, and a
  * `--workdir`/`SUPABASE_WORKDIR` must resolve to this checkout's root
- * (otherwise the CLI could operate on another checkout's stack). Usage errors
- * exit 2, ownership conflicts 6, and nothing is ever written to stdout.
+ * (otherwise the CLI could operate on another checkout's stack).
+ *
+ * Every `--stack` value, and a `SUPABASE_STACK` that supplies it, is resolved
+ * against `stack list` before a start, stop or restart spawns anything: since
+ * 3.3.0 the flag takes a name or a unique id prefix, and an id prefix can name
+ * any stack on the machine. The CLI resolves a name per project and an id
+ * prefix machine-wide, so one value can be both; the guard refuses a foreign
+ * stack in either reading. A value that is not a name or an id prefix is a
+ * usage error on both paths, before the lookup. An unreadable list therefore
+ * refuses the command instead of forwarding a value that could reach a foreign
+ * stack. Usage errors exit 2, ownership conflicts 6, and nothing is ever written
+ * to stdout.
  */
 export function runSupa(args: string[]): number {
   const [first, second] = commandWords(args);
@@ -301,56 +357,51 @@ export function runSupa(args: string[]): number {
     if (workdirProblem) return reject(workdirProblem, 6);
   }
 
-  if (startCapable && hasStackIdFlag(args)) {
-    // Unlike `--stack <name>` (whose identity includes this checkout's project
-    // root), `--stack-id` can select any stack on the machine, including one
-    // whose service-version lock start would rewrite. A supplied id must
-    // therefore resolve to a stack this checkout owns before anything spawns.
-    const scopes = stackScopes(args).filter((scope) => scope.kind === 'id');
-    if (scopes.length === 0) return reject(NO_START_ID_MESSAGE, 6);
+  const action: GuardAction = stopCapable ? 'stop/restart' : 'start';
 
-    const stacks = readStackList();
-    if (!stacks) {
-      return reject(
-        `env:supa: refusing to start stack-id '${scopes[0]?.value ?? ''}': cannot read 'supabase stack list' to verify ownership.`,
-        6,
-      );
-    }
+  // A start or stop that carries the removed `--stack-id` is not scoped the way
+  // its caller meant. Name the removal instead of reporting it as unscoped.
+  if ((startCapable || stopCapable) && hasStackIdFlag(args)) {
+    return reject(STACK_ID_REMOVED_MESSAGE, 2);
+  }
 
-    const targets = new Set<string>();
-    for (const scope of scopes) {
-      const resolution = resolveScope(stacks, scope, 'start');
-      if ('problem' in resolution) return reject(resolution.problem, 6);
-      targets.add(resolution.stack.id);
-    }
-    if (targets.size > 1) {
-      return reject("env:supa: refusing to start: '--stack-id' names different stacks.", 6);
+  let scopes: Scope[] = [];
+  if (startCapable || stopCapable) {
+    try {
+      scopes = effectiveScopes(args);
+    } catch (error) {
+      // A malformed SUPABASE_STACK is a usage error, not a stack to forward.
+      if (error instanceof UsageError) return reject(`env:supa: ${error.message}`, 2);
+      throw error;
     }
   }
 
-  if (stopCapable) {
-    const scopes = stackScopes(args);
-    if (scopes.length === 0) return reject(NO_SCOPE_MESSAGE, 2);
+  if (stopCapable && scopes.length === 0) return reject(NO_SCOPE_MESSAGE, 2);
 
+  if ((startCapable || stopCapable) && scopes.length > 0) {
+    const scope = scopes[0] as Scope;
     const stacks = readStackList();
     if (!stacks) {
       return reject(
-        `env:supa: refusing to stop/restart '${scopes[0]?.value ?? ''}': cannot read 'supabase stack list' to verify ownership.`,
+        `env:supa: refusing to ${action} '${selectorLabel(scope)}': cannot read 'supabase stack list' to verify ownership.`,
         6,
       );
     }
 
     const targets = new Set<string>();
-    for (const scope of scopes) {
-      const resolution = resolveScope(stacks, scope, 'stop/restart');
+    for (const each of scopes) {
+      const resolution = resolveScope(stacks, each, action);
       if ('problem' in resolution) return reject(resolution.problem, 6);
+      // A stop/restart cannot create the stack it names; a start can.
+      if ('newName' in resolution) {
+        if (stopCapable) return reject(notFoundProblem(action, resolution.newName), 6);
+        targets.add(`new:${resolution.newName.value}`);
+        continue;
+      }
       targets.add(resolution.stack.id);
     }
     if (targets.size > 1) {
-      return reject(
-        "env:supa: refusing to stop/restart: '--stack' and '--stack-id' name different stacks.",
-        6,
-      );
+      return reject(`env:supa: refusing to ${action}: '--stack' names more than one stack.`, 6);
     }
   }
 

@@ -15,7 +15,7 @@ export const generateFlashcardsTool = tool({
     'Generate flashcards on any topic. Pass the user request and desired count — the model generates the cards directly in the tool call. The model creates the flashcards; this tool just validates and returns them.',
   inputSchema: z.object({
     task: z.string().describe('The user request or topic for flashcards'),
-    deck_name: z.string().optional().describe('Name for the flashcard deck'),
+    deck_name: z.string().trim().min(1).max(128).optional().describe('2–6 words, the topic'),
     count: z.number().min(1).max(200).optional().describe('Desired number of flashcards'),
     flashcards: z
       .array(flashcardSchema)

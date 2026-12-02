@@ -11,6 +11,7 @@ import { createClient } from '@studiq/server/lib/supabase/server';
 import {
   CreateQuestionSchema,
   QuestionListQuerySchema,
+  StudyRevealSchema,
   UpdateQuestionSchema,
 } from '@studiq/server/models/question.model';
 import { type QuestionService, questionService } from '@studiq/server/services/question.service';
@@ -90,6 +91,24 @@ export class QuestionController {
     if (!(await can(ctx, Permission.QUESTION_BANK_UPDATE)))
       return controllerResponse.error('FORBIDDEN');
     const result = await this.service.exposureLedger(id, ctx);
+    return isFailure(result)
+      ? controllerResponse.error(result.error)
+      : controllerResponse.success(result.data);
+  }
+
+  /**
+   * The study sheet's reveal (#1175). No permission check beyond the service's readable-row load:
+   * any caller who can read the item through RLS may study it, and the key read happens after
+   * that read proves it.
+   */
+  async studyReveal(id: string, body: unknown, ctx: RequestContext): Promise<ControllerResponse> {
+    const parsed = StudyRevealSchema.safeParse(body ?? {});
+
+    if (!parsed.success) {
+      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
+    }
+
+    const result = await this.service.studyReveal(id, parsed.data, ctx);
     return isFailure(result)
       ? controllerResponse.error(result.error)
       : controllerResponse.success(result.data);

@@ -100,9 +100,9 @@ interface Pool {
 async function listPools(page: Page): Promise<Pool[]> {
   const res = await page.request.get(POOLS_API);
   expect(res.status(), `GET ${POOLS_API}`).toBe(200);
-  const body = await json<{ success: boolean; data: Pool[] }>(res);
+  const body = await json<{ success: boolean; data: { pools: Pool[] } }>(res);
   expect(body.success).toBe(true);
-  return body.data;
+  return body.data.pools;
 }
 
 /** The „Pule miejsc” card, so pool rows never mix with the assignments table. */
