@@ -119,7 +119,7 @@ GUARD="$(dirname "$0")/check-public-text.ts"
 command -v bun >/dev/null 2>&1 \
   || fail "bun is not installed, so the published-text check cannot run. Install bun."
 bun "$GUARD" --commits "$RANGE" \
-  || fail "A commit message names a location on this machine. Amend it, then run again."
+  || fail "A commit message names a location on this machine. Amend it before the first push, then run again."
 
 # ── Push ───────────────────────────────────────────────────────
 # Every time: a branch that is already on origin can still be behind this checkout.

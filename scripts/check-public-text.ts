@@ -183,7 +183,7 @@ if (hits.length > 0) {
   console.error(
     '\nCite a commit SHA, a CI run URL or an uploaded attachment instead. To keep a\n' +
       'line on purpose, add <!-- allow-local-paths: <reason> --> above it, outside a\n' +
-      'fenced block.',
+      'fenced block; a blank line starts the next paragraph.',
   );
   process.exit(1);
 }
