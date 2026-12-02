@@ -245,13 +245,28 @@ describe('scripts/pr', () => {
 
   it('refuses a dirty commit even when the branch has an open pull request', () => {
     const t = setup();
+    git(t.repo, 'push', '-q', 'origin', 'feat/child');
     commit(t.repo, 'feat: see /workspaces/studiq/x');
 
     const result = t.run([], { env: { GH_OPEN_PR: OPEN_PR_URL } });
 
     expect(result.status).not.toBe(0);
     expect(result.stdout).not.toContain(OPEN_PR_URL);
-    expect(t.onOrigin('feat/child')).toBe('');
+    expect(git(t.repo, 'ls-remote', 'origin', 'refs/heads/feat/child')).not.toContain(
+      git(t.repo, 'rev-parse', 'HEAD'),
+    );
+  });
+
+  it('prints the URL when the dirty commit is already on the open PR', () => {
+    const t = setup();
+    commit(t.repo, 'fix: an already published subject see /workspaces/studiq/x');
+    git(t.repo, 'push', '-q', 'origin', 'feat/child');
+
+    const result = t.run([], { env: { GH_OPEN_PR: OPEN_PR_URL } });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`${OPEN_PR_URL}\n`);
+    expect(created(t.calls())).toEqual([]);
   });
 
   it('fails when bun is not installed, instead of publishing unchecked', () => {
@@ -343,7 +358,22 @@ describe('scripts/pr', () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('refused by the test remote');
     expect(result.stderr).toContain("Could not push 'feat/child'. No pull request was created.");
-    expect(t.calls()).toEqual([['auth', 'status']]);
+    // The open-PR lookup runs before the push, so it is the only other gh call.
+    expect(t.calls()).toEqual([
+      ['auth', 'status'],
+      [
+        'pr',
+        'list',
+        '--head',
+        'feat/child',
+        '--state',
+        'open',
+        '--json',
+        'url',
+        '-q',
+        '.[0].url // empty',
+      ],
+    ]);
   });
 
   it('does not force a push over commits that only origin has', () => {

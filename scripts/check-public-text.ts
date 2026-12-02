@@ -36,7 +36,7 @@ const LOCAL_HOST = /\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?\b/;
 const INLINE_CODE = /`[^`]*`/g;
 // A marker takes any reason except none, and except the placeholder the help
 // text carries, so pasting this file's own usage cannot waive a document.
-const MARKER = /<!--\s*allow-local-paths:\s*(.*?)\s*-->/;
+const MARKER = /<!--\s*allow-local-paths:\s*(.*?)\s*-->/g;
 const FENCE = /^\s*(?:```|~~~)/;
 
 type Hit = { source: string; line: number; text: string };
@@ -50,10 +50,13 @@ function usage(reason: string): never {
   process.exit(2);
 }
 
-/** The reason in a marker on this line, or null when the marker does not count. */
+/** The reason in a marker on this line, or null when no marker on it counts. */
 function markerReason(line: string): string | null {
-  const reason = (MARKER.exec(line)?.[1] ?? '').trim();
-  return reason === '' || reason === '<reason>' ? null : reason;
+  for (const match of line.matchAll(MARKER)) {
+    const reason = (match[1] ?? '').trim();
+    if (reason !== '' && reason !== '<reason>') return reason;
+  }
+  return null;
 }
 
 /** Line indexes a marker waives: its own line, and the paragraph under a lone marker. */
@@ -77,13 +80,13 @@ function waived(lines: string[]): Set<number> {
   return allowed;
 }
 
-/** True when the position falls inside a URL token, where a path is not this machine's. */
+/** True when a URL scheme opens before the position, where a path is not this machine's. */
 function inUrl(line: string, index: number): boolean {
   let offset = 0;
   for (const part of line.split(/(\s+)/)) {
     if (index >= offset && index < offset + part.length) {
-      const token = part.replace(/^[(`"'<[]+/, '');
-      return /^[a-z][a-z0-9+.-]*:\/\//i.test(token) && !/^file:/i.test(token);
+      const scheme = /([a-z][a-z0-9+.-]*):\/\//i.exec(part.slice(0, index - offset));
+      return scheme !== null && scheme[1]?.toLowerCase() !== 'file';
     }
     offset += part.length;
   }
@@ -148,6 +151,7 @@ function commits(range: string): Hit[] {
 }
 
 const args = process.argv.slice(2);
+const FLAGS = new Set(['--stdin', '--file', '--title', '--commits']);
 const sources: (() => Hit[])[] = [];
 for (let index = 0; index < args.length; index++) {
   const flag = args[index];
@@ -159,7 +163,8 @@ for (let index = 0; index < args.length; index++) {
   if (flag !== '--file' && flag !== '--title' && flag !== '--commits') {
     usage(`Unknown argument '${flag ?? ''}'.`);
   }
-  if (value === undefined || (value === '' && flag !== '--title')) {
+  // A missing value must not swallow the next flag as its text.
+  if (value === undefined || (value === '' && flag !== '--title') || FLAGS.has(value)) {
     usage(`'${flag}' needs a value.`);
   }
   if (flag === '--file') sources.push(() => scan(value, readSource(value)));
@@ -177,7 +182,8 @@ if (hits.length > 0) {
   for (const hit of hits) console.error(`  ${hit.source}:${hit.line}: ${hit.text}`);
   console.error(
     '\nCite a commit SHA, a CI run URL or an uploaded attachment instead. To keep a\n' +
-      'line on purpose, add <!-- allow-local-paths: <reason> --> above it.',
+      'line on purpose, add <!-- allow-local-paths: <reason> --> above it, outside a\n' +
+      'fenced block.',
   );
   process.exit(1);
 }

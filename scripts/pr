@@ -92,6 +92,25 @@ if ! git rev-parse --verify --quiet "refs/remotes/origin/$BASE_BRANCH^{commit}" 
   origin/<branch> ref will not do."
 fi
 
+# ── Existing pull request ──────────────────────────────────────
+# Do this before the push: it publishes nothing, and the answer decides which
+# commits the push can publish.
+EXISTING_URL=$(gh pr list --head "$CURRENT_BRANCH" --state open --json url -q '.[0].url // empty') \
+  || fail "Could not check for an existing pull request"
+if [ -n "$EXISTING_URL" ]; then
+  # A commit already on the open PR's branch is public; only a new commit can
+  # still leak. When the branch is not on origin yet, the push publishes it all.
+  git fetch origin "$CURRENT_BRANCH" --quiet 2>/dev/null || true
+  if git rev-parse --verify --quiet "refs/remotes/origin/$CURRENT_BRANCH^{commit}" >/dev/null; then
+    RANGE="origin/$CURRENT_BRANCH..HEAD"
+  else
+    RANGE="origin/$BASE_BRANCH..HEAD"
+  fi
+else
+  # gh --fill takes the title and the subjects of every commit of the branch.
+  RANGE="origin/$BASE_BRANCH..HEAD"
+fi
+
 # ── Commit text ────────────────────────────────────────────────
 # The push below publishes these commits, so check them before it happens. The
 # guard sits next to this script, so a relative invocation still finds it.
@@ -99,7 +118,7 @@ GUARD="$(dirname "$0")/check-public-text.ts"
 [ -f "$GUARD" ] || fail "Missing '$GUARD'. The published-text check cannot run."
 command -v bun >/dev/null 2>&1 \
   || fail "bun is not installed, so the published-text check cannot run. Install bun."
-bun "$GUARD" --commits "origin/$BASE_BRANCH..HEAD" \
+bun "$GUARD" --commits "$RANGE" \
   || fail "A commit message names a location on this machine. Amend it, then run again."
 
 # ── Push ───────────────────────────────────────────────────────
@@ -108,9 +127,6 @@ bun "$GUARD" --commits "origin/$BASE_BRANCH..HEAD" \
 git push -u origin "$CURRENT_BRANCH" >&2 \
   || fail "Could not push '$CURRENT_BRANCH'. No pull request was created."
 
-# ── Existing pull request ──────────────────────────────────────
-EXISTING_URL=$(gh pr list --head "$CURRENT_BRANCH" --state open --json url -q '.[0].url // empty') \
-  || fail "Could not check for an existing pull request"
 if [ -n "$EXISTING_URL" ]; then
   printf 'This branch has an open pull request. It is not changed.\n' >&2
   printf '%s\n' "$EXISTING_URL"
@@ -118,9 +134,8 @@ if [ -n "$EXISTING_URL" ]; then
 fi
 
 # ── Published text ─────────────────────────────────────────────
-# gh publishes the title and the body only when it opens the PR, and a re-run on
-# a branch that already has one exits above. The commit text was checked before
-# the push, so a dirty body here cannot be published.
+# gh publishes the title and the body only when it opens the PR, so this runs
+# after the re-run exit above.
 CHECK=()
 if [ -n "$TITLE" ]; then CHECK+=(--title "$TITLE"); fi
 if [ -n "$BODY_FILE" ]; then CHECK+=(--file "$BODY_FILE"); fi

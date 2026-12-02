@@ -157,8 +157,9 @@ describe('check-public-text', () => {
   it('keeps a local path that sits inside a URL query or fragment', () => {
     const body = [
       'See https://example.com/?path=/tmp/x',
-      'and https://example.com/redirect?to=/home/user',
-      'and https://example.com/docs#/workspaces/x',
+      'and [run](https://example.com/?path=/tmp/x)',
+      'and **https://example.com/redirect?to=/home/user**',
+      'and href="https://example.com/docs#/workspaces/x"',
     ].join('\n');
 
     expect(run(['--stdin'], { input: body }).status).toBe(0);
@@ -193,6 +194,22 @@ describe('check-public-text', () => {
     expect(result.status).toBe(2);
     expect(result.stderr).toContain("'--commits' needs a value.");
     expect(result.stderr).not.toContain('fatal:');
+  });
+
+  it('accepts any valid marker when one line carries two', () => {
+    const body = [
+      '<!-- allow-local-paths: --> <!-- allow-local-paths: the second one counts -->',
+      '/workspaces/quoted',
+    ].join('\n');
+
+    expect(run(['--stdin'], { input: body }).status).toBe(0);
+  });
+
+  it('refuses a flag used as a value, so nothing goes unchecked', () => {
+    const result = run(['--title', '--stdin'], { input: '/workspaces/x\n' });
+
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("'--title' needs a value.");
   });
 
   it('reads a file and reports it by path', () => {
