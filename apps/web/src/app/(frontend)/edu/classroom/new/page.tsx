@@ -29,6 +29,7 @@ const CreateClassroomFormSchema = z.object({
 
 export default function NewClassroomPage() {
   const t = useTranslations('NewClassroomPage');
+  const backLabel = t('back');
   const createClassroom = useCreateClassroom();
 
   const form = useForm<z.infer<typeof CreateClassroomFormSchema>>({
@@ -44,7 +45,7 @@ export default function NewClassroomPage() {
 
   return (
     <div className="max-w-lg mx-auto pt-12">
-      <BackLink href="/edu" className="mb-6" />
+      <BackLink href="/edu" label={backLabel} className="mb-6" />
 
       <Card>
         <CardHeader>

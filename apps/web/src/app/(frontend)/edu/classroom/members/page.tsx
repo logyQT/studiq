@@ -33,6 +33,7 @@ type Member = {
 export default function ClassroomMembersPage() {
   const t = useTranslations('ClassroomMembersPage');
   const tc = useTranslations('Common');
+  const backLabel = t('back');
   const locale = useLocale();
   const [members, setMembers] = useState<Member[]>([]);
   const [loading, setLoading] = useState(true);
@@ -49,7 +50,7 @@ export default function ClassroomMembersPage() {
 
   return (
     <div className="max-w-3xl mx-auto pt-12">
-      <BackLink href="/edu" className="mb-6" />
+      <BackLink href="/edu" label={backLabel} className="mb-6" />
 
       <Card>
         <CardHeader>

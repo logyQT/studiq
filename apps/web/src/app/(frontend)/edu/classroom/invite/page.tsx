@@ -34,6 +34,7 @@ const InviteFormSchema = z.object({
 
 export default function ClassroomInvitePage() {
   const t = useTranslations('ClassroomInvitePage');
+  const backLabel = t('back');
   const [inviteLink, setInviteLink] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
 
@@ -64,7 +65,7 @@ export default function ClassroomInvitePage() {
 
   return (
     <div className="max-w-lg mx-auto pt-12">
-      <BackLink href="/edu" className="mb-6" />
+      <BackLink href="/edu" label={backLabel} className="mb-6" />
 
       <Card>
         <CardHeader>
