@@ -1,0 +1,51 @@
+name: pr-text
+
+# Fails a pull-request title or body that points at a machine the reader cannot
+# open (`/workspaces/…`, `/home/…`, `~/…`, a `localhost:…` claim outside code).
+# The rule is in AGENTS.md; this job is its mechanical part. `scripts/pr` checks
+# the same text before it creates the pull request, but a title or body edited on
+# GitHub reaches only this job.
+#
+# `edited` is required: a body-only fix fires no push, so without it the red
+# check would never clear.
+#
+# The job id is `pr-text`, the same as the workflow name, so the required check
+# context is `pr-text` (the convention `pr-triage` follows). It is advisory until
+# it is added to the `main` ruleset; docs/ci.md records that.
+#
+# Review bodies are not covered here. A `pull_request_review` job cannot be a
+# required check, because a pull request with no review would wait for it
+# forever, so `.agents/skills/studiq-review/SKILL.md` carries that rule and the
+# reviewer runs the same script before it posts.
+on:
+  pull_request:
+    types: [opened, edited, reopened]
+
+permissions:
+  contents: read
+
+env:
+  # Keep in step with verify.yml (stable 1.4.5 still has no `bun lint`).
+  BUN_VERSION: 1.4.5-canary.20261125.1
+
+jobs:
+  pr-text:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The guard needs `scripts/` only, but a cone-mode checkout keeps the
+          # root files that Bun reads.
+          sparse-checkout: scripts
+
+      - name: Install Bun (pinned canary)
+        run: npm install -g bun@${{ env.BUN_VERSION }}
+
+      - name: Check the pull-request text
+        # The title and the body travel through the environment, never through
+        # the command line, so a backtick or a `$` in them is data.
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s' "$PR_BODY" | bun scripts/check-public-text.ts --stdin --title "$PR_TITLE"

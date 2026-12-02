@@ -854,6 +854,8 @@ Write all prose, comments, and replies in ASD-STE100 Simplified Technical Englis
 
 This rule applies to issues, PR bodies, review comments, commit bodies, docs, and agent replies. UI strings follow the i18n rules and the product voice.
 
+Never publish an absolute location on this machine (`/workspaces/…`, `/home/…`, `/Users/…`, `/tmp/…`, `~/…`, a `file://` URL) or a `localhost`/`127.0.0.1`/`0.0.0.0` claim outside code: the reader has no such checkout, so cite a commit SHA, a CI run URL or an uploaded attachment instead — `scripts/pr` and the `pr-text` workflow check the title and body, and `bun scripts/check-public-text.ts --file <body>` checks a review or a comment before you post it. A repo-relative name such as `.dev/env.json` is not a location on a machine; to quote an absolute path on purpose, put `<!-- allow-local-paths: <reason> -->` above the line, outside a fenced block.
+
 ---
 
 ## Tautology Is Harmful

@@ -1,5 +1,13 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -206,6 +214,113 @@ describe('scripts/pr', () => {
     expect(t.onOrigin('feat/child')).toBe('');
   });
 
+  it('refuses to open a pull request whose body names a path on this machine', () => {
+    const t = setup();
+    writeFileSync(
+      join(t.repo, 'body.md'),
+      'Verdict: PASS\n\nLocal evidence: `/workspaces/studiq/.dev/track/1678/`.\n',
+    );
+
+    const result = t.run(['--body-file', 'body.md']);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('The published text names a location on this machine.');
+    expect(created(t.calls())).toEqual([]);
+    // The branch is pushed first, so an open PR can still print its URL.
+    expect(t.onOrigin('feat/child')).toBe(git(t.repo, 'rev-parse', 'HEAD'));
+  });
+
+  it('refuses a commit subject before it pushes, so a dirty commit stays local', () => {
+    const t = setup();
+    commit(t.repo, 'feat: see /workspaces/studiq/x');
+
+    const result = t.run([]);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('commit ');
+    expect(result.stderr).toContain('/workspaces/');
+    expect(created(t.calls())).toEqual([]);
+    expect(t.onOrigin('feat/child')).toBe('');
+  });
+
+  it('refuses a dirty commit even when the branch has an open pull request', () => {
+    const t = setup();
+    git(t.repo, 'push', '-q', 'origin', 'feat/child');
+    commit(t.repo, 'feat: see /workspaces/studiq/x');
+
+    const result = t.run([], { env: { GH_OPEN_PR: OPEN_PR_URL } });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).not.toContain(OPEN_PR_URL);
+    expect(git(t.repo, 'ls-remote', 'origin', 'refs/heads/feat/child')).not.toContain(
+      git(t.repo, 'rev-parse', 'HEAD'),
+    );
+  });
+
+  it('prints the URL when the dirty commit is already on the open PR', () => {
+    const t = setup();
+    commit(t.repo, 'fix: an already published subject see /workspaces/studiq/x');
+    git(t.repo, 'push', '-q', 'origin', 'feat/child');
+
+    const result = t.run([], { env: { GH_OPEN_PR: OPEN_PR_URL } });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`${OPEN_PR_URL}\n`);
+    expect(created(t.calls())).toEqual([]);
+  });
+
+  it('fails when bun is not installed, instead of publishing unchecked', () => {
+    const t = setup();
+    const path = (t.env.PATH ?? '')
+      .split(':')
+      .filter((dir) => !existsSync(join(dir, 'bun')))
+      .join(':');
+
+    const result = t.run([], { env: { PATH: path } });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('bun is not installed');
+    expect(t.onOrigin('feat/child')).toBe('');
+  });
+
+  it('fails when the guard is not next to it', () => {
+    const t = setup();
+    const solo = join(t.parent, 'solo');
+    mkdirSync(solo);
+    copyFileSync(PR_SCRIPT, join(solo, 'pr'));
+
+    const result = spawnSync('bash', [join(solo, 'pr')], {
+      cwd: t.repo,
+      encoding: 'utf8',
+      env: t.env,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('The published-text check cannot run.');
+    expect(t.onOrigin('feat/child')).toBe('');
+  });
+
+  it('refuses a title that names a path on this machine', () => {
+    const t = setup();
+
+    const result = t.run(['feat: see /workspaces/studiq/x']);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('title:1');
+    expect(created(t.calls())).toEqual([]);
+  });
+
+  it('prints the URL of an open PR even when the body names a path', () => {
+    const t = setup();
+    writeFileSync(join(t.repo, 'body.md'), 'Local evidence: /workspaces/studiq/x\n');
+
+    const result = t.run(['--body-file', 'body.md'], { env: { GH_OPEN_PR: OPEN_PR_URL } });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`${OPEN_PR_URL}\n`);
+    expect(created(t.calls())).toEqual([]);
+  });
+
   it('pushes before it creates the PR, also when origin has an older branch', () => {
     const t = setup();
     git(t.repo, 'push', '-q', 'origin', 'feat/child');
@@ -243,7 +358,22 @@ describe('scripts/pr', () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain('refused by the test remote');
     expect(result.stderr).toContain("Could not push 'feat/child'. No pull request was created.");
-    expect(t.calls()).toEqual([['auth', 'status']]);
+    // The open-PR lookup runs before the push, so it is the only other gh call.
+    expect(t.calls()).toEqual([
+      ['auth', 'status'],
+      [
+        'pr',
+        'list',
+        '--head',
+        'feat/child',
+        '--state',
+        'open',
+        '--json',
+        'url',
+        '-q',
+        '.[0].url // empty',
+      ],
+    ]);
   });
 
   it('does not force a push over commits that only origin has', () => {

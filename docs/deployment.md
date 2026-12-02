@@ -326,10 +326,14 @@ Steps:
    `https://<site>/api/v1/stripe/webhook` with
    `checkout.session.completed`, `checkout.session.expired`,
    `customer.subscription.created/updated/deleted`, `invoice.paid`,
-   `invoice.payment_failed`, `invoice.payment_action_required`. Copy its
-   `whsec_…` into the secret store (never into a shell log). With
-   `STRIPE_WEBHOOK_SECRET` and the step-2
-   `STRIPE_PORTAL_CONFIGURATION_ID` set in the preflight environment,
+   `invoice.payment_failed`, `invoice.payment_action_required`. Set the
+   endpoint's **API version** to the value of `STRIPE_API_VERSION`
+   (`packages/server/src/lib/payment/stripe-client.ts`). An endpoint that keeps
+   the account default sends payloads shaped for that version while the code is
+   typed for the pinned one, and every delivery logs
+   `billing.webhook_api_version_mismatch`. Copy the endpoint's `whsec_…` into the
+   secret store (never into a shell log). With `STRIPE_WEBHOOK_SECRET` and the
+   step-2 `STRIPE_PORTAL_CONFIGURATION_ID` set in the preflight environment,
    `bun run stripe:preflight` must exit 0 (it only checks the `whsec_` shape,
    not whether the secret is correct).
 5. Put the runtime variables (`APP_ENV=production`, `PAYMENT_DRIVER=stripe` or
