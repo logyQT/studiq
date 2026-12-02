@@ -1,7 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@studiq/server/types/database';
 
-export type LinkStep = 'read' | 'insert' | 'delete';
+export type LinkStep = 'read' | 'insert' | 'delete' | 'replace';
+
+type ReplaceArgs = { p_flashcard_ids?: string[]; p_question_ids?: string[]; p_topic_ids: string[] };
 
 type Row = Record<string, string>;
 type Filter = (row: Row) => boolean;
@@ -83,11 +85,26 @@ export function linkTable(itemColumn: 'flashcard_id' | 'question_id', initial: s
       }),
   });
 
+  /** The replace function of the table: all or nothing. The integration tests prove the SQL. */
+  const rpc = (_name: string, args: ReplaceArgs) =>
+    query('replace', () => {
+      const items = args.p_flashcard_ids ?? args.p_question_ids ?? [];
+      rows = rows.filter(
+        (row) =>
+          !items.includes(row[itemColumn] ?? '') || args.p_topic_ids.includes(row.topic_id ?? ''),
+      );
+      for (const pair of items.flatMap((item) => args.p_topic_ids.map((id) => `${item}:${id}`))) {
+        if (!rows.some((held) => toPair(held) === pair)) rows.push(toRow(pair));
+      }
+      return null;
+    });
+
   return {
     // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- partial SupabaseClient test double
-    client: { from } as unknown as SupabaseClient<Database>,
+    client: { from, rpc } as unknown as SupabaseClient<Database>,
     /** The table's own query entry, for a test that routes `from` by table name. */
     table: from,
+    rpc,
     pairs: () => rows.map(toPair).toSorted(),
     inserted: () => inserted.toSorted(),
     steps: () => [...steps],

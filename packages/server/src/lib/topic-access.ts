@@ -10,8 +10,9 @@ import type { Database } from '../types/database';
 
 /**
  * The ids among `topicIds` that the caller can read (`topic.read`, the topic list's own
- * filter). A caller links only such a topic to their content: the RLS policies of the link
- * tables do not enforce this (#1515, #1541).
+ * filter). A caller links only such a topic to their content. The RLS policies of the link
+ * tables require only a topic that the RLS of `topics` shows, which is a wider set (#1515,
+ * #1541). The query runs with the caller's session, so every id here also passes them.
  */
 export async function readableTopicIds(
   supabase: SupabaseClient<Database>,
