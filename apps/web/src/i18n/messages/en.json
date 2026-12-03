@@ -83,7 +83,8 @@
     "delete_group": "Delete group {name}",
     "back": "Back",
     "remove_answer": "Remove answer {number}",
-    "clear_selection": "Clear selection"
+    "clear_selection": "Clear selection",
+    "speed_dial": "Quick actions"
   },
   "Shortcuts": {
     "title": "Keyboard shortcuts",
