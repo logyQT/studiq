@@ -826,6 +826,8 @@ export default function SessionClient(props: SessionClientProps) {
               isCram ? undefined : { cards: missedToCram, onCram: () => void handleCramMissed() }
             }
             onPracticeAgain={sessionComplete && !allCaughtUp ? handlePracticeAgain : undefined}
+            // A cram of the missed cards still leads back to the study page.
+            backMode={crammingMissed && !isCramRoute ? 'review' : undefined}
             onBackToSetup={handleBackToSetup}
           />
         </div>

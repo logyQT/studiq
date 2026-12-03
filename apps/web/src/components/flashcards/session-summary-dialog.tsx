@@ -31,6 +31,8 @@ interface SessionSummaryDialogProps {
   /** Given for a review session only: a cram round keeps no list of misses. */
   missed?: { cards: MissedCard[]; onCram: () => void };
   onPracticeAgain?: () => void;
+  /** Which page "back" leads to, when it is not the one of `data.mode`. */
+  backMode?: 'review';
   onBackToSetup: () => void;
 }
 
@@ -48,12 +50,13 @@ export function SessionSummaryDialog({
   queueExhausted = false,
   missed,
   onPracticeAgain,
+  backMode,
   onBackToSetup,
 }: SessionSummaryDialogProps) {
   const t = useTranslations('AppFlashcardSessionPage');
   const modeKey = isSessionModeKey(data.mode) ? data.mode : 'review';
   const practiceAgainLabel = t(`practice_again_${modeKey}` as const);
-  const backLabel = t(`back_${modeKey}` as const);
+  const backLabel = t(`back_${backMode ?? modeKey}` as const);
   const showPracticeAgain = Boolean(onPracticeAgain) && !queueExhausted;
 
   const percentage =

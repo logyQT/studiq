@@ -42,6 +42,9 @@ async function schedule(page: Page, deckId: string) {
 }
 
 test('the summary lists the two missed cards and crams only those', async ({ page }) => {
+  // Every send of the ratings fails until the test allows it.
+  const batchUrl = '**/api/v1/flashcards/batch/practice';
+  await page.route(batchUrl, (route) => route.fulfill({ status: 500, json: { success: false } }));
   await signIn(page, 'student');
   const deckId = await createDeck(page, 5);
   await page.goto(`/app/study/session/new?deckId=${deckId}`);
@@ -54,8 +57,18 @@ test('the summary lists the two missed cards and crams only those', async ({ pag
   await expect(summary.getByRole('listitem')).toHaveCount(2);
   for (const front of missed) await expect(summary.getByText(front)).toBeVisible();
 
+  // The cram must wait for the review ratings: a cram request writes none of them.
+  const unsaved = await schedule(page, deckId);
+  const cram = summary.getByRole('button', { name: /Cram these 2 now|Wkuj teraz 2 karty/ });
+  await cram.click();
+  await expect(page.getByText(t('AppFlashcardSessionPage.missed_save_failed'))).toBeVisible();
+  await expect(cram).toBeVisible();
+
+  await page.unroute(batchUrl);
+  await cram.click();
+  await expect(summary).toBeHidden();
+  await expect.poll(async () => await schedule(page, deckId)).not.toEqual(unsaved);
   const before = await schedule(page, deckId);
-  await summary.getByRole('button', { name: /Cram these 2 now|Wkuj teraz 2 karty/ }).click();
 
   const crammed = [await rate(page, '3'), await rate(page, '3')];
   expect(crammed.toSorted()).toEqual(missed.toSorted());
@@ -63,4 +76,7 @@ test('the summary lists the two missed cards and crams only those', async ({ pag
     summary.getByText(t('AppFlashcardSessionPage.session_complete_title')),
   ).toBeVisible();
   expect(await schedule(page, deckId)).toEqual(before);
+  await expect(
+    summary.getByRole('button', { name: t('AppFlashcardSessionPage.back_review') }),
+  ).toBeVisible();
 });
