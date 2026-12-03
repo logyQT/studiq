@@ -1,0 +1,25 @@
+{
+  "profile": "content",
+  "plan": "hub",
+  "members": [
+    {
+      "key": "manager",
+      "accountType": "manager",
+      "orgRole": "admin",
+      "name": "QA licence manager"
+    },
+    {
+      "key": "studentA",
+      "accountType": "student",
+      "orgRole": "member",
+      "name": "QA licence first member"
+    },
+    {
+      "key": "studentB",
+      "accountType": "student",
+      "orgRole": "member",
+      "name": "QA licence rotated member"
+    }
+  ],
+  "personalPlan": "free"
+}

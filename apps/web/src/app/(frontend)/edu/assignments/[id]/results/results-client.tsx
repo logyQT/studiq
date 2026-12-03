@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowLeft, ExternalLink } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -8,6 +8,7 @@ import {
   NotStartedStudents,
   type NotStartedStudentRow,
 } from '@/components/assignments/not-started-students';
+import { BackLink } from '@/components/shared/back-link';
 import { useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { assignmentKeys } from '@/lib/query-keys';
@@ -86,10 +87,7 @@ export default function ResultsClient() {
   return (
     <div className="p-6 space-y-6">
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Link href={`/edu/assignments/${id}`} className="hover:text-foreground">
-          <ArrowLeft className="w-4 h-4 inline mr-1" />
-          {t('back')}
-        </Link>
+        <BackLink href={`/edu/assignments/${id}`} label={t('back')} />
       </div>
 
       <div>

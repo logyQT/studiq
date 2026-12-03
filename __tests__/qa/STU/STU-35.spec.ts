@@ -7,7 +7,7 @@ import { FIXTURE_EXPLANATION, FIXTURE_MODEL_ANSWER } from '#test/helpers/questio
  * STU-35 — solving a quiz from „Rozpocznij kartkówkę” to „Wyślij”.
  *
  * Case steps: start the quiz, answer the closed questions, type the open answer,
- * attach a photo with „Prześlij zdjęcie”, navigate with „Poprzednie”/„Następne”
+ * attach a photo with „Prześlij zdjęcie”, navigate with „Wstecz”/„Dalej”
  * and submit with „Wyślij”. Expected: the start creates an attempt
  * (`/app/assignments/<id>/take?attemptId=…`), answers survive navigation, the
  * photo uploads (the button shows „Przesyłanie...”) and a thumbnail appears, and
@@ -36,7 +36,7 @@ import { FIXTURE_EXPLANATION, FIXTURE_MODEL_ANSWER } from '#test/helpers/questio
  * - „Rozpocznij kartkówkę” posts `/start` and redirects to the take page with the
  *   new attempt id; question/option order is shuffled, so every step below
  *   addresses a question by its content.
- * - „Następne” → „Poprzednie” keeps the selected radio and the typed open answer.
+ * - „Dalej” → „Wstecz” keeps the selected radio and the typed open answer.
  * - The open question has the placeholder „Wpisz swoją odpowiedź...”, the button
  *   „Prześlij zdjęcie”, the in-flight label „Przesyłanie...”, the toast
  *   „Dodano zdjęcie: <name>” and the thumbnail under „Dodane zdjęcia”.
@@ -62,8 +62,8 @@ const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
 
 const COPY = {
   start: 'Rozpocznij kartkówkę',
-  previous: 'Poprzednie',
-  next: 'Następne',
+  previous: 'Wstecz',
+  next: 'Dalej',
   submit: 'Wyślij',
   confirmSubmit: 'Wyślij odpowiedzi',
   confirmBack: 'Wróć',
@@ -528,7 +528,7 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
 
       if (index === 2) break;
 
-      // „Następne” → „Poprzednie” keeps the answer already given.
+      // „Dalej” → „Wstecz” keeps the answer already given.
       await page.getByRole('button', { name: COPY.next, exact: true }).click();
       await expect(page.getByText(`${index + 2} / 3`, { exact: true })).toBeVisible();
       await page.getByRole('button', { name: COPY.previous, exact: true }).click();
@@ -540,7 +540,7 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
     expect(seen.size, 'all three questions were answered').toBe(3);
     await expect(
       page.getByRole('button', { name: COPY.next, exact: true }),
-      'the last question has no „Następne”',
+      'the last question has no „Dalej”',
     ).toHaveCount(0);
 
     // --- A reload keeps every selection and the typed text (#1547) -----------

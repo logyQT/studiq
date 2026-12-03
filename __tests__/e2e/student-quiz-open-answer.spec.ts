@@ -73,7 +73,7 @@ test.describe('Standalone quiz with an open answer (#320)', () => {
     const answerBox = page.locator('textarea');
     await expect(answerBox).toHaveCount(1);
     await answerBox.fill(openAnswer);
-    await page.getByRole('button', { name: t('AppQuizPage.submit') }).click();
+    await page.getByRole('button', { name: t('AppQuizTakingPage.submit') }).click();
 
     const response = await submitted;
     const body = asJson<{ answers: Array<Record<string, unknown>> }>(

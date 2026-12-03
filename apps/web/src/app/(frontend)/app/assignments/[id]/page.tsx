@@ -1,12 +1,13 @@
 'use client';
 
 import { Button, Card, CardContent, CardHeader, CardTitle } from '@studiq/ui';
-import { ArrowLeft, Award, Clock, FileQuestion, Lock, Timer } from 'lucide-react';
+import { Award, Clock, FileQuestion, Lock, Timer } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { BackLink } from '@/components/shared/back-link';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { ApiError, apiPost } from '@/lib/api';
@@ -115,10 +116,7 @@ export default function StudentAssignmentDetailPage() {
   return (
     <div className="p-6 max-w-2xl mx-auto space-y-6">
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Link href="/app/assignments" className="hover:text-foreground">
-          <ArrowLeft className="w-4 h-4 inline mr-1" />
-          {t('back')}
-        </Link>
+        <BackLink href="/app/assignments" label={t('back')} />
       </div>
 
       <div className="flex items-start justify-between">
@@ -247,9 +245,11 @@ export default function StudentAssignmentDetailPage() {
                       })}
                 </p>
                 {assignment.review_unlocked ? (
-                  <Link href={`/app/assignments/${id}/review?attemptId=${lastCompleted.id}`}>
-                    <Button variant="outline">{t('view_review')}</Button>
-                  </Link>
+                  <Button variant="outline" asChild>
+                    <Link href={`/app/assignments/${id}/review?attemptId=${lastCompleted.id}`}>
+                      {t('view_review')}
+                    </Link>
+                  </Button>
                 ) : (
                   <p className="text-sm text-muted-foreground">{t('review_locked')}</p>
                 )}
@@ -266,9 +266,9 @@ export default function StudentAssignmentDetailPage() {
         <Card>
           <CardContent className="pt-6 space-y-3">
             <p className="text-sm text-muted-foreground">{t('review_available')}</p>
-            <Link href={`/app/assignments/${id}/review`}>
-              <Button variant="outline">{t('view_review')}</Button>
-            </Link>
+            <Button variant="outline" asChild>
+              <Link href={`/app/assignments/${id}/review`}>{t('view_review')}</Link>
+            </Button>
           </CardContent>
         </Card>
       )}
