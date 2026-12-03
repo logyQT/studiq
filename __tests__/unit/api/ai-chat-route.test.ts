@@ -395,15 +395,16 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   it('clamps the output and adds the budget stop condition for a hold', async () => {
     getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
 
-    await POST(
-      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
-    );
+    const req = jsonRequest({
+      messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+    });
+    await POST(req);
 
     // A 32 768 hold minus the 8 192 reserve and the 1-token prompt is above the
     // 16 000 ceiling.
     expect(capturedStreamConfig?.maxOutputTokens).toBe(16_000);
     expect(capturedStreamConfig?.timeout).toEqual({ totalMs: 600_000 });
-    expect(capturedStreamConfig?.abortSignal).toBeDefined();
+    expect(capturedStreamConfig?.abortSignal).toBe(req.signal);
 
     const stopWhen = capturedStreamConfig?.stopWhen ?? [];
     expect(stopWhen).toHaveLength(4);
@@ -427,6 +428,15 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     expect(reserveAiBudgetMock).not.toHaveBeenCalled();
     expect(capturedStreamConfig?.maxOutputTokens).toBeUndefined();
     expect(capturedStreamConfig?.stopWhen).toHaveLength(3);
+
+    // With no hold the plain charge stays the only writer.
+    expect(capturedOnFinish).toBeDefined();
+    await capturedOnFinish!({
+      steps: [],
+      totalUsage: { inputTokens: 3, outputTokens: 4 },
+      finishReason: 'stop',
+    });
+    expect(trackTokenUsageMock.mock.calls).toEqual([[mockCtx, 3, 4]]);
   });
 
   it('releases the hold with zero when the usage promise rejects (abort or disconnect)', async () => {

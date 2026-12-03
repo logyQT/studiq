@@ -232,6 +232,14 @@ async function signInAs(userEmail: string): Promise<SupabaseClient<Database>> {
   return client;
 }
 
+/** A signed-in client's JWT claims, for a direct connection that still has a real actor. */
+async function claimsOf(client: SupabaseClient<Database>): Promise<string> {
+  const { data } = await client.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error('this case needs the signed-in session token');
+  return Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8');
+}
+
 describe('reserve_ai_tokens', () => {
   const tag = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const email = `reserve-tokens-${tag}@dev.local`;
@@ -247,14 +255,6 @@ describe('reserve_ai_tokens', () => {
     const { error } = await client.auth.signInWithPassword({ email, password: PASSWORD });
     if (error) throw new Error(`signIn failed: ${error.message}`);
     return client;
-  }
-
-  /** The signed-in session's JWT claims, for a direct connection that still has a real actor. */
-  async function sessionClaims(): Promise<string> {
-    const { data } = await session.auth.getSession();
-    const token = data.session?.access_token;
-    if (!token) throw new Error('this case needs the signed-in session token');
-    return Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8');
   }
 
   async function storedTotal(): Promise<number> {
@@ -307,7 +307,7 @@ describe('reserve_ai_tokens', () => {
     userId = created.user.id;
 
     session = await signIn();
-    claims = await sessionClaims();
+    claims = await claimsOf(session);
   });
 
   afterAll(async () => {
@@ -1185,7 +1185,12 @@ describe('reserve_ai_tokens', () => {
 
       it('serializes two concurrent reserves and never passes the allowance', async () => {
         await resetDay();
+        // Two different members of one 2-seat pool: their member-day locks are
+        // distinct, so only the pool-day lock can serialize the two reserves.
         await db`update public.org_seat_pools set total = 2 where id = ${poolA}`;
+        await db`insert into public.org_seat_assignments (organization_id, pool_id, user_id)
+                 values (${orgA}, ${poolA}, ${userB})`;
+        const claimsB = await claimsOf(sessionB);
         await db`insert into public.seat_pool_daily_activity (pool_id, date, tokens)
                  values (${poolA}, ${day}::date, 160000)
                  on conflict (pool_id, date) do update set tokens = 160000`;
@@ -1198,10 +1203,10 @@ describe('reserve_ai_tokens', () => {
           const secondPid = pidRows[0]?.pid;
           if (secondPid === undefined) throw new Error('dbB has no backend pid');
 
-          async function beginReserve(connection: postgres.Sql) {
+          async function beginReserve(connection: postgres.Sql, jwtClaims: string) {
             await connection.unsafe('begin');
             await connection.unsafe('set local role authenticated');
-            await connection`select set_config('request.jwt.claims', ${claims}, true)`;
+            await connection`select set_config('request.jwt.claims', ${jwtClaims}, true)`;
             return connection<Array<{ reservation_id: string; reserved: number }>>`
               select reservation_id, reserved::int as reserved
               from public.reserve_ai_budget(${orgA}::uuid, false, 200000)
@@ -1209,20 +1214,34 @@ describe('reserve_ai_tokens', () => {
           }
 
           // A holds 32 768 of the remaining 40 000, uncommitted.
-          const first = await beginReserve(dbA);
-          // B blocks on the same member-day and pool-day advisory locks.
-          const secondPending = beginReserve(dbB);
+          const first = await beginReserve(dbA, claims);
+          // B is a different member, so it passes the member-day lock and can
+          // only block on the pool-day lock.
+          const secondPending = beginReserve(dbB, claimsB);
 
+          // The wait must be the pool-day advisory lock, not the member-day one:
+          // a shared member lock would serialize the two and hide a missing pool
+          // lock. `pg_locks` splits the 64-bit advisory key into classid (high 32
+          // bits) and objid (low 32 bits), with objsubid 1.
           const deadline = Date.now() + 10_000;
           for (;;) {
-            const waiterRows = await dbWatch<Array<{ waitEventType: string | null }>>`
-              select wait_event_type as "waitEventType"
-              from pg_stat_activity
-              where pid = ${secondPid}
+            const waiterRows = await dbWatch<Array<{ objid: string }>>`
+              select locks.objid::bigint::text as objid
+              from pg_locks as locks
+              where locks.pid = ${secondPid}
+                and locks.locktype = 'advisory'
+                and locks.objsubid = 1
+                and not locks.granted
+                and locks.objid::bigint = (
+                  hashtextextended(
+                    'ai_budget_pool:' || ${poolA}::text || ':' || (${day}::date)::text,
+                    0
+                  ) & 4294967295
+                )
             `;
-            if (waiterRows[0]?.waitEventType === 'Lock') break;
+            if (waiterRows.length > 0) break;
             if (Date.now() > deadline) {
-              throw new Error(`backend ${secondPid} never blocked on the budget lock`);
+              throw new Error(`backend ${secondPid} never blocked on the pool-day budget lock`);
             }
             await new Promise((resolve) => setTimeout(resolve, 20));
           }
