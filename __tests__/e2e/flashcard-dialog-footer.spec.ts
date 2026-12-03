@@ -3,7 +3,7 @@ import { expect, signIn, test } from '#test/e2e/fixtures/tenant';
 import { t } from '#test/e2e/utils';
 import { json } from '#test/helpers/json';
 
-/** The footer of the card dialog keeps every button whole on a phone (#1682). */
+/** The card dialog is usable on a phone: whole footer buttons (#1682), one column (#1705). */
 
 async function openDeck(page: Page) {
   const deck = await page.request.post('/api/v1/flashcards/decks', {
@@ -41,6 +41,27 @@ async function expectButtonsInside(dialog: Locator, count: number) {
   return tops;
 }
 
+/** The editor column and the preview column, measured against the grid that holds them. */
+async function measureColumns(dialog: Locator) {
+  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  const editor = dialog.locator('div.sticky').locator('..');
+  const grid = editor.locator('..');
+  const [gridBox, editorBox, previewBox] = await Promise.all(
+    [grid, editor, editor.locator('+ div')].map((part) => part.boundingBox()),
+  );
+  if (!gridBox || !editorBox || !previewBox) throw new Error('a column is not rendered');
+  expect(await grid.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  return { grid: gridBox, editor: editorBox, preview: previewBox };
+}
+
+async function expectOneColumn(dialog: Locator) {
+  const { grid, editor, preview } = await measureColumns(dialog);
+  expect(Math.round(editor.width)).toBe(Math.round(grid.width));
+  expect(Math.round(preview.width)).toBe(Math.round(grid.width));
+  expect(preview.y).toBeGreaterThanOrEqual(editor.y + editor.height);
+}
+
 for (const locale of ['en', 'pl']) {
   test(`create and edit footers fit at 375 px (${locale})`, async ({ page, context }) => {
     await signIn(page, 'student');
@@ -48,15 +69,17 @@ for (const locale of ['en', 'pl']) {
       { name: 'NEXT_LOCALE', value: locale, url: new URL(page.url()).origin },
     ]);
     await openDeck(page);
+    await expect(page.locator('html')).toHaveAttribute('lang', locale);
     // Fonts differ between systems: the longest label fits by under 1 px here and was 5 px too wide
     // where #1682 was found. Wider text makes the footer prove that it does not depend on that.
-    await page.addStyleTag({ content: 'button { letter-spacing: 1px; }' });
+    await page.addStyleTag({ content: '[role="dialog"] button { letter-spacing: 1px; }' });
     const dialog = page.getByRole('dialog');
 
     // Opened at the desktop size: on a phone the trigger is an unnamed floating button.
     await page.getByRole('button', { name: t('AppFlashcardDeckViewPage.new_flashcard') }).click();
     await page.setViewportSize({ width: 375, height: 800 });
     await expectButtonsInside(dialog, 3);
+    await expectOneColumn(dialog);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
 
@@ -66,10 +89,11 @@ for (const locale of ['en', 'pl']) {
       .click();
     await page.getByRole('menuitem', { name: t('AppFlashcardDeckViewPage.menu_edit') }).click();
     await expectButtonsInside(dialog, 2);
+    await expectOneColumn(dialog);
   });
 }
 
-test('the create footer stays on one row at 768 px', async ({ page }) => {
+test('at 768 px the dialog has two columns and the create footer is one row', async ({ page }) => {
   await signIn(page, 'student');
   await page.setViewportSize({ width: 768, height: 900 });
   await openDeck(page);
@@ -77,4 +101,6 @@ test('the create footer stays on one row at 768 px', async ({ page }) => {
 
   const tops = await expectButtonsInside(page.getByRole('dialog'), 3);
   expect(new Set(tops).size).toBe(1);
+  const { editor, preview } = await measureColumns(page.getByRole('dialog'));
+  expect(preview.x).toBeGreaterThanOrEqual(editor.x + editor.width);
 });

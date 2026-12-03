@@ -232,9 +232,10 @@ export function CreateCardDialog({
             {t(isEdit ? 'edit_card_dialog_desc' : 'create_card_dialog_desc')}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex-1 min-h-0 grid grid-cols-[1.5fr_1fr] gap-6 overflow-hidden">
+        {/* A phone has one column that scrolls as a whole; two columns would be ~180 px and ~120 px (#1705). */}
+        <div className="flex-1 min-h-0 grid grid-cols-1 content-start gap-6 overflow-y-auto sm:grid-cols-[1.5fr_1fr] sm:content-stretch sm:overflow-hidden">
           <div
-            className="flex flex-col gap-3 min-h-0 overflow-y-auto pr-1 transition-colors"
+            className="flex flex-col gap-3 pr-1 transition-colors sm:min-h-0 sm:overflow-y-auto"
             onDragOver={(e) => e.preventDefault()}
             onDragEnter={handleDragEnter}
             onDragLeave={handleDragLeave}
@@ -336,7 +337,7 @@ export function CreateCardDialog({
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 min-h-0 overflow-y-auto pr-1">
+          <div className="flex flex-col gap-3 pr-1 sm:min-h-0 sm:overflow-y-auto">
             <div className="space-y-1 flex-1">
               <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
                 {t('question_label')}
