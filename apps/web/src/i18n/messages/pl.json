@@ -1332,6 +1332,9 @@
     "keep_current_failed": "Nie udało się wycofać zaplanowanej zmiany."
   },
   "ManageMembersPage": {
+    "export_csv": "Eksportuj CSV",
+    "export_too_large": "Lista jest zbyt duża do eksportu (maks. 5000 członków). Zawęź ją rolą lub wyszukiwaniem.",
+    "export_failed": "Nie udało się wyeksportować członków.",
     "title": "Członkowie",
     "total_count": "{count} łącznie",
     "search_placeholder": "Szukaj członków...",

@@ -34,6 +34,7 @@ import { toast } from 'sonner';
 import { useApiMutation } from '@/hooks/use-api';
 import { ApiError, apiPost } from '@/lib/api';
 import { questionKeys } from '@/lib/query-keys';
+import { download, downloadResponse } from '@/lib/download';
 
 /**
  * The largest file the browser will read. 500 questions (the import limit) can legally hold
@@ -88,26 +89,6 @@ function readQuestionsArray(value: unknown): unknown[] | undefined {
     return items;
   }
   return undefined;
-}
-
-/**
- * Saves a body as a file. The anchor is attached while it is clicked and the object URL is
- * revoked on a later task, because Firefox and Safari cancel a download whose URL disappears
- * (or whose anchor was never in the document) before the browser has started it.
- */
-function download(filename: string, body: BlobPart, type: string) {
-  const url = URL.createObjectURL(new Blob([body], { type }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.append(link);
-  link.click();
-  // Both the anchor and its URL outlive the click: a download that has not started yet is
-  // cancelled when either disappears.
-  setTimeout(() => {
-    link.remove();
-    URL.revokeObjectURL(url);
-  }, 0);
 }
 
 /** Reads a CSV or JSON file into questions, with every row problem found on the way. */
@@ -386,12 +367,7 @@ export function QuestionBankTransfer({
         toast.error(res.status === 422 ? t('export_too_large') : t('export_failed'));
         return;
       }
-      const filename =
-        /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ??
-        `questions.${format}`;
-      // The body is read as a blob, not text: `res.text()` decodes UTF-8 and drops the leading
-      // BOM, and Excel then renders Polish characters as mojibake.
-      download(filename, await res.blob(), res.headers.get('Content-Type') ?? 'text/plain');
+      await downloadResponse(res, `questions.${format}`);
       const skipped = Number(res.headers.get('X-Studiq-Not-Reimportable') ?? 0);
       if (skipped > 0) toast.warning(t('export_not_reimportable', { count: skipped }));
     } catch {
