@@ -334,9 +334,9 @@ The layers compose with `max`, so a Plus member on an `ai_pro` seat resolves
 300 000; neither layer can lower the other.
 
 After a stream finishes, `trackTokenUsage` calls
-`public.reserve_ai_tokens(p_day, p_org_id, p_input_tokens, p_output_tokens,
-p_limit)` (ADR-0015 R29, #1650). One call writes the member row and the licence
-row. The function:
+`public.reserve_ai_tokens(date, uuid, integer, integer, integer)` with
+`p_day, p_org_id, p_input_tokens, p_output_tokens, p_limit` (ADR-0015 R29,
+#1650). One call writes the member row and the licence row. The function:
 
 - derives the actor from `auth.uid()` **inside** the function, so a caller can
   only meter itself (raising `28000` when there is no actor);
@@ -445,10 +445,10 @@ refetches. Resolution itself is immediate.
   seat pool daily bound (#1650): one call writes the member row and the pool
   row, the pool charge stops at one tier quota per member, `seat_pool_token_usage`
   filters the allowance by billing mode, and a member rotated onto a spent pool
-  reads the pool's day and is refused.
+  reads the pool's day.
 - `__tests__/unit/services/limits.test.ts` — `getUsage` adds `pool` for a seated
-  member and answers `null` outside an org, for an unseated member and when the
-  read fails (never a silent `null` on a failed read).
+  member and answers `null` outside an org and for an unseated member, and fails
+  the read when the seat licence read fails.
 - `__tests__/unit/api/ai-chat-route.test.ts` — the route gate refuses `429`
   `USAGE_LIMIT_EXCEEDED` when the seat licence day is spent and the member's own
   row is under its limit, allows a member under the cap, and never blocks an

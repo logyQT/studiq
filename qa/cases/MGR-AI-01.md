@@ -41,7 +41,8 @@ jest pusty. Odmowa nie zapisuje niczego.
 ## Steps
 
 1. Zaloguj się jako `manager`. Wykonaj `POST /api/v1/organization/seats/pools`
-   `{"planKey":"ai_lite","quantity":1}`. Sprawdź, że odpowiedź ma `assigned` = 0, `total` = 1,
+   `{"planKey":"ai_lite","quantity":1}`. Sprawdź, że odpowiedź ma `assigned` = 0 i `total` = 1,
+   a potem odczytaj `GET /api/v1/organization/seats/pools` i sprawdź, że pula ma
    `tokensToday` = 0 i `dailyAllowance` = 100 000.
 2. Przydziel miejsce członkowi `studentA` przez `POST /api/v1/organization/seats/assignments`.
 3. W sesji `studentA` wywołaj `reserve_ai_tokens` z dniem UTC, id organizacji, 60 000 tokenów
@@ -81,7 +82,7 @@ jest pusty. Odmowa nie zapisuje niczego.
 
 - Dokładna granica przed strumieniem: bramka czyta licznik przed strumieniem, więc `N` skoordynowanych
   strumieni świeżych członków może dojść do około `2N × kwota` w jednym dniu. Rezerwacja przed
-  strumieniem jest osobnym zadaniem (#1650).
+  strumieniem jest osobnym zadaniem (#1712).
 - Prawdziwy Stripe: przebieg działa na driverze mock, więc pula nie ma wiersza rozliczeniowego i
   `quantity` równa się `total`. Filtr trybu rozliczeń w `seat_pool_token_usage` pokrywa test
   integracyjny `ai-seat-licence`.

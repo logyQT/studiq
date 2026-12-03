@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import { dbRows } from '@studiq/server/lib/supabase/rows';
+import { createQaSupabase } from '#test/helpers/db-admin';
 import { asJson, json } from '#test/helpers/json';
 import {
   loadTenant,
@@ -31,8 +33,9 @@ import {
  * session — the definer call the chat route makes in `onFinish`, after a stream.
  * No model is called: this case asserts the gate.
  *
- * Walk (2026-12-03, `feat/1511-pr6-qa-docs` @ 9c34e0dc662f,
- * `env:ensure --profile qa --no-seed`, served app on this checkout's own port):
+ * Walk (2026-12-03, product code at `9c34e0dc662f` with this spec uncommitted on
+ * top, `env:ensure --profile qa --no-seed`, served app on this checkout's own
+ * port):
  * the pool starts `tokensToday = 0`, `dailyAllowance = 100 000`; the reservation
  * answers `[{"accepted":true,"input_total":60000,"output_total":40000}]` and the
  * pool reads `100 000 / 100 000`; after the rotation B's `/ai/usage` answers
@@ -59,9 +62,10 @@ import {
  * `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`
  * (`if (usage.pool && usage.pool.dailyLimit !== -1 && usage.pool.used >=
  * usage.pool.dailyLimit) throw new AppError('USAGE_LIMIT_EXCEEDED')`), rebuild,
- * serve. Result: KILLED — B's chat answered **200** and reached the model
- * instead of the gate, so `expect(refusal.status()).toBe(429)` printed
- * `Expected: 429` / `Received: 200`. Restored, rebuilt, served: green again.
+ * serve. Result: KILLED — B's chat answered **200** with an SSE stream
+ * (`data: {"type":"start"}`) instead of the gate, so the status assertion
+ * printed `Expected: 429` / `Received: 200`. Restored, rebuilt, served: green
+ * again.
  *
  * Five fresh-tenant runs passed (5/5, each reseeded with `--fresh`), and the
  * retry probe (`QA_RETRY_PROBE=1`, `--retries=1`) reported one flaky test:
@@ -83,7 +87,6 @@ const QUOTA = 100_000;
 
 const COPY = {
   heading: 'Licencje miejsc',
-  poolUsageLabel: 'AI dziś (pula)',
 } as const;
 
 interface Envelope<T> {
@@ -345,6 +348,39 @@ test.describe('@case:MGR-AI-01 @area:MGR @prio:P1 licence daily AI bound', () =>
     expect(after.current, 'a refused request writes no member row').toBe(0);
     expect(after.pool?.used, 'a refused request writes no pool row').toBe(QUOTA);
 
+    // The API reads the app's own projection; these rows are the claim. The
+    // service role holds SELECT on the licence ledger and no write, so the read
+    // cannot create what it checks.
+    const db = createQaSupabase();
+    const day = new Date().toISOString().slice(0, 10);
+    const ledger = await db
+      .from('seat_pool_daily_activity')
+      .select('tokens')
+      .eq('pool_id', pool.id)
+      .eq('date', day)
+      .returns<Array<{ tokens: number }>>();
+    expect(
+      ledger.error,
+      `read seat_pool_daily_activity: ${ledger.error?.message ?? ''}`,
+    ).toBeNull();
+    expect(dbRows(ledger.data), 'the refusal wrote no licence row').toEqual([{ tokens: QUOTA }]);
+
+    const memberRows = await db
+      .from('user_daily_activity')
+      .select('ai_input_tokens, ai_output_tokens')
+      .eq('user_id', second.id)
+      .eq('date', day)
+      .returns<Array<{ ai_input_tokens: number; ai_output_tokens: number }>>();
+    expect(
+      memberRows.error,
+      `read user_daily_activity: ${memberRows.error?.message ?? ''}`,
+    ).toBeNull();
+    const memberTokens = dbRows(memberRows.data).reduce(
+      (total, row) => total + row.ai_input_tokens + row.ai_output_tokens,
+      0,
+    );
+    expect(memberTokens, 'the refusal wrote no member row').toBe(0);
+
     // ── Step 9: the page names the licence's own day ─────────────────────────
     await enterAs(page, tenant, 'manager', /\/manage$/);
     expect((await readPool(page)).tokensToday, 'the manager read sees the same spent ledger').toBe(
@@ -356,10 +392,12 @@ test.describe('@case:MGR-AI-01 @area:MGR @prio:P1 licence daily AI bound', () =>
     const tierCard = page
       .locator('section#licence-tiers li')
       .filter({ hasText: LICENCE_PLAN_NAME });
-    const usageRow = tierCard.getByText(COPY.poolUsageLabel, { exact: true }).locator('..');
+    // The usage value is the card's only monospaced `span`; the price and quota
+    // rows are `dd` cells, so the locator does not rest on the case's own label.
+    const usageValue = tierCard.locator('span.font-mono');
     // The `pl` locale groups thousands with a (non-breaking) space: 100 000.
-    await expect(usageRow, 'the licence today/allowance line').toContainText(
-      /100\s000\s*\/\s*100\s000/,
+    await expect(usageValue, 'the licence today/allowance line').toHaveText(
+      /^\s*100\s000\s*\/\s*100\s000\s*$/,
     );
 
     expect(pageErrors, 'uncaught page errors during the rotation').toEqual([]);
