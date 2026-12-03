@@ -149,9 +149,14 @@ async function expectTwoColumns(surface: Locator) {
  * stays visible: the footer is not part of the scrolling content.
  */
 async function expectFooterVisibleWithPreview(surface: Locator) {
+  const footerBefore = await surface.locator(FOOTER).boundingBox();
+  if (!footerBefore) throw new Error('no footer');
   await surface.locator(SCROLL).evaluate((el) => {
     el.scrollTop = el.scrollHeight;
   });
+  // The footer is a sibling of the scroll region: scrolling the content must not move it.
+  const footerAfter = await surface.locator(FOOTER).boundingBox();
+  expect(footerAfter?.y).toBe(footerBefore.y);
   await expect(surface.locator(PREVIEW)).toBeInViewport();
   const viewport = surface.page().viewportSize();
   if (!viewport) throw new Error('no viewport');
