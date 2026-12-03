@@ -1,5 +1,5 @@
 import type { RequestContext } from '@studiq/authz';
-import { resultsHidden, reviewState } from '@studiq/server/lib/assignment-visibility';
+import { reviewState } from '@studiq/server/lib/assignment-visibility';
 import { gradableQuestionCounts } from '@studiq/server/lib/gradable-questions';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isRecord } from '@studiq/server/lib/record';
@@ -195,9 +195,7 @@ export class StudentOverviewService {
         // A teacher may withhold the result of an assignment; the dashboard must not leak it. An
         // assignment that was deleted has no `show_results` left to honour, so it stays withheld.
         // A cancelled run has no reveal at all (see `reviewState`), so it has no percentage (#1519).
-        const hidden =
-          isAssignment &&
-          (resultsHidden(a.teacher_assignments) || a.teacher_assignments?.status === 'cancelled');
+        const hidden = isAssignment && reviewState(a.teacher_assignments, now) === 'hidden';
         // The student routes serve only a published assignment. `reviewState` does not reject a
         // draft, so this check is necessary for both links.
         const published =
