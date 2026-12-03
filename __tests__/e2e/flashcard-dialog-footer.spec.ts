@@ -101,7 +101,7 @@ async function expectButtonsInside(surface: Locator, count: number) {
 async function expectFooterInView(surface: Locator) {
   const footer = surface.locator(FOOTER);
   for (const button of await footer.locator('button').all()) {
-    await expect(button).toBeInViewport();
+    await expect(button).toBeInViewport({ ratio: 1 });
   }
   await expect(footer.locator('output')).toBeInViewport();
 }
@@ -156,7 +156,7 @@ async function expectFooterVisibleWithPreview(surface: Locator) {
   const viewport = surface.page().viewportSize();
   if (!viewport) throw new Error('no viewport');
   for (const button of await surface.locator(FOOTER).locator('button').all()) {
-    await expect(button).toBeInViewport();
+    await expect(button).toBeInViewport({ ratio: 1 });
     const box = await button.boundingBox();
     if (!box) throw new Error('a footer button is not rendered');
     expect(box.y).toBeGreaterThanOrEqual(0);
