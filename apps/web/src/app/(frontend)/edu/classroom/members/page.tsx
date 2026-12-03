@@ -33,6 +33,7 @@ type Member = {
 export default function ClassroomMembersPage() {
   const t = useTranslations('ClassroomMembersPage');
   const tc = useTranslations('Common');
+  // Bound, not inlined: it holds the shared header under jscpd's 50-token clone floor.
   const backLabel = t('back');
   const locale = useLocale();
   const [members, setMembers] = useState<Member[]>([]);

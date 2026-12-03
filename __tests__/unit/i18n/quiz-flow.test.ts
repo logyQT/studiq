@@ -12,8 +12,6 @@ const TAKING_KEYS = [
   'save_failed',
   'submit_failed',
   'question_of',
-  'previous',
-  'next',
   'submit',
   'answer_placeholder',
   'type_mcq',

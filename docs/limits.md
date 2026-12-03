@@ -2,7 +2,7 @@
 
 > Canonical reference for plan entitlements and quota resolution (#232).
 > Historical design: [`plans/archive/org-features-and-limits.md`](plans/archive/org-features-and-limits.md).
-> Last updated: 2026-11-28 (AI seat licences: a sales-channel axis and three licence plans, #1511).
+> Last updated: 2026-12-03 (a seat licence's daily AI bound, #1650; #1511 PR6).
 
 ## Summary
 
@@ -49,6 +49,7 @@ A plan is a **template**: `plan_entitlements` and `plan_limits` rows keyed by
 | `profiles.personal_plan_key`                                            | Personal plan, nullable. A student or an educator starts on the free plan; a manager holds none (ADR-0007) and buys only for an organization. An organization purchase never writes it (#228).                                                                           |
 | `organizations.plan`                                                    | Organization plan (catalogue default `launch`).                                                                                                                                                                                                                          |
 | `org_seat_pools` / `org_seat_assignments`                               | A pool of N seat licences; the pool's `plan_key` FKs a `scope='personal'` plan sold on the `seat_pool` channel, whose keys are all `seatEligible` (D15/D33, #1511). `org_seat_assignments` is one member occupying one licence; a seat grants the plan's own keys (D38). |
+| `seat_pool_daily_activity (pool_id, date, tokens)`                      | The licence's AI ledger: one row per pool per UTC day, written by `reserve_ai_tokens` only. It has no client grant (RLS on, no policy); `service_role` holds `SELECT` alone, for the seats page.                                                                         |
 | `user_feature_overrides (user_id, feature_key, is_enabled, expires_at)` | Strongest feature layer; expired rows are ignored.                                                                                                                                                                                                                       |
 | `entitlement_flags (key, is_enabled)`                                   | Global kill switch only; a missing row fails closed (D8).                                                                                                                                                                                                                |
 
@@ -289,22 +290,26 @@ Value semantics:
 
 Enforcement points:
 
-| Limit key                   | Checked in                                                                                                |
-| --------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `max_flashcards`            | `flashcard.service` (create + bulk)                                                                       |
-| `max_decks`                 | `flashcard-deck.service`                                                                                  |
-| `max_questions`             | `question.service`                                                                                        |
-| `max_question_banks`        | `question-bank.service` (create + bulk)                                                                   |
-| `max_quiz_attempts_per_day` | `quiz.service`                                                                                            |
-| `max_groups`                | `group.service` (`checkOrgLimit`)                                                                         |
-| `max_students`              | `invitation.service` accept (`checkOrgLimit`)                                                             |
-| `max_ai_tokens_per_day`     | `/api/v1/ai/chat` via `getUsage` — the same surface also requires the `ai.chat` entitlement (ADR-0015 §7) |
+| Limit key                   | Checked in                                                                                                                                                 |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `max_flashcards`            | `flashcard.service` (create + bulk)                                                                                                                        |
+| `max_decks`                 | `flashcard-deck.service`                                                                                                                                   |
+| `max_questions`             | `question.service`                                                                                                                                         |
+| `max_question_banks`        | `question-bank.service` (create + bulk)                                                                                                                    |
+| `max_quiz_attempts_per_day` | `quiz.service`                                                                                                                                             |
+| `max_groups`                | `group.service` (`checkOrgLimit`)                                                                                                                          |
+| `max_students`              | `invitation.service` accept (`checkOrgLimit`)                                                                                                              |
+| `max_ai_tokens_per_day`     | `/api/v1/ai/chat` via `getUsage` — the member's row **and** the seat licence's day; the same surface also requires the `ai.chat` entitlement (ADR-0015 §7) |
 
-`getUsage(ctx, key)` returns `{ current, limit, plan, resetsAt }`; `current` is
-today's `user_daily_activity.ai_input_tokens + ai_output_tokens`, `limit` is the
-resolved per-member value (below), `plan` is the resolution's effective primary
-(the verified org plan, else the personal plan), and `resetsAt` is the next UTC
-midnight.
+`getUsage(ctx, key)` returns `{ current, limit, plan, resetsAt, limitKey, pool }`;
+`current` is today's `user_daily_activity.ai_input_tokens + ai_output_tokens`,
+`limit` is the resolved per-member value (below), `plan` is the resolution's
+effective primary (the verified org plan, else the personal plan), `resetsAt` is
+the next UTC midnight, and `pool` is the caller's seat licence for the active org
+(`{ poolId, used, dailyLimit }`), or `null` outside an org and for an unseated
+member. `pool` comes from `public.seat_pool_token_usage(p_org_id, p_livemode)`,
+which derives the caller from `auth.uid()` and takes no user id, so a member can
+read only its own licence. `GET /api/v1/ai/usage` returns the same object.
 
 ### AI token accounting (`max_ai_tokens_per_day`)
 
@@ -329,8 +334,9 @@ The layers compose with `max`, so a Plus member on an `ai_pro` seat resolves
 300 000; neither layer can lower the other.
 
 After a stream finishes, `trackTokenUsage` calls
-`public.reserve_ai_tokens(p_day, p_input_tokens, p_output_tokens, p_limit)`
-(ADR-0015 R29). The function:
+`public.reserve_ai_tokens(date, uuid, integer, integer, integer)` with
+`p_day, p_org_id, p_input_tokens, p_output_tokens, p_limit` (ADR-0015 R29,
+#1650). One call writes the member row and the licence row. The function:
 
 - derives the actor from `auth.uid()` **inside** the function, so a caller can
   only meter itself (raising `28000` when there is no actor);
@@ -342,22 +348,61 @@ After a stream finishes, `trackTokenUsage` calls
   user-client writers of the table. `service_role` keeps its grants for test
   cleanup. The counter is therefore metered by the RPC and cannot be reset by
   writing the row;
-- records the increment in **one** statement — a single `insert … on conflict …
-do update` that always adds to the day's committed row. Two concurrent
-  reservations serialize on the row, so neither increment is lost (R29). The
-  write does **not** refuse past the ceiling: by then the stream has been
-  served, and a refused write would leave the stored total just below the limit,
-  so the pre-stream `getUsage` gate could never trip again. One stream may
+- records the member increment in **one** statement — a single `insert … on
+conflict … do update` that always adds to the day's committed row. Two
+  concurrent reservations serialize on the row, so neither increment is lost
+  (R29). The write does **not** refuse past the ceiling: by then the stream has
+  been served, and a refused write would leave the stored total just below the
+  limit, so the pre-stream `getUsage` gate could never trip again. One stream may
   overshoot the ceiling by its own token count — that is the quota's precision,
   not a bug. `p_limit = -1` is unlimited;
+- derives the licence from the caller's own `org_members` and
+  `org_seat_assignments` rows for `p_org_id`, and the quota from `plan_limits`
+  for the pool's `plan_key`, inside the same call. The caller supplies no pool
+  and no cap. An org id with no membership or no seat writes the member row only
+  (personal usage);
+- charges the pool at most one tier quota per member per day: only the part of
+  the write still under the quota reaches `seat_pool_daily_activity`, so a
+  larger personal plan cannot drain the licence with one request;
 - returns `accepted`, `input_total`, `output_total`.
 
 `accepted` means "this write stayed within the ceiling" (`-1` reports `true`);
 it is informational. A `false` is typed state, logged and never an error: the
 stream has already been served, and the user-facing gate is the pre-stream
-`getUsage` check in `/api/v1/ai/chat`, which reads the same two columns — so the
-**next** request trips because the stored total is now truthful and `>= limit`.
+`getUsage` check in `/api/v1/ai/chat`, which reads the same two columns (and, for
+a seated member, the licence day below) — so the **next** request trips because
+the stored total is now truthful and `>= limit`.
 The service performs no read-modify-write and reads no activity row itself.
+
+### The licence's day (#1650)
+
+`seat_pool_daily_activity` is the ledger: one row per pool per UTC day, with
+columns `(pool_id, date, tokens)`. It has no client grant and no RLS policy;
+`service_role` holds `SELECT` alone, and only the definer function writes it. The
+row survives a re-buy, a cancel and a tier move, because the pool id does not
+change. The seats page reads it on the service client.
+
+`public.seat_pool_token_usage(p_org_id, p_livemode)` is the pre-stream read. It
+derives the caller from `auth.uid()`, verifies the caller's seat in `p_org_id`,
+and answers `(pool_id, used, daily_limit)`: `used` is today's ledger row and
+`daily_limit` is `least(pool total, the provider's billed quantity) × tier
+quota` for `p_livemode`, with `-1` unlimited. The billing-mode filter keeps a
+test-mode quantity from moving a live allowance. A caller with no seat in the org
+gets zero rows.
+
+`/api/v1/ai/chat` refuses with `USAGE_LIMIT_EXCEEDED` (429) when the member's own
+row **or** the licence aggregate reaches its limit. The gate runs before the
+stream, so **a refusal writes nothing** — no member row and no pool row.
+`/manage/seats` shows the same licence day on the tier card under the label
+`AI dziś (pula)` as `used / paid seats × quota`; the per-member numbers stay in
+the roster.
+
+The bound is exact per member and approximate across concurrent streams. The gate
+reads the ledger and does not reserve it, so a stream that starts just under the
+cap can charge a full quota after it: N coordinated streams of fresh members can
+reach about `2N × quota` in one day. Reserving the licence's budget before the
+stream starts is the follow-up
+([#1712](https://github.com/logyQT/studiq/issues/1712)).
 
 Client caches can lag server enforcement: `useApiQuery` defaults to
 `staleTime: Infinity`, so the UI may keep showing an old count/quota until it
@@ -396,10 +441,25 @@ refetches. Resolution itself is immediate.
 - `__tests__/integration/reserve-ai-tokens.test.ts` — the shipped
   `reserve_ai_tokens` with a real signed-in session: a concurrent burst (both
   increments stored, exactly one reports the ceiling), the single-call
-  overshoot, `-1` unlimited, the null-actor raise, and the DELETE revoke.
+  overshoot, `-1` unlimited, the null-actor raise, the DELETE revoke, and the
+  seat pool daily bound (#1650): one call writes the member row and the pool
+  row, the pool charge stops at one tier quota per member, `seat_pool_token_usage`
+  filters the allowance by billing mode, and a member rotated onto a spent pool
+  reads the pool's day.
+- `__tests__/unit/services/limits.test.ts` — `getUsage` adds `pool` for a seated
+  member and answers `null` outside an org and for an unseated member, and fails
+  the read when the seat licence read fails.
+- `__tests__/unit/api/ai-chat-route.test.ts` — the route gate refuses `429`
+  `USAGE_LIMIT_EXCEEDED` when the seat licence day is spent and the member's own
+  row is under its limit, allows a member under the cap, and never blocks an
+  unlimited (`-1`) pool.
 - `__tests__/integration/ai-seat-licence.test.ts` — the seat licence resolves
   `ai.chat` and the tier quota for its assigned member only, and an assignment
   row in another org grants nothing (#1511).
 - `__tests__/integration/plan-catalog.test.ts` — the eleven-plan matrix,
   including each plan's channel and the three licences; a double replay leaves
   the same matrix.
+- `__tests__/qa/MGR/MGR-AI-01.spec.ts` — the served walk (#1511 PR6): a manager
+  buys one Lite seat, A spends the licence day through `reserve_ai_tokens`, the
+  seat rotates to B, and B's `POST /api/v1/ai/chat` is refused `429` while both
+  counters stay at `0` and `100 000`; `/manage/seats` shows the licence's day.

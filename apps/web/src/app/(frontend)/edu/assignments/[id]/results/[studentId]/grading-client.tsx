@@ -1,8 +1,7 @@
 'use client';
 
 import { Button, Input, Label, Textarea } from '@studiq/ui';
-import { ArrowLeft, Check, ImageIcon } from 'lucide-react';
-import Link from 'next/link';
+import { Check, ImageIcon } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -12,6 +11,7 @@ import {
   GradingShortcutsPanel,
   SHEET_TITLE_DESCRIPTION_ID,
 } from '@/components/assignments/grading-navigation';
+import { BackLink } from '@/components/shared/back-link';
 import { useApiQuery } from '@/hooks/use-api';
 import { useAssignmentBreadcrumb } from '@/hooks/use-assignment-breadcrumb';
 import { useGradeAnswerMutation } from '@/hooks/use-grade-mutation';
@@ -140,10 +140,7 @@ function GradingSheet() {
   return (
     <div className="p-6 space-y-6 max-w-4xl">
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Link href={`/edu/assignments/${id}/results`} className="hover:text-foreground">
-          <ArrowLeft className="w-4 h-4 inline mr-1" />
-          {t('back')}
-        </Link>
+        <BackLink href={`/edu/assignments/${id}/results`} label={t('back')} />
       </div>
 
       <GradingNavigation assignmentId={id} attemptId={studentId} />

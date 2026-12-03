@@ -156,8 +156,6 @@ export default function QuizTakingPage() {
             typeLabel: isQuestionTypeKey(currentQuestion.type)
               ? t(QUESTION_TYPE_KEYS[currentQuestion.type])
               : currentQuestion.type.replace('_', ' '),
-            previous: t('previous'),
-            next: t('next'),
             submit: t('submit'),
             submitting: t('submitting'),
             answerPlaceholder: t('answer_placeholder'),
