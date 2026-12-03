@@ -44,6 +44,7 @@ test('duplicates a quiz from the list and edits only the copy', async ({ page, t
 
   const assignment = await page.request.post(`/api/v1/teacher/quizzes/${copyId}/create-assignment`);
   expect(assignment.status(), await assignment.text()).toBe(201);
+  expect((await json<{ data: { quiz_id: string } }>(assignment)).data.quiz_id).toBe(copyId);
 
   // From the builder header: the editor must show the new quiz, not keep the previous one.
   await page.goto(`/edu/quizzes/${copyId}/edit`);
