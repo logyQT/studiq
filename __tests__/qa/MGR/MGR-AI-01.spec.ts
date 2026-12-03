@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { createQaSupabase } from '#test/helpers/db-admin';
-import { asJson, json } from '#test/helpers/json';
+import { asJson } from '#test/helpers/json';
 import {
   loadTenant,
   loginAs,
@@ -29,9 +29,9 @@ import {
  *
  * The spec buys one `ai_lite` pool × 1 through the mock driver's direct write
  * (the shipped `addPool` refusal keeps that path off Stripe), assigns A, and
- * writes the day's tokens with `reserve_ai_tokens` in A's own authenticated
- * session — the definer call the chat route makes in `onFinish`, after a stream.
- * No model is called: this case asserts the gate.
+ * writes the day's tokens with `reserve_ai_tokens` on the service client with A
+ * as the explicit actor — the call the chat route makes in `onFinish`, after a
+ * stream. No model is called: this case asserts the gate.
  *
  * Walk (2026-12-03, product code at `9c34e0dc662f` with this spec uncommitted on
  * top, `env:ensure --profile qa --no-seed`, served app on this checkout's own
@@ -169,9 +169,10 @@ const LOCAL_ANON_KEY =
 
 /**
  * The Supabase the app runs against, resolved the way the suite resolves it:
- * `env:run` and CI export the stack's URL and anon key into the runner.
+ * `env:run` and CI export the stack's URL, anon key and service key into the
+ * runner. Only the service key can write the ledger (#1712 F2).
  */
-function sharedStack(): { url: string; anonKey: string } {
+function sharedStack(): { url: string; anonKey: string; serviceKey: string } {
   const url =
     process.env.QA_SUPABASE_URL ?? process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
   if (!url) {
@@ -184,26 +185,13 @@ function sharedStack(): { url: string; anonKey: string } {
     process.env.SUPABASE_ANON_KEY ??
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??
     LOCAL_ANON_KEY;
-  return { url: url.replace(/\/+$/, ''), anonKey };
-}
-
-/**
- * A real GoTrue session for one tenant account — the same password grant the
- * browser performs, and the identity `auth.uid()` resolves inside the definer
- * function. The service-role client cannot write the ledger, by design.
- */
-async function memberSession(user: { email: string; password: string }): Promise<string> {
-  const { url, anonKey } = sharedStack();
-  const response = await fetch(`${url}/auth/v1/token?grant_type=password`, {
-    method: 'POST',
-    headers: { apikey: anonKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: user.email, password: user.password }),
-  });
-  const body = await json<{ access_token?: string }>(response);
-  if (!response.ok || !body.access_token) {
-    throw new Error(`MGR-AI-01 sign-in ${user.email} failed: ${response.status}`);
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!serviceKey) {
+    throw new Error(
+      'MGR-AI-01: no SUPABASE_SERVICE_ROLE_KEY — the ledger writer is service-role only',
+    );
   }
-  return body.access_token;
+  return { url: url.replace(/\/+$/, ''), anonKey, serviceKey };
 }
 
 interface Reservation {
@@ -212,24 +200,28 @@ interface Reservation {
   output_total: number;
 }
 
-/** The definer call the chat route makes after a stream, as the member itself. */
+/**
+ * The definer call the chat route makes after a stream: `service_role` only,
+ * with the member as the explicit actor and the UTC day derived inside the
+ * function (#1712 F2).
+ */
 async function reserveDay(
-  token: string,
+  actorId: string,
   orgId: string,
   inputTokens: number,
   outputTokens: number,
   limit: number,
 ): Promise<Reservation[]> {
-  const { url, anonKey } = sharedStack();
+  const { url, serviceKey } = sharedStack();
   const response = await fetch(`${url}/rest/v1/rpc/reserve_ai_tokens`, {
     method: 'POST',
     headers: {
-      apikey: anonKey,
-      Authorization: `Bearer ${token}`,
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      p_day: new Date().toISOString().slice(0, 10),
+      p_actor: actorId,
       p_org_id: orgId,
       p_input_tokens: inputTokens,
       p_output_tokens: outputTokens,
@@ -298,11 +290,10 @@ test.describe('@case:MGR-AI-01 @area:MGR @prio:P1 licence daily AI bound', () =>
     });
     expect(assignment.userId, 'the seat is assigned to A').toBe(first.id);
 
-    // ── Step 3: A spends the licence day in A's own session ──────────────────
-    // The chat route records the stream's tokens this way; the ledger takes no
-    // client write, so the service-role client deliberately cannot stand in.
-    const tokenA = await memberSession(first);
-    const reservation = await reserveDay(tokenA, orgId, 60_000, 40_000, QUOTA);
+    // ── Step 3: A spends the licence day ────────────────────────────────────
+    // The chat route records the stream's tokens this way: on the service
+    // client, with A as the explicit actor. No member can write the ledger.
+    const reservation = await reserveDay(first.id, orgId, 60_000, 40_000, QUOTA);
     expect(reservation, 'one call writes the member row and the pool row').toEqual([
       { accepted: true, input_total: 60_000, output_total: 40_000 },
     ]);

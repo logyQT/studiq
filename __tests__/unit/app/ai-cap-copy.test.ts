@@ -110,4 +110,23 @@ describe('AI cap copy', () => {
     expect(markup).not.toContain(en.AiChatPage.seat_pool_cta);
     expect(markup).not.toContain(en.AiChatPage.locked_cta);
   });
+
+  it('tells a caller the message is too large, not that the limit is reached', () => {
+    const markup = render(
+      createElement(ChatErrorAlert, {
+        errorCode: 'AI_REQUEST_TOO_LARGE',
+        limitKey: 'max_ai_tokens_per_day',
+        seatLimit: false,
+        canManageSeats: false,
+        onRetry: () => {},
+        onDismiss: () => {},
+      }),
+    );
+
+    expect(markup).toContain(en.AiChatPage.error_request_too_large);
+    expect(markup).not.toContain('keyed limit');
+    expect(markup).not.toContain(en.AiChatPage.locked_cta);
+    // Retrying the same message would fail the same way; the user shortens it.
+    expect(markup).not.toContain(en.AiChatPage.error_retry);
+  });
 });

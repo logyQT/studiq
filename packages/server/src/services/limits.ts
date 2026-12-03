@@ -199,9 +199,10 @@ export interface TokenReservation {
  * Record the stream's tokens against the caller's daily counter.
  *
  * One database statement does the accounting (ADR-0015 R29): `reserve_ai_tokens`
- * derives the actor from `auth.uid()` and adds to the day's row in a single
- * `insert … on conflict … do update`, so two concurrent streams serialize on the
- * row and no increment is lost.
+ * adds to the day's row in a single `insert … on conflict … do update`, so two
+ * concurrent streams serialize on the row and no increment is lost. The day is
+ * the server's UTC day, derived inside the function: a client cannot name one,
+ * so it cannot bill a future day (#1712 F2).
  *
  * The write **always records**, including past the ceiling: `onFinish` runs after
  * the answer has streamed, so a refused write would leave the stored total just
@@ -210,6 +211,10 @@ export interface TokenReservation {
  * `accepted: false` and is logged, and the honest total makes the *next* request
  * fail the gate. One stream may overshoot the ceiling by its own token count —
  * that is the quota's precision, not a bug.
+ *
+ * The function is `service_role` only and takes the authenticated actor
+ * explicitly, so this runs on the service client: a signed-in client cannot
+ * write the ledger for itself or for a day it chooses.
  */
 export async function trackTokenUsage(
   ctx: RequestContext,
@@ -217,11 +222,10 @@ export async function trackTokenUsage(
   outputTokens: number,
 ): Promise<TokenReservation> {
   const limit = await getEffectiveLimit(ctx, AI_TOKENS_LIMIT_KEY);
-  const today = new Date().toISOString().slice(0, 10);
-  const supabase = await createClient();
+  const supabase = createServiceClient();
 
   const { data, error } = await supabase.rpc('reserve_ai_tokens', {
-    p_day: today,
+    p_actor: ctx.userId,
     p_org_id: ctx.activeOrgId,
     p_input_tokens: inputTokens,
     p_output_tokens: outputTokens,
@@ -277,6 +281,11 @@ export interface BudgetSettlement {
  * function from the actor's own seat; `limit` is only the resolved per-member
  * bound.
  *
+ * `promptTokens` is the route's conservative prompt estimate. The function
+ * refuses a hold that cannot cover it plus the 256-token output floor, so an
+ * existing hold always bounds the prompt and the answer together and the
+ * provider spend tracks the charge (#1712 F3).
+ *
  * `null` means nothing could be reserved: the caller is refused before the
  * stream and no ledger row is written.
  *
@@ -287,6 +296,7 @@ export interface BudgetSettlement {
 export async function reserveAiBudget(
   ctx: RequestContext,
   limit: number,
+  promptTokens: number,
 ): Promise<BudgetReservation | null> {
   const supabase = createServiceClient();
   const { data, error } = await supabase.rpc('reserve_ai_budget', {
@@ -294,6 +304,7 @@ export async function reserveAiBudget(
     p_org_id: ctx.activeOrgId,
     p_livemode: getPaymentGateway().livemode,
     p_limit: limit,
+    p_prompt_tokens: promptTokens,
   });
   if (error) mapSupabaseError(error);
 

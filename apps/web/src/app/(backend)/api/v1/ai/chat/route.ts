@@ -12,9 +12,11 @@ import { generateQuestionsTool } from '@studiq/server/agents/tools/generic/gener
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
 import { chatModel, providerName, reasoningEffort, toSessionId } from '@studiq/server/ai/model';
 import {
-  conversationChars,
+  estimatePromptTokens,
   outputAllowance,
+  promptFits,
   reachedTokenBudget,
+  REQUEST_TOKEN_CAP,
 } from '@studiq/server/ai/token-budget';
 import {
   commandInstruction,
@@ -128,14 +130,24 @@ export async function POST(req: NextRequest) {
     // and the reservation is settled with the true usage after the stream.
     // Both bounds unlimited needs no hold, so that path keeps the plain charge.
     const bounded = usage.limit !== -1 || (usage.pool?.dailyLimit ?? -1) !== -1;
-    const reservation = bounded ? await limitsResolver.reserveAiBudget(ctx, usage.limit) : null;
+    // The prompt and the answer share one hold (#1712 F3). A hold that cannot
+    // pay for the prompt is not a bound on the request, so an oversized prompt
+    // is refused before the model call, where the remaining budget can still
+    // answer a smaller request.
+    const promptTokens = estimatePromptTokens(messages);
+    if (bounded && !promptFits(REQUEST_TOKEN_CAP, promptTokens)) {
+      throw new AppError('AI_REQUEST_TOO_LARGE');
+    }
+    const reservation = bounded
+      ? await limitsResolver.reserveAiBudget(ctx, usage.limit, promptTokens)
+      : null;
     if (bounded && !reservation) {
       throw new AppError('USAGE_LIMIT_EXCEEDED');
     }
 
     const conversationId = messages[0]?.id || crypto.randomUUID();
 
-    return runAgentChat(ctx, req.signal, conversationId, messages, reservation);
+    return runAgentChat(ctx, req.signal, conversationId, messages, reservation, promptTokens);
   });
 }
 
@@ -145,6 +157,7 @@ async function runAgentChat(
   conversationId: string,
   messages: UIMessage[],
   reservation: BudgetReservation | null,
+  promptTokens: number,
 ) {
   enqueueTrace({
     conversationId,
@@ -155,6 +168,14 @@ async function runAgentChat(
   });
 
   let settled = false;
+  /** The provider was reached: `experimental_onStepStart` ran for a step. */
+  let providerStarted = false;
+  /**
+   * Characters the stream delivered, reasoning included. The only evidence that
+   * output reached the provider when the step did not finish: an abort rejects
+   * `result.usage` and skips `onFinish`.
+   */
+  let deliveredOutputChars = 0;
   /** The authenticated caller, captured once: the settle is not the request's. */
   const actorId = ctx.userId;
   /**
@@ -192,6 +213,23 @@ async function runAgentChat(
     }
   }
 
+  /**
+   * Charge the whole hold for a stream that reached the provider and did not
+   * finish normally (#1712 F1). The provider bills the prompt and the output it
+   * generated — reasoning included, which the client never sees — so the hold is
+   * the only honest charge. A request that never reached the provider releases
+   * the hold at 0, and the split is the prompt estimate plus the rest, so the
+   * member row and the roster show a deterministic input/output pair.
+   */
+  async function settleAborted(): Promise<void> {
+    if (!reservation) return;
+    if (!providerStarted) {
+      await settleOnce(0, 0);
+      return;
+    }
+    await settleOnce(promptTokens, Math.max(reservation.reserved - promptTokens, 0));
+  }
+
   // A slash command in the message being answered becomes an instruction for the model. It is derived
   // from the stored transcript on every request, so a retry behaves like the first send, and the
   // transcript itself still shows what the user typed.
@@ -215,7 +253,7 @@ async function runAgentChat(
     // `maxOutputTokens` applies per step, so the stop condition is the second
     // guard a tool loop needs: a 30-step loop cannot spend 30 × the allowance.
     const maxOutputTokens = reservation
-      ? outputAllowance(reservation.reserved, conversationChars(messages))
+      ? outputAllowance(reservation.reserved, promptTokens)
       : undefined;
     const stopWhen = reservation
       ? [reachedTokenBudget(reservation.reserved), ...DEFAULT_STOP_CONDITIONS]
@@ -251,6 +289,7 @@ ${commandInstruction(command)}`
         ...(reasoningEffort ? { providerOptions: { [providerName]: { reasoningEffort } } } : {}),
 
         experimental_onStepStart: ({ stepNumber, messages: stepMessages }) => {
+          providerStarted = true;
           const lastMsg = stepMessages[stepMessages.length - 1];
           const raw = lastMsg?.content;
           const preview =
@@ -319,6 +358,16 @@ ${commandInstruction(command)}`
           }
         },
 
+        // Every delivered chunk, including the reasoning text the client never
+        // receives. It is the only evidence of output when the step aborts: an
+        // abort rejects `result.usage` and skips `onFinish` (#1712 F1). Cheap and
+        // synchronous on purpose: the stream pauses until it returns.
+        onChunk: ({ chunk }) => {
+          if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') {
+            deliveredOutputChars += chunk.text.length;
+          }
+        },
+
         onFinish: async (finish) => {
           const totalUsage = partialObject(finish.totalUsage);
           enqueueTrace({
@@ -340,7 +389,14 @@ ${commandInstruction(command)}`
           // the daily counter (#379). Errors stay swallowed so a failed write
           // cannot break an otherwise finished response.
           if (reservation) {
-            await settleOnce(totalUsage.inputTokens ?? 0, totalUsage.outputTokens ?? 0);
+            if (totalUsage.inputTokens === undefined && totalUsage.outputTokens === undefined) {
+              // No count after output was delivered is a provider fault: fail
+              // closed and charge the hold, never the answer for free.
+              if (deliveredOutputChars > 0) await settleAborted();
+              else await settleOnce(0, 0);
+            } else {
+              await settleOnce(totalUsage.inputTokens ?? 0, totalUsage.outputTokens ?? 0);
+            }
           } else {
             try {
               await limitsResolver.trackTokenUsage(
@@ -365,9 +421,14 @@ ${commandInstruction(command)}`
       // client disconnect through `signal`, the timeout, and a provider call
       // that throws before any step. A normal finish settles in `onFinish`, and
       // the once-guard plus the SQL scoped delete refuse a second charge.
+      // An abort after a finished step still resolves `usage`; a request that
+      // reached the provider and did not finish normally owes its hold (#1712 F1).
       void result.usage.then(
-        (usage) => settleOnce(usage.inputTokens ?? 0, usage.outputTokens ?? 0),
-        () => settleOnce(0, 0),
+        (usage) =>
+          signal.aborted
+            ? settleAborted()
+            : settleOnce(usage.inputTokens ?? 0, usage.outputTokens ?? 0),
+        () => (signal.aborted || deliveredOutputChars > 0 ? settleAborted() : settleOnce(0, 0)),
       );
 
       // The model's reasoning stays server-side: showing it leaks prompt text and

@@ -362,7 +362,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
         [
           string,
           {
-            p_day: string;
+            p_actor: string;
             p_org_id: string | null;
             p_input_tokens: number;
             p_output_tokens: number;
@@ -371,13 +371,16 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
         ]
       >(mock.rpc.mock.calls[0]);
       expect(fn).toBe('reserve_ai_tokens');
-      expect(args).toMatchObject({
+      expect(args).toEqual({
+        p_actor: 'user-1',
         p_org_id: null,
         p_input_tokens: 4,
         p_output_tokens: 5,
         p_limit: TOKEN_LIMIT,
       });
-      expect(args.p_day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      // The ledger writer is service-role only and takes the actor explicitly;
+      // there is no client-supplied day (#1712 F2).
+      expect(createServiceClientMock).toHaveBeenCalled();
       // No read-modify-write: the service never reads the activity table.
       expect(mock.from).not.toHaveBeenCalledWith('user_daily_activity');
     });
@@ -424,7 +427,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
   });
 
   describe('reserveAiBudget / settleAiBudget (#1712)', () => {
-    it('passes the actor, the org, the billing mode and the member limit on the service client', async () => {
+    it('passes the actor, the org, the billing mode, the member limit and the prompt estimate on the service client', async () => {
       mock.rpc.mockResolvedValue({
         data: [{ reservation_id: 'res-1', reserved: 32_768 }],
         error: null,
@@ -433,6 +436,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
       const reservation = await reserveAiBudget(
         freshCtx({ activeOrgId: 'org-1', orgRoleId: 'role-member' }),
         200_000,
+        8_193,
       );
 
       expect(reservation).toEqual({ reservationId: 'res-1', reserved: 32_768 });
@@ -441,7 +445,16 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
       expect(createServiceClientMock).toHaveBeenCalled();
       expect(supabaseModule.createClient).not.toHaveBeenCalled();
       const [fn, args] = asJson<
-        [string, { p_actor: string; p_org_id: string | null; p_livemode: boolean; p_limit: number }]
+        [
+          string,
+          {
+            p_actor: string;
+            p_org_id: string | null;
+            p_livemode: boolean;
+            p_limit: number;
+            p_prompt_tokens: number;
+          },
+        ]
       >(mock.rpc.mock.calls[0]);
       expect(fn).toBe('reserve_ai_budget');
       // The test suite runs `PAYMENT_DRIVER=mock`, so the mode is test mode.
@@ -450,6 +463,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
         p_org_id: 'org-1',
         p_livemode: false,
         p_limit: 200_000,
+        p_prompt_tokens: 8_193,
       });
     });
 
@@ -459,7 +473,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
         error: null,
       });
 
-      await reserveAiBudget(freshCtx(), 5_000);
+      await reserveAiBudget(freshCtx(), 5_000, 8_192);
 
       const [, args] = asJson<[string, { p_org_id: string | null }]>(mock.rpc.mock.calls[0]);
       expect(args.p_org_id).toBeNull();
@@ -468,13 +482,13 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
     it('maps zero rows to null: nothing can be reserved', async () => {
       mock.rpc.mockResolvedValue({ data: [], error: null });
 
-      await expect(reserveAiBudget(freshCtx(), 0)).resolves.toBeNull();
+      await expect(reserveAiBudget(freshCtx(), 0, 8_192)).resolves.toBeNull();
     });
 
     it('maps a database error through the Supabase error mapper', async () => {
       mock.rpc.mockResolvedValue({ data: null, error: STATEMENT_TIMEOUT });
 
-      await expect(reserveAiBudget(freshCtx(), 1_000)).rejects.toThrow('statement timeout');
+      await expect(reserveAiBudget(freshCtx(), 1_000, 8_192)).rejects.toThrow('statement timeout');
     });
 
     it('settles a hold and maps every returned count', async () => {

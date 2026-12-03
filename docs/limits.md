@@ -335,16 +335,20 @@ The layers compose with `max`, so a Plus member on an `ai_pro` seat resolves
 300 000; neither layer can lower the other.
 
 After a stream finishes, `trackTokenUsage` calls
-`public.reserve_ai_tokens(date, uuid, integer, integer, integer)` with
-`p_day, p_org_id, p_input_tokens, p_output_tokens, p_limit` (ADR-0015 R29,
-#1650). One call writes the member row and the licence row. A bounded stream
-reserves before the model call and settles through `settle_ai_budget` instead
-(#1712, below). The function:
+`public.reserve_ai_tokens(uuid, uuid, integer, integer, integer)` with
+`p_actor, p_org_id, p_input_tokens, p_output_tokens, p_limit` (ADR-0015 R29,
+#1650, #1712). One call writes the member row and the licence row. A bounded
+stream reserves before the model call and settles through `settle_ai_budget`
+instead (#1712, below). The function:
 
-- derives the actor from `auth.uid()` **inside** the function, so a caller can
-  only meter itself (raising `28000` when there is no actor);
-- is `security definer` with `set search_path = ''`, executable by
-  `authenticated` only, and `user_daily_activity` accepts **no client write**:
+- is `security definer` with `set search_path = ''`, and `EXECUTE` is granted to
+  `service_role` alone: `authenticated` and `anon` cannot call it, directly or
+  through PostgREST, so a member cannot write the ledger for itself. The route
+  passes the authenticated user as `p_actor`, and a null actor raises `28000`;
+- derives the day as `(now() at time zone 'utc')::date` **inside** the function.
+  There is no `p_day` argument: a caller cannot pre-charge a future day or forge
+  another day's pool ledger (#1712 F2);
+- `user_daily_activity` accepts **no client write**:
   `INSERT`, `UPDATE` and `DELETE` are revoked from `authenticated` (and `anon`),
   so a direct PostgREST write fails with `42501`. The two stats triggers are
   `security definer` too, and together with this RPC they are the only
@@ -412,8 +416,8 @@ same headroom, so N members starting together could each charge a quota after
 being accepted just under the cap. A bounded stream therefore **reserves** its
 budget before the model call and **settles** the true usage after it.
 
-`public.reserve_ai_budget(p_actor, p_org_id, p_livemode, p_limit)` is
-`service_role` only: `EXECUTE` is revoked from `public`, `anon` and
+`public.reserve_ai_budget(p_actor, p_org_id, p_livemode, p_limit, p_prompt_tokens)`
+is `service_role` only: `EXECUTE` is revoked from `public`, `anon` and
 `authenticated`, so a signed-in client cannot call it (directly, or through
 PostgREST) and park the pool's day. The route calls it on the service client and
 passes the authenticated user as `p_actor`; the function raises `28000` when it
@@ -425,8 +429,7 @@ member-day and then the pool-day, and holds the least of:
 - the licence's remaining: `daily_limit − (ledger + open pool holds)`;
 - the member's per-pool capacity: `quota − least(member row, quota) − open holds
 of this member on this pool`;
-- the per-request cap, **32 768 tokens** (a 16 000-token output ceiling plus an
-  8 192-token prompt reserve and margin).
+- the per-request cap, **32 768 tokens**, prompt and answer together.
 
 `-1` drops that term. The pool, quota, capacity and cap come from the database;
 `p_limit` is only the resolved per-member bound, so a caller can raise only its
@@ -440,27 +443,46 @@ cannot outlive its hold, and every read and reserve filters
 `expires_at > now()`. A crashed stream leaves an inert row; the next settle by
 the same user deletes it. There is no sweeper.
 
+`p_prompt_tokens` is the route's conservative prompt estimate (#1712 F3):
+`8 192` for the system prompt, tool schemas and envelope, four ASCII characters
+per token, and one token per non-ASCII character (Polish diacritics, CJK, emoji).
+A non-text part costs 1 000 tokens. The estimate is deliberately an upper bound:
+an under-estimate would be provider spend the ledger never sees. The function
+raises `22023` when the estimate is missing and returns zero rows when
+`p_prompt_tokens + 256 > reserved`, so an existing hold always pays for the
+prompt plus the 256-token output floor. The route refuses an estimate that cannot
+fit the 32 768 cap **before** the reserve with `422 AI_REQUEST_TOO_LARGE`
+(`ERROR_AI_REQUEST_TOO_LARGE`): the request is too large for the remaining
+budget, not a spent limit, so the copy says the message is too large. The refusal
+writes no ledger row and calls no model. The effective prompt ceiling is about
+97 800 ASCII characters per request.
+
 `public.settle_ai_budget(p_actor, p_reservation_id, p_input_tokens,
 p_output_tokens)` is `service_role` only for the same reason. It deletes the hold
 with `id = … and user_id = p_actor returning …` — a second settle, or another
 user's id, matches no row and charges nothing — and charges the clamped
 `input + output` to the member row and, when the hold has a pool, to that pool's
 ledger for the reservation's own day. The charge stops at the hold; the overrun
-is returned and logged, and the day's bound stays hard. A zero charge (an abort
-before any token) writes no ledger row. The route captures `ctx.userId` in the
-settle closure, so the settle names its actor rather than relying on the
-request's cookie client.
+is returned and logged, and the day's bound stays hard. The route captures
+`ctx.userId` in the settle closure, so the settle names its actor rather than
+relying on the request's cookie client.
 
 The route clamps the model call to the hold: `maxOutputTokens` is
-`max(256, min(16 000, reserved − (8 192 + ceil(chars / 4))))`, and a per-step stop
-condition ends the tool loop once the completed steps have spent the
-reservation. `maxOutputTokens` applies per step, so the stop condition is the
-second guard a 30-step loop needs. The hold is settled on `onFinish`, and
-released with 0 (or the known usage) on an abort, a client disconnect, the
-timeout and a provider throw before any step. `reserve_ai_tokens` keeps its
-five-argument contract and stays the only public charge writer; the ledgers keep
-settled usage, so `getUsage().current` and the roster describe charged tokens,
-not holds.
+`max(256, min(16 000, reserved − promptTokens))`, and a per-step stop condition
+ends the tool loop once the completed steps have spent the reservation.
+`maxOutputTokens` applies per step, so the stop condition is the second guard a
+30-step loop needs. A stream that reached the provider and did not finish
+normally — an abort, a client disconnect, the 10-minute timeout, or a provider
+error after output — is charged its **whole hold**, split as the prompt estimate
+plus the remainder (#1712 F1). Reasoning tokens are billed and never delivered,
+so a character estimate would under-charge by an order of magnitude; the hold is
+the only server-side bound on what the request could cost. A request that never
+reached the provider (`experimental_onStepStart` did not run) releases the hold
+at 0, and a normal finish settles the reported usage. The once-guard and the SQL
+scoped delete still refuse a second charge. On the unbounded path (`limit` and
+pool both `-1`) there is no hold, so an abort there charges nothing; no pool
+bound exists on that path, so it is not a quota bypass. The ledgers keep settled
+usage, so `getUsage().current` and the roster describe charged tokens, not holds.
 
 Client caches can lag server enforcement: `useApiQuery` defaults to
 `staleTime: Infinity`, so the UI may keep showing an old count/quota until it
@@ -497,20 +519,23 @@ refetches. Resolution itself is immediate.
 - `__tests__/integration/org-features.test.ts` — role/seat resolution and the
   phase-7 dropped-surface invariant.
 - `__tests__/integration/reserve-ai-tokens.test.ts` — the shipped
-  `reserve_ai_tokens` with a real signed-in session: a concurrent burst (both
-  increments stored, exactly one reports the ceiling), the single-call
-  overshoot, `-1` unlimited, the null-actor raise, the DELETE revoke, and the
-  seat pool daily bound (#1650): one call writes the member row and the pool
-  row, the pool charge stops at one tier quota per member, `seat_pool_token_usage`
-  filters the allowance by billing mode, and a member rotated onto a spent pool
-  reads the pool's day. The `budget reservation` block (#1712) pins the hold:
-  reserve then settle leaves the true usage, two concurrent reserves serialize
-  and never pass the allowance, a third reserve is refused, a double settle and
-  a foreign id charge nothing, a stale hold blocks nothing, an overrun clamps at
-  the hold, a member with a larger personal plan is refused on a spent pool, the
-  seats page counts the hold, a member's fourth open hold is refused, a
-  remainder under 1 024 is refused, and a signed-in user's direct
-  `reserve_ai_budget` call fails `42501` (the RPCs are `service_role` only).
+  `reserve_ai_tokens` on the service client with an explicit actor: a concurrent
+  burst (both increments stored, exactly one reports the ceiling), the
+  single-call overshoot, `-1` unlimited, the null-actor raise, the DELETE revoke,
+  and the seat pool daily bound (#1650): one call writes the member row and the
+  pool row, the pool charge stops at one tier quota per member,
+  `seat_pool_token_usage` filters the allowance by billing mode, and a member
+  rotated onto a spent pool reads the pool's day. The `budget reservation` block
+  (#1712) pins the hold: reserve then settle leaves the true usage, two
+  concurrent reserves serialize and never pass the allowance, a third reserve is
+  refused, a double settle and a foreign id charge nothing, a stale hold blocks
+  nothing, an overrun clamps at the hold, a member with a larger personal plan is
+  refused on a spent pool, the seats page counts the hold, a member's fourth open
+  hold is refused, a remainder under 1 024 is refused, a signed-in user's direct
+  `reserve_ai_budget` **and** `reserve_ai_tokens` calls fail `42501` (the RPCs are
+  `service_role` only), the old `(date, …)` form no longer resolves, the actor's
+  row lands on the server's UTC day, and an estimate above the cap returns zero
+  rows with no ledger row.
 - `__tests__/unit/services/limits.test.ts` — `getUsage` adds `pool` for a seated
   member and answers `null` outside an org and for an unseated member, and fails
   the read when the seat licence read fails; `reserveAiBudget` and
@@ -518,10 +543,14 @@ refetches. Resolution itself is immediate.
 - `__tests__/unit/api/ai-chat-route.test.ts` — the route gate refuses `429`
   `USAGE_LIMIT_EXCEEDED` when the seat licence day is spent and the member's own
   row is under its limit, allows a member under the cap, never blocks an
-  unlimited (`-1`) pool, reserves before a bounded stream, refuses a null
-  reservation without calling the model, clamps the output and settles once.
-- `__tests__/unit/ai/token-budget.test.ts` — the prompt estimate, the allowance
-  floor and ceiling, and the stop condition below and at the budget.
+  unlimited (`-1`) pool, reserves before a bounded stream with the prompt
+  estimate, refuses a null reservation without calling the model, refuses an
+  oversized prompt with `422 AI_REQUEST_TOO_LARGE` and no reservation, charges
+  the whole hold on an abort after the provider started, releases it at 0 before
+  the provider, clamps the output and settles once.
+- `__tests__/unit/ai/token-budget.test.ts` — the prompt estimate (ASCII,
+  non-ASCII, a non-text part), `promptFits`, the allowance floor and ceiling, the
+  pinned cap and floor, and the stop condition below and at the budget.
 - `__tests__/integration/ai-seat-licence.test.ts` — the seat licence resolves
   `ai.chat` and the tier quota for its assigned member only, and an assignment
   row in another org grants nothing (#1511).
@@ -529,6 +558,7 @@ refetches. Resolution itself is immediate.
   including each plan's channel and the three licences; a double replay leaves
   the same matrix.
 - `__tests__/qa/MGR/MGR-AI-01.spec.ts` — the served walk (#1511 PR6): a manager
-  buys one Lite seat, A spends the licence day through `reserve_ai_tokens`, the
+  buys one Lite seat, A spends the licence day through `reserve_ai_tokens` on the
+  service client, the
   seat rotates to B, and B's `POST /api/v1/ai/chat` is refused `429` while both
   counters stay at `0` and `100 000`; `/manage/seats` shows the licence's day.

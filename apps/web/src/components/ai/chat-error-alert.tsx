@@ -39,16 +39,19 @@ export function ChatErrorAlert({
   const router = useRouter();
 
   const isUsageLimit = errorCode === 'USAGE_LIMIT_EXCEEDED';
+  const isRequestTooLarge = errorCode === 'AI_REQUEST_TOO_LARGE';
   const usageLimitKey = limitKey ? `error_usage_limit_${limitKey}` : null;
-  const description = isUsageLimit
-    ? seatLimit
-      ? t('error_usage_limit_seat_pool')
-      : usageLimitKey && t.has(usageLimitKey)
-        ? t(usageLimitKey)
-        : t('error_usage_limit')
-    : errorCode === 'RATE_LIMITED'
-      ? tErr('ERROR_RATE_LIMITED')
-      : t('error_generic');
+  const description = isRequestTooLarge
+    ? t('error_request_too_large')
+    : isUsageLimit
+      ? seatLimit
+        ? t('error_usage_limit_seat_pool')
+        : usageLimitKey && t.has(usageLimitKey)
+          ? t(usageLimitKey)
+          : t('error_usage_limit')
+      : errorCode === 'RATE_LIMITED'
+        ? tErr('ERROR_RATE_LIMITED')
+        : t('error_generic');
 
   return (
     <Alert variant="destructive">
@@ -66,7 +69,7 @@ export function ChatErrorAlert({
           <Button variant="outline" size="sm" onClick={() => router.push('/pricing')}>
             {t('locked_cta')}
           </Button>
-        ) : (
+        ) : isRequestTooLarge ? null : (
           <Button variant="outline" size="sm" onClick={onRetry}>
             {t('error_retry')}
           </Button>

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { AppError } from '@studiq/server/lib/errors';
-import { isRecord, readNumber, readString } from '@studiq/server/lib/record';
+import { handleApiError } from '@studiq/server/lib/http-utils';
 import { json } from '#test/helpers/json';
 
 const requireEntitlementMock = vi.fn<(...args: unknown[]) => Promise<void>>();
@@ -38,6 +38,8 @@ vi.mock('@studiq/server/lib/rate-limiter', () => ({
 
 let capturedOnFinish: ((result: unknown) => Promise<void> | void) | undefined;
 let capturedOnStepFinish: ((step: unknown) => void) | undefined;
+let capturedOnChunk: ((event: { chunk: unknown }) => void) | undefined;
+let capturedOnStepStart: ((event: { stepNumber: number; messages: unknown[] }) => void) | undefined;
 let capturedStoreAtCallTime: unknown;
 let capturedStreamOptions: unknown;
 let capturedStreamConfig:
@@ -53,11 +55,15 @@ let usagePromise: Promise<{ inputTokens?: number; outputTokens?: number }> = new
 interface CapturedCallbacks {
   onFinish?: (result: unknown) => Promise<void> | void;
   onStepFinish?: (step: unknown) => void;
+  onChunk?: (event: { chunk: unknown }) => void;
+  experimental_onStepStart?: (event: { stepNumber: number; messages: unknown[] }) => void;
 }
 
 const streamTextMock = vi.fn((config: CapturedCallbacks) => {
   capturedOnFinish = config.onFinish;
   capturedOnStepFinish = config.onStepFinish;
+  capturedOnChunk = config.onChunk;
+  capturedOnStepStart = config.experimental_onStepStart;
   capturedStoreAtCallTime = conversationStorage.getStore();
   capturedStreamConfig = config;
   return {
@@ -95,10 +101,9 @@ vi.mock('@studiq/server/lib/with-auth', () => ({
     try {
       return await handler(mockCtx);
     } catch (error) {
-      const record = isRecord(error) ? error : {};
-      const status = readNumber(record, 'statusCode') ?? 500;
-      const code = readString(record, 'code') ?? 'INTERNAL_SERVER';
-      return new Response(JSON.stringify({ success: false, error: code }), { status });
+      // The real wrapper answers an `AppError` through `handleApiError`, so the
+      // status and the `x-error-code` header are part of this harness.
+      return handleApiError(error);
     }
   },
 }));
@@ -119,6 +124,8 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     capturedOnFinish = undefined;
+    capturedOnChunk = undefined;
+    capturedOnStepStart = undefined;
     capturedStoreAtCallTime = undefined;
     capturedStreamOptions = undefined;
     capturedStreamConfig = undefined;
@@ -395,7 +402,41 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     );
 
     expect(res.status).toBe(200);
-    expect(reserveAiBudgetMock.mock.calls).toEqual([[mockCtx, 200000]]);
+    // The estimate is the fixed reserve plus one token for the two ASCII characters.
+    expect(reserveAiBudgetMock.mock.calls).toEqual([[mockCtx, 200000, 8_193]]);
+  });
+
+  it('refuses an oversized prompt with 422 before the reserve and the model', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+
+    const res = await POST(
+      jsonRequest({
+        messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'a'.repeat(300_051) }] }],
+      }),
+    );
+
+    expect(res.status).toBe(422);
+    const body = await json<{ error: string }>(res);
+    expect(body.error).toBe('AI_REQUEST_TOO_LARGE');
+    expect(res.headers.get('x-error-code')).toBe('AI_REQUEST_TOO_LARGE');
+    // No hold and no model call: the refusal writes no ledger row.
+    expect(reserveAiBudgetMock).not.toHaveBeenCalled();
+    expect(streamTextMock).not.toHaveBeenCalled();
+  });
+
+  it('clamps the output from the hold and the prompt estimate it reserved with', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    reserveAiBudgetMock.mockResolvedValue({ reservationId: 'res-1', reserved: 10_000 });
+
+    await POST(
+      jsonRequest({
+        messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'a'.repeat(4_000) }] }],
+      }),
+    );
+
+    // 8 192 + ceil(4 000 / 4) = 9 192 prompt tokens; 10 000 − 9 192 = 808.
+    expect(reserveAiBudgetMock.mock.calls).toEqual([[mockCtx, 200_000, 9_192]]);
+    expect(capturedStreamConfig?.maxOutputTokens).toBe(808);
   });
 
   it('answers 429 and never calls the model when nothing can be reserved', async () => {
@@ -459,18 +500,78 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     expect(trackTokenUsageMock.mock.calls).toEqual([[mockCtx, 3, 4]]);
   });
 
-  it('releases the hold with zero when the usage promise rejects (abort or disconnect)', async () => {
+  it('charges the whole hold when the stream aborts after delivering output (#1712 F1)', async () => {
     getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
-    usagePromise = Promise.reject(new Error('aborted'));
+    let rejectUsage!: (error: unknown) => void;
+    usagePromise = new Promise((_resolve, reject) => {
+      rejectUsage = reject;
+    });
 
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
     );
 
+    if (!capturedOnStepStart || !capturedOnChunk) {
+      throw new Error('the route passed no step-start or chunk callback');
+    }
+    // The provider was reached and one delta arrived, then the client aborted:
+    // this is the shape the SDK reports as a rejected `usage` with no `onFinish`.
+    capturedOnStepStart({ stepNumber: 0, messages: [] });
+    capturedOnChunk({ chunk: { type: 'text-delta', text: 'List 400 cities' } });
+    rejectUsage(new Error('aborted'));
+
+    await vi.waitFor(() => {
+      // The whole 32 768-token hold, split as the prompt estimate (8 192 + 1)
+      // and the rest. Reasoning tokens are billed without reaching the client,
+      // so a character estimate would under-charge.
+      expect(settleAiBudgetMock.mock.calls).toEqual([['user-1', 'res-1', 8_193, 24_575]]);
+    });
+    expect(trackTokenUsageMock).not.toHaveBeenCalled();
+  });
+
+  it('releases the hold with zero when the abort lands before the provider is reached', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    let rejectUsage!: (error: unknown) => void;
+    usagePromise = new Promise((_resolve, reject) => {
+      rejectUsage = reject;
+    });
+    const req = jsonRequest({
+      messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+    });
+    Object.defineProperty(req, 'signal', { value: { aborted: true } });
+
+    await POST(req);
+
+    // No step ever started, so the provider was never billed for this request.
+    rejectUsage(new Error('aborted'));
+
     await vi.waitFor(() => {
       expect(settleAiBudgetMock.mock.calls).toEqual([['user-1', 'res-1', 0, 0]]);
     });
-    expect(trackTokenUsageMock).not.toHaveBeenCalled();
+  });
+
+  it('charges the hold when the signal aborted after a finished step reported usage', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    let resolveUsage!: (value: { inputTokens: number; outputTokens: number }) => void;
+    usagePromise = new Promise((resolve) => {
+      resolveUsage = resolve;
+    });
+    const req = jsonRequest({
+      messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
+    });
+    Object.defineProperty(req, 'signal', { value: { aborted: true } });
+
+    await POST(req);
+
+    // One step finished with counts, then the aborted request resolved `usage`.
+    // `onFinish` never runs on an abort, so this path owes the hold.
+    if (!capturedOnStepStart) throw new Error('the route passed no step-start callback');
+    capturedOnStepStart({ stepNumber: 0, messages: [] });
+    resolveUsage({ inputTokens: 5, outputTokens: 7 });
+
+    await vi.waitFor(() => {
+      expect(settleAiBudgetMock.mock.calls).toEqual([['user-1', 'res-1', 8_193, 24_575]]);
+    });
   });
 
   it('settles the counts once when the usage promise resolves', async () => {
@@ -516,6 +617,8 @@ describe('POST /api/v1/ai/chat — a step without token usage (#1213)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     capturedOnStepFinish = undefined;
+    capturedOnChunk = undefined;
+    capturedOnStepStart = undefined;
     capturedStreamConfig = undefined;
     usagePromise = new Promise(() => {});
     mockCtx = { userId: 'user-1', accountType: 'student', activeOrgId: null };

@@ -33,9 +33,11 @@
 --   * `seat_pool_token_usage` keeps its two-argument signature and adds the
 --     open holds to `used`, so the pre-stream gate counts in-flight streams.
 --
--- `reserve_ai_tokens` keeps its five-argument contract and stays the only
--- public charge writer. The ledgers keep settled usage: a hold is not a charge,
--- there is no refund path and no negative ledger.
+-- `reserve_ai_tokens` keeps its five arguments but becomes `service_role` only
+-- with an explicit `p_actor` and a server-derived UTC day; that boundary, and
+-- the prompt term the hold takes, land in `20261203100000_ai_budget_service_role.sql`,
+-- which supersedes the assertions below. The ledgers keep settled usage: a hold
+-- is not a charge, there is no refund path and no negative ledger.
 -- ==========================================================
 
 -- ==========================================================
@@ -780,80 +782,6 @@ begin
     raise exception 'guard: ai_budget_allowance no longer derives the pool and the allowance';
   end if;
 
-  -- The reserve: service_role only, the actor explicit and the helper and the
-  -- TTL filter, the cap, the open-hold cap, the minimum and the hold insert.
-  if to_regprocedure('public.reserve_ai_budget(uuid, boolean, integer)') is not null then
-    raise exception 'guard: the client-callable reserve_ai_budget(uuid, boolean, integer) still exists';
-  end if;
-  if to_regprocedure('public.reserve_ai_budget(uuid, uuid, boolean, integer)') is null then
-    raise exception 'guard: reserve_ai_budget(uuid, uuid, boolean, integer) is missing';
-  end if;
-  select * into v_proc
-  from pg_proc
-  where oid = 'public.reserve_ai_budget(uuid, uuid, boolean, integer)'::regprocedure;
-  if not v_proc.prosecdef then
-    raise exception 'guard: reserve_ai_budget must be security definer';
-  end if;
-  if not exists (
-    select 1 from unnest(v_proc.proconfig) as setting where setting = 'search_path=""'
-  ) then
-    raise exception 'guard: reserve_ai_budget must pin an empty search_path';
-  end if;
-  if not has_function_privilege(
-    'service_role',
-    'public.reserve_ai_budget(uuid, uuid, boolean, integer)',
-    'EXECUTE'
-  ) then
-    raise exception 'guard: service_role cannot execute reserve_ai_budget';
-  end if;
-  if has_function_privilege(
-    'authenticated',
-    'public.reserve_ai_budget(uuid, uuid, boolean, integer)',
-    'EXECUTE'
-  ) then
-    raise exception 'guard: authenticated must not execute reserve_ai_budget';
-  end if;
-  if has_function_privilege(
-    'anon',
-    'public.reserve_ai_budget(uuid, uuid, boolean, integer)',
-    'EXECUTE'
-  ) then
-    raise exception 'guard: anon must not execute reserve_ai_budget';
-  end if;
-  v_body := regexp_replace(lower(v_proc.prosrc), '\s+', ' ', 'g');
-  if position('p_actor' in v_body) = 0 then
-    raise exception 'guard: reserve_ai_budget has no explicit actor';
-  end if;
-  if position('requires an explicit actor' in v_body) = 0 then
-    raise exception 'guard: reserve_ai_budget does not raise on a null actor';
-  end if;
-  if position('auth.uid()' in v_body) > 0 then
-    raise exception 'guard: reserve_ai_budget still derives the actor from auth.uid()';
-  end if;
-  if position('ai_budget_allowance' in v_body) = 0 then
-    raise exception 'guard: reserve_ai_budget no longer uses the shared allowance';
-  end if;
-  if position('ai_token_reservations' in v_body) = 0
-     or position('expires_at > now()' in v_body) = 0 then
-    raise exception 'guard: reserve_ai_budget no longer filters the open holds by TTL';
-  end if;
-  if position('32768' in v_body) = 0 then
-    raise exception 'guard: reserve_ai_budget lost the per-request cap';
-  end if;
-  if position('v_open_hold_cap constant integer := 3' in v_body) = 0
-     or position('if v_open_holds >= v_open_hold_cap then' in v_body) = 0 then
-    raise exception 'guard: reserve_ai_budget lost the 3 open-hold cap';
-  end if;
-  if position('v_min constant bigint := 1024' in v_body) = 0
-     or position('if v_reserved < v_min then' in v_body) = 0 then
-    raise exception 'guard: reserve_ai_budget lost the 1 024-token minimum';
-  end if;
-  if position('pg_advisory_xact_lock' in v_body) = 0
-     or position('ai_budget_user:' in v_body) = 0
-     or position('ai_budget_pool:' in v_body) = 0 then
-    raise exception 'guard: reserve_ai_budget lost its lock order';
-  end if;
-
   -- The settle: service_role only, the scoped delete is the idempotency, then
   -- the member and pool charges.
   if to_regprocedure('public.settle_ai_budget(uuid, integer, integer)') is not null then
@@ -916,15 +844,6 @@ begin
   end if;
   if position('least(v_total, v_reserved)' in v_body) = 0 then
     raise exception 'guard: settle_ai_budget does not clamp the charge at the reservation';
-  end if;
-
-  -- reserve_ai_tokens keeps its five-argument contract; the four-argument
-  -- overload must not survive.
-  if to_regprocedure('public.reserve_ai_tokens(date,integer,integer,integer)') is not null then
-    raise exception 'guard: the four-argument reserve_ai_tokens overload still exists';
-  end if;
-  if to_regprocedure('public.reserve_ai_tokens(date,uuid,integer,integer,integer)') is null then
-    raise exception 'guard: reserve_ai_tokens(date,uuid,integer,integer,integer) is missing';
   end if;
 
   -- The pre-stream read keeps its two arguments, its authenticated grant and

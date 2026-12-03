@@ -3073,6 +3073,7 @@ export type Database = {
           p_limit: number;
           p_livemode: boolean;
           p_org_id: string | null;
+          p_prompt_tokens: number;
         };
         Returns: {
           reservation_id: string;
@@ -3081,7 +3082,7 @@ export type Database = {
       };
       reserve_ai_tokens: {
         Args: {
-          p_day: string;
+          p_actor: string;
           p_input_tokens: number;
           p_limit: number;
           p_org_id: string | null;

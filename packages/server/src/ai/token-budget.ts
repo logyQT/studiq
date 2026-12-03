@@ -1,6 +1,12 @@
 import type { UIMessage } from 'ai';
 
 /**
+ * The most tokens one request may hold, prompt and answer together. Without it
+ * one stream could hold the whole pool day and starve the other seats.
+ */
+export const REQUEST_TOKEN_CAP = 32_768;
+
+/**
  * The most output tokens one stream may produce, whatever its reservation. It
  * matches the provider-safe ceiling; a model with a lower maximum must lower
  * this constant.
@@ -16,31 +22,62 @@ export const OUTPUT_TOKEN_FLOOR = 256;
  */
 export const PROMPT_TOKEN_RESERVE = 8_192;
 
-/** A rough English/code ratio. It bounds the clamp, not the provider's count. */
-const CHARS_PER_TOKEN = 4;
+/**
+ * A conservative per-script ratio for ASCII text. Latin text costs about four
+ * characters per token; non-Latin text (Polish diacritics, CJK, emoji) costs
+ * about one token per character, so the estimate never assumes the cheap ratio
+ * outside ASCII.
+ */
+const ASCII_CHARS_PER_TOKEN = 4;
 
 /** A non-text part (a file, a tool result) carries no countable text. */
-const NON_TEXT_PART_CHARS = 1_000;
+const NON_TEXT_PART_TOKENS = 1_000;
 
-/** The text length of the transcript, for the prompt estimate. */
-export function conversationChars(messages: readonly UIMessage[]): number {
-  let total = 0;
+/**
+ * The request's prompt estimate: the fixed reserve plus four ASCII characters
+ * per token and one token for every non-ASCII character. It is deliberately an
+ * upper bound, not the provider's count: the reservation buys provider output,
+ * so an under-estimate here is spend the ledger never sees (#1712 F3).
+ */
+export function estimatePromptTokens(messages: readonly UIMessage[]): number {
+  let asciiChars = 0;
+  let nonAsciiChars = 0;
+  let partTokens = 0;
   for (const message of messages) {
     for (const part of message.parts) {
-      total += part.type === 'text' ? part.text.length : NON_TEXT_PART_CHARS;
+      if (part.type !== 'text') {
+        partTokens += NON_TEXT_PART_TOKENS;
+        continue;
+      }
+      for (const character of part.text) {
+        if (character.codePointAt(0)! < 0x80) asciiChars += 1;
+        else nonAsciiChars += 1;
+      }
     }
   }
-  return total;
+  return (
+    PROMPT_TOKEN_RESERVE +
+    Math.ceil(asciiChars / ASCII_CHARS_PER_TOKEN) +
+    nonAsciiChars +
+    partTokens
+  );
 }
 
 /**
- * The output allowance for one step: the reservation minus the prompt estimate
- * and the fixed reserve, never below the floor and never above the ceiling.
- * `maxOutputTokens` applies per step, so the stop condition below is the second
- * guard a tool loop needs.
+ * Whether a hold can cover the prompt and the smallest useful answer. The
+ * reserve refuses a hold below this, so `outputAllowance` never derives an
+ * allowance from a hold that does not pay for the prompt.
  */
-export function outputAllowance(reserved: number, chars: number): number {
-  const promptTokens = PROMPT_TOKEN_RESERVE + Math.ceil(chars / CHARS_PER_TOKEN);
+export function promptFits(reserved: number, promptTokens: number): boolean {
+  return promptTokens + OUTPUT_TOKEN_FLOOR <= reserved;
+}
+
+/**
+ * The output allowance for one step: the reservation minus the prompt estimate,
+ * never below the floor and never above the ceiling. `maxOutputTokens` applies
+ * per step, so the stop condition below is the second guard a tool loop needs.
+ */
+export function outputAllowance(reserved: number, promptTokens: number): number {
   return Math.max(OUTPUT_TOKEN_FLOOR, Math.min(OUTPUT_TOKEN_CEILING, reserved - promptTokens));
 }
 

@@ -32,10 +32,11 @@ jest pusty. Odmowa nie zapisuje niczego.
   - both students stay on the `free` personal plan, so the only AI quota in play is the licence's.
 - **Pools**: the spec buys one `ai_lite` pool × 1 through `POST /api/v1/organization/seats/pools`
   (mock driver) and asserts `assigned` = 0. A fresh tenant has no pool; nothing global is written.
-- **Zużycie**: the spec writes the day's 100 000 tokens with `reserve_ai_tokens(date, org, 60 000,
-40 000, 100 000)` in A's own authenticated session — the same definer call the chat route makes
-  after a stream. `service_role` ma na tabeli `seat_pool_daily_activity` tylko `select`, więc test
-  nie może pisać licznika klientem usługowym.
+- **Zużycie**: the spec writes the day's 100 000 tokens with
+  `reserve_ai_tokens(actor, org, 60 000, 40 000, 100 000)` on the service client, with `studentA`
+  as the explicit actor — the same call the chat route makes after a stream. `service_role` ma na
+  tabeli `seat_pool_daily_activity` tylko `select`; the ledger writer is the definer function, and
+  a signed-in member cannot execute it (#1712 F2).
 - **Driver**: mock; żaden model nie jest wołany — ten przypadek sprawdza bramkę, nie odpowiedź AI.
 
 ## Steps
@@ -45,9 +46,9 @@ jest pusty. Odmowa nie zapisuje niczego.
    a potem odczytaj `GET /api/v1/organization/seats/pools` i sprawdź, że pula ma
    `tokensToday` = 0 i `dailyAllowance` = 100 000.
 2. Przydziel miejsce członkowi `studentA` przez `POST /api/v1/organization/seats/assignments`.
-3. W sesji `studentA` wywołaj `reserve_ai_tokens` z dniem UTC, id organizacji, 60 000 tokenów
-   wejścia, 40 000 wyjścia i limitem 100 000. Odpowiedź musi mieć `accepted` = true,
-   `input_total` = 60 000, `output_total` = 40 000.
+3. Klientem usługowym wywołaj `reserve_ai_tokens` z `studentA` jako aktorem, id organizacji,
+   60 000 tokenów wejścia, 40 000 wyjścia i limitem 100 000; dzień UTC funkcja wylicza sama.
+   Odpowiedź musi mieć `accepted` = true, `input_total` = 60 000, `output_total` = 40 000.
 4. Odczytaj `GET /api/v1/organization/seats/pools`. Pula ma `tokensToday` = 100 000 i
    `dailyAllowance` = 100 000.
 5. Zwolnij miejsce `studentA` (`DELETE /api/v1/organization/seats/assignments/{id}`) i przydziel to
