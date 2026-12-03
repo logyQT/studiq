@@ -46,6 +46,41 @@ async function openCreateAt(page: Page, width: number, height: number): Promise<
   return surface;
 }
 
+/** Drag the drawer down by its handle and release: a dirty draft turns the close into a confirm. */
+async function dragHandleDown(page: Page, surface: Locator, distance: number) {
+  const handle = surface.locator(':scope > div').first();
+  const box = await handle.boundingBox();
+  if (!box) throw new Error('no handle');
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let step = 1; step <= 10; step += 1) {
+    await page.mouse.move(x, y + (distance * step) / 10);
+  }
+  await page.mouse.up();
+}
+
+/** The drawer's own transform offset: zero when it sits in its open position. */
+async function transformOffsetY(surface: Locator) {
+  return surface.evaluate((el) => {
+    const value = getComputedStyle(el).transform;
+    return value === 'none' ? 0 : new DOMMatrixReadOnly(value).m42;
+  });
+}
+
+/** A refused dismissal leaves the drawer where it opened: footer in view and the field focused. */
+async function expectDrawerRestored(page: Page, surface: Locator, field: Locator) {
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error('no viewport');
+  expect(Math.abs(await transformOffsetY(surface))).toBeLessThanOrEqual(0.5);
+  const box = await surface.boundingBox();
+  if (!box) throw new Error('no drawer');
+  expect(Math.abs(box.y - viewport.height * 0.05)).toBeLessThanOrEqual(2);
+  await expectFooterInView(surface);
+  await expect(field).toBeFocused();
+}
+
 /** The drawer is the phone surface: at the viewport bottom, with its handle, and it does not scroll. */
 async function expectDrawerSurface(page: Page, surface: Locator) {
   const viewport = page.viewportSize();
@@ -318,7 +353,37 @@ test('at 1024 px the card form is a two-column dialog with a one-row footer', as
   await saveAndAddAnother(page, surface);
 });
 
-test('at 375 px dismissing the drawer with a changed draft asks first', async ({ page }) => {
+for (const width of [639, 640]) {
+  test(`at ${width} px the card form is still the one-column drawer`, async ({ page }) => {
+    await signIn(page, 'student');
+    await openDeck(page);
+    const surface = await openCreateAt(page, width, 900);
+    await expectDrawerSurface(page, surface);
+
+    const tops = await expectButtonsInside(surface, 3);
+    expect(new Set(tops).size).toBe(3);
+    await expectOneColumn(surface);
+    await expectFooterVisibleWithPreview(surface);
+  });
+}
+
+test('at 1280 px the card form is the two-column dialog with a one-row footer', async ({
+  page,
+}) => {
+  await signIn(page, 'student');
+  await openDeck(page);
+  const surface = await openCreateAt(page, 1280, 900);
+  await expect(surface).toHaveAttribute('data-slot', 'dialog-content');
+
+  const tops = await expectButtonsInside(surface, 3);
+  expect(new Set(tops).size).toBe(1);
+  await expectTwoColumns(surface);
+  await expectFooterInView(surface);
+});
+
+test('at 375 px dismissing the drawer with Escape asks first and keeps the footer in view', async ({
+  page,
+}) => {
   await signIn(page, 'student');
   await openDeck(page);
   const surface = await openCreateAt(page, 375, 812);
@@ -341,10 +406,63 @@ test('at 375 px dismissing the drawer with a changed draft asks first', async ({
   await page.getByRole('button', { name: t('AppFlashcardDeckViewPage.keep_editing') }).click();
   await expect(confirm).toBeHidden();
   await expect(surface).toBeVisible();
+  await settle(surface);
   await expect(field).toHaveValue('a draft that must not be lost');
+  await expectDrawerRestored(page, surface, field);
+  await expectNoPageOverflow(page);
 
   await page.keyboard.press('Escape');
   await expect(confirm).toBeVisible();
   await page.getByRole('button', { name: t('AppFlashcardDeckViewPage.discard_changes') }).click();
   await expect(surface).toBeHidden();
+});
+
+test('at 375 px dragging the drawer with a changed draft asks first', async ({ page }) => {
+  await signIn(page, 'student');
+  await openDeck(page);
+  const surface = await openCreateAt(page, 375, 812);
+  const field = surface.locator('textarea').nth(0);
+  await field.fill('a draft that must not be lost');
+
+  await dragHandleDown(page, surface, 320);
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toBeVisible();
+  await expect(surface).toBeVisible();
+  // The release moved the surface: this is the state that must be restored, not a plain open.
+  expect(await transformOffsetY(surface)).toBeGreaterThan(100);
+
+  await page.getByRole('button', { name: t('AppFlashcardDeckViewPage.keep_editing') }).click();
+  await expect(confirm).toBeHidden();
+  await expect(surface).toBeVisible();
+  await settle(surface);
+  await expect(field).toHaveValue('a draft that must not be lost');
+  await expectDrawerRestored(page, surface, field);
+  await expectNoPageOverflow(page);
+
+  await dragHandleDown(page, surface, 320);
+  await expect(confirm).toBeVisible();
+  await page.getByRole('button', { name: t('AppFlashcardDeckViewPage.discard_changes') }).click();
+  await expect(surface).toBeHidden();
+});
+
+test('at 375 px tapping the overlay with a changed draft asks first', async ({ page }) => {
+  await signIn(page, 'student');
+  await openDeck(page);
+  const surface = await openCreateAt(page, 375, 812);
+  const field = surface.locator('textarea').nth(0);
+  await field.fill('a draft that must not be lost');
+
+  // Above the 95dvh drawer, so the click lands on the overlay, not on the content.
+  await page.mouse.click(5, 5);
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toBeVisible();
+  await expect(surface).toBeVisible();
+
+  await page.getByRole('button', { name: t('AppFlashcardDeckViewPage.keep_editing') }).click();
+  await expect(confirm).toBeHidden();
+  await expect(surface).toBeVisible();
+  await settle(surface);
+  await expect(field).toHaveValue('a draft that must not be lost');
+  await expectDrawerRestored(page, surface, field);
+  await expectNoPageOverflow(page);
 });

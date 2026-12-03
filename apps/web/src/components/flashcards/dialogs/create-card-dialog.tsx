@@ -92,6 +92,7 @@ export function CreateCardDialog({
   const [draft, setDraft] = useState<CardDialogState>(() => cardDialogStateForOpen(null));
   const [confirmOpen, setConfirmOpen] = useState(false);
   const noticeRef = useRef<HTMLOutputElement>(null);
+  const drawerContentRef = useRef<HTMLDivElement>(null);
   // What a close compares against. An edit starts at the loaded card; a save and add another
   // moves it to the state that save left, so the cleared fields and kept topics lose nothing.
   const baselineRef = useRef<CardDialogValues>(cardDialogBaseline(flashcard));
@@ -230,6 +231,23 @@ export function CreateCardDialog({
     discardRequested.current = true;
     setConfirmOpen(false);
     closeDialog(draft);
+  }
+
+  // A refused close leaves vaul's drag offset in place: the drawer stays where the release put it,
+  // with the footer off-screen. Put it back without a jump when the confirm resolves without a
+  // discard. The animation keeps the visual state and leaves no inline transform behind.
+  function restoreDrawer() {
+    const content = drawerContentRef.current;
+    if (!content) return;
+    const style = getComputedStyle(content).transform;
+    const offset = style === 'none' ? 0 : new DOMMatrixReadOnly(style).m42;
+    content.style.transform = '';
+    content.style.transition = '';
+    if (offset === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    content.animate(
+      [{ transform: `translate3d(0, ${offset}px, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
+      { duration: 200, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+    );
   }
 
   function handleOpenChange(nextOpen: boolean) {
@@ -420,7 +438,11 @@ export function CreateCardDialog({
 
   const drawer = (
     <Drawer open={open} onOpenChange={handleOpenChange} direction="bottom">
-      <DrawerContent className="overflow-clip" style={{ height: '95dvh', maxHeight: '95dvh' }}>
+      <DrawerContent
+        ref={drawerContentRef}
+        className="overflow-clip"
+        style={{ height: '95dvh', maxHeight: '95dvh' }}
+      >
         <DrawerHeader>
           <DrawerTitle>{title}</DrawerTitle>
           <DrawerDescription className="sr-only">{description}</DrawerDescription>
@@ -443,6 +465,7 @@ export function CreateCardDialog({
             // Radix restores focus to the trigger, and there is none: return it to the editor.
             event.preventDefault();
             if (discardRequested.current) return;
+            restoreDrawer();
             frontRef.current?.focus();
           }}
         >
