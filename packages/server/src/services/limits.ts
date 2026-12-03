@@ -19,7 +19,8 @@ import type { Database } from '../types/database';
  * The caller's seat licence for the active org (#1650). `used` and `dailyLimit`
  * are the pool's own aggregate, not this member's row: a pool of `N` seats gets
  * `N × tier quota` per day, whatever the membership churn. `dailyLimit` is `-1`
- * when the tier quota is unlimited.
+ * when the tier quota is unlimited. `used` is the settled ledger plus the open
+ * holds of in-flight streams (#1712), so the pre-stream gate counts them.
  */
 export interface PoolUsage {
   poolId: string;
@@ -248,6 +249,80 @@ export async function trackTokenUsage(
   };
 }
 
+/**
+ * A stream's hold on a member's or a seat licence's daily budget, as
+ * `reserve_ai_budget` returns it (#1712). It is not a charge: the settle below
+ * releases the difference once the true usage is known.
+ */
+export interface BudgetReservation {
+  reservationId: string;
+  reserved: number;
+}
+
+/** The settled usage, as `settle_ai_budget` returns it. */
+export interface BudgetSettlement {
+  inputTotal: number;
+  outputTotal: number;
+  /** The hold that was released. */
+  reserved: number;
+  /** Provider usage above the hold, capped off the ledger; logged, never an error. */
+  overrun: number;
+}
+
+/**
+ * Hold the least of the member's remaining budget, the licence's remaining day,
+ * the member's per-pool capacity and the per-request cap before a stream starts
+ * (#1712). The pool, quota and cap are derived inside the function from the
+ * caller's own seat; `limit` is only the resolved per-member bound.
+ *
+ * `null` means nothing could be reserved: the caller is refused before the
+ * stream and no ledger row is written.
+ */
+export async function reserveAiBudget(
+  ctx: RequestContext,
+  limit: number,
+): Promise<BudgetReservation | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc('reserve_ai_budget', {
+    p_org_id: ctx.activeOrgId,
+    p_livemode: getPaymentGateway().livemode,
+    p_limit: limit,
+  });
+  if (error) mapSupabaseError(error);
+
+  const row = dbRows(data)[0];
+  if (!row) return null;
+  return { reservationId: row.reservation_id, reserved: row.reserved };
+}
+
+/**
+ * Settle a hold with the stream's true usage (#1712). The delete inside the
+ * function is scoped to `auth.uid()`, so a second settle or another user's id
+ * matches no row and charges nothing. `null` reports that no-op.
+ */
+export async function settleAiBudget(
+  reservationId: string,
+  inputTokens: number,
+  outputTokens: number,
+): Promise<BudgetSettlement | null> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc('settle_ai_budget', {
+    p_reservation_id: reservationId,
+    p_input_tokens: inputTokens,
+    p_output_tokens: outputTokens,
+  });
+  if (error) mapSupabaseError(error);
+
+  const row = dbRows(data)[0];
+  if (!row) return null;
+  return {
+    inputTotal: row.input_total,
+    outputTotal: row.output_total,
+    reserved: row.reserved,
+    overrun: row.overrun,
+  };
+}
+
 /** The service-shaped facade over these helpers (`limitsResolver.checkLimit(...)`). */
 export const limitsResolver = wrapService(
   {
@@ -255,6 +330,8 @@ export const limitsResolver = wrapService(
     checkOrgLimit,
     getUsage,
     getEffectiveLimit,
+    reserveAiBudget,
+    settleAiBudget,
     trackTokenUsage,
   },
   'limits.service',

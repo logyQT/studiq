@@ -6,6 +6,8 @@ import {
   getEffectiveLimit,
   getUsage,
   limitsResolver,
+  reserveAiBudget,
+  settleAiBudget,
   trackTokenUsage,
 } from '@studiq/server/services/limits';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -407,6 +409,95 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
     });
   });
 
+  describe('reserveAiBudget / settleAiBudget (#1712)', () => {
+    it('passes the org, the billing mode and the member limit, and maps the hold', async () => {
+      mock.rpc.mockResolvedValue({
+        data: [{ reservation_id: 'res-1', reserved: 32_768 }],
+        error: null,
+      });
+
+      const reservation = await reserveAiBudget(
+        freshCtx({ activeOrgId: 'org-1', orgRoleId: 'role-member' }),
+        200_000,
+      );
+
+      expect(reservation).toEqual({ reservationId: 'res-1', reserved: 32_768 });
+      const [fn, args] = asJson<
+        [string, { p_org_id: string | null; p_livemode: boolean; p_limit: number }]
+      >(mock.rpc.mock.calls[0]);
+      expect(fn).toBe('reserve_ai_budget');
+      // The test suite runs `PAYMENT_DRIVER=mock`, so the mode is test mode.
+      expect(args).toEqual({ p_org_id: 'org-1', p_livemode: false, p_limit: 200_000 });
+    });
+
+    it('passes a null org outside an org context', async () => {
+      mock.rpc.mockResolvedValue({
+        data: [{ reservation_id: 'res-1', reserved: 1_000 }],
+        error: null,
+      });
+
+      await reserveAiBudget(freshCtx(), 5_000);
+
+      const [, args] = asJson<[string, { p_org_id: string | null }]>(mock.rpc.mock.calls[0]);
+      expect(args.p_org_id).toBeNull();
+    });
+
+    it('maps zero rows to null: nothing can be reserved', async () => {
+      mock.rpc.mockResolvedValue({ data: [], error: null });
+
+      await expect(reserveAiBudget(freshCtx(), 0)).resolves.toBeNull();
+    });
+
+    it('maps a database error through the Supabase error mapper', async () => {
+      mock.rpc.mockResolvedValue({ data: null, error: STATEMENT_TIMEOUT });
+
+      await expect(reserveAiBudget(freshCtx(), 1_000)).rejects.toThrow('statement timeout');
+    });
+
+    it('settles a hold and maps every returned count', async () => {
+      mock.rpc.mockResolvedValue({
+        data: [{ input_total: 20_000, output_total: 10_000, reserved: 32_768, overrun: 0 }],
+        error: null,
+      });
+
+      const settlement = await settleAiBudget('res-1', 20_000, 10_000);
+
+      expect(settlement).toEqual({
+        inputTotal: 20_000,
+        outputTotal: 10_000,
+        reserved: 32_768,
+        overrun: 0,
+      });
+      const [fn, args] = asJson<
+        [string, { p_reservation_id: string; p_input_tokens: number; p_output_tokens: number }]
+      >(mock.rpc.mock.calls[0]);
+      expect(fn).toBe('settle_ai_budget');
+      expect(args).toEqual({
+        p_reservation_id: 'res-1',
+        p_input_tokens: 20_000,
+        p_output_tokens: 10_000,
+      });
+    });
+
+    it('returns null when the settle matches no hold (already settled or foreign)', async () => {
+      mock.rpc.mockResolvedValue({ data: [], error: null });
+
+      await expect(settleAiBudget('res-1', 1, 1)).resolves.toBeNull();
+    });
+
+    it('reports an overrun above the hold', async () => {
+      mock.rpc.mockResolvedValue({
+        data: [{ input_total: 20_000, output_total: 12_768, reserved: 32_768, overrun: 17_232 }],
+        error: null,
+      });
+
+      await expect(settleAiBudget('res-1', 30_000, 20_000)).resolves.toMatchObject({
+        reserved: 32_768,
+        overrun: 17_232,
+      });
+    });
+  });
+
   it('limitsResolver keeps the call-site shape of the deleted LimitsResolver', () => {
     expect(Object.keys(limitsResolver).toSorted()).toEqual(
       [
@@ -414,6 +505,8 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
         'checkOrgLimit',
         'getEffectiveLimit',
         'getUsage',
+        'reserveAiBudget',
+        'settleAiBudget',
         'trackTokenUsage',
       ].toSorted(),
     );

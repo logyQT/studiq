@@ -82,12 +82,13 @@ export interface SeatPoolView {
 }
 
 /**
- * The licence's AI usage for today (#1650), read with the pool list. The pool
- * aggregate is the cost bound: `tokensToday` is what every member's streams
- * charged the pool, whatever the membership churn.
+ * The licence's AI usage for today (#1650, #1712), read with the pool list. The
+ * pool aggregate is the cost bound: `tokensToday` is what every member's streams
+ * charged the pool, plus the holds of streams still in flight, whatever the
+ * membership churn. It carries the same meaning as the chat gate's `used`.
  */
 export interface SeatPoolTodayUsage {
-  /** Tokens charged to this pool today (UTC), from the ledger. */
+  /** Tokens charged or held against this pool today (UTC). */
   tokensToday: number;
   /**
    * `paid seats × tier quota`, in tokens per day. A missing quota is 0; `-1`
@@ -294,8 +295,10 @@ export class SeatService {
   }
 
   /**
-   * Today's charged tokens per pool, read on the service client: the ledger has
-   * no client grant, and the seats page still needs the aggregate.
+   * Today's charged and held tokens per pool, read on the service client: the
+   * ledger and the holds have no client grant, and the seats page still needs
+   * the aggregate. Open holds count, so the card and the chat gate agree while
+   * a stream is in flight (#1712); a hold past `expires_at` never counts.
    */
   private async readPoolTokensToday(
     poolIds: readonly string[],
@@ -313,6 +316,20 @@ export class SeatService {
 
     if (error) return toDbFailure(error);
     for (const row of dbRows(data)) byPool.set(row.pool_id, row.tokens);
+
+    const { data: holds, error: holdsError } = await supabase
+      .from('ai_token_reservations')
+      .select('pool_id, reserved')
+      .in('pool_id', poolIds)
+      .eq('day', today)
+      .gt('expires_at', new Date().toISOString());
+
+    if (holdsError) return toDbFailure(holdsError);
+    for (const hold of dbRows(holds)) {
+      if (!hold.pool_id) continue;
+      byPool.set(hold.pool_id, (byPool.get(hold.pool_id) ?? 0) + hold.reserved);
+    }
+
     return success(byPool);
   }
 

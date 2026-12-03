@@ -12,6 +12,11 @@ import { generateQuestionsTool } from '@studiq/server/agents/tools/generic/gener
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
 import { chatModel, providerName, reasoningEffort, toSessionId } from '@studiq/server/ai/model';
 import {
+  conversationChars,
+  outputAllowance,
+  reachedTokenBudget,
+} from '@studiq/server/ai/token-budget';
+import {
   commandInstruction,
   commandOfLastMessage,
   forcedToolOf,
@@ -25,13 +30,27 @@ import { warn } from '@studiq/server/lib/log';
 import { createRateLimiter } from '@studiq/server/lib/rate-limiter';
 import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { withAuth } from '@studiq/server/lib/with-auth';
-import { limitsResolver, AI_TOKENS_LIMIT_KEY } from '@studiq/server/services/limits';
+import {
+  limitsResolver,
+  AI_TOKENS_LIMIT_KEY,
+  type BudgetReservation,
+} from '@studiq/server/services/limits';
 import { safeValidateUIMessages, type UIMessage } from 'ai';
 import { convertToModelMessages, hasToolCall, stepCountIs, streamText } from 'ai';
 import { type NextRequest, NextResponse } from 'next/server';
 import { isRecord } from '@/lib/unknown-value';
 
 const rateLimiter = createRateLimiter(60_000, 20);
+
+/**
+ * The longest a stream may live. It stays below the reservation's 15-minute
+ * TTL, so a live stream cannot outlive its hold: a crashed one expires instead
+ * of blocking the day (#1712).
+ */
+const STREAM_TIMEOUT_MS = 600_000;
+
+/** The turn ends on an explicit tool, or after 30 steps. A hold adds one more. */
+const DEFAULT_STOP_CONDITIONS = [hasToolCall('finish'), hasToolCall('ask_user'), stepCountIs(30)];
 
 const chatTools = {
   ask_user: askUserTool,
@@ -104,13 +123,29 @@ export async function POST(req: NextRequest) {
       throw new AppError('USAGE_LIMIT_EXCEEDED');
     }
 
+    // The gate above is a read: between it and the charge a second stream can
+    // read the same headroom (#1712). A bounded caller reserves its budget now,
+    // and the reservation is settled with the true usage after the stream.
+    // Both bounds unlimited needs no hold, so that path keeps the plain charge.
+    const bounded = usage.limit !== -1 || (usage.pool?.dailyLimit ?? -1) !== -1;
+    const reservation = bounded ? await limitsResolver.reserveAiBudget(ctx, usage.limit) : null;
+    if (bounded && !reservation) {
+      throw new AppError('USAGE_LIMIT_EXCEEDED');
+    }
+
     const conversationId = messages[0]?.id || crypto.randomUUID();
 
-    return runAgentChat(ctx, conversationId, messages);
+    return runAgentChat(ctx, req.signal, conversationId, messages, reservation);
   });
 }
 
-async function runAgentChat(ctx: RequestContext, conversationId: string, messages: UIMessage[]) {
+async function runAgentChat(
+  ctx: RequestContext,
+  signal: AbortSignal,
+  conversationId: string,
+  messages: UIMessage[],
+  reservation: BudgetReservation | null,
+) {
   enqueueTrace({
     conversationId,
     agentName: 'general',
@@ -118,6 +153,41 @@ async function runAgentChat(ctx: RequestContext, conversationId: string, message
     label: 'streamText start',
     data: { messageCount: messages.length, lastRole: messages[messages.length - 1]?.role },
   });
+
+  let settled = false;
+  /**
+   * Release the hold at most once with the stream's true usage. The SQL delete
+   * is also scoped, so a second call charges nothing even across processes. A
+   * failure is logged and swallowed: the TTL releases the hold, and a failed
+   * write must not break a finished response.
+   */
+  async function settleOnce(inputTokens: number, outputTokens: number): Promise<void> {
+    if (!reservation || settled) return;
+    settled = true;
+    try {
+      const settlement = await limitsResolver.settleAiBudget(
+        reservation.reservationId,
+        inputTokens,
+        outputTokens,
+      );
+      if (settlement && settlement.overrun > 0) {
+        warn('POST /api/v1/ai/chat: the stream exceeded its token reservation', {
+          conversationId: toSessionId(conversationId),
+          provider: providerName,
+          reserved: settlement.reserved,
+          overrun: settlement.overrun,
+        });
+      }
+    } catch (error) {
+      enqueueTrace({
+        conversationId,
+        agentName: 'general',
+        eventType: 'step',
+        label: 'settleAiBudget failed',
+        data: { error: error instanceof Error ? error.message : String(error) },
+      });
+    }
+  }
 
   // A slash command in the message being answered becomes an instruction for the model. It is derived
   // from the stored transcript on every request, so a retry behaves like the first send, and the
@@ -139,73 +209,104 @@ async function runAgentChat(ctx: RequestContext, conversationId: string, message
   }
 
   return conversationStorage.run({ conversationId, requestContext: ctx }, async () => {
-    const result = streamText({
-      model: chatModel,
-      system: tutor
-        ? `${tutorSystemPrompt}
+    // `maxOutputTokens` applies per step, so the stop condition is the second
+    // guard a tool loop needs: a 30-step loop cannot spend 30 × the allowance.
+    const maxOutputTokens = reservation
+      ? outputAllowance(reservation.reserved, conversationChars(messages))
+      : undefined;
+    const stopWhen = reservation
+      ? [reachedTokenBudget(reservation.reserved), ...DEFAULT_STOP_CONDITIONS]
+      : DEFAULT_STOP_CONDITIONS;
+
+    try {
+      const result = streamText({
+        model: chatModel,
+        system: tutor
+          ? `${tutorSystemPrompt}
 
 ${tutorInstruction(tutor)}`
-        : command
-          ? `${systemPrompt}
+          : command
+            ? `${systemPrompt}
 
 ${commandInstruction(command)}`
-          : systemPrompt,
-      messages: await convertToModelMessages(messages),
-      tools: chatTools,
-      // The tutor sees only the tools it needs, so it cannot reach for the flashcard or note paths.
-      activeTools: tutor ? TUTOR_TOOLS : undefined,
-      // A command that drives a tool forces it on the first step only; a top-level `toolChoice`
-      // would apply to every step and loop until the step cap.
-      prepareStep: ({ stepNumber }) =>
-        forcedTool && stepNumber === 0
-          ? { toolChoice: { type: 'tool' as const, toolName: forcedTool } }
-          : undefined,
-      stopWhen: [hasToolCall('finish'), hasToolCall('ask_user'), stepCountIs(30)],
-      ...(reasoningEffort ? { providerOptions: { [providerName]: { reasoningEffort } } } : {}),
+            : systemPrompt,
+        messages: await convertToModelMessages(messages),
+        tools: chatTools,
+        // The tutor sees only the tools it needs, so it cannot reach for the flashcard or note paths.
+        activeTools: tutor ? TUTOR_TOOLS : undefined,
+        // A command that drives a tool forces it on the first step only; a top-level `toolChoice`
+        // would apply to every step and loop until the step cap.
+        prepareStep: ({ stepNumber }) =>
+          forcedTool && stepNumber === 0
+            ? { toolChoice: { type: 'tool' as const, toolName: forcedTool } }
+            : undefined,
+        stopWhen,
+        maxOutputTokens,
+        abortSignal: signal,
+        // The hold's TTL is 15 minutes; the stream must end first.
+        timeout: { totalMs: STREAM_TIMEOUT_MS },
+        ...(reasoningEffort ? { providerOptions: { [providerName]: { reasoningEffort } } } : {}),
 
-      experimental_onStepStart: ({ stepNumber, messages: stepMessages }) => {
-        const lastMsg = stepMessages[stepMessages.length - 1];
-        const raw = lastMsg?.content;
-        const preview =
-          typeof raw === 'string' ? raw : Array.isArray(raw) ? JSON.stringify(raw[0]) : '';
-        enqueueTrace({
-          conversationId,
-          agentName: 'general',
-          eventType: 'step',
-          label: `step ${stepNumber} start`,
-          data: {
-            stepNumber,
-            messageCount: stepMessages.length,
-            lastRole: lastMsg?.role,
-            promptPreview: preview.slice(-300),
-          },
-        });
-      },
-
-      onStepFinish: (step) => {
-        const usage = partialObject(step.usage);
-        // Per step: the turn total hides a missing step, because it adds up the others.
-        if (usage.inputTokens === undefined || usage.outputTokens === undefined) {
-          warn('POST /api/v1/ai/chat: a model step reported no token usage', {
-            // The client supplies this id, so it never reaches the log as it is.
-            conversationId: toSessionId(conversationId),
-            provider: providerName,
-            stepNumber: step.stepNumber,
-            finishReason: step.finishReason,
+        experimental_onStepStart: ({ stepNumber, messages: stepMessages }) => {
+          const lastMsg = stepMessages[stepMessages.length - 1];
+          const raw = lastMsg?.content;
+          const preview =
+            typeof raw === 'string' ? raw : Array.isArray(raw) ? JSON.stringify(raw[0]) : '';
+          enqueueTrace({
+            conversationId,
+            agentName: 'general',
+            eventType: 'step',
+            label: `step ${stepNumber} start`,
+            data: {
+              stepNumber,
+              messageCount: stepMessages.length,
+              lastRole: lastMsg?.role,
+              promptPreview: preview.slice(-300),
+            },
           });
-        }
-        const toolCalls = partialList(step.toolCalls);
-        if (toolCalls.length) {
-          for (const tc of toolCalls) {
+        },
+
+        onStepFinish: (step) => {
+          const usage = partialObject(step.usage);
+          // Per step: the turn total hides a missing step, because it adds up the others.
+          if (usage.inputTokens === undefined || usage.outputTokens === undefined) {
+            warn('POST /api/v1/ai/chat: a model step reported no token usage', {
+              // The client supplies this id, so it never reaches the log as it is.
+              conversationId: toSessionId(conversationId),
+              provider: providerName,
+              stepNumber: step.stepNumber,
+              finishReason: step.finishReason,
+            });
+          }
+          const toolCalls = partialList(step.toolCalls);
+          if (toolCalls.length) {
+            for (const tc of toolCalls) {
+              enqueueTrace({
+                conversationId,
+                agentName: 'general',
+                eventType: 'tool_call',
+                label: `step ${step.stepNumber} tool: ${tc.toolName}`,
+                data: {
+                  stepNumber: step.stepNumber,
+                  toolName: tc.toolName,
+                  toolInput: JSON.stringify(tc.input).slice(0, 500),
+                  inputTokens: usage.inputTokens,
+                  outputTokens: usage.outputTokens,
+                  totalTokens: usage.totalTokens,
+                  finishReason: step.finishReason,
+                },
+              });
+            }
+          } else {
             enqueueTrace({
               conversationId,
               agentName: 'general',
-              eventType: 'tool_call',
-              label: `step ${step.stepNumber} tool: ${tc.toolName}`,
+              eventType: 'step',
+              label: `step ${step.stepNumber} response`,
               data: {
                 stepNumber: step.stepNumber,
-                toolName: tc.toolName,
-                toolInput: JSON.stringify(tc.input).slice(0, 500),
+                textLength: partialText(step.text).length,
+                reasoningLength: step.reasoningText?.length ?? 0,
                 inputTokens: usage.inputTokens,
                 outputTokens: usage.outputTokens,
                 totalTokens: usage.totalTokens,
@@ -213,65 +314,66 @@ ${commandInstruction(command)}`
               },
             });
           }
-        } else {
+        },
+
+        onFinish: async (finish) => {
+          const totalUsage = partialObject(finish.totalUsage);
           enqueueTrace({
             conversationId,
             agentName: 'general',
             eventType: 'step',
-            label: `step ${step.stepNumber} response`,
+            label: 'streamText finish',
             data: {
-              stepNumber: step.stepNumber,
-              textLength: partialText(step.text).length,
-              reasoningLength: step.reasoningText?.length ?? 0,
-              inputTokens: usage.inputTokens,
-              outputTokens: usage.outputTokens,
-              totalTokens: usage.totalTokens,
-              finishReason: step.finishReason,
+              totalSteps: partialList(finish.steps).length,
+              totalInputTokens: totalUsage.inputTokens,
+              totalOutputTokens: totalUsage.outputTokens,
+              totalTokens: totalUsage.totalTokens,
+              finishReason: finish.finishReason,
+              finalTextLength: partialText(finish.text).length,
             },
           });
-        }
-      },
+          // Awaited: `streamText` awaits `onFinish` before the stream closes, so
+          // the write lands before the client's `useChat` `onFinish` refetches
+          // the daily counter (#379). Errors stay swallowed so a failed write
+          // cannot break an otherwise finished response.
+          if (reservation) {
+            await settleOnce(totalUsage.inputTokens ?? 0, totalUsage.outputTokens ?? 0);
+          } else {
+            try {
+              await limitsResolver.trackTokenUsage(
+                ctx,
+                totalUsage.inputTokens ?? 0,
+                totalUsage.outputTokens ?? 0,
+              );
+            } catch (error) {
+              enqueueTrace({
+                conversationId,
+                agentName: 'general',
+                eventType: 'step',
+                label: 'trackTokenUsage failed',
+                data: { error: error instanceof Error ? error.message : String(error) },
+              });
+            }
+          }
+        },
+      });
 
-      onFinish: async (finish) => {
-        const totalUsage = partialObject(finish.totalUsage);
-        enqueueTrace({
-          conversationId,
-          agentName: 'general',
-          eventType: 'step',
-          label: 'streamText finish',
-          data: {
-            totalSteps: partialList(finish.steps).length,
-            totalInputTokens: totalUsage.inputTokens,
-            totalOutputTokens: totalUsage.outputTokens,
-            totalTokens: totalUsage.totalTokens,
-            finishReason: finish.finishReason,
-            finalTextLength: partialText(finish.text).length,
-          },
-        });
-        // Awaited: `streamText` awaits `onFinish` before the stream closes, so
-        // the write lands before the client's `useChat` `onFinish` refetches
-        // the daily counter (#379). Errors stay swallowed so a failed write
-        // cannot break an otherwise finished response.
-        try {
-          await limitsResolver.trackTokenUsage(
-            ctx,
-            totalUsage.inputTokens ?? 0,
-            totalUsage.outputTokens ?? 0,
-          );
-        } catch (error) {
-          enqueueTrace({
-            conversationId,
-            agentName: 'general',
-            eventType: 'step',
-            label: 'trackTokenUsage failed',
-            data: { error: error instanceof Error ? error.message : String(error) },
-          });
-        }
-      },
-    });
+      // The paths `onFinish` does not cover: an abort with no completed step, a
+      // client disconnect through `signal`, the timeout, and a provider call
+      // that throws before any step. A normal finish settles in `onFinish`, and
+      // the once-guard plus the SQL scoped delete refuse a second charge.
+      void result.usage.then(
+        (usage) => settleOnce(usage.inputTokens ?? 0, usage.outputTokens ?? 0),
+        () => settleOnce(0, 0),
+      );
 
-    // The model's reasoning stays server-side: showing it leaks prompt text and
-    // turns the chat into a chain-of-thought viewer instead of a study tool.
-    return result.toUIMessageStreamResponse({ sendReasoning: false });
+      // The model's reasoning stays server-side: showing it leaks prompt text and
+      // turns the chat into a chain-of-thought viewer instead of a study tool.
+      return result.toUIMessageStreamResponse({ sendReasoning: false });
+    } catch (error) {
+      // A throw before the stream starts must not leak the hold to the TTL.
+      await settleOnce(0, 0);
+      throw error;
+    }
   });
 }

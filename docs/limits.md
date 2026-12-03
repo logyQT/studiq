@@ -2,7 +2,7 @@
 
 > Canonical reference for plan entitlements and quota resolution (#232).
 > Historical design: [`plans/archive/org-features-and-limits.md`](plans/archive/org-features-and-limits.md).
-> Last updated: 2026-12-03 (a seat licence's daily AI bound, #1650; #1511 PR6).
+> Last updated: 2026-12-03 (a seat licence's daily AI bound reserved before a stream, #1712; #1650; #1511 PR6).
 
 ## Summary
 
@@ -41,17 +41,18 @@ A plan is a **template**: `plan_entitlements` and `plan_limits` rows keyed by
 
 ## Data model
 
-| Table / column                                                          | Meaning                                                                                                                                                                                                                                                                  |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `subscription_plans`                                                    | Plan catalog (`key`, name, price, `scope`). A plan carries no persona dimension: the same keys form one personal ladder and one organization ladder.                                                                                                                     |
-| `plan_entitlements (plan_key, entitlement_key)`                         | Feature template for a plan.                                                                                                                                                                                                                                             |
-| `plan_limits (plan_key, limit_key, limit_value)`                        | Limit template for a plan. `-1` = unlimited.                                                                                                                                                                                                                             |
-| `profiles.personal_plan_key`                                            | Personal plan, nullable. A student or an educator starts on the free plan; a manager holds none (ADR-0007) and buys only for an organization. An organization purchase never writes it (#228).                                                                           |
-| `organizations.plan`                                                    | Organization plan (catalogue default `launch`).                                                                                                                                                                                                                          |
-| `org_seat_pools` / `org_seat_assignments`                               | A pool of N seat licences; the pool's `plan_key` FKs a `scope='personal'` plan sold on the `seat_pool` channel, whose keys are all `seatEligible` (D15/D33, #1511). `org_seat_assignments` is one member occupying one licence; a seat grants the plan's own keys (D38). |
-| `seat_pool_daily_activity (pool_id, date, tokens)`                      | The licence's AI ledger: one row per pool per UTC day, written by `reserve_ai_tokens` only. It has no client grant (RLS on, no policy); `service_role` holds `SELECT` alone, for the seats page.                                                                         |
-| `user_feature_overrides (user_id, feature_key, is_enabled, expires_at)` | Strongest feature layer; expired rows are ignored.                                                                                                                                                                                                                       |
-| `entitlement_flags (key, is_enabled)`                                   | Global kill switch only; a missing row fails closed (D8).                                                                                                                                                                                                                |
+| Table / column                                                                                         | Meaning                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `subscription_plans`                                                                                   | Plan catalog (`key`, name, price, `scope`). A plan carries no persona dimension: the same keys form one personal ladder and one organization ladder.                                                                                                                                                                                                                                     |
+| `plan_entitlements (plan_key, entitlement_key)`                                                        | Feature template for a plan.                                                                                                                                                                                                                                                                                                                                                             |
+| `plan_limits (plan_key, limit_key, limit_value)`                                                       | Limit template for a plan. `-1` = unlimited.                                                                                                                                                                                                                                                                                                                                             |
+| `profiles.personal_plan_key`                                                                           | Personal plan, nullable. A student or an educator starts on the free plan; a manager holds none (ADR-0007) and buys only for an organization. An organization purchase never writes it (#228).                                                                                                                                                                                           |
+| `organizations.plan`                                                                                   | Organization plan (catalogue default `launch`).                                                                                                                                                                                                                                                                                                                                          |
+| `org_seat_pools` / `org_seat_assignments`                                                              | A pool of N seat licences; the pool's `plan_key` FKs a `scope='personal'` plan sold on the `seat_pool` channel, whose keys are all `seatEligible` (D15/D33, #1511). `org_seat_assignments` is one member occupying one licence; a seat grants the plan's own keys (D38).                                                                                                                 |
+| `seat_pool_daily_activity (pool_id, date, tokens)`                                                     | The licence's AI ledger: one row per pool per UTC day, written by `reserve_ai_tokens` and `settle_ai_budget`. It has no client grant (RLS on, no policy); `service_role` holds `SELECT` alone, for the seats page.                                                                                                                                                                       |
+| `ai_token_reservations (id, user_id, organization_id, pool_id, day, reserved, created_at, expires_at)` | A stream's **hold** on a member's or a licence's daily AI budget (#1712): one row per stream, keyed by a server uuid, written by `reserve_ai_budget` and deleted by `settle_ai_budget`. It is not a charge and not a ledger. No client grant (RLS on, no policy); `service_role` holds `SELECT` alone, for the seats page. A row past `expires_at` is ignored by every read and reserve. |
+| `user_feature_overrides (user_id, feature_key, is_enabled, expires_at)`                                | Strongest feature layer; expired rows are ignored.                                                                                                                                                                                                                                                                                                                                       |
+| `entitlement_flags (key, is_enabled)`                                                                  | Global kill switch only; a missing row fails closed (D8).                                                                                                                                                                                                                                                                                                                                |
 
 The `free` / `launch` defaults and the nullable manager plan come from the
 plan-catalogue migrations (`20261125170000_plan_catalog_owned_by_migrations.sql`,
@@ -336,7 +337,9 @@ The layers compose with `max`, so a Plus member on an `ai_pro` seat resolves
 After a stream finishes, `trackTokenUsage` calls
 `public.reserve_ai_tokens(date, uuid, integer, integer, integer)` with
 `p_day, p_org_id, p_input_tokens, p_output_tokens, p_limit` (ADR-0015 R29,
-#1650). One call writes the member row and the licence row. The function:
+#1650). One call writes the member row and the licence row. A bounded stream
+reserves before the model call and settles through `settle_ai_budget` instead
+(#1712, below). The function:
 
 - derives the actor from `auth.uid()` **inside** the function, so a caller can
   only meter itself (raising `28000` when there is no actor);
@@ -384,25 +387,69 @@ change. The seats page reads it on the service client.
 
 `public.seat_pool_token_usage(p_org_id, p_livemode)` is the pre-stream read. It
 derives the caller from `auth.uid()`, verifies the caller's seat in `p_org_id`,
-and answers `(pool_id, used, daily_limit)`: `used` is today's ledger row and
-`daily_limit` is `least(pool total, the provider's billed quantity) × tier
-quota` for `p_livemode`, with `-1` unlimited. The billing-mode filter keeps a
-test-mode quantity from moving a live allowance. A caller with no seat in the org
-gets zero rows.
+and answers `(pool_id, used, daily_limit)`: `used` is today's ledger row **plus
+the open holds** of streams in flight (#1712), and `daily_limit` is
+`least(pool total, the provider's billed quantity) × tier quota` for
+`p_livemode`, with `-1` unlimited. The billing-mode filter keeps a test-mode
+quantity from moving a live allowance. A caller with no seat in the org gets zero
+rows. The pool and the allowance come from `public.ai_budget_allowance`, the one
+derivation the reserve reads too.
 
 `/api/v1/ai/chat` refuses with `USAGE_LIMIT_EXCEEDED` (429) when the member's own
 row **or** the licence aggregate reaches its limit. The gate runs before the
 stream, so **a refusal writes nothing** — no member row and no pool row.
 `/manage/seats` shows the same licence day on the tier card under the label
 `AI dziś (pula)` as `used / paid seats × quota`; the per-member numbers stay in
-the roster.
+the roster. The card's `tokensToday` is charged **or held** today, so it and the
+gate agree during a stream.
 
-The bound is exact per member and approximate across concurrent streams. The gate
-reads the ledger and does not reserve it, so a stream that starts just under the
-cap can charge a full quota after it: N coordinated streams of fresh members can
-reach about `2N × quota` in one day. Reserving the licence's budget before the
-stream starts is the follow-up
-([#1712](https://github.com/logyQT/studiq/issues/1712)).
+### The reservation (#1712)
+
+The gate above is a read. Between it and the charge a second stream can read the
+same headroom, so N members starting together could each charge a quota after
+being accepted just under the cap. A bounded stream therefore **reserves** its
+budget before the model call and **settles** the true usage after it.
+
+`public.reserve_ai_budget(p_org_id, p_livemode, p_limit)` is executable by
+`authenticated` only. It derives the actor from `auth.uid()` and the UTC day,
+takes advisory transaction locks on the member-day and then the pool-day, and
+holds the least of:
+
+- the member's remaining: `p_limit − (member row + open member holds)`;
+- the licence's remaining: `daily_limit − (ledger + open pool holds)`;
+- the member's per-pool capacity: `quota − least(member row, quota) − open holds
+of this member on this pool`;
+- the per-request cap, **32 768 tokens** (a 16 000-token output ceiling plus an
+  8 192-token prompt reserve and margin).
+
+`-1` drops that term. The pool, quota, capacity and cap come from the database;
+`p_limit` is only the resolved per-member bound, so a caller can raise only its
+own member term. The function returns **zero rows** when nothing can be held, and
+the route maps that to `USAGE_LIMIT_EXCEEDED` without a ledger row. The hold
+expires 15 minutes after it is written: the stream timeout is 10 minutes, so a
+live stream cannot outlive its hold, and every read and reserve filters
+`expires_at > now()`. A crashed stream leaves an inert row; the next settle by
+the same user deletes it. There is no sweeper.
+
+`public.settle_ai_budget(p_reservation_id, p_input_tokens, p_output_tokens)` is
+executable by `authenticated` only. It deletes the hold with
+`id = … and user_id = auth.uid() returning …` — a second settle, or another
+user's id, matches no row and charges nothing — and charges the clamped
+`input + output` to the member row and, when the hold has a pool, to that pool's
+ledger for the reservation's own day. The charge stops at the hold; the overrun
+is returned and logged, and the day's bound stays hard. A zero charge (an abort
+before any token) writes no ledger row.
+
+The route clamps the model call to the hold: `maxOutputTokens` is
+`max(256, min(16 000, reserved − (8 192 + ceil(chars / 4))))`, and a per-step stop
+condition ends the tool loop once the completed steps have spent the
+reservation. `maxOutputTokens` applies per step, so the stop condition is the
+second guard a 30-step loop needs. The hold is settled on `onFinish`, and
+released with 0 (or the known usage) on an abort, a client disconnect, the
+timeout and a provider throw before any step. `reserve_ai_tokens` keeps its
+five-argument contract and stays the only public charge writer; the ledgers keep
+settled usage, so `getUsage().current` and the roster describe charged tokens,
+not holds.
 
 Client caches can lag server enforcement: `useApiQuery` defaults to
 `staleTime: Infinity`, so the UI may keep showing an old count/quota until it
@@ -445,14 +492,23 @@ refetches. Resolution itself is immediate.
   seat pool daily bound (#1650): one call writes the member row and the pool
   row, the pool charge stops at one tier quota per member, `seat_pool_token_usage`
   filters the allowance by billing mode, and a member rotated onto a spent pool
-  reads the pool's day.
+  reads the pool's day. The `budget reservation` block (#1712) pins the hold:
+  reserve then settle leaves the true usage, two concurrent reserves serialize
+  and never pass the allowance, a third reserve is refused, a double settle and
+  a foreign id charge nothing, a stale hold blocks nothing, an overrun clamps at
+  the hold, a member with a larger personal plan is refused on a spent pool, and
+  the seats page counts the hold.
 - `__tests__/unit/services/limits.test.ts` — `getUsage` adds `pool` for a seated
   member and answers `null` outside an org and for an unseated member, and fails
-  the read when the seat licence read fails.
+  the read when the seat licence read fails; `reserveAiBudget` and
+  `settleAiBudget` map their rows and their zero-row refusals.
 - `__tests__/unit/api/ai-chat-route.test.ts` — the route gate refuses `429`
   `USAGE_LIMIT_EXCEEDED` when the seat licence day is spent and the member's own
-  row is under its limit, allows a member under the cap, and never blocks an
-  unlimited (`-1`) pool.
+  row is under its limit, allows a member under the cap, never blocks an
+  unlimited (`-1`) pool, reserves before a bounded stream, refuses a null
+  reservation without calling the model, clamps the output and settles once.
+- `__tests__/unit/ai/token-budget.test.ts` — the prompt estimate, the allowance
+  floor and ceiling, and the stop condition below and at the budget.
 - `__tests__/integration/ai-seat-licence.test.ts` — the seat licence resolves
   `ai.chat` and the tier quota for its assigned member only, and an assignment
   row in another org grants nothing (#1511).

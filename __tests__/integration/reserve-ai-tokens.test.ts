@@ -56,6 +56,9 @@ function requireLocalDatabaseUrl(): string {
  */
 const SHIPPED_FUNCTION = latestShippedFunction('reserve_ai_tokens');
 const SHIPPED_USAGE_FUNCTION = latestShippedFunction('seat_pool_token_usage');
+const SHIPPED_ALLOWANCE_FUNCTION = latestShippedFunction('ai_budget_allowance');
+const SHIPPED_RESERVE_BUDGET_FUNCTION = latestShippedFunction('reserve_ai_budget');
+const SHIPPED_SETTLE_BUDGET_FUNCTION = latestShippedFunction('settle_ai_budget');
 
 /**
  * The migration's own DELETE revoke, replayed on the running stack (it is
@@ -90,6 +93,11 @@ function shippedActivityRevokes(): string[] {
 async function installShippedRevokes(): Promise<void> {
   const sql = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
   try {
+    // The allowance is the shared derivation the read and the reserve call, so
+    // it is installed first; a mutation to it reaches both paths.
+    await sql.unsafe(SHIPPED_ALLOWANCE_FUNCTION);
+    await sql.unsafe(SHIPPED_RESERVE_BUDGET_FUNCTION);
+    await sql.unsafe(SHIPPED_SETTLE_BUDGET_FUNCTION);
     await sql.unsafe(SHIPPED_FUNCTION);
     await sql.unsafe(SHIPPED_USAGE_FUNCTION);
     // The review trigger runs as the caller when it is not definer, so the
@@ -137,6 +145,59 @@ function anonClient(): SupabaseClient<Database> {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     { auth: { persistSession: false, autoRefreshToken: false } },
   );
+}
+
+function heldRow(
+  result: { data: { reservation_id: string; reserved: number }[] | null },
+  what: string,
+): { reserved: number } {
+  const row = result.data?.[0];
+  if (!row) throw new Error(`expected a ${what} row`);
+  return row;
+}
+
+function reservationIdOf(result: { data: { reservation_id: string }[] | null }): string {
+  const row = result.data?.[0];
+  if (!row) throw new Error('expected a reservation row');
+  return row.reservation_id;
+}
+
+async function reserveBudget(
+  client: SupabaseClient<Database>,
+  orgId: string,
+  limit: number,
+): Promise<{ data: { reservation_id: string; reserved: number }[] | null; error: unknown }> {
+  const result = await client.rpc('reserve_ai_budget', {
+    p_org_id: orgId,
+    p_livemode: false,
+    p_limit: limit,
+  });
+  return { data: result.data ?? null, error: result.error };
+}
+
+function settleBudget(
+  client: SupabaseClient<Database>,
+  reservationId: string,
+  inputTokens: number,
+  outputTokens: number,
+) {
+  return client.rpc('settle_ai_budget', {
+    p_reservation_id: reservationId,
+    p_input_tokens: inputTokens,
+    p_output_tokens: outputTokens,
+  });
+}
+
+async function poolGate(
+  client: SupabaseClient<Database>,
+  orgId: string,
+): Promise<{ used: number; daily_limit: number } | undefined> {
+  const { data, error } = await client.rpc('seat_pool_token_usage', {
+    p_org_id: orgId,
+    p_livemode: false,
+  });
+  expect(error).toBeNull();
+  return data?.[0];
 }
 
 /** A fresh organization with its role set, for the licence fixtures. */
@@ -695,6 +756,9 @@ describe('reserve_ai_tokens', () => {
      * member without a seat, an empty ledger and an empty member row.
      */
     async function resetDay(): Promise<void> {
+      await db`delete from public.ai_token_reservations
+               where user_id in (${userId}, ${userB})
+                  or pool_id in (${poolA}, ${poolB})`;
       await db`delete from public.seat_pool_daily_activity where pool_id in (${poolA}, ${poolB})`;
       await db`delete from public.user_daily_activity where user_id in (${userId}, ${userB}) and date = ${day}`;
       await db`delete from public.billing_customers where organization_id in (${orgA}, ${orgB})`;
@@ -1085,6 +1149,286 @@ describe('reserve_ai_tokens', () => {
         quantity: 2,
         tokensToday: 7_000,
         dailyAllowance: 200_000,
+      });
+    });
+
+    // ==========================================================
+    // #1712: a bounded stream holds its budget before the model call and settles
+    // the true usage after it. The hold lives in `ai_token_reservations`; the
+    // ledgers keep settled usage.
+    // ==========================================================
+    describe('budget reservation', () => {
+      it('holds the budget, adds it to the gate, and settles the true usage', async () => {
+        await resetDay();
+
+        const reservation = await reserveBudget(session, orgA, 100_000);
+        expect(reservation.error).toBeNull();
+        const hold = heldRow(reservation, 'reservation');
+        // 32 768, the per-request cap: the pool and the member both have room.
+        expect(hold.reserved).toBe(32_768);
+        expect((await poolGate(session, orgA))?.used).toBe(32_768);
+
+        const settled = await settleBudget(session, reservationIdOf(reservation), 20_000, 10_000);
+        expect(settled.error).toBeNull();
+        expect(settled.data?.[0]).toMatchObject({
+          input_total: 20_000,
+          output_total: 10_000,
+          reserved: 32_768,
+          overrun: 0,
+        });
+
+        // The hold paid for 32 768; the ledger carries the true 30 000.
+        expect(await userTotal(userId)).toBe(30_000);
+        expect(await poolTokens(poolA)).toBe(30_000);
+        expect((await poolGate(session, orgA))?.used).toBe(30_000);
+      });
+
+      it('serializes two concurrent reserves and never passes the allowance', async () => {
+        await resetDay();
+        await db`update public.org_seat_pools set total = 2 where id = ${poolA}`;
+        await db`insert into public.seat_pool_daily_activity (pool_id, date, tokens)
+                 values (${poolA}, ${day}::date, 160000)
+                 on conflict (pool_id, date) do update set tokens = 160000`;
+
+        const dbA = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
+        const dbB = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
+        const dbWatch = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
+        try {
+          const pidRows = await dbB<Array<{ pid: number }>>`select pg_backend_pid() as pid`;
+          const secondPid = pidRows[0]?.pid;
+          if (secondPid === undefined) throw new Error('dbB has no backend pid');
+
+          async function beginReserve(connection: postgres.Sql) {
+            await connection.unsafe('begin');
+            await connection.unsafe('set local role authenticated');
+            await connection`select set_config('request.jwt.claims', ${claims}, true)`;
+            return connection<Array<{ reservation_id: string; reserved: number }>>`
+              select reservation_id, reserved::int as reserved
+              from public.reserve_ai_budget(${orgA}::uuid, false, 200000)
+            `;
+          }
+
+          // A holds 32 768 of the remaining 40 000, uncommitted.
+          const first = await beginReserve(dbA);
+          // B blocks on the same member-day and pool-day advisory locks.
+          const secondPending = beginReserve(dbB);
+
+          const deadline = Date.now() + 10_000;
+          for (;;) {
+            const waiterRows = await dbWatch<Array<{ waitEventType: string | null }>>`
+              select wait_event_type as "waitEventType"
+              from pg_stat_activity
+              where pid = ${secondPid}
+            `;
+            if (waiterRows[0]?.waitEventType === 'Lock') break;
+            if (Date.now() > deadline) {
+              throw new Error(`backend ${secondPid} never blocked on the budget lock`);
+            }
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+
+          await dbA.unsafe('commit');
+          const second = await secondPending;
+          await dbB.unsafe('commit');
+
+          expect(first[0]?.reserved).toBe(32_768);
+          // The second reads the committed hold and holds only the remainder.
+          expect(second[0]?.reserved).toBe(7_232);
+
+          const holds = await db<Array<{ held: number }>>`
+            select coalesce(sum(reserved), 0)::int as held
+            from public.ai_token_reservations
+            where pool_id = ${poolA} and day = ${day}::date and expires_at > now()
+          `;
+          expect(holds[0]?.held).toBe(40_000);
+          // 160 000 charged + 40 000 held is the day's 200 000, never more.
+          expect((await poolGate(session, orgA))?.used).toBe(200_000);
+
+          // Nothing is left: the next reserve is refused with zero rows.
+          const third = await reserveBudget(session, orgA, 200_000);
+          expect(third.error).toBeNull();
+          expect(third.data).toEqual([]);
+        } finally {
+          await dbA.unsafe('rollback').catch(() => {});
+          await dbB.unsafe('rollback').catch(() => {});
+          await dbA.end();
+          await dbB.end();
+          await dbWatch.end();
+        }
+      });
+
+      it('is idempotent: a second settle matches no hold and charges nothing', async () => {
+        await resetDay();
+
+        const reservation = await reserveBudget(session, orgA, 100_000);
+        const hold = heldRow(reservation, 'reservation');
+        const settled = await settleBudget(session, reservationIdOf(reservation), 20_000, 10_000);
+        expect(settled.error).toBeNull();
+        expect(await poolTokens(poolA)).toBe(30_000);
+
+        const again = await settleBudget(session, reservationIdOf(reservation), 20_000, 10_000);
+        expect(again.error).toBeNull();
+        expect(again.data).toEqual([]);
+        expect(hold.reserved).toBe(32_768);
+        expect(await poolTokens(poolA)).toBe(30_000);
+        expect(await userTotal(userId)).toBe(30_000);
+      });
+
+      it("charges nothing when another user settles someone else's reservation", async () => {
+        await resetDay();
+
+        const reservation = await reserveBudget(session, orgA, 100_000);
+        const reservationId = reservationIdOf(reservation);
+
+        const foreign = await settleBudget(sessionB, reservationId, 10_000, 5_000);
+        expect(foreign.error).toBeNull();
+        expect(foreign.data).toEqual([]);
+        expect(await poolTokens(poolA)).toBe(0);
+        expect(await userTotal(userB)).toBe(0);
+
+        // The owner's hold survives the foreign attempt and still settles.
+        const settled = await settleBudget(session, reservationId, 10_000, 5_000);
+        expect(settled.error).toBeNull();
+        expect(await poolTokens(poolA)).toBe(15_000);
+      });
+
+      it('ignores a hold past its TTL and does not block the day', async () => {
+        await resetDay();
+        await db`insert into public.ai_token_reservations
+                   (user_id, organization_id, pool_id, day, reserved, expires_at)
+                 values (${userId}, ${orgA}, ${poolA}, ${day}::date, 100000,
+                         now() - interval '1 minute')`;
+
+        // The stale hold is invisible to the gate and to the next reserve.
+        expect((await poolGate(session, orgA))?.used).toBe(0);
+        const reservation = await reserveBudget(session, orgA, 100_000);
+        expect(reservation.error).toBeNull();
+        expect(heldRow(reservation, 'reservation').reserved).toBe(32_768);
+
+        // The settle clears the stale row of this user.
+        const settled = await settleBudget(session, reservationIdOf(reservation), 1_000, 500);
+        expect(settled.error).toBeNull();
+        const stale = await db<Array<{ count: number }>>`
+          select count(*)::int as count
+          from public.ai_token_reservations
+          where user_id = ${userId} and expires_at <= now()
+        `;
+        expect(stale[0]?.count).toBe(0);
+      });
+
+      it('clamps an overrun at the hold and reports it', async () => {
+        await resetDay();
+
+        const reservation = await reserveBudget(session, orgA, 100_000);
+        expect(heldRow(reservation, 'reservation').reserved).toBe(32_768);
+
+        const settled = await settleBudget(session, reservationIdOf(reservation), 30_000, 20_000);
+        expect(settled.error).toBeNull();
+        expect(settled.data?.[0]).toMatchObject({
+          input_total: 30_000,
+          output_total: 2_768,
+          reserved: 32_768,
+          overrun: 17_232,
+        });
+        // The licence's day stays hard: the charge stops at the hold.
+        expect(await poolTokens(poolA)).toBe(32_768);
+        expect(await userTotal(userId)).toBe(32_768);
+        expect(await poolTokens(poolA)).toBeLessThanOrEqual(100_000);
+      });
+
+      it('refuses a member under their own quota when the pool is held out', async () => {
+        await resetDay();
+        await db`update public.profiles set personal_plan_key = 'pro' where id = ${userId}`;
+        // Another member's live hold covers the whole Lite day. A's own row is
+        // empty and a Pro plan leaves 250 000 for this member, so only the
+        // licence term can refuse.
+        await db`insert into public.ai_token_reservations
+                   (user_id, organization_id, pool_id, day, reserved, expires_at)
+                 values (${userB}, ${orgA}, ${poolA}, ${day}::date, 100000,
+                         now() + interval '10 minutes')`;
+
+        expect(await userTotal(userId)).toBe(0);
+        expect((await poolGate(session, orgA))?.used).toBe(100_000);
+
+        const reservation = await reserveBudget(session, orgA, 250_000);
+        expect(reservation.error).toBeNull();
+        expect(reservation.data).toEqual([]);
+        // A refused reservation writes no ledger row.
+        expect(await poolTokens(poolA)).toBe(0);
+        expect(await userTotal(userId)).toBe(0);
+      });
+
+      it('holds and settles a member-only budget when the caller has no seat', async () => {
+        await resetDay();
+
+        // B is a member of org A with no seat: no pool, only the member bound.
+        const reservation = await sessionB.rpc('reserve_ai_budget', {
+          p_org_id: orgA,
+          p_livemode: false,
+          p_limit: 5_000,
+        });
+        expect(reservation.error).toBeNull();
+        expect(reservation.data?.[0]).toMatchObject({ reserved: 5_000 });
+
+        const settled = await settleBudget(sessionB, reservationIdOf(reservation), 3_000, 1_000);
+        expect(settled.error).toBeNull();
+        expect(await userTotal(userB)).toBe(4_000);
+        expect(await poolTokens(poolA)).toBe(0);
+      });
+
+      it('reports the hold in the seats page tokensToday', async () => {
+        await resetDay();
+
+        const reservation = await reserveBudget(session, orgA, 100_000);
+        expect(heldRow(reservation, 'reservation').reserved).toBe(32_768);
+
+        const seats = new SeatService(() => Promise.resolve(service));
+        const ctx: RequestContext = {
+          traceId: `pool-hold-list-${Date.now()}`,
+          userId,
+          accountType: AccountType.STUDENT,
+          orgRoleId: roleA,
+          activeOrgId: orgA,
+          url: '/manage/seats',
+          method: 'GET',
+          groupIds: [],
+          permissionScopes: {},
+        };
+
+        const listed = await seats.listPools(ctx);
+        expect(listed.success).toBe(true);
+        if (!listed.success) return;
+        expect(listed.data.pools.find((pool) => pool.id === poolA)).toMatchObject({
+          tokensToday: 32_768,
+          dailyAllowance: 100_000,
+        });
+      });
+
+      it('grants no client read of the holds and no execute of the allowance helper', async () => {
+        const direct = await session.from('ai_token_reservations').select('id').limit(1);
+        expect(direct.error?.code).toBe('42501');
+
+        const helper = await session.rpc('ai_budget_allowance', {
+          p_org_id: orgA,
+          p_livemode: false,
+        });
+        expect(helper.error?.code).toBe('42501');
+
+        // The seats page reads the holds on the service client.
+        const adminRead = await service.from('ai_token_reservations').select('id').limit(1);
+        expect(adminRead.error).toBeNull();
+      });
+
+      it('raises when the reserve has no authenticated actor', async () => {
+        const sql = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
+        try {
+          await sql`set role authenticated`;
+          await expect(
+            sql`select * from public.reserve_ai_budget(${orgA}::uuid, false, 1000)`,
+          ).rejects.toThrow(/requires an authenticated actor/);
+        } finally {
+          await sql.end();
+        }
       });
     });
   });

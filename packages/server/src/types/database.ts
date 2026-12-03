@@ -3,6 +3,62 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export type Database = {
   public: {
     Tables: {
+      ai_token_reservations: {
+        Row: {
+          created_at: string;
+          day: string;
+          expires_at: string;
+          id: string;
+          organization_id: string | null;
+          pool_id: string | null;
+          reserved: number;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          day: string;
+          expires_at: string;
+          id?: string;
+          organization_id?: string | null;
+          pool_id?: string | null;
+          reserved: number;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          day?: string;
+          expires_at?: string;
+          id?: string;
+          organization_id?: string | null;
+          pool_id?: string | null;
+          reserved?: number;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'ai_token_reservations_organization_id_fkey';
+            columns: ['organization_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'ai_token_reservations_pool_id_fkey';
+            columns: ['pool_id'];
+            isOneToOne: false;
+            referencedRelation: 'org_seat_pools';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'ai_token_reservations_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       assignment_answer_images: {
         Row: {
           attempt_id: string | null;
@@ -2735,6 +2791,14 @@ export type Database = {
       actor_may_assign_org_role: { Args: { p_actor: string; p_role_id: string }; Returns: boolean };
       admin_daily_stats: { Args: { p_days?: number }; Returns: Json };
       admin_platform_stats: { Args: Record<PropertyKey, never>; Returns: Json };
+      ai_budget_allowance: {
+        Args: { p_livemode: boolean; p_org_id: string };
+        Returns: {
+          daily_limit: number;
+          pool_id: string;
+          quota: number;
+        }[];
+      };
       apply_entitlement_fenced: {
         Args: {
           p_event_created: number;
@@ -3003,6 +3067,13 @@ export type Database = {
         Args: { p_question_ids: string[]; p_topic_ids: string[] };
         Returns: undefined;
       };
+      reserve_ai_budget: {
+        Args: { p_limit: number; p_livemode: boolean; p_org_id: string | null };
+        Returns: {
+          reservation_id: string;
+          reserved: number;
+        }[];
+      };
       reserve_ai_tokens: {
         Args: {
           p_day: string;
@@ -3097,6 +3168,15 @@ export type Database = {
       set_seat_pool_pending_quantity: {
         Args: { p_at: string; p_pool_id: string; p_quantity: number; p_subscription_id: string };
         Returns: string;
+      };
+      settle_ai_budget: {
+        Args: { p_input_tokens: number; p_output_tokens: number; p_reservation_id: string };
+        Returns: {
+          input_total: number;
+          output_total: number;
+          overrun: number;
+          reserved: number;
+        }[];
       };
       submit_quiz_attempt: {
         Args: { p_answers: Json; p_attempt_id: string; p_score: number; p_user_id: string };
