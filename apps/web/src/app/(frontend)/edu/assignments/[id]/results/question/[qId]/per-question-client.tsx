@@ -1,11 +1,11 @@
 'use client';
 
 import { Button, Input, Label, Textarea } from '@studiq/ui';
-import { ArrowLeft, Check, ImageIcon } from 'lucide-react';
-import Link from 'next/link';
+import { Check, ImageIcon } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
+import { BackLink } from '@/components/shared/back-link';
 import { usePerQuestionGrading } from '@/hooks/use-grading-actions';
 import { awaitsGrade, type GradeDraft, parseGradePoints, resolveGradeDraft } from '@/lib/grading';
 
@@ -115,13 +115,7 @@ export default function PerQuestionGradingClient() {
   return (
     <div className="p-6 space-y-6 max-w-4xl">
       <div>
-        <Link
-          href={`/edu/assignments/${id}/results`}
-          className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          {t('back')}
-        </Link>
+        <BackLink href={`/edu/assignments/${id}/results`} label={t('back')} />
       </div>
 
       <div className="sticky top-0 bg-background z-10 pb-4 border-b">

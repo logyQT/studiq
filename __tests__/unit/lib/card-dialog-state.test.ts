@@ -2,7 +2,9 @@ import {
   cardDialogAfterClose,
   cardDialogAfterFailedSave,
   cardDialogAfterSave,
+  cardDialogBaseline,
   cardDialogBeforeSave,
+  cardDialogIsDirty,
   cardDialogNotice,
   cardDialogStateForOpen,
   isSaveAndAddAnotherShortcut,
@@ -42,6 +44,45 @@ describe('cardDialogStateForOpen', () => {
       lastResult: null,
       savedCount: 0,
     });
+  });
+});
+
+describe('cardDialogIsDirty', () => {
+  const blank = cardDialogBaseline(null);
+  const loaded = cardDialogBaseline(EXISTING_CARD);
+
+  it('an untouched create is clean', () => {
+    expect(cardDialogIsDirty(blank, cardDialogStateForOpen(null))).toBe(false);
+  });
+
+  it('an untouched edit is clean, because the loaded card is the baseline', () => {
+    expect(cardDialogIsDirty(loaded, cardDialogStateForOpen(EXISTING_CARD))).toBe(false);
+  });
+
+  it('a front-only change is dirty', () => {
+    expect(cardDialogIsDirty(blank, { ...blank, front: 'typed' })).toBe(true);
+  });
+
+  it('a back-only change is dirty', () => {
+    expect(cardDialogIsDirty(blank, { ...blank, back: 'typed' })).toBe(true);
+  });
+
+  it('a topic-only change is dirty', () => {
+    expect(cardDialogIsDirty(blank, { ...blank, topicIds: ['topic-a'] })).toBe(true);
+    expect(cardDialogIsDirty(loaded, { ...loaded, topicIds: ['topic-a'] })).toBe(true);
+  });
+
+  it('text typed and then reverted to the initial value is clean again', () => {
+    const typed = { ...blank, front: 'typed' };
+
+    expect(cardDialogIsDirty(blank, typed)).toBe(true);
+    expect(cardDialogIsDirty(blank, { ...typed, front: blank.front })).toBe(false);
+  });
+
+  it('the same topics in another order are the same selection, not new work', () => {
+    expect(cardDialogIsDirty(loaded, { ...loaded, topicIds: loaded.topicIds.toReversed() })).toBe(
+      false,
+    );
   });
 });
 

@@ -182,10 +182,10 @@ test.describe('AI chat study questions (#658)', () => {
       block.getByText('Where does photosynthesis take place?', { exact: true }),
     ).toBeVisible();
     await block.getByRole('radio', { name: 'Chloroplast' }).click();
-    await block.getByRole('button', { name: t('AppQuizTakingPage.next') }).click();
+    await block.getByRole('button', { name: t('Common.common_next') }).click();
 
     await block.getByRole('button', { name: 'True', exact: true }).click();
-    await block.getByRole('button', { name: t('AppQuizTakingPage.next') }).click();
+    await block.getByRole('button', { name: t('Common.common_next') }).click();
 
     await block
       .getByPlaceholder(t('AppQuizTakingPage.answer_placeholder'))
@@ -207,8 +207,8 @@ test.describe('AI chat study questions (#658)', () => {
 
     // A run that ends in a wrong answer scores it, and the way back is the review list.
     await block.getByRole('radio', { name: 'Mitochondrion' }).click();
-    await block.getByRole('button', { name: t('AppQuizTakingPage.next') }).click();
-    await block.getByRole('button', { name: t('AppQuizTakingPage.next') }).click();
+    await block.getByRole('button', { name: t('Common.common_next') }).click();
+    await block.getByRole('button', { name: t('Common.common_next') }).click();
     await block.getByRole('button', { name: t('AppQuizTakingPage.submit') }).click();
     await expect(block.getByText(/Correct: 0 of 2|Poprawnie: 0 z 2/)).toBeVisible();
 

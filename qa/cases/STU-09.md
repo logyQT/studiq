@@ -54,7 +54,7 @@ bunx playwright test -c __tests__/qa/playwright.qa.config.ts \
 1. Otwórz /app/study/quiz → zakładka „Quiz”.
 2. Kliknij „Nowy quiz”. Wybierz przedmiot „Wszystkie przedmioty”, typy: WW, P/F, Otwarte; liczba pytań: 5.
 3. Kliknij „Generuj quiz”.
-4. Odpowiedz na wszystkie pytania, używając „Poprzednie” / „Następne”.
+4. Odpowiedz na wszystkie pytania, używając „Wstecz” / „Dalej”.
 5. Kliknij „Zakończ test”.
 
 ## Expected result

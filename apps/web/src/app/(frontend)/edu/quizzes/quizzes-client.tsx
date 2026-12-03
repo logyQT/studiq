@@ -5,6 +5,7 @@ import { Plus, ScrollText } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { PlanLockedCard } from '@/components/shared/plan-locked-card';
+import { ListPageHeader } from '@/components/edu/list-page-header';
 import { useApiQuery } from '@/hooks/use-api';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useEntitlements } from '@/hooks/use-entitlements';
@@ -58,19 +59,19 @@ export function QuizzesClient() {
 
   return (
     <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">{t('title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('subtitle')}</p>
-        </div>
-        {canTemplates && (
-          <Link href="/edu/quizzes/new">
-            <Button>
-              <Plus className="w-4 h-4 mr-1" /> {t('new_quiz')}
+      <ListPageHeader
+        title={t('title')}
+        subtitle={t('subtitle')}
+        action={
+          canTemplates && (
+            <Button asChild>
+              <Link href="/edu/quizzes/new">
+                <Plus className="w-4 h-4 mr-1" /> {t('new_quiz')}
+              </Link>
             </Button>
-          </Link>
-        )}
-      </div>
+          )
+        }
+      />
 
       {!canTemplates ? (
         <PlanLockedCard

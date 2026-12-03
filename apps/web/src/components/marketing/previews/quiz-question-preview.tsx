@@ -106,8 +106,6 @@ export function QuizQuestionPreview() {
               : fixture.type === 'open'
                 ? t('type_open')
                 : t('type_mcq'),
-          previous: t('previous'),
-          next: t('next'),
           submit: t('submit'),
           submitting: t('submitting'),
           answerPlaceholder: t('answer_placeholder'),

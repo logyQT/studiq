@@ -34,7 +34,13 @@ Talia z fiszką.
   buttons „Anuluj” / „Aktualizuj”. Saving shows the toast „Fiszka zaktualizowana
   pomyślnie”, closes the dialog and the card shows the new content in place (no
   reload). An empty side is refused with „Zarówno przód jak i tył są wymagane” and
-  the dialog stays open.
+  the dialog stays open. A changed draft asks before it is lost: „Anuluj” opens
+  „Masz niezapisane zmiany” with „Wróć do edycji” (keeps the text) and „Odrzuć
+  zmiany” (closes without writing). Po „Zapisz i dodaj kolejną” (tylko w dialogu
+  tworzenia) pola „Pytanie” i „Odpowiedź” się czyszczą, a wybrane tematy zostają;
+  zamknięcie jest wtedy ciche — „Anuluj” nie otwiera „Masz niezapisane zmiany”,
+  bo zapis przesuwa punkt odniesienia, względem którego liczy się niezapisana
+  zmiana. Talia pokazuje wtedy dokładnie o jedną fiszkę więcej.
 
 ## Steps
 

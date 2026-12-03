@@ -1,11 +1,12 @@
 'use client';
 
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from '@studiq/ui';
-import { ArrowLeft, Edit, ScrollText, Send, Trash2 } from 'lucide-react';
+import { Edit, ScrollText, Send, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
+import { BackLink } from '@/components/shared/back-link';
 import { PlanLockedCard } from '@/components/shared/plan-locked-card';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
@@ -86,12 +87,7 @@ export function QuizDetailClient() {
 
   return (
     <div className="p-6 max-w-3xl mx-auto space-y-6">
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Link href="/edu/quizzes" className="hover:text-foreground">
-          <ArrowLeft className="w-4 h-4 inline mr-1" />
-          {t('edit')}
-        </Link>
-      </div>
+      <BackLink href="/edu/quizzes" label={t('edit')} />
 
       <div className="flex items-start justify-between">
         <div>
@@ -121,11 +117,11 @@ export function QuizDetailClient() {
               </Button>
             </>
           )}
-          <Link href={`/edu/assignments/new?quizId=${id}`}>
-            <Button variant="outline" size="sm">
+          <Button variant="outline" size="sm" asChild>
+            <Link href={`/edu/assignments/new?quizId=${id}`}>
               <Send className="w-4 h-4 mr-1" /> {t('create_assignment')}
-            </Button>
-          </Link>
+            </Link>
+          </Button>
         </div>
       </div>
 

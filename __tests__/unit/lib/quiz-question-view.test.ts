@@ -29,19 +29,21 @@ function renderFixture(subject: QuizSubject, result?: ReactNode) {
   const question = QUIZ_QUESTION_FIXTURES.pl[subject];
 
   return renderToStaticMarkup(
-    createElement(QuizQuestionView, {
-      question,
-      labels: {
-        questionOf: t('question_of', { current: question.position, total: question.total }),
-        typeLabel: typeLabelFor(question.type),
-        previous: t('previous'),
-        next: t('next'),
-        submit: t('submit'),
-        submitting: t('submitting'),
-        answerPlaceholder: t('answer_placeholder'),
-      },
-      result,
-    }),
+    createElement(
+      NextIntlClientProvider,
+      { locale: 'pl', messages: pl },
+      createElement(QuizQuestionView, {
+        question,
+        labels: {
+          questionOf: t('question_of', { current: question.position, total: question.total }),
+          typeLabel: typeLabelFor(question.type),
+          submit: t('submit'),
+          submitting: t('submitting'),
+          answerPlaceholder: t('answer_placeholder'),
+        },
+        result,
+      }),
+    ),
   );
 }
 
