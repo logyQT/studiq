@@ -393,8 +393,9 @@ the open holds** of streams in flight (#1712), and `daily_limit` is
 `p_livemode`, with `-1` unlimited. The billing-mode filter keeps a test-mode
 quantity from moving a live allowance. A caller with no seat in the org gets zero
 rows. The pool and the allowance come from `public.ai_budget_allowance`, the one
-derivation the reserve reads too. Unlike the reserve and the settle, it stays
-executable by `authenticated`: reading your own licence is not a hold.
+derivation the reserve reads too. Unlike the reserve and the settle,
+`seat_pool_token_usage` stays executable by `authenticated`: reading your own
+licence is not a hold.
 
 `/api/v1/ai/chat` refuses with `USAGE_LIMIT_EXCEEDED` (429) when the member's own
 row **or** the licence aggregate reaches its limit. The gate runs before the
