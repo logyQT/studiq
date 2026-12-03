@@ -298,6 +298,67 @@ describe('QuizTeacherService', () => {
     });
   });
 
+  describe('copy', () => {
+    const items = [
+      { question_id: 'q-1', order_index: 0, points: 2 },
+      { question_id: 'q-2', order_index: 3, points: 5 },
+    ];
+    const source = {
+      id: quizId,
+      name: 'My Quiz',
+      description: null,
+      organization_id: orgId,
+      created_by: userId,
+      quiz_questions: items,
+    };
+
+    function givenSource(openIds: string[], row: object = source) {
+      mock.from.mockImplementation((table: string) =>
+        table === 'questions' ? chain(openIds.map((id) => ({ id }))) : chain(row),
+      );
+      mock.rpc.mockResolvedValue({ data: 'copy-1', error: null });
+    }
+
+    it('copies the items with their order and points', async () => {
+      givenSource(['q-1', 'q-2']);
+
+      const result = await service.copy(quizId, {}, ctx);
+
+      expect(result).toEqual({ success: true, data: { quiz: { id: 'copy-1' }, skippedCount: 0 } });
+      expect(mock.rpc).toHaveBeenCalledWith('create_quiz_with_questions', {
+        p_organization_id: orgId,
+        p_name: 'My Quiz (copy)',
+        p_description: '',
+        p_questions: items,
+      });
+    });
+
+    it('leaves out and counts an item that is not open', async () => {
+      givenSource(['q-2']);
+
+      const result = await service.copy(quizId, { name: 'Variant B' }, ctx);
+
+      expect(result).toMatchObject({ data: { skippedCount: 1 } });
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'create_quiz_with_questions',
+        expect.objectContaining({ p_name: 'Variant B', p_questions: [items[1]] }),
+      );
+    });
+
+    it.each([
+      ['no active organization', { ...ctx, activeOrgId: null }, source, 'FORBIDDEN'],
+      ['a quiz of another author', ctx, { ...source, created_by: 'user-2' }, 'FORBIDDEN'],
+      ['a quiz of another org', ctx, { ...source, organization_id: 'org-2' }, 'NOT_FOUND'],
+    ])('writes nothing with %s', async (_case, caller, row, error) => {
+      givenSource([], row);
+
+      const result = await service.copy(quizId, {}, caller);
+
+      expect(result).toMatchObject({ success: false, error });
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+  });
+
   describe('update', () => {
     it('updates quiz name and description', async () => {
       const updated = {

@@ -3237,6 +3237,14 @@
     "title": "Nowa kartkówka",
     "subtitle": "Utwórz nową kartkówkę dla uczniów"
   },
+  "QuizDuplicate": {
+    "action": "Duplikuj",
+    "action_named": "Duplikuj quiz {name}",
+    "label": "(kopia)",
+    "done": "Zduplikowano quiz",
+    "skipped": "Pominięte pytania, których bank już nie udostępnia: {count}",
+    "failed": "Nie udało się zduplikować quizu"
+  },
   "EduQuizzesPage": {
     "title": "Quizy",
     "subtitle": "Twórz i zarządzaj quizami wielokrotnego użytku",
