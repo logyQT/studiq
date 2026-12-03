@@ -43,6 +43,7 @@ import { apiDelete, apiGet, apiPut } from '@/lib/api';
 import { isArrayOf } from '@/lib/unknown-value';
 import { formatDate } from '@/lib/datetime';
 import { SrLabel } from '@/components/shared/sr-label';
+import { MemberExportButton } from '@/components/manage/member-export-button';
 import { EmptyState, ErrorState, NoResultsState } from '@/components/shared/empty-state';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 
@@ -130,6 +131,10 @@ export default function MembersPage() {
     const matchesRole = filterRole === 'all' || m.orgRoleName === filterRole;
     return matchesSearch && matchesRole;
   });
+  const exportParams = new URLSearchParams();
+  if (search) exportParams.set('q', search);
+  if (filterRole !== 'all') exportParams.set('role', filterRole);
+
   const emptyView = resolveListEmptyView({
     visibleCount: filtered.length,
     query: search,
@@ -252,8 +257,8 @@ export default function MembersPage() {
         </span>
       </div>
 
-      <div className="flex gap-3">
-        <div className="relative flex-1">
+      <div className="flex flex-wrap gap-3">
+        <div className="relative min-w-48 flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             placeholder={t('search_placeholder')}
@@ -275,6 +280,7 @@ export default function MembersPage() {
             ))}
           </SelectContent>
         </Select>
+        <MemberExportButton params={exportParams} />
       </div>
 
       <Card>

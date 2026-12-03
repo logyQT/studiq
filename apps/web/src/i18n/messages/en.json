@@ -83,7 +83,8 @@
     "delete_group": "Delete group {name}",
     "back": "Back",
     "remove_answer": "Remove answer {number}",
-    "clear_selection": "Clear selection"
+    "clear_selection": "Clear selection",
+    "speed_dial": "Quick actions"
   },
   "Shortcuts": {
     "title": "Keyboard shortcuts",
@@ -1350,6 +1351,9 @@
     "keep_current_failed": "The scheduled change could not be released."
   },
   "ManageMembersPage": {
+    "export_csv": "Export CSV",
+    "export_too_large": "The list is too large to export (5000 members at most). Filter by role or search.",
+    "export_failed": "Could not export the members.",
     "title": "Members",
     "total_count": "{count} total",
     "search_placeholder": "Search members...",
@@ -2944,6 +2948,7 @@
     "next_page": "Next page",
     "no_results_subject": "questions",
     "create_flashcard_title": "Create a flashcard from this question",
+    "duplicate_title": "Duplicate",
     "study_title": "Study this question"
   },
   "HeldNotice": {
@@ -3069,7 +3074,10 @@
     "updated": "Question updated",
     "deleted": "Question deleted",
     "save_failed": "Failed to save question",
-    "delete_failed": "Failed to delete question"
+    "delete_failed": "Failed to delete question",
+    "copy_label": "(copy)",
+    "duplicated": "Copy created. Change what differs and save.",
+    "duplicate_failed": "Failed to duplicate the question"
   },
   "AccountPage": {
     "title": "Account",

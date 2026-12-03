@@ -83,7 +83,8 @@
     "delete_group": "Usuń grupę {name}",
     "back": "Wróć",
     "remove_answer": "Usuń odpowiedź {number}",
-    "clear_selection": "Wyczyść zaznaczenie"
+    "clear_selection": "Wyczyść zaznaczenie",
+    "speed_dial": "Szybkie akcje"
   },
   "Shortcuts": {
     "title": "Skróty klawiszowe",
@@ -1332,6 +1333,9 @@
     "keep_current_failed": "Nie udało się wycofać zaplanowanej zmiany."
   },
   "ManageMembersPage": {
+    "export_csv": "Eksportuj CSV",
+    "export_too_large": "Lista jest zbyt duża do eksportu (maks. 5000 członków). Zawęź ją rolą lub wyszukiwaniem.",
+    "export_failed": "Nie udało się wyeksportować członków.",
     "title": "Członkowie",
     "total_count": "{count} łącznie",
     "search_placeholder": "Szukaj członków...",
@@ -2925,6 +2929,7 @@
     "next_page": "Następna strona",
     "no_results_subject": "pytań",
     "create_flashcard_title": "Utwórz fiszkę z tego pytania",
+    "duplicate_title": "Duplikuj",
     "study_title": "Ucz się z tego pytania"
   },
   "HeldNotice": {
@@ -3050,7 +3055,10 @@
     "updated": "Pytanie zaktualizowane",
     "deleted": "Pytanie usunięte",
     "save_failed": "Nie udało się zapisać pytania",
-    "delete_failed": "Nie udało się usunąć pytania"
+    "delete_failed": "Nie udało się usunąć pytania",
+    "copy_label": "(kopia)",
+    "duplicated": "Utworzono kopię. Zmień, co ma się różnić, i zapisz.",
+    "duplicate_failed": "Nie udało się zduplikować pytania"
   },
   "AccountPage": {
     "title": "Konto",

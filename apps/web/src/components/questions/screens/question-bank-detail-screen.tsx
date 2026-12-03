@@ -66,6 +66,7 @@ export function QuestionBankDetailScreen({
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [flashcardSourceQuestion, setFlashcardSourceQuestion] = useState<Question | null>(null);
   const [studyQuestion, setStudyQuestion] = useState<Question | null>(null);
+  const [duplicating, setDuplicating] = useState(false);
 
   const {
     data: bank,
@@ -197,6 +198,26 @@ export function QuestionBankDetailScreen({
     setDeleteId(null);
   }
 
+  // The copy is saved first, then opened in the editor: a variant starts from the original and
+  // the teacher changes what differs (#1357). A cancelled editor leaves the copy in the bank.
+  async function handleDuplicate(q: Question) {
+    if (duplicating) return;
+    setDuplicating(true);
+    try {
+      const copy = await apiPost<Question>(`/api/v1/questions/${q.id}/duplicate`, {
+        label: tForm('copy_label'),
+      });
+      invalidate();
+      toast.success(tForm('duplicated'));
+      setEditingQuestion(copy);
+      setDialogOpen(true);
+    } catch {
+      toast.error(tForm('duplicate_failed'));
+    } finally {
+      setDuplicating(false);
+    }
+  }
+
   function openCreate() {
     setEditingQuestion(null);
     setDialogOpen(true);
@@ -313,6 +334,8 @@ export function QuestionBankDetailScreen({
         }}
         onEdit={openEdit}
         onDelete={setDeleteId}
+        onDuplicate={handleDuplicate}
+        duplicating={duplicating}
         onStudy={setStudyQuestion}
         onCreateFlashcard={basePath.startsWith('/edu') ? setFlashcardSourceQuestion : undefined}
         canUpdate={(q) =>
@@ -329,6 +352,16 @@ export function QuestionBankDetailScreen({
               createdBy: q.created_by,
               orgId: bank?.organization_id ?? undefined,
             }),
+          )
+        }
+        // A copy carries the answer key, so it follows the rule of the key: the author, or staff
+        // whose `question_bank.update` scope reaches the item. It also creates a question.
+        canDuplicate={(q) =>
+          access.allowQuestionAction(
+            permission('question_bank.update', {
+              createdBy: q.created_by,
+              orgId: bank?.organization_id ?? undefined,
+            }) && permission('question.create'),
           )
         }
         emptyText={access.readOnly ? t('no_questions_read_only') : undefined}

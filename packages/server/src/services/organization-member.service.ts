@@ -1,4 +1,10 @@
 import type { RequestContext } from '@studiq/authz';
+import {
+  type ExportedMember,
+  MEMBER_EXPORT_MAX_ROWS,
+  memberExportFilename,
+  membersToCsv,
+} from '@studiq/server/lib/member-export';
 import { wrapService } from '@studiq/server/lib/observability';
 import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -21,6 +27,17 @@ interface MemberRow {
 }
 
 type GroupMembership = { id: string; name: string; role: string };
+
+/** PostgREST answers at most 1000 rows, so the export reads page by page. */
+const EXPORT_PAGE = 1000;
+/** Ids in one `in()` filter; more would make the request URL too long. */
+const EXPORT_ID_CHUNK = 200;
+
+export interface MemberExportOptions {
+  role?: string;
+  search?: string;
+  includeSeats: boolean;
+}
 
 /** One response shape for the member list, so its fields cannot drift. */
 export function toMemberRows(
@@ -101,6 +118,89 @@ export class OrganizationMemberService {
     if (!groups.success) return groups;
 
     return success(toMemberRows(data, ctx.activeOrgId, groups.data));
+  }
+
+  /**
+   * The member list as a CSV file (#1348), filtered as the members page filters it: the role name,
+   * and a case-insensitive part of the full name or the e-mail.
+   */
+  async exportMembers(
+    ctx: RequestContext,
+    options: MemberExportOptions,
+    now: Date = new Date(),
+  ): Promise<ServiceResult<{ body: string; filename: string }>> {
+    const organizationId = ctx.activeOrgId;
+    if (!organizationId) return failure('FORBIDDEN');
+    const supabase = await this.clientFactory();
+
+    const { data: organization, error: organizationError } = await supabase
+      .from('organizations')
+      .select('name')
+      .eq('id', organizationId)
+      .maybeSingle();
+    if (organizationError) return toDbFailure(organizationError);
+    if (!organization) return failure('NOT_FOUND');
+
+    const needle = options.search?.toLowerCase() ?? '';
+    const matched = [];
+    for (let from = 0; ; from += EXPORT_PAGE) {
+      let query = supabase
+        .from('org_members')
+        .select(
+          'user_id, joined_at, org_roles!inner(name, display_name), profiles!inner(email, full_name)',
+        )
+        .eq('organization_id', organizationId);
+      if (options.role) query = query.eq('org_roles.name', options.role);
+      const { data, error } = await query
+        .order('joined_at', { ascending: false })
+        .order('user_id')
+        .range(from, from + EXPORT_PAGE - 1);
+      if (error) return toDbFailure(error);
+
+      const page = dbRows(data);
+      matched.push(
+        ...page.filter(({ profiles }) =>
+          [profiles.email, profiles.full_name ?? ''].some((text) =>
+            text.toLowerCase().includes(needle),
+          ),
+        ),
+      );
+      if (matched.length > MEMBER_EXPORT_MAX_ROWS) return failure('UNPROCESSABLE_ENTITY');
+      if (page.length < EXPORT_PAGE) break;
+    }
+
+    const userIds = matched.map((member) => member.user_id);
+    const groups: Record<string, GroupMembership[]> = {};
+    const seatPlans = new Map<string, string>();
+    for (let from = 0; from < userIds.length; from += EXPORT_ID_CHUNK) {
+      const chunk = userIds.slice(from, from + EXPORT_ID_CHUNK);
+      const memberships = await this.groupMemberships(supabase, chunk, organizationId);
+      if (!memberships.success) return memberships;
+      Object.assign(groups, memberships.data);
+
+      if (!options.includeSeats) continue;
+      const { data, error } = await supabase
+        .from('org_seat_assignments')
+        .select('user_id, pool:org_seat_pools!inner(plan_key)')
+        .eq('organization_id', organizationId)
+        .in('user_id', chunk);
+      if (error) return toDbFailure(error);
+      for (const seat of dbRows(data)) seatPlans.set(seat.user_id, seat.pool.plan_key);
+    }
+
+    const members: ExportedMember[] = matched.map((member) => ({
+      fullName: member.profiles.full_name,
+      email: member.profiles.email,
+      role: member.org_roles.display_name || member.org_roles.name,
+      groups: (groups[member.user_id] ?? []).map((group) => group.name),
+      seatPlan: seatPlans.get(member.user_id) ?? null,
+      joinedAt: member.joined_at,
+    }));
+
+    return success({
+      body: membersToCsv(members, options.includeSeats),
+      filename: memberExportFilename(organization.name, now),
+    });
   }
 
   /** Group chips for a member list: one read covers every member on the page. */
