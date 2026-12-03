@@ -752,7 +752,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     // A full 32 768 hold pays for 30 small steps, so the budget backstop does
     // not fire and must not be what ends the loop.
     expect(stopWhen[0]!({ steps: at(30).steps })).toBe(false);
-    expect(stopWhen.every((condition) => condition(at(29)))).toBe(true);
+    expect(stopWhen.some((condition) => condition(at(29)))).toBe(false);
     // The step-count condition is the only one that returns true, at exactly 30.
     expect(stopWhen.filter((condition) => condition(at(30)))).toHaveLength(1);
   });
