@@ -83,7 +83,8 @@
     "delete_group": "Usuń grupę {name}",
     "back": "Wróć",
     "remove_answer": "Usuń odpowiedź {number}",
-    "clear_selection": "Wyczyść zaznaczenie"
+    "clear_selection": "Wyczyść zaznaczenie",
+    "speed_dial": "Szybkie akcje"
   },
   "Shortcuts": {
     "title": "Skróty klawiszowe",
