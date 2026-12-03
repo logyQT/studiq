@@ -2,6 +2,7 @@ import type { RequestContext } from '@studiq/authz';
 import { evaluate, resolveScope } from '@studiq/server/lib/authz';
 import { sameOrgId } from '@studiq/server/lib/org-id';
 import { openQuestionIds } from '@studiq/server/lib/question-status';
+import { copiedQuizName } from '@studiq/server/lib/quiz-copy';
 import { insertAssessmentItemLinks } from '@studiq/server/lib/quiz-assignment';
 import { wrapService } from '@studiq/server/lib/observability';
 import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
@@ -11,6 +12,7 @@ import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import type {
   AddQuizQuestionsInput,
   BulkSaveQuizInput,
+  CopyQuizInput,
   CreateQuizInput,
   ReorderQuizQuestionsInput,
   UpdateQuizInput,
@@ -120,6 +122,46 @@ export class QuizTeacherService {
 
     if (error) return toDbFailure(error);
     return success(quiz);
+  }
+
+  /**
+   * A new draft with the same item links, order and points (#1321). The copy is editable, so a
+   * retired or deleted item is left out and counted; `createAssignment` refuses instead.
+   */
+  async copy(
+    id: string,
+    data: CopyQuizInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<{ quiz: { id: string }; skippedCount: number }>> {
+    if (!ctx.activeOrgId) return failure('FORBIDDEN');
+
+    const supabase = await this.clientFactory();
+    const { data: source, error } = await supabase
+      .from('quizzes')
+      .select('*, quiz_questions(question_id, order_index, points)')
+      .eq('id', id)
+      .maybeSingle();
+
+    const owned = ownedQuiz(source, error, ctx, 'quiz.read');
+    if (!owned.success) return owned;
+
+    const items = dbRows(owned.data.quiz_questions);
+    const open = await openQuestionIds(
+      supabase,
+      items.map((item) => item.question_id),
+    );
+    if (!open.success) return open;
+    const kept = items.filter((item) => open.data.has(item.question_id));
+
+    const { data: copyId, error: copyError } = await supabase.rpc('create_quiz_with_questions', {
+      p_organization_id: ctx.activeOrgId,
+      p_name: data.name ?? copiedQuizName(owned.data.name),
+      p_description: owned.data.description ?? '',
+      p_questions: kept,
+    });
+    if (copyError) return toDbFailure(copyError);
+
+    return success({ quiz: { id: copyId }, skippedCount: items.length - kept.length });
   }
 
   async list(ctx: RequestContext): Promise<ServiceResult<unknown>> {

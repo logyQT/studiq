@@ -10,6 +10,7 @@ import { isFailure, type ServiceResult } from '@studiq/server/lib/service-result
 import {
   AddQuizQuestionsSchema,
   BulkSaveQuizSchema,
+  CopyQuizSchema,
   CreateQuizSchema,
   ReorderQuizQuestionsSchema,
   UpdateQuizSchema,
@@ -44,6 +45,17 @@ export class QuizTeacherController {
     if (!parsed.success)
       return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
     return this.fromService(await this.service.create(parsed.data, ctx), true);
+  }
+
+  /** A copy reads one quiz and creates another, so it needs both keys. */
+  async copy(id: string, body: unknown, ctx: RequestContext): Promise<ControllerResponse> {
+    await requireEntitlement(ctx, 'quiz.templates');
+    if (!(await can(ctx, Permission.QUIZ_READ))) return controllerResponse.error('FORBIDDEN');
+    if (!(await can(ctx, Permission.QUIZ_CREATE))) return controllerResponse.error('FORBIDDEN');
+    const parsed = CopyQuizSchema.safeParse(body ?? {});
+    if (!parsed.success)
+      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
+    return this.fromService(await this.service.copy(id, parsed.data, ctx), true);
   }
 
   async list(ctx: RequestContext): Promise<ControllerResponse> {

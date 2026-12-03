@@ -4,6 +4,7 @@ import { Button, Card, CardContent, CardHeader, CardTitle } from '@studiq/ui';
 import { Plus, ScrollText } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
+import { DuplicateQuizButton } from '@/components/quizzes/duplicate-quiz-button';
 import { PlanLockedCard } from '@/components/shared/plan-locked-card';
 import { ListPageHeader } from '@/components/edu/list-page-header';
 import { useApiQuery } from '@/hooks/use-api';
@@ -86,26 +87,31 @@ export function QuizzesClient() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {quizzes.map((quiz) => (
-            <Link key={quiz.id} href={`/edu/quizzes/${quiz.id}`}>
-              <Card className="h-full hover:bg-accent/50 transition-colors cursor-pointer">
-                <CardHeader>
-                  <CardTitle className="text-base">{quiz.name}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  {quiz.description && (
-                    <p className="text-sm text-muted-foreground line-clamp-2 mb-2">
-                      {quiz.description}
-                    </p>
-                  )}
-                  <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                    <span>{t('questions', { count: quiz.quiz_questions[0]?.count ?? 0 })}</span>
-                    <span>
-                      {t('last_updated', { date: formatDateTime(quiz.created_at, locale) })}
-                    </span>
-                  </div>
-                </CardContent>
-              </Card>
-            </Link>
+            <div key={quiz.id} className="flex flex-col gap-2">
+              <Link href={`/edu/quizzes/${quiz.id}`} className="flex flex-1 flex-col">
+                <Card className="flex-1 hover:bg-accent/50 transition-colors cursor-pointer">
+                  <CardHeader>
+                    <CardTitle className="text-base">{quiz.name}</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    {quiz.description && (
+                      <p className="text-sm text-muted-foreground line-clamp-2 mb-2">
+                        {quiz.description}
+                      </p>
+                    )}
+                    <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                      <span>{t('questions', { count: quiz.quiz_questions[0]?.count ?? 0 })}</span>
+                      <span>
+                        {t('last_updated', { date: formatDateTime(quiz.created_at, locale) })}
+                      </span>
+                    </div>
+                  </CardContent>
+                </Card>
+              </Link>
+              <div className="flex justify-end">
+                <DuplicateQuizButton quiz={quiz} />
+              </div>
+            </div>
           ))}
         </div>
       )}
