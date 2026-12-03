@@ -9,6 +9,38 @@
 -- The two RPCs are the definitions of 20261123210000 with only that rule replaced.
 -- `CREATE OR REPLACE` keeps their grants; they are restated below.
 
+-- A client must not detach or move an attempt: a detached one leaves the average. Only ON DELETE
+-- SET NULL passes. It keeps the deleter's JWT, so it is known by the assignment row being gone.
+-- SECURITY DEFINER: a row that RLS hides from the writer must not count as gone.
+CREATE OR REPLACE FUNCTION public.quiz_attempts_guard_assignment_id()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  IF public.activity_stamp_client_write()
+     AND NEW.assignment_id IS DISTINCT FROM OLD.assignment_id
+     AND (
+       NEW.assignment_id IS NOT NULL
+       OR EXISTS (SELECT 1 FROM public.teacher_assignments ta WHERE ta.id = OLD.assignment_id)
+     )
+  THEN
+    RAISE EXCEPTION 'the assignment of a quiz attempt cannot be changed'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.quiz_attempts_guard_assignment_id()
+  FROM PUBLIC, anon, authenticated;
+
+DROP TRIGGER IF EXISTS quiz_attempts_guard_assignment_id ON public.quiz_attempts;
+CREATE TRIGGER quiz_attempts_guard_assignment_id
+  BEFORE UPDATE OF assignment_id ON public.quiz_attempts
+  FOR EACH ROW EXECUTE FUNCTION public.quiz_attempts_guard_assignment_id();
+
 -- Called only by the two SECURITY DEFINER RPCs, which run it as their owner.
 CREATE OR REPLACE FUNCTION public.attempt_awaits_grade(
   p_attempt_id uuid,

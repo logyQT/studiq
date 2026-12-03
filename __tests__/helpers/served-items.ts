@@ -3,10 +3,12 @@ import type { createSeedDb } from '#test/helpers/tenant-seed';
 export interface ServedItem {
   questionId: string;
   type: 'open' | 'mcq';
+  /** `false` publishes the item as before the snapshots: without a readable published type. */
+  snapshot?: false;
 }
 
 /**
- * Publishes `items` on the assignment, each with a snapshot, and serves them to the attempt: what
+ * Publishes `items` on the assignment, each with a snapshot unless it says otherwise, and serves them to the attempt: what
  * a real publish and start leave behind, and what the grading state of an attempt reads.
  */
 export async function publishAndServe(
@@ -16,10 +18,11 @@ export async function publishAndServe(
   items: ServedItem[],
 ) {
   const published = await db.from('assignment_questions').upsert(
-    items.map(({ questionId, type }) => ({
+    items.map(({ questionId, type, snapshot }) => ({
       assignment_id: assignmentId,
       question_id: questionId,
-      snapshot: { id: questionId, content: type, type, question_answers: [] },
+      snapshot:
+        snapshot === false ? null : { id: questionId, content: type, type, question_answers: [] },
     })),
     { onConflict: 'assignment_id,question_id' },
   );

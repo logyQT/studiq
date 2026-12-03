@@ -16,27 +16,30 @@ const ORG = '00000000-0000-4000-8000-000000000001';
 const BANK = '00000000-0000-4000-8020-000000000001';
 const MARK = `zz1303-${Date.now()}`;
 
+async function signIn(email: string, password: string) {
+  const client = createClient<Database>(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    { auth: { persistSession: false, autoRefreshToken: false } },
+  );
+  const { error } = await client.auth.signInWithPassword({ email, password });
+  if (error) throw new Error(error.message);
+  return client;
+}
+
 describe('teacher dashboard awaiting grade (#1303)', () => {
   const service = createSeedDb();
   let teacher: SupabaseClient<Database>;
+  let student: SupabaseClient<Database>;
   let learner: TestUserFixture;
   let groupId: string;
   let openId: string;
   let mcqId: string;
 
   beforeAll(async () => {
-    teacher = createClient<Database>(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      { auth: { persistSession: false, autoRefreshToken: false } },
-    );
-    const signedIn = await teacher.auth.signInWithPassword({
-      email: 'teacher1@dev.local',
-      password: 'pass',
-    });
-    if (signedIn.error) throw new Error(signedIn.error.message);
-
+    teacher = await signIn('teacher1@dev.local', 'pass');
     learner = await createTestUser({ role: 'student' });
+    student = await signIn(learner.email, learner.password!);
     const role = await service
       .from('org_roles')
       .select('id')
@@ -94,13 +97,12 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
 
   /** A submitted attempt of 1 of 2 points (50 %) on a new assignment of this organisation. */
   async function submit(items: ServedItem[]) {
+    // The feed names an attempt after its assignment, and after its config once that is deleted:
+    // one title in both places finds the row in either state.
+    const title = `${MARK}-${crypto.randomUUID()}`;
     const assignment = await service
       .from('teacher_assignments')
-      .insert({
-        created_by: TEACHER_ID,
-        organization_id: ORG,
-        title: `${MARK}-${crypto.randomUUID()}`,
-      })
+      .insert({ created_by: TEACHER_ID, organization_id: ORG, title })
       .select('id')
       .single();
     if (assignment.error) throw new Error(assignment.error.message);
@@ -113,13 +115,13 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
         total_questions: 2,
         total_points: 2,
         completed_at: new Date().toISOString(),
-        config: {},
+        config: { title },
       })
       .select('id')
       .single();
     if (attempt.error) throw new Error(attempt.error.message);
     await publishAndServe(service, assignment.data.id, attempt.data.id, items);
-    return { assignmentId: assignment.data.id, attemptId: attempt.data.id };
+    return { assignmentId: assignment.data.id, attemptId: attempt.data.id, title };
   }
 
   async function answer(attemptId: string, item: ServedItem, teacherPoints: number | null = null) {
@@ -139,8 +141,8 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
     if (error) throw new Error(error.message);
   }
 
-  /** What both readers say about the one attempt of the learner. */
-  async function readers() {
+  /** What both readers say about the learner, and the feed about the attempt named `title`. */
+  async function readers(title?: string) {
     const params = { p_user_id: TEACHER_ID, p_organization_id: ORG };
     const [performance, feed] = await Promise.all([
       teacher.rpc('get_teacher_group_performance', params),
@@ -161,7 +163,8 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
       completed: group?.completedAttempts,
       awaiting: group?.awaitingGrade,
       average: group?.avgScore,
-      needsGrading: items[0]?.needsGrading,
+      // Other files write to the same organisation, so the newest row can be theirs.
+      needsGrading: items.find((item) => item.title === title)?.needsGrading,
     };
   }
 
@@ -169,69 +172,69 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
   const SETTLED = { completed: 1, awaiting: 0, average: 50, needsGrading: false };
 
   it('waits for an open answer without points, and stops with 0 points', async () => {
-    const { attemptId } = await submit([open()]);
+    const { attemptId, title } = await submit([open()]);
     await answer(attemptId, open());
-    expect(await readers()).toEqual(WAITS);
+    expect(await readers(title)).toEqual(WAITS);
 
     await service.from('student_answers').update({ teacher_points: 0 }).eq('attempt_id', attemptId);
-    expect(await readers()).toEqual(SETTLED);
+    expect(await readers(title)).toEqual(SETTLED);
   });
 
   it('waits for a photo without an answer row, until the item has points', async () => {
-    const { attemptId } = await submit([open()]);
+    const { attemptId, title } = await submit([open()]);
     await photo(attemptId);
-    expect(await readers()).toEqual(WAITS);
+    expect(await readers(title)).toEqual(WAITS);
 
     await answer(attemptId, open(), 0);
-    expect(await readers()).toEqual(SETTLED);
+    expect(await readers(title)).toEqual(SETTLED);
   });
 
   it('does not wait for a skipped open item, also next to an answered choice item', async () => {
-    const { attemptId } = await submit([open(), mcq()]);
+    const { attemptId, title } = await submit([open(), mcq()]);
     await answer(attemptId, mcq());
 
-    expect(await readers()).toEqual(SETTLED);
+    expect(await readers(title)).toEqual(SETTLED);
   });
 
   it('does not wait for choice items without points', async () => {
-    const { attemptId } = await submit([mcq()]);
+    const { attemptId, title } = await submit([mcq()]);
     await answer(attemptId, mcq());
 
-    expect(await readers()).toEqual(SETTLED);
+    expect(await readers(title)).toEqual(SETTLED);
   });
 
   it('does not wait for an answered item that was not served', async () => {
-    const { attemptId } = await submit([open()]);
+    const { attemptId, title } = await submit([open()]);
     await answer(attemptId, open());
     await service.from('quiz_attempt_questions').delete().eq('attempt_id', attemptId);
     await service.from('quiz_attempts').update({ organization_id: ORG }).eq('id', attemptId);
 
-    expect(await readers()).toEqual(SETTLED);
+    expect(await readers(title)).toEqual(SETTLED);
   });
 
   it('does not wait for an item that is no longer published on the assignment', async () => {
-    const { assignmentId, attemptId } = await submit([open()]);
+    const { assignmentId, attemptId, title } = await submit([open()]);
     await answer(attemptId, open());
     await service.from('assignment_questions').delete().eq('assignment_id', assignmentId);
 
-    expect(await readers()).toEqual(SETTLED);
+    expect(await readers(title)).toEqual(SETTLED);
   });
 
   it('reads the published type, not the type of the live question', async () => {
     // The live question is a choice item; the snapshot that the student sat is open.
     const sat: ServedItem = { questionId: mcqId, type: 'open' };
-    const { attemptId } = await submit([sat]);
+    const { attemptId, title } = await submit([sat]);
     await answer(attemptId, sat);
 
-    expect(await readers()).toEqual(WAITS);
+    expect(await readers(title)).toEqual(WAITS);
   });
 
   it('leaves an attempt of a deleted assignment out of the wait and of the average', async () => {
-    const { assignmentId, attemptId } = await submit([open()]);
+    const { assignmentId, attemptId, title } = await submit([open()]);
     await answer(attemptId, open());
     await service.from('teacher_assignments').delete().eq('id', assignmentId);
 
-    expect(await readers()).toEqual({
+    expect(await readers(title)).toEqual({
       completed: 1,
       awaiting: 0,
       average: null,
@@ -241,15 +244,15 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
 
   it('judges each item of an attempt on its own rows and photos', async () => {
     const second: ServedItem = { questionId: mcqId, type: 'open' };
-    const { attemptId } = await submit([open(), second]);
+    const { attemptId, title } = await submit([open(), second]);
     // One item is graded and has a photo; the other one is skipped.
     await answer(attemptId, open(), 1);
     await photo(attemptId);
-    expect(await readers()).toEqual(SETTLED);
+    expect(await readers(title)).toEqual(SETTLED);
 
     // The graded item does not settle the other one.
     await answer(attemptId, second);
-    expect(await readers()).toEqual(WAITS);
+    expect(await readers(title)).toEqual(WAITS);
   });
 
   it('does not let the rows of another attempt settle or hold an attempt', async () => {
@@ -270,11 +273,57 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
       score: 1,
       total_questions: 2,
       completed_at: new Date().toISOString(),
-      config: {},
+      config: { title: `${MARK}-practice` },
     });
     expect(error).toBeNull();
 
-    expect(await readers()).toEqual(SETTLED);
+    expect(await readers(`${MARK}-practice`)).toEqual(SETTLED);
+  });
+
+  it('does not wait for an item published without a snapshot', async () => {
+    const legacy: ServedItem = { ...open(), snapshot: false };
+    const { attemptId, title } = await submit([legacy]);
+    await answer(attemptId, legacy);
+
+    expect(await readers(title)).toEqual(SETTLED);
+  });
+
+  async function assignmentOf(attemptId: string) {
+    const { data, error } = await service
+      .from('quiz_attempts')
+      .select('assignment_id')
+      .eq('id', attemptId)
+      .single();
+    if (error) throw new Error(error.message);
+    return data.assignment_id;
+  }
+
+  it('does not let the learner detach or move an attempt', async () => {
+    const own = await submit([open()]);
+    const other = await submit([open()]);
+
+    for (const assignment_id of [null, other.assignmentId]) {
+      const { error } = await student
+        .from('quiz_attempts')
+        .update({ assignment_id })
+        .eq('id', own.attemptId);
+      expect(error?.code).toBe('42501');
+    }
+    expect(await assignmentOf(own.attemptId)).toBe(own.assignmentId);
+  });
+
+  it('still detaches the attempt when a signed-in teacher deletes the assignment', async () => {
+    const { assignmentId, attemptId } = await submit([open()]);
+
+    const deleted = await teacher
+      .from('teacher_assignments')
+      .delete()
+      .eq('id', assignmentId)
+      .select('id');
+
+    expect(deleted.error).toBeNull();
+    expect(deleted.data).toHaveLength(1);
+    expect(await assignmentOf(attemptId)).toBeNull();
   });
 
   it('gives no client role the helper that holds the rule', async () => {

@@ -973,7 +973,8 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     expect(attemptError).toBeNull();
     expect(attempt?.organization_id).toBe(ORG);
 
-    const { data: moved, error: moveError } = await student
+    // A client cannot change the link (#1303), so a server write does it here.
+    const { data: moved, error: moveError } = await service
       .from('quiz_attempts')
       .update({ assignment_id: foreignAssignmentId })
       .eq('id', attempt!.id)
@@ -983,7 +984,7 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     expect(moved?.organization_id).toBe(FOREIGN_ORG);
 
     // ON DELETE SET NULL semantics, reached here by clearing the link directly.
-    const { data: cleared, error: clearError } = await student
+    const { data: cleared, error: clearError } = await service
       .from('quiz_attempts')
       .update({ assignment_id: null })
       .eq('id', attempt!.id)
