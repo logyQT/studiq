@@ -31,8 +31,11 @@ export function SessionMissedCards({ cards, onCram }: SessionMissedCardsProps) {
         </summary>
         <ul className="mt-2 max-h-48 space-y-2 overflow-y-auto">
           {cards.map((card) => (
-            <li key={card.id} className="line-clamp-2 text-sm">
-              <MarkdownRenderer content={card.front} />
+            <li key={card.id} className="text-sm">
+              {/* The markdown renders blocks, which `line-clamp` does not count: cap the height. */}
+              <div className="max-h-10 overflow-hidden">
+                <MarkdownRenderer content={card.front} />
+              </div>
             </li>
           ))}
         </ul>

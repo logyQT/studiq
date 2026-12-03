@@ -23,6 +23,8 @@ import { FlashcardReview } from '@/components/flashcards/flashcard-review';
 import { SessionSummaryDialog } from '@/components/flashcards/session-summary-dialog';
 import { KeyboardShortcutsPanel } from '@/components/shared/keyboard-shortcuts-panel';
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
+import { withMissedCard } from '@/lib/missed-cards';
+import { serialRunner } from '@/lib/review-flush';
 import { ApiError, apiGet, apiPost, apiPut } from '@/lib/api';
 import { applyCramAction, cramActionForRating } from '@/lib/cram-queue';
 import { formatDate, formatDateTime } from '@/lib/datetime';
@@ -362,8 +364,11 @@ export default function SessionClient(props: SessionClientProps) {
     }
   }, [deckIds, topicIds, isNew]);
 
-  const sendBatchUpdate = useCallback(async () => {
-    if (pendingUpdatesRef.current.length === 0) return;
+  const [runFlush] = useState(serialRunner);
+
+  /** Sends the unsent ratings; `false` when they are still unsent. */
+  const sendPending = useCallback(async () => {
+    if (pendingUpdatesRef.current.length === 0) return true;
     const batch = [...pendingUpdatesRef.current];
     pendingUpdatesRef.current = [];
     try {
@@ -380,6 +385,7 @@ export default function SessionClient(props: SessionClientProps) {
       if (transitions.length > 0) {
         setLeechQueue((prev) => [...prev, ...transitions]);
       }
+      return true;
     } catch (err) {
       // A non-2xx is the common failure here; log the status `fetch` used to expose.
       console.error(
@@ -387,8 +393,11 @@ export default function SessionClient(props: SessionClientProps) {
         err instanceof ApiError ? err.status : err,
       );
       pendingUpdatesRef.current.unshift(...batch);
+      return false;
     }
   }, [mode]);
+
+  const sendBatchUpdate = useCallback(() => runFlush(sendPending), [runFlush, sendPending]);
 
   const removeLeechTransition = useCallback((target: LeechTransition) => {
     setLeechQueue((prev) => prev.filter((transition) => transition !== target));
@@ -544,11 +553,7 @@ export default function SessionClient(props: SessionClientProps) {
             stage: typeof rawStage === 'number' ? rawStage : 0,
             front: card.front,
           });
-          if (!wasCorrect) {
-            setMissedCards((prev) =>
-              prev.some((missed) => missed.id === card.id) ? prev : [...prev, card],
-            );
-          }
+          setMissedCards((prev) => withMissedCard(prev, card, wasCorrect));
         }
 
         pendingUpdatesRef.current.push({ flashcardId: card.id, wasCorrect, confidenceLevel });
@@ -610,7 +615,7 @@ export default function SessionClient(props: SessionClientProps) {
     /* eslint-enable react-hooks/memo-dependencies */
   );
 
-  const backUrl = isCram ? '/app/study/cram' : '/app/study';
+  const backUrl = isCramRoute ? '/app/study/cram' : '/app/study';
 
   /** Starts a cram round of `queue` in place: no reload, no re-fetch. */
   const startCramRound = useCallback((queue: Flashcard[]) => {
@@ -648,8 +653,7 @@ export default function SessionClient(props: SessionClientProps) {
 
   const handleCramMissed = useCallback(async () => {
     // Ratings still unsent belong to the review. A cram request would write none of them.
-    await sendBatchUpdate();
-    if (pendingUpdatesRef.current.length > 0) {
+    if (!(await sendBatchUpdate())) {
       toast.error(t('missed_save_failed'));
       return;
     }
