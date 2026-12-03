@@ -6,7 +6,7 @@
 -- A skipped item has neither. An attempt of a deleted assignment has no published item, so it does
 -- not wait; it also leaves the group average.
 --
--- The two RPCs are the definitions of 20261123210000 with only that rule replaced.
+-- The RPCs of 20261123210000 get that rule; the average also drops orphaned attempts.
 -- `CREATE OR REPLACE` keeps their grants; they are restated below.
 
 -- A client must not detach or move an attempt: a detached one leaves the average. Only ON DELETE

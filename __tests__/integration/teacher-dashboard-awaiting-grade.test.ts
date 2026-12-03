@@ -5,15 +5,17 @@ import { asJson } from '#test/helpers/json';
 import { publishAndServe, type ServedItem } from '#test/helpers/served-items';
 import { createSeedDb } from '#test/helpers/tenant-seed';
 import { createTestUser, type TestUserFixture } from '#test/helpers/test-user';
-import { seedOrgMembership } from '#test/integration/helpers';
+import {
+  cleanupOrganizationDeep,
+  seedOrganization,
+  seedOrgMembership,
+} from '#test/integration/helpers';
 
 // #1303: both dashboard readers use the rule of the results list. An attempt waits for a grade only
 // for a served item, still published as open, that has no points and has an answer or a photo.
-// A dedicated learner in a dedicated group makes the group row exact, average included.
+// An organisation of its own makes the group row exact, average included, and keeps these rows
+// out of the totals that `teacher-dashboard-rpcs` reads for the seeded teacher.
 
-const TEACHER_ID = '00000000-0000-4000-8001-000000000003'; // teacher1@dev.local
-const ORG = '00000000-0000-4000-8000-000000000001';
-const BANK = '00000000-0000-4000-8020-000000000001';
 const MARK = `zz1303-${Date.now()}`;
 
 async function signIn(email: string, password: string) {
@@ -32,43 +34,60 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
   let teacher: SupabaseClient<Database>;
   let student: SupabaseClient<Database>;
   let learner: TestUserFixture;
+  let orgId: string;
+  let teacherId: string;
+  let bankId: string;
   let groupId: string;
   let openId: string;
   let mcqId: string;
 
   beforeAll(async () => {
-    teacher = await signIn('teacher1@dev.local', 'pass');
+    const org = await seedOrganization(MARK);
+    orgId = org.org.id;
+    const staff = await createTestUser({ role: 'educator' });
     learner = await createTestUser({ role: 'student' });
+    teacherId = staff.id;
+    teacher = await signIn(staff.email, staff.password!);
     student = await signIn(learner.email, learner.password!);
-    const role = await service
-      .from('org_roles')
-      .select('id')
-      .eq('organization_id', ORG)
-      .eq('name', 'member')
-      .single();
-    if (role.error) throw new Error(role.error.message);
-    await seedOrgMembership({ organizationId: ORG, userId: learner.id, orgRoleId: role.data.id });
+    await seedOrgMembership({
+      organizationId: orgId,
+      userId: teacherId,
+      orgRoleId: org.teacherRoleId,
+    });
+    await seedOrgMembership({
+      organizationId: orgId,
+      userId: learner.id,
+      orgRoleId: org.memberRoleId,
+    });
 
     const group = await service
       .from('groups')
-      .insert({ organization_id: ORG, name: MARK, created_by: TEACHER_ID })
+      .insert({ organization_id: orgId, name: MARK, created_by: teacherId })
       .select('id')
       .single();
     if (group.error) throw new Error(group.error.message);
     groupId = group.data.id;
     const members = await service.from('group_members').insert([
-      { group_id: groupId, user_id: TEACHER_ID, role: 'teacher' },
+      { group_id: groupId, user_id: teacherId, role: 'teacher' },
       { group_id: groupId, user_id: learner.id, role: 'member' },
     ]);
     if (members.error) throw new Error(members.error.message);
+
+    const bank = await service
+      .from('question_banks')
+      .insert({ organization_id: orgId, name: MARK, created_by: teacherId })
+      .select('id')
+      .single();
+    if (bank.error) throw new Error(bank.error.message);
+    bankId = bank.data.id;
 
     const question = async (type: 'open' | 'mcq') => {
       const { data, error } = await service
         .from('questions')
         .insert({
-          organization_id: ORG,
-          created_by: TEACHER_ID,
-          bank_id: BANK,
+          organization_id: orgId,
+          created_by: teacherId,
+          bank_id: bankId,
           type,
           content: `${MARK}-${type}`,
           visibility: 'group',
@@ -88,8 +107,8 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
   });
 
   afterAll(async () => {
-    await service.from('groups').delete().eq('id', groupId);
     await service.from('questions').delete().in('id', [openId, mcqId]);
+    await cleanupOrganizationDeep(orgId);
   });
 
   const open = (): ServedItem => ({ questionId: openId, type: 'open' });
@@ -102,7 +121,7 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
     const title = `${MARK}-${crypto.randomUUID()}`;
     const assignment = await service
       .from('teacher_assignments')
-      .insert({ created_by: TEACHER_ID, organization_id: ORG, title })
+      .insert({ created_by: teacherId, organization_id: orgId, title })
       .select('id')
       .single();
     if (assignment.error) throw new Error(assignment.error.message);
@@ -143,7 +162,7 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
 
   /** What both readers say about the learner, and the feed about the attempt named `title`. */
   async function readers(title?: string) {
-    const params = { p_user_id: TEACHER_ID, p_organization_id: ORG };
+    const params = { p_user_id: teacherId, p_organization_id: orgId };
     const [performance, feed] = await Promise.all([
       teacher.rpc('get_teacher_group_performance', params),
       teacher.rpc('get_teacher_activity_feed', { ...params, p_limit: 50 }),
@@ -163,7 +182,6 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
       completed: group?.completedAttempts,
       awaiting: group?.awaitingGrade,
       average: group?.avgScore,
-      // Other files write to the same organisation, so the newest row can be theirs.
       needsGrading: items.find((item) => item.title === title)?.needsGrading,
     };
   }
@@ -207,7 +225,7 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
     const { attemptId, title } = await submit([open()]);
     await answer(attemptId, open());
     await service.from('quiz_attempt_questions').delete().eq('attempt_id', attemptId);
-    await service.from('quiz_attempts').update({ organization_id: ORG }).eq('id', attemptId);
+    await service.from('quiz_attempts').update({ organization_id: orgId }).eq('id', attemptId);
 
     expect(await readers(title)).toEqual(SETTLED);
   });
@@ -269,7 +287,7 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
   it('keeps a practice quiz, which has no assignment, in the average', async () => {
     const { error } = await service.from('quiz_attempts').insert({
       user_id: learner.id,
-      organization_id: ORG,
+      organization_id: orgId,
       score: 1,
       total_questions: 2,
       completed_at: new Date().toISOString(),
@@ -332,7 +350,24 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
     const { error } = await teacher.rpc('attempt_awaits_grade', {
       p_attempt_id: attemptId,
       p_assignment_id: assignmentId,
-      p_organization_id: ORG,
+      p_organization_id: orgId,
+    });
+
+    expect(error?.code).toBe('42501');
+  });
+
+  it('gives no anonymous caller the helper either', async () => {
+    const anon = createClient<Database>(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      { auth: { persistSession: false, autoRefreshToken: false } },
+    );
+    const { attemptId, assignmentId } = await submit([open()]);
+
+    const { error } = await anon.rpc('attempt_awaits_grade', {
+      p_attempt_id: attemptId,
+      p_assignment_id: assignmentId,
+      p_organization_id: orgId,
     });
 
     expect(error?.code).toBe('42501');
