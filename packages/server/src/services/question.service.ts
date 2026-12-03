@@ -1,5 +1,5 @@
 import type { RequestContext } from '@studiq/authz';
-import { accessibleFilter, Permission } from '@studiq/server/lib/authz';
+import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
 import { recordExposure } from '@studiq/server/lib/exposure-ledger';
 import { wrapService } from '@studiq/server/lib/observability';
 import { applyAccessFilter } from '@studiq/server/lib/query-list';
@@ -11,6 +11,7 @@ import {
   type QuestionKeyResource,
   withAnswerKey,
 } from '@studiq/server/lib/question-keys';
+import { copiedContent, DEFAULT_COPY_LABEL } from '@studiq/server/lib/question-copy';
 import { questionTextIssues } from '@studiq/server/lib/question-explanation';
 import { OPTION_READER_COLUMNS } from '@studiq/server/lib/question-view';
 import { sealedIdFilter, sealFor } from '@studiq/server/lib/question-seal';
@@ -20,10 +21,11 @@ import { createClient } from '@studiq/server/lib/supabase/server';
 import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
-import { assertTopicsLinkable } from '@studiq/server/lib/topic-access';
+import { assertTopicsLinkable, readableTopicIds } from '@studiq/server/lib/topic-access';
 import { replaceTopicLinks } from '@studiq/server/lib/topic-links';
 import type {
   CreateQuestionInput,
+  DuplicateQuestionInput,
   QuestionListQuery,
   StudyReveal,
   StudyRevealInput,
@@ -308,11 +310,8 @@ export class QuestionService {
   async getById(id: string, ctx: RequestContext): Promise<ServiceResult<unknown>> {
     const supabase = await this.clientFactory();
 
-    // A sealed item answers `404` — identical to an item that does not exist, so the refusal is
-    // not an oracle for "this item is on your assessment" (R14/R19).
-    const seal = await sealFor(ctx);
-    if (isFailure(seal)) return seal;
-    if (seal.data.ids.has(id)) return failure('NOT_FOUND');
+    const sealed = await this.refuseSealed(id, ctx);
+    if (sealed) return sealed;
 
     const filter = await accessibleFilter(ctx, Permission.QUESTION_READ, 'question');
     if (isImpossibleFilter(filter)) return failure('NOT_FOUND');
@@ -570,6 +569,97 @@ export class QuestionService {
   }
 
   /**
+   * A copy of one item in the same bank, to write a variant from (#1357). The copy has the same
+   * type, text, options with their correct flags, explanation, model answer and the topics the
+   * caller can read. It is a new item: a new id, no exposure ledger and no assessment binding.
+   *
+   * Who may copy is who may read the key (the author, or staff whose `question_bank.update` scope
+   * reaches the item), because the copy carries it. The item is loaded through the caller's own
+   * client first, so RLS decides what exists for them, and only then does the service-role key
+   * reader see its id. A sealed, deleted, unreadable or foreign-organisation item is `NOT_FOUND`.
+   * Before the write the source must also pass the read scope of `getById`, which answers the copy:
+   * outside it (a personal item while an organisation is active) the copy would be stored, then 404.
+   * The copy belongs to the caller. One function call writes the question, the options and the
+   * topic links, so a failure leaves nothing behind.
+   */
+  async duplicate(
+    id: string,
+    input: DuplicateQuestionInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<unknown>> {
+    const supabase = await this.clientFactory();
+
+    const sealed = await this.refuseSealed(id, ctx);
+    if (sealed) return sealed;
+
+    const { data: source, error } = await supabase
+      .from('questions')
+      .select(
+        `id, type, content, visibility, bank_id, created_by, organization_id, question_answers:question_options(${OPTION_READER_COLUMNS}), question_topic_assignments(topic_id)`,
+      )
+      .eq('id', id)
+      .neq('status', 'deleted')
+      .maybeSingle();
+    if (error) return toDbFailure(error);
+    // A question of another organisation is indistinguishable from a missing one (ADR-0015 §7.1).
+    if (!source || (source.organization_id && source.organization_id !== ctx.activeOrgId)) {
+      return failure('NOT_FOUND');
+    }
+    if (!canReadQuestionKey(ctx, source)) return failure('FORBIDDEN');
+
+    const filter = await accessibleFilter(ctx, Permission.QUESTION_READ, 'question');
+    if (isImpossibleFilter(filter)) return failure('NOT_FOUND');
+    const { data: readableSource, error: readError } = await applyAccessFilter(
+      supabase.from('questions').select('id').eq('id', source.id),
+      filter,
+    ).maybeSingle();
+    if (readError) return toDbFailure(readError);
+    if (!readableSource) return failure('NOT_FOUND');
+
+    const { data: bank, error: bankError } = await supabase
+      .from('question_banks')
+      .select('id, created_by, organization_id')
+      .eq('id', source.bank_id)
+      .maybeSingle();
+    if (bankError) return toDbFailure(bankError);
+    if (!bank) return failure('NOT_FOUND');
+    await check(ctx, Permission.QUESTION_BANK_UPDATE, bank);
+
+    await limitsResolver.checkLimit(ctx, 'max_questions', await this.countOwned(supabase, ctx));
+
+    const key = (await readQuestionKeys([source.id])).get(source.id);
+    if (!key) return failure('NOT_FOUND');
+
+    const topicIds = source.question_topic_assignments.map((link) => link.topic_id);
+    const readable = await readableTopicIds(supabase, topicIds, ctx);
+    if (isFailure(readable)) return readable;
+
+    const correct = new Set(key.correctOptionIds);
+    const { data: copyId, error: copyError } = await supabase.rpc('create_question_with_options', {
+      p_question: {
+        type: source.type,
+        content: copiedContent(input.label ?? DEFAULT_COPY_LABEL, source.content),
+        explanation: key.explanation,
+        model_answer: key.modelAnswer,
+        organization_id: source.organization_id,
+        visibility: source.visibility,
+        bank_id: source.bank_id,
+      },
+      p_options: dbRows(source.question_answers).map((option) => ({
+        content: option.content,
+        is_correct: correct.has(option.id),
+        order_index: option.order_index,
+        match_group: option.match_group,
+        match_side: option.match_side,
+      })),
+      p_topic_ids: topicIds.filter((topicId) => readable.data.has(topicId)),
+    });
+    if (copyError) return toDbFailure(copyError);
+
+    return this.getById(copyId, ctx);
+  }
+
+  /**
    * Soft delete (#1171): an item bound to an assessment is never destroyed. The row keeps its
    * version and options, so a published snapshot stays coherent; every read path filters
    * `status = 'deleted'`, which is what hides it from authoring and practice.
@@ -632,6 +722,19 @@ export class QuestionService {
       modelAnswer: key?.modelAnswer ?? null,
       options: dbRows(data.question_answers).map((option) => option.content),
     });
+  }
+
+  /**
+   * A sealed item answers `404` — identical to an item that does not exist, so the refusal is not
+   * an oracle for "this item is on your assessment" (R14/R19). `null` when the item is not sealed.
+   */
+  private async refuseSealed(
+    id: string,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<never> | null> {
+    const seal = await sealFor(ctx);
+    if (isFailure(seal)) return seal;
+    return seal.data.ids.has(id) ? failure('NOT_FOUND') : null;
   }
 
   /**

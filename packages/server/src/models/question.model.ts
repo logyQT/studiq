@@ -4,6 +4,7 @@ import {
   questionTextIssues,
 } from '@studiq/server/lib/question-explanation';
 import { groupsParamSchema } from '@studiq/server/lib/query-list';
+import { COPY_LABEL_MAX_LENGTH } from '@studiq/server/lib/question-copy';
 import { QUESTION_SEARCH_MAX_LENGTH } from '@studiq/server/lib/question-search';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
@@ -144,10 +145,27 @@ export const StudyRevealSchema = registry.register(
   z.object({ includeKey: z.boolean({ error: ValidationErrorCode.BOOL }).optional() }),
 );
 
+/**
+ * Body of `POST /api/v1/questions/:id/duplicate`: the label the copy's text starts with, in the
+ * language of the caller (#1357). The body is optional.
+ */
+export const DuplicateQuestionSchema = registry.register(
+  'DuplicateQuestionRequest',
+  z.object({
+    label: z
+      .string({ error: ValidationErrorCode.REQUIRED })
+      .trim()
+      .min(1, { error: ValidationErrorCode.TOO_SHORT })
+      .max(COPY_LABEL_MAX_LENGTH, { error: ValidationErrorCode.TOO_LONG })
+      .optional(),
+  }),
+);
+
 export type QuestionListQuery = z.infer<typeof QuestionListQuerySchema>;
 export type CreateQuestionInput = z.infer<typeof CreateQuestionSchema>;
 export type UpdateQuestionInput = z.infer<typeof UpdateQuestionSchema>;
 export type StudyRevealInput = z.infer<typeof StudyRevealSchema>;
+export type DuplicateQuestionInput = z.infer<typeof DuplicateQuestionSchema>;
 
 export interface QuestionAnswer {
   id: string;

@@ -28,7 +28,7 @@ export interface RouteOptions extends WithAuthOptions {
    * legitimately carry none — reading an empty stream throws, and that 400 would
    * pre-empt the controller's own answer (a `DELETE` refused with 403).
    */
-  readsBody?: boolean;
+  readsBody?: boolean | 'optional';
   /**
    * A per-user burst guard. It runs after authentication and before the body
    * is read, so a limited caller never pays for a JSON parse.
@@ -53,7 +53,7 @@ export interface RouteOptions extends WithAuthOptions {
  */
 async function respond<Body extends unknown[]>(
   req: NextRequest,
-  readsBody: boolean,
+  readsBody: boolean | 'optional',
   read: (json: unknown) => [...Body],
   call: RouteController<Body>,
   options?: WithAuthOptions,
@@ -65,7 +65,13 @@ async function respond<Body extends unknown[]>(
       const limit = rateLimit?.check(ctx.userId);
       if (limit && !limit.allowed) return rateLimitResponse(limit);
 
-      const json: unknown = readsBody ? await req.json() : undefined;
+      // `'optional'`: a request may carry no body, so an empty stream is `null`, not a 400.
+      const json: unknown =
+        readsBody === 'optional'
+          ? await req.json().catch(() => null)
+          : readsBody
+            ? await req.json()
+            : undefined;
       return toNextResponse(await call(ctx, ...read(json)));
     },
     options,
