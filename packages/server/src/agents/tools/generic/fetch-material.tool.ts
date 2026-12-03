@@ -1,11 +1,26 @@
 import { chatModel } from '@studiq/server/ai/model';
-import { capToolOutput } from '@studiq/server/ai/token-budget';
-import { trackNestedUsage } from '@studiq/server/lib/ai/nested-usage';
+import { capToolOutput, estimatePlainTextTokens } from '@studiq/server/ai/token-budget';
+import {
+  admitNestedCall,
+  settleNestedCall,
+  type NestedUsage,
+} from '@studiq/server/lib/ai/nested-usage';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { z } from '@studiq/server/lib/zod';
 import { GENERATE_MATERIAL_PROMPT } from '@studiq/server/services/ai-prompts';
 import { generateText, tool } from 'ai';
+
+/**
+ * The model-facing note when the request's hold cannot pay for a nested call.
+ * Prompt content, not UI copy: the model writes the user-facing sentence.
+ */
+export const NESTED_SKIPPED_NOTE =
+  'Not generated: this request has no token budget left for another content generation. ' +
+  'Answer with the material you already have, and say that the content could not be generated.';
+
+/** The suffix a nested call cut by its output cap ends with. */
+export const BUDGET_CUT_SUFFIX = '\n\n[truncated: the request token budget ended this text early]';
 
 export const fetchMaterialTool = tool({
   description:
@@ -32,16 +47,33 @@ export const fetchMaterialTool = tool({
     const depthNote = depth ? `\nDepth level: ${depth}` : '';
     const prompt = `Topic: ${topic}${depthNote}${focusNote}`;
 
-    const { text, usage } = await generateText({
-      model: chatModel,
-      system: GENERATE_MATERIAL_PROMPT,
-      prompt,
-      maxRetries: 3,
-    });
-    // The nested call is not part of the route's `onFinish` total, so it is recorded here.
-    await trackNestedUsage(usage, 'fetch_material');
+    const promptTokens = estimatePlainTextTokens(GENERATE_MATERIAL_PROMPT, prompt);
+    const grant = admitNestedCall(promptTokens);
+    if (!grant) {
+      return { content: NESTED_SKIPPED_NOTE, length: NESTED_SKIPPED_NOTE.length, truncated: false };
+    }
 
-    const capped = capToolOutput(text);
+    let text: string;
+    let finishReason: string | undefined;
+    let usage: NestedUsage | undefined;
+    try {
+      const result = await generateText({
+        model: chatModel,
+        system: GENERATE_MATERIAL_PROMPT,
+        prompt,
+        maxOutputTokens: grant.maxOutputTokens,
+        maxRetries: 3,
+      });
+      text = result.text;
+      finishReason = result.finishReason;
+      usage = result.usage;
+    } finally {
+      // A throw reports no usage and costs nothing; a success adds its real usage
+      // to the request's one settle. The tool writes no ledger row.
+      settleNestedCall(grant, usage);
+    }
+
+    const capped = capToolOutput(text, finishReason === 'length' ? BUDGET_CUT_SUFFIX : '');
     return { content: capped.text, length: capped.text.length, truncated: capped.truncated };
   },
 });

@@ -1,14 +1,18 @@
 import {
   capToolOutput,
   estimateModelPromptTokens,
+  estimatePlainTextTokens,
   estimatePromptTokens,
   exceedsReservation,
   hasUnboundedFilePart,
+  NESTED_OUTPUT_CEILING,
+  nestedOutputCap,
   OUTPUT_TOKEN_CEILING,
   OUTPUT_TOKEN_FLOOR,
   outputAllowance,
   PROMPT_TOKEN_RESERVE,
   promptFits,
+  remainingHold,
   REQUEST_TOKEN_CAP,
   shouldRunTools,
   stepOutputAllowance,
@@ -147,6 +151,28 @@ describe('hasUnboundedFilePart', () => {
     ];
 
     expect(hasUnboundedFilePart(messages)).toBe(true);
+  });
+
+  it('is true for a reasoning-file part that carries a provider reference (R3-F1)', () => {
+    // The validated message drops this field: the SDK types it on `file` only.
+    // The raw request part keeps it, and that is what the rule reads.
+    const raw = [
+      {
+        id: 'u',
+        role: 'user',
+        parts: [
+          { type: 'text', text: 'Say OK.' },
+          {
+            type: 'reasoning-file',
+            mediaType: 'text/plain',
+            url: 'data:text/plain;base64,aGVsbG8=',
+            providerReference: { 'opencode-go': 'file-1' },
+          },
+        ],
+      },
+    ];
+
+    expect(hasUnboundedFilePart(raw)).toBe(true);
   });
 
   it('is false for a data: file part, a text part and a tool part', () => {
@@ -294,6 +320,45 @@ describe('shouldRunTools', () => {
   });
 });
 
+describe('nested call arithmetic', () => {
+  it('pins the nested output ceiling at one tool result', () => {
+    expect(NESTED_OUTPUT_CEILING).toBe(4_096);
+  });
+
+  it('estimates plain text with no prompt reserve', () => {
+    expect(estimatePlainTextTokens('a'.repeat(400))).toBe(100);
+    expect(estimatePlainTextTokens('ąćęłńóśźż')).toBe(9);
+    expect(estimatePlainTextTokens('ab', 'cd')).toBe(1);
+  });
+
+  it('subtracts the spend, the running prompt and the nested holds from the hold', () => {
+    expect(remainingHold(REQUEST_TOKEN_CAP, 8_692, 12_788, 4_346, 4_346)).toBe(2_596);
+  });
+
+  it('caps a nested call at the remaining hold, not at the ceiling', () => {
+    const table: Array<[number, number, number]> = [
+      [24_575, 250, 4_096],
+      [20_229, 250, 4_096],
+      [2_845, 250, 2_595],
+      [10_000, 8_192, 1_808],
+    ];
+
+    for (const [remaining, prompt, expected] of table) {
+      const cap = nestedOutputCap(remaining, prompt);
+      expect(cap).toBe(expected);
+      // Never more than the remainder, and never more than the ceiling.
+      expect(cap).toBeLessThanOrEqual(remaining - prompt);
+      expect(cap).toBeLessThanOrEqual(NESTED_OUTPUT_CEILING);
+    }
+  });
+
+  it('refuses a nested call at the floor boundary', () => {
+    // One token below the prompt plus the floor: no useful answer fits.
+    expect(nestedOutputCap(8_192 + OUTPUT_TOKEN_FLOOR - 1, 8_192)).toBeNull();
+    expect(nestedOutputCap(8_192 + OUTPUT_TOKEN_FLOOR, 8_192)).toBe(OUTPUT_TOKEN_FLOOR);
+  });
+});
+
 function budgetStep(inputTokens: number | undefined, outputTokens: number | undefined) {
   return { usage: { inputTokens, outputTokens } };
 }
@@ -338,6 +403,14 @@ describe('exceedsReservation', () => {
   it('is false with no completed step', () => {
     expect(exceedsReservation(REQUEST_TOKEN_CAP)({ steps: [] })).toBe(false);
   });
+
+  it('counts the nested spend the steps array never sees (R3-F2)', () => {
+    const steps = [{ usage: { inputTokens: 4_296, outputTokens: 4_296 } }];
+    // 4 296 spent, 4 296 re-sent and the floor stay below the hold; the 16 000
+    // nested tokens push it over.
+    expect(exceedsReservation(REQUEST_TOKEN_CAP)({ steps })).toBe(false);
+    expect(exceedsReservation(REQUEST_TOKEN_CAP, () => 16_000)({ steps })).toBe(true);
+  });
 });
 
 describe('capToolOutput', () => {
@@ -357,5 +430,14 @@ describe('capToolOutput', () => {
     const result = capToolOutput('a'.repeat(TOOL_OUTPUT_MAX_CHARS));
 
     expect(result).toEqual({ text: 'a'.repeat(TOOL_OUTPUT_MAX_CHARS), truncated: false });
+  });
+
+  it('keeps a suffix the model must read and still respects the cap', () => {
+    const suffix = '\n\n[truncated: the request token budget ended this text early]';
+    const result = capToolOutput('a'.repeat(512 * 1024), suffix);
+
+    expect(result.truncated).toBe(true);
+    expect(result.text.length).toBeLessThanOrEqual(TOOL_OUTPUT_MAX_CHARS);
+    expect(result.text.endsWith(suffix)).toBe(true);
   });
 });

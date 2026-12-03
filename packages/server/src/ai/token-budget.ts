@@ -1,3 +1,4 @@
+import { isRecord } from '../lib/record';
 import type { ModelMessage, UIMessage } from 'ai';
 
 /**
@@ -34,6 +35,14 @@ export const TOOL_OUTPUT_MAX_CHARS = 16_384;
 
 /** The tokens a capped tool result can add: 4 096 at four characters per token. */
 export const TOOL_OUTPUT_TOKEN_RESERVE = Math.ceil(TOOL_OUTPUT_MAX_CHARS / 4);
+
+/**
+ * The most output one nested tool call may produce: one tool result's worth,
+ * the same 4 096 tokens as `TOOL_OUTPUT_TOKEN_RESERVE`. A nested generation
+ * longer than the tool cap would be cut by `capToolOutput` anyway, so the extra
+ * tokens buy nothing.
+ */
+export const NESTED_OUTPUT_CEILING = Math.ceil(TOOL_OUTPUT_MAX_CHARS / 4);
 
 /**
  * A conservative per-script ratio for ASCII text. Latin text costs about four
@@ -105,19 +114,39 @@ export function estimateModelPromptTokens(messages: readonly ModelMessage[]): nu
 }
 
 /**
- * A part whose content the estimate cannot bound: a file the provider fetches
- * from a URL, or a provider-side file the estimate never sees. The route refuses
- * it before the estimate (#1712 R6-B1).
+ * The same ASCII/non-ASCII rule over plain text, with no prompt reserve. A
+ * nested call counts its own system text; the request's tool schemas are not
+ * part of it.
  */
-export function hasUnboundedFilePart(messages: readonly UIMessage[]): boolean {
-  for (const message of messages) {
-    for (const part of message.parts) {
-      if (part.type !== 'file' && part.type !== 'reasoning-file') continue;
-      if (part.type === 'file' && part.providerReference !== undefined) return true;
-      if (!part.url.toLowerCase().startsWith('data:')) return true;
-    }
-  }
-  return false;
+export function estimatePlainTextTokens(...texts: string[]): number {
+  const count: CharCount = { ascii: 0, nonAscii: 0 };
+  for (const text of texts) countText(text, count);
+  return countTokens(count);
+}
+
+/**
+ * A part whose content the estimate cannot bound: a provider-side file the
+ * estimate never sees, or a URL the provider fetches itself.
+ *
+ * It reads the raw request part, not the validated one. `safeValidateUIMessages`
+ * drops `providerReference` from a `reasoning-file` part, because the SDK types
+ * that field on `file` only, so a check on the validated messages cannot see
+ * the shape this rule refuses (#1712 R3-F1).
+ */
+export function hasUnboundedFilePart(messages: unknown): boolean {
+  if (!Array.isArray(messages)) return false;
+  return messages.some(
+    (message) =>
+      isRecord(message) &&
+      Array.isArray(message.parts) &&
+      message.parts.some((part) => isRecord(part) && isUnboundedFilePart(part)),
+  );
+}
+
+function isUnboundedFilePart(part: Record<string, unknown>): boolean {
+  if (part.type !== 'file' && part.type !== 'reasoning-file') return false;
+  if (part.providerReference !== undefined && part.providerReference !== null) return true;
+  return typeof part.url !== 'string' || !part.url.toLowerCase().startsWith('data:');
 }
 
 function truncationMarker(omitted: number): string {
@@ -125,21 +154,28 @@ function truncationMarker(omitted: number): string {
 }
 
 /**
- * Truncate a tool result to the cap and say how much was dropped. The marker
- * counts inside the cap, so the returned string never exceeds
- * `TOOL_OUTPUT_MAX_CHARS`. The marker length depends on the omitted count, so
- * the kept length is solved to a fixed point first.
+ * Truncate a tool result to the cap and say how much was dropped. The suffix is
+ * kept whole: it carries a budget note the model must read. The marker counts
+ * inside the cap, so the returned string never exceeds `TOOL_OUTPUT_MAX_CHARS`.
+ * The marker length depends on the omitted count, so the kept length is solved
+ * to a fixed point first.
  */
-export function capToolOutput(text: string): { text: string; truncated: boolean } {
-  if (text.length <= TOOL_OUTPUT_MAX_CHARS) return { text, truncated: false };
-  let kept = TOOL_OUTPUT_MAX_CHARS;
+export function capToolOutput(text: string, suffix = ''): { text: string; truncated: boolean } {
+  if (text.length + suffix.length <= TOOL_OUTPUT_MAX_CHARS) {
+    return { text: text + suffix, truncated: false };
+  }
+  let kept = TOOL_OUTPUT_MAX_CHARS - suffix.length;
   for (;;) {
-    const next = TOOL_OUTPUT_MAX_CHARS - truncationMarker(text.length - kept).length;
+    const next =
+      TOOL_OUTPUT_MAX_CHARS - suffix.length - truncationMarker(text.length - kept).length;
     if (next === kept) break;
     kept = next;
   }
   const omitted = text.length - kept;
-  return { text: text.slice(0, kept) + truncationMarker(omitted), truncated: true };
+  return {
+    text: text.slice(0, kept) + truncationMarker(omitted) + suffix,
+    truncated: true,
+  };
 }
 
 /**
@@ -166,6 +202,26 @@ export function stepOutputAllowance(reserved: number, spent: number, nextPrompt:
     OUTPUT_TOKEN_FLOOR,
     Math.min(OUTPUT_TOKEN_CEILING, reserved - spent - nextPrompt),
   );
+}
+
+/** The hold left after the finished steps, the running step and the nested calls. */
+export function remainingHold(
+  reserved: number,
+  spent: number,
+  stepPrompt: number,
+  nested: number,
+  committed: number,
+): number {
+  return reserved - spent - stepPrompt - nested - committed;
+}
+
+/**
+ * What one nested call may output, or `null` when the hold cannot pay for it.
+ * The ceiling is one tool result's worth, and the remainder is the true bound.
+ */
+export function nestedOutputCap(remaining: number, promptTokens: number): number | null {
+  if (remaining < promptTokens + OUTPUT_TOKEN_FLOOR) return null;
+  return Math.min(NESTED_OUTPUT_CEILING, remaining - promptTokens);
 }
 
 /**
@@ -208,11 +264,13 @@ function estimateToolResultTokens(toolResults: ReadonlyArray<unknown>): number {
  * A `StopCondition` that ends a tool loop before a call the hold cannot pay
  * for. It projects the next call from the last step, because `steps` carries no
  * message list: the last prompt, the last output and the tool result are the
- * content the provider bills again (#1712 R6-B2).
+ * content the provider bills again (#1712 R6-B2). `spentNested` adds the tool
+ * calls the finished steps made on their own: the outer `steps` never see them
+ * (#1712 R3-F2).
  */
-export function exceedsReservation(reserved: number) {
+export function exceedsReservation(reserved: number, spentNested: () => number = () => 0) {
   return ({ steps }: { steps: ReadonlyArray<BudgetStep> }): boolean => {
-    const spent = spentTokens(steps);
+    const spent = spentTokens(steps) + spentNested();
     const last = steps[steps.length - 1];
     const lastInput = last?.usage.inputTokens ?? 0;
     const lastOutput = last?.usage.outputTokens ?? 0;

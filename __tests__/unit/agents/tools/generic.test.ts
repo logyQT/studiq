@@ -1,3 +1,4 @@
+import { AccountType, type RequestContext } from '@studiq/authz';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@studiq/server/lib/zod', async (importOriginal) => {
@@ -32,13 +33,18 @@ vi.mock('node:dns/promises', () => ({
 import { systemPrompt } from '@studiq/server/agents/system';
 import { askUserTool } from '@studiq/server/agents/tools/generic/ask-user.tool';
 import { extractConceptsTool } from '@studiq/server/agents/tools/generic/extract-concepts.tool';
-import { fetchMaterialTool } from '@studiq/server/agents/tools/generic/fetch-material.tool';
+import {
+  BUDGET_CUT_SUFFIX,
+  fetchMaterialTool,
+  NESTED_SKIPPED_NOTE,
+} from '@studiq/server/agents/tools/generic/fetch-material.tool';
 import { finishTool } from '@studiq/server/agents/tools/generic/finish.tool';
 import { generateFlashcardsTool } from '@studiq/server/agents/tools/generic/generate-flashcards.tool';
 import { generateNotesTool } from '@studiq/server/agents/tools/generic/generate-notes.tool';
 import { generateQuestionsTool } from '@studiq/server/agents/tools/generic/generate-questions.tool';
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
-import { TOOL_OUTPUT_MAX_CHARS } from '@studiq/server/ai/token-budget';
+import { NESTED_OUTPUT_CEILING, TOOL_OUTPUT_MAX_CHARS } from '@studiq/server/ai/token-budget';
+import { conversationStorage, type RequestBudget } from '@studiq/server/lib/conversation-context';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import type { TransferQuestion } from '@studiq/server/models/question-transfer.model';
 import { notesFromToolOutput } from '@/lib/ai-notes';
@@ -163,6 +169,19 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+const requestContext: RequestContext = {
+  traceId: 'test',
+  userId: 'u-1',
+  accountType: AccountType.STUDENT,
+  orgRoleId: null,
+  activeOrgId: null,
+  url: '',
+  method: 'POST',
+  groupIds: [],
+  groupRoles: {},
+  permissionScopes: {},
+};
+
 describe('askUserTool', () => {
   it('returns a question object with generated id', async () => {
     const ctx = mockCtx();
@@ -226,6 +245,49 @@ describe('fetchMaterialTool', () => {
     const result = await fetchMaterialTool.execute({ topic: 'History' }, ctx);
     expect(String(result.content).length).toBeLessThanOrEqual(TOOL_OUTPUT_MAX_CHARS);
     expect(result.truncated).toBe(true);
+  });
+
+  it('passes the nested output cap to the model', async () => {
+    const ctx = mockCtx();
+
+    await fetchMaterialTool.execute({ topic: 'History' }, ctx);
+
+    expect(generateText).toHaveBeenCalledWith(
+      expect.objectContaining({ maxOutputTokens: NESTED_OUTPUT_CEILING }),
+    );
+  });
+
+  it('returns the skip note and calls no model when the hold cannot pay (R3-F2)', async () => {
+    const budget: RequestBudget = {
+      reserved: 32_768,
+      stepPrompt: 32_700,
+      spent: 0,
+      nested: { input: 0, output: 0 },
+      committed: 0,
+    };
+
+    const result = await conversationStorage.run(
+      { conversationId: 'conv-1', requestContext, budget },
+      () => fetchMaterialTool.execute({ topic: 'History' }, mockCtx()),
+    );
+
+    expect(generateText).not.toHaveBeenCalled();
+    expect(result.content).toBe(NESTED_SKIPPED_NOTE);
+    expect(budget.committed).toBe(0);
+  });
+
+  it('ends a cap-cut generation with the budget marker (R3-F2)', async () => {
+    generateTextMock.mockResolvedValueOnce({
+      text: 'a'.repeat(TOOL_OUTPUT_MAX_CHARS),
+      finishReason: 'length',
+      usage: { inputTokens: 200, outputTokens: NESTED_OUTPUT_CEILING },
+    });
+    const ctx = mockCtx();
+
+    const result = await fetchMaterialTool.execute({ topic: 'History' }, ctx);
+
+    expect(String(result.content).endsWith(BUDGET_CUT_SUFFIX)).toBe(true);
+    expect(String(result.content).length).toBeLessThanOrEqual(TOOL_OUTPUT_MAX_CHARS);
   });
 });
 

@@ -453,7 +453,10 @@ serialized JSON under the same rule, plus a 32-token envelope, so a tool input
 or output costs what it contains, not a flat fee. A `file` or `reasoning-file`
 part is accepted only when its URL starts with `data:` and it carries no
 provider reference: a `data:` URL is counted by its base64, and any other file
-part is refused. An image's multimodal token cost can still exceed base64/4;
+part is refused. The route reads that rule on the **raw** body, because the SDK
+message schema drops `providerReference` from a `reasoning-file` part, so the
+validated message cannot carry the shape the rule refuses (#1712 R3-F1). An
+image's multimodal token cost can still exceed base64/4;
 that stays a residual. The estimate is deliberately an upper bound:
 an under-estimate would be provider spend the ledger never sees. The function
 raises `22023` when the estimate is missing. A prompt the remaining budget cannot
@@ -496,7 +499,13 @@ tool result is capped at 16 384 characters. Before every step the route
 re-estimates the prompt with the tool result included, caps that step's output
 at the hold minus the spend and the re-sent prompt, and withholds the tools when
 a follow-up no longer fits. The stop condition projects the next call from the
-last step and ends the loop before a call the hold cannot pay for. A stream that reached the provider and did not finish
+last step and ends the loop before a call the hold cannot pay for. Before its
+model call a tool reads the hold left after the finished steps, the running
+step's prompt and the nested holds; it caps the nested output at the smaller of
+4 096 and that remainder, or returns a stated note; the route adds the nested
+usage to the settle, so the same reservation charges it once and the clamp keeps
+the member row and the pool inside the hold; the tool never writes the ledger
+(#1712 R3-F2). A stream that reached the provider and did not finish
 normally — an abort, a client disconnect, the 10-minute timeout, or a provider
 error after output — is charged its **whole hold**, split as the prompt estimate
 plus the remainder (#1712 F1). Reasoning tokens are billed and never delivered,

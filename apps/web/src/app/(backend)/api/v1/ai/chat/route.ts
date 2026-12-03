@@ -32,7 +32,7 @@ import {
   forcedToolOf,
 } from '@studiq/server/lib/ai/commands';
 import { tutorInstruction, tutorSessionOf } from '@studiq/server/lib/ai/tutor';
-import { conversationStorage } from '@studiq/server/lib/conversation-context';
+import { conversationStorage, type RequestBudget } from '@studiq/server/lib/conversation-context';
 import { requireEntitlement } from '@studiq/server/lib/entitlements';
 import { AppError } from '@studiq/server/lib/errors';
 import { toNextResponse } from '@studiq/server/lib/http-utils';
@@ -138,11 +138,11 @@ export async function POST(req: NextRequest) {
       return toNextResponse({ success: false, statusCode: 400, error: 'BAD_REQUEST' });
     }
 
-    // A remote file part is fetched inside `streamText`, after this estimate,
-    // with no cap the hold can see and no SSRF check (#1712 R6-B1). Refuse it
-    // before the reserve: this is an input rule, not a budget rule, so the
-    // unbounded path is refused too.
-    if (hasUnboundedFilePart(messages)) {
+    // A file part the provider fetches itself, or a provider-side file the
+    // estimate never sees, is refused before the usage read (#1712 R6-B1). The
+    // rule reads the raw body: `safeValidateUIMessages` drops
+    // `providerReference` from a `reasoning-file` part (#1712 R3-F1).
+    if (hasUnboundedFilePart(isRecord(body) ? body.messages : undefined)) {
       throw new AppError('AI_REQUEST_TOO_LARGE');
     }
 
@@ -208,6 +208,14 @@ async function runAgentChat(
    * `result.usage` and skips `onFinish`.
    */
   let deliveredOutputChars = 0;
+  /** The request's hold and the spend tools add to it. One object per stream. */
+  const budget: RequestBudget = {
+    reserved: reservation?.reserved ?? null,
+    stepPrompt: 0,
+    spent: 0,
+    nested: { input: 0, output: 0 },
+    committed: 0,
+  };
   /** The authenticated caller, captured once: the settle is not the request's. */
   const actorId = ctx.userId;
   /**
@@ -262,6 +270,15 @@ async function runAgentChat(
     await settleOnce(promptTokens, Math.max(reservation.reserved - promptTokens, 0));
   }
 
+  /**
+   * The reported usage plus the nested calls the tools made: one charge, one
+   * hold (#1712 R3-F2). It reads the captured object, not the store, so a lost
+   * async context cannot lose the nested total.
+   */
+  async function settleReported(inputTokens: number, outputTokens: number): Promise<void> {
+    await settleOnce(inputTokens + budget.nested.input, outputTokens + budget.nested.output);
+  }
+
   // A slash command in the message being answered becomes an instruction for the model. It is derived
   // from the stored transcript on every request, so a retry behaves like the first send, and the
   // transcript itself still shows what the user typed.
@@ -281,7 +298,7 @@ async function runAgentChat(
     });
   }
 
-  return conversationStorage.run({ conversationId, requestContext: ctx }, async () => {
+  return conversationStorage.run({ conversationId, requestContext: ctx, budget }, async () => {
     // Hoisted: the budget step guard re-sends this instruction with the note.
     const systemText = tutor
       ? `${tutorSystemPrompt}
@@ -300,7 +317,10 @@ ${commandInstruction(command)}`
     // The backstop ends the loop before a call the hold cannot pay for. Log the
     // one case so an operator can see why the turn stopped early (#1712 R6-B2).
     const hold = reservation?.reserved;
-    const reservationStop = hold === undefined ? null : exceedsReservation(hold);
+    const reservationStop =
+      hold === undefined
+        ? null
+        : exceedsReservation(hold, () => budget.nested.input + budget.nested.output);
     // Once per request, even if the SDK evaluates the conditions again.
     let stopLogged = false;
     const stopWhen = reservationStop
@@ -346,12 +366,17 @@ ${commandInstruction(command)}`
           if (!reservation) return forcedStep;
           // A tool result produced during the stream becomes this step's prompt.
           // Re-estimate it, cap the step's output at what the hold can pay, and
-          // withhold the tools when a follow-up no longer fits (#1712 R6-B2).
-          const spent = steps.reduce(
-            (total, step) => total + (step.usage.inputTokens ?? 0) + (step.usage.outputTokens ?? 0),
-            0,
-          );
+          // withhold the tools when a follow-up no longer fits (#1712 R6-B2). The
+          // nested calls the tools made spend the same hold (#1712 R3-F2).
+          const nested = budget.nested.input + budget.nested.output;
+          const spent =
+            steps.reduce(
+              (total, step) =>
+                total + (step.usage.inputTokens ?? 0) + (step.usage.outputTokens ?? 0),
+              0,
+            ) + nested;
           const nextPrompt = estimateModelPromptTokens(stepMessages);
+          budget.stepPrompt = nextPrompt;
           const allowance = stepOutputAllowance(reservation.reserved, spent, nextPrompt);
           const tools = shouldRunTools(reservation.reserved, spent, nextPrompt, allowance);
           return {
@@ -392,6 +417,7 @@ ${commandInstruction(command)}`
 
         onStepFinish: (step) => {
           const usage = partialObject(step.usage);
+          budget.spent += (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
           // Per step: the turn total hides a missing step, because it adds up the others.
           if (usage.inputTokens === undefined || usage.outputTokens === undefined) {
             warn('POST /api/v1/ai/chat: a model step reported no token usage', {
@@ -473,18 +499,19 @@ ${commandInstruction(command)}`
           if (reservation) {
             if (totalUsage.inputTokens === undefined && totalUsage.outputTokens === undefined) {
               // No count after output was delivered is a provider fault: fail
-              // closed and charge the hold, never the answer for free.
+              // closed and charge the hold, never the answer for free. With no
+              // output the nested spend is still known spend and is charged.
               if (deliveredOutputChars > 0) await settleAborted();
-              else await settleOnce(0, 0);
+              else await settleReported(0, 0);
             } else {
-              await settleOnce(totalUsage.inputTokens ?? 0, totalUsage.outputTokens ?? 0);
+              await settleReported(totalUsage.inputTokens ?? 0, totalUsage.outputTokens ?? 0);
             }
           } else {
             try {
               await limitsResolver.trackTokenUsage(
                 ctx,
-                totalUsage.inputTokens ?? 0,
-                totalUsage.outputTokens ?? 0,
+                (totalUsage.inputTokens ?? 0) + budget.nested.input,
+                (totalUsage.outputTokens ?? 0) + budget.nested.output,
               );
             } catch (error) {
               enqueueTrace({
@@ -521,7 +548,7 @@ ${commandInstruction(command)}`
           ) {
             return settleAborted();
           }
-          return settleOnce(usage.inputTokens ?? 0, usage.outputTokens ?? 0);
+          return settleReported(usage.inputTokens ?? 0, usage.outputTokens ?? 0);
         },
         // A provider fault lands here with no `onFinish`. A stream that reached
         // the provider owes its hold whether or not a delta arrived; a request

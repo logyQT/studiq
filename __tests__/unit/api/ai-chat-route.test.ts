@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { AccountType, type RequestContext } from '@studiq/authz';
 import { AppError } from '@studiq/server/lib/errors';
 import { handleApiError } from '@studiq/server/lib/http-utils';
+import { isRecord } from '@/lib/unknown-value';
 import { json } from '#test/helpers/json';
 
 const requireEntitlementMock = vi.fn<(...args: unknown[]) => Promise<void>>();
@@ -35,6 +37,12 @@ const rateLimitCheckMock = vi
 vi.mock('@studiq/server/lib/rate-limiter', () => ({
   createRateLimiter: () => ({ check: (...args: unknown[]) => rateLimitCheckMock(...args) }),
 }));
+
+const generateTextMock = vi.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({
+  text: 'generated material',
+  finishReason: 'stop',
+  usage: { inputTokens: 10, outputTokens: 20 },
+});
 
 let capturedOnFinish: ((result: unknown) => Promise<void> | void) | undefined;
 let capturedOnStepFinish: ((step: unknown) => void) | undefined;
@@ -89,6 +97,7 @@ vi.mock('ai', async (importOriginal) => {
     ...actual,
     streamText: (config: CapturedCallbacks) => streamTextMock(config),
     convertToModelMessages: vi.fn().mockResolvedValue([]),
+    generateText: (...args: unknown[]) => generateTextMock(...args),
   };
 });
 
@@ -118,8 +127,12 @@ vi.mock('@studiq/server/lib/with-auth', () => ({
 }));
 
 import { providerName } from '@studiq/server/ai/model';
-import { REQUEST_TOKEN_CAP } from '@studiq/server/ai/token-budget';
-import { conversationStorage } from '@studiq/server/lib/conversation-context';
+import { NESTED_OUTPUT_CEILING, REQUEST_TOKEN_CAP } from '@studiq/server/ai/token-budget';
+import {
+  fetchMaterialTool,
+  NESTED_SKIPPED_NOTE,
+} from '@studiq/server/agents/tools/generic/fetch-material.tool';
+import { conversationStorage, type RequestBudget } from '@studiq/server/lib/conversation-context';
 import { POST } from '@/app/(backend)/api/v1/ai/chat/route';
 
 function jsonRequest(body: unknown) {
@@ -141,6 +154,74 @@ function toolResultPart(charCount: number) {
   };
 }
 
+/** The budget object the route exposed to the tools for the current request. */
+function capturedBudget(): RequestBudget {
+  const store = capturedStoreAtCallTime;
+  if (!isRecord(store) || !isRequestBudget(store.budget)) {
+    throw new Error('the route exposed no request budget');
+  }
+  return store.budget;
+}
+
+function isRequestBudget(value: unknown): value is RequestBudget {
+  return (
+    isRecord(value) &&
+    (typeof value.reserved === 'number' || value.reserved === null) &&
+    typeof value.stepPrompt === 'number' &&
+    typeof value.spent === 'number' &&
+    isRecord(value.nested) &&
+    typeof value.nested.input === 'number' &&
+    typeof value.nested.output === 'number' &&
+    typeof value.committed === 'number'
+  );
+}
+
+/** A request context for the store `fetch_material` reads; only the budget matters here. */
+const requestContext: RequestContext = {
+  traceId: 'test',
+  userId: 'user-1',
+  accountType: AccountType.STUDENT,
+  orgRoleId: null,
+  activeOrgId: null,
+  url: '',
+  method: 'POST',
+  groupIds: [],
+  groupRoles: {},
+  permissionScopes: {},
+};
+
+/** Runs `fetch_material` inside the route's captured store, as a tool step does. */
+async function runFetchMaterial(count: number) {
+  const budget = capturedBudget();
+  return conversationStorage.run({ conversationId: '1', requestContext, budget }, async () => {
+    const results: Array<{ content: string }> = [];
+    for (let index = 0; index < count; index += 1) {
+      results.push(
+        await fetchMaterialTool.execute(
+          { topic: `topic ${index}` },
+          { toolCallId: `call-${index}`, messages: [], context: {} },
+        ),
+      );
+    }
+    return results;
+  });
+}
+
+/** A provider that spends the whole output cap it was given. */
+function generateAtCap() {
+  generateTextMock.mockImplementation((options: unknown) => {
+    const maxOutputTokens =
+      isRecord(options) && typeof options.maxOutputTokens === 'number'
+        ? options.maxOutputTokens
+        : 0;
+    return Promise.resolve({
+      text: 'generated material',
+      finishReason: 'stop',
+      usage: { inputTokens: 1_600, outputTokens: maxOutputTokens },
+    });
+  });
+}
+
 describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -160,6 +241,11 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
       outputTotal: 0,
       reserved: 32_768,
       overrun: 0,
+    });
+    generateTextMock.mockReset().mockResolvedValue({
+      text: 'generated material',
+      finishReason: 'stop',
+      usage: { inputTokens: 10, outputTokens: 20 },
     });
   });
 
@@ -217,9 +303,10 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
     );
 
-    expect(capturedStoreAtCallTime).toEqual({
+    expect(capturedStoreAtCallTime).toMatchObject({
       conversationId: '1',
       requestContext: mockCtx,
+      budget: { reserved: 32_768 },
     });
     expect(conversationStorage.getStore()).toBeUndefined();
   });
@@ -574,6 +661,40 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     fetchSpy.mockRestore();
   });
 
+  it('refuses a reasoning-file part with a provider reference with 422 (R3-F1)', async () => {
+    // The attack body: the validated message drops the field, so the rule must
+    // read the raw request part.
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+
+    const res = await POST(
+      jsonRequest({
+        messages: [
+          {
+            id: 'u',
+            role: 'user',
+            parts: [
+              { type: 'text', text: 'Say OK.' },
+              {
+                type: 'reasoning-file',
+                mediaType: 'text/plain',
+                url: 'data:text/plain;base64,aGVsbG8=',
+                providerReference: { 'opencode-go': 'file-1' },
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(res.status).toBe(422);
+    const body = await json<{ error: string }>(res);
+    expect(body.error).toBe('AI_REQUEST_TOO_LARGE');
+    expect(res.headers.get('x-error-code')).toBe('AI_REQUEST_TOO_LARGE');
+    expect(getUsageMock).not.toHaveBeenCalled();
+    expect(reserveAiBudgetMock).not.toHaveBeenCalled();
+    expect(streamTextMock).not.toHaveBeenCalled();
+  });
+
   it('passes the guarded download to streamText (R6-B1)', async () => {
     getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
 
@@ -603,6 +724,124 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     // 8 192 + ceil(4 000 / 4) = 9 192 prompt tokens; 10 000 − 9 192 = 808.
     expect(reserveAiBudgetMock.mock.calls).toEqual([[mockCtx, 200_000, 9_192]]);
     expect(capturedStreamConfig?.maxOutputTokens).toBe(808);
+  });
+
+  it('settles five nested calls once, inside the hold (R3-F2)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    generateAtCap();
+
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+    const prepareStep = capturedStreamConfig?.prepareStep;
+    if (!prepareStep) throw new Error('the route passed no prepareStep');
+    prepareStep({ stepNumber: 0, messages: [{ role: 'user', content: 'hi' }], steps: [] });
+
+    const results = await runFetchMaterial(5);
+    expect(generateTextMock).toHaveBeenCalledTimes(5);
+    expect(results.every((result) => result.content === 'generated material')).toBe(true);
+    const caps = generateTextMock.mock.calls.map(([options]) =>
+      isRecord(options) && typeof options.maxOutputTokens === 'number'
+        ? options.maxOutputTokens
+        : 0,
+    );
+    expect(caps.at(-1)).toBeLessThanOrEqual(NESTED_OUTPUT_CEILING);
+
+    const budget = capturedBudget();
+    expect(budget.nested.input).toBe(8_000);
+    expect(trackTokenUsageMock).not.toHaveBeenCalled();
+
+    await capturedOnFinish!({
+      steps: [],
+      totalUsage: { inputTokens: 1_000, outputTokens: 500 },
+      finishReason: 'stop',
+    });
+
+    expect(settleAiBudgetMock).toHaveBeenCalledOnce();
+    const call = settleAiBudgetMock.mock.calls[0];
+    expect(call?.[0]).toBe('user-1');
+    expect(call?.[1]).toBe('res-1');
+    expect(call?.[2]).toBe(1_000 + budget.nested.input);
+    expect(call?.[3]).toBe(500 + budget.nested.output);
+    expect(Number(call?.[2]) + Number(call?.[3])).toBeLessThanOrEqual(REQUEST_TOKEN_CAP);
+  });
+
+  it('skips a nested call the hold cannot pay for (R3-F2)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    reserveAiBudgetMock.mockResolvedValue({ reservationId: 'res-1', reserved: 12_000 });
+    generateAtCap();
+
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+    const prepareStep = capturedStreamConfig?.prepareStep;
+    if (!prepareStep) throw new Error('the route passed no prepareStep');
+    prepareStep({ stepNumber: 0, messages: [{ role: 'user', content: 'hi' }], steps: [] });
+
+    const results = await runFetchMaterial(5);
+
+    // The first call takes what is left; calls 2–5 return the note, no model.
+    expect(generateTextMock).toHaveBeenCalledOnce();
+    expect(results[0]?.content).toBe('generated material');
+    expect(results.slice(1).every((result) => result.content === NESTED_SKIPPED_NOTE)).toBe(true);
+  });
+
+  it('counts the nested spend in the step guard and the stop condition (R3-F2)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    generateAtCap();
+
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+    const prepareStep = capturedStreamConfig?.prepareStep;
+    if (!prepareStep) throw new Error('the route passed no prepareStep');
+    const budgetCondition = capturedStreamConfig?.stopWhen?.[0];
+    if (!budgetCondition) throw new Error('the route passed no budget stop condition');
+
+    prepareStep({ stepNumber: 0, messages: [{ role: 'user', content: 'hi' }], steps: [] });
+    const stepMessages = [{ role: 'user', content: 'a'.repeat(60_000) }];
+    const steps = [{ usage: { inputTokens: 1_000, outputTokens: 500 } }];
+    const allowanceBefore = prepareStep({
+      stepNumber: 1,
+      messages: stepMessages,
+      steps,
+    })?.maxOutputTokens;
+    // 10 500 spent, 10 500 re-sent and the floor stay below the hold.
+    const guardSteps = [{ usage: { inputTokens: 10_500, outputTokens: 4_000 } }];
+    expect(budgetCondition({ steps: guardSteps })).toBe(false);
+
+    await runFetchMaterial(1);
+
+    const allowanceAfter = prepareStep({
+      stepNumber: 1,
+      messages: stepMessages,
+      steps,
+    })?.maxOutputTokens;
+    expect(allowanceAfter).toBeLessThan(Number(allowanceBefore));
+    expect(budgetCondition({ steps: guardSteps })).toBe(true);
+  });
+
+  it('charges the nested spend with the outer usage when no hold caps the request (R3-F2)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: -1, plan: 'campus', resetsAt: '' });
+
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+    await runFetchMaterial(1);
+
+    await capturedOnFinish!({
+      steps: [],
+      totalUsage: { inputTokens: 3, outputTokens: 4 },
+      finishReason: 'stop',
+    });
+
+    const budget = capturedBudget();
+    expect(trackTokenUsageMock).toHaveBeenCalledExactlyOnceWith(
+      mockCtx,
+      3 + budget.nested.input,
+      4 + budget.nested.output,
+    );
+    expect(settleAiBudgetMock).not.toHaveBeenCalled();
   });
 
   it('answers 429 and never calls the model when nothing can be reserved', async () => {

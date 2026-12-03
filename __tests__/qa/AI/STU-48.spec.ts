@@ -336,7 +336,7 @@ test.describe('@case:STU-48 @area:STU @prio:P2 AI chat flashcard generation', ()
     expect(nested.every((entry) => wasStreamed(entry))).toBe(false);
 
     // The four streamed turns report 320 + 580 + 790 + 940 = 2 630 tokens and the nested
-    // call 2 000 more (`trackNestedUsage`, #1153): 4 630 reach the daily counter.
+    // call 2 000 more (the request's settle, #1712 R3-F2): 4 630 reach the daily counter.
     await expect.poll(() => usedTokens(page)).toBe(before + 4630);
   });
 
