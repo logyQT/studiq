@@ -17,6 +17,11 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerHeader,
+  DrawerTitle,
   MultiSelect,
 } from '@studiq/ui';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -45,6 +50,23 @@ import {
 } from '@/lib/card-dialog-state';
 import { formatMarkdown } from '@/lib/format-markdown';
 import { flashcardKeys } from '@/lib/query-keys';
+import { cn } from '@/lib/utils';
+
+/**
+ * The desktop dialog starts at `lg`; below it the same form is a bottom drawer. SSR renders the
+ * drawer, then the effect resolves the real viewport (the `useIsMobile` pattern).
+ */
+function useDesktopSurface() {
+  const [isDesktop, setIsDesktop] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1024px)');
+    const onChange = () => setIsDesktop(query.matches);
+    query.addEventListener('change', onChange);
+    onChange();
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+  return isDesktop;
+}
 
 interface CreateCardDialogProps {
   deckId: string;
@@ -70,6 +92,7 @@ export function CreateCardDialog({
   const [draft, setDraft] = useState<CardDialogState>(() => cardDialogStateForOpen(null));
   const [confirmOpen, setConfirmOpen] = useState(false);
   const noticeRef = useRef<HTMLOutputElement>(null);
+  const drawerContentRef = useRef<HTMLDivElement>(null);
   // What a close compares against. An edit starts at the loaded card; a save and add another
   // moves it to the state that save left, so the cleared fields and kept topics lose nothing.
   const baselineRef = useRef<CardDialogValues>(cardDialogBaseline(flashcard));
@@ -210,6 +233,23 @@ export function CreateCardDialog({
     closeDialog(draft);
   }
 
+  // A refused close leaves vaul's drag offset in place: the drawer stays where the release put it,
+  // with the footer off-screen. Put it back without a jump when the confirm resolves without a
+  // discard. The animation keeps the visual state and leaves no inline transform behind.
+  function restoreDrawer() {
+    const content = drawerContentRef.current;
+    if (!content) return;
+    const style = getComputedStyle(content).transform;
+    const offset = style === 'none' ? 0 : new DOMMatrixReadOnly(style).m42;
+    content.style.transform = '';
+    content.style.transition = '';
+    if (offset === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    content.animate(
+      [{ transform: `translate3d(0, ${offset}px, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
+      { duration: 200, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+    );
+  }
+
   function handleOpenChange(nextOpen: boolean) {
     if (nextOpen) {
       onOpenChange(nextOpen);
@@ -221,20 +261,33 @@ export function CreateCardDialog({
   const topicOptions = topics.map((topic) => ({ label: topic.name, value: topic.id }));
   const notice = cardDialogNotice(draft);
 
-  const editor = (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-6xl sm:max-w-6xl max-h-[85vh] flex flex-col">
-        <DialogHeader>
-          <DialogTitle>
-            {t(isEdit ? 'edit_card_dialog_title' : 'create_card_dialog_title')}
-          </DialogTitle>
-          <DialogDescription className="sr-only">
-            {t(isEdit ? 'edit_card_dialog_desc' : 'create_card_dialog_desc')}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex-1 min-h-0 grid grid-cols-[1.5fr_1fr] gap-6 overflow-hidden">
+  const title = t(isEdit ? 'edit_card_dialog_title' : 'create_card_dialog_title');
+  const description = t(isEdit ? 'edit_card_dialog_desc' : 'create_card_dialog_desc');
+  const isDesktop = useDesktopSurface();
+
+  // Below `lg` one column scrolls as a whole; two columns would be ~180 px and ~120 px (#1705).
+  // The scroll region holds both columns and the footer is its sibling, so the footer stays in
+  // view while the preview scrolls into frame (#1682).
+  const body = (
+    <div
+      data-slot="card-dialog-body"
+      className={cn(
+        'grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_auto] lg:grid-cols-[1.5fr_1fr] lg:gap-x-6',
+        !isDesktop && 'px-4 pb-4',
+      )}
+    >
+      <div
+        data-slot="card-dialog-scroll"
+        data-vaul-no-drag
+        className="min-h-0 overflow-y-auto lg:contents"
+      >
+        <div
+          data-slot="card-dialog-grid"
+          className="grid grid-cols-1 content-start gap-6 lg:contents"
+        >
           <div
-            className="flex flex-col gap-3 min-h-0 overflow-y-auto pr-1 transition-colors"
+            data-slot="card-dialog-editor"
+            className="flex flex-col gap-3 px-1 pt-1 pb-2 transition-colors lg:col-start-1 lg:row-start-1 lg:min-h-0 lg:overflow-y-auto"
             onDragOver={(e) => e.preventDefault()}
             onDragEnter={handleDragEnter}
             onDragLeave={handleDragLeave}
@@ -289,48 +342,12 @@ export function CreateCardDialog({
                 placeholder={t('topics_placeholder')}
               />
             </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 pt-2 border-t sticky bottom-0 bg-background">
-              {/* The live region stays mounted so each save is announced, not only the first.
-                `<output>` carries the status role itself; an explicit `role="status"` fails
-                `jsx-a11y/prefer-tag-over-role`. */}
-              {!isEdit && (
-                <output
-                  ref={noticeRef}
-                  aria-live="polite"
-                  className="mr-auto flex origin-left items-center gap-1.5 text-base font-medium"
-                >
-                  {notice?.kind === 'added' && (
-                    <>
-                      <CheckCircle2 aria-hidden className="size-5 shrink-0 text-success" />
-                      <span className="text-success">
-                        {t('cards_added', { count: notice.count })}
-                      </span>
-                    </>
-                  )}
-                  {notice?.kind === 'failed' && (
-                    <>
-                      <AlertCircle aria-hidden className="size-5 shrink-0 text-destructive" />
-                      <span className="text-destructive">{t('save_failed')}</span>
-                    </>
-                  )}
-                </output>
-              )}
-              <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={isSaving}>
-                {t('cancel')}
-              </Button>
-              {!isEdit && (
-                <Button variant="outline" onClick={() => void persist('stay')} disabled={isSaving}>
-                  {t('save_and_add_another')}
-                </Button>
-              )}
-              <Button onClick={() => void persist('close')} disabled={isSaving}>
-                {isSaving ? t('saving') : t(isEdit ? 'update' : 'create')}
-              </Button>
-            </div>
           </div>
 
-          <div className="flex flex-col gap-3 min-h-0 overflow-y-auto pr-1">
+          <div
+            data-slot="card-dialog-preview"
+            className="flex flex-col gap-3 px-1 pt-1 pb-2 lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:min-h-0 lg:overflow-y-auto"
+          >
             <div className="space-y-1 flex-1">
               <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
                 {t('question_label')}
@@ -357,21 +374,98 @@ export function CreateCardDialog({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* One button per row below `lg`: the column is narrower than the longest label (#1682). */}
+      <div
+        data-slot="card-dialog-footer"
+        className="flex shrink-0 flex-col items-stretch gap-2 border-t bg-background pt-2 lg:col-start-1 lg:row-start-2 lg:flex-row lg:flex-wrap lg:items-center lg:justify-end"
+      >
+        {/* The live region stays mounted so each save is announced, not only the first.
+              `<output>` carries the status role itself; an explicit `role="status"` fails
+              `jsx-a11y/prefer-tag-over-role`. */}
+        {!isEdit && (
+          <output
+            ref={noticeRef}
+            aria-live="polite"
+            className="mr-auto flex origin-left items-center gap-1.5 text-base font-medium"
+          >
+            {notice?.kind === 'added' && (
+              <>
+                <CheckCircle2 aria-hidden className="size-5 shrink-0 text-success" />
+                <span className="text-success">{t('cards_added', { count: notice.count })}</span>
+              </>
+            )}
+            {notice?.kind === 'failed' && (
+              <>
+                <AlertCircle aria-hidden className="size-5 shrink-0 text-destructive" />
+                <span className="text-destructive">{t('save_failed')}</span>
+              </>
+            )}
+          </output>
+        )}
+        <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={isSaving}>
+          {t('cancel')}
+        </Button>
+        {!isEdit && (
+          <Button
+            variant="outline"
+            className="h-auto min-h-9 whitespace-normal lg:h-9 lg:whitespace-nowrap"
+            onClick={() => void persist('stay')}
+            disabled={isSaving}
+          >
+            {t('save_and_add_another')}
+          </Button>
+        )}
+        <Button onClick={() => void persist('close')} disabled={isSaving}>
+          {isSaving ? t('saving') : t(isEdit ? 'update' : 'create')}
+        </Button>
+      </div>
+    </div>
+  );
+
+  const dialog = (
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent className="max-w-6xl sm:max-w-6xl max-h-[85vh] flex flex-col">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription className="sr-only">{description}</DialogDescription>
+        </DialogHeader>
+        {body}
       </DialogContent>
     </Dialog>
   );
+
+  const drawer = (
+    <Drawer open={open} onOpenChange={handleOpenChange} direction="bottom">
+      <DrawerContent
+        ref={drawerContentRef}
+        className="overflow-clip"
+        style={{ height: '95dvh', maxHeight: '95dvh' }}
+      >
+        <DrawerHeader>
+          <DrawerTitle>{title}</DrawerTitle>
+          <DrawerDescription className="sr-only">{description}</DrawerDescription>
+        </DrawerHeader>
+        {body}
+      </DrawerContent>
+    </Drawer>
+  );
+
+  const editor = isDesktop ? dialog : drawer;
 
   return (
     <>
       {editor}
 
-      {/* Sibling of the Dialog, so its focus trap never competes with the editor's. */}
+      {/* Sibling of the editor surface, so its focus trap never competes with the dialog's. */}
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent
           onCloseAutoFocus={(event) => {
             // Radix restores focus to the trigger, and there is none: return it to the editor.
             event.preventDefault();
             if (discardRequested.current) return;
+            restoreDrawer();
             frontRef.current?.focus();
           }}
         >

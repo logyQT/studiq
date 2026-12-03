@@ -1351,6 +1351,9 @@
     "keep_current_failed": "The scheduled change could not be released."
   },
   "ManageMembersPage": {
+    "export_csv": "Export CSV",
+    "export_too_large": "The list is too large to export (5000 members at most). Filter by role or search.",
+    "export_failed": "Could not export the members.",
     "title": "Members",
     "total_count": "{count} total",
     "search_placeholder": "Search members...",

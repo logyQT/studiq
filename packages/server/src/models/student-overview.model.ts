@@ -24,7 +24,7 @@ export interface StudentActivityItem {
   title: string | null;
   /** Cards studied in a flashcard session. */
   cardsStudied: number | null;
-  /** 0-100; `null` when the teacher withholds the result of an assignment. */
+  /** 0-100; `null` when the teacher withholds the result of an assignment or cancelled it. */
   scorePct: number | null;
   /** The finished quiz or assignment attempt behind the line. */
   attemptId: string | null;
