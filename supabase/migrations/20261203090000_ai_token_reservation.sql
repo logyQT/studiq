@@ -17,16 +17,19 @@
 --     and `least(total, billed quantity) × quota`. The pre-stream read and the
 --     reserve both call it, so the gate and the hold cannot drift.
 --   * `reserve_ai_budget` is the hold: it takes advisory locks on the member's
---     day and then the pool's day, derives the actor from `auth.uid()`, and
---     holds the least of the member's remaining, the pool's remaining, the
---     member's per-pool capacity and the 32 768-token per-request cap. It
---     returns **zero rows** when nothing can be reserved; the chat route maps
---     that to `USAGE_LIMIT_EXCEEDED` and writes no ledger row.
---   * `settle_ai_budget` deletes the hold with `id = ... and user_id =
---     auth.uid() returning ...` (a double settle or a foreign id matches no row
---     and charges nothing), charges the clamped `input + output` to the member
---     row and the pool's ledger for the reservation's own day, and returns the
---     overrun.
+--     day and then the pool's day, derives the pool, quota and allowance from
+--     the explicit `p_actor`, and holds the least of the member's remaining, the
+--     pool's remaining, the member's per-pool capacity and the 32 768-token
+--     per-request cap. It returns **zero rows** when nothing can be reserved, at
+--     3 open holds for the day, and below a 1 024-token remainder; the chat
+--     route maps that to `USAGE_LIMIT_EXCEEDED` and writes no ledger row.
+--   * `settle_ai_budget` deletes the hold with `id = ... and user_id = p_actor
+--     returning ...` (a double settle or a foreign id matches no row and charges
+--     nothing), charges the clamped `input + output` to the member row and the
+--     pool's ledger for the reservation's own day, and returns the overrun.
+--   * Both are `service_role` only. A signed-in client cannot call them: the
+--     route's rate limiter does not reach a direct PostgREST call, so the grant
+--     is the boundary that stops a member parking the pool's day.
 --   * `seat_pool_token_usage` keeps its two-argument signature and adds the
 --     open holds to `used`, so the pre-stream gate counts in-flight streams.
 --
@@ -59,11 +62,12 @@ comment on table public.ai_token_reservations is
   'rows past expires_at are ignored by every read and reserve. Not a ledger.';
 
 -- The pool-day lookup is the gate's and the reserve's hot path; the member-day
--- index serves the member bound and the stale delete.
+-- index answers the member bound, the stale delete and the open-hold count, so
+-- `expires_at` comes last and the TTL filter is read from the index.
 create index if not exists ai_token_reservations_pool_day_expiry_idx
   on public.ai_token_reservations (pool_id, day, expires_at);
 create index if not exists ai_token_reservations_user_day_idx
-  on public.ai_token_reservations (user_id, day);
+  on public.ai_token_reservations (user_id, day, expires_at);
 
 -- ==========================================================
 -- 2. No client role touches the holds. `service_role` reads them for the seats
@@ -79,28 +83,45 @@ grant select on public.ai_token_reservations to service_role;
 alter table public.ai_token_reservations enable row level security;
 
 -- ==========================================================
--- 3. The allowance: the pool, its tier quota and the day's paid bound.
+-- 3. The hardened signatures replace the client-callable ones. A new argument
+--    list creates an overload, not a replacement: the old body would keep its
+--    `authenticated` grant and stay callable. It is dropped here, never left
+--    beside the new one.
+-- ==========================================================
+drop function if exists public.ai_budget_allowance(uuid, boolean);
+drop function if exists public.reserve_ai_budget(uuid, boolean, integer);
+drop function if exists public.settle_ai_budget(uuid, integer, integer);
+
+-- ==========================================================
+-- 4. The allowance: the pool, its tier quota and the day's paid bound.
 --
 --    Moved out of `seat_pool_token_usage` so the gate and the reserve read one
---    derivation. The caller is derived from `auth.uid()`; a caller who is not
---    seated in `p_org_id` gets zero rows. No client role executes it: its two
---    callers are the definer function below and the pre-stream read.
+--    derivation. The actor is the explicit `p_actor`; a caller who is not
+--    seated in `p_org_id` gets zero rows. No role executes it: its two callers
+--    are the definer functions below.
 -- ==========================================================
-create or replace function public.ai_budget_allowance(p_org_id uuid, p_livemode boolean)
+create or replace function public.ai_budget_allowance(
+  p_actor uuid,
+  p_org_id uuid,
+  p_livemode boolean
+)
 returns table (pool_id uuid, quota integer, daily_limit bigint)
 language plpgsql
 security definer
 set search_path = ''
 as $$
 declare
-  v_actor uuid := auth.uid();
   v_pool_id uuid;
   v_plan_key text;
   v_total integer;
   v_quota integer;
   v_seats integer;
 begin
-  if v_actor is null or p_org_id is null then
+  if p_actor is null then
+    raise exception 'ai_budget_allowance requires an explicit actor'
+      using errcode = '28000';
+  end if;
+  if p_org_id is null then
     return;
   end if;
 
@@ -114,7 +135,7 @@ begin
     on pool.id = seat.pool_id
    and pool.organization_id = member.organization_id
   where member.organization_id = p_org_id
-    and member.user_id = v_actor
+    and member.user_id = p_actor
   limit 1;
 
   if v_pool_id is null then
@@ -163,13 +184,16 @@ begin
 end;
 $$;
 
-revoke all on function public.ai_budget_allowance(uuid, boolean) from public;
-revoke all on function public.ai_budget_allowance(uuid, boolean) from anon;
-revoke all on function public.ai_budget_allowance(uuid, boolean) from authenticated;
-revoke all on function public.ai_budget_allowance(uuid, boolean) from service_role;
+revoke all on function public.ai_budget_allowance(uuid, uuid, boolean) from public;
+revoke all on function public.ai_budget_allowance(uuid, uuid, boolean) from anon;
+revoke all on function public.ai_budget_allowance(uuid, uuid, boolean) from authenticated;
+revoke all on function public.ai_budget_allowance(uuid, uuid, boolean) from service_role;
 
 -- ==========================================================
--- 4. The hold.
+-- 5. The hold.
+--
+-- `p_actor` is the authenticated user the route passes; the member, the seat
+-- and the day are derived from it, never from a client argument.
 --
 -- `p_limit` is the resolved per-member limit from `getEffectiveLimit` (the
 -- resolver composition is not reproducible in SQL); the pool, quota, capacity
@@ -183,6 +207,7 @@ revoke all on function public.ai_budget_allowance(uuid, boolean) from service_ro
 -- only the remainder.
 -- ==========================================================
 create or replace function public.reserve_ai_budget(
+  p_actor uuid,
   p_org_id uuid,
   p_livemode boolean,
   p_limit integer
@@ -198,7 +223,12 @@ declare
   -- could hold the whole pool day and starve the other seats. The number lives
   -- here only; the TypeScript clamp uses the returned reservation.
   v_cap constant bigint := 32768;
-  v_actor uuid := auth.uid();
+  -- Three open holds per member per day: a client that could create many small
+  -- holds would amplify writes and pay a slow sum() on every read of the day.
+  v_open_hold_cap constant integer := 3;
+  -- A remainder under this is a refusal, not a 256-token answer the clamp would
+  -- truncate anyway.
+  v_min constant bigint := 1024;
   v_day date := (now() at time zone 'utc')::date;
   v_limit integer := coalesce(p_limit, 0);
   v_pool_id uuid;
@@ -209,21 +239,33 @@ declare
   v_member_used bigint;
   v_member_held bigint;
   v_member_pool_held bigint;
+  v_open_holds integer;
   v_reserved bigint;
   v_hold_id uuid;
 begin
-  if v_actor is null then
-    raise exception 'reserve_ai_budget requires an authenticated actor'
+  if p_actor is null then
+    raise exception 'reserve_ai_budget requires an explicit actor'
       using errcode = '28000';
   end if;
 
   perform pg_advisory_xact_lock(
-    hashtextextended('ai_budget_user:' || v_actor::text || ':' || v_day::text, 0)
+    hashtextextended('ai_budget_user:' || p_actor::text || ':' || v_day::text, 0)
   );
+
+  -- Under the member-day lock, so two reserves for one member cannot both pass.
+  select count(*)::integer
+    into v_open_holds
+  from public.ai_token_reservations as hold
+  where hold.user_id = p_actor
+    and hold.day = v_day
+    and hold.expires_at > now();
+  if v_open_holds >= v_open_hold_cap then
+    return;
+  end if;
 
   select allowance.pool_id, allowance.quota, allowance.daily_limit
     into v_pool_id, v_quota, v_daily_limit
-  from public.ai_budget_allowance(p_org_id, p_livemode) as allowance;
+  from public.ai_budget_allowance(p_actor, p_org_id, p_livemode) as allowance;
 
   if v_pool_id is not null then
     perform pg_advisory_xact_lock(
@@ -235,7 +277,7 @@ begin
     (
       select activity.ai_input_tokens + activity.ai_output_tokens
       from public.user_daily_activity as activity
-      where activity.user_id = v_actor
+      where activity.user_id = p_actor
         and activity.date = v_day
     ),
     0
@@ -244,7 +286,7 @@ begin
   select coalesce(sum(hold.reserved), 0)::bigint
     into v_member_held
   from public.ai_token_reservations as hold
-  where hold.user_id = v_actor
+  where hold.user_id = p_actor
     and hold.day = v_day
     and hold.expires_at > now();
 
@@ -288,7 +330,7 @@ begin
       select coalesce(sum(hold.reserved), 0)::bigint
         into v_member_pool_held
       from public.ai_token_reservations as hold
-      where hold.user_id = v_actor
+      where hold.user_id = p_actor
         and hold.pool_id = v_pool_id
         and hold.day = v_day
         and hold.expires_at > now();
@@ -300,15 +342,16 @@ begin
     end if;
   end if;
 
-  -- Nothing to hold: the caller is refused without a ledger row.
-  if v_reserved <= 0 then
+  -- Nothing useful to hold: the caller is refused without a ledger row. A
+  -- remainder under the minimum is a refusal, not a tiny reservation.
+  if v_reserved < v_min then
     return;
   end if;
 
   insert into public.ai_token_reservations
     (user_id, organization_id, pool_id, day, reserved, expires_at)
   values (
-    v_actor,
+    p_actor,
     case when v_pool_id is null then null else p_org_id end,
     v_pool_id,
     v_day,
@@ -323,15 +366,16 @@ begin
 end;
 $$;
 
-revoke all on function public.reserve_ai_budget(uuid, boolean, integer) from public;
-revoke all on function public.reserve_ai_budget(uuid, boolean, integer) from anon;
-revoke all on function public.reserve_ai_budget(uuid, boolean, integer) from service_role;
-grant execute on function public.reserve_ai_budget(uuid, boolean, integer) to authenticated;
+revoke all on function public.reserve_ai_budget(uuid, uuid, boolean, integer) from public;
+revoke all on function public.reserve_ai_budget(uuid, uuid, boolean, integer) from anon;
+revoke all on function public.reserve_ai_budget(uuid, uuid, boolean, integer) from authenticated;
+revoke all on function public.reserve_ai_budget(uuid, uuid, boolean, integer) from service_role;
+grant execute on function public.reserve_ai_budget(uuid, uuid, boolean, integer) to service_role;
 
 -- ==========================================================
--- 5. The settle.
+-- 6. The settle.
 --
--- The scoped delete is the idempotency: a second call, or another user's id,
+-- The scoped delete is the idempotency: a second call, or another actor's id,
 -- matches no row and charges nothing. The row is deleted before the advisory
 -- locks, and the locks then follow the reserve's user-then-pool order.
 --
@@ -341,6 +385,7 @@ grant execute on function public.reserve_ai_budget(uuid, boolean, integer) to au
 -- ledger row.
 -- ==========================================================
 create or replace function public.settle_ai_budget(
+  p_actor uuid,
   p_reservation_id uuid,
   p_input_tokens integer,
   p_output_tokens integer
@@ -351,7 +396,6 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_actor uuid := auth.uid();
   v_user_id uuid;
   v_pool_id uuid;
   v_day date;
@@ -366,21 +410,21 @@ declare
   v_pool_charge bigint;
   v_quota integer;
 begin
-  if v_actor is null then
-    raise exception 'settle_ai_budget requires an authenticated actor'
+  if p_actor is null then
+    raise exception 'settle_ai_budget requires an explicit actor'
       using errcode = '28000';
   end if;
 
   delete from public.ai_token_reservations as hold
   where hold.id = p_reservation_id
-    and hold.user_id = v_actor
+    and hold.user_id = p_actor
   returning hold.user_id, hold.pool_id, hold.day, hold.reserved
   into v_user_id, v_pool_id, v_day, v_reserved;
 
-  -- A crashed stream leaves an inert row. The next settle by the same user
+  -- A crashed stream leaves an inert row. The next settle by the same actor
   -- clears it; the TTL filter already keeps it out of every read.
   delete from public.ai_token_reservations as stale
-  where stale.user_id = v_actor
+  where stale.user_id = p_actor
     and stale.expires_at <= now();
 
   if v_user_id is null then
@@ -388,7 +432,7 @@ begin
   end if;
 
   perform pg_advisory_xact_lock(
-    hashtextextended('ai_budget_user:' || v_actor::text || ':' || v_day::text, 0)
+    hashtextextended('ai_budget_user:' || p_actor::text || ':' || v_day::text, 0)
   );
   if v_pool_id is not null then
     perform pg_advisory_xact_lock(
@@ -409,7 +453,7 @@ begin
   if v_charge > 0 then
     insert into public.user_daily_activity as activity
       (user_id, date, ai_input_tokens, ai_output_tokens)
-    values (v_actor, v_day, v_input_charge, v_output_charge)
+    values (p_actor, v_day, v_input_charge, v_output_charge)
     on conflict (user_id, date) do update
       set ai_input_tokens = activity.ai_input_tokens + excluded.ai_input_tokens,
           ai_output_tokens = activity.ai_output_tokens + excluded.ai_output_tokens
@@ -424,7 +468,7 @@ begin
       (
         select activity.ai_input_tokens
         from public.user_daily_activity as activity
-        where activity.user_id = v_actor
+        where activity.user_id = p_actor
           and activity.date = v_day
       ),
       0
@@ -432,7 +476,7 @@ begin
       (
         select activity.ai_output_tokens
         from public.user_daily_activity as activity
-        where activity.user_id = v_actor
+        where activity.user_id = p_actor
           and activity.date = v_day
       ),
       0
@@ -474,15 +518,18 @@ begin
 end;
 $$;
 
-revoke all on function public.settle_ai_budget(uuid, integer, integer) from public;
-revoke all on function public.settle_ai_budget(uuid, integer, integer) from anon;
-revoke all on function public.settle_ai_budget(uuid, integer, integer) from service_role;
-grant execute on function public.settle_ai_budget(uuid, integer, integer) to authenticated;
+revoke all on function public.settle_ai_budget(uuid, uuid, integer, integer) from public;
+revoke all on function public.settle_ai_budget(uuid, uuid, integer, integer) from anon;
+revoke all on function public.settle_ai_budget(uuid, uuid, integer, integer) from authenticated;
+revoke all on function public.settle_ai_budget(uuid, uuid, integer, integer) from service_role;
+grant execute on function public.settle_ai_budget(uuid, uuid, integer, integer) to service_role;
 
 -- ==========================================================
--- 6. The pre-stream read keeps its two-argument contract and now answers
+-- 7. The pre-stream read keeps its two-argument contract and now answers
 --    `ledger + open holds`. That is the number the chat gate compares with
---    `daily_limit`, so in-flight streams count before the reserve runs.
+--    `daily_limit`, so in-flight streams count before the reserve runs. It is
+--    the only client-callable function of the three: it reads the caller's own
+--    licence and passes the authenticated actor to the helper.
 -- ==========================================================
 create or replace function public.seat_pool_token_usage(p_org_id uuid, p_livemode boolean)
 returns table (pool_id uuid, used bigint, daily_limit bigint)
@@ -503,7 +550,7 @@ begin
 
   select allowance.pool_id, allowance.daily_limit
     into v_pool_id, v_daily_limit
-  from public.ai_budget_allowance(p_org_id, p_livemode) as allowance;
+  from public.ai_budget_allowance(v_actor, p_org_id, p_livemode) as allowance;
 
   if v_pool_id is null then
     return;
@@ -544,7 +591,7 @@ revoke all on function public.seat_pool_token_usage(uuid, boolean) from service_
 grant execute on function public.seat_pool_token_usage(uuid, boolean) to authenticated;
 
 -- ==========================================================
--- 7. Closing guard (R26): the table, the grants and the functions keep the
+-- 8. Closing guard (R26): the table, the grants and the functions keep the
 --    properties the service relies on. Behaviour lives in
 --    `__tests__/integration/reserve-ai-tokens.test.ts`.
 -- ==========================================================
@@ -691,13 +738,17 @@ begin
     raise exception 'guard: service_role must only read ai_token_reservations';
   end if;
 
-  -- The helper has no client caller: its two callers are definer functions.
-  if to_regprocedure('public.ai_budget_allowance(uuid, boolean)') is null then
-    raise exception 'guard: ai_budget_allowance(uuid, boolean) is missing';
+  -- The helper has no caller of its own: its two callers are definer functions,
+  -- owned by the migration, so no role needs EXECUTE.
+  if to_regprocedure('public.ai_budget_allowance(uuid, boolean)') is not null then
+    raise exception 'guard: the client-callable ai_budget_allowance(uuid, boolean) still exists';
+  end if;
+  if to_regprocedure('public.ai_budget_allowance(uuid, uuid, boolean)') is null then
+    raise exception 'guard: ai_budget_allowance(uuid, uuid, boolean) is missing';
   end if;
   select * into v_proc
   from pg_proc
-  where oid = 'public.ai_budget_allowance(uuid, boolean)'::regprocedure;
+  where oid = 'public.ai_budget_allowance(uuid, uuid, boolean)'::regprocedure;
   if not v_proc.prosecdef then
     raise exception 'guard: ai_budget_allowance must be security definer';
   end if;
@@ -706,14 +757,20 @@ begin
   ) then
     raise exception 'guard: ai_budget_allowance must pin an empty search_path';
   end if;
-  if has_function_privilege('authenticated', 'public.ai_budget_allowance(uuid, boolean)', 'EXECUTE')
-     or has_function_privilege('anon', 'public.ai_budget_allowance(uuid, boolean)', 'EXECUTE')
-     or has_function_privilege('service_role', 'public.ai_budget_allowance(uuid, boolean)', 'EXECUTE') then
-    raise exception 'guard: a client role can execute ai_budget_allowance';
+  if has_function_privilege('authenticated', 'public.ai_budget_allowance(uuid, uuid, boolean)', 'EXECUTE')
+     or has_function_privilege('anon', 'public.ai_budget_allowance(uuid, uuid, boolean)', 'EXECUTE')
+     or has_function_privilege('service_role', 'public.ai_budget_allowance(uuid, uuid, boolean)', 'EXECUTE') then
+    raise exception 'guard: a role other than the owner can execute ai_budget_allowance';
   end if;
   v_body := regexp_replace(lower(v_proc.prosrc), '\s+', ' ', 'g');
-  if position('auth.uid()' in v_body) = 0 then
-    raise exception 'guard: ai_budget_allowance does not derive the actor from auth.uid()';
+  if position('p_actor' in v_body) = 0 then
+    raise exception 'guard: ai_budget_allowance has no explicit actor';
+  end if;
+  if position('requires an explicit actor' in v_body) = 0 then
+    raise exception 'guard: ai_budget_allowance does not raise on a null actor';
+  end if;
+  if position('auth.uid()' in v_body) > 0 then
+    raise exception 'guard: ai_budget_allowance still derives the actor from auth.uid()';
   end if;
   if position('org_members' in v_body) = 0
      or position('org_seat_assignments' in v_body) = 0
@@ -723,14 +780,17 @@ begin
     raise exception 'guard: ai_budget_allowance no longer derives the pool and the allowance';
   end if;
 
-  -- The reserve: authenticated only, actor from the JWT, the helper and the
-  -- TTL filter, the cap, and the hold insert.
-  if to_regprocedure('public.reserve_ai_budget(uuid, boolean, integer)') is null then
-    raise exception 'guard: reserve_ai_budget(uuid, boolean, integer) is missing';
+  -- The reserve: service_role only, the actor explicit and the helper and the
+  -- TTL filter, the cap, the open-hold cap, the minimum and the hold insert.
+  if to_regprocedure('public.reserve_ai_budget(uuid, boolean, integer)') is not null then
+    raise exception 'guard: the client-callable reserve_ai_budget(uuid, boolean, integer) still exists';
+  end if;
+  if to_regprocedure('public.reserve_ai_budget(uuid, uuid, boolean, integer)') is null then
+    raise exception 'guard: reserve_ai_budget(uuid, uuid, boolean, integer) is missing';
   end if;
   select * into v_proc
   from pg_proc
-  where oid = 'public.reserve_ai_budget(uuid, boolean, integer)'::regprocedure;
+  where oid = 'public.reserve_ai_budget(uuid, uuid, boolean, integer)'::regprocedure;
   if not v_proc.prosecdef then
     raise exception 'guard: reserve_ai_budget must be security definer';
   end if;
@@ -740,29 +800,35 @@ begin
     raise exception 'guard: reserve_ai_budget must pin an empty search_path';
   end if;
   if not has_function_privilege(
-    'authenticated',
-    'public.reserve_ai_budget(uuid, boolean, integer)',
+    'service_role',
+    'public.reserve_ai_budget(uuid, uuid, boolean, integer)',
     'EXECUTE'
   ) then
-    raise exception 'guard: authenticated cannot execute reserve_ai_budget';
+    raise exception 'guard: service_role cannot execute reserve_ai_budget';
+  end if;
+  if has_function_privilege(
+    'authenticated',
+    'public.reserve_ai_budget(uuid, uuid, boolean, integer)',
+    'EXECUTE'
+  ) then
+    raise exception 'guard: authenticated must not execute reserve_ai_budget';
   end if;
   if has_function_privilege(
     'anon',
-    'public.reserve_ai_budget(uuid, boolean, integer)',
+    'public.reserve_ai_budget(uuid, uuid, boolean, integer)',
     'EXECUTE'
   ) then
     raise exception 'guard: anon must not execute reserve_ai_budget';
   end if;
-  if has_function_privilege(
-    'service_role',
-    'public.reserve_ai_budget(uuid, boolean, integer)',
-    'EXECUTE'
-  ) then
-    raise exception 'guard: service_role must not execute reserve_ai_budget';
-  end if;
   v_body := regexp_replace(lower(v_proc.prosrc), '\s+', ' ', 'g');
-  if position('auth.uid()' in v_body) = 0 then
-    raise exception 'guard: reserve_ai_budget does not derive the actor from auth.uid()';
+  if position('p_actor' in v_body) = 0 then
+    raise exception 'guard: reserve_ai_budget has no explicit actor';
+  end if;
+  if position('requires an explicit actor' in v_body) = 0 then
+    raise exception 'guard: reserve_ai_budget does not raise on a null actor';
+  end if;
+  if position('auth.uid()' in v_body) > 0 then
+    raise exception 'guard: reserve_ai_budget still derives the actor from auth.uid()';
   end if;
   if position('ai_budget_allowance' in v_body) = 0 then
     raise exception 'guard: reserve_ai_budget no longer uses the shared allowance';
@@ -774,20 +840,31 @@ begin
   if position('32768' in v_body) = 0 then
     raise exception 'guard: reserve_ai_budget lost the per-request cap';
   end if;
+  if position('v_open_hold_cap constant integer := 3' in v_body) = 0
+     or position('if v_open_holds >= v_open_hold_cap then' in v_body) = 0 then
+    raise exception 'guard: reserve_ai_budget lost the 3 open-hold cap';
+  end if;
+  if position('v_min constant bigint := 1024' in v_body) = 0
+     or position('if v_reserved < v_min then' in v_body) = 0 then
+    raise exception 'guard: reserve_ai_budget lost the 1 024-token minimum';
+  end if;
   if position('pg_advisory_xact_lock' in v_body) = 0
      or position('ai_budget_user:' in v_body) = 0
      or position('ai_budget_pool:' in v_body) = 0 then
     raise exception 'guard: reserve_ai_budget lost its lock order';
   end if;
 
-  -- The settle: the scoped delete is the idempotency, then the member and pool
-  -- charges.
-  if to_regprocedure('public.settle_ai_budget(uuid, integer, integer)') is null then
-    raise exception 'guard: settle_ai_budget(uuid, integer, integer) is missing';
+  -- The settle: service_role only, the scoped delete is the idempotency, then
+  -- the member and pool charges.
+  if to_regprocedure('public.settle_ai_budget(uuid, integer, integer)') is not null then
+    raise exception 'guard: the client-callable settle_ai_budget(uuid, integer, integer) still exists';
+  end if;
+  if to_regprocedure('public.settle_ai_budget(uuid, uuid, integer, integer)') is null then
+    raise exception 'guard: settle_ai_budget(uuid, uuid, integer, integer) is missing';
   end if;
   select * into v_proc
   from pg_proc
-  where oid = 'public.settle_ai_budget(uuid, integer, integer)'::regprocedure;
+  where oid = 'public.settle_ai_budget(uuid, uuid, integer, integer)'::regprocedure;
   if not v_proc.prosecdef then
     raise exception 'guard: settle_ai_budget must be security definer';
   end if;
@@ -797,32 +874,38 @@ begin
     raise exception 'guard: settle_ai_budget must pin an empty search_path';
   end if;
   if not has_function_privilege(
-    'authenticated',
-    'public.settle_ai_budget(uuid, integer, integer)',
+    'service_role',
+    'public.settle_ai_budget(uuid, uuid, integer, integer)',
     'EXECUTE'
   ) then
-    raise exception 'guard: authenticated cannot execute settle_ai_budget';
+    raise exception 'guard: service_role cannot execute settle_ai_budget';
+  end if;
+  if has_function_privilege(
+    'authenticated',
+    'public.settle_ai_budget(uuid, uuid, integer, integer)',
+    'EXECUTE'
+  ) then
+    raise exception 'guard: authenticated must not execute settle_ai_budget';
   end if;
   if has_function_privilege(
     'anon',
-    'public.settle_ai_budget(uuid, integer, integer)',
+    'public.settle_ai_budget(uuid, uuid, integer, integer)',
     'EXECUTE'
   ) then
     raise exception 'guard: anon must not execute settle_ai_budget';
   end if;
-  if has_function_privilege(
-    'service_role',
-    'public.settle_ai_budget(uuid, integer, integer)',
-    'EXECUTE'
-  ) then
-    raise exception 'guard: service_role must not execute settle_ai_budget';
-  end if;
   v_body := regexp_replace(lower(v_proc.prosrc), '\s+', ' ', 'g');
-  if position('auth.uid()' in v_body) = 0 then
-    raise exception 'guard: settle_ai_budget does not derive the actor from auth.uid()';
+  if position('p_actor' in v_body) = 0 then
+    raise exception 'guard: settle_ai_budget has no explicit actor';
+  end if;
+  if position('requires an explicit actor' in v_body) = 0 then
+    raise exception 'guard: settle_ai_budget does not raise on a null actor';
+  end if;
+  if position('auth.uid()' in v_body) > 0 then
+    raise exception 'guard: settle_ai_budget still derives the actor from auth.uid()';
   end if;
   if position('delete from public.ai_token_reservations' in v_body) = 0
-     or position('hold.user_id = v_actor' in v_body) = 0 then
+     or position('hold.user_id = p_actor' in v_body) = 0 then
     raise exception 'guard: settle_ai_budget does not delete the hold scoped to the actor';
   end if;
   if position('on conflict (user_id, date) do update' in v_body) = 0 then
@@ -844,7 +927,8 @@ begin
     raise exception 'guard: reserve_ai_tokens(date,uuid,integer,integer,integer) is missing';
   end if;
 
-  -- The pre-stream read keeps its two arguments and adds the holds.
+  -- The pre-stream read keeps its two arguments, its authenticated grant and
+  -- the holds; it is the only client-callable function of the three.
   if to_regprocedure('public.seat_pool_token_usage(uuid)') is not null then
     raise exception 'guard: the one-argument seat_pool_token_usage overload still exists';
   end if;
@@ -857,9 +941,19 @@ begin
   if v_proc.pronargs <> 2 then
     raise exception 'guard: seat_pool_token_usage must take the org id and the billing mode';
   end if;
+  if not has_function_privilege(
+    'authenticated',
+    'public.seat_pool_token_usage(uuid, boolean)',
+    'EXECUTE'
+  ) then
+    raise exception 'guard: authenticated lost EXECUTE on seat_pool_token_usage';
+  end if;
   v_body := regexp_replace(lower(v_proc.prosrc), '\s+', ' ', 'g');
   if position('ai_budget_allowance' in v_body) = 0 then
     raise exception 'guard: seat_pool_token_usage no longer uses the shared allowance';
+  end if;
+  if position('ai_budget_allowance(v_actor' in v_body) = 0 then
+    raise exception 'guard: seat_pool_token_usage does not pass the authenticated actor';
   end if;
   if position('ai_token_reservations' in v_body) = 0
      or position('expires_at > now()' in v_body) = 0 then

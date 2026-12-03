@@ -393,7 +393,8 @@ the open holds** of streams in flight (#1712), and `daily_limit` is
 `p_livemode`, with `-1` unlimited. The billing-mode filter keeps a test-mode
 quantity from moving a live allowance. A caller with no seat in the org gets zero
 rows. The pool and the allowance come from `public.ai_budget_allowance`, the one
-derivation the reserve reads too.
+derivation the reserve reads too. Unlike the reserve and the settle, it stays
+executable by `authenticated`: reading your own licence is not a hold.
 
 `/api/v1/ai/chat` refuses with `USAGE_LIMIT_EXCEEDED` (429) when the member's own
 row **or** the licence aggregate reaches its limit. The gate runs before the
@@ -410,10 +411,14 @@ same headroom, so N members starting together could each charge a quota after
 being accepted just under the cap. A bounded stream therefore **reserves** its
 budget before the model call and **settles** the true usage after it.
 
-`public.reserve_ai_budget(p_org_id, p_livemode, p_limit)` is executable by
-`authenticated` only. It derives the actor from `auth.uid()` and the UTC day,
-takes advisory transaction locks on the member-day and then the pool-day, and
-holds the least of:
+`public.reserve_ai_budget(p_actor, p_org_id, p_livemode, p_limit)` is
+`service_role` only: `EXECUTE` is revoked from `public`, `anon` and
+`authenticated`, so a signed-in client cannot call it (directly, or through
+PostgREST) and park the pool's day. The route calls it on the service client and
+passes the authenticated user as `p_actor`; the function raises `28000` when it
+is null and derives the pool, quota and allowance from that actor's own
+membership and seat in `p_org_id`. It takes advisory transaction locks on the
+member-day and then the pool-day, and holds the least of:
 
 - the member's remaining: `p_limit − (member row + open member holds)`;
 - the licence's remaining: `daily_limit − (ledger + open pool holds)`;
@@ -425,20 +430,25 @@ of this member on this pool`;
 `-1` drops that term. The pool, quota, capacity and cap come from the database;
 `p_limit` is only the resolved per-member bound, so a caller can raise only its
 own member term. The function returns **zero rows** when nothing can be held, and
-the route maps that to `USAGE_LIMIT_EXCEEDED` without a ledger row. The hold
-expires 15 minutes after it is written: the stream timeout is 10 minutes, so a
-live stream cannot outlive its hold, and every read and reserve filters
+the route maps that to `USAGE_LIMIT_EXCEEDED` without a ledger row. Two further
+refusals keep a hold from being abused: a member has at most **3 open holds for
+the day** (a 4th returns zero rows), and a remainder below **1 024 tokens**
+returns zero rows instead of a hold the clamp would truncate. The hold expires 15
+minutes after it is written: the stream timeout is 10 minutes, so a live stream
+cannot outlive its hold, and every read and reserve filters
 `expires_at > now()`. A crashed stream leaves an inert row; the next settle by
 the same user deletes it. There is no sweeper.
 
-`public.settle_ai_budget(p_reservation_id, p_input_tokens, p_output_tokens)` is
-executable by `authenticated` only. It deletes the hold with
-`id = … and user_id = auth.uid() returning …` — a second settle, or another
+`public.settle_ai_budget(p_actor, p_reservation_id, p_input_tokens,
+p_output_tokens)` is `service_role` only for the same reason. It deletes the hold
+with `id = … and user_id = p_actor returning …` — a second settle, or another
 user's id, matches no row and charges nothing — and charges the clamped
 `input + output` to the member row and, when the hold has a pool, to that pool's
 ledger for the reservation's own day. The charge stops at the hold; the overrun
 is returned and logged, and the day's bound stays hard. A zero charge (an abort
-before any token) writes no ledger row.
+before any token) writes no ledger row. The route captures `ctx.userId` in the
+settle closure, so the settle names its actor rather than relying on the
+request's cookie client.
 
 The route clamps the model call to the hold: `maxOutputTokens` is
 `max(256, min(16 000, reserved − (8 192 + ceil(chars / 4))))`, and a per-step stop
@@ -496,8 +506,10 @@ refetches. Resolution itself is immediate.
   reserve then settle leaves the true usage, two concurrent reserves serialize
   and never pass the allowance, a third reserve is refused, a double settle and
   a foreign id charge nothing, a stale hold blocks nothing, an overrun clamps at
-  the hold, a member with a larger personal plan is refused on a spent pool, and
-  the seats page counts the hold.
+  the hold, a member with a larger personal plan is refused on a spent pool, the
+  seats page counts the hold, a member's fourth open hold is refused, a
+  remainder under 1 024 is refused, and a signed-in user's direct
+  `reserve_ai_budget` call fails `42501` (the RPCs are `service_role` only).
 - `__tests__/unit/services/limits.test.ts` — `getUsage` adds `pool` for a seated
   member and answers `null` outside an org and for an unseated member, and fails
   the read when the seat licence read fails; `reserveAiBudget` and

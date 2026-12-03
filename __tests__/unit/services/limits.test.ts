@@ -19,6 +19,19 @@ import {
 import { asJson } from '#test/helpers/json';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 import { asSupabaseClient } from '#test/helpers/supabase-double';
+import * as supabaseModule from '@studiq/server/lib/supabase/server';
+
+/**
+ * The reserve and the settle are `service_role` only (#1712), so their client is
+ * the service one, not the request's cookie client. `vi.hoisted` keeps the mock
+ * visible to the hoisted factory.
+ */
+const { createServiceClientMock } = vi.hoisted(() => ({
+  createServiceClientMock: vi.fn<() => unknown>(),
+}));
+vi.mock('@studiq/server/lib/supabase/service', () => ({
+  createServiceClient: () => createServiceClientMock(),
+}));
 
 /** A key outside the catalogue: the helpers must fail closed instead of trusting it. */
 function unlistedLimitKey(key: string): LimitKey {
@@ -63,6 +76,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
+    createServiceClientMock.mockReturnValue(mock);
   });
 
   describe('getEffectiveLimit', () => {
@@ -410,7 +424,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
   });
 
   describe('reserveAiBudget / settleAiBudget (#1712)', () => {
-    it('passes the org, the billing mode and the member limit, and maps the hold', async () => {
+    it('passes the actor, the org, the billing mode and the member limit on the service client', async () => {
       mock.rpc.mockResolvedValue({
         data: [{ reservation_id: 'res-1', reserved: 32_768 }],
         error: null,
@@ -422,12 +436,21 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
       );
 
       expect(reservation).toEqual({ reservationId: 'res-1', reserved: 32_768 });
+      // The RPC is service-role only (#1712): the request's cookie client
+      // cannot reach it, and the actor is the authenticated user.
+      expect(createServiceClientMock).toHaveBeenCalled();
+      expect(supabaseModule.createClient).not.toHaveBeenCalled();
       const [fn, args] = asJson<
-        [string, { p_org_id: string | null; p_livemode: boolean; p_limit: number }]
+        [string, { p_actor: string; p_org_id: string | null; p_livemode: boolean; p_limit: number }]
       >(mock.rpc.mock.calls[0]);
       expect(fn).toBe('reserve_ai_budget');
       // The test suite runs `PAYMENT_DRIVER=mock`, so the mode is test mode.
-      expect(args).toEqual({ p_org_id: 'org-1', p_livemode: false, p_limit: 200_000 });
+      expect(args).toEqual({
+        p_actor: 'user-1',
+        p_org_id: 'org-1',
+        p_livemode: false,
+        p_limit: 200_000,
+      });
     });
 
     it('passes a null org outside an org context', async () => {
@@ -460,7 +483,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
         error: null,
       });
 
-      const settlement = await settleAiBudget('res-1', 20_000, 10_000);
+      const settlement = await settleAiBudget('user-1', 'res-1', 20_000, 10_000);
 
       expect(settlement).toEqual({
         inputTotal: 20_000,
@@ -468,11 +491,23 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
         reserved: 32_768,
         overrun: 0,
       });
+      expect(createServiceClientMock).toHaveBeenCalled();
+      expect(supabaseModule.createClient).not.toHaveBeenCalled();
       const [fn, args] = asJson<
-        [string, { p_reservation_id: string; p_input_tokens: number; p_output_tokens: number }]
+        [
+          string,
+          {
+            p_actor: string;
+            p_reservation_id: string;
+            p_input_tokens: number;
+            p_output_tokens: number;
+          },
+        ]
       >(mock.rpc.mock.calls[0]);
       expect(fn).toBe('settle_ai_budget');
+      // The actor is the caller's argument, never `auth.uid()` of a client.
       expect(args).toEqual({
+        p_actor: 'user-1',
         p_reservation_id: 'res-1',
         p_input_tokens: 20_000,
         p_output_tokens: 10_000,
@@ -482,7 +517,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
     it('returns null when the settle matches no hold (already settled or foreign)', async () => {
       mock.rpc.mockResolvedValue({ data: [], error: null });
 
-      await expect(settleAiBudget('res-1', 1, 1)).resolves.toBeNull();
+      await expect(settleAiBudget('user-1', 'res-1', 1, 1)).resolves.toBeNull();
     });
 
     it('reports an overrun above the hold', async () => {
@@ -491,7 +526,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
         error: null,
       });
 
-      await expect(settleAiBudget('res-1', 30_000, 20_000)).resolves.toMatchObject({
+      await expect(settleAiBudget('user-1', 'res-1', 30_000, 20_000)).resolves.toMatchObject({
         reserved: 32_768,
         overrun: 17_232,
       });

@@ -2792,7 +2792,7 @@ export type Database = {
       admin_daily_stats: { Args: { p_days?: number }; Returns: Json };
       admin_platform_stats: { Args: Record<PropertyKey, never>; Returns: Json };
       ai_budget_allowance: {
-        Args: { p_livemode: boolean; p_org_id: string };
+        Args: { p_actor: string; p_livemode: boolean; p_org_id: string };
         Returns: {
           daily_limit: number;
           pool_id: string;
@@ -3068,7 +3068,12 @@ export type Database = {
         Returns: undefined;
       };
       reserve_ai_budget: {
-        Args: { p_limit: number; p_livemode: boolean; p_org_id: string | null };
+        Args: {
+          p_actor: string;
+          p_limit: number;
+          p_livemode: boolean;
+          p_org_id: string | null;
+        };
         Returns: {
           reservation_id: string;
           reserved: number;
@@ -3170,7 +3175,12 @@ export type Database = {
         Returns: string;
       };
       settle_ai_budget: {
-        Args: { p_input_tokens: number; p_output_tokens: number; p_reservation_id: string };
+        Args: {
+          p_actor: string;
+          p_input_tokens: number;
+          p_output_tokens: number;
+          p_reservation_id: string;
+        };
         Returns: {
           input_total: number;
           output_total: number;

@@ -155,17 +155,20 @@ async function runAgentChat(
   });
 
   let settled = false;
+  /** The authenticated caller, captured once: the settle is not the request's. */
+  const actorId = ctx.userId;
   /**
    * Release the hold at most once with the stream's true usage. The SQL delete
-   * is also scoped, so a second call charges nothing even across processes. A
-   * failure is logged and swallowed: the TTL releases the hold, and a failed
-   * write must not break a finished response.
+   * is also scoped to the actor, so a second call charges nothing even across
+   * processes. A failure is logged and swallowed: the TTL releases the hold, and
+   * a failed write must not break a finished response.
    */
   async function settleOnce(inputTokens: number, outputTokens: number): Promise<void> {
     if (!reservation || settled) return;
     settled = true;
     try {
       const settlement = await limitsResolver.settleAiBudget(
+        actorId,
         reservation.reservationId,
         inputTokens,
         outputTokens,

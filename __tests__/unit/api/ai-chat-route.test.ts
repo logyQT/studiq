@@ -325,9 +325,29 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
 
     // `onFinish` is awaited by the SDK before the stream closes, so the write
     // must already be committed when it settles (#379).
-    expect(settleAiBudgetMock.mock.calls).toEqual([['res-1', 42, 17]]);
+    expect(settleAiBudgetMock.mock.calls).toEqual([['user-1', 'res-1', 42, 17]]);
     // A reservation is settled, not charged a second time.
     expect(trackTokenUsageMock).not.toHaveBeenCalled();
+  });
+
+  it('captures the authenticated user for the settle, not the context it is read from', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    // The settle runs after the request context is gone (a detached usage
+    // promise, a client disconnect). It must name the actor it was built with:
+    // reading `ctx.userId` inside the closure would settle the wrong member.
+    mockCtx.userId = 'user-2';
+    await capturedOnFinish!({
+      steps: [],
+      totalUsage: { inputTokens: 3, outputTokens: 4 },
+      finishReason: 'stop',
+    });
+
+    expect(settleAiBudgetMock.mock.calls).toEqual([['user-1', 'res-1', 3, 4]]);
   });
 
   it('does not throw when totalUsage is missing from the finish result', async () => {
@@ -340,7 +360,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     await expect(
       capturedOnFinish!({ steps: [], finishReason: 'stop', text: 'ok' }),
     ).resolves.toBeUndefined();
-    expect(settleAiBudgetMock.mock.calls).toEqual([['res-1', 0, 0]]);
+    expect(settleAiBudgetMock.mock.calls).toEqual([['user-1', 'res-1', 0, 0]]);
   });
 
   it('swallows a failing settle so the finished stream is not broken', async () => {
@@ -448,7 +468,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     );
 
     await vi.waitFor(() => {
-      expect(settleAiBudgetMock.mock.calls).toEqual([['res-1', 0, 0]]);
+      expect(settleAiBudgetMock.mock.calls).toEqual([['user-1', 'res-1', 0, 0]]);
     });
     expect(trackTokenUsageMock).not.toHaveBeenCalled();
   });
@@ -462,7 +482,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     );
 
     await vi.waitFor(() => {
-      expect(settleAiBudgetMock.mock.calls).toEqual([['res-1', 5, 7]]);
+      expect(settleAiBudgetMock.mock.calls).toEqual([['user-1', 'res-1', 5, 7]]);
     });
 
     // A later `onFinish` with the same hold must not charge a second time.
@@ -485,7 +505,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     );
 
     expect(res.status).toBe(500);
-    expect(settleAiBudgetMock.mock.calls).toEqual([['res-1', 0, 0]]);
+    expect(settleAiBudgetMock.mock.calls).toEqual([['user-1', 'res-1', 0, 0]]);
   });
 });
 

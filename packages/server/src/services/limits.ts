@@ -4,6 +4,7 @@ import { warn } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
 import { getPaymentGateway } from '@studiq/server/lib/payment/payment-gateway.factory';
 import { createClient } from '@studiq/server/lib/supabase/server';
+import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { mapSupabaseError } from '@studiq/server/lib/supabase-errors';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { entitlementResolver } from '@studiq/server/services/entitlement.resolver';
@@ -272,18 +273,24 @@ export interface BudgetSettlement {
 /**
  * Hold the least of the member's remaining budget, the licence's remaining day,
  * the member's per-pool capacity and the per-request cap before a stream starts
- * (#1712). The pool, quota and cap are derived inside the function from the
- * caller's own seat; `limit` is only the resolved per-member bound.
+ * (#1712). The pool, quota, cap, hold cap and minimum are derived inside the
+ * function from the actor's own seat; `limit` is only the resolved per-member
+ * bound.
  *
  * `null` means nothing could be reserved: the caller is refused before the
  * stream and no ledger row is written.
+ *
+ * The function is `service_role` only and takes the actor explicitly, so this
+ * runs on the service client: a signed-in client cannot call it and park the
+ * pool's day (#1712).
  */
 export async function reserveAiBudget(
   ctx: RequestContext,
   limit: number,
 ): Promise<BudgetReservation | null> {
-  const supabase = await createClient();
+  const supabase = createServiceClient();
   const { data, error } = await supabase.rpc('reserve_ai_budget', {
+    p_actor: ctx.userId,
     p_org_id: ctx.activeOrgId,
     p_livemode: getPaymentGateway().livemode,
     p_limit: limit,
@@ -296,17 +303,24 @@ export async function reserveAiBudget(
 }
 
 /**
- * Settle a hold with the stream's true usage (#1712). The delete inside the
- * function is scoped to `auth.uid()`, so a second settle or another user's id
- * matches no row and charges nothing. `null` reports that no-op.
+ * Settle a hold with the stream's true usage (#1712). `actorId` is the user the
+ * route authenticated; the delete inside the function is scoped to it, so a
+ * second settle or another user's id matches no row and charges nothing. `null`
+ * reports that no-op.
+ *
+ * The function is `service_role` only, so this runs on the service client and
+ * passes the actor explicitly: the settle never depends on the request's cookie
+ * client.
  */
 export async function settleAiBudget(
+  actorId: string,
   reservationId: string,
   inputTokens: number,
   outputTokens: number,
 ): Promise<BudgetSettlement | null> {
-  const supabase = await createClient();
+  const supabase = createServiceClient();
   const { data, error } = await supabase.rpc('settle_ai_budget', {
+    p_actor: actorId,
     p_reservation_id: reservationId,
     p_input_tokens: inputTokens,
     p_output_tokens: outputTokens,
