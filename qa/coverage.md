@@ -4,7 +4,7 @@ Every case in `qa/cases/` mapped to the technique that should own it. This is th
 classification, not the scoreboard — what has actually shipped is tracked in `#926`
 (which owns the counts, so this file does not restate a snapshot that goes stale).
 
-- **200 cases**: 182 end-to-end, 10 API-level,
+- **201 cases**: 183 end-to-end, 10 API-level,
   8 manual-owned — four of them carry a partial spec, and all eight are listed
   with the reason automation cannot cover the whole case at the bottom.
 - First pass, generated from each case's front-matter and steps; a case that mixes UI and
@@ -25,13 +25,13 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | BIL       |      10 |      0 |      0 |      10 |
 | EDU       |      43 |      0 |      2 |      45 |
 | LIM       |       2 |      1 |      1 |       4 |
-| MGR       |      29 |      0 |      0 |      29 |
+| MGR       |      30 |      0 |      0 |      30 |
 | NFR       |       3 |      0 |      5 |       8 |
 | ONB       |      10 |      0 |      0 |      10 |
 | PUB       |       8 |      0 |      0 |       8 |
 | SEC       |       5 |      8 |      0 |      13 |
 | STU       |      52 |      1 |      0 |      53 |
-| **total** | **182** | **10** |  **8** | **200** |
+| **total** | **183** | **10** |  **8** | **201** |
 
 ## Cases
 
@@ -120,6 +120,7 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | MGR-02      | MGR  | P2   | e2e    |                                                                      |
 | MGR-03      | MGR  | P2   | e2e    |                                                                      |
 | MGR-ACC-01  | MGR  | P1   | e2e    |                                                                      |
+| MGR-AI-01   | MGR  | P1   | e2e    |                                                                      |
 | MGR-GRP-01  | MGR  | P1   | e2e    |                                                                      |
 | MGR-GRP-02  | MGR  | P2   | e2e    |                                                                      |
 | MGR-INV-01  | MGR  | P1   | e2e    |                                                                      |

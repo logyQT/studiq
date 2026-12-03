@@ -7,8 +7,8 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * STU-09 — Wygenerowanie i rozwiązanie quizu (student, `/app/study/quiz`).
  *
  * Case: open `/app/study/quiz`, start „Nowy quiz” with every subject, the three
- * question types and 5 questions, generate it, answer all five with „Poprzednie”
- * / „Następne”, then „Zakończ test”. Expected: the attempt opens at
+ * question types and 5 questions, generate it, answer all five with „Wstecz”
+ * / „Dalej”, then „Zakończ test”. Expected: the attempt opens at
  * `/app/study/session/quiz/<id>` with „Pytanie X z 5”; choice questions render
  * radios, true/false renders „Prawda” / „Fałsz”, an open question renders a text
  * field; the result screen shows the score and the attempt lands in
@@ -77,8 +77,8 @@ const COPY = {
   typeMcq: 'Wielokrotny wybór',
   typeTrueFalse: 'Prawda / Fałsz',
   typeOpen: 'Otwarta odpowiedź',
-  previous: 'Poprzednie',
-  next: 'Następne',
+  previous: 'Wstecz',
+  next: 'Dalej',
   submit: 'Zakończ test',
   reviewTitle: 'Wyniki testu',
   recentQuizzes: 'Ostatnie quizy',
@@ -414,10 +414,10 @@ test.describe('@case:STU-09 @area:STU @prio:P1 generate and answer a quiz', () =
     const wrongQuestionId = closed[0]?.id ?? '';
     const expectedScore = closed.length - 1;
 
-    // ── Steps 4–5: answer every question, „Poprzednie” / „Następne” ──────────
+    // ── Steps 4–5: answer every question, „Wstecz” / „Dalej” ──────────
     await expect(
       page.getByRole('button', { name: COPY.previous, exact: true }),
-      '„Poprzednie” is disabled on the first question',
+      '„Wstecz” is disabled on the first question',
     ).toBeDisabled();
 
     for (const [index, question] of attempt.questions.entries()) {

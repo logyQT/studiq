@@ -3,6 +3,14 @@
 import type { Flashcard } from '@studiq/server/models/flashcard.model';
 import type { Topic } from '@studiq/server/models/topic.model';
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   Button,
   Dialog,
   DialogContent,
@@ -23,11 +31,14 @@ import { useMarkdownEditor } from '@/hooks/use-markdown-editor';
 import { apiPost, apiPut } from '@/lib/api';
 import {
   type CardDialogState,
+  type CardDialogValues,
   type CardSaveMode,
   cardDialogAfterClose,
   cardDialogAfterFailedSave,
   cardDialogAfterSave,
+  cardDialogBaseline,
   cardDialogBeforeSave,
+  cardDialogIsDirty,
   cardDialogNotice,
   cardDialogStateForOpen,
   isSaveAndAddAnotherShortcut,
@@ -57,7 +68,13 @@ export function CreateCardDialog({
   const editorT = useTranslations('FlashcardEditorComponent');
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<CardDialogState>(() => cardDialogStateForOpen(null));
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const noticeRef = useRef<HTMLOutputElement>(null);
+  // What a close compares against. An edit starts at the loaded card; a save and add another
+  // moves it to the state that save left, so the cleared fields and kept topics lose nothing.
+  const baselineRef = useRef<CardDialogValues>(cardDialogBaseline(flashcard));
+  // Discard closes the editor too, so the confirm must not put focus back in a field that is going.
+  const discardRequested = useRef(false);
 
   const setFront = useCallback((value: string) => {
     setDraft((prev) => ({ ...prev, front: value }));
@@ -90,6 +107,8 @@ export function CreateCardDialog({
   useEffect(() => {
     if (open) {
       setDraft(cardDialogStateForOpen(flashcard));
+      baselineRef.current = cardDialogBaseline(flashcard);
+      setConfirmOpen(false);
     }
   }, [open, flashcard]);
 
@@ -162,6 +181,7 @@ export function CreateCardDialog({
     }
 
     setDraft(after.state);
+    baselineRef.current = after.state;
     // The cleared value reaches the textarea after this frame; focusing before it would keep the
     // old value's selection.
     requestAnimationFrame(() => frontRef.current?.focus());
@@ -173,19 +193,35 @@ export function CreateCardDialog({
     void persist('stay');
   }
 
-  function handleOpenChange(nextOpen: boolean) {
-    if (!nextOpen) {
-      if (isSaving) return;
-      closeDialog(draft);
+  function requestClose() {
+    // A save in flight keeps the close refused: the dialog must stay until the write answers.
+    if (isSaving) return;
+    if (cardDialogIsDirty(baselineRef.current, draft)) {
+      discardRequested.current = false;
+      setConfirmOpen(true);
       return;
     }
-    onOpenChange(nextOpen);
+    closeDialog(draft);
+  }
+
+  function discardDraft() {
+    discardRequested.current = true;
+    setConfirmOpen(false);
+    closeDialog(draft);
+  }
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (nextOpen) {
+      onOpenChange(nextOpen);
+      return;
+    }
+    requestClose();
   }
 
   const topicOptions = topics.map((topic) => ({ label: topic.name, value: topic.id }));
   const notice = cardDialogNotice(draft);
 
-  return (
+  const editor = (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-6xl sm:max-w-6xl max-h-[85vh] flex flex-col">
         <DialogHeader>
@@ -256,8 +292,8 @@ export function CreateCardDialog({
 
             <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 pt-2 border-t sticky bottom-0 bg-background">
               {/* The live region stays mounted so each save is announced, not only the first.
-                  `<output>` carries the status role itself; an explicit `role="status"` fails
-                  `jsx-a11y/prefer-tag-over-role`. */}
+                `<output>` carries the status role itself; an explicit `role="status"` fails
+                `jsx-a11y/prefer-tag-over-role`. */}
               {!isEdit && (
                 <output
                   ref={noticeRef}
@@ -323,5 +359,32 @@ export function CreateCardDialog({
         </div>
       </DialogContent>
     </Dialog>
+  );
+
+  return (
+    <>
+      {editor}
+
+      {/* Sibling of the Dialog, so its focus trap never competes with the editor's. */}
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            // Radix restores focus to the trigger, and there is none: return it to the editor.
+            event.preventDefault();
+            if (discardRequested.current) return;
+            frontRef.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('unsaved_changes_title')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('unsaved_changes_desc')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('keep_editing')}</AlertDialogCancel>
+            <AlertDialogAction onClick={discardDraft}>{t('discard_changes')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }

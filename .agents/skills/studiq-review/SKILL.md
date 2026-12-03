@@ -1,6 +1,6 @@
 ---
 name: studiq-review
-description: 'Review a StudiQ pull request, branch, or local diff by verifying its claims in code, docs and the running app. Use when asked to review a PR, review a branch, or do a code review — triggers on "review PR", "review #<n>", "review branch", "code review", "is this PR ready to merge", "verify this PR", "review my changes". Spawns a mandatory QA subagent for user-visible behaviour and never approves on green CI alone.'
+description: 'Review a StudiQ pull request, branch, or local diff by verifying its claims in code, docs and the running app. Use when asked to review a PR, review a branch, or do a code review — triggers on "review PR", "review #<n>", "review branch", "code review", "is this PR ready to merge", "verify this PR", "review my changes". Several PRs, or a request to coordinate reviewing, go through studiq-orchestrator §3.0; this skill is the per-PR method it dispatches. Spawns a mandatory QA subagent for user-visible behaviour and never approves on green CI alone.'
 ---
 
 # StudiQ PR review
@@ -10,10 +10,54 @@ the docs, and the running app. `lint`/`typecheck`/tests are supporting evidence,
 never proof. Absent from `skills-lock.json`; edit it like any repo file.
 `.agents/skills/studiq-qa/SKILL.md` is the QA worker's companion.
 
+## Orchestration (read this first when you coordinate)
+
+A **reviewer** owns one PR. A **QA worker** owns one PR. A **coordinator** owns
+the dispatch and the gates. These are different sessions, and the boundaries are
+not optional.
+
+- **One PR per subagent. Never two.** Two heads mean two worktrees, two
+  environments, two claim tables and two evidence sets in one context. The
+  second PR gets less attention, and a claim from one leaks into the other. This
+  has been observed: a worker given two unrelated PRs ran one locale and one
+  viewport for both, then reported PASS.
+- **Reviewer first, QA second.** The reviewer turns the PR into `C1..Cn` and
+  reads the code. Only then does it dispatch the QA worker with that table. A QA
+  worker started before a claim table exists can only smoke-test the app.
+- **The reviewer dispatches its own QA worker** (`subagent`, `agent: general`)
+  and waits for the handoff. The reviewer must not run the QA itself. If the
+  reviewer session has no `subagent` tool, it returns its claim table to the
+  coordinator, which dispatches QA with that table; the order (claims before QA)
+  still holds and QA never starts before the table exists.
+- **Who posts.** The reviewer posts its own review with `gh pr review` once the
+  QA table is back, then adds one evidence comment. A coordinator must not
+  rewrite or post review text it did not verify. For an external PR or a
+  `size/XL`/sensitive PR, the coordinator assembles the one consolidated review
+  from the reviewer artifact (§3.3 of the orchestrator) and adds no finding.
+- **Screenshots are uploaded once**, by the QA worker, in its one
+  verdict-neutral evidence comment (`.agents/skills/studiq-qa/SKILL.md`); the
+  reviewer cites the URLs. A local path alone is not evidence.
+- **A coordinator does not review.** If you were asked to coordinate more than
+  one PR, do not open the diffs, read the source or form findings. Your reads are
+  PR metadata (state, checks, size label, verdict) and each reviewer's verdict
+  digest (claim IDs with PASS/FAIL/BLOCKED), not the code behind it. Dispatch the
+  review wave in `.agents/skills/studiq-orchestrator/SKILL.md` §3.0.
+- **One worktree and one environment per PR.** The reviewer stays read-only; the
+  QA worker owns the worktree and brings the app up itself. Never share a
+  checkout, a stack or an app port between PRs.
+
+A single-PR run by a reviewer (the common case) follows the same order:
+claims → code/docs → QA → verdict.
+
 ## When to use
 
 Trigger phrases: "review PR 1234", "review this branch", "code review", "is this
 ready to merge". Do **not** use it for read-only exploration of `main` with no diff.
+
+For more than one PR, or a request to "coordinate reviewing" several PRs, the
+coordinator loads `.agents/skills/studiq-orchestrator/SKILL.md` §3.0 and
+dispatches one reviewer per PR; this skill is the per-PR method each reviewer
+follows. Do not review the wave yourself.
 
 ## Rules (non-negotiable)
 
@@ -25,13 +69,14 @@ ready to merge". Do **not** use it for read-only exploration of `main` with no d
 3. **A QA subagent is mandatory for every user-visible claim.** No QA run → no
    approval. If the environment cannot run, say `BLOCKED` and stop.
 4. **Do not fix code, push commits, or open PRs during review** unless the user
-   explicitly asks for fixes. This skill is report-only; the one write it makes to
-   GitHub is uploading evidence (`gh pr comment --attach`) for the review body.
+   explicitly asks for fixes. This skill is report-only; it makes two GitHub
+   writes: the review (`gh pr review`) and one evidence comment
+   (`gh pr comment --attach`).
 5. **Every finding carries evidence**: `file:line`, a repro command/step, and a
    screenshot, network entry (`x-trace-id`) or Grafana trace. Screenshots must be
-   **uploaded, not named**: attach them to the review with
-   `gh pr comment <n> --attach "<path>#<alt text>"` and cite the resulting URL — a
-   filename or local path is not evidence. The same holds for an appendix:
+   **uploaded, not named**: cite the URL from the QA worker's evidence comment,
+   or attach them once yourself when it could not — a filename or local path is
+   not evidence. The same holds for an appendix:
    there is no "local evidence" section, and `/workspaces/…` or another absolute
    path is noise on a pull request — run
    `bun scripts/check-public-text.ts --file <body>` before you post the review.
@@ -56,6 +101,10 @@ git fetch origin pull/<n>/head
 git checkout -B review/pr-<n> FETCH_HEAD
 git log --oneline origin/main..HEAD
 ```
+
+This worktree belongs to the QA worker; the reviewer stays read-only. It is also
+fine to `git worktree add --detach` at the fetched head. `git fetch origin
+pull/<n>/head` works for a fork.
 
 For a stack, read each PR against its own base (`gh pr diff <n>` is relative to
 that base, so a "+" line may already be on `main`; see `AGENTS.md`).
@@ -121,10 +170,11 @@ user-visible claim into `PASS`.
 ## Step 4 — Spawn the QA worker (mandatory)
 
 Spawn a subagent with OpenCode's `subagent` tool (**`agent: general`**) and paste
-the handoff below with every `<...>` filled. Bring the app up in that worktree
-first (`bun run env:ensure --profile web`; the `qa` profile seeds per-case
-tenants for the QA suite, not the manual `@dev.local` accounts). The worker reads
-and follows `.agents/skills/studiq-qa/SKILL.md` before touching the app. Give it the worktree, `APP_URL` from
+the handoff below with every `<...>` filled. The QA worker brings the app up in
+its own worktree (`bun run env:ensure --profile web`; the `qa` profile seeds
+per-case tenants for the QA suite, not the manual `@dev.local` accounts); the
+reviewer does not start a stack. The worker reads and follows
+`.agents/skills/studiq-qa/SKILL.md` before touching the app. Give it the worktree, `APP_URL` from
 `env:status --json`, and the seeded accounts; it clicks through the feature and
 its edge cases, it does not just run tests. If subagents are unavailable, mark
 every user-visible claim `BLOCKED` and do not approve.
@@ -159,10 +209,10 @@ happy path, one alternate path and one negative.
 
 ## Evidence (required per claim)
 
-- Screenshot(s) **uploaded** (URL from `gh pr comment --attach`); state which step
-  each proves and how the environment was reached (`env:status --json`, commit).
-  Return the local paths to the reviewer so it can attach them; never report only
-  a filename.
+- Screenshot(s) **uploaded**: one verdict-neutral `gh pr comment --attach` per
+  worker, per `.agents/skills/studiq-qa/SKILL.md`; put the comment or asset URL
+  in `evidence`. State which step each proves and how the environment was reached
+  (`env:status --json`, commit). A local path alone is not evidence.
 - Failed request plus console errors: method, URL, status, body, `x-trace-id`.
 - Failure root cause from Grafana: span name, `error.code`, `db.error.*`, log line.
 
@@ -192,7 +242,7 @@ bun run lint                      # whole-repo lint (no typecheck)
 bun run typecheck:all             # root + web + packages
 bun run test:unit                 # mocked; proves nothing about the app
 bun run pr:size                   # budget, see below
-bun run env:ensure --profile web  # stack + build + serve for the QA run
+bun run env:ensure --profile web  # QA worker, in its own worktree; the reviewer starts no stack
 bun run env:status --json         # APP_URL, stackId, health — the agent contract
 ```
 
@@ -275,10 +325,11 @@ Uploaded screenshot URLs (not local filenames), `x-trace-id`s, spans, commands r
 ```
 
 Post with `gh pr review <n> --comment|--request-changes --body-file <file>` (write
-the body to `/tmp/opencode/review-<n>.md` first), then attach the screenshots that
-prove each finding with `gh pr comment <n> --attach "<path>#<alt text>"` and list
-the uploaded URLs in the evidence index. An image that appears only as a filename
-is not evidence. Approve only when every
+the body to `/tmp/opencode/review-<n>.md` first), then cite the URLs the QA
+worker uploaded in its one evidence comment. Attach a screenshot yourself only
+when the QA worker could not, and then once, with
+`gh pr comment <n> --attach "<path>#<alt text>"`. An image that appears only as a
+filename is not evidence. Approve only when every
 user-visible claim is `PASS` with real-world evidence, no `critical`/`high`
 finding is open, and nothing that matters is `BLOCKED`. "CI is green" is not a
 reason; an approval without a QA run is never allowed.

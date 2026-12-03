@@ -16,7 +16,7 @@ Oczekująca kartkówka z pytaniami MCQ, P/F i otwartym.
 1. Kliknij „Rozpocznij kartkówkę”.
 2. Odpowiedz na pytania zamknięte i wpisz tekst w pytaniu otwartym („Wpisz swoją odpowiedź…”).
 3. Dla otwartego dodaj zdjęcie przyciskiem „Prześlij zdjęcie”.
-4. Użyj „Poprzednie”/„Następne”, na końcu „Wyślij” i potwierdź w oknie „Wysłać odpowiedzi?”.
+4. Użyj „Wstecz”/„Dalej”, na końcu „Wyślij” i potwierdź w oknie „Wysłać odpowiedzi?”.
 
 ## Expected result
 
@@ -62,11 +62,11 @@ case's own tenant and never the legacy accounts.
   `/app/assignments/<id>/take?attemptId=<uuid>` (no `deadline` parameter when the
   assignment has none). The breadcrumb reads „Rozwiązywanie kartkówki”, the header shows
   the position „1 / 3”, the question text, the options as radio rows and the buttons
-  „Poprzednie” (disabled on the first question) / „Następne”.
+  „Wstecz” (disabled on the first question) / „Dalej”.
 - Question order and option order are shuffled (`shuffleQuestions` / `shuffleAnswers`
   default on), so the walk answers each question by its content, not by position.
-- Clicking an option label selects its radio; going „Następne” and back with
-  „Poprzednie” keeps the selected radio, and the open question keeps the typed text.
+- Clicking an option label selects its radio; going „Dalej” and back with
+  „Wstecz” keeps the selected radio, and the open question keeps the typed text.
 - The open question renders the textarea with placeholder „Wpisz swoją odpowiedź...”,
   the label „Prześlij zdjęcie (opcjonalnie)”, the button **„Prześlij zdjęcie”**, then
   the button label becomes **„Przesyłanie...”** while the upload request is in flight;
@@ -94,7 +94,7 @@ case's own tenant and never the legacy accounts.
   answers with `selected_answer_id` / `text_answer`; `GET /api/v1/assignments` reports
   `attempts_used: 1` and the completed attempt with `score: 2`.
 - The case's copy is matched: „Rozpocznij kartkówkę”, „Wpisz swoją odpowiedź...”,
-  „Prześlij zdjęcie”, „Przesyłanie...”, „Poprzednie”, „Następne”, „Wyślij”,
+  „Prześlij zdjęcie”, „Przesyłanie...”, „Wstecz”, „Dalej”, „Wyślij”,
   „Ukończono”.
 
 ## Slice 3 update (#1171 — review at close)

@@ -249,10 +249,8 @@ test.describe('@case:EDU-ASG-07 @area:EDU @prio:P2 assignment results', () => {
     // The header offers the same destination under the case's other label; the
     // sidebar's „Wyniki” points at the stats page, so pin the href and the label.
     await expect(
-      page.locator(`a[href="${resultsPath}"]`).filter({
-        has: page.getByRole('button', { name: COPY.resultsTitle, exact: true }),
-      }),
-    ).toHaveCount(1);
+      page.getByRole('main').getByRole('link', { name: COPY.resultsTitle, exact: true }),
+    ).toHaveAttribute('href', resultsPath);
 
     const viewResults = page.getByRole('link', { name: COPY.viewResults, exact: true });
     await expect(viewResults).toHaveAttribute('href', resultsPath);

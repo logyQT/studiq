@@ -108,6 +108,38 @@ export function cardDialogAfterClose(state: CardDialogState): {
   return { state: cardDialogStateForOpen(null), refreshDeck: state.savedCount > 0 };
 }
 
+/** The values a close can lose: both sides and the selected topics. */
+export type CardDialogValues = Pick<CardDialogState, 'front' | 'back' | 'topicIds'>;
+
+/**
+ * The values a close request compares against.
+ *
+ * A new card starts blank; an edit starts at the loaded card, so opening a card and closing it
+ * untouched is not a close with unsaved work.
+ */
+export function cardDialogBaseline(
+  flashcard: Pick<Flashcard, 'front' | 'back' | 'flashcard_topic_assignments'> | null | undefined,
+): CardDialogValues {
+  const { front, back, topicIds } = cardDialogStateForOpen(flashcard);
+  return { front, back, topicIds };
+}
+
+/** Whether a close request would lose work: either side or the topic selection differs. */
+export function cardDialogIsDirty(initial: CardDialogValues, draft: CardDialogValues): boolean {
+  return (
+    initial.front !== draft.front ||
+    initial.back !== draft.back ||
+    !sameTopicIds(initial.topicIds, draft.topicIds)
+  );
+}
+
+/** The same topics in another order are the same selection, not new work. */
+function sameTopicIds(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const selected = new Set(a);
+  return b.every((id) => selected.has(id));
+}
+
 /**
  * Ctrl/Cmd+Enter saves and stays. Plain `Enter` must remain a newline: both fields hold multi-line
  * Markdown, and a back field that saved on `Enter` could not hold a list.

@@ -12,9 +12,9 @@ const TEXT_CLASS =
   'inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground';
 
 /**
- * The icon spacing each shape already renders. The ghost button pads its icon by
- * 8px on top of its own gap, so keeping that padding stops the stats screens
- * from shifting when they move to this component.
+ * The icon spacing each shape already renders. The ghost button sets an 8px
+ * margin on its icon on top of its own gap, so keeping that margin stops the
+ * stats screens from shifting when they move to this component.
  */
 const ICON_CLASS = {
   text: 'size-4',

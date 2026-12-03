@@ -27,10 +27,10 @@ export function PlanLockedCard({
   const router = useRouter();
 
   return (
-    <div className="flex flex-col gap-3 rounded-md border border-dashed bg-muted/40 p-4 sm:flex-row sm:items-center sm:justify-between">
-      <div className="flex items-start gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-dashed bg-muted/40 p-4">
+      <div className="flex min-w-0 grow basis-52 items-start gap-2">
         <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-        <div>
+        <div className="min-w-0">
           <p className="text-sm font-medium">{title}</p>
           <p className="text-sm text-muted-foreground">{description}</p>
         </div>

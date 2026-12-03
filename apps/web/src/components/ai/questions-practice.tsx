@@ -74,8 +74,6 @@ export function QuestionsPractice({ questions, onBackToReview }: QuestionsPracti
             ? t('questions_practice_finished')
             : tTaking('question_of', { current: player.index + 1, total: quiz.length }),
           typeLabel,
-          previous: tTaking('previous'),
-          next: tTaking('next'),
           submit: tTaking('submit'),
           submitting: tTaking('submitting'),
           answerPlaceholder: tTaking('answer_placeholder'),
