@@ -1615,14 +1615,16 @@ describe('reserve_ai_tokens', () => {
         expect(await poolTokens(poolA)).toBe(0);
       });
 
-      it('refuses a hold below the prompt estimate plus the floor (#1712 F3)', async () => {
+      it('refuses the 300 051-character estimate above the cap with the prompt refusal (#1712 F3)', async () => {
         await resetDay();
 
         // The attack prompt: 300 051 ASCII characters estimate 8 192 + ceil(300 051 / 4)
         // = 83 205, above the 32 768 cap, so no hold can bound the request.
         const oversized = await reserveBudget(service, userId, orgA, 100_000, 83_205);
-        expect(oversized.error).toBeNull();
-        expect(oversized.data).toEqual([]);
+        // The cap is not a spent budget: the caller can shorten the message, so
+        // the refusal is the prompt error the route maps to 422, not zero rows.
+        expect(oversized.error?.code).toBe('P0002');
+        expect(oversized.data).toBeNull();
         expect(await poolTokens(poolA)).toBe(0);
         expect(await userTotal(userId)).toBe(0);
         expect((await poolGate(session, orgA))?.used).toBe(0);
@@ -1632,6 +1634,42 @@ describe('reserve_ai_tokens', () => {
         const normal = await reserveBudget(service, userId, orgA, 100_000, 8_193);
         expect(normal.error).toBeNull();
         expect(heldRow(normal, 'reservation').reserved).toBe(32_768);
+      });
+
+      it('refuses a prompt above the remaining budget with the prompt refusal, not zero rows (#1712 F3)', async () => {
+        await resetDay();
+        // A 1-seat Lite day with 5 000 left. A 4 000-character prompt (a 9 192
+        // estimate) fits the cap but not the day: the reserve must say the
+        // prompt does not fit, because the user can shorten it.
+        await db`insert into public.seat_pool_daily_activity (pool_id, date, tokens)
+                 values (${poolA}, ${day}::date, 95000)`;
+
+        const refused = await reserveBudget(service, userId, orgA, 100_000, 9_192);
+        expect(refused.error?.code).toBe('P0002');
+        expect(refused.data).toBeNull();
+        // A refused reservation writes no hold and no ledger row.
+        const holds = await db<Array<{ count: number }>>`
+          select count(*)::int as count
+          from public.ai_token_reservations
+          where user_id = ${userId} and day = ${day}::date
+        `;
+        expect(holds[0]?.count).toBe(0);
+        expect(await poolTokens(poolA)).toBe(95_000);
+        expect(await userTotal(userId)).toBe(0);
+        expect((await poolGate(session, orgA))?.used).toBe(95_000);
+
+        // A spent day is a different answer: a short prompt with nothing left is
+        // refused with zero rows, which the route maps to 429. Shortening the
+        // message would not help, so it must not borrow the prompt refusal.
+        await resetDay();
+        await db`insert into public.seat_pool_daily_activity (pool_id, date, tokens)
+                 values (${poolA}, ${day}::date, 100000)`;
+
+        const spent = await reserveBudget(service, userId, orgA, 100_000, 8_192);
+        expect(spent.error).toBeNull();
+        expect(spent.data).toEqual([]);
+        expect(await poolTokens(poolA)).toBe(100_000);
+        expect(await userTotal(userId)).toBe(0);
       });
 
       it('caps a member at three open holds and refuses the fourth', async () => {

@@ -144,8 +144,15 @@ grant execute on function public.reserve_ai_tokens(uuid, uuid, integer, integer,
 -- new argument and one new refusal. `p_prompt_tokens` is the route's estimate
 -- (the fixed reserve plus ASCII at four characters per token and one token per
 -- non-ASCII character). The 32 768 cap now bounds prompt plus answer, and a hold
--- smaller than `p_prompt_tokens + 256` returns zero rows, so the route is
--- refused instead of sending a prompt the charge cannot cover.
+-- smaller than `p_prompt_tokens + 256` raises `P0002`, so the route is refused
+-- instead of sending a prompt the charge cannot cover.
+--
+-- The prompt refusal is an error, not zero rows: a spent budget and a prompt too
+-- large for the remaining budget are different answers to the caller (#1712 F3).
+-- Zero rows stay the budget refusal (the 3-open-hold cap and a remainder under
+-- the 1 024-token minimum); the route answers that with
+-- `USAGE_LIMIT_EXCEEDED` (429). `P0002` means the prompt does not fit the
+-- remaining budget, and the route answers `AI_REQUEST_TOO_LARGE` (422).
 -- ==========================================================
 drop function if exists public.reserve_ai_budget(uuid, uuid, boolean, integer);
 
@@ -302,9 +309,12 @@ begin
 
   -- The hold must pay for the prompt and the smallest answer (#1712 F3). A
   -- smaller hold would send a prompt the charge cannot cover, so the route is
-  -- refused rather than under-charged.
+  -- refused rather than under-charged. This is the one refusal the caller can
+  -- answer by shortening the message, so it is an error the route maps to 422,
+  -- never the zero rows of a spent budget.
   if v_prompt + v_min_output > v_reserved then
-    return;
+    raise exception 'reserve_ai_budget: the prompt does not fit the remaining budget'
+      using errcode = 'P0002';
   end if;
 
   insert into public.ai_token_reservations
@@ -469,6 +479,12 @@ begin
   if position('v_min_output constant integer := 256' in v_body) = 0
      or position('if v_prompt + v_min_output > v_reserved then' in v_body) = 0 then
     raise exception 'guard: reserve_ai_budget does not refuse a hold below the prompt plus the floor';
+  end if;
+  -- The prompt refusal is distinct from a spent budget: an error the route maps
+  -- to 422, never the zero rows of a refusal the caller cannot shorten (#1712 F3).
+  if position('the prompt does not fit the remaining budget' in v_body) = 0
+     or position('errcode = ''p0002''' in v_body) = 0 then
+    raise exception 'guard: reserve_ai_budget does not raise P0002 for a prompt above the remaining budget';
   end if;
   if position('32768' in v_body) = 0 then
     raise exception 'guard: reserve_ai_budget lost the per-request cap';

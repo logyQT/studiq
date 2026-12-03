@@ -13,7 +13,11 @@ export const REQUEST_TOKEN_CAP = 32_768;
  */
 export const OUTPUT_TOKEN_CEILING = 16_000;
 
-/** A stream with a small remaining budget gets a short answer, not a refusal. */
+/**
+ * The smallest answer the clamp can produce. A hold must pay for the prompt
+ * plus this floor; one that cannot is refused, never shrunk to a 256-token
+ * answer.
+ */
 export const OUTPUT_TOKEN_FLOOR = 256;
 
 /**

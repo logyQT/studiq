@@ -1,4 +1,5 @@
 import { AccountType, type LimitKey, type RequestContext } from '@studiq/authz';
+import { AppError } from '@studiq/server/lib/errors';
 import {
   AI_TOKENS_LIMIT_KEY,
   checkLimit,
@@ -483,6 +484,27 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
       mock.rpc.mockResolvedValue({ data: [], error: null });
 
       await expect(reserveAiBudget(freshCtx(), 0, 8_192)).resolves.toBeNull();
+    });
+
+    it('maps the prompt refusal to 422, never the spent-budget 429 (#1712 F3)', async () => {
+      // The reserve raises `P0002` when the prompt does not fit the remaining
+      // budget; zero rows stay the spent-budget answer. A caller can shorten the
+      // message, so this refusal must not read as "the limit is reached".
+      mock.rpc.mockResolvedValue({
+        data: null,
+        error: {
+          code: 'P0002',
+          message: 'reserve_ai_budget: the prompt does not fit the remaining budget',
+        },
+      });
+
+      const attempt = reserveAiBudget(freshCtx(), 5_000, 8_192).catch((thrown: unknown) => thrown);
+
+      const error = await attempt;
+      expect(error).toBeInstanceOf(AppError);
+      if (!(error instanceof AppError)) return;
+      expect(error.code).toBe('AI_REQUEST_TOO_LARGE');
+      expect(error.statusCode).toBe(422);
     });
 
     it('maps a database error through the Supabase error mapper', async () => {

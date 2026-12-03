@@ -23,7 +23,7 @@ export const APP_ERRORS = {
   EXPOSURE_ACK_REQUIRED: { code: 'ERROR_EXPOSURE_ACK_REQUIRED', status: 409 },
   PAYLOAD_TOO_LARGE: { code: 'ERROR_PAYLOAD_TOO_LARGE', status: 413 },
   UNPROCESSABLE_ENTITY: { code: 'ERROR_UNPROCESSABLE_ENTITY', status: 422 },
-  /** The request's prompt cannot fit any reservation, so no hold could bound it (#1712). */
+  /** The prompt is larger than the 32 768 cap or than the remaining daily budget (#1712). */
   AI_REQUEST_TOO_LARGE: { code: 'ERROR_AI_REQUEST_TOO_LARGE', status: 422 },
   /** A retired or deleted question was offered to a new assessment binding (#1171, #1185). */
   QUESTION_NOT_OPEN: { code: 'ERROR_QUESTION_NOT_OPEN', status: 422 },

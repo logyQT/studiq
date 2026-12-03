@@ -275,6 +275,14 @@ export interface BudgetSettlement {
 }
 
 /**
+ * The SQLSTATE `reserve_ai_budget` raises when the prompt does not fit the
+ * remaining budget. It is the one refusal the caller can answer by shortening
+ * the message, so it maps to `AI_REQUEST_TOO_LARGE` (422); the zero-row refusals
+ * stay `USAGE_LIMIT_EXCEEDED` (429) (#1712 F3).
+ */
+const PROMPT_REFUSAL_SQLSTATE = 'P0002';
+
+/**
  * Hold the least of the member's remaining budget, the licence's remaining day,
  * the member's per-pool capacity and the per-request cap before a stream starts
  * (#1712). The pool, quota, cap, hold cap and minimum are derived inside the
@@ -286,8 +294,11 @@ export interface BudgetSettlement {
  * existing hold always bounds the prompt and the answer together and the
  * provider spend tracks the charge (#1712 F3).
  *
- * `null` means nothing could be reserved: the caller is refused before the
- * stream and no ledger row is written.
+ * `null` means nothing could be reserved because the budget is spent: the caller
+ * is refused before the stream and no ledger row is written. A prompt the
+ * remaining budget cannot pay for throws `AI_REQUEST_TOO_LARGE` instead, because
+ * that refusal carries a different answer: shorten the message, do not wait for
+ * tomorrow.
  *
  * The function is `service_role` only and takes the actor explicitly, so this
  * runs on the service client: a signed-in client cannot call it and park the
@@ -306,7 +317,10 @@ export async function reserveAiBudget(
     p_limit: limit,
     p_prompt_tokens: promptTokens,
   });
-  if (error) mapSupabaseError(error);
+  if (error) {
+    if (error.code === PROMPT_REFUSAL_SQLSTATE) throw new AppError('AI_REQUEST_TOO_LARGE');
+    mapSupabaseError(error);
+  }
 
   const row = dbRows(data)[0];
   if (!row) return null;

@@ -433,11 +433,13 @@ of this member on this pool`;
 
 `-1` drops that term. The pool, quota, capacity and cap come from the database;
 `p_limit` is only the resolved per-member bound, so a caller can raise only its
-own member term. The function returns **zero rows** when nothing can be held, and
-the route maps that to `USAGE_LIMIT_EXCEEDED` without a ledger row. Two further
-refusals keep a hold from being abused: a member has at most **3 open holds for
-the day** (a 4th returns zero rows), and a remainder below **1 024 tokens**
-returns zero rows instead of a hold the clamp would truncate. The hold expires 15
+own member term. The function returns **zero rows** when the budget is spent, and
+the route maps that to `USAGE_LIMIT_EXCEEDED` (429) without a ledger row. Two
+further refusals keep a hold from being abused: a member has at most **3 open
+holds for the day** (a 4th returns zero rows), and a remainder below **1 024
+tokens** returns zero rows instead of a hold the clamp would truncate. A prompt
+that does not fit the remaining budget is not a spent budget, so it raises
+`P0002` instead (below); that case is `422 AI_REQUEST_TOO_LARGE`, not 429. The hold expires 15
 minutes after it is written: the stream timeout is 10 minutes, so a live stream
 cannot outlive its hold, and every read and reserve filters
 `expires_at > now()`. A crashed stream leaves an inert row; the next settle by
@@ -448,14 +450,26 @@ the same user deletes it. There is no sweeper.
 per token, and one token per non-ASCII character (Polish diacritics, CJK, emoji).
 A non-text part costs 1 000 tokens. The estimate is deliberately an upper bound:
 an under-estimate would be provider spend the ledger never sees. The function
-raises `22023` when the estimate is missing and returns zero rows when
-`p_prompt_tokens + 256 > reserved`, so an existing hold always pays for the
-prompt plus the 256-token output floor. The route refuses an estimate that cannot
-fit the 32 768 cap **before** the reserve with `422 AI_REQUEST_TOO_LARGE`
-(`ERROR_AI_REQUEST_TOO_LARGE`): the request is too large for the remaining
-budget, not a spent limit, so the copy says the message is too large. The refusal
-writes no ledger row and calls no model. The effective prompt ceiling is about
-97 800 ASCII characters per request.
+raises `22023` when the estimate is missing. A prompt the remaining budget cannot
+pay for raises `P0002`: `p_prompt_tokens + 256 > reserved`, where `reserved`
+already nets off the member's open holds and the per-member quota. An existing
+hold therefore always pays for the prompt plus the 256-token output floor.
+
+**A request that is too large answers `422 AI_REQUEST_TOO_LARGE`
+(`ERROR_AI_REQUEST_TOO_LARGE`), not 429.** Two cases reach it, and both write no
+ledger row and call no model:
+
+- the estimate cannot fit the 32 768 cap, refused **before** the reserve;
+- the estimate fits the cap but not the remaining member or pool budget, refused
+  **by** the reserve as `P0002`.
+
+The message is larger than what is left, so the copy says the message is too
+large; the user can shorten it and send it again. A budget that is **spent** — the
+pool day or the member's day is at its limit, the member holds 3 streams already,
+or the remainder is under 1 024 tokens — is a different answer: the reserve
+returns zero rows and the route answers `429 USAGE_LIMIT_EXCEEDED`. Shortening the
+message does not help there. The effective prompt ceiling is about 97 800 ASCII
+characters per request.
 
 `public.settle_ai_budget(p_actor, p_reservation_id, p_input_tokens,
 p_output_tokens)` is `service_role` only for the same reason. It deletes the hold

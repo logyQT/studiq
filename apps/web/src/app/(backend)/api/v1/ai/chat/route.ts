@@ -419,16 +419,32 @@ ${commandInstruction(command)}`
 
       // The paths `onFinish` does not cover: an abort with no completed step, a
       // client disconnect through `signal`, the timeout, and a provider call
-      // that throws before any step. A normal finish settles in `onFinish`, and
-      // the once-guard plus the SQL scoped delete refuse a second charge.
-      // An abort after a finished step still resolves `usage`; a request that
-      // reached the provider and did not finish normally owes its hold (#1712 F1).
+      // that throws before any step. A normal finish settles in `onFinish`
+      // first: the SDK resolves `usage` after it starts `onFinish`, so `onFinish`
+      // takes the once-guard. The SQL scoped delete refuses a second charge
+      // across processes either way. An abort after a finished step still
+      // resolves `usage`; a request that reached the provider and did not finish
+      // normally owes its hold (#1712 F1).
       void result.usage.then(
-        (usage) =>
-          signal.aborted
-            ? settleAborted()
-            : settleOnce(usage.inputTokens ?? 0, usage.outputTokens ?? 0),
-        () => (signal.aborted || deliveredOutputChars > 0 ? settleAborted() : settleOnce(0, 0)),
+        (usage) => {
+          if (signal.aborted) return settleAborted();
+          // No reported count after output was delivered is a provider fault:
+          // fail closed and charge the hold, never the answer for free. The
+          // normal finish settles in `onFinish`; this is the exit that runs when
+          // it is skipped (#1712 F1).
+          if (
+            usage.inputTokens === undefined &&
+            usage.outputTokens === undefined &&
+            deliveredOutputChars > 0
+          ) {
+            return settleAborted();
+          }
+          return settleOnce(usage.inputTokens ?? 0, usage.outputTokens ?? 0);
+        },
+        // A provider fault lands here with no `onFinish`. A stream that reached
+        // the provider owes its hold whether or not a delta arrived; a request
+        // that never reached it settles 0 (#1712 F1).
+        () => settleAborted(),
       );
 
       // The model's reasoning stays server-side: showing it leaks prompt text and

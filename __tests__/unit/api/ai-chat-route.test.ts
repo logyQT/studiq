@@ -453,6 +453,33 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     expect(streamTextMock).not.toHaveBeenCalled();
   });
 
+  it('answers 422 when the reserve refuses a prompt above the remaining budget (#1712 F3)', async () => {
+    // The prompt fits the 32 768 cap, so the route's pre-check passes. The
+    // licence has 5 000 left, below the 8 193 estimate plus the 256 floor, so
+    // the reserve itself refuses and the answer is "too large", not "spent".
+    getUsageMock.mockResolvedValue({
+      current: 0,
+      limit: 100_000,
+      plan: 'hub',
+      resetsAt: '',
+      pool: { poolId: 'pool-1', used: 95_000, dailyLimit: 100_000 },
+    });
+    reserveAiBudgetMock.mockRejectedValue(new AppError('AI_REQUEST_TOO_LARGE'));
+
+    const res = await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    expect(res.status).toBe(422);
+    const body = await json<{ error: string }>(res);
+    expect(body.error).toBe('AI_REQUEST_TOO_LARGE');
+    expect(res.headers.get('x-error-code')).toBe('AI_REQUEST_TOO_LARGE');
+    expect(reserveAiBudgetMock).toHaveBeenCalledWith(mockCtx, 100_000, 8_193);
+    // The refusal writes no hold and calls no model.
+    expect(streamTextMock).not.toHaveBeenCalled();
+    expect(settleAiBudgetMock).not.toHaveBeenCalled();
+  });
+
   it('clamps the output and adds the budget stop condition for a hold', async () => {
     getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
 
@@ -550,6 +577,29 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     });
   });
 
+  it('charges the hold when the provider faults after a step with no delivered output', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    let rejectUsage!: (error: unknown) => void;
+    usagePromise = new Promise((_resolve, reject) => {
+      rejectUsage = reject;
+    });
+
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    // The step started, so the provider was called and billed. No delta and no
+    // abort, and the provider then fails: the stream reached the provider and
+    // did not finish normally, so it owes its hold (#1712 F1).
+    if (!capturedOnStepStart) throw new Error('the route passed no step-start callback');
+    capturedOnStepStart({ stepNumber: 0, messages: [] });
+    rejectUsage(new Error('provider fault'));
+
+    await vi.waitFor(() => {
+      expect(settleAiBudgetMock.mock.calls).toEqual([['user-1', 'res-1', 8_193, 24_575]]);
+    });
+  });
+
   it('charges the hold when the signal aborted after a finished step reported usage', async () => {
     getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
     let resolveUsage!: (value: { inputTokens: number; outputTokens: number }) => void;
@@ -593,6 +643,54 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
       finishReason: 'stop',
     });
     expect(settleAiBudgetMock).toHaveBeenCalledOnce();
+  });
+
+  it('charges the hold when a delivered stream finishes with no reported usage', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    // A normal finish with no counts after text reached the client is a
+    // provider fault: the answer was delivered, so it is never free (#1712 F1).
+    if (!capturedOnStepStart || !capturedOnChunk) {
+      throw new Error('the route passed no step-start or chunk callback');
+    }
+    capturedOnStepStart({ stepNumber: 0, messages: [] });
+    capturedOnChunk({ chunk: { type: 'text-delta', text: 'List 400 cities' } });
+    await capturedOnFinish!({
+      steps: [],
+      finishReason: 'stop',
+      text: 'List 400 cities',
+    });
+
+    expect(settleAiBudgetMock.mock.calls).toEqual([['user-1', 'res-1', 8_193, 24_575]]);
+  });
+
+  it('charges the hold when usage resolves with no counts after delivered output', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    let resolveUsage!: (value: { inputTokens?: number; outputTokens?: number }) => void;
+    usagePromise = new Promise((resolve) => {
+      resolveUsage = resolve;
+    });
+
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    // The exit `onFinish` does not cover: no counts reported, but output was
+    // delivered, so the usage handler must fail closed like `onFinish` does.
+    if (!capturedOnStepStart || !capturedOnChunk) {
+      throw new Error('the route passed no step-start or chunk callback');
+    }
+    capturedOnStepStart({ stepNumber: 0, messages: [] });
+    capturedOnChunk({ chunk: { type: 'text-delta', text: 'partial answer' } });
+    resolveUsage({});
+
+    await vi.waitFor(() => {
+      expect(settleAiBudgetMock.mock.calls).toEqual([['user-1', 'res-1', 8_193, 24_575]]);
+    });
   });
 
   it('settles zero and rethrows when the stream throws before it starts', async () => {
