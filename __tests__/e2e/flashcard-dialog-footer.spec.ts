@@ -122,8 +122,16 @@ async function measureColumns(surface: Locator) {
   return { grid: gridBox, editor: editorBox, preview: previewBox };
 }
 
+/** The number of tracks the body grid lays out: the breakpoint switch, measured. */
+async function bodyTracks(surface: Locator) {
+  return surface
+    .locator(BODY)
+    .evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length);
+}
+
 async function expectOneColumn(surface: Locator) {
   const { grid, editor, preview } = await measureColumns(surface);
+  expect(await bodyTracks(surface)).toBe(1);
   expect(Math.round(editor.width)).toBe(Math.round(grid.width));
   expect(Math.round(preview.width)).toBe(Math.round(grid.width));
   expect(preview.y).toBeGreaterThanOrEqual(editor.y + editor.height);
@@ -131,6 +139,7 @@ async function expectOneColumn(surface: Locator) {
 
 async function expectTwoColumns(surface: Locator) {
   const { grid, editor, preview } = await measureColumns(surface);
+  expect(await bodyTracks(surface)).toBe(2);
   expect(editor.width).toBeLessThan(grid.width);
   expect(preview.x).toBeGreaterThanOrEqual(editor.x + editor.width);
 }
