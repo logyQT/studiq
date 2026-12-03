@@ -3,7 +3,20 @@ import { expect, signIn, test } from '#test/e2e/fixtures/tenant';
 import { t } from '#test/e2e/utils';
 import { json } from '#test/helpers/json';
 
-/** The card dialog is usable on a phone: whole footer buttons (#1682), one column (#1705). */
+/**
+ * The card form is usable on a phone: below 1024 px it is a full-height bottom drawer with one
+ * column, a footer that stays reachable while the editor and preview scroll, and focus rings that
+ * the scroll region does not clip (#1682, #1705). From 1024 px it is the two-column dialog.
+ */
+
+const BODY = '[data-slot="card-dialog-body"]';
+const DIALOG = '[data-slot="dialog-content"]';
+const DRAWER = '[data-slot="drawer-content"]';
+const EDITOR = '[data-slot="card-dialog-editor"]';
+const FOOTER = '[data-slot="card-dialog-footer"]';
+const GRID = '[data-slot="card-dialog-grid"]';
+const PREVIEW = '[data-slot="card-dialog-preview"]';
+const SCROLL = '[data-slot="card-dialog-scroll"]';
 
 async function openDeck(page: Page) {
   const deck = await page.request.post('/api/v1/flashcards/decks', {
@@ -18,48 +31,195 @@ async function openDeck(page: Page) {
   await page.goto(`/app/flashcards/${id}`);
 }
 
-/**
- * Every button of the footer lies inside the column that clips it, and no label is wider than its
- * button. Returns the tops of the buttons.
- */
-async function expectButtonsInside(dialog: Locator, count: number) {
-  // The dialog zooms in: measure only after it has settled.
-  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
-  const buttons = dialog.locator('output ~ button, div.sticky > button');
+/** The surface zooms or slides in: measure only after it has settled. */
+async function settle(surface: Locator) {
+  await surface.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+}
+
+/** Open the create form at the desktop width, where its trigger has a name, then size the page. */
+async function openCreateAt(page: Page, width: number, height: number): Promise<Locator> {
+  await page.getByRole('button', { name: t('AppFlashcardDeckViewPage.new_flashcard') }).click();
+  await page.setViewportSize({ width, height });
+  const surface = page.locator(width >= 1024 ? DIALOG : DRAWER);
+  await expect(surface).toBeVisible();
+  await settle(surface);
+  return surface;
+}
+
+/** The drawer is the phone surface: at the viewport bottom, with its handle, and it does not scroll. */
+async function expectDrawerSurface(page: Page, surface: Locator) {
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error('no viewport');
+  const box = await surface.boundingBox();
+  if (!box) throw new Error('no drawer');
+  expect(Math.abs(box.y + box.height - viewport.height)).toBeLessThanOrEqual(1);
+  const handle = surface.locator(':scope > div').first();
+  await expect(handle).toBeVisible();
+  const handleBox = await handle.boundingBox();
+  expect(handleBox?.height).toBe(8);
+  // The drawer itself does not scroll: only the content region does.
+  expect(
+    await surface.evaluate((el) => {
+      el.scrollTop = 400;
+      return el.scrollTop;
+    }),
+  ).toBe(0);
+  const scroller = surface.locator(SCROLL);
+  expect(
+    await scroller.evaluate((el) => {
+      el.scrollTop = 100;
+      return el.scrollTop;
+    }),
+  ).toBeGreaterThan(0);
+  await scroller.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+}
+
+/** Every footer button lies inside the footer, and no label is wider than its button. */
+async function expectButtonsInside(surface: Locator, count: number) {
+  const footer = surface.locator(FOOTER);
+  const buttons = footer.locator('button');
   await expect(buttons).toHaveCount(count);
-  const column = await dialog.locator('div.sticky').locator('..').boundingBox();
-  if (!column) throw new Error('no editor column');
+  const footerBox = await footer.boundingBox();
+  if (!footerBox) throw new Error('no footer');
   const tops: number[] = [];
   for (const button of await buttons.all()) {
     const box = await button.boundingBox();
     if (!box) throw new Error('a footer button is not rendered');
-    expect(box.x).toBeGreaterThanOrEqual(column.x);
-    expect(box.x + box.width).toBeLessThanOrEqual(column.x + column.width);
+    expect(box.x).toBeGreaterThanOrEqual(footerBox.x - 0.5);
+    expect(box.x + box.width).toBeLessThanOrEqual(footerBox.x + footerBox.width + 0.5);
+    expect(box.y).toBeGreaterThanOrEqual(footerBox.y - 0.5);
+    expect(box.y + box.height).toBeLessThanOrEqual(footerBox.y + footerBox.height + 0.5);
     expect(await button.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     tops.push(Math.round(box.y));
   }
   return tops;
 }
 
-/** The editor column and the preview column, measured against the grid that holds them. */
-async function measureColumns(dialog: Locator) {
-  await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
-  const editor = dialog.locator('div.sticky').locator('..');
-  const grid = editor.locator('..');
+/** Every footer button and the live region stay in the viewport without scrolling anything. */
+async function expectFooterInView(surface: Locator) {
+  const footer = surface.locator(FOOTER);
+  for (const button of await footer.locator('button').all()) {
+    await expect(button).toBeInViewport();
+  }
+  await expect(footer.locator('output')).toBeInViewport();
+}
+
+/** The editor and preview columns, measured against the grid that places them. */
+async function measureColumns(surface: Locator) {
+  const inner = surface.locator(GRID);
+  const hasBox = await inner.evaluate((el) => getComputedStyle(el).display !== 'contents');
+  const grid = hasBox ? inner : surface.locator(BODY);
+  const editor = surface.locator(EDITOR);
+  const preview = surface.locator(PREVIEW);
   const [gridBox, editorBox, previewBox] = await Promise.all(
-    [grid, editor, editor.locator('+ div')].map((part) => part.boundingBox()),
+    [grid, editor, preview].map((part) => part.boundingBox()),
   );
   if (!gridBox || !editorBox || !previewBox) throw new Error('a column is not rendered');
   expect(await grid.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await surface.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   return { grid: gridBox, editor: editorBox, preview: previewBox };
 }
 
-async function expectOneColumn(dialog: Locator) {
-  const { grid, editor, preview } = await measureColumns(dialog);
+async function expectOneColumn(surface: Locator) {
+  const { grid, editor, preview } = await measureColumns(surface);
   expect(Math.round(editor.width)).toBe(Math.round(grid.width));
   expect(Math.round(preview.width)).toBe(Math.round(grid.width));
   expect(preview.y).toBeGreaterThanOrEqual(editor.y + editor.height);
+}
+
+async function expectTwoColumns(surface: Locator) {
+  const { grid, editor, preview } = await measureColumns(surface);
+  expect(editor.width).toBeLessThan(grid.width);
+  expect(preview.x).toBeGreaterThanOrEqual(editor.x + editor.width);
+}
+
+/**
+ * Scroll the one region to the bottom, so the preview is in frame, and prove every footer button
+ * stays visible: the footer is not part of the scrolling content.
+ */
+async function expectFooterVisibleWithPreview(surface: Locator) {
+  await surface.locator(SCROLL).evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(surface.locator(PREVIEW)).toBeInViewport();
+  const viewport = surface.page().viewportSize();
+  if (!viewport) throw new Error('no viewport');
+  for (const button of await surface.locator(FOOTER).locator('button').all()) {
+    await expect(button).toBeInViewport();
+    const box = await button.boundingBox();
+    if (!box) throw new Error('a footer button is not rendered');
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+  }
+}
+
+/**
+ * Focus a field and prove its 2 px ring is inside the margin the scrolling ancestor keeps for it.
+ * The ring is a 2 px box-shadow, so the field's own box plus 2 px must lie inside the clip box.
+ */
+async function expectRingInsideScroller(field: Locator) {
+  await field.focus();
+  const ring = await field.evaluate((el) => {
+    let node: Element | null = el.parentElement;
+    let clip: Element | null = null;
+    while (node) {
+      const style = getComputedStyle(node);
+      if (style.overflowY === 'auto' || style.overflowY === 'scroll') {
+        clip = node;
+        break;
+      }
+      node = node.parentElement;
+    }
+    if (!clip) throw new Error('no scrolling ancestor');
+    const fieldRect = el.getBoundingClientRect();
+    const clipRect = clip.getBoundingClientRect();
+    return {
+      field: {
+        left: fieldRect.left,
+        top: fieldRect.top,
+        right: fieldRect.right,
+        bottom: fieldRect.bottom,
+      },
+      clip: {
+        left: clipRect.left,
+        top: clipRect.top,
+        right: clipRect.right,
+        bottom: clipRect.bottom,
+      },
+    };
+  });
+  expect(ring.field.left - 2).toBeGreaterThanOrEqual(ring.clip.left - 0.5);
+  expect(ring.field.top - 2).toBeGreaterThanOrEqual(ring.clip.top - 0.5);
+  expect(ring.field.right + 2).toBeLessThanOrEqual(ring.clip.right + 0.5);
+  expect(ring.field.bottom + 2).toBeLessThanOrEqual(ring.clip.bottom + 0.5);
+}
+
+async function expectNoPageOverflow(page: Page) {
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    ),
+  ).toBe(true);
+}
+
+/** Save and stay: the notice appears in the footer and Create must stay in view with it. */
+async function saveAndAddAnother(page: Page, surface: Locator) {
+  const fields = surface.locator('textarea');
+  await fields.nth(0).fill('What is a **spaced repetition** card?');
+  await fields.nth(1).fill('A review scheduled when you are about to forget.');
+  await surface
+    .getByRole('button', { name: t('AppFlashcardDeckViewPage.save_and_add_another') })
+    .click();
+  const footer = surface.locator(FOOTER);
+  await expect(footer.locator('output')).toBeVisible();
+  await expectButtonsInside(surface, 3);
+  await expectFooterInView(surface);
+  await expect(
+    surface.getByRole('button', { name: t('AppFlashcardDeckViewPage.create') }),
+  ).toBeVisible();
+  await expectNoPageOverflow(page);
 }
 
 for (const locale of ['en', 'pl']) {
@@ -73,34 +233,104 @@ for (const locale of ['en', 'pl']) {
     // Fonts differ between systems: the longest label fits by under 1 px here and was 5 px too wide
     // where #1682 was found. Wider text makes the footer prove that it does not depend on that.
     await page.addStyleTag({ content: '[role="dialog"] button { letter-spacing: 1px; }' });
-    const dialog = page.getByRole('dialog');
+    const surface = await openCreateAt(page, 375, 812);
+    await expectDrawerSurface(page, surface);
 
-    // Opened at the desktop size: on a phone the trigger is an unnamed floating button.
-    await page.getByRole('button', { name: t('AppFlashcardDeckViewPage.new_flashcard') }).click();
-    await page.setViewportSize({ width: 375, height: 800 });
-    await expectButtonsInside(dialog, 3);
-    await expectOneColumn(dialog);
+    const tops = await expectButtonsInside(surface, 3);
+    expect(new Set(tops).size).toBe(3);
+    await expectOneColumn(surface);
+    await expectRingInsideScroller(surface.locator('textarea').nth(0));
+    await expectRingInsideScroller(surface.locator('textarea').nth(1));
+    await expectFooterVisibleWithPreview(surface);
+    await expectNoPageOverflow(page);
+    await saveAndAddAnother(page, surface);
+
     await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
+    await expect(surface).toBeHidden();
 
     await page
       .getByRole('button', { name: t('A11y.more_actions_flashcard') })
       .last()
       .click();
     await page.getByRole('menuitem', { name: t('AppFlashcardDeckViewPage.menu_edit') }).click();
-    await expectButtonsInside(dialog, 2);
-    await expectOneColumn(dialog);
+    await expect(surface).toBeVisible();
+    await settle(surface);
+
+    const editTops = await expectButtonsInside(surface, 2);
+    expect(new Set(editTops).size).toBe(2);
+    await expectOneColumn(surface);
+    await expectNoPageOverflow(page);
   });
 }
 
-test('at 768 px the dialog has two columns and the create footer is one row', async ({ page }) => {
+test('at 768 px the card form is a one-column drawer with a stacked footer', async ({ page }) => {
   await signIn(page, 'student');
-  await page.setViewportSize({ width: 768, height: 900 });
   await openDeck(page);
-  await page.getByRole('button', { name: t('AppFlashcardDeckViewPage.new_flashcard') }).click();
+  const surface = await openCreateAt(page, 768, 900);
+  await expectDrawerSurface(page, surface);
 
-  const tops = await expectButtonsInside(page.getByRole('dialog'), 3);
+  const tops = await expectButtonsInside(surface, 3);
+  expect(new Set(tops).size).toBe(3);
+  await expectOneColumn(surface);
+  await expectRingInsideScroller(surface.locator('textarea').nth(0));
+  await expectRingInsideScroller(surface.locator('textarea').nth(1));
+  await expectFooterVisibleWithPreview(surface);
+  await expectNoPageOverflow(page);
+  await saveAndAddAnother(page, surface);
+});
+
+test('at 1023 px the card form still has one column', async ({ page }) => {
+  await signIn(page, 'student');
+  await openDeck(page);
+  const surface = await openCreateAt(page, 1023, 768);
+  await expectDrawerSurface(page, surface);
+
+  const tops = await expectButtonsInside(surface, 3);
+  expect(new Set(tops).size).toBe(3);
+  await expectOneColumn(surface);
+});
+
+test('at 1024 px the card form is a two-column dialog with a one-row footer', async ({ page }) => {
+  await signIn(page, 'student');
+  await openDeck(page);
+  const surface = await openCreateAt(page, 1024, 768);
+  await expect(surface).toHaveAttribute('data-slot', 'dialog-content');
+
+  const tops = await expectButtonsInside(surface, 3);
   expect(new Set(tops).size).toBe(1);
-  const { editor, preview } = await measureColumns(page.getByRole('dialog'));
-  expect(preview.x).toBeGreaterThanOrEqual(editor.x + editor.width);
+  await expectTwoColumns(surface);
+  await expectRingInsideScroller(surface.locator('textarea').nth(0));
+  await expectRingInsideScroller(surface.locator('textarea').nth(1));
+  await saveAndAddAnother(page, surface);
+});
+
+test('at 375 px dismissing the drawer with a changed draft asks first', async ({ page }) => {
+  await signIn(page, 'student');
+  await openDeck(page);
+  const surface = await openCreateAt(page, 375, 812);
+  const field = surface.locator('textarea').nth(0);
+  await field.fill('a draft that must not be lost');
+
+  await page.keyboard.press('Escape');
+  const confirm = page.getByRole('alertdialog');
+  await expect(confirm).toBeVisible();
+  await expect(surface).toBeVisible();
+  // The confirm is the top layer, not hidden behind the drawer.
+  expect(
+    await confirm.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + 16);
+      return el.contains(top);
+    }),
+  ).toBe(true);
+
+  await page.getByRole('button', { name: t('AppFlashcardDeckViewPage.keep_editing') }).click();
+  await expect(confirm).toBeHidden();
+  await expect(surface).toBeVisible();
+  await expect(field).toHaveValue('a draft that must not be lost');
+
+  await page.keyboard.press('Escape');
+  await expect(confirm).toBeVisible();
+  await page.getByRole('button', { name: t('AppFlashcardDeckViewPage.discard_changes') }).click();
+  await expect(surface).toBeHidden();
 });
