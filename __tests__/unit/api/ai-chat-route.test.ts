@@ -46,6 +46,11 @@ let capturedStreamConfig:
   | {
       maxOutputTokens?: number;
       stopWhen?: Array<(options: { steps: unknown[] }) => boolean>;
+      prepareStep?: (options: {
+        stepNumber: number;
+        messages: unknown[];
+        steps: unknown[];
+      }) => Record<string, unknown> | undefined;
       timeout?: unknown;
       abortSignal?: unknown;
     }
@@ -480,7 +485,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     expect(streamTextMock).not.toHaveBeenCalled();
   });
 
-  it('accepts a normal tool part and a small file part (R2-F1)', async () => {
+  it('accepts a normal tool part and a small data: file part (R2-F1)', async () => {
     getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
 
     const res = await POST(
@@ -492,7 +497,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
             role: 'user',
             parts: [
               { type: 'text', text: 'Summarize this.' },
-              { type: 'file', mediaType: 'text/plain', url: 'https://example.test/a.txt' },
+              { type: 'file', mediaType: 'text/plain', url: 'data:text/plain;base64,aGVsbG8=' },
             ],
           },
         ],
@@ -506,6 +511,62 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     const estimate = reserveAiBudgetMock.mock.calls[0]?.[2];
     expect(estimate).toBeGreaterThan(8_192);
     expect(estimate).toBeLessThan(REQUEST_TOKEN_CAP);
+  });
+
+  it('refuses a remote file part with 422 before the estimate, the hold and the model (R6-B1)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+
+    const res = await POST(
+      jsonRequest({
+        messages: [
+          {
+            id: 'u1',
+            role: 'user',
+            parts: [
+              { type: 'text', text: 'Describe this.' },
+              { type: 'file', mediaType: 'image/png', url: 'https://evil.example.test/huge.png' },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(res.status).toBe(422);
+    const body = await json<{ error: string }>(res);
+    expect(body.error).toBe('AI_REQUEST_TOO_LARGE');
+    expect(res.headers.get('x-error-code')).toBe('AI_REQUEST_TOO_LARGE');
+    // The provider would fetch the URL inside `streamText`: no hold and no model.
+    expect(reserveAiBudgetMock).not.toHaveBeenCalled();
+    expect(streamTextMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a private-address file part with 422 and fetches nothing (R6-B1)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    const res = await POST(
+      jsonRequest({
+        messages: [
+          {
+            id: 'u1',
+            role: 'user',
+            parts: [
+              { type: 'text', text: 'Describe this.' },
+              {
+                type: 'reasoning-file',
+                mediaType: 'image/png',
+                url: 'http://169.254.169.254/latest/meta-data/',
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(res.status).toBe(422);
+    expect(streamTextMock).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
 
   it('clamps the output from the hold and the prompt estimate it reserved with', async () => {
@@ -588,6 +649,86 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
         }),
     );
     expect(budgetCondition).toBeDefined();
+  });
+
+  it('re-estimates the next step, caps its output and withholds the tools (R6-B2)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    const prepareStep = capturedStreamConfig?.prepareStep;
+    if (!prepareStep) throw new Error('the route passed no prepareStep');
+
+    // Step 1 of the design's table: 8 692 spent, a 12 788-token re-sent prompt.
+    const withheld = prepareStep({
+      stepNumber: 1,
+      messages: [{ role: 'user', content: 'a'.repeat(18_384) }],
+      steps: [{ usage: { inputTokens: 4_000, outputTokens: 4_692 } }],
+    });
+    expect(withheld?.maxOutputTokens).toBe(11_288);
+    expect(withheld?.activeTools).toEqual([]);
+    expect(String(withheld?.instructions)).toContain('No more tools can run');
+
+    // The first step of the same hold still allows a tool round trip.
+    const first = prepareStep({
+      stepNumber: 0,
+      messages: [{ role: 'user', content: 'hi' }],
+      steps: [],
+    });
+    expect(first?.maxOutputTokens).toBe(16_000);
+    expect(first?.activeTools).toBeUndefined();
+  });
+
+  it('ends the loop before a step whose tool result the hold cannot pay for (R6-B2)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    const budgetCondition = capturedStreamConfig?.stopWhen?.[0];
+    if (!budgetCondition) throw new Error('the route passed no budget stop condition');
+
+    expect(
+      budgetCondition({
+        steps: [
+          {
+            usage: { inputTokens: 10_000, outputTokens: 10_000 },
+            toolResults: [{ output: 'a'.repeat(32_768) }],
+          },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      budgetCondition({
+        steps: [
+          {
+            usage: { inputTokens: 4_296, outputTokens: 4_296 },
+            toolResults: [{ output: 'a'.repeat(40) }],
+          },
+        ],
+      }),
+    ).toBe(false);
+  });
+
+  it('finishes with the tools withheld as a normal stream and settles once (R6-B2)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+
+    const res = await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    expect(res.status).toBe(200);
+    await capturedOnFinish!({
+      steps: [{ usage: { inputTokens: 9_000, outputTokens: 1_000 } }],
+      totalUsage: { inputTokens: 9_000, outputTokens: 1_000 },
+      finishReason: 'stop',
+      text: 'closing answer',
+    });
+
+    expect(settleAiBudgetMock.mock.calls).toEqual([['user-1', 'res-1', 9_000, 1_000]]);
   });
 
   it('skips the reserve and the clamp when both bounds are unlimited', async () => {

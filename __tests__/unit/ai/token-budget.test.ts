@@ -1,14 +1,20 @@
 import {
+  capToolOutput,
+  estimateModelPromptTokens,
   estimatePromptTokens,
+  exceedsReservation,
+  hasUnboundedFilePart,
   OUTPUT_TOKEN_CEILING,
   OUTPUT_TOKEN_FLOOR,
   outputAllowance,
   PROMPT_TOKEN_RESERVE,
   promptFits,
-  reachedTokenBudget,
   REQUEST_TOKEN_CAP,
+  shouldRunTools,
+  stepOutputAllowance,
+  TOOL_OUTPUT_MAX_CHARS,
 } from '@studiq/server/ai/token-budget';
-import type { UIMessage } from 'ai';
+import type { ModelMessage, UIMessage } from 'ai';
 import { describe, expect, it } from 'vitest';
 
 function message(parts: UIMessage['parts'], id = 'm1'): UIMessage {
@@ -30,6 +36,10 @@ describe('constants', () => {
   it('pins the request cap and the output floor the SQL refuses on', () => {
     expect(REQUEST_TOKEN_CAP).toBe(32_768);
     expect(OUTPUT_TOKEN_FLOOR).toBe(256);
+  });
+
+  it('pins the tool output cap at one eighth of the request cap', () => {
+    expect(TOOL_OUTPUT_MAX_CHARS).toBe(16_384);
   });
 });
 
@@ -107,6 +117,71 @@ describe('estimatePromptTokens', () => {
   });
 });
 
+describe('hasUnboundedFilePart', () => {
+  it('is true for a file part the provider fetches from a remote URL', () => {
+    const messages = [
+      message([{ type: 'file', mediaType: 'image/png', url: 'https://evil.example.test/a.png' }]),
+    ];
+
+    expect(hasUnboundedFilePart(messages)).toBe(true);
+  });
+
+  it('is true for a remote reasoning-file part', () => {
+    const messages = [
+      message([{ type: 'reasoning-file', mediaType: 'image/png', url: 'http://10.0.0.1/a.png' }]),
+    ];
+
+    expect(hasUnboundedFilePart(messages)).toBe(true);
+  });
+
+  it('is true for a part the estimate never sees (providerReference)', () => {
+    const messages = [
+      message([
+        {
+          type: 'file',
+          mediaType: 'application/pdf',
+          url: 'data:application/pdf;base64,AAAA',
+          providerReference: { openai: 'file-1' },
+        },
+      ]),
+    ];
+
+    expect(hasUnboundedFilePart(messages)).toBe(true);
+  });
+
+  it('is false for a data: file part, a text part and a tool part', () => {
+    expect(
+      hasUnboundedFilePart([
+        message([
+          { type: 'file', mediaType: 'text/plain', url: 'data:text/plain;base64,aGVsbG8=' },
+        ]),
+      ]),
+    ).toBe(false);
+    expect(
+      hasUnboundedFilePart([message([{ type: 'text', text: 'https://evil.example.test/a.png' }])]),
+    ).toBe(false);
+    expect(hasUnboundedFilePart([message([toolPart(12)])])).toBe(false);
+  });
+});
+
+describe('estimateModelPromptTokens', () => {
+  it('answers the fixed reserve for an empty prompt', () => {
+    expect(estimateModelPromptTokens([])).toBe(PROMPT_TOKEN_RESERVE);
+  });
+
+  it('counts string content with the same ASCII rule', () => {
+    const messages: ModelMessage[] = [{ role: 'user', content: 'a'.repeat(400) }];
+
+    expect(estimateModelPromptTokens(messages)).toBe(PROMPT_TOKEN_RESERVE + 100);
+  });
+
+  it('counts non-ASCII string content as one token per character', () => {
+    const messages: ModelMessage[] = [{ role: 'user', content: 'ąćęłńóśźż' }];
+
+    expect(estimateModelPromptTokens(messages)).toBe(PROMPT_TOKEN_RESERVE + 9);
+  });
+});
+
 describe('promptFits', () => {
   it('accepts a prompt that leaves room for the output floor', () => {
     expect(promptFits(REQUEST_TOKEN_CAP, REQUEST_TOKEN_CAP - OUTPUT_TOKEN_FLOOR)).toBe(true);
@@ -138,29 +213,114 @@ describe('outputAllowance', () => {
   });
 });
 
+describe('stepOutputAllowance', () => {
+  it('answers the ceiling on the first step of a full hold', () => {
+    expect(stepOutputAllowance(REQUEST_TOKEN_CAP, 0, PROMPT_TOKEN_RESERVE)).toBe(
+      OUTPUT_TOKEN_CEILING,
+    );
+  });
+
+  it('subtracts the spend and the re-sent prompt from the hold', () => {
+    // 32 768 − 8 692 − 12 788, the second step of the design's table.
+    expect(stepOutputAllowance(REQUEST_TOKEN_CAP, 8_692, 12_788)).toBe(11_288);
+  });
+
+  it('never lets spent plus prompt plus allowance pass the hold', () => {
+    const table: Array<[number, number, number]> = [
+      [REQUEST_TOKEN_CAP, 0, PROMPT_TOKEN_RESERVE],
+      [REQUEST_TOKEN_CAP, 8_692, 12_788],
+      [REQUEST_TOKEN_CAP, 8_692, 20_000],
+      [10_000, 4_000, 5_000],
+    ];
+    for (const [reserved, spent, nextPrompt] of table) {
+      const allowance = stepOutputAllowance(reserved, spent, nextPrompt);
+      expect(spent + nextPrompt + allowance).toBeLessThanOrEqual(reserved);
+    }
+  });
+});
+
+describe('shouldRunTools', () => {
+  it('allows one tool round trip on the first step of a full hold', () => {
+    const allowance = stepOutputAllowance(REQUEST_TOKEN_CAP, 0, PROMPT_TOKEN_RESERVE);
+
+    expect(shouldRunTools(REQUEST_TOKEN_CAP, 0, PROMPT_TOKEN_RESERVE, allowance)).toBe(true);
+  });
+
+  it('withholds the tools when the next prompt and the capped result no longer fit', () => {
+    const allowance = stepOutputAllowance(REQUEST_TOKEN_CAP, 8_692, 12_788);
+
+    expect(shouldRunTools(REQUEST_TOKEN_CAP, 8_692, 12_788, allowance)).toBe(false);
+  });
+
+  it('withholds the tools when the hold cannot pay for a result and an answer', () => {
+    const allowance = stepOutputAllowance(10_000, 0, PROMPT_TOKEN_RESERVE);
+
+    expect(shouldRunTools(10_000, 0, PROMPT_TOKEN_RESERVE, allowance)).toBe(false);
+  });
+});
+
 function budgetStep(inputTokens: number | undefined, outputTokens: number | undefined) {
   return { usage: { inputTokens, outputTokens } };
 }
 
-describe('reachedTokenBudget', () => {
+describe('exceedsReservation', () => {
   it('is false below the reservation', () => {
-    expect(reachedTokenBudget(100)({ steps: [budgetStep(40, 40)] })).toBe(false);
+    expect(exceedsReservation(REQUEST_TOKEN_CAP)({ steps: [budgetStep(2_000, 2_000)] })).toBe(
+      false,
+    );
   });
 
-  it('is true at the reservation exactly', () => {
-    expect(reachedTokenBudget(100)({ steps: [budgetStep(40, 40), budgetStep(10, 10)] })).toBe(true);
+  it('is true when the next call with a large tool result passes the hold', () => {
+    const steps = [
+      {
+        usage: { inputTokens: 10_000, outputTokens: 10_000 },
+        toolResults: [{ output: 'a'.repeat(32_768) }],
+      },
+    ];
+
+    expect(exceedsReservation(REQUEST_TOKEN_CAP)({ steps })).toBe(true);
   });
 
-  it('is true above the reservation', () => {
-    expect(reachedTokenBudget(100)({ steps: [budgetStep(90, 90)] })).toBe(true);
+  it('is false when the same spend carries a small tool result', () => {
+    const steps = [
+      {
+        usage: { inputTokens: 4_296, outputTokens: 4_296 },
+        toolResults: [{ output: 'a'.repeat(40) }],
+      },
+    ];
+
+    expect(exceedsReservation(REQUEST_TOKEN_CAP)({ steps })).toBe(false);
   });
 
   it('reads an undefined count as zero', () => {
-    expect(reachedTokenBudget(100)({ steps: [budgetStep(undefined, 99)] })).toBe(false);
-    expect(reachedTokenBudget(100)({ steps: [budgetStep(undefined, 100)] })).toBe(true);
+    expect(
+      exceedsReservation(REQUEST_TOKEN_CAP)({
+        steps: [budgetStep(undefined, 0), budgetStep(undefined, 0)],
+      }),
+    ).toBe(false);
   });
 
   it('is false with no completed step', () => {
-    expect(reachedTokenBudget(100)({ steps: [] })).toBe(false);
+    expect(exceedsReservation(REQUEST_TOKEN_CAP)({ steps: [] })).toBe(false);
+  });
+});
+
+describe('capToolOutput', () => {
+  it('returns a short tool result unchanged', () => {
+    expect(capToolOutput('small')).toEqual({ text: 'small', truncated: false });
+  });
+
+  it('cuts a long tool result to the cap and names the omitted characters', () => {
+    const result = capToolOutput('a'.repeat(512 * 1024));
+
+    expect(result.truncated).toBe(true);
+    expect(result.text.length).toBeLessThanOrEqual(TOOL_OUTPUT_MAX_CHARS);
+    expect(result.text).toContain('characters omitted');
+  });
+
+  it('keeps a tool result of exactly the cap whole', () => {
+    const result = capToolOutput('a'.repeat(TOOL_OUTPUT_MAX_CHARS));
+
+    expect(result).toEqual({ text: 'a'.repeat(TOOL_OUTPUT_MAX_CHARS), truncated: false });
   });
 });

@@ -5,11 +5,17 @@ vi.mock('@studiq/server/lib/zod', async (importOriginal) => {
   return { ...actual, registry: { register: vi.fn() } };
 });
 
+const generateTextMock = vi.hoisted(() =>
+  vi.fn<(...args: unknown[]) => Promise<unknown>>().mockResolvedValue({
+    text: 'Generated material content',
+  }),
+);
+
 vi.mock('ai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ai')>();
   return {
     ...actual,
-    generateText: vi.fn().mockResolvedValue({ text: 'Generated material content' }),
+    generateText: generateTextMock,
   };
 });
 
@@ -32,6 +38,7 @@ import { generateFlashcardsTool } from '@studiq/server/agents/tools/generic/gene
 import { generateNotesTool } from '@studiq/server/agents/tools/generic/generate-notes.tool';
 import { generateQuestionsTool } from '@studiq/server/agents/tools/generic/generate-questions.tool';
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
+import { TOOL_OUTPUT_MAX_CHARS } from '@studiq/server/ai/token-budget';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import type { TransferQuestion } from '@studiq/server/models/question-transfer.model';
 import { notesFromToolOutput } from '@/lib/ai-notes';
@@ -211,6 +218,14 @@ describe('fetchMaterialTool', () => {
         prompt: expect.stringContaining('Algebra') as unknown,
       }),
     );
+  });
+
+  it('cuts a long generated text to the tool output cap (R6-B2)', async () => {
+    generateTextMock.mockResolvedValueOnce({ text: 'a'.repeat(512 * 1024) });
+    const ctx = mockCtx();
+    const result = await fetchMaterialTool.execute({ topic: 'History' }, ctx);
+    expect(String(result.content).length).toBeLessThanOrEqual(TOOL_OUTPUT_MAX_CHARS);
+    expect(result.truncated).toBe(true);
   });
 });
 

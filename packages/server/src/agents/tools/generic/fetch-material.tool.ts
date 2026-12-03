@@ -1,4 +1,5 @@
 import { chatModel } from '@studiq/server/ai/model';
+import { capToolOutput } from '@studiq/server/ai/token-budget';
 import { trackNestedUsage } from '@studiq/server/lib/ai/nested-usage';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { enqueueTrace } from '@studiq/server/lib/trace-queue';
@@ -40,6 +41,7 @@ export const fetchMaterialTool = tool({
     // The nested call is not part of the route's `onFinish` total, so it is recorded here.
     await trackNestedUsage(usage, 'fetch_material');
 
-    return { content: text, length: text.length };
+    const capped = capToolOutput(text);
+    return { content: capped.text, length: capped.text.length, truncated: capped.truncated };
   },
 });

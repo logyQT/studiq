@@ -450,8 +450,11 @@ the same user deletes it. There is no sweeper.
 per token, and one token per non-ASCII character (Polish diacritics, CJK, emoji).
 A text part is counted as its text; every other part is counted as its
 serialized JSON under the same rule, plus a 32-token envelope, so a tool input
-or output or a file part cannot carry the same characters past the bound for a
-flat fee. The estimate is deliberately an upper bound:
+or output costs what it contains, not a flat fee. A `file` or `reasoning-file`
+part is accepted only when its URL starts with `data:` and it carries no
+provider reference: a `data:` URL is counted by its base64, and any other file
+part is refused. An image's multimodal token cost can still exceed base64/4;
+that stays a residual. The estimate is deliberately an upper bound:
 an under-estimate would be provider spend the ledger never sees. The function
 raises `22023` when the estimate is missing. A prompt the remaining budget cannot
 pay for raises `P0002`: `p_prompt_tokens + 256 > reserved`, where `reserved`
@@ -459,19 +462,21 @@ already nets off the member's open holds and the per-member quota. An existing
 hold therefore always pays for the prompt plus the 256-token output floor.
 
 **A request that is too large answers `422 AI_REQUEST_TOO_LARGE`
-(`ERROR_AI_REQUEST_TOO_LARGE`), not 429.** Two cases reach it, and both write no
+(`ERROR_AI_REQUEST_TOO_LARGE`), not 429.** Three cases reach it, and all write no
 ledger row and call no model:
 
 - the estimate cannot fit the 32 768 cap, refused **before** the reserve;
 - the estimate fits the cap but not the remaining member or pool budget, refused
-  **by** the reserve as `P0002`.
+  **by** the reserve as `P0002`;
+- a `file` or `reasoning-file` part the estimate cannot bound (a non-`data:`
+  URL or a provider reference), refused **before** the estimate.
 
 The message is larger than what is left, so the copy says the message is too
 large; the user can shorten it and send it again. A budget that is **spent** — the
 pool day or the member's day is at its limit, the member holds 3 streams already,
 or the remainder is under 1 024 tokens — is a different answer: the reserve
 returns zero rows and the route answers `429 USAGE_LIMIT_EXCEEDED`. Shortening the
-message does not help there. The effective prompt ceiling is about 97 800 ASCII
+message does not help there. The effective prompt ceiling is about 97 300 ASCII
 characters per request.
 
 `public.settle_ai_budget(p_actor, p_reservation_id, p_input_tokens,
@@ -485,10 +490,13 @@ is returned and logged, and the day's bound stays hard. The route captures
 relying on the request's cookie client.
 
 The route clamps the model call to the hold: `maxOutputTokens` is
-`max(256, min(16 000, reserved − promptTokens))`, and a per-step stop condition
-ends the tool loop once the completed steps have spent the reservation.
-`maxOutputTokens` applies per step, so the stop condition is the second guard a
-30-step loop needs. A stream that reached the provider and did not finish
+`max(256, min(16 000, reserved − promptTokens))`. `maxOutputTokens` applies per
+step, so a per-step stop condition is the second guard a 30-step loop needs. A
+tool result is capped at 16 384 characters. Before every step the route
+re-estimates the prompt with the tool result included, caps that step's output
+at the hold minus the spend and the re-sent prompt, and withholds the tools when
+a follow-up no longer fits. The stop condition projects the next call from the
+last step and ends the loop before a call the hold cannot pay for. A stream that reached the provider and did not finish
 normally — an abort, a client disconnect, the 10-minute timeout, or a provider
 error after output — is charged its **whole hold**, split as the prompt estimate
 plus the remainder (#1712 F1). Reasoning tokens are billed and never delivered,

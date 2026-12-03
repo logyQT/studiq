@@ -9,14 +9,22 @@ import { finishTool } from '@studiq/server/agents/tools/generic/finish.tool';
 import { generateFlashcardsTool } from '@studiq/server/agents/tools/generic/generate-flashcards.tool';
 import { generateNotesTool } from '@studiq/server/agents/tools/generic/generate-notes.tool';
 import { generateQuestionsTool } from '@studiq/server/agents/tools/generic/generate-questions.tool';
+import {
+  DOWNLOAD_MAX_BYTES,
+  guardedDownloadFetch,
+} from '@studiq/server/agents/tools/generic/safe-fetch';
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
 import { chatModel, providerName, reasoningEffort, toSessionId } from '@studiq/server/ai/model';
 import {
+  estimateModelPromptTokens,
   estimatePromptTokens,
+  exceedsReservation,
+  hasUnboundedFilePart,
   outputAllowance,
   promptFits,
-  reachedTokenBudget,
   REQUEST_TOKEN_CAP,
+  shouldRunTools,
+  stepOutputAllowance,
 } from '@studiq/server/ai/token-budget';
 import {
   commandInstruction,
@@ -38,7 +46,7 @@ import {
   type BudgetReservation,
 } from '@studiq/server/services/limits';
 import { safeValidateUIMessages, type UIMessage } from 'ai';
-import { convertToModelMessages, hasToolCall, stepCountIs, streamText } from 'ai';
+import { convertToModelMessages, createDownload, hasToolCall, stepCountIs, streamText } from 'ai';
 import { type NextRequest, NextResponse } from 'next/server';
 import { isRecord } from '@/lib/unknown-value';
 
@@ -53,6 +61,22 @@ const STREAM_TIMEOUT_MS = 600_000;
 
 /** The turn ends on an explicit tool, or after 30 steps. A hold adds one more. */
 const DEFAULT_STOP_CONDITIONS = [hasToolCall('finish'), hasToolCall('ask_user'), stepCountIs(30)];
+
+/**
+ * The closing instruction when a step can no longer afford a tool round trip.
+ * Constant, not UI copy: the model says plainly that the remaining steps could
+ * not run.
+ */
+const BUDGET_NOTE =
+  'No more tools can run for this request: the daily token budget is almost spent. ' +
+  'Answer the user now with the content you already have, in one short paragraph, ' +
+  'and say plainly that the remaining steps could not run.';
+
+/** The SDK's asset download: the SSRF guard on every URL and a one-MiB cap. */
+const guardedDownload = createDownload({
+  maxBytes: DOWNLOAD_MAX_BYTES,
+  fetch: guardedDownloadFetch,
+});
 
 const chatTools = {
   ask_user: askUserTool,
@@ -112,6 +136,14 @@ export async function POST(req: NextRequest) {
     const messages = await parseMessages(body);
     if (!messages) {
       return toNextResponse({ success: false, statusCode: 400, error: 'BAD_REQUEST' });
+    }
+
+    // A remote file part is fetched inside `streamText`, after this estimate,
+    // with no cap the hold can see and no SSRF check (#1712 R6-B1). Refuse it
+    // before the reserve: this is an input rule, not a budget rule, so the
+    // unbounded path is refused too.
+    if (hasUnboundedFilePart(messages)) {
+      throw new AppError('AI_REQUEST_TOO_LARGE');
     }
 
     const usage = await limitsResolver.getUsage(ctx, AI_TOKENS_LIMIT_KEY);
@@ -250,39 +282,62 @@ async function runAgentChat(
   }
 
   return conversationStorage.run({ conversationId, requestContext: ctx }, async () => {
+    // Hoisted: the budget step guard re-sends this instruction with the note.
+    const systemText = tutor
+      ? `${tutorSystemPrompt}
+
+${tutorInstruction(tutor)}`
+      : command
+        ? `${systemPrompt}
+
+${commandInstruction(command)}`
+        : systemPrompt;
     // `maxOutputTokens` applies per step, so the stop condition is the second
     // guard a tool loop needs: a 30-step loop cannot spend 30 × the allowance.
     const maxOutputTokens = reservation
       ? outputAllowance(reservation.reserved, promptTokens)
       : undefined;
     const stopWhen = reservation
-      ? [reachedTokenBudget(reservation.reserved), ...DEFAULT_STOP_CONDITIONS]
+      ? [exceedsReservation(reservation.reserved), ...DEFAULT_STOP_CONDITIONS]
       : DEFAULT_STOP_CONDITIONS;
 
     try {
       const result = streamText({
         model: chatModel,
-        system: tutor
-          ? `${tutorSystemPrompt}
-
-${tutorInstruction(tutor)}`
-          : command
-            ? `${systemPrompt}
-
-${commandInstruction(command)}`
-            : systemPrompt,
+        system: systemText,
         messages: await convertToModelMessages(messages),
         tools: chatTools,
         // The tutor sees only the tools it needs, so it cannot reach for the flashcard or note paths.
         activeTools: tutor ? TUTOR_TOOLS : undefined,
         // A command that drives a tool forces it on the first step only; a top-level `toolChoice`
         // would apply to every step and loop until the step cap.
-        prepareStep: ({ stepNumber }) =>
-          forcedTool && stepNumber === 0
-            ? { toolChoice: { type: 'tool' as const, toolName: forcedTool } }
-            : undefined,
+        prepareStep: ({ stepNumber, messages: stepMessages, steps }) => {
+          const forcedStep =
+            forcedTool && stepNumber === 0
+              ? { toolChoice: { type: 'tool' as const, toolName: forcedTool } }
+              : {};
+          if (!reservation) return forcedStep;
+          // A tool result produced during the stream becomes this step's prompt.
+          // Re-estimate it, cap the step's output at what the hold can pay, and
+          // withhold the tools when a follow-up no longer fits (#1712 R6-B2).
+          const spent = steps.reduce(
+            (total, step) => total + (step.usage.inputTokens ?? 0) + (step.usage.outputTokens ?? 0),
+            0,
+          );
+          const nextPrompt = estimateModelPromptTokens(stepMessages);
+          const allowance = stepOutputAllowance(reservation.reserved, spent, nextPrompt);
+          const tools = shouldRunTools(reservation.reserved, spent, nextPrompt, allowance);
+          return {
+            ...(tools ? forcedStep : {}),
+            ...(tools ? {} : { activeTools: [], instructions: `${systemText}\n\n${BUDGET_NOTE}` }),
+            maxOutputTokens: allowance,
+          };
+        },
         stopWhen,
         maxOutputTokens,
+        // Defence in depth behind the refusal: a remote part that ever reaches
+        // the SDK is fetched through the SSRF guard and a one-MiB cap.
+        experimental_download: guardedDownload,
         abortSignal: signal,
         // The hold's TTL is 15 minutes; the stream must end first.
         timeout: { totalMs: STREAM_TIMEOUT_MS },
