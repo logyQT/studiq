@@ -1270,8 +1270,10 @@ describe('reserve_ai_tokens', () => {
           // The wait must be the pool-day advisory lock, not the member-day one:
           // a shared member lock would serialize the two and hide a missing pool
           // lock. `pg_locks` splits the 64-bit advisory key into classid (high 32
-          // bits) and objid (low 32 bits), with objsubid 1.
-          const deadline = Date.now() + 10_000;
+          // bits) and objid (low 32 bits), with objsubid 1. The budget stays
+          // under the suite's 5 s per-test timeout, so a missing lock fails this
+          // assertion instead of timing the test out.
+          const deadline = Date.now() + 3_000;
           for (;;) {
             const waiterRows = await dbWatch<Array<{ objid: string }>>`
               select locks.objid::bigint::text as objid
