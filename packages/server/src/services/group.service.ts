@@ -6,6 +6,7 @@ import {
   resolveScope,
 } from '@studiq/server/lib/authz';
 import { groupInOrg, type GroupInOrgRow } from '@studiq/server/lib/group-in-org';
+import { readAllPages } from '@studiq/server/lib/read-all-pages';
 import { wrapService } from '@studiq/server/lib/observability';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -288,14 +289,18 @@ export class GroupService {
 
     if (!group) return failure('NOT_FOUND');
 
-    const { data, error } = await supabase
-      .from('group_members')
-      .select('user_id, role')
-      .eq('group_id', groupId);
+    // The whole roster: the save replaces it, so a row left out here would be removed there.
+    const members = await readAllPages((from, to) =>
+      supabase
+        .from('group_members')
+        .select('user_id, role')
+        .eq('group_id', groupId)
+        .order('user_id')
+        .range(from, to),
+    );
+    if (isFailure(members)) return members;
 
-    if (error) return toDbFailure(error);
-
-    return success(data.map((m) => ({ userId: m.user_id, role: m.role })));
+    return success(members.data.map((m) => ({ userId: m.user_id, role: m.role })));
   }
 
   /**
@@ -356,24 +361,12 @@ export class GroupService {
     const prepared = await this.managedGroupScope(ctx, groupId, 'group.member.manage');
     if (isFailure(prepared)) return prepared;
 
-    const { error: deleteError } = await supabase
-      .from('group_members')
-      .delete()
-      .eq('group_id', groupId);
-
-    if (deleteError) return toDbFailure(deleteError);
-
-    if (data.members.length > 0) {
-      const rows = data.members.map((m) => ({
-        group_id: groupId,
-        user_id: m.userId,
-        role: m.role,
-      }));
-
-      const { error: insertError } = await supabase.from('group_members').insert(rows);
-
-      if (insertError) return toDbFailure(insertError);
-    }
+    // One transaction: a failed insert must not leave the group without its members.
+    const { error } = await supabase.rpc('replace_group_members', {
+      p_group_id: groupId,
+      p_members: data.members.map((m) => ({ user_id: m.userId, role: m.role })),
+    });
+    if (error) return toDbFailure(error);
 
     return success(undefined);
   }

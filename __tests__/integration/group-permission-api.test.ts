@@ -7,6 +7,7 @@ import { createServerClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@studiq/server/types/database';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { asJson } from '#test/helpers/json';
 import { createSeedDb } from '#test/helpers/tenant-seed';
 import { createTestUser, type TestUserFixture } from '#test/helpers/test-user';
 import {
@@ -15,7 +16,7 @@ import {
   seedOrganization,
   seedOrgMembership,
 } from '#test/integration/helpers';
-import { createNextRequest } from '#test/integration/test-utils';
+import { createNextRequest, createTypedServiceClient } from '#test/integration/test-utils';
 
 /**
  * ADR-0015 §4.3/§7: the group route asks `group.*` for ONE group.
@@ -512,5 +513,69 @@ describe('group routes authorize on group permissions', () => {
 
     const list = await call(rosterOnlySessionNoRead, orgId, listGroups);
     expect(list.status).toBe(403);
+  });
+
+  describe('a roster above the 1000-row answer limit (#1716)', () => {
+    const auth = createTypedServiceClient().auth.admin;
+    const userIds: string[] = [];
+    let bigGroupId: string;
+
+    beforeAll(async () => {
+      bigGroupId = await createGroupRow(orgId, 'big');
+      for (let start = 0; start < 1001; start += 50) {
+        const batch = Array.from({ length: Math.min(50, 1001 - start) }, async (_, i) => {
+          const { data, error } = await auth.createUser({
+            email: `roster-${tag}-${start + i}@dev.local`,
+            user_metadata: { account_type: 'student', name: 'Roster' },
+          });
+          if (error) throw new Error(`[setup] roster user: ${error.message}`);
+          return data.user.id;
+        });
+        userIds.push(...(await Promise.all(batch)));
+      }
+      const { error } = await service
+        .from('group_members')
+        .insert(userIds.map((id) => ({ group_id: bigGroupId, user_id: id, role: 'member' })));
+      if (error) throw new Error(`[setup] roster: ${error.message}`);
+    }, 180_000);
+
+    afterAll(async () => {
+      for (let start = 0; start < userIds.length; start += 50) {
+        await Promise.all(userIds.slice(start, start + 50).map((id) => auth.deleteUser(id)));
+      }
+    }, 180_000);
+
+    async function readRoster() {
+      const { status, body } = await call(adminSession, orgId, getGroupMembers(bigGroupId));
+      expect(status).toBe(200);
+      return asJson<{ data: { userId: string; role: 'teacher' | 'member' }[] }>(body).data;
+    }
+
+    const save = (members: { userId: string; role: 'teacher' | 'member' }[]) =>
+      call(adminSession, orgId, async (ctx) =>
+        toNextResponse(await groupController.setGroupMembers(ctx, bigGroupId, { members })),
+      );
+
+    it('keeps every other member when one role changes', async () => {
+      const roster = await readRoster();
+      expect(roster).toHaveLength(1001);
+      const [first, ...rest] = roster;
+
+      const { status } = await save([{ userId: first!.userId, role: 'teacher' }, ...rest]);
+
+      expect(status).toBe(200);
+      const saved = await readRoster();
+      expect(saved).toHaveLength(1001);
+      expect(saved.filter((m) => m.role === 'teacher')).toHaveLength(1);
+    });
+
+    it('keeps the roster when the insert fails', async () => {
+      const { status } = await save([
+        { userId: '00000000-0000-4000-8000-0000000000d3', role: 'member' },
+      ]);
+
+      expect(status).toBeGreaterThanOrEqual(400);
+      expect(await readRoster()).toHaveLength(1001);
+    });
   });
 });

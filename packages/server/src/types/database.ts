@@ -2809,6 +2809,10 @@ export type Database = {
         Args: { p_options: Json; p_question: Json; p_topic_ids: string[] };
         Returns: string;
       };
+      replace_group_members: {
+        Args: { p_group_id: string; p_members: Json };
+        Returns: undefined;
+      };
       get_accessible_flashcard_decks: {
         Args: { p_deck_id?: string; p_org_id?: string; p_user_id: string };
         Returns: {
