@@ -15,6 +15,17 @@ function message(parts: UIMessage['parts'], id = 'm1'): UIMessage {
   return { id, role: 'user', parts };
 }
 
+/** The shape the abuse test sent: a tool result the model receives as content. */
+function toolPart(charCount: number): UIMessage['parts'][number] {
+  return {
+    type: 'tool-fetch_material',
+    toolCallId: 'call-1',
+    state: 'output-available',
+    input: {},
+    output: 'a'.repeat(charCount),
+  };
+}
+
 describe('constants', () => {
   it('pins the request cap and the output floor the SQL refuses on', () => {
     expect(REQUEST_TOKEN_CAP).toBe(32_768);
@@ -54,7 +65,14 @@ describe('estimatePromptTokens', () => {
     expect(estimatePromptTokens(messages)).toBe(PROMPT_TOKEN_RESERVE + 1);
   });
 
-  it('charges a fixed cost for a non-text part', () => {
+  it('counts a tool part as its serialized content, not a flat fee', () => {
+    // Twelve characters of output: a flat 1 000-token part would hide its size.
+    expect(estimatePromptTokens([message([toolPart(12)])])).toBeLessThan(
+      PROMPT_TOKEN_RESERVE + 100,
+    );
+  });
+
+  it('keeps a small file part inside the cap', () => {
     const messages = [
       message([
         { type: 'text', text: 'abc' },
@@ -62,7 +80,21 @@ describe('estimatePromptTokens', () => {
       ]),
     ];
 
-    expect(estimatePromptTokens(messages)).toBe(PROMPT_TOKEN_RESERVE + 1 + 1_000);
+    expect(promptFits(REQUEST_TOKEN_CAP, estimatePromptTokens(messages))).toBe(true);
+  });
+
+  it('estimates a 400 000-character tool part above the request cap', () => {
+    const promptTokens = estimatePromptTokens([message([toolPart(400_000)])]);
+
+    expect(promptTokens).toBeGreaterThan(REQUEST_TOKEN_CAP);
+    expect(promptFits(REQUEST_TOKEN_CAP, promptTokens)).toBe(false);
+  });
+
+  it('estimates a 200 000-character tool part above the request cap', () => {
+    const promptTokens = estimatePromptTokens([message([toolPart(200_000)])]);
+
+    expect(promptTokens).toBeGreaterThan(REQUEST_TOKEN_CAP);
+    expect(promptFits(REQUEST_TOKEN_CAP, promptTokens)).toBe(false);
   });
 
   it('estimates the 300 051-character prompt above the request cap', () => {

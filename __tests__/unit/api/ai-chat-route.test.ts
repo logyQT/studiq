@@ -109,6 +109,7 @@ vi.mock('@studiq/server/lib/with-auth', () => ({
 }));
 
 import { providerName } from '@studiq/server/ai/model';
+import { REQUEST_TOKEN_CAP } from '@studiq/server/ai/token-budget';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { POST } from '@/app/(backend)/api/v1/ai/chat/route';
 
@@ -118,6 +119,17 @@ function jsonRequest(body: unknown) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+}
+
+/** A tool result the client sends back: the model receives it as prompt content. */
+function toolResultPart(charCount: number) {
+  return {
+    type: 'tool-fetch_material',
+    toolCallId: 'call_1',
+    state: 'output-available',
+    input: {},
+    output: 'a'.repeat(charCount),
+  };
 }
 
 describe('POST /api/v1/ai/chat — token budget enforcement', () => {
@@ -422,6 +434,78 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     // No hold and no model call: the refusal writes no ledger row.
     expect(reserveAiBudgetMock).not.toHaveBeenCalled();
     expect(streamTextMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a 400 000-character tool part with 422, no hold and no model (R2-F1)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+
+    const res = await POST(
+      jsonRequest({
+        messages: [
+          {
+            id: 'a1',
+            role: 'assistant',
+            parts: [toolResultPart(400_000)],
+          },
+          { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Reply OK.' }] },
+        ],
+      }),
+    );
+
+    // The same characters as user text are refused; a tool part cannot be a
+    // cheaper way to send them.
+    expect(res.status).toBe(422);
+    const body = await json<{ error: string }>(res);
+    expect(body.error).toBe('AI_REQUEST_TOO_LARGE');
+    expect(reserveAiBudgetMock).not.toHaveBeenCalled();
+    expect(streamTextMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a 200 000-character tool part with 422 (R2-F1)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+
+    const res = await POST(
+      jsonRequest({
+        messages: [
+          { id: 'a1', role: 'assistant', parts: [toolResultPart(200_000)] },
+          { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'Reply OK.' }] },
+        ],
+      }),
+    );
+
+    expect(res.status).toBe(422);
+    const body = await json<{ error: string }>(res);
+    expect(body.error).toBe('AI_REQUEST_TOO_LARGE');
+    expect(reserveAiBudgetMock).not.toHaveBeenCalled();
+    expect(streamTextMock).not.toHaveBeenCalled();
+  });
+
+  it('accepts a normal tool part and a small file part (R2-F1)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+
+    const res = await POST(
+      jsonRequest({
+        messages: [
+          { id: 'a1', role: 'assistant', parts: [toolResultPart(400)] },
+          {
+            id: 'u1',
+            role: 'user',
+            parts: [
+              { type: 'text', text: 'Summarize this.' },
+              { type: 'file', mediaType: 'text/plain', url: 'https://example.test/a.txt' },
+            ],
+          },
+        ],
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(streamTextMock).toHaveBeenCalledOnce();
+    // The estimate carries the tool content plus the envelope, so it is above
+    // the bare prompt reserve and the hold still fits the cap.
+    const estimate = reserveAiBudgetMock.mock.calls[0]?.[2];
+    expect(estimate).toBeGreaterThan(8_192);
+    expect(estimate).toBeLessThan(REQUEST_TOKEN_CAP);
   });
 
   it('clamps the output from the hold and the prompt estimate it reserved with', async () => {

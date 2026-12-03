@@ -448,7 +448,10 @@ the same user deletes it. There is no sweeper.
 `p_prompt_tokens` is the route's conservative prompt estimate (#1712 F3):
 `8 192` for the system prompt, tool schemas and envelope, four ASCII characters
 per token, and one token per non-ASCII character (Polish diacritics, CJK, emoji).
-A non-text part costs 1 000 tokens. The estimate is deliberately an upper bound:
+A text part is counted as its text; every other part is counted as its
+serialized JSON under the same rule, plus a 32-token envelope, so a tool input
+or output or a file part cannot carry the same characters past the bound for a
+flat fee. The estimate is deliberately an upper bound:
 an under-estimate would be provider spend the ledger never sees. The function
 raises `22023` when the estimate is missing. A prompt the remaining budget cannot
 pay for raises `P0002`: `p_prompt_tokens + 256 > reserved`, where `reserved`
@@ -559,12 +562,14 @@ refetches. Resolution itself is immediate.
   row is under its limit, allows a member under the cap, never blocks an
   unlimited (`-1`) pool, reserves before a bounded stream with the prompt
   estimate, refuses a null reservation without calling the model, refuses an
-  oversized prompt with `422 AI_REQUEST_TOO_LARGE` and no reservation, charges
+  oversized prompt — user text or a tool part of the same size — with
+  `422 AI_REQUEST_TOO_LARGE` and no reservation, charges
   the whole hold on an abort after the provider started, releases it at 0 before
   the provider, clamps the output and settles once.
 - `__tests__/unit/ai/token-budget.test.ts` — the prompt estimate (ASCII,
-  non-ASCII, a non-text part), `promptFits`, the allowance floor and ceiling, the
-  pinned cap and floor, and the stop condition below and at the budget.
+  non-ASCII, a tool part's serialized content, a small file part), `promptFits`,
+  the allowance floor and ceiling, the pinned cap and floor, and the stop
+  condition below and at the budget.
 - `__tests__/integration/ai-seat-licence.test.ts` — the seat licence resolves
   `ai.chat` and the tier quota for its assigned member only, and an assignment
   row in another org grants nothing (#1511).

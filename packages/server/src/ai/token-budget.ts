@@ -34,26 +34,31 @@ export const PROMPT_TOKEN_RESERVE = 8_192;
  */
 const ASCII_CHARS_PER_TOKEN = 4;
 
-/** A non-text part (a file, a tool result) carries no countable text. */
-const NON_TEXT_PART_TOKENS = 1_000;
+/**
+ * The structure of a non-text part: its type, ids, tool name and JSON keys. The
+ * content itself is serialized and counted with the text rule, so a large tool
+ * result costs what it contains, not a flat fee (R2-F1).
+ */
+const NON_TEXT_PART_ENVELOPE_TOKENS = 32;
 
 /**
  * The request's prompt estimate: the fixed reserve plus four ASCII characters
- * per token and one token for every non-ASCII character. It is deliberately an
- * upper bound, not the provider's count: the reservation buys provider output,
- * so an under-estimate here is spend the ledger never sees (#1712 F3).
+ * per token and one token for every non-ASCII character. A text part is counted
+ * as its text; any other part is counted as its serialized JSON, so a tool
+ * input or output and a file part reach the model inside the bound. It is
+ * deliberately an upper bound, not the provider's count: the reservation buys
+ * provider output, so an under-estimate here is spend the ledger never sees
+ * (#1712 F3, R2-F1).
  */
 export function estimatePromptTokens(messages: readonly UIMessage[]): number {
   let asciiChars = 0;
   let nonAsciiChars = 0;
-  let partTokens = 0;
+  let envelopeTokens = 0;
   for (const message of messages) {
     for (const part of message.parts) {
-      if (part.type !== 'text') {
-        partTokens += NON_TEXT_PART_TOKENS;
-        continue;
-      }
-      for (const character of part.text) {
+      const content = part.type === 'text' ? part.text : JSON.stringify(part);
+      if (part.type !== 'text') envelopeTokens += NON_TEXT_PART_ENVELOPE_TOKENS;
+      for (const character of content) {
         if (character.codePointAt(0)! < 0x80) asciiChars += 1;
         else nonAsciiChars += 1;
       }
@@ -63,7 +68,7 @@ export function estimatePromptTokens(messages: readonly UIMessage[]): number {
     PROMPT_TOKEN_RESERVE +
     Math.ceil(asciiChars / ASCII_CHARS_PER_TOKEN) +
     nonAsciiChars +
-    partTokens
+    envelopeTokens
   );
 }
 
