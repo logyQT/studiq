@@ -2943,6 +2943,7 @@
     "next_page": "Next page",
     "no_results_subject": "questions",
     "create_flashcard_title": "Create a flashcard from this question",
+    "duplicate_title": "Duplicate",
     "study_title": "Study this question"
   },
   "HeldNotice": {
@@ -3068,7 +3069,10 @@
     "updated": "Question updated",
     "deleted": "Question deleted",
     "save_failed": "Failed to save question",
-    "delete_failed": "Failed to delete question"
+    "delete_failed": "Failed to delete question",
+    "copy_label": "(copy)",
+    "duplicated": "Copy created. Change what differs and save.",
+    "duplicate_failed": "Failed to duplicate the question"
   },
   "AccountPage": {
     "title": "Account",
