@@ -53,6 +53,10 @@ let capturedStreamConfig:
       }) => Record<string, unknown> | undefined;
       timeout?: unknown;
       abortSignal?: unknown;
+      experimental_download?: (request: {
+        url: URL;
+        abortSignal?: AbortSignal;
+      }) => Promise<unknown>;
     }
   | undefined;
 /** The next stream's `usage` promise. A never-settling default keeps a test isolated. */
@@ -536,6 +540,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     expect(body.error).toBe('AI_REQUEST_TOO_LARGE');
     expect(res.headers.get('x-error-code')).toBe('AI_REQUEST_TOO_LARGE');
     // The provider would fetch the URL inside `streamText`: no hold and no model.
+    expect(getUsageMock).not.toHaveBeenCalled();
     expect(reserveAiBudgetMock).not.toHaveBeenCalled();
     expect(streamTextMock).not.toHaveBeenCalled();
   });
@@ -567,6 +572,22 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     expect(streamTextMock).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
+  });
+
+  it('passes the guarded download to streamText (R6-B1)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    const download = capturedStreamConfig?.experimental_download;
+    expect(download).toEqual(expect.any(Function));
+    // The passed download runs the SSRF guard before any request: a private
+    // address rejects instead of reaching the network.
+    await expect(
+      download!({ url: new URL('http://10.0.0.1/x'), abortSignal: new AbortController().signal }),
+    ).rejects.toThrow();
   });
 
   it('clamps the output from the hold and the prompt estimate it reserved with', async () => {
@@ -711,6 +732,29 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
         ],
       }),
     ).toBe(false);
+    // The stop is observable: one warn line names the hold it could not pay.
+    expect(
+      warnMock.mock.calls.filter(([message]) => message.includes('loop stopped')),
+    ).toHaveLength(1);
+  });
+
+  it('leaves the 30-step cap as the binding bound on a hold the loop cannot spend (R7-B1)', async () => {
+    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    const stopWhen = capturedStreamConfig?.stopWhen ?? [];
+    const step = { usage: { inputTokens: 50, outputTokens: 10 }, toolResults: [{ output: 'ok' }] };
+    const at = (count: number) => ({ steps: Array.from({ length: count }, () => step) });
+
+    // A full 32 768 hold pays for 30 small steps, so the budget backstop does
+    // not fire and must not be what ends the loop.
+    expect(stopWhen[0]!({ steps: at(30).steps })).toBe(false);
+    expect(stopWhen.every((condition) => condition(at(29)))).toBe(true);
+    // The step-count condition is the only one that returns true, at exactly 30.
+    expect(stopWhen.filter((condition) => condition(at(30)))).toHaveLength(1);
   });
 
   it('finishes with the tools withheld as a normal stream and settles once (R6-B2)', async () => {

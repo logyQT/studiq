@@ -180,6 +180,41 @@ describe('estimateModelPromptTokens', () => {
 
     expect(estimateModelPromptTokens(messages)).toBe(PROMPT_TOKEN_RESERVE + 9);
   });
+
+  it('counts a capped tool result the model receives as content parts (R7-B2)', () => {
+    // The next prompt after a tool call carries the result as an array, not a
+    // string. A 16 384-character result must cost its content, not the envelope.
+    const messages: ModelMessage[] = [
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: 'call-1',
+            toolName: 'webfetch',
+            input: { url: 'https://example.test' },
+          },
+        ],
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            toolName: 'webfetch',
+            output: { type: 'text', value: 'a'.repeat(TOOL_OUTPUT_MAX_CHARS) },
+          },
+        ],
+      },
+    ];
+
+    const estimated = estimateModelPromptTokens(messages);
+    const resultTokens = TOOL_OUTPUT_MAX_CHARS / 4;
+
+    expect(estimated).toBeGreaterThan(PROMPT_TOKEN_RESERVE + resultTokens);
+    expect(estimated).toBeLessThan(PROMPT_TOKEN_RESERVE + resultTokens + 100);
+  });
 });
 
 describe('promptFits', () => {

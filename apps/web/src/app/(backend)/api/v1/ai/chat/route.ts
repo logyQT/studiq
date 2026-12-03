@@ -297,8 +297,35 @@ ${commandInstruction(command)}`
     const maxOutputTokens = reservation
       ? outputAllowance(reservation.reserved, promptTokens)
       : undefined;
-    const stopWhen = reservation
-      ? [exceedsReservation(reservation.reserved), ...DEFAULT_STOP_CONDITIONS]
+    // The backstop ends the loop before a call the hold cannot pay for. Log the
+    // one case so an operator can see why the turn stopped early (#1712 R6-B2).
+    const hold = reservation?.reserved;
+    const reservationStop = hold === undefined ? null : exceedsReservation(hold);
+    // Once per request, even if the SDK evaluates the conditions again.
+    let stopLogged = false;
+    const stopWhen = reservationStop
+      ? [
+          (options: Parameters<typeof reservationStop>[0]) => {
+            const stop = reservationStop(options);
+            if (stop && hold !== undefined && !stopLogged) {
+              stopLogged = true;
+              warn('POST /api/v1/ai/chat: loop stopped: reservation exhausted', {
+                conversationId: toSessionId(conversationId),
+                provider: providerName,
+                reserved: hold,
+              });
+              enqueueTrace({
+                conversationId,
+                agentName: 'general',
+                eventType: 'step',
+                label: 'loop stopped: reservation exhausted',
+                data: { reserved: hold },
+              });
+            }
+            return stop;
+          },
+          ...DEFAULT_STOP_CONDITIONS,
+        ]
       : DEFAULT_STOP_CONDITIONS;
 
     try {
