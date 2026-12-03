@@ -33,7 +33,7 @@ import {
   TableRow,
   UserAvatar,
 } from '@studiq/ui';
-import { Download, Search, Shield, UserMinus, Users } from 'lucide-react';
+import { Search, Shield, UserMinus, Users } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
@@ -43,6 +43,7 @@ import { apiDelete, apiGet, apiPut } from '@/lib/api';
 import { isArrayOf } from '@/lib/unknown-value';
 import { formatDate } from '@/lib/datetime';
 import { SrLabel } from '@/components/shared/sr-label';
+import { MemberExportButton } from '@/components/manage/member-export-button';
 import { EmptyState, ErrorState, NoResultsState } from '@/components/shared/empty-state';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 
@@ -279,11 +280,7 @@ export default function MembersPage() {
             ))}
           </SelectContent>
         </Select>
-        <Button variant="outline" asChild>
-          <a href={`/api/v1/organization/members/export?${exportParams.toString()}`}>
-            <Download data-icon="inline-start" /> {t('export_csv')}
-          </a>
-        </Button>
+        <MemberExportButton params={exportParams} />
       </div>
 
       <Card>

@@ -25,7 +25,7 @@ const member = {
   fullName: '=HYPERLINK("x")',
   email: 'a@example.com',
   role: 'Teacher',
-  groups: ['1A', '2B'],
+  groups: ['2B', '1A'],
   seatPlan: 'edu',
   joinedAt: '2026-09-01T10:00:00Z',
 };
@@ -53,6 +53,27 @@ const row = (id: string, name: string) => ({
   org_roles: { name: 'teacher', display_name: null },
   profiles: { email: `${id}@example.com`, full_name: name },
 });
+
+/** The service over an organisation whose `org_members` reads answer `pages`, in order. */
+function exporting(...pages: ReturnType<typeof row>[][]) {
+  const members = query([]);
+  for (const page of pages) {
+    members.range.mockReturnValueOnce(query(page));
+  }
+  const tables: Record<string, ReturnType<typeof query>> = {
+    organizations: query({ name: 'School' }),
+    org_members: members,
+    group_members: query([]),
+    org_seat_assignments: query([{ user_id: 'u-0', pool: { plan_key: 'edu-seat' } }]),
+  };
+  const client = mockSupabaseClient();
+  client.from.mockImplementation((table: string) => tables[table]);
+  const service = new OrganizationMemberService(() => Promise.resolve(client));
+  return { service, members, client };
+}
+
+const rows = (count: number, from = 0) =>
+  Array.from({ length: count }, (_, i) => row(`u-${from + i}`, `Member ${from + i}`));
 
 describe('member CSV (#1348)', () => {
   it('neutralizes a formula, joins the groups and keeps the date of joining', () => {
@@ -96,6 +117,52 @@ describe('member CSV (#1348)', () => {
     expect(members.eq).toHaveBeenCalledWith('org_roles.name', 'teacher');
     expect(result.success && result.data.body).toContain('Anna Nowak');
     expect(result.success && result.data.body).not.toContain('Jan Kowalski');
+  });
+
+  it.each([true, false])('reads the licences only with includeSeats=%s', async (includeSeats) => {
+    const { service, client } = exporting(rows(1));
+
+    const result = await service.exportMembers(ctx, { includeSeats });
+
+    expect(result.success && result.data.body.includes('edu-seat')).toBe(includeSeats);
+    expect(client.from.mock.calls.flat().includes('org_seat_assignments')).toBe(includeSeats);
+  });
+
+  it('reads every page of the list', async () => {
+    const { service, members } = exporting(rows(1000), rows(1, 1000));
+
+    const result = await service.exportMembers(ctx, { includeSeats: false });
+
+    expect(members.range.mock.calls).toEqual([
+      [0, 999],
+      [1000, 1999],
+    ]);
+    expect(result.success && result.data.body).toContain('Member 1000');
+  });
+
+  it('refuses a list of 5001 members', async () => {
+    const { service } = exporting(
+      ...[0, 1, 2, 3, 4].map((page) => rows(1000, page * 1000)),
+      rows(1, 5000),
+    );
+
+    const result = await service.exportMembers(ctx, { includeSeats: false });
+
+    expect(result).toMatchObject({ success: false, error: 'UNPROCESSABLE_ENTITY' });
+  });
+
+  it.each([
+    [{ 'org.member.manage': 'organization' }, false],
+    [{ 'org.member.manage': 'organization', 'org.seat.manage': 'organization' }, true],
+  ] as const)('asks for the licences by org.seat.manage (%o)', async (scopes, includeSeats) => {
+    const exportMembers = vi.fn().mockResolvedValue(success({}));
+    const controller = new OrganizationMemberController(
+      asService<OrganizationMemberService>({ exportMembers }),
+    );
+
+    await controller.exportMembers({ ...ctx, permissionScopes: scopes }, {});
+
+    expect(exportMembers).toHaveBeenCalledWith(expect.anything(), { includeSeats });
   });
 
   it('refuses a caller without org.member.manage, and reads nothing', async () => {

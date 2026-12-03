@@ -1,16 +1,37 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import { parse } from 'papaparse';
 import { t } from '#test/e2e/utils';
 
 /** The seeded manager filters the members to teachers and downloads only those, with their groups (#1348). */
-test('the export holds only the filtered role', async ({ page }) => {
+async function openMembers(page: Page) {
   await page.goto('/login');
   await page.getByLabel(t('LoginPage.email_label')).fill('manager@dev.local');
   await page.getByLabel(t('LoginPage.password_label')).fill('pass');
   await page.getByRole('button', { name: t('LoginPage.login_button') }).click();
   await page.waitForURL(/\/manage/, { timeout: 15_000 });
   await page.goto('/manage/members');
+}
+
+for (const [status, message] of [
+  [422, 'ManageMembersPage.export_too_large'],
+  [500, 'ManageMembersPage.export_failed'],
+] as const) {
+  test(`a ${status} answer to the export keeps the page and says why`, async ({ page }) => {
+    await openMembers(page);
+    await page.route('**/api/v1/organization/members/export**', (route) =>
+      route.fulfill({ status, json: { success: false } }),
+    );
+
+    await page.getByRole('button', { name: t('ManageMembersPage.export_csv') }).click();
+
+    await expect(page.getByText(t(message))).toBeVisible();
+    await expect(page).toHaveURL(/\/manage\/members$/);
+  });
+}
+
+test('the export holds only the filtered role', async ({ page }) => {
+  await openMembers(page);
 
   await page.getByRole('combobox', { name: t('ManageMembersPage.role_filter') }).click();
   await page.getByRole('option', { name: /Teacher|Nauczyciel/ }).click();
@@ -28,7 +49,7 @@ test('the export holds only the filtered role', async ({ page }) => {
   expect([...shown.values()].flat().length).toBeGreaterThan(0);
 
   const download = page.waitForEvent('download');
-  await page.getByRole('link', { name: t('ManageMembersPage.export_csv') }).click();
+  await page.getByRole('button', { name: t('ManageMembersPage.export_csv') }).click();
   const file = await download;
   expect(file.suggestedFilename()).toMatch(/^members-.+-\d{4}-\d{2}-\d{2}\.csv$/);
 

@@ -19,7 +19,7 @@ export function membersToCsv(members: ExportedMember[], includeSeats: boolean): 
     neutralizeCsvFormula(member.fullName ?? ''),
     neutralizeCsvFormula(member.email),
     neutralizeCsvFormula(member.role),
-    neutralizeCsvFormula(member.groups.join(';')),
+    neutralizeCsvFormula(member.groups.toSorted((a, b) => a.localeCompare(b, 'pl')).join(';')),
     neutralizeCsvFormula(member.seatPlan ?? ''),
     member.joinedAt?.slice(0, 10) ?? '',
   ]);

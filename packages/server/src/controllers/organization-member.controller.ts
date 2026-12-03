@@ -70,8 +70,8 @@ export class OrganizationMemberController {
 
     const file = await this.service.exportMembers(ctx, {
       ...query,
-      // Only `org.seat.manage` reads other members' licences. Without it, RLS would answer no rows
-      // and the column would claim that nobody has a seat.
+      // Only `org.seat.manage` reads other members' licences. Without it, RLS answers at most the
+      // caller's own seat, and the column would claim that nobody else has one.
       includeSeats: hasPermission(ctx, Permission.ORG_SEAT_MANAGE),
     });
     if (isFailure(file)) return controllerResponse.error(file.error);
