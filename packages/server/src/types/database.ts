@@ -3,6 +3,43 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export type Database = {
   public: {
     Tables: {
+      ai_token_reservation_windows: {
+        Row: {
+          expires_at: string;
+          reservation_id: string;
+          reserved: number;
+          window_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          expires_at: string;
+          reservation_id: string;
+          reserved: number;
+          window_id: string;
+        };
+        Update: {
+          expires_at?: string;
+          reservation_id?: string;
+          reserved?: number;
+          window_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'ai_token_reservation_windows_reservation_id_fkey';
+            columns: ['reservation_id'];
+            isOneToOne: false;
+            referencedRelation: 'ai_token_reservations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'ai_token_reservation_windows_window_id_fkey';
+            columns: ['window_id'];
+            isOneToOne: false;
+            referencedRelation: 'ai_usage_windows';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       ai_token_reservations: {
         Row: {
           created_at: string;
@@ -52,6 +89,52 @@ export type Database = {
           },
           {
             foreignKeyName: 'ai_token_reservations_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      ai_usage_windows: {
+        Row: {
+          anchor_end: string;
+          anchor_start: string;
+          id: string;
+          kind: string;
+          pool_id: string | null;
+          used: number;
+          user_id: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          anchor_end: string;
+          anchor_start: string;
+          id?: string;
+          kind: string;
+          pool_id?: string | null;
+          used?: number;
+          user_id?: string | null;
+        };
+        Update: {
+          anchor_end?: string;
+          anchor_start?: string;
+          id?: string;
+          kind?: string;
+          pool_id?: string | null;
+          used?: number;
+          user_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'ai_usage_windows_pool_id_fkey';
+            columns: ['pool_id'];
+            isOneToOne: false;
+            referencedRelation: 'org_seat_pools';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'ai_usage_windows_user_id_fkey';
             columns: ['user_id'];
             isOneToOne: false;
             referencedRelation: 'profiles';
@@ -2794,10 +2877,28 @@ export type Database = {
       ai_budget_allowance: {
         Args: { p_actor: string; p_livemode: boolean; p_org_id: string };
         Returns: {
-          daily_limit: number;
+          month_limit: number;
           pool_id: string;
           quota: number;
         }[];
+      };
+      ai_month_period: {
+        Args: { p_actor: string; p_livemode: boolean; p_org_id: string };
+        Returns: {
+          period_end: string;
+          period_start: string;
+        }[];
+      };
+      ai_pool_month_period: {
+        Args: { p_livemode: boolean; p_pool_id: string };
+        Returns: {
+          period_end: string;
+          period_start: string;
+        }[];
+      };
+      ai_window_limit: {
+        Args: { p_kind: string; p_month: number };
+        Returns: number;
       };
       apply_entitlement_fenced: {
         Args: {
@@ -3055,6 +3156,17 @@ export type Database = {
           question_count: number;
         }[];
       };
+      read_ai_usage_windows: {
+        Args: { p_actor: string; p_limit: number; p_livemode: boolean; p_org_id: string | null };
+        Returns: {
+          kind: string;
+          limit_value: number;
+          resets_at: string | null;
+          scope_id: string;
+          scope_kind: string;
+          used: number;
+        }[];
+      };
       replace_flashcard_topics: {
         Args: { p_flashcard_ids: string[]; p_topic_ids: string[] };
         Returns: undefined;
@@ -3160,14 +3272,6 @@ export type Database = {
           front: string;
           id: string;
           rank: number;
-        }[];
-      };
-      seat_pool_token_usage: {
-        Args: { p_livemode: boolean; p_org_id: string };
-        Returns: {
-          daily_limit: number;
-          pool_id: string;
-          used: number;
         }[];
       };
       seed_system_role_permissions: { Args: { p_org_id: string }; Returns: undefined };

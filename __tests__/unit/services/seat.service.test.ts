@@ -20,6 +20,7 @@ type QueryChain = {
   in: Mock<(...args: unknown[]) => QueryChain>;
   gte: Mock<(...args: unknown[]) => QueryChain>;
   gt: Mock<(...args: unknown[]) => QueryChain>;
+  lte: Mock<(...args: unknown[]) => QueryChain>;
   or: Mock<(...args: unknown[]) => QueryChain>;
   order: Mock<(...args: unknown[]) => QueryChain>;
   filter: Mock<(...args: unknown[]) => QueryChain>;
@@ -44,6 +45,7 @@ function chain(result: unknown, count?: number, error: unknown = null) {
     in: vi.fn(() => c),
     gte: vi.fn(() => c),
     gt: vi.fn(() => c),
+    lte: vi.fn(() => c),
     or: vi.fn(() => c),
     order: vi.fn(() => c),
     filter: vi.fn(() => c),
@@ -202,11 +204,11 @@ describe('SeatService', () => {
       const liveRows = [{ id: 'pool-1', plan_key: 'launch', total: 1, assigned: 0 }];
 
       const query = chain(liveRows);
-      // The list reads three tables: the pools, the tier quota and today's
-      // ledger. Only the pool read is a live row here.
+      // The list reads the pools, the tier quota, the active windows and their
+      // holds. Only the pool read is a live row here.
       mock.from.mockImplementation((table: string) => {
         if (table === 'plan_limits') return chain([{ plan_key: 'launch', limit_value: 0 }]);
-        if (table === 'seat_pool_daily_activity') return chain([]);
+        if (table === 'ai_usage_windows') return chain([]);
         return query;
       });
 
@@ -228,8 +230,12 @@ describe('SeatService', () => {
         pendingQuantity: null,
         pendingQuantityAt: null,
         pendingPlanKey: null,
-        tokensToday: 0,
-        dailyAllowance: 0,
+        windows: {
+          session: { kind: 'session', used: 0, limit: 0 },
+          week: { kind: 'week', used: 0, limit: 0 },
+          month: { kind: 'month', used: 0, limit: 0 },
+        },
+        binding: 'session',
       });
       expect(mock.from).toHaveBeenCalledWith('org_seat_pools');
       // A cancelled pool keeps `total = 0` and no assignments as history; it
@@ -247,9 +253,9 @@ describe('SeatService', () => {
           poolReads += 1;
           return poolReads === 1 ? live : held;
         }
-        if (table === 'plan_limits') return chain([{ plan_key: 'ai_lite', limit_value: 100000 }]);
-        if (table === 'seat_pool_daily_activity') {
-          return chain([{ pool_id: 'pool-1', tokens: 5000 }]);
+        if (table === 'plan_limits') return chain([{ plan_key: 'ai_lite', limit_value: 100_000 }]);
+        if (table === 'ai_usage_windows') {
+          return chain([{ id: 'w-month', pool_id: 'pool-1', kind: 'month', used: 5000 }]);
         }
         return chain(null);
       });
@@ -259,24 +265,25 @@ describe('SeatService', () => {
       expect(result.success).toBe(true);
       if (!result.success) return;
       expect(result.data.pools.map((pool) => pool.planKey)).toEqual(['ai_lite']);
-      // The page renders the licence's day from the ledger and the tier quota.
-      expect(result.data.pools[0]).toMatchObject({ tokensToday: 5000, dailyAllowance: 300000 });
+      // The page renders the licence's month from the window and the tier quota.
+      expect(result.data.pools[0]?.windows.month).toMatchObject({ used: 5000, limit: 300_000 });
+      expect(result.data.pools[0]?.windows.session).toMatchObject({ used: 0, limit: 15_000 });
       // `ai_pro` holds only the cancelled row: the page must offer a re-buy
       // there, because the server refuses a move onto a held tier.
       expect(result.data.heldPlanKeys).toEqual(['ai_lite', 'ai_pro']);
     });
 
-    it('adds the open holds to tokensToday', async () => {
+    it('adds the open holds to the pool windows', async () => {
       mock.from.mockImplementation((table: string) => {
         if (table === 'org_seat_pools') {
           return chain([{ id: 'pool-1', plan_key: 'ai_lite', total: 1, assigned: 1 }]);
         }
-        if (table === 'plan_limits') return chain([{ plan_key: 'ai_lite', limit_value: 100000 }]);
-        if (table === 'seat_pool_daily_activity') {
-          return chain([{ pool_id: 'pool-1', tokens: 5000 }]);
+        if (table === 'plan_limits') return chain([{ plan_key: 'ai_lite', limit_value: 100_000 }]);
+        if (table === 'ai_usage_windows') {
+          return chain([{ id: 'w-month', pool_id: 'pool-1', kind: 'month', used: 5000 }]);
         }
-        if (table === 'ai_token_reservations') {
-          return chain([{ pool_id: 'pool-1', reserved: 32768 }]);
+        if (table === 'ai_token_reservation_windows') {
+          return chain([{ window_id: 'w-month', reserved: 32_768 }]);
         }
         return chain(null);
       });
@@ -286,7 +293,7 @@ describe('SeatService', () => {
       expect(result.success).toBe(true);
       if (!result.success) return;
       // The card and the chat gate must agree while a stream is in flight.
-      expect(result.data.pools[0]?.tokensToday).toBe(37_768);
+      expect(result.data.pools[0]?.windows.month.used).toBe(37_768);
     });
 
     it('derives the allowance from the paid count and keeps an unlimited quota unlimited', async () => {
@@ -299,11 +306,11 @@ describe('SeatService', () => {
         }
         if (table === 'plan_limits') {
           return chain([
-            { plan_key: 'ai_lite', limit_value: 100000 },
+            { plan_key: 'ai_lite', limit_value: 100_000 },
             { plan_key: 'ai_pro', limit_value: -1 },
           ]);
         }
-        if (table === 'seat_pool_daily_activity') return chain([]);
+        if (table === 'ai_usage_windows') return chain([]);
         return chain(null);
       });
       // The provider bills fewer seats than the pool's total, so the allowance
@@ -316,9 +323,10 @@ describe('SeatService', () => {
 
       expect(result.success).toBe(true);
       if (!result.success) return;
-      expect(result.data.pools[0]).toMatchObject({ dailyAllowance: 200000 });
+      expect(result.data.pools[0]?.windows.month).toMatchObject({ limit: 200_000 });
       // `-1 × seats` would be a negative cap; unlimited stays `-1`.
-      expect(result.data.pools[1]).toMatchObject({ dailyAllowance: -1 });
+      expect(result.data.pools[1]?.windows.month).toMatchObject({ limit: -1 });
+      expect(result.data.pools[1]?.binding).toBeNull();
     });
 
     it('proposes the assigned count when the pool has spare paid seats', async () => {
@@ -1360,15 +1368,18 @@ describe('SeatService', () => {
   });
 
   /**
-   * The roster and the usage read are two tables. Without a per-table answer a
-   * roster fixture would also be read as token rows.
+   * The roster and the usage read are three tables. Without a per-table answer
+   * a roster fixture would also be read as windows or holds.
    */
-  function seedRoster(rows: unknown[], activity: unknown[] = []) {
+  function seedRoster(rows: unknown[], windows: unknown[] = [], holds: unknown[] = []) {
     const roster = chain(rows);
-    const usage = chain(activity);
-    mock.from.mockImplementation((table: string) =>
-      table === 'user_daily_activity' ? usage : roster,
-    );
+    const windowRows = chain(windows);
+    const holdRows = chain(holds);
+    mock.from.mockImplementation((table: string) => {
+      if (table === 'ai_usage_windows') return windowRows;
+      if (table === 'ai_token_reservation_windows') return holdRows;
+      return roster;
+    });
   }
 
   describe('listAssignments', () => {
@@ -1399,8 +1410,7 @@ describe('SeatService', () => {
         userEmail: 'user@test.com',
         userFullName: 'User One',
         assignedAt: '2024-01-01T00:00:00Z',
-        tokensToday: 0,
-        tokensThisMonth: 0,
+        tokensThisPeriod: 0,
         quota: null,
       });
     });
@@ -1467,27 +1477,13 @@ describe('SeatService', () => {
           userEmail: '',
           userFullName: null,
           assignedAt: '2024-01-01T00:00:00Z',
-          tokensToday: 0,
-          tokensThisMonth: 0,
+          tokensThisPeriod: 0,
           quota: null,
         },
       ]);
     });
 
-    it('sums the member tokens for today and the month, and reads the tier quota', async () => {
-      const today = new Date().toISOString().slice(0, 10);
-      const earlierInMonth = `${today.slice(0, 7)}-01`;
-      const activity = [
-        { user_id: 'user-1', date: today, ai_input_tokens: 100, ai_output_tokens: 20 },
-      ];
-      if (earlierInMonth !== today) {
-        activity.push({
-          user_id: 'user-1',
-          date: earlierInMonth,
-          ai_input_tokens: 300,
-          ai_output_tokens: 40,
-        });
-      }
+    it('reads the member billing-period window and the tier quota', async () => {
       seedRoster(
         [
           {
@@ -1499,7 +1495,7 @@ describe('SeatService', () => {
               plan_key: 'ai_lite',
               subscription_plans: {
                 plan_limits: [
-                  { limit_key: 'max_ai_tokens_per_day', limit_value: 100000 },
+                  { limit_key: 'max_ai_tokens_per_month', limit_value: 100000 },
                   { limit_key: 'max_flashcards', limit_value: 50 },
                 ],
               },
@@ -1507,7 +1503,8 @@ describe('SeatService', () => {
             profile: { email: 'user@test.com', full_name: 'User One' },
           },
         ],
-        activity,
+        [{ id: 'w-month', user_id: 'user-1', kind: 'month', used: 460 }],
+        [{ window_id: 'w-month', reserved: 40 }],
       );
 
       const result = await service.listAssignments(ctx);
@@ -1515,9 +1512,8 @@ describe('SeatService', () => {
       expect(result.success).toBe(true);
       if (!result.success) return;
       expect(result.data[0]).toMatchObject({
-        tokensToday: 120,
-        tokensThisMonth: earlierInMonth !== today ? 460 : 120,
-        quota: 100000,
+        tokensThisPeriod: 500,
+        quota: 100_000,
       });
     });
 

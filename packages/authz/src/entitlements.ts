@@ -35,7 +35,7 @@ export const ENTITLEMENTS = {
     scope: 'personal',
     seatEligible: true,
     personalPortable: true,
-    quota: 'max_ai_tokens_per_day',
+    quota: 'max_ai_tokens_per_month',
   },
   flashcards: {
     category: 'baseline',

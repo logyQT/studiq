@@ -1,12 +1,13 @@
 'use client';
 
 import { useChat } from '@ai-sdk/react';
+import type { AiUsageWindows, AiWindowRef } from '@studiq/server/lib/limit-windows';
 import { useQueryClient } from '@tanstack/react-query';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import { useCallback, useMemo } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
-import { parseAiChatErrorCode } from '@/lib/ai-chat-error';
+import { parseAiChatError, type AiChatError } from '@/lib/ai-chat-error';
 import { apiUploadFile } from '@/lib/api';
 import { resetChat } from '@/lib/ai-chat-reset';
 import { materialFileName, materialPartText } from '@/lib/ai-material';
@@ -130,12 +131,13 @@ export interface ChatMessage {
 }
 
 export interface UsageInfo {
-  current: number;
-  limit: number;
   plan: string;
-  resetsAt: string;
   /** The limit this reading is about; the copy is selected by this key. */
   limitKey: string;
+  /** The window that bounds this caller first, or `null` when all are unlimited. */
+  binding: AiWindowRef | null;
+  member: AiUsageWindows;
+  pool: (AiUsageWindows & { poolId: string }) | null;
 }
 
 export interface UseAiChatReturn {
@@ -146,8 +148,8 @@ export interface UseAiChatReturn {
   sendLocalResponse: (userText: string, assistantText: string) => void;
   clearChat: () => void;
   abort: () => void;
-  /** App error code of the last failed send (`USAGE_LIMIT_EXCEEDED`, `RATE_LIMITED`, …). */
-  errorCode: string | null;
+  /** The last failed send's code and, for a usage refusal, its window. */
+  error: AiChatError | null;
   /** `true` whenever the last send failed, including errors without a parseable code. */
   hasError: boolean;
   clearError: () => void;
@@ -532,7 +534,7 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
     sendLocalResponse,
     clearChat,
     abort: () => void stop(),
-    errorCode: parseAiChatErrorCode(chatError),
+    error: parseAiChatError(chatError),
     hasError: chatError !== undefined,
     clearError,
     retry,

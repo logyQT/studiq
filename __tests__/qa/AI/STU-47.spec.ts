@@ -15,13 +15,13 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  *
  * Tenant: `bun scripts/qa-tenant.ts STU-47 --fresh` (`content` profile on the
  * `hub` plan with `personalPlan: "plus"`: no organization plan carries `ai.chat`, so
- * the student's personal Plus plan carries it and its finite budget of 100 000 tokens is
+ * the student's personal Plus plan carries it and its finite budget of 3 000 000 tokens is
  * what makes the counter assertable). The
  * spec signs in as the tenant's `users.student`.
  *
  * Reconciliation (walk on the app, 2026-11-15):
  * - The case expects a counter „X/Y zapytań użytych dzisiaj”. The product meters
- *   **tokens** and labels the badge „X/Y tokenów AI wykorzystanych dzisiaj”
+ *   **tokens** and labels the badge „X/Y tokenów AI wykorzystanych”
  *   (`AiChatPage.usage_label`); that is what this spec asserts.
  * - „Wyjaśnij pojęcie” on the greeting sends the real `/explain` command (#1151): the
  *   model is asked (`STU-47.explain-chip.json`) and, with no concept, answers
@@ -43,9 +43,9 @@ const HAPPY_PATH_TOKENS = 160;
 /** The chip sends `/explain` to the model: 60 + 10 tokens from `STU-47.explain-chip.json`. */
 const EXPLAIN_CHIP_TOKENS = 70;
 
-/** The tokens used today, read from the badge's label („N/100000 tokenów AI …”). */
+/** The tokens used today, read from the badge's label („N/3000000 tokenów AI …”). */
 async function usedTokens(page: Page): Promise<number> {
-  const badge = page.getByLabel(/tokenów AI wykorzystanych dzisiaj/);
+  const badge = page.getByLabel(/tokenów AI wykorzystanych/);
   const label = await badge.getAttribute('aria-label');
   // The badge reads "<used>/<limit> tokenów AI …"; its visible text is "<used>/<limit>".
   const used = label?.split('/')[0];

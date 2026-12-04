@@ -90,11 +90,9 @@ async function ownTopics(page: Page): Promise<{ id: string; name: string }[]> {
   return topicsSchema.parse(await response.json()).data.items;
 }
 
-/** The tokens used today, read from the badge's label („N/100000 tokenów AI …”). */
+/** The tokens used today, read from the badge's label („N/3000000 tokenów AI …”). */
 async function usedTokens(page: Page): Promise<number> {
-  const label = await page
-    .getByLabel(/tokenów AI wykorzystanych dzisiaj/)
-    .getAttribute('aria-label');
+  const label = await page.getByLabel(/tokenów AI wykorzystanych/).getAttribute('aria-label');
   const used = label?.split('/')[0];
   if (used === undefined || !Number.isInteger(Number(used))) {
     throw new Error(`no token counter in the label "${label}"`);

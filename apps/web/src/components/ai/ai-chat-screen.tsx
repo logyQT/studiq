@@ -66,7 +66,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
     sendLocalResponse,
     clearChat,
     abort,
-    errorCode,
+    error,
     hasError,
     clearError,
     retry,
@@ -96,7 +96,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
   const seatLimit =
     (plan?.sources.some((source) => source.origin === 'seat') ?? false) &&
     plan?.seatAiTokenLimit != null &&
-    usage?.limit === plan.seatAiTokenLimit;
+    usage?.member.month.limit === plan.seatAiTokenLimit;
   const canManageSeats = permission('org.seat.manage');
   const { data: deck } = useApiQuery<Deck>({
     queryKey: flashcardKeys.decks.detail(validDeckId ?? ''),
@@ -168,10 +168,10 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
   const handleSend = async (text: string, f?: File) => {
     try {
       await sendMessage(text, f, activeContext ?? undefined);
-    } catch (error) {
+    } catch (thrown) {
       // The composer puts the text back; the attachment stays so it can be swapped or removed.
-      toast.error(t(materialErrorKey(error)));
-      throw error;
+      toast.error(t(materialErrorKey(thrown)));
+      throw thrown;
     }
     setActiveContext(null);
     setFile(null);
@@ -230,8 +230,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
                 {hasError && (
                   <div className="mb-2">
                     <ChatErrorAlert
-                      errorCode={errorCode}
-                      limitKey={usage?.limitKey ?? null}
+                      error={error}
                       seatLimit={seatLimit}
                       canManageSeats={canManageSeats}
                       onRetry={retry}
@@ -274,8 +273,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
             {hasError && (
               <div className="mb-2">
                 <ChatErrorAlert
-                  errorCode={errorCode}
-                  limitKey={usage?.limitKey ?? null}
+                  error={error}
                   seatLimit={seatLimit}
                   canManageSeats={canManageSeats}
                   onRetry={retry}

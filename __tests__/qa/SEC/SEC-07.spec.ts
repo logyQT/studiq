@@ -8,7 +8,7 @@ import { loadTenant, loginAs, tenantUser, type QaTenant } from '#test/qa/fixture
  *
  * Case: `POST /api/v1/ai/chat` with a correct body → **403 `FORBIDDEN`**; the AI
  * API requires the `ai.chat` entitlement (ADR-0015 §7), which this tenant's
- * `launch` org plan does not carry (`max_ai_tokens_per_day = 0` there, so the
+ * `launch` org plan does not carry (`max_ai_tokens_per_month = 0` there, so the
  * resolver never makes the key effective for an org-layer caller either).
  *
  * Tenant: the legacy prerequisite `manager@dev.local` is not used.
@@ -191,7 +191,7 @@ test.describe('@case:SEC-07 @area:SEC @prio:P2 manager has no AI chat API', () =
 
     // --- Precondition: the entitlement, not the persona, is the reason ------
     // The tenant org is on `launch`, which carries no `ai.chat` (and
-    // `max_ai_tokens_per_day = 0`), and a manager holds no personal plan
+    // `max_ai_tokens_per_month = 0`), and a manager holds no personal plan
     // (ADR-0007), so the resolver never makes the key effective:
     // `/me/entitlements` does not list it. This is what makes the 403 below the
     // entitlement gate and not an account-type rule.
@@ -256,7 +256,7 @@ test.describe('@case:SEC-07 @area:SEC @prio:P2 manager has no AI chat API', () =
     );
 
     // --- Positive control by plan, not persona: the student on Pro ----------
-    // `pro` carries `ai.chat` and `max_ai_tokens_per_day = 250000`, and
+    // `pro` carries `ai.chat` and `max_ai_tokens_per_month = 7500000`, and
     // `ai.chat` is `personalPortable`, so the paid personal plan carries inside
     // the `launch` org (D3) even though the org plan does not grant it. The
     // update goes through the service-role client the spec already builds and

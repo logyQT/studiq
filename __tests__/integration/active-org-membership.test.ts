@@ -34,7 +34,7 @@ interface Session {
 interface MyPlanBody {
   data: {
     key: string;
-    limits: { max_ai_tokens_per_day: number; max_decks: number };
+    limits: { max_ai_tokens_per_month: number; max_decks: number };
     features: string[];
   };
 }
@@ -193,7 +193,7 @@ describe('active_org_id membership gate (#186)', () => {
     expect(body.data.key).toBe('ai_pro');
     // `max(org hub 0, seat ai_pro 300000, personal free 0)`: the AI quota is the
     // licence's own; the org ladder carries none.
-    expect(body.data.limits.max_ai_tokens_per_day).toBe(300000);
+    expect(body.data.limits.max_ai_tokens_per_month).toBe(9_000_000);
     // `max(org hub 500, seat ai_pro absent→0, personal free 10)`.
     expect(body.data.limits.max_decks).toBe(500);
     // The learner profile over the Hub ceiling gives the baseline pair; the seat

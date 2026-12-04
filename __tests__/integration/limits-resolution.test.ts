@@ -137,7 +137,7 @@ describe(`Limits resolve live through the single resolver (ADR-0015 §6.2)`, () 
 
   it('follows a plan change made without change_org_plan() — narrows and widens with no snapshot', async () => {
     // Creation default is `launch` (max_flashcards 100, max_groups 3,
-    // max_ai_tokens_per_day 0).
+    // max_ai_tokens_per_month 0).
     expect(await orgPlan(fixture.orgId!)).toBe('launch');
     await expect(effectiveLimit(memberCtx(), 'max_flashcards')).resolves.toBe(100);
 
@@ -199,7 +199,7 @@ describe(`Limits resolve live through the single resolver (ADR-0015 §6.2)`, () 
     try {
       // max(org hub 0, seat base 0, personal plus 100000) = 100000 — the
       // seat's 0 must not win, and the org no longer funds AI.
-      await expect(effectiveLimit(memberCtx(), 'max_ai_tokens_per_day')).resolves.toBe(100000);
+      await expect(effectiveLimit(memberCtx(), 'max_ai_tokens_per_month')).resolves.toBe(3_000_000);
       // max(hub 5000, base 100, plus 1000) = 5000.
       await expect(effectiveLimit(memberCtx(), 'max_flashcards')).resolves.toBe(5000);
       // Org-scope capacity stays the org plan's: hub max_students = 100, never
@@ -258,7 +258,7 @@ describe(`Limits resolve live through the single resolver (ADR-0015 §6.2)`, () 
   });
 
   it('a student personal plan raises (never lowers) a user-scope limit inside the org', async () => {
-    // Org on launch (max_flashcards 100, max_ai_tokens_per_day 0); the student
+    // Org on launch (max_flashcards 100, max_ai_tokens_per_month 0); the student
     // member's personal plan is `max` (Max: 25000 cards, 500000 tokens).
     await service.from('profiles').update({ personal_plan_key: 'max' }).eq('id', student.id);
     const studentCtx: RequestContext = {
@@ -274,7 +274,7 @@ describe(`Limits resolve live through the single resolver (ADR-0015 §6.2)`, () 
     };
 
     await expect(effectiveLimit(studentCtx, 'max_flashcards')).resolves.toBe(25000);
-    await expect(effectiveLimit(studentCtx, 'max_ai_tokens_per_day')).resolves.toBe(500000);
+    await expect(effectiveLimit(studentCtx, 'max_ai_tokens_per_month')).resolves.toBe(15_000_000);
     // Org-scope capacity is untouched by the personal plan: launch max_students = 5.
     await expect(effectiveLimit(studentCtx, 'max_students')).resolves.toBe(5);
   });
@@ -310,9 +310,9 @@ describe(`Limits resolve live through the single resolver (ADR-0015 §6.2)`, () 
       .eq('id', fixture.user.id);
 
     try {
-      // launch: max_flashcards 100, max_ai_tokens_per_day 0.
+      // launch: max_flashcards 100, max_ai_tokens_per_month 0.
       await expect(effectiveLimit(memberCtx(), 'max_flashcards')).resolves.toBe(100);
-      await expect(effectiveLimit(memberCtx(), 'max_ai_tokens_per_day')).resolves.toBe(0);
+      await expect(effectiveLimit(memberCtx(), 'max_ai_tokens_per_month')).resolves.toBe(0);
 
       // Outside the org the stored personal plan applies in full.
       await expect(

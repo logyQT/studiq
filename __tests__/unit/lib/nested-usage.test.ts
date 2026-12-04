@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const trackTokenUsageMock = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 
 vi.mock('@studiq/server/services/limits', () => ({
-  AI_TOKENS_LIMIT_KEY: 'max_ai_tokens_per_day',
+  AI_TOKENS_LIMIT_KEY: 'max_ai_tokens_per_month',
   limitsResolver: {
     trackTokenUsage: (...args: unknown[]) => trackTokenUsageMock(...args),
   },

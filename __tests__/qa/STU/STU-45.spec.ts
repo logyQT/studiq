@@ -35,7 +35,7 @@ import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
  * Acceptance points:
  * 1. `GET /api/v1/me/entitlements` as the student resolves no `ai.chat` (the gate
  *    is the plan, not the persona), still resolves the free plan's baseline
- *    `flashcards`/`quiz`, and reports `max_ai_tokens_per_day: 0`.
+ *    `flashcards`/`quiz`, and reports `max_ai_tokens_per_month: 0`.
  * 2. Step 1: the sidebar renders its menu and has no „Asystent Q” entry.
  * 3. Step 2: `/app/ai` shows the locked state (title, description, „Zobacz
  *    plany”) and no composer.
@@ -123,7 +123,7 @@ test.describe('@case:STU-45 @area:STU @prio:P2 free student has no AI chat', () 
       'the same payload still resolves the free plan’s baseline keys',
     ).toEqual(expect.arrayContaining(['flashcards', 'quiz']));
     expect(
-      entitlements.data.limits.max_ai_tokens_per_day,
+      entitlements.data.limits.max_ai_tokens_per_month,
       'the Free plan grants no AI tokens, so no call can be metered',
     ).toBe(0);
 
@@ -154,7 +154,7 @@ test.describe('@case:STU-45 @area:STU @prio:P2 free student has no AI chat', () 
     // The composer never mounts, so a send cannot start.
     await expect(page.getByPlaceholder(COPY.composer), 'no composer').toHaveCount(0);
     await expect(
-      page.getByLabel(/tokenów AI wykorzystanych dzisiaj/),
+      page.getByLabel(/tokenów AI wykorzystanych/),
       'no usage counter without ai.chat',
     ).toHaveCount(0);
 

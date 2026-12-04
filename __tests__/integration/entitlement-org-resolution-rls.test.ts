@@ -179,7 +179,7 @@ describe(`org entitlement resolution under RLS`, () => {
 
   it('the resolver reads a seated member plan through the embed under RLS', async () => {
     // An AI Pro licence on the `launch` org: 300000 is the only
-    // max_ai_tokens_per_day above launch's 0, so the value proves the member's
+    // max_ai_tokens_per_month above launch's 0, so the value proves the member's
     // own session could read the assignment -> pool(plan_key) embed (and not
     // just the org plan).
     const { data: pool, error: poolError } = await service
@@ -209,7 +209,7 @@ describe(`org entitlement resolution under RLS`, () => {
     const { limits, sources } = await resolver.resolveEntitlements(ctx);
 
     expect(sources.seat).toEqual({ planKey: 'ai_pro', origin: 'seat' });
-    expect(limits.max_ai_tokens_per_day).toBe(300_000);
+    expect(limits.max_ai_tokens_per_month).toBe(9_000_000);
   });
 
   it('the resolver cannot read a foreign org plan through RLS', async () => {

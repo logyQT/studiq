@@ -371,8 +371,8 @@ test.describe('@case:MGR-SEAT-04 @area:MGR @prio:P2 changing a paid seat count',
     await signIn(page, tenant, 'student', /\/app$/);
     const memberPlan = await call<PlanInfo>(page, '/api/v1/me/plan');
     expect(memberPlan.key, 'the seat is still the effective plan').toBe(SEAT_PLAN_KEY);
-    expect(memberPlan.limits.max_ai_tokens_per_day, 'the tier quota survives the change').toBe(
-      300_000,
+    expect(memberPlan.limits.max_ai_tokens_per_month, 'the tier quota survives the change').toBe(
+      9_000_000,
     );
 
     expect(pageErrors, 'uncaught page errors while changing the seat count').toEqual([]);

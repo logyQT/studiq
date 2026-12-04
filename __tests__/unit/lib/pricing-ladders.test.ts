@@ -219,7 +219,7 @@ describe('splitLimitRows', () => {
 
   it('drops a row whose cells would all read the same even though the raw values differ', () => {
     const ladder = [
-      plan('free', 'personal', 1, { limits: { max_ai_tokens_per_day: 0 } }),
+      plan('free', 'personal', 1, { limits: { max_ai_tokens_per_month: 0 } }),
       plan('plus', 'personal', 2, { limits: {} }),
     ];
 

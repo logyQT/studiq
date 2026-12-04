@@ -244,7 +244,7 @@ describe('AI seat right-size (#1511 PR4)', () => {
     const resolver = new EntitlementResolver(() => Promise.resolve(service));
     const resolved = await resolver.resolveEntitlements(ctxFor(member.id));
     expect(resolved.entitlements).toContain('ai.chat');
-    expect(resolved.limits.max_ai_tokens_per_day).toBe(100_000);
+    expect(resolved.limits.max_ai_tokens_per_month).toBe(3_000_000);
   });
 
   it('schedules a decrease, keeps the paid count, and lowers it only on the renewal', async () => {
