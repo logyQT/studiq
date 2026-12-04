@@ -77,6 +77,7 @@ const AI_CHAT_PLAN_GATE_KEYS = [
   'locked_cta',
   'error_title',
   'error_usage_limit',
+  'error_request_too_large',
   'error_generic',
   'error_retry',
   'error_dismiss',

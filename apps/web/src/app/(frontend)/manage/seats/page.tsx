@@ -83,7 +83,7 @@ interface Pool {
   pendingQuantityAt: string | null;
   /** The tier a scheduled move will bill at `currentPeriodEnd`. */
   pendingPlanKey: string | null;
-  /** The licence's AI tokens charged today (UTC). */
+  /** The licence's AI tokens charged or held today (UTC). */
   tokensToday: number;
   /** The licence's daily allowance, `paid seats × tier quota`; `-1` unlimited. */
   dailyAllowance: number;

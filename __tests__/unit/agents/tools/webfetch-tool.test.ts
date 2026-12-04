@@ -17,6 +17,7 @@ vi.mock('@studiq/server/lib/trace-queue', () => ({
 }));
 
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
+import { TOOL_OUTPUT_MAX_CHARS } from '@studiq/server/ai/token-budget';
 
 const fetchMock = vi.fn<typeof fetch>();
 const options = { toolCallId: 'test-tool-call', messages: [], context: {} };
@@ -62,5 +63,12 @@ describe('webfetchTool credentials', () => {
     expect(result.error).toContain('Fetch failed');
     expect(result.error).toContain('http://example.com/a');
     expect(result.error).not.toContain('s3cret');
+  });
+
+  it('cuts a 512 KB body to the tool output cap (R6-B2)', async () => {
+    fetchMock.mockResolvedValue(new Response('a'.repeat(512 * 1024)));
+    const result = await webfetchTool.execute({ url: 'https://example.com/big' }, options);
+    expect(String(result.content).length).toBeLessThanOrEqual(TOOL_OUTPUT_MAX_CHARS);
+    expect(result.truncated).toBe(true);
   });
 });

@@ -8,7 +8,10 @@ vi.mock('node:dns/promises', () => ({
   lookup: (...args: unknown[]) => dnsLookupMock(...args),
 }));
 
-import { safeFetchText } from '@studiq/server/agents/tools/generic/safe-fetch';
+import {
+  guardedDownloadFetch,
+  safeFetchText,
+} from '@studiq/server/agents/tools/generic/safe-fetch';
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -119,5 +122,19 @@ describe('safeFetchText', () => {
     await expect(safeFetchText('https://example.com/pl')).resolves.toMatchObject({
       content: 'zażółć',
     });
+  });
+});
+
+describe('guardedDownloadFetch', () => {
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  it('blocks a private address before the request (R6-B1)', async () => {
+    await expect(guardedDownloadFetch('http://10.0.0.1/x')).rejects.toThrow(
+      'private/internal address',
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

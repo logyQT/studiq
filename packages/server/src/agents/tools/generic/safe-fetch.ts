@@ -5,6 +5,23 @@ const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 512 * 1024;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
+/** The most bytes the SDK's asset download may fetch for one prompt part. */
+export const DOWNLOAD_MAX_BYTES = 1_048_576;
+
+/**
+ * A `fetch` for the SDK's asset download: every URL goes through the SSRF guard
+ * before the request. It is the defence-in-depth path behind the route's
+ * refusal of a remote file part (#1712 R6-B1).
+ */
+export const guardedDownloadFetch: typeof fetch = Object.assign(
+  async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    await assertSafeExternalUrl(url);
+    return fetch(input, init);
+  },
+  { preconnect: fetch.preconnect },
+);
+
 export type SafeFetchResult =
   | { ok: true; content: string; truncated: boolean }
   | { ok: false; status: number; statusText: string };

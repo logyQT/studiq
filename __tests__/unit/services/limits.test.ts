@@ -1,4 +1,5 @@
 import { AccountType, type LimitKey, type RequestContext } from '@studiq/authz';
+import { AppError } from '@studiq/server/lib/errors';
 import {
   AI_TOKENS_LIMIT_KEY,
   checkLimit,
@@ -6,6 +7,8 @@ import {
   getEffectiveLimit,
   getUsage,
   limitsResolver,
+  reserveAiBudget,
+  settleAiBudget,
   trackTokenUsage,
 } from '@studiq/server/services/limits';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +20,19 @@ import {
 import { asJson } from '#test/helpers/json';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 import { asSupabaseClient } from '#test/helpers/supabase-double';
+import * as supabaseModule from '@studiq/server/lib/supabase/server';
+
+/**
+ * The reserve and the settle are `service_role` only (#1712), so their client is
+ * the service one, not the request's cookie client. `vi.hoisted` keeps the mock
+ * visible to the hoisted factory.
+ */
+const { createServiceClientMock } = vi.hoisted(() => ({
+  createServiceClientMock: vi.fn<() => unknown>(),
+}));
+vi.mock('@studiq/server/lib/supabase/service', () => ({
+  createServiceClient: () => createServiceClientMock(),
+}));
 
 /** A key outside the catalogue: the helpers must fail closed instead of trusting it. */
 function unlistedLimitKey(key: string): LimitKey {
@@ -61,6 +77,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
+    createServiceClientMock.mockReturnValue(mock);
   });
 
   describe('getEffectiveLimit', () => {
@@ -346,7 +363,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
         [
           string,
           {
-            p_day: string;
+            p_actor: string;
             p_org_id: string | null;
             p_input_tokens: number;
             p_output_tokens: number;
@@ -355,13 +372,16 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
         ]
       >(mock.rpc.mock.calls[0]);
       expect(fn).toBe('reserve_ai_tokens');
-      expect(args).toMatchObject({
+      expect(args).toEqual({
+        p_actor: 'user-1',
         p_org_id: null,
         p_input_tokens: 4,
         p_output_tokens: 5,
         p_limit: TOKEN_LIMIT,
       });
-      expect(args.p_day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      // The ledger writer is service-role only and takes the actor explicitly;
+      // there is no client-supplied day (#1712 F2).
+      expect(createServiceClientMock).toHaveBeenCalled();
       // No read-modify-write: the service never reads the activity table.
       expect(mock.from).not.toHaveBeenCalledWith('user_daily_activity');
     });
@@ -407,6 +427,148 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
     });
   });
 
+  describe('reserveAiBudget / settleAiBudget (#1712)', () => {
+    it('passes the actor, the org, the billing mode, the member limit and the prompt estimate on the service client', async () => {
+      mock.rpc.mockResolvedValue({
+        data: [{ reservation_id: 'res-1', reserved: 32_768 }],
+        error: null,
+      });
+
+      const reservation = await reserveAiBudget(
+        freshCtx({ activeOrgId: 'org-1', orgRoleId: 'role-member' }),
+        200_000,
+        8_193,
+      );
+
+      expect(reservation).toEqual({ reservationId: 'res-1', reserved: 32_768 });
+      // The RPC is service-role only (#1712): the request's cookie client
+      // cannot reach it, and the actor is the authenticated user.
+      expect(createServiceClientMock).toHaveBeenCalled();
+      expect(supabaseModule.createClient).not.toHaveBeenCalled();
+      const [fn, args] = asJson<
+        [
+          string,
+          {
+            p_actor: string;
+            p_org_id: string | null;
+            p_livemode: boolean;
+            p_limit: number;
+            p_prompt_tokens: number;
+          },
+        ]
+      >(mock.rpc.mock.calls[0]);
+      expect(fn).toBe('reserve_ai_budget');
+      // The test suite runs `PAYMENT_DRIVER=mock`, so the mode is test mode.
+      expect(args).toEqual({
+        p_actor: 'user-1',
+        p_org_id: 'org-1',
+        p_livemode: false,
+        p_limit: 200_000,
+        p_prompt_tokens: 8_193,
+      });
+    });
+
+    it('passes a null org outside an org context', async () => {
+      mock.rpc.mockResolvedValue({
+        data: [{ reservation_id: 'res-1', reserved: 1_000 }],
+        error: null,
+      });
+
+      await reserveAiBudget(freshCtx(), 5_000, 8_192);
+
+      const [, args] = asJson<[string, { p_org_id: string | null }]>(mock.rpc.mock.calls[0]);
+      expect(args.p_org_id).toBeNull();
+    });
+
+    it('maps zero rows to null: nothing can be reserved', async () => {
+      mock.rpc.mockResolvedValue({ data: [], error: null });
+
+      await expect(reserveAiBudget(freshCtx(), 0, 8_192)).resolves.toBeNull();
+    });
+
+    it('maps the prompt refusal to 422, never the spent-budget 429 (#1712 F3)', async () => {
+      // The reserve raises `P0002` when the prompt does not fit the remaining
+      // budget; zero rows stay the spent-budget answer. A caller can shorten the
+      // message, so this refusal must not read as "the limit is reached".
+      mock.rpc.mockResolvedValue({
+        data: null,
+        error: {
+          code: 'P0002',
+          message: 'reserve_ai_budget: the prompt does not fit the remaining budget',
+        },
+      });
+
+      const attempt = reserveAiBudget(freshCtx(), 5_000, 8_192).catch((thrown: unknown) => thrown);
+
+      const error = await attempt;
+      expect(error).toBeInstanceOf(AppError);
+      if (!(error instanceof AppError)) return;
+      expect(error.code).toBe('AI_REQUEST_TOO_LARGE');
+      expect(error.statusCode).toBe(422);
+    });
+
+    it('maps a database error through the Supabase error mapper', async () => {
+      mock.rpc.mockResolvedValue({ data: null, error: STATEMENT_TIMEOUT });
+
+      await expect(reserveAiBudget(freshCtx(), 1_000, 8_192)).rejects.toThrow('statement timeout');
+    });
+
+    it('settles a hold and maps every returned count', async () => {
+      mock.rpc.mockResolvedValue({
+        data: [{ input_total: 20_000, output_total: 10_000, reserved: 32_768, overrun: 0 }],
+        error: null,
+      });
+
+      const settlement = await settleAiBudget('user-1', 'res-1', 20_000, 10_000);
+
+      expect(settlement).toEqual({
+        inputTotal: 20_000,
+        outputTotal: 10_000,
+        reserved: 32_768,
+        overrun: 0,
+      });
+      expect(createServiceClientMock).toHaveBeenCalled();
+      expect(supabaseModule.createClient).not.toHaveBeenCalled();
+      const [fn, args] = asJson<
+        [
+          string,
+          {
+            p_actor: string;
+            p_reservation_id: string;
+            p_input_tokens: number;
+            p_output_tokens: number;
+          },
+        ]
+      >(mock.rpc.mock.calls[0]);
+      expect(fn).toBe('settle_ai_budget');
+      // The actor is the caller's argument, never `auth.uid()` of a client.
+      expect(args).toEqual({
+        p_actor: 'user-1',
+        p_reservation_id: 'res-1',
+        p_input_tokens: 20_000,
+        p_output_tokens: 10_000,
+      });
+    });
+
+    it('returns null when the settle matches no hold (already settled or foreign)', async () => {
+      mock.rpc.mockResolvedValue({ data: [], error: null });
+
+      await expect(settleAiBudget('user-1', 'res-1', 1, 1)).resolves.toBeNull();
+    });
+
+    it('reports an overrun above the hold', async () => {
+      mock.rpc.mockResolvedValue({
+        data: [{ input_total: 20_000, output_total: 12_768, reserved: 32_768, overrun: 17_232 }],
+        error: null,
+      });
+
+      await expect(settleAiBudget('user-1', 'res-1', 30_000, 20_000)).resolves.toMatchObject({
+        reserved: 32_768,
+        overrun: 17_232,
+      });
+    });
+  });
+
   it('limitsResolver keeps the call-site shape of the deleted LimitsResolver', () => {
     expect(Object.keys(limitsResolver).toSorted()).toEqual(
       [
@@ -414,6 +576,8 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
         'checkOrgLimit',
         'getEffectiveLimit',
         'getUsage',
+        'reserveAiBudget',
+        'settleAiBudget',
         'trackTokenUsage',
       ].toSorted(),
     );

@@ -19,6 +19,7 @@ type QueryChain = {
   eq: Mock<(...args: unknown[]) => QueryChain>;
   in: Mock<(...args: unknown[]) => QueryChain>;
   gte: Mock<(...args: unknown[]) => QueryChain>;
+  gt: Mock<(...args: unknown[]) => QueryChain>;
   or: Mock<(...args: unknown[]) => QueryChain>;
   order: Mock<(...args: unknown[]) => QueryChain>;
   filter: Mock<(...args: unknown[]) => QueryChain>;
@@ -42,6 +43,7 @@ function chain(result: unknown, count?: number, error: unknown = null) {
     eq: vi.fn(() => c),
     in: vi.fn(() => c),
     gte: vi.fn(() => c),
+    gt: vi.fn(() => c),
     or: vi.fn(() => c),
     order: vi.fn(() => c),
     filter: vi.fn(() => c),
@@ -262,6 +264,29 @@ describe('SeatService', () => {
       // `ai_pro` holds only the cancelled row: the page must offer a re-buy
       // there, because the server refuses a move onto a held tier.
       expect(result.data.heldPlanKeys).toEqual(['ai_lite', 'ai_pro']);
+    });
+
+    it('adds the open holds to tokensToday', async () => {
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'org_seat_pools') {
+          return chain([{ id: 'pool-1', plan_key: 'ai_lite', total: 1, assigned: 1 }]);
+        }
+        if (table === 'plan_limits') return chain([{ plan_key: 'ai_lite', limit_value: 100000 }]);
+        if (table === 'seat_pool_daily_activity') {
+          return chain([{ pool_id: 'pool-1', tokens: 5000 }]);
+        }
+        if (table === 'ai_token_reservations') {
+          return chain([{ pool_id: 'pool-1', reserved: 32768 }]);
+        }
+        return chain(null);
+      });
+
+      const result = await service.listPools(ctx);
+
+      expect(result.success).toBe(true);
+      if (!result.success) return;
+      // The card and the chat gate must agree while a stream is in flight.
+      expect(result.data.pools[0]?.tokensToday).toBe(37_768);
     });
 
     it('derives the allowance from the paid count and keeps an unlimited quota unlimited', async () => {

@@ -1,0 +1,15 @@
+{
+  "key": "STU-48:step-cap-closing",
+  "case": "STU-48",
+  "match": {
+    "lastUserContains": "Fiszki o planetach, pętla wywołań",
+    "hasTools": false,
+    "systemContains": "No more tools can run"
+  },
+  "turns": [
+    {
+      "content": "Nie mogłem dokończyć: limit tokenów AI na ten wniosek jest wyczerpany.",
+      "usage": { "input": 50, "output": 20 }
+    }
+  ]
+}

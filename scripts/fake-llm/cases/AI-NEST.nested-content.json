@@ -1,0 +1,15 @@
+{
+  "key": "AI-NEST:nested-content",
+  "case": "AI-NEST",
+  "match": {
+    "hasTools": false,
+    "systemContains": "educational content generator",
+    "lastUserContains": "ai-nest-fixture"
+  },
+  "turns": [
+    {
+      "content": "Photosynthesis happens in the chloroplasts. Chlorophyll captures light, and the plant makes glucose and oxygen.",
+      "usage": { "input": 1600, "output": 4096 }
+    }
+  ]
+}
