@@ -73,6 +73,12 @@ Current staging inventory (2026-12-04): 11 plans, 9 with a Price —
      `entitlement_flags` row (a missing row fails closed), add the
      `plan_entitlements` rows, then rebuild/restart — the TS constant is baked
      into the build ([extendability.md](extendability.md)).
+   - **Update the tests that pin the public plan set and seat-tier counts.**
+     A new public plan changes `__tests__/integration/plan-catalog.test.ts`
+     (the matrix and the replay price), and a new `seat_pool` plan changes the
+     `/manage/seats` counts in `__tests__/qa/MGR/MGR-SEAT-02.spec.ts` and
+     `MGR-SEAT-03.spec.ts` (and their comments). QA shards run on migration-only
+     PRs, so a missed count blocks the merge.
 2. **Apply the migration.** Staging: the Supabase GitHub integration applies it
    when `main` merges. Production: its own migration path
    (`supabase db push --remote --yes` or the production migration job).
@@ -102,14 +108,20 @@ Current staging inventory (2026-12-04): 11 plans, 9 with a Price —
    `--check --live` is refused, and a test key with `APP_ENV` unset is refused
    because unset means production.
 
-5. **Create the webhook endpoint for this environment, then set the preflight
-   inputs.** The write run prints `STRIPE_PORTAL_CONFIGURATION_ID`; put it in
-   the environment together with `STRIPE_WEBHOOK_SECRET` and
-   `NEXT_PUBLIC_SITE_URL` (or `APP_URL`). With `PAYMENT_DRIVER=mock`,
-   `stripe:preflight` refuses unless `--allow-mock` is passed.
-   Then run `bun run stripe:preflight`; it compares the catalogue with
-   `stripe_prices`, checks the portal configuration, and refuses test rows under
-   a live key.
+5. **Create or verify the webhook endpoint, then set the preflight inputs.**
+   Staging already has a test-mode endpoint; verify its URL and event set and do
+   not create a second one. Set the endpoint's API version to
+   `STRIPE_API_VERSION` (`packages/server/src/lib/payment/stripe-client.ts`).
+   The write run prints `STRIPE_PORTAL_CONFIGURATION_ID`; put it in the
+   environment together with `STRIPE_WEBHOOK_SECRET` and
+   `NEXT_PUBLIC_SITE_URL` (or `APP_URL`). The hosted Checkout return URL comes
+   from the deployment's site URL, not the bootstrap, so confirm that value.
+   With `PAYMENT_DRIVER=mock`, `stripe:preflight` refuses unless `--allow-mock`
+   is passed. Then run `bun run stripe:preflight`; it compares the catalogue
+   with `stripe_prices`, checks the portal configuration, and refuses test rows
+   under a live key. The script prints a line beginning `Add to .env`; store that
+   value in the root `.env.local` or the environment's secret store, never a root
+   `.env` file.
 6. **Verify**: one `stripe_prices` row (mode, amount, active), the Dashboard
    Product and Price, and a staging checkout with `4242 4242 4242 4242`.
 7. **Enable checkout.** If checkout is already live, set
@@ -201,9 +213,11 @@ Yes, and the pieces are idempotent. The missing part is orchestration, not code.
 - **Do not** make the app create catalogue Prices lazily at checkout. Checkout
   reads `stripe_prices` and fails closed; the sync is a deploy prerequisite.
 
-The one object that is not declarative yet is the webhook endpoint. Create it per
-environment in the Dashboard or with `POST /v1/webhook_endpoints`, then store the
-`whsec_` in that environment's secret store.
+The one object that is not declarative yet is the webhook endpoint. Create or
+verify it per environment in the Dashboard or with
+`POST /v1/webhook_endpoints`; staging already has one, so do not create a second.
+Set its API version to `STRIPE_API_VERSION`, then store the `whsec_` in that
+environment's secret store.
 
 ## 5. Verification and failure modes
 
