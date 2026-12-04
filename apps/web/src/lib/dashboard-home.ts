@@ -63,7 +63,7 @@ function holdsAny(permissions: PermissionMap | undefined, keys: readonly Permiss
  *
  * Presence is enough: the caller's *role in the active org* is what the map
  * describes, and an area entry has no resource row to evaluate a scope against
- * (same rule as `SidebarGates.permission`). No org, an empty map and a map that
+ * (same rule as `NavGates.permission`). No org, an empty map and a map that
  * has not resolved yet all reach the last branch: `/app` is the personal shell,
  * and since 6c it is correct for a caller without an org.
  */
@@ -87,7 +87,7 @@ export function resolveDashboardArea(permissions?: PermissionMap): DashboardArea
  * holder (`org.billing.manage` + `org.seat.manage`) holds no content read, so
  * `/edu` is closed to them while `/manage` is open.
  *
- * Presence only, like `resolveDashboardArea` and `SidebarGates.permission`: an
+ * Presence only, like `resolveDashboardArea` and `NavGates.permission`: an
  * area entry has no resource row to evaluate a scope against.
  */
 export function hasAreaAccess(

@@ -89,7 +89,7 @@ describe('resolveDashboardArea', () => {
 
   it('never treats a higher scope as a different area', () => {
     // Presence only: an area entry has no resource row, so `own` and
-    // `organization` answer the same question (`SidebarGates.permission`).
+    // `organization` answer the same question (`NavGates.permission`).
     const scopes: PermissionScope[] = ['own', 'group', 'organization'];
     for (const scope of scopes) {
       expect(resolveDashboardArea({ [Permission.ORG_SEAT_MANAGE]: scope })).toBe('/manage');
