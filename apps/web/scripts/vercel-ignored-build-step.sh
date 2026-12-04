@@ -20,6 +20,8 @@ set -u
 case "${VERCEL_ENV:-}" in
   production) ;;
   preview)
+    # Custom environments also report VERCEL_ENV=preview; this project has none.
+    # If one is added, key this decision on VERCEL_TARGET_ENV instead.
     echo "skip: preview deployment"
     exit 0
     ;;

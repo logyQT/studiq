@@ -20,6 +20,7 @@ function commit(dir: string, message: string): string {
 function createRepo() {
   const dir = mkdtempSync(join(tmpdir(), 'studiq-vercel-step-'));
   repos.push(dir);
+  mkdirSync(join(dir, 'apps', 'web'), { recursive: true });
   copyFileSync(scriptPath, join(dir, 'vercel-ignored-build-step.sh'));
   execFileSync('git', ['init', '-q'], { cwd: dir });
   execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
@@ -41,9 +42,11 @@ function createRepo() {
   return { dir, base, docs, code, empty };
 }
 
+// Production runs this from the Vercel project root, `apps/web`; `git diff`
+// still prints repo-relative paths from there.
 function run(dir: string, env: Record<string, string | undefined>): SpawnSyncReturns<string> {
   return spawnSync('bash', [join(dir, 'vercel-ignored-build-step.sh')], {
-    cwd: dir,
+    cwd: join(dir, 'apps', 'web'),
     env: { ...process.env, ...env },
     encoding: 'utf8',
   });

@@ -17,8 +17,8 @@
   skips a production build whose diff since the last successful deployment is
   only `docs/`, `.agents/`, `qa/cases/` or `*.md`. A same-commit redeploy always
   builds, so env-var and build-setting changes apply. To force a skipped commit,
-  use the Redeploy dialog with “Use project's Ignore Build Step” off, or
-  `vercel --prod --force`.
+  redeploy it from the dashboard and uncheck “Use project's Ignore Build Step”.
+  `vercel --prod --force` skips the build cache, not this step.
 - Migrations: the Supabase GitHub integration applies `supabase/migrations`
   when `main` moves. It is the only migration writer; do not add a second
   `db push` job.
