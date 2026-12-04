@@ -2,18 +2,21 @@ import { execFileSync, type SpawnSyncReturns, spawnSync } from 'node:child_proce
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { hermeticGitEnv } from '#test/helpers/hermetic-git';
 import { afterEach, describe, expect, it } from 'vitest';
 
 const scriptPath = join(process.cwd(), 'apps/web/scripts/vercel-ignored-build-step.sh');
 const repos: string[] = [];
+/** The pre-push hook exports `GIT_DIR`; without this every fixture commits to the real checkout. */
+const ENV = hermeticGitEnv();
 
 function git(dir: string, args: string[]): string {
-  return execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  return execFileSync('git', args, { cwd: dir, env: ENV, encoding: 'utf8' }).trim();
 }
 
 function commit(dir: string, message: string): string {
-  execFileSync('git', ['add', '.'], { cwd: dir });
-  execFileSync('git', ['commit', '-qm', message], { cwd: dir });
+  execFileSync('git', ['add', '.'], { cwd: dir, env: ENV });
+  execFileSync('git', ['commit', '-qm', message], { cwd: dir, env: ENV });
   return git(dir, ['rev-parse', 'HEAD']);
 }
 
@@ -22,9 +25,9 @@ function createRepo() {
   repos.push(dir);
   mkdirSync(join(dir, 'apps', 'web'), { recursive: true });
   copyFileSync(scriptPath, join(dir, 'vercel-ignored-build-step.sh'));
-  execFileSync('git', ['init', '-q'], { cwd: dir });
-  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
-  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: dir });
+  execFileSync('git', ['init', '-q'], { cwd: dir, env: ENV });
+  execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, env: ENV });
+  execFileSync('git', ['config', 'user.name', 'Test'], { cwd: dir, env: ENV });
   writeFileSync(join(dir, 'app.ts'), 'export const value = 1;\n');
   const base = commit(dir, 'base');
 
@@ -36,7 +39,7 @@ function createRepo() {
   writeFileSync(join(dir, 'apps', 'web.ts'), 'export const value = 2;\n');
   const code = commit(dir, 'code');
 
-  execFileSync('git', ['commit', '--allow-empty', '-qm', 'empty'], { cwd: dir });
+  execFileSync('git', ['commit', '--allow-empty', '-qm', 'empty'], { cwd: dir, env: ENV });
   const empty = git(dir, ['rev-parse', 'HEAD']);
 
   return { dir, base, docs, code, empty };
@@ -47,7 +50,7 @@ function createRepo() {
 function run(dir: string, env: Record<string, string | undefined>): SpawnSyncReturns<string> {
   return spawnSync('bash', [join(dir, 'vercel-ignored-build-step.sh')], {
     cwd: join(dir, 'apps', 'web'),
-    env: { ...process.env, ...env },
+    env: { ...ENV, ...env },
     encoding: 'utf8',
   });
 }
