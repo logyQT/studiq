@@ -9,9 +9,16 @@
 
 - Web: `https://studiq-staging.vercel.app` (Vercel project `studiq-staging`, root `apps/web`).
 - Database: Supabase project `studiq-staging` (`eilebtevroqxpszxyuog`, West EU / Ireland).
-- Deploy on push: Vercel builds `main` on every push. The build command is
-  `bunx next build`; the default `bun run build` exits 6 on Vercel because it
-  hits the local build-admission guard.
+- Deploy on push: Vercel builds `main` when the push changes more than docs.
+  The build command is `bunx next build`; the default `bun run build` exits 6 on
+  Vercel because it hits the local build-admission guard.
+- Build skip: the project's Ignored Build Step runs
+  `bash scripts/vercel-ignored-build-step.sh`. It cancels every preview and
+  skips a production build whose diff since the last successful deployment is
+  only `docs/`, `.agents/`, `qa/cases/` or `*.md`. A same-commit redeploy always
+  builds, so env-var and build-setting changes apply. To force a skipped commit,
+  redeploy it from the dashboard and uncheck “Use project's Ignore Build Step”.
+  `vercel --prod --force` skips the build cache, not this step.
 - Migrations: the Supabase GitHub integration applies `supabase/migrations`
   when `main` moves. It is the only migration writer; do not add a second
   `db push` job.
@@ -146,7 +153,10 @@ Use Vercel environment scopes, not committed files. Never put the service-role k
 
 ### Deploy mode
 
-For manual + nightly gating, **disable Git auto-deploys for the staging project** and deploy through GitHub Actions with the Vercel CLI. Otherwise a push bypasses the approval gate.
+The current thin slice uses the Git integration: a push to `main` deploys, with
+the Ignored Build Step above. The reviewer-gated path below is future work; it
+would **disable Git auto-deploys for the staging project** and deploy through
+GitHub Actions with the Vercel CLI. Otherwise a push bypasses the approval gate.
 
 The admin deployment is **not part of this rollout**. Do not add an admin
 project, build or deploy step while the ADR-0009 blockers are unresolved.

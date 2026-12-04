@@ -96,6 +96,12 @@ export async function generateMetadata(): Promise<Metadata> {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
+  // A zoomed page clips the fixed bottom rows of the study and quiz screens and
+  // pushes dialog actions off screen; the app draws its own full-height layout
+  // instead. iOS Safari ignores `userScalable` since iOS 10, so
+  // globals.css also limits `touch-action` (see the html rule there).
+  maximumScale: 1,
+  userScalable: false,
   // Without this, env(safe-area-inset-*) resolves to 0 and the last row of a
   // full-height surface sits inside the device's rounded corner.
   viewportFit: 'cover',
