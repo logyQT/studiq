@@ -22,7 +22,8 @@
 - Migrations: the Supabase GitHub integration applies `supabase/migrations`
   when `main` moves. It is the only migration writer; do not add a second
   `db push` job.
-- Posture: `APP_ENV=staging` and `PAYMENT_DRIVER=mock`. Stripe is not enabled yet.
+- Posture: `APP_ENV=staging` and `PAYMENT_DRIVER=stripe` in Stripe test mode.
+  Test-mode checkout, subscription and webhook events are live.
 - Registration: Supabase signups are disabled and `APP_ENV=staging` refuses
   public signup at the controller. Invite links still work.
   `DISABLE_REGISTRATION` closes signup in any posture.
