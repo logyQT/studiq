@@ -55,15 +55,20 @@ LLM_MODEL_NAME=gpt-4o-mini
 e2e also runs with `NODE_ENV=production`. Production is the default when
 `APP_ENV` is unset; every non-production environment must set it explicitly.
 
-| `APP_ENV`                     | `PAYMENT_DRIVER`    | Result                                                                     |
-| ----------------------------- | ------------------- | -------------------------------------------------------------------------- |
-| unset → `production`          | unset → `stripe`    | boot error if the Stripe config is missing                                 |
-| `production`                  | `stripe`            | only a live `sk_live_` / `rk_live_` key; `https://` non-localhost site URL |
-| `production`                  | `mock`              | **boot error, no override**                                                |
-| `production`                  | `stripe` + test key | **boot error** (`sk_test_` / `rk_test_` refused)                           |
-| `development` / `test` / `qa` | unset → `mock`      | no Stripe configuration needed                                             |
-| `development` / `test` / `qa` | `stripe` + test key | allowed                                                                    |
-| `development` / `test` / `qa` | `stripe` + live key | error unless `STRIPE_ALLOW_LIVE=1` (deliberate live smoke test)            |
+| `APP_ENV`                                 | `PAYMENT_DRIVER`    | Result                                                                     |
+| ----------------------------------------- | ------------------- | -------------------------------------------------------------------------- |
+| unset → `production`                      | unset → `stripe`    | boot error if the Stripe config is missing                                 |
+| `production`                              | `stripe`            | only a live `sk_live_` / `rk_live_` key; `https://` non-localhost site URL |
+| `production`                              | `mock`              | **boot error, no override**                                                |
+| `production`                              | `stripe` + test key | **boot error** (`sk_test_` / `rk_test_` refused)                           |
+| `development` / `test` / `qa` / `staging` | unset → `mock`      | no Stripe configuration needed                                             |
+| `development` / `test` / `qa` / `staging` | `stripe` + test key | allowed                                                                    |
+| `development` / `test` / `qa` / `staging` | `stripe` + live key | error unless `STRIPE_ALLOW_LIVE=1` (deliberate live smoke test)            |
+
+`APP_ENV=staging` is invite/seed only: public self-registration returns `403`
+and the register page shows a closed banner. `DISABLE_REGISTRATION=1` closes
+public registration in any posture, including production; invite links keep
+working in both cases.
 
 Production requires **all** of the following **before this release is
 deployed**: the server refuses to start otherwise (hard cutover, no mock
@@ -109,7 +114,7 @@ constructed lazily on the first request, not at module import.
 ```bash
 # --check reads subscription_plans; it makes no Stripe calls and no writes.
 bun scripts/stripe-bootstrap.ts --check
-# Test-mode run (APP_ENV must be development/test/qa):
+# Test-mode run (APP_ENV must be development/test/qa/staging):
 APP_ENV=development bun scripts/stripe-bootstrap.ts
 # After ANY catalog price change, re-run the test-mode write (not just
 # --check): stripe_prices must rotate to the new amount or Stripe checkout

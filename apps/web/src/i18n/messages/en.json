@@ -242,6 +242,8 @@
     "verifying_invitation": "Verifying invitation...",
     "header": "Create an account",
     "sub_header": "Join StudiQ and start learning",
+    "registration_disabled_title": "Registration is closed",
+    "registration_disabled_description": "New accounts are invite-only here. Sign in, or ask an administrator for an invitation.",
     "aside_eyebrow": "Free plan",
     "aside_title_lead": "Your material becomes",
     "aside_title_mark": "practice",

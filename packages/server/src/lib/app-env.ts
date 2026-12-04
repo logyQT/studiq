@@ -10,7 +10,7 @@ import { configuredSiteUrl } from '@studiq/server/lib/site-url';
  * Production is the default when `APP_ENV` is unset, so a missing value fails
  * closed instead of silently enabling a development-only payment driver.
  */
-export const APP_ENVS = ['production', 'development', 'test', 'qa'] as const;
+export const APP_ENVS = ['production', 'development', 'test', 'qa', 'staging'] as const;
 
 export type AppEnv = (typeof APP_ENVS)[number];
 
@@ -37,6 +37,19 @@ export function resolveAppEnv(env: Env = process.env): AppEnv {
 
 export function isProductionEnv(env: Env = process.env): boolean {
   return resolveAppEnv(env) === 'production';
+}
+
+/**
+ * Public self-registration. `staging` is invite/seed only, and
+ * `DISABLE_REGISTRATION` closes signup in any posture (for a production
+ * incident or a launch pause). Invite links are not affected: they carry a
+ * token and the register flow checks that token separately.
+ */
+export function isRegistrationEnabled(env: Env = process.env): boolean {
+  if (resolveAppEnv(env) === 'staging') return false;
+
+  const raw = env.DISABLE_REGISTRATION?.trim().toLowerCase() ?? '';
+  return raw === '' || raw === '0' || raw === 'false' || raw === 'off';
 }
 
 /** Loopback names that can never be a production origin. */

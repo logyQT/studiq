@@ -1,7 +1,12 @@
+import { isRegistrationEnabled } from '@studiq/server/lib/app-env';
 import type { Metadata } from 'next';
 import { getLocale, getTranslations } from 'next-intl/server';
 import { FreeIncluded } from '@/app/(frontend)/(auth)/register/free-included';
 import { RegisterForm } from '@/app/(frontend)/(auth)/register/register-form-client';
+
+// The banner reflects deployment env, including the DISABLE_REGISTRATION kill
+// switch, so it must not be frozen into a static build.
+export const dynamic = 'force-dynamic';
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale();
@@ -33,7 +38,7 @@ export default function RegisterPage() {
        */}
       <div className="flex flex-col p-content lg:p-12 bg-paper-grain">
         <div className="mx-auto my-auto w-full max-w-md">
-          <RegisterForm />
+          <RegisterForm registrationDisabled={!isRegistrationEnabled()} />
         </div>
       </div>
     </main>

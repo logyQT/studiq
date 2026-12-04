@@ -3,7 +3,7 @@ import type { ControllerResponse } from '@studiq/server/lib/controller-response'
 import { failure, success } from '@studiq/server/lib/service-result';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import type { AuthService } from '@studiq/server/services/auth.service';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asService } from '#test/helpers/service-double';
 
 type FailureResponse = Extract<ControllerResponse, { success: false }>;
@@ -41,6 +41,10 @@ describe('AuthController', () => {
     vi.clearAllMocks();
     mockService = createMockAuthService();
     controller = new AuthController(asService<AuthService>(mockService));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   describe('register', () => {
@@ -133,6 +137,69 @@ describe('AuthController', () => {
       expect(mockService.register).toHaveBeenCalledWith(
         expect.objectContaining({ name: 'Jan Kowalski' }),
       );
+    });
+
+    it('refuses public registration on staging', async () => {
+      vi.stubEnv('APP_ENV', 'staging');
+
+      const response = await controller.register({
+        name: 'John Doe',
+        email: 'john@example.com',
+        password: 'SecurePass1',
+        accountType: 'student',
+      });
+
+      expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(403);
+      expect(envelope(response).error).toBe('FORBIDDEN');
+      expect(mockService.register).not.toHaveBeenCalled();
+    });
+
+    it('keeps invite registration open on staging', async () => {
+      vi.stubEnv('APP_ENV', 'staging');
+      mockService.register.mockResolvedValueOnce(success(undefined));
+
+      const response = await controller.register({
+        name: 'John Doe',
+        email: 'john@example.com',
+        password: 'SecurePass1',
+        accountType: 'student',
+        inviteToken: 'live-token',
+      });
+
+      expect(response.success).toBe(true);
+      expect(mockService.register).toHaveBeenCalledOnce();
+    });
+
+    it('refuses public registration when DISABLE_REGISTRATION is set', async () => {
+      vi.stubEnv('APP_ENV', 'production');
+      vi.stubEnv('DISABLE_REGISTRATION', '1');
+
+      const response = await controller.register({
+        name: 'John Doe',
+        email: 'john@example.com',
+        password: 'SecurePass1',
+        accountType: 'student',
+      });
+
+      expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(403);
+      expect(mockService.register).not.toHaveBeenCalled();
+    });
+
+    it('allows public registration outside staging', async () => {
+      vi.stubEnv('APP_ENV', 'development');
+      mockService.register.mockResolvedValueOnce(success(undefined));
+
+      const response = await controller.register({
+        name: 'John Doe',
+        email: 'john@example.com',
+        password: 'SecurePass1',
+        accountType: 'student',
+      });
+
+      expect(response.success).toBe(true);
+      expect(mockService.register).toHaveBeenCalledOnce();
     });
   });
 
