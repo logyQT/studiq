@@ -79,9 +79,10 @@ interface Envelope<T> {
 }
 
 interface AiUsage {
-  current: number;
-  limit: number;
   plan: string;
+  limitKey: string;
+  binding: { scope: string; window: string } | null;
+  member: Record<'session' | 'week' | 'month', { used: number; limit: number }>;
 }
 
 interface CallResult {
@@ -295,12 +296,11 @@ test.describe('@case:SEC-07 @area:SEC @prio:P2 manager has no AI chat API', () =
       expect(studentUsage.status(), 'GET /api/v1/ai/usage as the student on Pro').toBe(200);
       const studentUsageBody = await json<Envelope<AiUsage>>(studentUsage);
       expect(studentUsageBody.success).toBe(true);
-      // The effective primary is the org plan (`launch`); the limit is the
-      // user-scope max(org `launch` 0, personal `pro` 250000) = 250000.
+      // The effective primary is the org plan (`launch`); the month limit is
+      // the user-scope max(org `launch` 0, personal `pro` 7 500 000).
       expect(studentUsageBody.data, 'the paid personal plan lifts the AI budget').toMatchObject({
-        current: expect.any(Number),
-        limit: 250_000,
         plan: 'launch',
+        member: { month: { used: expect.any(Number), limit: 7_500_000 } },
       });
 
       // The entitlement gate let the student through: the handler's own

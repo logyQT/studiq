@@ -86,7 +86,7 @@ const COPY = {
   confirmIncrease: 'Zapłać i dodaj miejsca',
   success: 'Liczba płatnych miejsc została zmieniona.',
   changeSeats: 'Zmień liczbę miejsc',
-  usageMonthColumn: 'Tokeny w tym miesiącu',
+  usagePeriodColumn: 'Tokeny w tym okresie rozliczeniowym',
   usageQuotaColumn: 'Limit planu',
   checkoutTitle: 'Dokończ płatność',
   pay: /Zapłać/,
@@ -285,7 +285,7 @@ test.describe('@case:MGR-SEAT-04 @area:MGR @prio:P2 changing a paid seat count',
       hasText: COPY.assignmentsTitle,
     });
     await expect(
-      assignmentsCard.getByRole('columnheader', { name: COPY.usageMonthColumn, exact: true }),
+      assignmentsCard.getByRole('columnheader', { name: COPY.usagePeriodColumn, exact: true }),
     ).toBeVisible();
     await expect(
       assignmentsCard.getByRole('columnheader', { name: COPY.usageQuotaColumn, exact: true }),

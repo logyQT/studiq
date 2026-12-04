@@ -44,7 +44,7 @@ import {
  * `x-error-code: USAGE_LIMIT_EXCEEDED` with
  * `{"success":false,"error":"USAGE_LIMIT_EXCEEDED","detail":{"scope":"pool","window":"session"}}`
  * and meters nothing; the Lite tier card on `/manage/seats` shows the month line
- * `0 / 3 000 000` and the binding session line `150 000 / 150 000` in the `pl`
+ * `150 000 / 3 000 000` and the binding session line `150 000 / 150 000` in the `pl`
  * number format.
  *
  * Acceptance points:
@@ -427,7 +427,7 @@ test.describe('@case:MGR-AI-01 @area:MGR @prio:P1 licence AI windows', () => {
     // The `pl` locale groups thousands with a (non-breaking) space.
     const usageValues = tierCard.locator('span.font-mono');
     await expect(usageValues, 'the licence month and binding session lines').toHaveText([
-      /^\s*0\s*\/\s*3\s000\s000\s*$/,
+      /^\s*150\s000\s*\/\s*3\s000\s000\s*$/,
       /^\s*150\s000\s*\/\s*150\s000\s*$/,
     ]);
 
