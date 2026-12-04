@@ -1,6 +1,6 @@
 'use client';
 
-import { type QueryKey, useInfiniteQuery } from '@tanstack/react-query';
+import { keepPreviousData, type QueryKey, useInfiniteQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { apiGet } from '@/lib/api';
 
@@ -50,6 +50,9 @@ export function useCursorPagination<T>({
     initialPageParam: '',
     enabled,
     staleTime,
+    // A new filter must not blank a list the user is already reading: the
+    // previous page set stays on screen until the new first page arrives.
+    placeholderData: keepPreviousData,
   });
 
   const items = useMemo(
@@ -63,7 +66,10 @@ export function useCursorPagination<T>({
     fetchNextPage: () => {
       void result.fetchNextPage();
     },
-    hasNextPage: result.hasNextPage,
+    // While the new filter's first page is in flight the rows on screen belong
+    // to the previous key, so paging on would send that key's cursor under the
+    // new one and append another filter's page.
+    hasNextPage: !result.isPlaceholderData && result.hasNextPage,
     isFetchingNextPage: result.isFetchingNextPage,
     isLoading: result.isLoading,
     isError: result.isError,

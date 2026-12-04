@@ -12,6 +12,12 @@ const nextConfig = {
     ignoreBuildErrors: false,
   },
   experimental: {
+    // Reuse the client router cache for 30 s on a dynamic route and 3 min on a
+    // static one, so back/forward and a repeat visit render without an RSC
+    // request. This is a client cache only: the proxy still runs the session
+    // refresh and the route rules on every fresh document request, and a write
+    // invalidates the data it changes through React Query (not this cache).
+    staleTimes: { dynamic: 30, static: 180 },
     // Next.js buffers the request body whenever the proxy runs, capped at 10 MB
     // by default — that truncated 25 MB multipart uploads before the route saw
     // them (#185). Must stay >= MAX_REQUEST_BYTES in
