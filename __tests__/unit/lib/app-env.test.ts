@@ -5,6 +5,7 @@ import {
   isLocalHostname,
   isProductionEnv,
   isRegistrationEnabled,
+  isStagingEnv,
   resolveAppEnv,
   AppEnvError,
 } from '@studiq/server/lib/app-env';
@@ -35,6 +36,14 @@ describe('resolveAppEnv', () => {
   it('reports production only for the production posture', () => {
     expect(isProductionEnv({})).toBe(true);
     expect(isProductionEnv({ APP_ENV: 'qa' })).toBe(false);
+  });
+});
+
+describe('isStagingEnv', () => {
+  it('is true only for the staging posture', () => {
+    expect(isStagingEnv({ APP_ENV: 'staging' })).toBe(true);
+    expect(isStagingEnv({ APP_ENV: 'qa' })).toBe(false);
+    expect(isStagingEnv({})).toBe(false);
   });
 });
 

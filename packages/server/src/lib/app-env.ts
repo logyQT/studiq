@@ -39,6 +39,11 @@ export function isProductionEnv(env: Env = process.env): boolean {
   return resolveAppEnv(env) === 'production';
 }
 
+/** Staging is the only posture that closes public registration and hides itself. */
+export function isStagingEnv(env: Env = process.env): boolean {
+  return resolveAppEnv(env) === 'staging';
+}
+
 /**
  * Public self-registration. `staging` is invite/seed only, and
  * `DISABLE_REGISTRATION` closes signup in any posture (for a production
@@ -46,7 +51,7 @@ export function isProductionEnv(env: Env = process.env): boolean {
  * token and the register flow checks that token separately.
  */
 export function isRegistrationEnabled(env: Env = process.env): boolean {
-  if (resolveAppEnv(env) === 'staging') return false;
+  if (isStagingEnv(env)) return false;
 
   const raw = env.DISABLE_REGISTRATION?.trim().toLowerCase() ?? '';
   return raw === '' || raw === '0' || raw === 'false' || raw === 'off';

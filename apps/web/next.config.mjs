@@ -2,6 +2,10 @@ import createNextIntlPlugin from 'next-intl/plugin';
 
 const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 
+// Read once at build time: staging must never be indexable, and the header is
+// part of the deployment artifact.
+const isStaging = (process.env.APP_ENV ?? '').trim().toLowerCase() === 'staging';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   typescript: {
@@ -17,6 +21,16 @@ const nextConfig = {
   },
   images: {
     unoptimized: true,
+  },
+  async headers() {
+    if (!isStaging) return [];
+
+    return [
+      {
+        source: '/(.*)',
+        headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+      },
+    ];
   },
   async rewrites() {
     return [
