@@ -25,6 +25,15 @@ interface UseCursorPaginationResult<T> {
   refetch: () => void;
 }
 
+/**
+ * Whether the visible rows may page on. While a new filter's first page is in
+ * flight the rows on screen belong to the previous key, so its cursor must not
+ * be sent under the new one.
+ */
+export function canPage(isPlaceholderData: boolean, hasNextPage: boolean): boolean {
+  return !isPlaceholderData && hasNextPage;
+}
+
 export function useCursorPagination<T>({
   queryKey,
   url,
@@ -66,10 +75,7 @@ export function useCursorPagination<T>({
     fetchNextPage: () => {
       void result.fetchNextPage();
     },
-    // While the new filter's first page is in flight the rows on screen belong
-    // to the previous key, so paging on would send that key's cursor under the
-    // new one and append another filter's page.
-    hasNextPage: !result.isPlaceholderData && result.hasNextPage,
+    hasNextPage: canPage(result.isPlaceholderData, result.hasNextPage),
     isFetchingNextPage: result.isFetchingNextPage,
     isLoading: result.isLoading,
     isError: result.isError,
