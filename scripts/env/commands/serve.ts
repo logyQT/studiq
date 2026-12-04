@@ -182,7 +182,6 @@ export async function runServe(parsed: ParsedCommand): Promise<number> {
         // that starts here waits for the pid write below, then its own read under
         // the mutex refuses before it spawns.
         webPid = await withServeMutex(() => {
-          refuseBuildInProgress();
           const previous = readWebPid();
           if (previous !== null) stopWebServer();
           const built = buildFingerprintOrNull(envHash);

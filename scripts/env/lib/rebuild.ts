@@ -11,7 +11,13 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { reportBuildFailure, runProductionBuild, type BuildResult } from './build';
 import { EXIT_CONFLICT, EXIT_START_FAILED, EnvFailure } from './exit';
-import { buildInProgress, buildInProgressFailure, pidAlive, UnconfirmedGroupError } from './locks';
+import {
+  buildInProgress,
+  buildInProgressFailure,
+  pidAlive,
+  UnconfirmedGroupError,
+  withServeMutex,
+} from './locks';
 import { writeStderrLine } from './output';
 import { REPO_ROOT } from './repo';
 import { DEV_DIR, removeBuildState } from './state';
@@ -37,7 +43,7 @@ const DEFAULT_TIMEOUT_SECONDS = 120;
  */
 interface RebuildRecoveryDeps {
   build(envHash: string): Promise<BuildResult>;
-  startWeb(options: StartWebOptions): number;
+  startWeb(options: StartWebOptions): number | Promise<number>;
   waitWeb(
     appUrl: string,
     pid: number,
@@ -517,7 +523,12 @@ async function restartPrevious(
   if (previousPid === null) return { restarted: false, survivor: null };
   let attempt: number | null = null;
   try {
-    attempt = deps.startWeb({ appPort: input.appPort, appUrl: input.appUrl, env: input.env });
+    // The rollback restart is a server start like any other: it takes the
+    // worktree mutex as a serve holder, so a build that owns `.next` makes it
+    // wait, then refuse before any server spawns.
+    attempt = await withServeMutex(() =>
+      deps.startWeb({ appPort: input.appPort, appUrl: input.appUrl, env: input.env }),
+    );
     const waited = await deps.waitWeb(
       input.appUrl,
       attempt,
@@ -825,7 +836,12 @@ export async function rebuildWithRecovery(
   let pid: number | null = null;
   let waited: WaitWebResult;
   try {
-    pid = deps.startWeb({ appPort: request.appPort, appUrl: request.appUrl, env: request.env });
+    // The pid write happens inside `startWeb`, and the mutex is released only
+    // after it returns: a build that takes its mutex in this window waits for
+    // this release, then reads the recorded server and refuses before it spawns.
+    pid = await withServeMutex(() =>
+      deps.startWeb({ appPort: request.appPort, appUrl: request.appUrl, env: request.env }),
+    );
     waited = await deps.waitWeb(
       request.appUrl,
       pid,

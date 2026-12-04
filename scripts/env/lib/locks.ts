@@ -1458,11 +1458,38 @@ async function acquireServeMutex(waitMs: number): Promise<Mutex> {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       const holder = observeMutexHolder(dir, Date.now());
       if (holder === null) continue;
-      if (Date.now() >= deadline) throw buildInProgressFailure(mutexHolder(root, dir, holder.pid));
+      if (Date.now() >= deadline) {
+        throw serveMutexRefusal(
+          mutexKind(readOwnerField(dir, 'kind')),
+          mutexHolder(root, dir, holder.pid),
+        );
+      }
       await sleep(jitter(delay));
       delay = Math.min(delay * 2, 500);
     }
   }
+}
+
+/**
+ * The refusal for a mutex holder that blocked a serve-side acquisition.
+ *
+ * The common holder is a build, and it keeps the build-holder message.
+ * `checkout.lock` serializes `env:serve` and `env:ensure`'s starts, so a live
+ * serve holder is unreachable today; the message names the record's kind anyway
+ * rather than reporting a serve as a build if that lock is ever bypassed.
+ */
+function serveMutexRefusal(kind: 'build' | 'serve', holder: BuildInProgress): EnvFailure {
+  if (kind === 'build') return buildInProgressFailure(holder);
+  const who =
+    holder.pid === null
+      ? 'another serve process'
+      : `another serve process (pid ${holder.pid}${
+          holder.startedAt === null ? '' : `, started ${holder.startedAt}`
+        })`;
+  return new EnvFailure(
+    EXIT_CONFLICT,
+    `${who} holds this worktree's build mutex while it starts a server; retry once it finishes`,
+  );
 }
 
 async function acquireSlot(context: SlotContext): Promise<SlotRecord> {

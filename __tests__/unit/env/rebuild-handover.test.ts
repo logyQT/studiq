@@ -712,6 +712,95 @@ describe('env rebuild handover recovery', () => {
   });
 });
 
+describe('env rebuild takes the serve mutex for each start', () => {
+  it('holds the worktree mutex as a serve holder while the replacement starts', async () => {
+    const { artifactDir, backupDir } = newCase();
+    mkdirSync(artifactDir, { recursive: true });
+    writeFileSync(join(artifactDir, 'BUILD_ID'), 'old-build');
+    const mutex = join(registryDir, 'build-slots', 'worktrees', locksModule.worktreeKey(REPO_ROOT));
+    const kinds: string[] = [];
+    const deps: RebuildDeps = {
+      build: () => {
+        mkdirSync(artifactDir, { recursive: true });
+        writeFileSync(join(artifactDir, 'BUILD_ID'), 'new-build');
+        return Promise.resolve({ ok: true, timedOut: false, output: '', fingerprintAfter: 'new' });
+      },
+      startWeb: () => {
+        kinds.push(readFileSync(join(mutex, 'kind'), 'utf8').trim());
+        return 7001;
+      },
+      waitWeb: () => Promise.resolve({ ok: true, reason: 'ready', http: 200 }),
+      stopWeb: () => ({ pid: null, stopped: true }),
+      stopForReplacement: () => ({ pid: null, stopped: true }),
+      readPid: () => null,
+      artifactDir,
+      backupDir,
+    };
+
+    const result = await rebuildModule.rebuildWithRecovery(
+      {
+        envHash: 'env-hash',
+        appPort: 3999,
+        appUrl: 'http://localhost:3999',
+        env: process.env,
+        serve: true,
+      },
+      deps,
+    );
+
+    expect(result.webStarted).toBe(true);
+    // A build that read the mutex just before this spawn must see a serve
+    // holder, not a free one.
+    expect(kinds).toEqual(['serve']);
+    expect(existsSync(mutex)).toBe(false);
+  });
+
+  it('holds the worktree mutex during a rollback restart', async () => {
+    const { artifactDir, backupDir } = newCase();
+    mkdirSync(artifactDir, { recursive: true });
+    writeFileSync(join(artifactDir, 'BUILD_ID'), 'old-build');
+    const mutex = join(registryDir, 'build-slots', 'worktrees', locksModule.worktreeKey(REPO_ROOT));
+    const kinds: string[] = [];
+    const deps: RebuildDeps = {
+      build: () => {
+        mkdirSync(artifactDir, { recursive: true });
+        writeFileSync(join(artifactDir, 'BUILD_ID'), 'new-build');
+        return Promise.resolve({ ok: true, timedOut: false, output: '', fingerprintAfter: 'new' });
+      },
+      startWeb: () => {
+        kinds.push(readFileSync(join(mutex, 'kind'), 'utf8').trim());
+        return 7002;
+      },
+      // The replacement never answers, so the rebuild rolls back and restarts
+      // the server that was serving before.
+      waitWeb: () => Promise.resolve({ ok: false, reason: 'timeout', http: 0 }),
+      stopWeb: () => ({ pid: 7002, stopped: true }),
+      stopForReplacement: () => ({ pid: 7001, stopped: true }),
+      readPid: () => 7001,
+      pidAlive: () => false,
+      artifactDir,
+      backupDir,
+    };
+
+    await expect(
+      rebuildModule.rebuildWithRecovery(
+        {
+          envHash: 'env-hash',
+          appPort: 3999,
+          appUrl: 'http://localhost:3999',
+          env: process.env,
+          serve: true,
+        },
+        deps,
+      ),
+    ).rejects.toMatchObject({ name: 'EnvFailure', exitCode: 4 });
+
+    // The replacement start and the rollback restart both hold it.
+    expect(kinds).toEqual(['serve', 'serve']);
+    expect(existsSync(mutex)).toBe(false);
+  });
+});
+
 describe('env rebuild refuses a live build in this worktree', () => {
   it('refuses before stopping the server or moving the artifact aside', async () => {
     const { artifactDir, backupDir } = newCase();

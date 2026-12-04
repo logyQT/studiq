@@ -755,4 +755,57 @@ describe('serve mutex', () => {
     // Serve never overwrites the live build's record.
     expect(readFileSync(join(mutex, 'token'), 'utf8').trim()).toBe('mutex-token');
   });
+
+  it('names a serve holder as a serve when the bounded wait expires', async () => {
+    const dir = registry();
+    const start = locks.processStartTime(process.pid) ?? '';
+    const mutex = writeMutex(dir, { pid: process.pid, start });
+    writeFileSync(join(mutex, 'kind'), 'serve\n');
+
+    const failure = await locks
+      .withServeMutex(() => {}, { waitMs: 50 })
+      .then(() => null)
+      .catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ name: 'EnvFailure', exitCode: 6 });
+    if (!(failure instanceof Error)) throw new Error('expected an EnvFailure');
+    expect(failure.message).toContain(`another serve process (pid ${process.pid})`);
+    expect(failure.message).not.toContain('a build (');
+  });
+
+  it('reclaims a dead serve holder and lets a build take the mutex', async () => {
+    const dir = registry();
+    const mutex = writeMutex(dir, { pid: 999999999, start: '1' });
+    writeFileSync(join(mutex, 'kind'), 'serve\n');
+    expect(locks.buildInProgress()).toBeNull();
+
+    let kindDuringBuild = '';
+    await locks.withBuildSlots(
+      () => {
+        kindDuringBuild = readFileSync(join(mutex, 'kind'), 'utf8').trim();
+        return Promise.resolve();
+      },
+      { decide: admitOne, invalidate: () => {} },
+    );
+
+    expect(kindDuringBuild).toBe('build');
+  });
+
+  it('counts an unknown holder kind as a build', async () => {
+    const dir = registry();
+    const start = locks.processStartTime(process.pid) ?? '';
+    const mutex = writeMutex(dir, { pid: process.pid, start });
+    writeFileSync(join(mutex, 'kind'), 'reclaim\n');
+
+    expect(locks.buildInProgress()).toMatchObject({ pid: process.pid });
+
+    const failure = await locks
+      .withServeMutex(() => {}, { waitMs: 50 })
+      .then(() => null)
+      .catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ name: 'EnvFailure', exitCode: 6 });
+    if (!(failure instanceof Error)) throw new Error('expected an EnvFailure');
+    expect(failure.message).toContain('a build (');
+  });
 });
