@@ -183,6 +183,31 @@ function readDirLockOwner(path: string): DirLockOwner {
 }
 
 /**
+ * The worktree mutex's holder record.
+ *
+ * `start` is null when the record carries none, so the identity check is
+ * skipped instead of comparing against an empty file.
+ */
+function readMutexOwner(path: string): DirLockOwner {
+  return {
+    pid: Number(readOwnerField(path, 'pid') ?? '') || 0,
+    token: readOwnerField(path, 'token') ?? '',
+    start: readOwnerField(path, 'start') || null,
+  };
+}
+
+/**
+ * The holder kind of a worktree mutex record.
+ *
+ * A record written before the field existed — or one with an unknown value —
+ * is a build. Treating an unknown holder as a serve would let a build write
+ * `.next` while every serve-side read reported the mutex free.
+ */
+function mutexKind(value: string | null): 'build' | 'serve' {
+  return value === 'serve' ? 'serve' : 'build';
+}
+
+/**
  * Remove a held directory only while it still belongs to this holder.
  *
  * A stale takeover replaces the directory with its own (new inode, new token),
@@ -1245,13 +1270,24 @@ export interface BuildInProgress {
   slot: number | null;
 }
 
+function mutexHolder(root: string, dir: string, pid: number): BuildInProgress {
+  return {
+    pid: pid > 1 ? pid : null,
+    start: readOwnerField(dir, 'start') || null,
+    startedAt: readOwnerField(dir, 'startedAt'),
+    slot: pid > 1 ? slotNumberForPid(root, pid) : null,
+  };
+}
+
 /**
  * Whether a build holds this worktree's mutex, and which one.
  *
- * `null` means no build: the mutex is absent, or its recorded identity is dead
- * by the same rule the mutex itself uses (pid gone, or the pid's start time
- * differs). A mutex that has not named its owner yet is a build taking it, not a
- * free one, until the no-owner grace expires.
+ * `null` means no build: the mutex is absent, its recorded identity is dead by
+ * the same rule the mutex itself uses (pid gone, or the pid's start time
+ * differs), or a live **serve** holder owns it. A `serve` hold starts a server
+ * and never writes `.next`, so it must not read as a build. A mutex that has not
+ * named its owner yet is a build taking it, not a free one, until the no-owner
+ * grace expires — a record with no `kind` counts as a build.
  *
  * @public Exercised by the unit tests, which load this module by computed URL.
  */
@@ -1260,21 +1296,16 @@ export function buildInProgress(worktreeRoot: string = REPO_ROOT): BuildInProgre
   const dir = join(root, 'worktrees', worktreeKey(worktreeRoot));
   const observed = dirLockIdentity(dir);
   if (!observed) return null;
-  const pid = Number(readOwnerField(dir, 'pid') ?? '') || 0;
-  if (pid <= 1) {
+  const owner = readMutexOwner(dir);
+  if (owner.pid <= 1) {
     return Date.now() - observed.mtimeMs > SLOT_NO_OWNER_GRACE_MS
       ? null
-      : { pid: null, start: null, startedAt: null, slot: null };
+      : mutexHolder(root, dir, owner.pid);
   }
-  const start = readOwnerField(dir, 'start') || null;
-  if (!pidAlive(pid)) return null;
-  if (start !== null && startDiffers(pid, start)) return null;
-  return {
-    pid,
-    start,
-    startedAt: readOwnerField(dir, 'startedAt'),
-    slot: slotNumberForPid(root, pid),
-  };
+  if (!pidAlive(owner.pid)) return null;
+  if (owner.start != null && startDiffers(owner.pid, owner.start)) return null;
+  if (mutexKind(readOwnerField(dir, 'kind')) === 'serve') return null;
+  return mutexHolder(root, dir, owner.pid);
 }
 
 /**
@@ -1304,6 +1335,22 @@ function mutexStale(holder: DirLockOwner, observed: DirLockIdentity, now: number
 }
 
 /**
+ * Judge the mutex record one acquisition attempt found at `dir`.
+ *
+ * `null` means the attempt must retry: the directory vanished, or its holder was
+ * stale and a takeover was attempted. A non-null holder is live, and the caller
+ * decides whether to wait or to give up.
+ */
+function observeMutexHolder(dir: string, now: number): DirLockOwner | null {
+  const observed = dirLockIdentity(dir);
+  if (!observed) return null;
+  const holder = readMutexOwner(dir);
+  if (!mutexStale(holder, observed, now)) return holder;
+  takeoverStaleDirLock(dir, observed, holder);
+  return null;
+}
+
+/**
  * The per-worktree mutex: one build per checkout, taken before the slot and
  * released after it. A second build in the same worktree waits here, inside the
  * same deadline, and names the holder's slot.
@@ -1316,6 +1363,7 @@ async function acquireWorktreeMutex(context: SlotContext): Promise<Mutex> {
     try {
       mkdirSync(dir, { mode: 0o700 });
       writeRecord(dir, {
+        kind: 'build',
         pid: String(process.pid),
         start: context.start ?? '',
         token: context.token,
@@ -1325,17 +1373,8 @@ async function acquireWorktreeMutex(context: SlotContext): Promise<Mutex> {
       return { release: async () => releaseDirMutex(dir, context.token) };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const observed = dirLockIdentity(dir);
-      if (!observed) continue;
-      const holder: DirLockOwner = {
-        pid: Number(readOwnerField(dir, 'pid') ?? '') || 0,
-        token: readOwnerField(dir, 'token') ?? '',
-        start: readOwnerField(dir, 'start'),
-      };
-      if (mutexStale(holder, observed, context.now())) {
-        takeoverStaleDirLock(dir, observed, holder);
-        continue;
-      }
+      const holder = observeMutexHolder(dir, context.now());
+      if (holder === null) continue;
       if (context.now() >= context.deadline) {
         throw new EnvFailure(
           EXIT_QUEUED,
@@ -1354,6 +1393,74 @@ async function acquireWorktreeMutex(context: SlotContext): Promise<Mutex> {
       }
       await sleep(jitter(delay));
       delay = Math.min(delay * 2, context.backoff.max);
+    }
+  }
+}
+
+/** How long a serve-side caller waits for this worktree's mutex before it refuses. */
+const SERVE_MUTEX_WAIT_MS = 1_000;
+
+export interface ServeMutexOptions {
+  /** Test seam: the bounded wait for a live holder, in ms. */
+  waitMs?: number;
+}
+
+/**
+ * Hold this worktree's mutex as a `serve` holder while `fn` starts a server.
+ *
+ * `env serve` and `env ensure`'s replacement start used to read the mutex and
+ * then spawn, with nothing keeping a build out between the two reads: a build
+ * that took the mutex in that gap spawned over the server, then exited 6 after a
+ * full build. Taking the same mutex as a `serve` holder closes the gap — a build
+ * that starts in it waits for this release, and its own read under the mutex
+ * then sees the recorded pid and refuses before its spawn. The wait is short on
+ * purpose: the caller holds `checkout.lock` for it, and a build holds the mutex
+ * for its whole run, so a longer wait would only delay `env:down`.
+ *
+ * A live build holder makes this wait, then refuse with the build-holder
+ * message. `buildInProgress` returns null for the holder while `fn` runs, so no
+ * status path reports a serve as a build.
+ *
+ * @public Used by `env:serve` and `env:ensure`'s replacement start; exercised by
+ * the unit tests.
+ */
+export async function withServeMutex<T>(
+  fn: () => Promise<T> | T,
+  options: ServeMutexOptions = {},
+): Promise<T> {
+  const mutex = await acquireServeMutex(options.waitMs ?? SERVE_MUTEX_WAIT_MS);
+  try {
+    return await fn();
+  } finally {
+    await mutex.release();
+  }
+}
+
+async function acquireServeMutex(waitMs: number): Promise<Mutex> {
+  const root = ensureSlotsRoot();
+  const dir = join(root, 'worktrees', worktreeKey());
+  const deadline = Date.now() + waitMs;
+  let delay = 100;
+  for (;;) {
+    const token = randomBytes(12).toString('hex');
+    try {
+      mkdirSync(dir, { mode: 0o700 });
+      writeRecord(dir, {
+        kind: 'serve',
+        pid: String(process.pid),
+        start: processStartTime(process.pid) ?? '',
+        token,
+        worktree: REPO_ROOT,
+        startedAt: new Date().toISOString(),
+      });
+      return { release: async () => releaseDirMutex(dir, token) };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const holder = observeMutexHolder(dir, Date.now());
+      if (holder === null) continue;
+      if (Date.now() >= deadline) throw buildInProgressFailure(mutexHolder(root, dir, holder.pid));
+      await sleep(jitter(delay));
+      delay = Math.min(delay * 2, 500);
     }
   }
 }

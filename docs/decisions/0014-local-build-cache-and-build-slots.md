@@ -15,6 +15,12 @@ entrypoint check and the CI/Playwright switch), decision 7 (`oom_score_adj` and
 the failure invalidation), and decision 8 (slot reporting, the build record and
 the four artifact states).
 
+The three residuals of [#1361](https://github.com/logyQT/studiq/issues/1361) are
+closed: the mutex holder kind and the serve-side acquisition are implemented
+(decision 5), the foreign-worktree reclaim stays as decision 5 records it, and
+the publish gate's refusal line was exercised live from a primary clone at the
+shipping head.
+
 The **cache half** (decisions 1–4, and the snapshot reporting in decision 8) is
 implemented too, including the seed in `scripts/spin` and in `env build`. The
 equality experiment it was conditional on has now been run and passes: a seeded
@@ -370,30 +376,34 @@ differ in, so the seed adds nothing a rebuild does not already change.
      the same worktree waits on the mutex inside the same deadline and prints the
      holder's slot; it never runs concurrently with the first. If the holder's
      identity is dead, the mutex is reclaimed under the liveness rule below.
-     The mutex is also the **read-only "a build is live here" signal**: `env serve`,
+     The mutex record carries the holder `kind` (`build` or `serve`); a record
+     with no `kind`, written before the field existed, is a `build`. A `build`
+     holder is the **read-only "a build is live here" signal**: `env serve`,
      `env ensure`'s replacement start and the rebuild prelude read it and refuse
      (exit 6) naming the holder's pid, start time and slot, because
      `checkout.lock` is deliberately free for the build and the fingerprint
-     describes the source tree, not the artifact. The rebuild prelude reads it
-     after it claims the handover record — the claim keeps a later build out, the
-     read keeps the prelude from moving `.next` under an earlier one — and never
-     takes the mutex itself, which would deadlock the non-reentrant directory
-     mutex `runProductionBuild` takes below. The rule is symmetric:
-     `runProductionBuild` reads this checkout's recorded server **under that
-     mutex**, immediately before the spawn, because `env build`'s own check runs
-     before it queues — a server started during the wait is only visible there.
-     **Known limitation (measured).** The serve-side read and the build's
-     take-mutex-then-read are not mutually exclusive, and the window is
-     one-sided: a build that takes its mutex in the ~1–3 ms between serve's last
-     read and serve's pid write is missed by the build's own read (which runs
-     immediately at acquisition, before the ~17 ms fingerprint), so both can
-     spawn — build over server; the reverse, a server over a build that already
-     holds the mutex, is excluded. The closure is to take the same mutex around
-     serve's "read → spawn → write pid → release" with a short bounded wait,
-     which the build already reads under, and it is not taken because
-     `buildInProgress` cannot yet tell a serve holder from a build holder and
-     would report a false build for every serve; revisit with a holder kind in the
-     mutex record.
+     describes the source tree, not the artifact. A live `serve` holder is not a
+     build: `buildInProgress` returns null for it, so `env status --json` and
+     `.dev/env.json` never report a serve as a build. The rebuild prelude reads
+     the mutex after it claims the handover record — the claim keeps a later
+     build out, the read keeps the prelude from moving `.next` under an earlier
+     one — and never takes the mutex itself, which would deadlock the
+     non-reentrant directory mutex `runProductionBuild` takes below. The rule is
+     symmetric: `runProductionBuild` reads this checkout's recorded server
+     **under that mutex**, immediately before the spawn, because `env build`'s
+     own check runs before it queues — a server started during the wait is only
+     visible there.
+     **Closed window (measured).** The serve-side read and the build's
+     take-mutex-then-read used to be not mutually exclusive, one-sided: a build
+     that took its mutex in the ~1–3 ms between serve's last read and serve's pid
+     write was missed by the build's own read, so both could spawn — build over
+     server. `env serve` and `env ensure`'s replacement start now take the same
+     mutex as a `serve` holder around "read → spawn → write pid → release", with
+     a 1 s bounded wait. A build that starts in that window waits for the
+     release, then its read under the mutex sees the recorded pid and refuses
+     before the spawn; it no longer fills a slot and exits 6 after a full build.
+     A live build holder makes the serve side wait, then refuse with the
+     build-holder message before it stops or starts anything.
    - **Both Next apps draw on one pool.** `apps/admin` is a second Next app and a
      second full build; its `build` script takes the same guard and the same slot
      as `apps/web`. A pool of `n` admits `n` Next builds in total, never `n` per
