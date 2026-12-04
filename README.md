@@ -1,5 +1,9 @@
 # StudiQ
 
+[![CI](https://img.shields.io/github/actions/workflow/status/logyQT/studiq/verify.yml?branch=main&label=CI)](https://github.com/logyQT/studiq/actions/workflows/verify.yml) [![checks](https://img.shields.io/github/check-runs/logyQT/studiq/main?nameFilter=checks&label=checks)](https://github.com/logyQT/studiq/actions/workflows/verify.yml) [![unit](https://img.shields.io/github/check-runs/logyQT/studiq/main?nameFilter=unit&label=unit)](https://github.com/logyQT/studiq/actions/workflows/verify.yml) [![integration](https://img.shields.io/github/check-runs/logyQT/studiq/main?nameFilter=integration&label=integration)](https://github.com/logyQT/studiq/actions/workflows/verify.yml) [![e2e chromium](https://img.shields.io/github/check-runs/logyQT/studiq/main?nameFilter=e2e%20%28chromium%29&label=e2e%20chromium)](https://github.com/logyQT/studiq/actions/workflows/verify.yml) [![e2e firefox](https://img.shields.io/github/check-runs/logyQT/studiq/main?nameFilter=e2e%20%28firefox%29&label=e2e%20firefox)](https://github.com/logyQT/studiq/actions/workflows/verify.yml) [![QA](https://img.shields.io/github/check-runs/logyQT/studiq/main?nameFilter=qa-suite&label=QA)](https://github.com/logyQT/studiq/actions/workflows/verify.yml) [![AI](https://img.shields.io/github/check-runs/logyQT/studiq/main?nameFilter=ai-suite&label=AI)](https://github.com/logyQT/studiq/actions/workflows/verify.yml)
+
+<sub>Badges follow the latest `main` run; a suite skipped for a docs-only merge shows “no check runs”.</sub>
+
 Quiz, flashcard and course-management platform for students, teachers and universities — Next.js 16 + Supabase.
 
 ## Features
