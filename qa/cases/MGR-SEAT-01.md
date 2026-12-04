@@ -28,7 +28,8 @@ editable and swaps **Kup miejsca** for **Zmień liczbę miejsc** — the paid-co
 #1511 PR4 adds under `org.billing.manage` (operator decision: the right-size control lives in the
 purchased tier card, and the pools table gains no controls).
 
-A licence is AI only: `ai.chat` and a daily quota, with no content limit and no non-AI feature.
+A licence is AI only: `ai.chat` and a monthly quota split into 5-hour, weekly and
+monthly windows, with no content limit and no non-AI feature.
 The page shows the three licence tier cards and resolves a pool's label from
 `GET /api/v1/organization/seats/licence-plans`, so the pools and assignments rows carry the
 friendly licence name (`StudiQ AI Lite`).
@@ -83,7 +84,7 @@ bun scripts/qa-tenant.ts MGR-SEAT-01 --fresh
 
 ## Expected result
 
-- Strona renderuje karty trzech licencji AI z ceną za miejsce i dziennym limitem
+- Strona renderuje karty trzech licencji AI z ceną za miejsce i miesięcznym limitem
   tokenów oraz tabele „Pule miejsc” i „Przydziały”; jest przycisk „Przydziel miejsce”
   i przycisk „Kup miejsca”. Akcja „Zwolnij miejsce” pojawia się przy przydziale
   (MGR-SEAT-03).

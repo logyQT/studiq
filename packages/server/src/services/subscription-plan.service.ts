@@ -35,9 +35,10 @@ export interface PlanInfo {
   /** The union the effective `features`/`limits` were composed from (D28, phase 3b). */
   sources: PlanSource[];
   /**
-   * The seat plan's own daily AI-token quota when a seat supplies this plan.
+   * The seat plan's own monthly AI-token quota when a seat supplies this plan.
    * The effective limit is `max(org, seat, personal)` (D15), so the cap copy
-   * may name the pool only when `usage.limit` equals this value (#1511 PR4).
+   * may name the pool only when the member month limit equals this value
+   * (#1511 PR4).
    * Absent for every plan that is not seat-sourced.
    */
   seatAiTokenLimit?: number | null;

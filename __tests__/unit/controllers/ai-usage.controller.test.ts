@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const getUsageMock = vi.fn<(...args: unknown[]) => unknown>();
 
 vi.mock('@studiq/server/services/limits', () => ({
-  AI_TOKENS_LIMIT_KEY: 'max_ai_tokens_per_day',
+  AI_TOKENS_LIMIT_KEY: 'max_ai_tokens_per_month',
   limitsResolver: {
     getUsage: (...args: unknown[]) => getUsageMock(...args),
   },
@@ -25,10 +25,20 @@ const mockCtx: RequestContext = {
 };
 
 const usage = {
-  current: 1200,
-  limit: 200000,
   plan: 'pro',
-  resetsAt: '2026-10-26T00:00:00.000Z',
+  limitKey: 'max_ai_tokens_per_month',
+  binding: { scope: 'member', window: 'month' },
+  member: {
+    session: { kind: 'session', used: 0, limit: 10_000, resetsAt: null },
+    week: { kind: 'week', used: 0, limit: 60_000, resetsAt: null },
+    month: {
+      kind: 'month',
+      used: 1200,
+      limit: 200000,
+      resetsAt: '2026-10-26T00:00:00.000Z',
+    },
+  },
+  pool: null,
 };
 
 describe('AiUsageController', () => {
@@ -44,7 +54,7 @@ describe('AiUsageController', () => {
     it('returns the caller usage resolved with the shared limit key', async () => {
       const response = await controller.myUsage(mockCtx);
 
-      expect(getUsageMock).toHaveBeenCalledWith(mockCtx, 'max_ai_tokens_per_day');
+      expect(getUsageMock).toHaveBeenCalledWith(mockCtx, 'max_ai_tokens_per_month');
       expect(response).toEqual({ success: true, statusCode: 200, data: usage });
     });
 

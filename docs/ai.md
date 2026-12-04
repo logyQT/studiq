@@ -14,7 +14,7 @@ POST /api/v1/ai/chat
   → requireEntitlement(ctx, 'ai.chat')        — 403 without the entitlement
   → rate limit: 20 requests / 60 s per user
   → parse and validate UI messages
-  → daily token budget (max_ai_tokens_per_day) — 429 USAGE_LIMIT_EXCEEDED when spent
+  → monthly, weekly and 5-hour AI windows (max_ai_tokens_per_month) — 429 USAGE_LIMIT_EXCEEDED (detail names the window) when spent
   → streamText(chatModel, systemPrompt, tools)
       stop when the model calls finish or ask_user, or after 30 steps
   → AI SDK UI message stream (reasoning is not sent)
@@ -198,7 +198,7 @@ starts from the greeting and drops the session with the rest of the transcript. 
   answer with `evaluate_quality` and put the next question following its next-difficulty hint, or grade the last answer and end
   with a summary. `ask_user` ends the turn, so the learner answers in the composer.
 - The material is what follows `/tutor`, including the text of an attached file (a second part of the message).
-- Rate limit and the daily token budget are the route's, for every mode. The grading's nested call is metered (#1149).
+- Rate limit and the AI usage windows are the route's, for every mode. The grading's nested call is metered (#1149).
 
 ## Adding a tool
 
@@ -248,7 +248,7 @@ The model's reasoning never reaches the browser. The route sets `sendReasoning: 
 1. calls `requireEntitlement(ctx, 'ai.chat')` first, so a caller without the entitlement gets 403 before any other check;
 2. applies a per-user rate limit of 20 requests per 60 seconds (`createRateLimiter`, in-memory, per server process);
 3. validates the request body and the UI messages;
-4. rejects the request with `USAGE_LIMIT_EXCEEDED` when the daily token budget is spent;
+4. rejects the request with `USAGE_LIMIT_EXCEEDED` when any usage window is spent, naming the window in `detail`;
 5. streams the answer and records the turn's token usage in `onFinish`.
 
 `GET /api/v1/ai/usage` has the same `ai.chat` gate and returns the caller's current usage.

@@ -27,7 +27,7 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * „Zarządzaj subskrypcją i danymi rozliczeniowymi” and one card „Aktualny plan” with
  * „StudiQ Free”, the „Darmowy” badge, the Free features (Fiszki, Testy), every Free
  * limit (Maks. fiszki 100, Maks. talie 10, Maks. pytania 50, Maks. banki pytań 5,
- * Próby dziennie 10, Tokeny AI / dzień 0 — no `NaN`) and the „Wybierz plan” button,
+ * Próby dziennie 10, Tokeny AI / miesiąc 0 — no `NaN`) and the „Wybierz plan” button,
  * which navigates to `/app/upgrade`. The behavior matches the case exactly.
  *
  * Asserted behaviour (the case's expected result):
@@ -75,7 +75,7 @@ const LIMIT_LABELS: Record<string, string> = {
   max_questions: 'Maks. pytania',
   max_question_banks: 'Maks. banki pytań',
   max_quiz_attempts_per_day: 'Próby dziennie',
-  max_ai_tokens_per_day: 'Tokeny AI / dzień',
+  max_ai_tokens_per_month: 'Tokeny AI / miesiąc',
 };
 
 /** Organization-only limits: never shown on a student's own plan. */
@@ -88,7 +88,7 @@ const BASE_LIMITS: Record<string, number> = {
   max_questions: 50,
   max_question_banks: 5,
   max_quiz_attempts_per_day: 10,
-  max_ai_tokens_per_day: 0,
+  max_ai_tokens_per_month: 0,
 };
 
 interface PlanInfo {

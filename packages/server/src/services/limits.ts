@@ -10,37 +10,36 @@ import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { entitlementResolver } from '@studiq/server/services/entitlement.resolver';
 import {
   AI_TOKENS_LIMIT_KEY,
+  AI_WINDOW_ORDER,
+  aiBindingWindow,
+  aiWindowLimit,
   LIMIT_WINDOWS,
+  type AiUsageWindow,
+  type AiUsageWindows,
+  type AiWindowKind,
+  type AiWindowRef,
   type LimitWindow,
 } from '@studiq/server/lib/limit-windows';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
 /**
- * The caller's seat licence for the active org (#1650). `used` and `dailyLimit`
- * are the pool's own aggregate, not this member's row: a pool of `N` seats gets
- * `N × tier quota` per day, whatever the membership churn. `dailyLimit` is `-1`
- * when the tier quota is unlimited. `used` is the settled ledger plus the open
- * holds of in-flight streams (#1712), so the pre-stream gate counts them.
+ * The caller's AI budget (#1721): the member's three windows and, when seated,
+ * the seat licence's. Each window carries the charged total plus the open holds
+ * of in-flight streams, so the pre-stream gate counts them; `binding` is the
+ * window that bounds this caller first, or `null` when every window is
+ * unlimited.
  */
-export interface PoolUsage {
-  poolId: string;
-  used: number;
-  dailyLimit: number;
-}
-
 export interface UsageInfo {
-  current: number;
-  limit: number;
   plan: string;
-  resetsAt: string;
   /**
    * The limit this reading is about. The client selects its copy by this key
-   * (`usage_label_<key>`), so a second limit never reuses this one's wording.
+   * (`usage_label_<window>`), so a second limit never reuses this one's wording.
    */
   limitKey: LimitKey;
-  /** The seat licence bound, or `null` outside an org or when the caller is unseated. */
-  pool: PoolUsage | null;
+  binding: AiWindowRef | null;
+  member: AiUsageWindows;
+  pool: (AiUsageWindows & { poolId: string }) | null;
 }
 
 /**
@@ -48,6 +47,45 @@ export interface UsageInfo {
  * `/manage/seats` client can read them without loading this service.
  */
 export { AI_TOKENS_LIMIT_KEY, LIMIT_WINDOWS, type LimitWindow };
+
+const AI_WINDOW_KINDS: ReadonlySet<string> = new Set(AI_WINDOW_ORDER);
+
+function isAiWindowKind(value: string): value is AiWindowKind {
+  return AI_WINDOW_KINDS.has(value);
+}
+
+/**
+ * One scope's three windows from the read's rows. A window the read did not
+ * answer is zero-spent and unbounded by that row: the limit derives from the
+ * month cap and the reset time is unknown (`null`), never a guessed date.
+ */
+function windowsFromRows(
+  rows: readonly { kind: string; used: number; limit_value: number; resets_at: string | null }[],
+  month: number,
+): AiUsageWindows {
+  const byKind = new Map<AiWindowKind, AiUsageWindow>();
+  for (const row of rows) {
+    if (!isAiWindowKind(row.kind)) continue;
+    byKind.set(row.kind, {
+      kind: row.kind,
+      used: row.used,
+      limit: row.limit_value,
+      resetsAt: row.resets_at,
+    });
+  }
+
+  const windowFor = (kind: AiWindowKind): AiUsageWindow => {
+    return (
+      byKind.get(kind) ?? {
+        kind,
+        used: 0,
+        limit: aiWindowLimit(month, kind),
+        resetsAt: null,
+      }
+    );
+  };
+  return { session: windowFor('session'), week: windowFor('week'), month: windowFor('month') };
+}
 
 /**
  * The limits surface (ADR-0015 phase 3b): thin wrappers over the single
@@ -132,14 +170,15 @@ export async function checkOrgLimit(
 }
 
 /**
- * The caller's usage against `limitKey` (read-only). `plan` is the effective
+ * The caller's AI usage against `limitKey` (read-only). `plan` is the effective
  * primary plan of the resolution (org first, then personal, else `free`) —
  * the union's `sources` ride on `resolveEntitlements` for debugging.
  *
- * `pool` is the seat licence's own day (#1650): the chat route refuses when
- * either this member's row or the licence aggregate reaches its limit. It is
- * `null` outside an org and for an unseated member. A failed read is a failure,
- * never `null` — the same rule as the seat plan read (#1373).
+ * One `read_ai_usage_windows` call answers every window for the member and,
+ * when seated in the active org, for the seat pool (#1721). The read adds the
+ * open holds, so a stream in flight counts in all of its windows. It is
+ * `service_role` only and takes the actor explicitly. A failed read is a
+ * failure, never an empty answer — the same rule as the seat plan read (#1373).
  */
 export async function getUsage(ctx: RequestContext, limitKey: LimitKey): Promise<UsageInfo> {
   if (!isLimitKey(limitKey)) {
@@ -148,44 +187,42 @@ export async function getUsage(ctx: RequestContext, limitKey: LimitKey): Promise
   const resolved = await entitlementResolver.resolveEntitlements(ctx);
   const limit = isLimitKey(limitKey) ? (resolved.limits[limitKey] ?? 0) : 0;
 
-  const today = new Date().toISOString().slice(0, 10);
-  const tomorrow = new Date();
-  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
-  tomorrow.setUTCHours(0, 0, 0, 0);
-  const resetsAt = tomorrow.toISOString();
+  // The billing mode is a request-time fact, not an import-time one: the
+  // factory would otherwise need the provider's secret during `next build`.
+  // The seats page reads the same value, so a test-mode quantity never bounds
+  // a live allowance.
+  const supabase = createServiceClient();
+  const { data, error } = await supabase.rpc('read_ai_usage_windows', {
+    p_actor: ctx.userId,
+    p_org_id: ctx.activeOrgId,
+    p_livemode: getPaymentGateway().livemode,
+    p_limit: limit,
+  });
+  if (error) mapSupabaseError(error);
 
-  const supabase = await createClient();
-  const { data: activity } = await supabase
-    .from('user_daily_activity')
-    .select('ai_input_tokens, ai_output_tokens')
-    .eq('user_id', ctx.userId)
-    .eq('date', today)
-    .maybeSingle();
+  const rows = dbRows(data);
+  const member = windowsFromRows(
+    rows.filter((row) => row.scope_kind === 'member'),
+    limit,
+  );
 
-  const current = (activity?.ai_input_tokens ?? 0) + (activity?.ai_output_tokens ?? 0);
+  const poolRows = rows.filter((row) => row.scope_kind === 'pool');
+  const pool =
+    poolRows.length > 0
+      ? { poolId: poolRows[0]!.scope_id, ...windowsFromRows(poolRows, limit) }
+      : null;
 
-  let pool: PoolUsage | null = null;
-  if (ctx.activeOrgId) {
-    // The billing mode is a request-time fact, not an import-time one: the
-    // factory would otherwise need the provider's secret during `next build`.
-    // The seats page reads the same value, so a test-mode quantity never bounds
-    // a live allowance.
-    const { data, error } = await supabase.rpc('seat_pool_token_usage', {
-      p_org_id: ctx.activeOrgId,
-      p_livemode: getPaymentGateway().livemode,
-    });
-    if (error) mapSupabaseError(error);
-    const row = dbRows(data)[0];
-    if (row) {
-      pool = { poolId: row.pool_id, used: row.used, dailyLimit: row.daily_limit };
-    }
-  }
-
-  return { current, limit, plan: resolved.plan.primary, resetsAt, limitKey, pool };
+  return {
+    plan: resolved.plan.primary,
+    limitKey,
+    binding: aiBindingWindow({ member, pool }),
+    member,
+    pool,
+  };
 }
 
 /**
- * The caller's daily token reservation, as `reserve_ai_tokens` returns it.
+ * The caller's daily ledger write, as `reserve_ai_tokens` returns it.
  * `accepted` reports whether the recorded total stayed within the ceiling; it is
  * informational, not a refusal — the increment is stored either way.
  */
@@ -196,7 +233,7 @@ export interface TokenReservation {
 }
 
 /**
- * Record the stream's tokens against the caller's daily counter.
+ * Record the stream's tokens against the caller's daily ledger.
  *
  * One database statement does the accounting (ADR-0015 R29): `reserve_ai_tokens`
  * adds to the day's row in a single `insert … on conflict … do update`, so two
@@ -238,7 +275,7 @@ export async function trackTokenUsage(
   if (!row.accepted) {
     // The increment is stored; this is the honest total tripping the next
     // pre-stream gate, not a refusal.
-    warn('limits: AI token usage recorded past the daily ceiling', {
+    warn('limits: AI token usage recorded past the monthly ceiling', {
       limit,
       inputTokens,
       outputTokens,
@@ -255,8 +292,8 @@ export async function trackTokenUsage(
 }
 
 /**
- * A stream's hold on a member's or a seat licence's daily budget, as
- * `reserve_ai_budget` returns it (#1712). It is not a charge: the settle below
+ * A stream's hold on a member's or a seat licence's budget, as
+ * `reserve_ai_budget` returns it (#1712, #1721). It is not a charge: the settle below
  * releases the difference once the true usage is known.
  */
 export interface BudgetReservation {
@@ -283,9 +320,9 @@ export interface BudgetSettlement {
 const PROMPT_REFUSAL_SQLSTATE = 'P0002';
 
 /**
- * Hold the least of the member's remaining budget, the licence's remaining day,
- * the member's per-pool capacity and the per-request cap before a stream starts
- * (#1712). The pool, quota, cap, hold cap and minimum are derived inside the
+ * Hold the least of the member's remaining budget, the licence's remaining
+ * windows, the member's per-pool capacity and the per-request cap before a
+ * stream starts (#1712, #1721). The pool, quota, cap, hold cap and minimum are derived inside the
  * function from the actor's own seat; `limit` is only the resolved per-member
  * bound.
  *

@@ -37,7 +37,7 @@ import {
  * The spec provisions one pool per licence tier — Lite ×1, Pro ×3, Max ×2 —
  * clears any assignment a previous run left behind, and assigns the **`ai_pro`**
  * seat to `student` through the API. The Pro tier is the one that shows a seat
- * at work: its 300 000/day differs from the member's 100 000 Plus quota, so the
+ * at work: its 9 000 000/month differs from the member's 3 000 000 Plus quota, so the
  * assertion reads the licence, not the personal plan. Nothing global is written.
  *
  * Acceptance points:
@@ -48,13 +48,13 @@ import {
  *    the Pro pool (3 seats) moves from 3/0/3 to 3/1/2, and the other pools keep
  *    their counters.
  * 3. The seated member's `/me/plan` is the licence `ai_pro`; the user-scope
- *    limits resolve `max(org, seat, personal)`: `max_ai_tokens_per_day` is
- *    300 000 (the tier quota, over Plus 100 000 and Hub's absent AI row) and
+ *    limits resolve `max(org, seat, personal)`: `max_ai_tokens_per_month` is
+ *    9 000 000 (the tier quota, over Plus 3 000 000 and Hub's absent AI row) and
  *    `max_flashcards` stays 5 000 (Hub; the licence carries no content limit).
  *    The keys are the learner profile's two on Hub plus the personal Plus
  *    portables — no `stats.insights`, because a seat is not intersected with the
  *    ceiling (D38).
- * 4. The unseated control (`student2`) keeps Plus: AI 100 000, `max_flashcards`
+ * 4. The unseated control (`student2`) keeps Plus: AI 3 000 000, `max_flashcards`
  *    5 000 — the seat is per-member.
  * 5. The server-side guards still hold: a second seat for the same member is
  *    429 `USAGE_LIMIT_EXCEEDED`, and another member accepts a pool (201).
@@ -197,10 +197,14 @@ async function planOf(page: Page): Promise<PlanInfo> {
   return (await readEnvelope<PlanInfo>(await page.request.get('/api/v1/me/plan'))).data;
 }
 
+/** The caller's monthly window and effective plan, the numbers the copy uses. */
 async function usage(page: Page): Promise<{ limit: number; plan: string }> {
-  return (
-    await readEnvelope<{ limit: number; plan: string }>(await page.request.get('/api/v1/ai/usage'))
+  const data = (
+    await readEnvelope<{ plan: string; member: { month: { limit: number } } }>(
+      await page.request.get('/api/v1/ai/usage'),
+    )
   ).data;
+  return { limit: data.member.month.limit, plan: data.plan };
 }
 
 test.describe('@case:MGR-SEAT-02 @area:MGR @prio:P2 assigning a seat to a member', () => {
@@ -237,17 +241,17 @@ test.describe('@case:MGR-SEAT-02 @area:MGR @prio:P2 assigning a seat to a member
 
     // Catalog facts the expectations below rest on: the Hub ceiling carries the
     // saved quiz library and insights but no AI row, and Plus carries the
-    // portable AI key and a 100 000/day quota.
+    // portable AI key and a 3 000 000/month quota.
     expect(hub.features.toSorted(), 'catalog: Hub carries the cumulative set').toEqual([
       'flashcards',
       'quiz',
       'quiz.templates',
       'stats.insights',
     ]);
-    expect(hub.limits.max_ai_tokens_per_day, 'catalog: Hub carries no AI quota').toBeUndefined();
+    expect(hub.limits.max_ai_tokens_per_month, 'catalog: Hub carries no AI quota').toBeUndefined();
     expect(plus.features, 'catalog: Plus carries ai.chat').toContain('ai.chat');
     expect(plus.features, 'catalog: Plus carries quiz.templates').toContain('quiz.templates');
-    expect(plus.limits.max_ai_tokens_per_day, 'catalog: Plus AI budget').toBe(100_000);
+    expect(plus.limits.max_ai_tokens_per_month, 'catalog: Plus AI budget').toBe(3_000_000);
 
     // ── The seat surface ─────────────────────────────────────────────────────
     await signIn(page, tenant, 'manager', /\/manage$/);
@@ -358,12 +362,12 @@ test.describe('@case:MGR-SEAT-02 @area:MGR @prio:P2 assigning a seat to a member
       5_000,
     );
     expect(
-      memberPlan.limits.max_ai_tokens_per_day,
-      'max(Hub 0, Pro seat 300000, Plus 100000)',
-    ).toBe(300_000);
+      memberPlan.limits.max_ai_tokens_per_month,
+      'max(Hub 0, Pro seat 9 000 000, Plus 3 000 000)',
+    ).toBe(9_000_000);
 
     const afterUsage = await usage(page);
-    expect(afterUsage.limit, 'the seat sets the AI budget').toBe(300_000);
+    expect(afterUsage.limit, 'the seat sets the AI budget').toBe(9_000_000);
     expect(afterUsage.plan, 'the effective primary stays the org plan').toBe('hub');
 
     // ── The control member: the seat is per-member, not org-wide ─────────────
@@ -377,8 +381,10 @@ test.describe('@case:MGR-SEAT-02 @area:MGR @prio:P2 assigning a seat to a member
     const controlPlan = await planOf(page);
     expect(controlPlan.key, 'the unseated member resolves their personal plan').toBe('plus');
     expect(controlPlan.limits.max_flashcards, 'the hub floor stays above Plus').toBe(5_000);
-    expect(controlPlan.limits.max_ai_tokens_per_day, 'no seat: the Plus AI budget').toBe(100_000);
-    expect((await usage(page)).limit).toBe(100_000);
+    expect(controlPlan.limits.max_ai_tokens_per_month, 'no seat: the Plus AI budget').toBe(
+      3_000_000,
+    );
+    expect((await usage(page)).limit).toBe(3_000_000);
 
     expect(pageErrors, 'uncaught page errors while assigning and using the seat').toEqual([]);
   });
