@@ -1,9 +1,28 @@
 # Staging environment
 
-**Status:** proposed, not started  
+**Status:** live (thin slice, 2026-12-04)  
 **Target:** a persistent staging environment for release candidates, agent regression runs, final QA and manual testing.
 
 > See also: [`env-tool.md`](env-tool.md) for the local environment; [`deployment.md`](../deployment.md) for production.
+
+## 0. Current implementation (2026-12-04)
+
+- Web: `https://studiq-staging.vercel.app` (Vercel project `studiq-staging`, root `apps/web`).
+- Database: Supabase project `studiq-staging` (`eilebtevroqxpszxyuog`, West EU / Ireland).
+- Deploy on push: Vercel builds `main` on every push. The build command is
+  `bunx next build`; the default `bun run build` exits 6 on Vercel because it
+  hits the local build-admission guard.
+- Migrations: the Supabase GitHub integration applies `supabase/migrations`
+  when `main` moves. It is the only migration writer; do not add a second
+  `db push` job.
+- Posture: `APP_ENV=qa` and `PAYMENT_DRIVER=mock`. Stripe is not enabled yet.
+- Registration: Supabase signups are disabled. The app-level
+  `ALLOW_REGISTRATION` flag is not implemented yet.
+- Admin: still not deployed; ADR-0009 blocks it.
+- Nightly: not added. Push-to-main already deploys; a nightly run is a backstop
+  only.
+- Build runtime: Vercel uses Bun 1.3.14. The repo pins a Bun 1.4.5 canary for
+  local tooling; Vercel does not offer the canary and the build does not need it.
 
 ## 1. Goals
 
@@ -210,17 +229,12 @@ Verify:
 
 ## 8. Stripe test mode
 
-- **Prerequisite: real Stripe driver + signed webhook.** The app currently
-  wires `stripeController` to `MockStripeService`
-  (`packages/server/src/controllers/stripe.controller.ts`), and the webhook
-  route authenticates the caller via `withAuth` and accepts
-  `MockWebhookEventSchema`. Setting `PAYMENT_DRIVER=stripe` alone enables
-  neither real checkout nor a secure webhook.
-- Before staging exercises Stripe, implement the real driver and webhook: create
-  sessions/prices with Stripe test keys, verify the `Stripe-Signature` header
-  against the raw request body using `STRIPE_WEBHOOK_SECRET`, make the webhook
-  route public (no user session) while keeping signature verification, and
-  handle events idempotently.
+- **Prerequisite: satisfied.** The real Stripe driver, signature-verified
+  webhook, preflight and checkout kill switch are on `main` and documented in
+  [`deployment.md`](../deployment.md). The thin slice still runs the mock driver.
+- Before staging exercises Stripe, create the test-mode prices, portal
+  configuration and Dashboard webhook endpoint for staging, then set the test
+  keys and `STRIPE_WEBHOOK_SECRET`.
 - Test-mode secret key only; never `sk_live_`.
 - Staging webhook endpoint:
   `https://staging.<domain>/api/v1/stripe/webhook`
@@ -271,7 +285,7 @@ Create `staging-nightly` (scheduled deploys) with:
 checks / lint / typecheck
   → unit
   → integration
-  → migrations (approval-gated)
+  → migrations (Supabase GitHub integration, on main)
   → build web
   → deploy web
   → smoke tests
@@ -308,12 +322,13 @@ ancestor of `origin/main`, and check out that SHA for the deploy. The
 
 ### Migrations
 
-- Separate approval-gated job before app deploy.
-- `supabase db push --remote --yes`.
-- Backup/snapshot first.
-- Never run a destructive reset as part of a normal nightly deploy.
-- The nightly workflow never auto-approves this job; pending migrations block
-  the nightly deploy until an operator approves them.
+- The Supabase GitHub integration applies `supabase/migrations` when `main`
+  moves. It is the only migration writer; a second `db push` job would race it.
+- A migration failure stops the schema change, but it does not roll back the
+  app deploy; inspect the integration run before the next push.
+- Never run a destructive reset as part of a normal deploy.
+- An approval gate returns only if staging needs protected migrations. Today it
+  applies automatically for a fast feedback loop.
 
 ### Rollback
 
