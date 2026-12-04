@@ -15,6 +15,7 @@ import {
   buildInProgress,
   buildInProgressFailure,
   pidAlive,
+  ServeMutexRefusal,
   UnconfirmedGroupError,
   withServeMutex,
 } from './locks';
@@ -316,6 +317,17 @@ export function recoverHandover(
     );
     return { status: 'in-flight', ownerPid: owner };
   }
+  // A live build holder owns `.next` even when the handover record's own owner
+  // has exited (the refusal path keeps the record, and the queued build that
+  // caused it keeps running). Restoring under it would write the directory the
+  // mutex forbids, so defer while it holds the mutex.
+  const build = buildInProgress();
+  if (build !== null) {
+    writeStderrLine(
+      `warning: a build${build.pid === null ? '' : ` (pid ${build.pid})`} holds this worktree's build mutex and is writing apps/web/.next; deferring recovery of the interrupted build until it exits (kept the handover record and backup at ${record.backupPath})`,
+    );
+    return { status: 'in-flight', ownerPid: build.pid ?? 0 };
+  }
   if (!existsSync(record.backupPath)) {
     // The backup is gone, so there is nothing left to restore or clean up.
     removeHandover();
@@ -536,7 +548,13 @@ async function restartPrevious(
       input.appPort,
     );
     if (waited.ok) return { restarted: true, survivor: null };
-  } catch {
+  } catch (error) {
+    if (error instanceof ServeMutexRefusal) {
+      // The mutex never fell to this restart: a build owns `.next` now, so do
+      // not stop anything or report the environment as stopped. The holder's
+      // refusal (exit 6) is the answer.
+      throw error;
+    }
     /* a thrown start/wait is a failed restart: contain the attempt below */
   }
   return { restarted: false, survivor: containRestartAttempt(deps, attempt) };
@@ -849,6 +867,13 @@ export async function rebuildWithRecovery(
       request.appPort,
     );
   } catch (error) {
+    if (error instanceof ServeMutexRefusal) {
+      // A build holds the mutex and is writing `.next`. Restoring the backup
+      // here would write the directory the mutex forbids, so keep the backup and
+      // the handover record: `recoverHandover` defers while that build holds the
+      // mutex, then restores after it exits. Exit 6 is the holder conflict.
+      throw new EnvFailure(EXIT_CONFLICT, error.message, { cause: error });
+    }
     const survivor = containReplacement(deps, pid, previousPid);
     if (survivor !== null) {
       // The new build is in place and deliberately kept with its backup: the

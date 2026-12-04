@@ -1471,6 +1471,22 @@ async function acquireServeMutex(waitMs: number): Promise<Mutex> {
 }
 
 /**
+ * A serve-side start refused because a live holder owns the worktree mutex.
+ *
+ * The spawn never ran, and the holder can be a build writing `.next`, so a
+ * start failure's recovery (restore the backup and restart the previous server)
+ * must not run for this error. The message is the acquisition's holder refusal,
+ * so a caller can rethrow it with the same text and exit code.
+ *
+ * @public Used by the rebuild's start sites; exercised by the unit tests.
+ */
+export class ServeMutexRefusal extends EnvFailure {
+  constructor(message: string) {
+    super(EXIT_CONFLICT, message);
+  }
+}
+
+/**
  * The refusal for a mutex holder that blocked a serve-side acquisition.
  *
  * The common holder is a build, and it keeps the build-holder message.
@@ -1478,16 +1494,15 @@ async function acquireServeMutex(waitMs: number): Promise<Mutex> {
  * serve holder is unreachable today; the message names the record's kind anyway
  * rather than reporting a serve as a build if that lock is ever bypassed.
  */
-function serveMutexRefusal(kind: 'build' | 'serve', holder: BuildInProgress): EnvFailure {
-  if (kind === 'build') return buildInProgressFailure(holder);
+function serveMutexRefusal(kind: 'build' | 'serve', holder: BuildInProgress): ServeMutexRefusal {
+  if (kind === 'build') return new ServeMutexRefusal(buildInProgressFailure(holder).message);
   const who =
     holder.pid === null
       ? 'another serve process'
       : `another serve process (pid ${holder.pid}${
           holder.startedAt === null ? '' : `, started ${holder.startedAt}`
         })`;
-  return new EnvFailure(
-    EXIT_CONFLICT,
+  return new ServeMutexRefusal(
     `${who} holds this worktree's build mutex while it starts a server; retry once it finishes`,
   );
 }

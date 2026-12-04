@@ -378,8 +378,9 @@ differ in, so the seed adds nothing a rebuild does not already change.
      identity is dead, the mutex is reclaimed under the liveness rule below.
      The mutex record carries the holder `kind` (`build` or `serve`); a record
      with no `kind`, written before the field existed, is a `build`. A `build`
-     holder is the **"a build is live here" signal**. `env serve` and both of
-     `env ensure`'s starts take the mutex as a `serve` holder, so a live build
+     holder is the **"a build is live here" signal**. `env serve`,
+     `env ensure`'s `startWebReplacement`, the rebuild replacement start and
+     its rollback restart take the mutex as a `serve` holder, so a live build
      makes the bounded acquisition wait, then refuse (exit 6) naming the
      holder's pid, start time and slot; the rebuild prelude reads the mutex
      read-only and refuses the same way. Every read is needed because
@@ -399,15 +400,15 @@ differ in, so the seed adds nothing a rebuild does not already change.
      take-mutex-then-read used to be not mutually exclusive, one-sided: a build
      that took its mutex in the ~1–3 ms between serve's last read and serve's pid
      write was missed by the build's own read, so both could spawn — build over
-     server. `env serve`, `env ensure`'s replacement start and its rollback
-     restart now take the same mutex as a `serve` holder around "read → spawn →
-     write pid → release", with a 1 s bounded wait. A build that starts in that
-     window waits for the release, then its read under the mutex sees the
-     recorded pid and refuses before the spawn; it no longer fills a slot and
-     exits 6 after a full build. A live build holder makes the serve side wait,
-     then refuse with the build-holder message before it stops or starts
-     anything. `env:dev` has the same one-sided window against a build; it is
-     human-only and outside this guard.
+     server. `env serve`, `env ensure`'s `startWebReplacement`, the rebuild
+     replacement start and its rollback restart now take the same mutex as a
+     `serve` holder around "read → spawn → write pid → release", with a 1 s
+     bounded wait. A build that starts in that window waits for the release,
+     then its read under the mutex sees the recorded pid and refuses before the
+     spawn; it no longer fills a slot and exits 6 after a full build. A live
+     build holder makes the serve side wait, then refuse with the build-holder
+     message before it stops or starts anything. `env:dev` has the same
+     one-sided window against a build; it is human-only and outside this guard.
    - **Both Next apps draw on one pool.** `apps/admin` is a second Next app and a
      second full build; its `build` script takes the same guard and the same slot
      as `apps/web`. A pool of `n` admits `n` Next builds in total, never `n` per

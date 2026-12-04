@@ -135,6 +135,19 @@ function makeBackup(backupDir: string, name: string): string {
   return backupPath;
 }
 
+/** The mutex record a live build leaves behind in this checkout. */
+function writeBuildMutex(): string {
+  const mutex = join(registryDir, 'build-slots', 'worktrees', locksModule.worktreeKey(REPO_ROOT));
+  mkdirSync(mutex, { recursive: true, mode: 0o700 });
+  writeFileSync(join(mutex, 'kind'), 'build\n');
+  writeFileSync(join(mutex, 'pid'), `${process.pid}\n`);
+  writeFileSync(join(mutex, 'start'), `${locksModule.processStartTime(process.pid)}\n`);
+  writeFileSync(join(mutex, 'token'), 'live-build\n');
+  writeFileSync(join(mutex, 'worktree'), `${REPO_ROOT}\n`);
+  writeFileSync(join(mutex, 'startedAt'), '2026-12-04T10:00:00.000Z\n');
+  return mutex;
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
@@ -863,6 +876,159 @@ describe('env rebuild refuses a live build in this worktree', () => {
     expect(built).toBe(0);
     expect(readFileSync(join(artifactDir, 'BUILD_ID'), 'utf8')).toBe('old-build');
     expect(readdirSync(backupDir)).toEqual([]);
+    expect(existsSync(handoverPath)).toBe(false);
+  });
+});
+
+describe('env rebuild never restores under a build that refused its start', () => {
+  it('keeps the backup and handover when a live build owns the mutex at the replacement start', async () => {
+    const { artifactDir, backupDir } = newCase();
+    mkdirSync(artifactDir, { recursive: true });
+    writeFileSync(join(artifactDir, 'BUILD_ID'), 'old-build');
+    let starts = 0;
+    let stops = 0;
+    const deps: RebuildDeps = {
+      build: () => {
+        mkdirSync(artifactDir, { recursive: true });
+        writeFileSync(join(artifactDir, 'BUILD_ID'), 'new-build');
+        // A second build was admitted while this rebuild ran: it takes the
+        // mutex after this rebuild's own build released it.
+        writeBuildMutex();
+        return Promise.resolve({ ok: true, timedOut: false, output: '', fingerprintAfter: 'new' });
+      },
+      startWeb: () => {
+        starts += 1;
+        return 7003;
+      },
+      waitWeb: () => Promise.resolve({ ok: true, reason: 'ready', http: 200 }),
+      stopWeb: () => {
+        stops += 1;
+        return { pid: null, stopped: true };
+      },
+      stopForReplacement: () => ({ pid: null, stopped: true }),
+      readPid: () => null,
+      pidAlive: () => false,
+      artifactDir,
+      backupDir,
+    };
+
+    const failure = await rebuildModule
+      .rebuildWithRecovery(
+        {
+          envHash: 'env-hash',
+          appPort: 3999,
+          appUrl: 'http://localhost:3999',
+          env: process.env,
+          serve: true,
+        },
+        deps,
+      )
+      .then(() => null)
+      .catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ name: 'EnvFailure', exitCode: 6 });
+    if (!(failure instanceof Error)) throw new Error('expected an EnvFailure');
+    expect(failure.message).toContain(`pid ${process.pid}`);
+    expect(failure.message).toContain("holds this worktree's build mutex");
+    // The start never ran, and nothing was stopped or restored over the build.
+    expect(starts).toBe(0);
+    expect(stops).toBe(0);
+    expect(readFileSync(join(artifactDir, 'BUILD_ID'), 'utf8')).toBe('new-build');
+    // The handover and its backup stay for recovery after the build exits.
+    expect(existsSync(handoverPath)).toBe(true);
+    const record = readRecord();
+    expect(record.phase).toBe('backed-up');
+    expect(readFileSync(join(record.backupPath, 'BUILD_ID'), 'utf8')).toBe('old-build');
+    expect(readdirSync(backupDir)).toHaveLength(1);
+  });
+
+  it('reports the refusal from the rollback restart without a second stop', async () => {
+    const { artifactDir, backupDir } = newCase();
+    mkdirSync(artifactDir, { recursive: true });
+    writeFileSync(join(artifactDir, 'BUILD_ID'), 'old-build');
+    let stops = 0;
+    const deps: RebuildDeps = {
+      build: () => {
+        mkdirSync(artifactDir, { recursive: true });
+        writeFileSync(join(artifactDir, 'BUILD_ID'), 'new-build');
+        return Promise.resolve({ ok: true, timedOut: false, output: '', fingerprintAfter: 'new' });
+      },
+      startWeb: () => 7004,
+      // The replacement never answers, and a build takes the mutex during its
+      // health check, so the rollback restart meets a live build holder.
+      waitWeb: () => {
+        writeBuildMutex();
+        return Promise.resolve({ ok: false, reason: 'timeout', http: 0 });
+      },
+      stopWeb: () => {
+        stops += 1;
+        return { pid: 7004, stopped: true };
+      },
+      stopForReplacement: () => ({ pid: 7001, stopped: true }),
+      readPid: () => 7001,
+      pidAlive: () => false,
+      artifactDir,
+      backupDir,
+    };
+
+    const failure = await rebuildModule
+      .rebuildWithRecovery(
+        {
+          envHash: 'env-hash',
+          appPort: 3999,
+          appUrl: 'http://localhost:3999',
+          env: process.env,
+          serve: true,
+        },
+        deps,
+      )
+      .then(() => null)
+      .catch((error: unknown) => error);
+
+    expect(failure).toMatchObject({ name: 'EnvFailure', exitCode: 6 });
+    if (!(failure instanceof Error)) throw new Error('expected an EnvFailure');
+    expect(failure.message).toContain(`pid ${process.pid}`);
+    expect(failure.message).toContain("holds this worktree's build mutex");
+    // Only the failed replacement was contained; the refused rollback restart
+    // did not stop anything.
+    expect(stops).toBe(1);
+  });
+});
+
+describe('env rebuild handover recovery waits for a live build', () => {
+  it('defers while a build holds the worktree mutex, then restores after it exits', () => {
+    const { artifactDir, backupDir } = newCase();
+    mkdirSync(artifactDir, { recursive: true });
+    writeFileSync(join(artifactDir, 'BUILD_ID'), 'unverified-build');
+    const backupPath = makeBackup(backupDir, 'next-backup-old');
+    writeRecord({
+      artifactDir,
+      backupPath,
+      previousPid: null,
+      ownerPid: 999_999,
+      phase: 'backed-up',
+      at: new Date().toISOString(),
+    });
+    const mutex = writeBuildMutex();
+
+    const deferred = rebuildModule.recoverHandover({
+      readPid: () => null,
+      pidAlive: () => false,
+    });
+    expect(deferred.status).toBe('in-flight');
+    expect(deferred.ownerPid).toBe(process.pid);
+    expect(readFileSync(join(artifactDir, 'BUILD_ID'), 'utf8')).toBe('unverified-build');
+    expect(existsSync(backupPath)).toBe(true);
+    expect(existsSync(handoverPath)).toBe(true);
+
+    // The build exits and releases the mutex: the next recovery settles it.
+    rmSync(mutex, { recursive: true, force: true });
+    const settled = rebuildModule.recoverHandover({
+      readPid: () => null,
+      pidAlive: () => false,
+    });
+    expect(settled.status).toBe('settled');
+    expect(readFileSync(join(artifactDir, 'BUILD_ID'), 'utf8')).toBe('old-build');
     expect(existsSync(handoverPath)).toBe(false);
   });
 });
