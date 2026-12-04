@@ -2634,7 +2634,6 @@
     "suggestion_4": "Wyjaśnij pojęcie",
     "empty_state": "Rozpocznij rozmowę",
     "empty_state_hint": "Poproś AI o pomoc w nauce, tworzeniu fiszek, streszczaniu tekstu lub wyjaśnianiu pojęć",
-    "usage_label": "{current}/{limit} tokenów AI wykorzystanych dzisiaj",
     "clear_chat": "Wyczyść czat",
     "new_chat": "Nowa rozmowa",
     "flashcard_count": "Wygenerowano {count, plural, one {# fiszkę} few {# fiszki} many {# fiszek} other {# fiszki}}",
