@@ -3230,6 +3230,14 @@
     "title": "Edit Assignment",
     "subtitle": "Update assignment settings"
   },
+  "QuizDuplicate": {
+    "action": "Duplicate",
+    "action_named": "Duplicate quiz {name}",
+    "label": "(copy)",
+    "done": "Quiz duplicated",
+    "skipped": "{count, plural, one {# question was} other {# questions were}} skipped: no longer open in the bank",
+    "failed": "Could not duplicate the quiz"
+  },
   "EduQuizzesPage": {
     "title": "Quizzes",
     "subtitle": "Create and manage reusable quizzes",
