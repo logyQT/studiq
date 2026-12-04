@@ -15,9 +15,10 @@
 - Migrations: the Supabase GitHub integration applies `supabase/migrations`
   when `main` moves. It is the only migration writer; do not add a second
   `db push` job.
-- Posture: `APP_ENV=qa` and `PAYMENT_DRIVER=mock`. Stripe is not enabled yet.
-- Registration: Supabase signups are disabled. The app-level
-  `ALLOW_REGISTRATION` flag is not implemented yet.
+- Posture: `APP_ENV=staging` and `PAYMENT_DRIVER=mock`. Stripe is not enabled yet.
+- Registration: Supabase signups are disabled and `APP_ENV=staging` refuses
+  public signup at the controller. Invite links still work.
+  `DISABLE_REGISTRATION` closes signup in any posture.
 - Admin: still not deployed; ADR-0009 blocks it.
 - Nightly: not added. Push-to-main already deploys; a nightly run is a backstop
   only.
@@ -69,7 +70,7 @@ GitHub Actions                staging environment
 | S2  | Admin protection       | **Not deployed yet.** When deployment is unblocked: Vercel Authentication (All Deployments) or Cloudflare Access plus generated-URL protection; true VPN only if admin is self-hosted. See ADR-0009 blockers. |
 | S3  | Supabase project       | New cloud project, separate from production                                                                                                                                                                   |
 | S4  | Stripe mode            | Test mode only; `PAYMENT_DRIVER=stripe` on staging after the real driver + signature-verified webhook land                                                                                                    |
-| S5  | Registration           | Supabase signups off + app-level `ALLOW_REGISTRATION=false`                                                                                                                                                   |
+| S5  | Registration           | Supabase signups off + `APP_ENV=staging` refuses public signup; `DISABLE_REGISTRATION` closes it in any posture                                                                                               |
 | S6  | Deploy gate            | GitHub `staging` environment with required reviewer                                                                                                                                                           |
 | S7  | Nightly                | Deploy `main` at 02:00 UTC if it moved; tag `staging-YYYYMMDD-HHMMSS-<short-sha>` so manual and nightly deploys on the same UTC date stay distinct                                                            |
 | S8  | Data reset             | Explicit operator action only; no automatic nightly reset                                                                                                                                                     |
@@ -118,7 +119,7 @@ PAYMENT_DRIVER=stripe
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 STRIPE_PORTAL_CONFIGURATION_ID=bpc_...
-ALLOW_REGISTRATION=false
+# DISABLE_REGISTRATION=1       # optional; APP_ENV=staging already closes it
 # MAIL_*, LLM_*, OTEL_* as needed for staging
 ```
 
@@ -215,15 +216,17 @@ supabase db push --remote --yes
 
 ## 7. Registration disabled
 
-Two layers:
-
-1. **Supabase Auth:** disable signups in the staging project.
-2. **App:** add/confirm an env flag, e.g. `ALLOW_REGISTRATION=false`, checked by the register route and UI. Do not rely on hidden UI only.
+`APP_ENV=staging` closes public self-registration at the controller: the API
+returns `403` and the register page shows a closed banner instead of the form.
+`DISABLE_REGISTRATION=1` does the same in any posture, including production, so
+a launch pause needs only an environment change. Supabase signups stay disabled
+as the second layer. Invite links keep working because they carry a token.
 
 Verify:
 
-- `/register` and `POST /api/v1/auth/register` reject.
-- Admin invitations still work with signups disabled.
+- `/register` shows the closed banner and no form.
+- `POST /api/v1/auth/register` without an invite token returns `403`.
+- An invited user can still register through `/join?token=…`.
 - Seeded test users can log in.
 - No public path creates a user.
 
@@ -413,7 +416,7 @@ PAYMENT_DRIVER=stripe
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 STRIPE_PORTAL_CONFIGURATION_ID=bpc_...
-ALLOW_REGISTRATION=false
+# DISABLE_REGISTRATION=1       # optional; APP_ENV=staging already closes it
 
 # Admin — NOT DEPLOYED; no app-level auth; edge gate only when unblocked (S2/ADR-0009)
 NEXT_PUBLIC_SUPABASE_URL=https://<ref>.supabase.co

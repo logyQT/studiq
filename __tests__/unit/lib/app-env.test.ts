@@ -4,6 +4,7 @@ import {
   assertSecureSiteUrl,
   isLocalHostname,
   isProductionEnv,
+  isRegistrationEnabled,
   resolveAppEnv,
   AppEnvError,
 } from '@studiq/server/lib/app-env';
@@ -15,22 +16,50 @@ describe('resolveAppEnv', () => {
     expect(resolveAppEnv({ APP_ENV: '   ' })).toBe('production');
   });
 
-  it.each(['production', 'development', 'test', 'qa'] as const)('accepts %s', (value) => {
-    expect(resolveAppEnv({ APP_ENV: value })).toBe(value);
-  });
+  it.each(['production', 'development', 'test', 'qa', 'staging'] as const)(
+    'accepts %s',
+    (value) => {
+      expect(resolveAppEnv({ APP_ENV: value })).toBe(value);
+    },
+  );
 
   it('is case-insensitive and trims', () => {
     expect(resolveAppEnv({ APP_ENV: ' QA ' })).toBe('qa');
   });
 
   it('rejects an unknown posture instead of guessing', () => {
-    expect(() => resolveAppEnv({ APP_ENV: 'staging' })).toThrow(AppEnvError);
+    expect(() => resolveAppEnv({ APP_ENV: 'preview' })).toThrow(AppEnvError);
     expect(() => resolveAppEnv({ APP_ENV: 'production ' })).not.toThrow();
   });
 
   it('reports production only for the production posture', () => {
     expect(isProductionEnv({})).toBe(true);
     expect(isProductionEnv({ APP_ENV: 'qa' })).toBe(false);
+  });
+});
+
+describe('isRegistrationEnabled', () => {
+  it('is closed on staging', () => {
+    expect(isRegistrationEnabled({ APP_ENV: 'staging' })).toBe(false);
+  });
+
+  it.each(['production', 'development', 'test', 'qa'] as const)(
+    'is open in %s when no switch is set',
+    (value) => {
+      expect(isRegistrationEnabled({ APP_ENV: value })).toBe(true);
+    },
+  );
+
+  it.each(['1', 'true', 'YES', 'on'])('is closed by DISABLE_REGISTRATION=%s', (value) => {
+    expect(isRegistrationEnabled({ APP_ENV: 'production', DISABLE_REGISTRATION: value })).toBe(
+      false,
+    );
+  });
+
+  it.each(['0', 'false', 'off', '  '])('stays open for the falsey value %j', (value) => {
+    expect(isRegistrationEnabled({ APP_ENV: 'production', DISABLE_REGISTRATION: value })).toBe(
+      true,
+    );
   });
 });
 

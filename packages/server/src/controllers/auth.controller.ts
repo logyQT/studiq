@@ -1,3 +1,4 @@
+import { isRegistrationEnabled } from '@studiq/server/lib/app-env';
 import type { ControllerResponse } from '@studiq/server/lib/controller-response';
 import { controllerResponse } from '@studiq/server/lib/controller-response';
 import { wrapService } from '@studiq/server/lib/observability';
@@ -24,6 +25,12 @@ export class AuthController {
         error: 'UNPROCESSABLE_ENTITY',
         details: parsed.error.issues,
       };
+    }
+
+    // Staging is invite/seed only, and DISABLE_REGISTRATION can close signup in
+    // any posture. An invite link carries a token and keeps working.
+    if (!parsed.data.inviteToken && !isRegistrationEnabled()) {
+      return controllerResponse.error('FORBIDDEN');
     }
 
     const result = await this.service.register(parsed.data);

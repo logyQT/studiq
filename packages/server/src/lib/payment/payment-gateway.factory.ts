@@ -105,8 +105,8 @@ export function parseStripeConfig(
  * | unset → production          | unset          | stripe (fails closed)  |
  * | production                  | mock           | **boot error, no override** |
  * | production                  | stripe         | stripe                 |
- * | development/test/qa         | unset          | mock                   |
- * | development/test/qa         | mock/stripe    | the named driver       |
+ * | development/test/qa/staging | unset          | mock                   |
+ * | development/test/qa/staging | mock/stripe    | the named driver       |
  */
 export function resolvePaymentDriver(env: Env = process.env, appEnv?: AppEnv): PaymentDriver {
   const posture = appEnv ?? resolveAppEnv(env);
