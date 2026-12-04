@@ -785,7 +785,7 @@ begin
       and usage_window.anchor_start = v_month_start;
     -- A row left closed by an earlier rollover at the same anchor reopens
     -- instead of blocking the month, because no other month row is active here.
-    if v_member_month_end <= now() then
+    if v_member_month_end <= v_now then
       update public.ai_usage_windows
       set anchor_end = v_month_end
       where id = v_member_month_id;
@@ -804,7 +804,7 @@ begin
     where usage_window.user_id = p_actor
       and usage_window.kind = 'month'
       and usage_window.anchor_start = v_month_start;
-    if v_member_month_end <= now() then
+    if v_member_month_end <= v_now then
       update public.ai_usage_windows
       set anchor_end = v_month_end
       where id = v_member_month_id;
@@ -844,7 +844,7 @@ begin
       where usage_window.pool_id = v_pool_id
         and usage_window.kind = 'month'
         and usage_window.anchor_start = v_pool_month_start;
-      if v_pool_month_end_row <= now() then
+      if v_pool_month_end_row <= v_now then
         update public.ai_usage_windows
         set anchor_end = v_pool_month_end
         where id = v_pool_month_id;
@@ -863,7 +863,7 @@ begin
       where usage_window.pool_id = v_pool_id
         and usage_window.kind = 'month'
         and usage_window.anchor_start = v_pool_month_start;
-      if v_pool_month_end_row <= now() then
+      if v_pool_month_end_row <= v_now then
         update public.ai_usage_windows
         set anchor_end = v_pool_month_end
         where id = v_pool_month_id;

@@ -364,11 +364,13 @@ describe('AI usage windows (#1721)', () => {
     expect(first?.reservation_id).not.toBe(second?.reservation_id);
   });
 
-  it('treats a window that ends exactly at now as closed', async () => {
+  it('treats a window that ends before the reserve clock as closed', async () => {
     await reset();
 
-    // One transaction, so the row's `anchor_end` and the reserve's `now()` are
-    // the same instant: the strict active test must treat the row as closed.
+    // One transaction, so the row's `anchor_end` is the transaction start; the
+    // reserve captures a later `v_now` after its locks, so the row is closed
+    // either way. The strict literal `anchor_end > v_now` is pinned by the
+    // migration's closing guard, not by this case.
     const sql = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
     try {
       await sql.unsafe('begin');
@@ -381,8 +383,7 @@ describe('AI usage windows (#1721)', () => {
         from public.ai_usage_windows
         where user_id = ${userA} and kind = 'session'
       `;
-      // The closed row plus the one the reserve opens. With `>=` the closed row
-      // would be reused and only one row would exist.
+      // The closed row plus the one the reserve opens.
       expect(rows[0]?.n).toBe(2);
       await sql.unsafe('rollback');
     } finally {
@@ -397,7 +398,8 @@ describe('AI usage windows (#1721)', () => {
     try {
       // The earlier transaction fixes `now()` at BEGIN. It reaches the member
       // lock only after the later transaction, which began after it, has
-      // committed its window — the gap a lock wait opens.
+      // committed its window — the clock gap a lock wait opens. The test does
+      // not force a real wait for the lock; it creates the same gap by order.
       await earlier.unsafe('begin');
       await earlier`select 1`;
       await later.unsafe('begin');
@@ -463,6 +465,40 @@ describe('AI usage windows (#1721)', () => {
     // The old row keeps its total, so a period change is not a reset.
     const rows = await allWindows(userA);
     expect(rows.find((row) => row.id === oldMonth.id)?.used).toBe(5_000);
+  });
+
+  it('reopens a month row closed after the transaction began but before the reserve clock', async () => {
+    await reset();
+    await reserve(userA);
+    const earlier = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
+    try {
+      // The earlier transaction fixes `now()` at BEGIN. The month rows end
+      // after that instant but before the reserve's post-lock clock, so the
+      // reopen checks and the active tests must read the same `v_now`; with
+      // `now()` the rows stay closed and the new holds name a closed month.
+      await earlier.unsafe('begin');
+      await earlier`select 1`;
+      await closeWindow({ user: userA }, 'month');
+      await closeWindow({ pool: poolId }, 'month');
+      await earlier`select * from public.reserve_ai_budget(
+                  ${userA}::uuid, ${orgId}::uuid, false, ${MONTH}, ${PROMPT})`;
+      await earlier.unsafe('commit');
+    } finally {
+      await earlier.end();
+    }
+
+    const active = await db<Array<{ scope: string; n: number }>>`
+      select 'member' as scope, count(*)::int as n
+      from public.ai_usage_windows
+      where user_id = ${userA} and kind = 'month' and anchor_start <= now() and anchor_end > now()
+      union all
+      select 'pool' as scope, count(*)::int as n
+      from public.ai_usage_windows
+      where pool_id = ${poolId} and kind = 'month' and anchor_start <= now() and anchor_end > now()
+    `;
+    for (const row of active.toSorted((a, b) => a.scope.localeCompare(b.scope))) {
+      expect(row.n, `the closed ${row.scope} month row reopens instead of staying closed`).toBe(1);
+    }
   });
 
   it('changes the cap on a tier move or a seat change without touching used', async () => {

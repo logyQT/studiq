@@ -53,8 +53,8 @@ mimo że jego własne okna są puste. Odmowa nie zapisuje niczego.
 2. Przydziel miejsce członkowi `studentA` przez `POST /api/v1/organization/seats/assignments`.
 3. Klientem usługowym wywołuj `reserve_ai_budget(studentA, org, false, 3 000 000, 8 192)`
    i `settle_ai_budget(actor, reservation_id, reserved, 0)` do chwili, gdy rezerwacja zwróci
-   zero wierszy. To wyczerpuje okno 5 godzin puli: pięć rezerwacji po 32 768 tokenów daje
-   `150 000 / 150 000`.
+   zero wierszy. To wyczerpuje okno 5 godzin puli: pięć rezerwacji, cztery po 32 768
+   tokenów i piąta przycięta do 18 928, daje razem `150 000 / 150 000`.
 4. Odczytaj `GET /api/v1/organization/seats/pools`. Pula ma `windows.session.used` = 150 000
    i `windows.session.limit` = 150 000; `binding` = `session`. Wiersz miesiąca nadal pokazuje
    `150 000 / 3 000 000`.

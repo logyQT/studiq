@@ -474,8 +474,8 @@ locks, and holds the least of:
 - the member's session and week shares: `ai_window_limit(p_limit, kind) − (row +
 open holds)`;
 - the licence's month, session and week: the same for the pool's month limit;
-- the member's per-pool capacity: `quota − least(member month used, quota) −
-open holds of this member on this pool`;
+- the member's per-pool capacity: `quota − least(member month used, quota)`, where
+  the member month total already includes this member's open holds;
 - the per-request cap, **32 768 tokens**, prompt and answer together.
 
 `-1` drops that term. The pool, quota, capacity and cap come from the database;
