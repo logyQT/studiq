@@ -4,38 +4,68 @@
 # project root (`apps/web`); exit 0 skips the build, exit 1 builds.
 #
 # Policy:
-# - preview deployments are off, so every non-production run skips;
-# - production builds when the diff since the last deployment touches anything
-#   other than docs, skill files or QA case text;
-# - a missing previous SHA or a failed diff builds, so a first deploy or a
-#   shallow clone never skips by accident.
+# - preview deployments are skipped (and canceled) by this step; they still
+#   count as deployments in Vercel's quota, but no build runs;
+# - production builds when the diff since the last successful deployment
+#   changes anything other than docs, skill files or QA case text;
+# - a same-commit redeploy always builds, so env-var and build-setting changes
+#   apply;
+# - an unknown VERCEL_ENV, a missing previous SHA or an unavailable diff builds.
+#
+# `docs/`, `.agents/` and `qa/cases/` must stay build-inert: do not put runtime
+# assets or imported content there. A diff older than Vercel's shallow clone
+# fails, which builds rather than skipping.
 set -u
 
-if [ "${VERCEL_ENV:-}" != "production" ]; then
-  echo "skip: preview deployment"
-  exit 0
-fi
+case "${VERCEL_ENV:-}" in
+  production) ;;
+  preview)
+    echo "skip: preview deployment"
+    exit 0
+    ;;
+  *)
+    echo "build: unknown VERCEL_ENV"
+    exit 1
+    ;;
+esac
 
+head="${VERCEL_GIT_COMMIT_SHA:-HEAD}"
 previous="${VERCEL_GIT_PREVIOUS_SHA:-}"
+
 if [ -z "$previous" ]; then
   echo "build: no previous deployment"
   exit 1
 fi
 
-changed="$(git diff --name-only "$previous" "${VERCEL_GIT_COMMIT_SHA:-HEAD}" 2>/dev/null)" || {
+# A redeploy of the live commit must build: the tree is not the only input, and
+# an env-var or build-setting change is applied only by a new deployment.
+if [ "$previous" = "$head" ]; then
+  echo "build: same-commit redeploy"
+  exit 1
+fi
+
+changed="$(git diff --name-only "$previous" "$head" 2>/dev/null)" || {
   echo "build: diff unavailable"
   exit 1
 }
 
 if [ -z "$changed" ]; then
-  echo "skip: no changes"
+  echo "build: empty diff"
+  exit 1
+fi
+
+status=0
+printf '%s\n' "$changed" | grep -qvE '^(docs/|\.agents/|qa/cases/|.*\.md$)' || status=$?
+
+if [ "$status" -eq 1 ]; then
+  echo "skip: docs only"
   exit 0
 fi
 
-if printf '%s\n' "$changed" | grep -qvE '^(docs/|\.agents/|qa/cases/|.*\.md$)'; then
+if [ "$status" -eq 0 ]; then
   echo "build: code changes"
   exit 1
 fi
 
-echo "skip: docs only"
-exit 0
+echo "build: filter failed"
+exit 1
