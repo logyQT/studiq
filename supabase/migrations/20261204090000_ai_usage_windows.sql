@@ -236,7 +236,8 @@ begin
   end if;
 
   if v_start is null then
-    v_start := date_trunc('month', now());
+    -- The calendar month is UTC, whatever the session's TimeZone.
+    v_start := date_trunc('month', now() at time zone 'utc') at time zone 'utc';
     v_end := v_start + interval '1 month';
   end if;
 
@@ -283,7 +284,8 @@ begin
   end if;
 
   if v_start is null then
-    v_start := date_trunc('month', now());
+    -- The calendar month is UTC, whatever the session's TimeZone.
+    v_start := date_trunc('month', now() at time zone 'utc') at time zone 'utc';
     v_end := v_start + interval '1 month';
   end if;
 
@@ -563,9 +565,12 @@ declare
   v_pool_month_end_row timestamptz;
   v_held bigint;
   v_open_holds integer;
-  v_member_pool_held bigint;
   v_reserved bigint;
   v_hold_id uuid;
+  -- The instant read after both locks. `now()` is the transaction start, which
+  -- precedes a lock wait, so a waiter could miss a window a later transaction
+  -- committed while it waited.
+  v_now timestamptz;
 begin
   if p_actor is null then
     raise exception 'reserve_ai_budget requires an explicit actor'
@@ -608,16 +613,21 @@ begin
     from public.ai_pool_month_period(v_pool_id, p_livemode) as period;
   end if;
 
+  -- Both locks are held now, so this instant orders every window a competing
+  -- reserve committed before it released them. The transaction start would not:
+  -- it is fixed at `BEGIN`, which can precede the wait for the lock.
+  v_now := clock_timestamp();
+
   -- The active member rows and their open holds. The active test is strict at
-  -- the end: a row that ends exactly at `now()` is closed, so the next
+  -- the end: a row that ends exactly at `v_now` is closed, so the next
   -- reservation opens a new window instead of straddling both.
   select usage_window.id, usage_window.used
     into v_member_session_id, v_member_session_used
   from public.ai_usage_windows as usage_window
   where usage_window.user_id = p_actor
     and usage_window.kind = 'session'
-    and usage_window.anchor_start <= now()
-    and usage_window.anchor_end > now()
+    and usage_window.anchor_start <= v_now
+    and usage_window.anchor_end > v_now
   limit 1;
   select coalesce(sum(hold.reserved), 0)::bigint
     into v_held
@@ -631,8 +641,8 @@ begin
   from public.ai_usage_windows as usage_window
   where usage_window.user_id = p_actor
     and usage_window.kind = 'week'
-    and usage_window.anchor_start <= now()
-    and usage_window.anchor_end > now()
+    and usage_window.anchor_start <= v_now
+    and usage_window.anchor_end > v_now
   limit 1;
   select coalesce(sum(hold.reserved), 0)::bigint
     into v_held
@@ -646,8 +656,8 @@ begin
   from public.ai_usage_windows as usage_window
   where usage_window.user_id = p_actor
     and usage_window.kind = 'month'
-    and usage_window.anchor_start <= now()
-    and usage_window.anchor_end > now()
+    and usage_window.anchor_start <= v_now
+    and usage_window.anchor_end > v_now
   limit 1;
   select coalesce(sum(hold.reserved), 0)::bigint
     into v_held
@@ -680,8 +690,8 @@ begin
     from public.ai_usage_windows as usage_window
     where usage_window.pool_id = v_pool_id
       and usage_window.kind = 'session'
-      and usage_window.anchor_start <= now()
-      and usage_window.anchor_end > now()
+      and usage_window.anchor_start <= v_now
+      and usage_window.anchor_end > v_now
     limit 1;
     select coalesce(sum(hold.reserved), 0)::bigint
       into v_held
@@ -695,8 +705,8 @@ begin
     from public.ai_usage_windows as usage_window
     where usage_window.pool_id = v_pool_id
       and usage_window.kind = 'week'
-      and usage_window.anchor_start <= now()
-      and usage_window.anchor_end > now()
+      and usage_window.anchor_start <= v_now
+      and usage_window.anchor_end > v_now
     limit 1;
     select coalesce(sum(hold.reserved), 0)::bigint
       into v_held
@@ -710,8 +720,8 @@ begin
     from public.ai_usage_windows as usage_window
     where usage_window.pool_id = v_pool_id
       and usage_window.kind = 'month'
-      and usage_window.anchor_start <= now()
-      and usage_window.anchor_end > now()
+      and usage_window.anchor_start <= v_now
+      and usage_window.anchor_end > v_now
     limit 1;
     select coalesce(sum(hold.reserved), 0)::bigint
       into v_held
@@ -736,18 +746,12 @@ begin
     end if;
 
     -- At most one tier quota per member per month on this pool: a larger
-    -- personal plan cannot reserve more than the licence tier.
+    -- personal plan cannot reserve more than the licence tier. The month total
+    -- already carries the member's open holds, so this term subtracts it once.
     if v_quota <> -1 then
-      select coalesce(sum(hold.reserved), 0)::bigint
-        into v_member_pool_held
-      from public.ai_token_reservations as hold
-      where hold.user_id = p_actor
-        and hold.pool_id = v_pool_id
-        and hold.expires_at > now();
-
       v_reserved := least(
         v_reserved,
-        greatest(v_quota - least(v_member_month_used, v_quota) - v_member_pool_held, 0)
+        greatest(v_quota - least(v_member_month_used, v_quota), 0)
       );
     end if;
   end if;
@@ -809,24 +813,24 @@ begin
 
   if v_member_session_id is null then
     insert into public.ai_usage_windows (user_id, kind, anchor_start, anchor_end)
-    values (p_actor, 'session', now(), now() + interval '5 hours')
+    values (p_actor, 'session', v_now, v_now + interval '5 hours')
     on conflict (user_id, kind, anchor_start) where user_id is not null do nothing;
     select usage_window.id into v_member_session_id
     from public.ai_usage_windows as usage_window
     where usage_window.user_id = p_actor
       and usage_window.kind = 'session'
-      and usage_window.anchor_start = now();
+      and usage_window.anchor_start = v_now;
   end if;
 
   if v_member_week_id is null then
     insert into public.ai_usage_windows (user_id, kind, anchor_start, anchor_end)
-    values (p_actor, 'week', now(), now() + interval '7 days')
+    values (p_actor, 'week', v_now, v_now + interval '7 days')
     on conflict (user_id, kind, anchor_start) where user_id is not null do nothing;
     select usage_window.id into v_member_week_id
     from public.ai_usage_windows as usage_window
     where usage_window.user_id = p_actor
       and usage_window.kind = 'week'
-      and usage_window.anchor_start = now();
+      and usage_window.anchor_start = v_now;
   end if;
 
   if v_pool_id is not null then
@@ -868,24 +872,24 @@ begin
 
     if v_pool_session_id is null then
       insert into public.ai_usage_windows (pool_id, kind, anchor_start, anchor_end)
-      values (v_pool_id, 'session', now(), now() + interval '5 hours')
+      values (v_pool_id, 'session', v_now, v_now + interval '5 hours')
       on conflict (pool_id, kind, anchor_start) where pool_id is not null do nothing;
       select usage_window.id into v_pool_session_id
       from public.ai_usage_windows as usage_window
       where usage_window.pool_id = v_pool_id
         and usage_window.kind = 'session'
-        and usage_window.anchor_start = now();
+        and usage_window.anchor_start = v_now;
     end if;
 
     if v_pool_week_id is null then
       insert into public.ai_usage_windows (pool_id, kind, anchor_start, anchor_end)
-      values (v_pool_id, 'week', now(), now() + interval '7 days')
+      values (v_pool_id, 'week', v_now, v_now + interval '7 days')
       on conflict (pool_id, kind, anchor_start) where pool_id is not null do nothing;
       select usage_window.id into v_pool_week_id
       from public.ai_usage_windows as usage_window
       where usage_window.pool_id = v_pool_id
         and usage_window.kind = 'week'
-        and usage_window.anchor_start = now();
+        and usage_window.anchor_start = v_now;
     end if;
   end if;
 
@@ -1520,8 +1524,12 @@ begin
      or position('ai_token_reservation_windows' in v_body) = 0 then
     raise exception 'guard: reserve_ai_budget does not hold against the windows';
   end if;
-  if position('anchor_end > now()' in v_body) = 0
-     or position('anchor_start <= now()' in v_body) = 0 then
+  if position('v_now timestamptz;' in v_body) = 0
+     or position('v_now := clock_timestamp();' in v_body) = 0 then
+    raise exception 'guard: reserve_ai_budget does not capture the clock after its locks';
+  end if;
+  if position('anchor_end > v_now' in v_body) = 0
+     or position('anchor_start <= v_now' in v_body) = 0 then
     raise exception 'guard: reserve_ai_budget lost the strict active test';
   end if;
   if position('ai_month_period' in v_body) = 0

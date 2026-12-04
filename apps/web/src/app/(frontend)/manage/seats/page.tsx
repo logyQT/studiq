@@ -64,7 +64,7 @@ import { usePermission } from '@/hooks/use-permission';
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api';
 import { formatDate } from '@/lib/datetime';
 import { formatPlanPrice } from '@/lib/landing-pricing';
-import { formatLimitValue } from '@/lib/pricing-ladders';
+import { formatLimitValue, formatUsageLimit } from '@/lib/pricing-ladders';
 import { invalidateAuthority } from '@/lib/query-cache';
 import { seatRefusal, tierCardAction, type SeatRefusal } from '@/lib/seats';
 
@@ -977,7 +977,7 @@ function ManageSeatsContent() {
                             </span>
                             <span className="font-mono text-sm tabular-nums">
                               {new Intl.NumberFormat(locale).format(pool.windows.month.used)} /{' '}
-                              {formatLimitValue(pool.windows.month.limit, locale)}
+                              {formatUsageLimit(pool.windows.month.limit, locale)}
                             </span>
                           </div>
                           {pool.binding === 'session' || pool.binding === 'week' ? (
@@ -991,7 +991,7 @@ function ManageSeatsContent() {
                                 {new Intl.NumberFormat(locale).format(
                                   pool.windows[pool.binding].used,
                                 )}{' '}
-                                / {formatLimitValue(pool.windows[pool.binding].limit, locale)}
+                                / {formatUsageLimit(pool.windows[pool.binding].limit, locale)}
                               </span>
                             </div>
                           ) : null}

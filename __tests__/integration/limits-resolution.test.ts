@@ -197,7 +197,7 @@ describe(`Limits resolve live through the single resolver (ADR-0015 §6.2)`, () 
     await service.from('profiles').update({ personal_plan_key: 'plus' }).eq('id', fixture.user.id);
 
     try {
-      // max(org hub 0, seat base 0, personal plus 100000) = 100000 — the
+      // max(org hub 0, seat base 0, personal plus 3 000 000) = 3 000 000 — the
       // seat's 0 must not win, and the org no longer funds AI.
       await expect(effectiveLimit(memberCtx(), 'max_ai_tokens_per_month')).resolves.toBe(3_000_000);
       // max(hub 5000, base 100, plus 1000) = 5000.
@@ -259,7 +259,7 @@ describe(`Limits resolve live through the single resolver (ADR-0015 §6.2)`, () 
 
   it('a student personal plan raises (never lowers) a user-scope limit inside the org', async () => {
     // Org on launch (max_flashcards 100, max_ai_tokens_per_month 0); the student
-    // member's personal plan is `max` (Max: 25000 cards, 500000 tokens).
+    // member's personal plan is `max` (Max: 25000 cards, 15 000 000 tokens).
     await service.from('profiles').update({ personal_plan_key: 'max' }).eq('id', student.id);
     const studentCtx: RequestContext = {
       traceId: `limits-student-${suiteId}`,

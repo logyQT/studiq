@@ -390,6 +390,39 @@ describe('AI usage windows (#1721)', () => {
     }
   });
 
+  it('reuses the session a later transaction committed while an earlier one waited for the lock', async () => {
+    await reset();
+    const earlier = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
+    const later = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
+    try {
+      // The earlier transaction fixes `now()` at BEGIN. It reaches the member
+      // lock only after the later transaction, which began after it, has
+      // committed its window — the gap a lock wait opens.
+      await earlier.unsafe('begin');
+      await earlier`select 1`;
+      await later.unsafe('begin');
+      await later`select * from public.reserve_ai_budget(
+                  ${userA}::uuid, ${orgId}::uuid, false, ${MONTH}, ${PROMPT})`;
+      await later.unsafe('commit');
+      await earlier`select * from public.reserve_ai_budget(
+                  ${userA}::uuid, ${orgId}::uuid, false, ${MONTH}, ${PROMPT})`;
+      await earlier.unsafe('commit');
+    } finally {
+      await earlier.end();
+      await later.end();
+    }
+
+    const rows = await db<Array<{ n: number }>>`
+      select count(*)::int as n
+      from public.ai_usage_windows
+      where user_id = ${userA}
+        and kind = 'session'
+        and anchor_start <= now()
+        and anchor_end > now()
+    `;
+    expect(rows[0]?.n, 'one active session, not a second row at the earlier anchor').toBe(1);
+  });
+
   it('closes a week that ends at now and opens a new one, keeping the session', async () => {
     await reset();
     await reserve(userA);
@@ -505,6 +538,23 @@ describe('AI usage windows (#1721)', () => {
     expect(pool.get('session')?.used).toBe(42_768);
     expect(pool.get('week')?.used).toBe(42_768);
     expect(pool.get('month')?.used).toBe(42_768);
+  });
+
+  it('counts the member month, with its open holds, once in the per-pool capacity', async () => {
+    await reset();
+    const held = await reserve(userA);
+    expect(held?.reserved).toBe(32_768);
+
+    // The tier quota is 3 000 000 and the member month is 2 958 784 charged
+    // plus the 32 768 open hold. The remainder is 8 448 — the smallest answer
+    // the clamp makes — and the per-pool capacity must read the same total
+    // once, not subtract the hold a second time.
+    await db`update public.ai_usage_windows
+             set used = 2958784
+             where user_id = ${userA} and kind = 'month'`;
+
+    const next = await reserve(userA);
+    expect(next?.reserved).toBe(8_448);
   });
 
   it('refuses every member once the shared pool session is spent', async () => {

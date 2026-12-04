@@ -1317,23 +1317,33 @@ describe('reserve_ai_tokens', () => {
       expect(monthLimitOf(testMode.data)).toBe(3_000_000);
     });
 
-    // The window anchors are absolute timestamps, so the session time zone must
-    // not move a read.
-    it('reads the same window whatever the session time zone is', async () => {
+    // The calendar-month fallback is UTC: the session time zone must not move
+    // the anchor, and the read must prove the fallback (no subscription and no
+    // mirror period), not only replay a seeded row.
+    it('anchors the calendar month in UTC whatever the session time zone is', async () => {
       await resetDay();
-      await seedPoolWindow(poolA, 'month', 5_000);
 
       const zone = new Date().getUTCHours() >= 10 ? 'Pacific/Kiritimati' : 'Etc/GMT+12';
       await db.unsafe('begin');
       try {
+        // No personal subscription for the actor: `ai_month_period` falls back.
+        await db`delete from public.billing_subscriptions where user_id = ${userId}`;
         await db.unsafe('set local role service_role');
         await db.unsafe(`set local time zone '${zone}'`);
-        const rows = await db<Array<{ used: number }>>`
-          select used::int as used
+        const rows = await db<Array<{ scope_kind: string; resets_at: string | null }>>`
+          select scope_kind, kind, resets_at::text as resets_at
           from public.read_ai_usage_windows(${userId}::uuid, ${orgA}::uuid, false, ${MEMBER_MONTH})
-          where scope_kind = 'pool' and kind = 'month'
+          where kind = 'month'
         `;
-        expect(rows[0]?.used).toBe(5_000);
+        const utcEnd = await db<Array<{ period_end: string }>>`
+          select ((date_trunc('month', now() at time zone 'utc') at time zone 'utc')
+                  + interval '1 month')::text as period_end
+        `;
+        // Member and pool fall back to the same UTC month end.
+        expect(rows.map((row) => row.scope_kind).toSorted()).toEqual(['member', 'pool']);
+        for (const row of rows) {
+          expect(row.resets_at, row.scope_kind).toBe(utcEnd[0]?.period_end);
+        }
       } finally {
         await db.unsafe('rollback');
       }

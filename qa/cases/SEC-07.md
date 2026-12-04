@@ -33,7 +33,7 @@ bun scripts/qa-tenant.ts SEC-07 --fresh
     klientem service-role (ten sam wzorzec co `LIM-03.spec.ts` / `STU-52.spec.ts`) i przywraca
     pierwotną wartość w bloku `finally`, żeby retry CI na tym samym tenancie startowało
     czysto.
-- Plan `launch` nie niesie entitlementu `ai.chat` (a jego `max_ai_tokens_per_day = 0`), więc
+- Plan `launch` nie niesie entitlementu `ai.chat` (a jego `max_ai_tokens_per_month = 0`), więc
   resolver nie czyni tego klucza efektywnym dla nikogo, kto opiera się na warstwie
   organizacji — w tym managera (brak planu osobistego) i nauczyciela (`free` też nie).
   Klucz `ai.chat` jest jednak `personalPortable`, więc płatny plan osobisty `pro` **niesie się
@@ -70,8 +70,9 @@ bun scripts/qa-tenant.ts SEC-07 --fresh
 - Nauczyciel (plan osobisty `free` w tej samej organizacji `launch`) dostaje dokładnie ten
   sam 403 (i `/me/entitlements` bez `ai.chat`) — odmowa nie jest specyficzna dla managera.
 - Student tej samej organizacji, ale z planem osobistym `pro`, dostaje `ai.chat` w
-  `/me/entitlements`, `GET /api/v1/ai/usage` → 200 z `limit = 250000` (i `plan = 'launch'` —
-  effective primary to plan organizacji; limit to user-scope `max(org 0, personal 250000)`),
+  `/me/entitlements`, `GET /api/v1/ai/usage` → 200 z `member.month.limit = 7500000` (i
+  `plan = 'launch'` — effective primary to plan organizacji; limit to user-scope
+  `max(org 0, personal 7500000)`),
   a `POST /api/v1/ai/chat` z `{}` → 400 BAD_REQUEST: bramka entitlementu go przepuściła, więc
   odpowiedziała walidacja handlera. To ten punkt kontrolny pokazuje, że granica jest planowa,
   nie osobową.
