@@ -85,7 +85,10 @@ Current staging inventory (2026-12-04): 11 plans, 9 with a Price —
 3. **Preview the provider catalogue.** `--check` needs **no Stripe key and makes
    no Stripe call**, but it reads the **target database**: set
    `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` and run it in that
-   environment, not against a local stack.
+   environment, not against a local stack. Before writing, confirm the migration
+   inserted the plan row, its `plan_entitlements` and its `plan_limits`;
+   `--check` sees the plan but not whether the entitlement/limit rows are
+   complete.
 4. **Write the provider catalogue.** Both test and live runs require
    `STRIPE_PRODUCT_TAX_CODE` (for example `txcd_10103001`) and
    `STRIPE_PRODUCT_TAX_CODE_CONFIRMED=1`; the code must be labelled
@@ -113,11 +116,12 @@ Current staging inventory (2026-12-04): 11 plans, 9 with a Price —
    not create a second one. Set the endpoint's API version to
    `STRIPE_API_VERSION` (`packages/server/src/lib/payment/stripe-client.ts`).
    The write run prints `STRIPE_PORTAL_CONFIGURATION_ID`; put it in the
-   environment together with `STRIPE_WEBHOOK_SECRET` and
-   `NEXT_PUBLIC_SITE_URL` (or `APP_URL`). The hosted Checkout return URL comes
-   from the deployment's site URL, not the bootstrap, so confirm that value.
-   With `PAYMENT_DRIVER=mock`, `stripe:preflight` refuses unless `--allow-mock`
-   is passed. Then run `bun run stripe:preflight`; it compares the catalogue
+   environment together with `STRIPE_WEBHOOK_SECRET` (the endpoint's signing
+   secret from the Dashboard, not from the bootstrap) and
+   `NEXT_PUBLIC_SITE_URL` (or `APP_URL`). Set `PAYMENT_DRIVER=stripe` in the same
+   environment; with `mock`, `stripe:preflight` refuses unless `--allow-mock` is
+   passed. The hosted Checkout return URL comes from the deployment's site URL,
+   not the bootstrap, so confirm that value. Then run `bun run stripe:preflight`; it compares the catalogue
    with `stripe_prices`, checks the portal configuration, and refuses test rows
    under a live key. The script prints a line beginning `Add to .env`; store that
    value in the root `.env.local` or the environment's secret store, never a root
@@ -140,8 +144,9 @@ deploy before the sync; checkout fails closed until the mapping exists.
 3. Preflight catches a catalog/price mismatch.
 4. **Existing subscriptions keep the Price they bought.** The bootstrap does not
    update subscriptions. They move only through the customer `change-plan` flow
-   or a deliberate operator script. Decide the grandfathering policy before the
-   change.
+   or a deliberate operator script. A quantity increase on the same subscription
+   also keeps the old unit Price; a tier move away and back re-prices at the
+   current mapping. Decide the grandfathering policy before the change.
 5. Rehearse a new checkout and a `change-plan` preview in staging.
 
 ### C. Change entitlements or limits only
@@ -166,6 +171,8 @@ in the same change unless you also run the bootstrap.
 - Direct writes to `org_seat_pools` are refused while the Stripe driver is
   active (`addPool` answers `SERVICE_UNAVAILABLE`). There is no free grant path
   through the app in Stripe mode; a comp is a separate, explicit decision.
+- After a price change, an increase on an existing pool keeps its old unit
+  Price; a new pool or a tier move uses the new Price.
 
 ### E. Deactivate or retire a plan
 
