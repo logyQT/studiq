@@ -314,7 +314,7 @@ export function CreateCardDialog({
                 onChange={(e) => setFront(e.target.value)}
                 onFocus={() => setActiveSide('front')}
                 onKeyDown={handleFieldKeyDown}
-                className="flex-1 min-h-32 w-full resize-none rounded-lg border bg-background p-3 font-mono text-sm outline-none focus:ring-2 focus:ring-ring"
+                className="flex-1 min-h-32 w-full resize-none rounded-lg border bg-background p-3 font-mono text-base outline-none focus:ring-2 focus:ring-ring md:text-sm"
                 placeholder={editorT('front_placeholder')}
               />
             </div>
@@ -329,7 +329,7 @@ export function CreateCardDialog({
                 onChange={(e) => setBack(e.target.value)}
                 onFocus={() => setActiveSide('back')}
                 onKeyDown={handleFieldKeyDown}
-                className="flex-1 min-h-32 w-full resize-none rounded-lg border bg-background p-3 font-mono text-sm outline-none focus:ring-2 focus:ring-ring"
+                className="flex-1 min-h-32 w-full resize-none rounded-lg border bg-background p-3 font-mono text-base outline-none focus:ring-2 focus:ring-ring md:text-sm"
                 placeholder={editorT('back_placeholder')}
               />
             </div>
