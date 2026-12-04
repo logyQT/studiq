@@ -22,7 +22,7 @@ const settleAiBudgetMock = vi
   .fn<(...args: unknown[]) => Promise<unknown>>()
   .mockResolvedValue({ inputTotal: 0, outputTotal: 0, reserved: 32_768, overrun: 0 });
 vi.mock('@studiq/server/services/limits', () => ({
-  AI_TOKENS_LIMIT_KEY: 'max_ai_tokens_per_day',
+  AI_TOKENS_LIMIT_KEY: 'max_ai_tokens_per_month',
   limitsResolver: {
     getUsage: (...args: unknown[]) => getUsageMock(...args),
     reserveAiBudget: (...args: unknown[]) => reserveAiBudgetMock(...args),
@@ -127,6 +127,14 @@ vi.mock('@studiq/server/lib/with-auth', () => ({
 }));
 
 import { providerName } from '@studiq/server/ai/model';
+import {
+  aiBindingWindow,
+  aiWindowLimit,
+  type AiUsageWindow,
+  type AiUsageWindows,
+  type AiWindowKind,
+} from '@studiq/server/lib/limit-windows';
+import type { UsageInfo } from '@studiq/server/services/limits';
 import { NESTED_OUTPUT_CEILING, REQUEST_TOKEN_CAP } from '@studiq/server/ai/token-budget';
 import {
   fetchMaterialTool,
@@ -141,6 +149,59 @@ function jsonRequest(body: unknown) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+}
+
+type WindowSpec = { used?: number; limit?: number };
+
+function usageWindows(
+  monthLimit: number,
+  spec: { session?: WindowSpec; week?: WindowSpec; month?: WindowSpec },
+): AiUsageWindows {
+  const windowFor = (kind: AiWindowKind): AiUsageWindow => ({
+    kind,
+    used: spec[kind]?.used ?? 0,
+    limit: spec[kind]?.limit ?? aiWindowLimit(monthLimit, kind),
+    resetsAt: null,
+  });
+  return { session: windowFor('session'), week: windowFor('week'), month: windowFor('month') };
+}
+
+/**
+ * The caller's windows as `/api/v1/ai/usage` answers them (#1721). `month` is
+ * the monthly cap; the session and week shares derive from it unless a case
+ * overrides one to make that window the spent one.
+ */
+function usageInfo(spec: {
+  plan?: string;
+  month: number;
+  used?: number;
+  session?: WindowSpec;
+  week?: WindowSpec;
+  pool?: { month: number; used?: number; session?: WindowSpec; week?: WindowSpec } | null;
+}): UsageInfo {
+  const member = usageWindows(spec.month, {
+    session: spec.session,
+    week: spec.week,
+    month: { used: spec.used ?? 0 },
+  });
+  const pool = spec.pool
+    ? {
+        poolId: 'pool-1',
+        ...usageWindows(spec.pool.month, {
+          session: spec.pool.session,
+          week: spec.pool.week,
+          month: { used: spec.pool.used ?? 0 },
+        }),
+      }
+    : null;
+
+  return {
+    plan: spec.plan ?? 'pro',
+    limitKey: 'max_ai_tokens_per_month',
+    binding: aiBindingWindow({ member, pool }),
+    member,
+    pool,
+  };
 }
 
 /** A tool result the client sends back: the model receives it as prompt content. */
@@ -297,7 +358,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('exposes the RequestContext to tool executions via conversationStorage', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -312,7 +373,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('blocks with 429 before calling the model when usage is at the limit', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 0, plan: 'free', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'free', month: 0, used: 0 }));
 
     const res = await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -325,7 +386,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('blocks when usage has already reached a positive limit', async () => {
-    getUsageMock.mockResolvedValue({ current: 200000, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 200000 }));
 
     const res = await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -335,8 +396,79 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     expect(streamTextMock).not.toHaveBeenCalled();
   });
 
+  it('refuses a spent 5-hour member window and names it in the detail', async () => {
+    // The month has headroom; the fixed 5-hour block is what ran out (#1721 F2).
+    getUsageMock.mockResolvedValue(
+      usageInfo({ month: 200000, used: 1_000, session: { used: 10_000 } }),
+    );
+
+    const res = await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    expect(res.status).toBe(429);
+    const body = await json<{ error: string; detail?: unknown }>(res);
+    expect(body.error).toBe('USAGE_LIMIT_EXCEEDED');
+    expect(body.detail).toEqual({ scope: 'member', window: 'session' });
+    expect(streamTextMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a spent pool week and names the pool scope', async () => {
+    // Two members rotated through one licence: the pool's shared week is spent
+    // while this member's own windows are empty (#1721 F4).
+    getUsageMock.mockResolvedValue(
+      usageInfo({
+        month: 200000,
+        pool: { month: 3_000_000, week: { used: 900_000 } },
+      }),
+    );
+
+    const res = await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    expect(res.status).toBe(429);
+    const body = await json<{ error: string; detail?: unknown }>(res);
+    expect(body.detail).toEqual({ scope: 'pool', window: 'week' });
+    expect(streamTextMock).not.toHaveBeenCalled();
+  });
+
+  it('re-reads usage when the reserve answers zero rows and names the spent window', async () => {
+    // The gate saw headroom; a concurrent stream spent the 5-hour block before
+    // the hold. The refusal must name that window, not the generic copy.
+    getUsageMock
+      .mockResolvedValueOnce(usageInfo({ month: 200000 }))
+      .mockResolvedValueOnce(usageInfo({ month: 200000, session: { used: 10_000 } }));
+    reserveAiBudgetMock.mockResolvedValueOnce(null);
+
+    const res = await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    expect(res.status).toBe(429);
+    const body = await json<{ error: string; detail?: unknown }>(res);
+    expect(body.detail).toEqual({ scope: 'member', window: 'session' });
+    expect(getUsageMock).toHaveBeenCalledTimes(2);
+    expect(streamTextMock).not.toHaveBeenCalled();
+  });
+
+  it('sends no detail when the reserve refuses on the open-hold cap', async () => {
+    // Three holds in flight: no window is spent, so the copy stays generic.
+    getUsageMock.mockResolvedValue(usageInfo({ month: 200000 }));
+    reserveAiBudgetMock.mockResolvedValueOnce(null);
+
+    const res = await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    expect(res.status).toBe(429);
+    const body = await json<{ error: string; detail?: unknown }>(res);
+    expect(body.error).toBe('USAGE_LIMIT_EXCEEDED');
+    expect(body.detail).toBeUndefined();
+  });
+
   it('allows the request through when usage is below the limit', async () => {
-    getUsageMock.mockResolvedValue({ current: 100, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 100 }));
 
     const res = await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -346,16 +478,12 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     expect(streamTextMock).toHaveBeenCalledOnce();
   });
 
-  it('blocks when the seat pool is at its daily limit and the member is under their own', async () => {
+  it('blocks when the seat pool has spent its monthly window and the member is under their own', async () => {
     // The #1650 rotation: the member's row is empty (a newly assigned seat), but
     // the licence already spent its allowance on the member before them.
-    getUsageMock.mockResolvedValue({
-      current: 0,
-      limit: 100000,
-      plan: 'hub',
-      resetsAt: '',
-      pool: { poolId: 'pool-1', used: 100000, dailyLimit: 100000 },
-    });
+    getUsageMock.mockResolvedValue(
+      usageInfo({ plan: 'hub', month: 100000, used: 0, pool: { month: 100000, used: 100000 } }),
+    );
 
     const res = await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -367,14 +495,10 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     expect(streamTextMock).not.toHaveBeenCalled();
   });
 
-  it('allows a member whose seat pool is under its daily limit', async () => {
-    getUsageMock.mockResolvedValue({
-      current: 0,
-      limit: 100000,
-      plan: 'hub',
-      resetsAt: '',
-      pool: { poolId: 'pool-1', used: 60_000, dailyLimit: 100000 },
-    });
+  it('allows a member whose seat pool is under its monthly window', async () => {
+    getUsageMock.mockResolvedValue(
+      usageInfo({ plan: 'hub', month: 100000, used: 0, pool: { month: 100000, used: 60_000 } }),
+    );
 
     const res = await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -385,13 +509,9 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('never blocks on an unlimited seat pool (-1)', async () => {
-    getUsageMock.mockResolvedValue({
-      current: 0,
-      limit: 100000,
-      plan: 'campus',
-      resetsAt: '',
-      pool: { poolId: 'pool-1', used: 9_999_999, dailyLimit: -1 },
-    });
+    getUsageMock.mockResolvedValue(
+      usageInfo({ plan: 'campus', month: 100000, used: 0, pool: { month: -1, used: 9_999_999 } }),
+    );
 
     const res = await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -402,7 +522,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('never sends the model reasoning to the client', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     const res = await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -413,7 +533,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('never checks usage against the model for unlimited plans (-1)', async () => {
-    getUsageMock.mockResolvedValue({ current: 999999, limit: -1, plan: 'free', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'free', month: -1, used: 999999 }));
 
     const res = await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -424,7 +544,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('settles the reservation once when the stream finishes', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -446,7 +566,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('captures the authenticated user for the settle, not the context it is read from', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -466,7 +586,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('does not throw when totalUsage is missing from the finish result', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -479,7 +599,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('swallows a failing settle so the finished stream is not broken', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     settleAiBudgetMock.mockRejectedValueOnce(new Error('db down'));
 
     await POST(
@@ -497,13 +617,9 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('reserves before a bounded stream with the resolved member limit', async () => {
-    getUsageMock.mockResolvedValue({
-      current: 10,
-      limit: 200000,
-      plan: 'hub',
-      resetsAt: '',
-      pool: { poolId: 'pool-1', used: 60_000, dailyLimit: 100_000 },
-    });
+    getUsageMock.mockResolvedValue(
+      usageInfo({ plan: 'hub', month: 200000, used: 10, pool: { month: 100_000, used: 60_000 } }),
+    );
 
     const res = await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -515,7 +631,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('refuses an oversized prompt with 422 before the reserve and the model', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     const res = await POST(
       jsonRequest({
@@ -533,7 +649,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('refuses a 400 000-character tool part with 422, no hold and no model (R2-F1)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     const res = await POST(
       jsonRequest({
@@ -558,7 +674,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('refuses a 200 000-character tool part with 422 (R2-F1)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     const res = await POST(
       jsonRequest({
@@ -577,7 +693,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('accepts a normal tool part and a small data: file part (R2-F1)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     const res = await POST(
       jsonRequest({
@@ -605,7 +721,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('refuses a remote file part with 422 before the estimate, the hold and the model (R6-B1)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     const res = await POST(
       jsonRequest({
@@ -633,7 +749,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('refuses a private-address file part with 422 and fetches nothing (R6-B1)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
     const res = await POST(
@@ -664,7 +780,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   it('refuses a reasoning-file part with a provider reference with 422 (R3-F1)', async () => {
     // The attack body: the validated message drops the field, so the rule must
     // read the raw request part.
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     const res = await POST(
       jsonRequest({
@@ -696,7 +812,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('passes the guarded download to streamText (R6-B1)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -712,7 +828,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('clamps the output from the hold and the prompt estimate it reserved with', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     reserveAiBudgetMock.mockResolvedValue({ reservationId: 'res-1', reserved: 10_000 });
 
     await POST(
@@ -727,7 +843,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('settles five nested calls once, inside the hold (R3-F2)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     generateAtCap();
 
     await POST(
@@ -767,7 +883,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('skips a nested call the hold cannot pay for (R3-F2)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     reserveAiBudgetMock.mockResolvedValue({ reservationId: 'res-1', reserved: 12_000 });
     generateAtCap();
 
@@ -787,7 +903,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('counts the nested spend in the step guard and the stop condition (R3-F2)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     generateAtCap();
 
     await POST(
@@ -822,7 +938,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('charges the nested spend with the outer usage when no hold caps the request (R3-F2)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: -1, plan: 'campus', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'campus', month: -1, used: 0 }));
 
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -845,7 +961,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('answers 429 and never calls the model when nothing can be reserved', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     reserveAiBudgetMock.mockResolvedValue(null);
 
     const res = await POST(
@@ -862,13 +978,9 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
     // The prompt fits the 32 768 cap, so the route's pre-check passes. The
     // licence has 5 000 left, below the 8 193 estimate plus the 256 floor, so
     // the reserve itself refuses and the answer is "too large", not "spent".
-    getUsageMock.mockResolvedValue({
-      current: 0,
-      limit: 100_000,
-      plan: 'hub',
-      resetsAt: '',
-      pool: { poolId: 'pool-1', used: 95_000, dailyLimit: 100_000 },
-    });
+    getUsageMock.mockResolvedValue(
+      usageInfo({ plan: 'hub', month: 100_000, used: 0, pool: { month: 100_000, used: 95_000 } }),
+    );
     reserveAiBudgetMock.mockRejectedValue(new AppError('AI_REQUEST_TOO_LARGE'));
 
     const res = await POST(
@@ -886,7 +998,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('clamps the output and adds the budget stop condition for a hold', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     const req = jsonRequest({
       messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }],
@@ -912,7 +1024,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('re-estimates the next step, caps its output and withholds the tools (R6-B2)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -942,7 +1054,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('ends the loop before a step whose tool result the hold cannot pay for (R6-B2)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -978,7 +1090,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('leaves the 30-step cap as the binding bound on a hold the loop cannot spend (R7-B1)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -997,7 +1109,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('finishes with the tools withheld as a normal stream and settles once (R6-B2)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     const res = await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -1015,7 +1127,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('skips the reserve and the clamp when both bounds are unlimited', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: -1, plan: 'campus', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'campus', month: -1, used: 0 }));
 
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -1036,7 +1148,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('charges the whole hold when the stream aborts after delivering output (#1712 F1)', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     let rejectUsage!: (error: unknown) => void;
     usagePromise = new Promise((_resolve, reject) => {
       rejectUsage = reject;
@@ -1065,7 +1177,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('releases the hold with zero when the abort lands before the provider is reached', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     let rejectUsage!: (error: unknown) => void;
     usagePromise = new Promise((_resolve, reject) => {
       rejectUsage = reject;
@@ -1086,7 +1198,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('charges the hold when the provider faults after a step with no delivered output', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     let rejectUsage!: (error: unknown) => void;
     usagePromise = new Promise((_resolve, reject) => {
       rejectUsage = reject;
@@ -1109,7 +1221,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('charges the hold when the signal aborted after a finished step reported usage', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     let resolveUsage!: (value: { inputTokens: number; outputTokens: number }) => void;
     usagePromise = new Promise((resolve) => {
       resolveUsage = resolve;
@@ -1133,7 +1245,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('settles the counts once when the usage promise resolves', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     usagePromise = Promise.resolve({ inputTokens: 5, outputTokens: 7 });
 
     await POST(
@@ -1154,7 +1266,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('charges the hold when a delivered stream finishes with no reported usage', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
 
     await POST(
       jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
@@ -1177,7 +1289,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('charges the hold when usage resolves with no counts after delivered output', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     let resolveUsage!: (value: { inputTokens?: number; outputTokens?: number }) => void;
     usagePromise = new Promise((resolve) => {
       resolveUsage = resolve;
@@ -1202,7 +1314,7 @@ describe('POST /api/v1/ai/chat — token budget enforcement', () => {
   });
 
   it('settles zero and rethrows when the stream throws before it starts', async () => {
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     streamTextMock.mockImplementationOnce(() => {
       throw new Error('no model');
     });
@@ -1230,7 +1342,7 @@ describe('POST /api/v1/ai/chat — a step without token usage (#1213)', () => {
     mockCtx = { userId: 'user-1', accountType: 'student', activeOrgId: null };
     requireEntitlementMock.mockResolvedValue(undefined);
     rateLimitCheckMock.mockReturnValue({ allowed: true });
-    getUsageMock.mockResolvedValue({ current: 0, limit: 200000, plan: 'pro', resetsAt: '' });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
     reserveAiBudgetMock.mockResolvedValue({ reservationId: 'res-1', reserved: 32_768 });
     settleAiBudgetMock.mockResolvedValue({
       inputTotal: 0,

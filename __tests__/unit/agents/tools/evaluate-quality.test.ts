@@ -11,7 +11,7 @@ vi.mock('ai', async (importOriginal) => {
 });
 
 vi.mock('@studiq/server/services/limits', () => ({
-  AI_TOKENS_LIMIT_KEY: 'max_ai_tokens_per_day',
+  AI_TOKENS_LIMIT_KEY: 'max_ai_tokens_per_month',
   limitsResolver: {
     trackTokenUsage: (...args: unknown[]) => trackTokenUsageMock(...args),
   },

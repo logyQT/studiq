@@ -45,6 +45,7 @@ import {
   AI_TOKENS_LIMIT_KEY,
   type BudgetReservation,
 } from '@studiq/server/services/limits';
+import { hasBoundedWindow, spentWindow } from '@studiq/server/lib/limit-windows';
 import { safeValidateUIMessages, type UIMessage } from 'ai';
 import { convertToModelMessages, createDownload, hasToolCall, stepCountIs, streamText } from 'ai';
 import { type NextRequest, NextResponse } from 'next/server';
@@ -55,7 +56,7 @@ const rateLimiter = createRateLimiter(60_000, 20);
 /**
  * The longest a stream may live. It stays below the reservation's 15-minute
  * TTL, so a live stream cannot outlive its hold: a crashed one expires instead
- * of blocking the day (#1712).
+ * of blocking the budget (#1712).
  */
 const STREAM_TIMEOUT_MS = 600_000;
 
@@ -68,7 +69,7 @@ const DEFAULT_STOP_CONDITIONS = [hasToolCall('finish'), hasToolCall('ask_user'),
  * not run.
  */
 const BUDGET_NOTE =
-  'No more tools can run for this request: the daily token budget is almost spent. ' +
+  'No more tools can run for this request: the token budget is almost spent. ' +
   'Answer the user now with the content you already have, in one short paragraph, ' +
   'and say plainly that the remaining steps could not run.';
 
@@ -147,21 +148,17 @@ export async function POST(req: NextRequest) {
     }
 
     const usage = await limitsResolver.getUsage(ctx, AI_TOKENS_LIMIT_KEY);
-    if (usage.limit !== -1 && usage.current >= usage.limit) {
-      throw new AppError('USAGE_LIMIT_EXCEEDED');
-    }
-    // The licence's own day (#1650): rotating members through one paid seat must
-    // not multiply its allowance. The gate runs before the stream, so a refusal
-    // writes nothing.
-    if (usage.pool && usage.pool.dailyLimit !== -1 && usage.pool.used >= usage.pool.dailyLimit) {
-      throw new AppError('USAGE_LIMIT_EXCEEDED');
-    }
+    // Every window bounds the request: the member's month, week and 5-hour
+    // block, and the seat pool's three (#1721). The refusal names the window
+    // that ran out, so the chat can say which one it is.
+    const spent = spentWindow(usage);
+    if (spent) throw new AppError('USAGE_LIMIT_EXCEEDED', spent);
 
     // The gate above is a read: between it and the charge a second stream can
     // read the same headroom (#1712). A bounded caller reserves its budget now,
-    // and the reservation is settled with the true usage after the stream.
-    // Both bounds unlimited needs no hold, so that path keeps the plain charge.
-    const bounded = usage.limit !== -1 || (usage.pool?.dailyLimit ?? -1) !== -1;
+    // and the reservation is settled with the true usage after the stream. A
+    // caller with no bounded window needs no hold.
+    const bounded = hasBoundedWindow(usage);
     // The prompt and the answer share one hold (#1712 F3). A hold that cannot
     // pay for the prompt is not a bound on the request, so an oversized prompt
     // is refused before the model call, where the remaining budget can still
@@ -170,11 +167,21 @@ export async function POST(req: NextRequest) {
     if (bounded && !promptFits(REQUEST_TOKEN_CAP, promptTokens)) {
       throw new AppError('AI_REQUEST_TOO_LARGE');
     }
+    // The reserve takes the member's monthly cap; the pool, the shares and the
+    // per-member capacity are derived inside the function from the actor's seat.
     const reservation = bounded
-      ? await limitsResolver.reserveAiBudget(ctx, usage.limit, promptTokens)
+      ? await limitsResolver.reserveAiBudget(ctx, usage.member.month.limit, promptTokens)
       : null;
     if (bounded && !reservation) {
-      throw new AppError('USAGE_LIMIT_EXCEEDED');
+      // Zero rows: the budget was spent between the gate and the hold, the
+      // 3-open-hold cap refused, or the remainder is under 1 024 tokens. Read
+      // once more to name the window; a caller with no spent window (the hold
+      // cap) gets the generic copy.
+      const after = await limitsResolver.getUsage(ctx, AI_TOKENS_LIMIT_KEY);
+      const spentAfter = spentWindow(after);
+      throw spentAfter
+        ? new AppError('USAGE_LIMIT_EXCEEDED', spentAfter)
+        : new AppError('USAGE_LIMIT_EXCEEDED');
     }
 
     const conversationId = messages[0]?.id || crypto.randomUUID();
@@ -494,7 +501,7 @@ ${commandInstruction(command)}`
           });
           // Awaited: `streamText` awaits `onFinish` before the stream closes, so
           // the write lands before the client's `useChat` `onFinish` refetches
-          // the daily counter (#379). Errors stay swallowed so a failed write
+          // the usage counter (#379). Errors stay swallowed so a failed write
           // cannot break an otherwise finished response.
           if (reservation) {
             if (totalUsage.inputTokens === undefined && totalUsage.outputTokens === undefined) {

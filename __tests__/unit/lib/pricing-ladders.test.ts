@@ -5,6 +5,7 @@ import pl from '@/i18n/messages/pl.json';
 import {
   ctaMessageKey,
   formatLimitValue,
+  formatUsageLimit,
   getPlanLadders,
   isRecommendedPlan,
   shortPlanName,
@@ -219,7 +220,7 @@ describe('splitLimitRows', () => {
 
   it('drops a row whose cells would all read the same even though the raw values differ', () => {
     const ladder = [
-      plan('free', 'personal', 1, { limits: { max_ai_tokens_per_day: 0 } }),
+      plan('free', 'personal', 1, { limits: { max_ai_tokens_per_month: 0 } }),
       plan('plus', 'personal', 2, { limits: {} }),
     ];
 
@@ -244,5 +245,16 @@ describe('formatLimitValue', () => {
   it('groups the digits the way the reader’s locale does', () => {
     expect(formatLimitValue(200000, 'pl')).toMatch(/^200[\s\u00a0]000$/);
     expect(formatLimitValue(200000, 'en')).toBe('200,000');
+  });
+});
+
+describe('formatUsageLimit', () => {
+  it('prints a zero usage cap as a bound, not as an absent capability', () => {
+    expect(formatUsageLimit(0, 'pl')).toBe('0');
+  });
+
+  it('prints every other cap the way the comparison cell does', () => {
+    expect(formatUsageLimit(-1, 'pl')).toBe('∞');
+    expect(formatUsageLimit(3_000_000, 'en')).toBe('3,000,000');
   });
 });

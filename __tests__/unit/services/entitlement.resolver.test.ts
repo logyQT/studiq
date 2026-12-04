@@ -76,14 +76,18 @@ describe('EntitlementResolver', () => {
           ai_pro: ['ai.chat'],
         },
         planLimits: {
-          launch: { max_flashcards: 100, max_quiz_attempts_per_day: 10, max_ai_tokens_per_day: 0 },
-          ai_pro: { max_ai_tokens_per_day: 300000 },
+          launch: {
+            max_flashcards: 100,
+            max_quiz_attempts_per_day: 10,
+            max_ai_tokens_per_month: 0,
+          },
+          ai_pro: { max_ai_tokens_per_month: 300000 },
         },
       });
 
       const { entitlements, limits, sources } = await resolver.resolveEntitlements(ctx);
       expect(entitlements).toContain('ai.chat');
-      expect(limits.max_ai_tokens_per_day).toBe(300000);
+      expect(limits.max_ai_tokens_per_month).toBe(300000);
       expect(sources.seat).toEqual({ planKey: 'ai_pro', origin: 'seat' });
     });
 
@@ -99,14 +103,18 @@ describe('EntitlementResolver', () => {
           ai_pro: ['ai.chat'],
         },
         planLimits: {
-          launch: { max_flashcards: 100, max_quiz_attempts_per_day: 10, max_ai_tokens_per_day: 0 },
-          ai_pro: { max_ai_tokens_per_day: 300000 },
+          launch: {
+            max_flashcards: 100,
+            max_quiz_attempts_per_day: 10,
+            max_ai_tokens_per_month: 0,
+          },
+          ai_pro: { max_ai_tokens_per_month: 300000 },
         },
       });
 
       const { entitlements, limits, sources } = await resolver.resolveEntitlements(ctx);
       expect(entitlements).toEqual(['flashcards', 'quiz']);
-      expect(limits.max_ai_tokens_per_day).toBe(0);
+      expect(limits.max_ai_tokens_per_month).toBe(0);
       expect(sources.seat).toBeNull();
     });
 
@@ -655,7 +663,7 @@ describe('EntitlementResolver', () => {
           pro: {
             max_flashcards: -1,
             max_quiz_attempts_per_day: -1,
-            max_ai_tokens_per_day: 0,
+            max_ai_tokens_per_month: 0,
           },
         },
       });
@@ -663,7 +671,7 @@ describe('EntitlementResolver', () => {
       const { entitlements, limits } = await resolver.resolveEntitlements(baseCtx);
       // `ai.chat` is granted by the plan but its quota is 0 → not effective.
       expect(entitlements).toEqual(['flashcards', 'quiz', 'stats.insights']);
-      expect(limits.max_ai_tokens_per_day).toBe(0);
+      expect(limits.max_ai_tokens_per_month).toBe(0);
     });
 
     it('keeps the entitlement when its quota is unlimited (-1)', async () => {

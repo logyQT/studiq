@@ -1,35 +1,43 @@
 import { describe, expect, it } from 'vitest';
-import { parseAiChatErrorCode } from '@/lib/ai-chat-error';
+import { parseAiChatError } from '@/lib/ai-chat-error';
 
-/**
- * `DefaultChatTransport` rejects with `new Error(await response.text())`, so the
- * raw JSON API body is the error message. The chat screen depends on this parser
- * to tell a plan/usage limit apart from a rate limit — returning `null` for
- * anything else keeps the generic alert + retry path working (#375).
- */
-describe('parseAiChatErrorCode', () => {
-  it('reads the app error code out of the JSON body the transport puts in message', () => {
-    const error = new Error('{"success":false,"error":"USAGE_LIMIT_EXCEEDED"}');
+/** The transport wraps the raw API body in the error message. */
+function transportError(body: unknown): Error {
+  return new Error(JSON.stringify(body));
+}
 
-    expect(parseAiChatErrorCode(error)).toBe('USAGE_LIMIT_EXCEEDED');
+describe('parseAiChatError', () => {
+  it('reads the code and the refusal detail', () => {
+    expect(
+      parseAiChatError(
+        transportError({
+          success: false,
+          error: 'USAGE_LIMIT_EXCEEDED',
+          detail: { scope: 'pool', window: 'week' },
+        }),
+      ),
+    ).toEqual({ code: 'USAGE_LIMIT_EXCEEDED', scope: 'pool', window: 'week' });
   });
 
-  it('keeps the RATE_LIMITED body with retryAfterMs working', () => {
-    const error = new Error('{"success":false,"error":"RATE_LIMITED","retryAfterMs":42000}');
-
-    expect(parseAiChatErrorCode(error)).toBe('RATE_LIMITED');
+  it('keeps the code but drops an unknown window and scope', () => {
+    expect(
+      parseAiChatError(
+        transportError({
+          error: 'USAGE_LIMIT_EXCEEDED',
+          detail: { scope: 'everyone', window: 'fortnight' },
+        }),
+      ),
+    ).toEqual({ code: 'USAGE_LIMIT_EXCEEDED', scope: null, window: null });
   });
 
-  it('returns null for plain-text and network errors', () => {
-    expect(parseAiChatErrorCode(new Error('Failed to fetch'))).toBeNull();
-  });
-
-  it('returns null when there is no error', () => {
-    expect(parseAiChatErrorCode(undefined)).toBeNull();
-  });
-
-  it('returns null for JSON without a string error field', () => {
-    expect(parseAiChatErrorCode(new Error('{"success":false,"error":429}'))).toBeNull();
-    expect(parseAiChatErrorCode(new Error('{"success":false}'))).toBeNull();
+  it('answers null for a body without a detail, a non-string code or plain text', () => {
+    expect(parseAiChatError(transportError({ error: 'RATE_LIMITED' }))).toEqual({
+      code: 'RATE_LIMITED',
+      scope: null,
+      window: null,
+    });
+    expect(parseAiChatError(transportError({ error: 429 }))).toBeNull();
+    expect(parseAiChatError(new Error('read ECONNRESET'))).toBeNull();
+    expect(parseAiChatError(undefined)).toBeNull();
   });
 });

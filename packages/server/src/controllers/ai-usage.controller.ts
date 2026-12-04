@@ -12,8 +12,9 @@ import {
 
 /**
  * Read-only view of the caller's AI token budget (#379). The chat route already
- * enforces `max_ai_tokens_per_day`; this exposes the same number so the UI can
- * render the daily counter. No input to validate → no model file.
+ * enforces `max_ai_tokens_per_month`; this exposes every window so the UI can
+ * render the counter and name the window that binds. No input to validate → no
+ * model file.
  */
 export class AiUsageController {
   async myUsage(ctx: RequestContext): Promise<ControllerResponse<UsageInfo>> {

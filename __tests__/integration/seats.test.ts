@@ -310,7 +310,7 @@ describe(`Seats Integration`, () => {
           'max_decks',
           'max_question_banks',
           'max_quiz_attempts_per_day',
-          'max_ai_tokens_per_day',
+          'max_ai_tokens_per_month',
           'max_students',
           'max_groups',
         ].map((limit_key) => ({ plan_key: planKey, limit_key, limit_value: 1 }));

@@ -59,17 +59,50 @@ function freshCtx(overrides: Partial<RequestContext> = {}): RequestContext {
 
 const ORG_LIMITS: Partial<Record<LimitKey, number>> = {
   max_flashcards: 2000,
-  max_ai_tokens_per_day: 200000,
+  max_ai_tokens_per_month: 6_000_000,
   max_students: 50,
   max_groups: 20,
 };
 
 const PERSONAL_LIMITS: Partial<Record<LimitKey, number>> = {
   max_flashcards: 100,
-  max_ai_tokens_per_day: 0,
+  max_ai_tokens_per_month: 0,
   max_students: -1,
   max_groups: -1,
 };
+
+/**
+ * The three member windows the read answers, in the RPC's row shape. The shares
+ * are the shipped 5 / 30 / 100 percent of the monthly cap.
+ */
+function memberRows(monthLimit: number, monthUsed = 0) {
+  return [
+    {
+      scope_kind: 'member',
+      scope_id: 'user-1',
+      kind: 'session',
+      used: 0,
+      limit_value: Math.floor((monthLimit * 5) / 100),
+      resets_at: null,
+    },
+    {
+      scope_kind: 'member',
+      scope_id: 'user-1',
+      kind: 'week',
+      used: 0,
+      limit_value: Math.floor((monthLimit * 30) / 100),
+      resets_at: null,
+    },
+    {
+      scope_kind: 'member',
+      scope_id: 'user-1',
+      kind: 'month',
+      used: monthUsed,
+      limit_value: monthLimit,
+      resets_at: '2026-12-31T23:00:00.000Z',
+    },
+  ];
+}
 
 describe('limits wrappers over the single resolver (phase 3b)', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
@@ -98,7 +131,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
       const ctx = freshCtx({ activeOrgId: 'org-1', orgRoleId: 'role-member' });
 
       await expect(getEffectiveLimit(ctx, 'max_flashcards')).resolves.toBe(2000);
-      await expect(getEffectiveLimit(ctx, 'max_ai_tokens_per_day')).resolves.toBe(200000);
+      await expect(getEffectiveLimit(ctx, 'max_ai_tokens_per_month')).resolves.toBe(6_000_000);
       await expect(getEffectiveLimit(ctx, 'max_groups')).resolves.toBe(20);
     });
 
@@ -226,112 +259,131 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
   });
 
   describe('getUsage', () => {
-    it('reports the composed limit and the effective primary plan in an org context', async () => {
+    it('maps the read at the composed monthly limit and the effective primary plan', async () => {
       mockResolverTables(mock, {
         orgPlan: 'hub',
         roleProfile: 'learner',
         personalPlanKey: 'free',
         planLimits: { hub: ORG_LIMITS, free: PERSONAL_LIMITS },
       });
-      const baseImpl: (table: string) => unknown = vi.mocked(mock.from).getMockImplementation()!;
-      mock.from.mockImplementation((table: string) =>
-        table === 'user_daily_activity'
-          ? chain({ ai_input_tokens: 10, ai_output_tokens: 5 })
-          : baseImpl(table),
-      );
-      mock.rpc.mockResolvedValue({ data: [], error: null });
+      mock.rpc.mockResolvedValue({ data: memberRows(6_000_000, 15), error: null });
       const ctx = freshCtx({ activeOrgId: 'org-1', orgRoleId: 'role-member' });
 
       const usage = await getUsage(ctx, AI_TOKENS_LIMIT_KEY);
 
-      expect(usage.current).toBe(15);
-      expect(usage.limit).toBe(200000);
-      // The effective primary is the org plan in a verified org (phase 3b);
-      // the union's `sources` ride on resolveEntitlements.
       expect(usage.plan).toBe('hub');
-      expect(usage.resetsAt).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00/);
+      expect(usage.limitKey).toBe('max_ai_tokens_per_month');
+      expect(usage.member.month.used).toBe(15);
+      expect(usage.member.month.limit).toBe(6_000_000);
+      expect(usage.member.session.limit).toBe(300_000);
+      expect(usage.member.week.limit).toBe(1_800_000);
+      expect(usage.member.month.resetsAt).toBe('2026-12-31T23:00:00.000Z');
+      // The longest window is not binding while it has the most headroom.
+      expect(usage.binding).toEqual({ scope: 'member', window: 'session' });
+      expect(usage.pool).toBeNull();
+      // The read is service-role only and takes the actor explicitly.
+      expect(createServiceClientMock).toHaveBeenCalled();
+      const [fn, args] = asJson<
+        [string, { p_actor: string; p_org_id: string | null; p_livemode: boolean; p_limit: number }]
+      >(mock.rpc.mock.calls[0]);
+      expect(fn).toBe('read_ai_usage_windows');
+      // The test suite runs `PAYMENT_DRIVER=mock`, so the mode is test mode.
+      expect(args).toEqual({
+        p_actor: 'user-1',
+        p_org_id: 'org-1',
+        p_livemode: false,
+        p_limit: 6_000_000,
+      });
     });
 
-    it('reports the personal plan as primary outside an org', async () => {
+    it('reports the personal plan as primary outside an org, with no pool row', async () => {
       mockResolverTables(mock, {
         personalPlanKey: 'free',
-        planLimits: { free: { ...PERSONAL_LIMITS, max_ai_tokens_per_day: 5000 } },
+        planLimits: { free: { ...PERSONAL_LIMITS, max_ai_tokens_per_month: 5000 } },
       });
-      const baseImpl: (table: string) => unknown = vi.mocked(mock.from).getMockImplementation()!;
-      mock.from.mockImplementation((table: string) =>
-        table === 'user_daily_activity' ? chain(null) : baseImpl(table),
-      );
+      mock.rpc.mockResolvedValue({ data: memberRows(5_000), error: null });
 
       const usage = await getUsage(freshCtx(), AI_TOKENS_LIMIT_KEY);
 
-      expect(usage.current).toBe(0);
-      expect(usage.limit).toBe(5000);
       expect(usage.plan).toBe('free');
-      // No org context: there is no licence to ask about.
+      expect(usage.member.month.limit).toBe(5_000);
       expect(usage.pool).toBeNull();
-      expect(mock.rpc).not.toHaveBeenCalled();
+      const [, args] = asJson<[string, { p_org_id: string | null }]>(mock.rpc.mock.calls[0]);
+      expect(args.p_org_id).toBeNull();
     });
 
-    it('reads the seat licence bound for the active org and returns it', async () => {
+    it('maps the pool windows and prefers the pool when its window binds first', async () => {
       mockResolverTables(mock, {
         orgPlan: 'hub',
         roleProfile: 'learner',
         personalPlanKey: 'free',
         planLimits: { hub: ORG_LIMITS, free: PERSONAL_LIMITS },
       });
-      const baseImpl: (table: string) => unknown = vi.mocked(mock.from).getMockImplementation()!;
-      mock.from.mockImplementation((table: string) =>
-        table === 'user_daily_activity'
-          ? chain({ ai_input_tokens: 10, ai_output_tokens: 5 })
-          : baseImpl(table),
-      );
       mock.rpc.mockResolvedValue({
-        data: [{ pool_id: 'pool-1', used: 40_000, daily_limit: 100_000 }],
+        data: [
+          ...memberRows(6_000_000),
+          {
+            scope_kind: 'pool',
+            scope_id: 'pool-1',
+            kind: 'session',
+            used: 150_000,
+            limit_value: 150_000,
+            resets_at: null,
+          },
+          {
+            scope_kind: 'pool',
+            scope_id: 'pool-1',
+            kind: 'week',
+            used: 0,
+            limit_value: 900_000,
+            resets_at: null,
+          },
+          {
+            scope_kind: 'pool',
+            scope_id: 'pool-1',
+            kind: 'month',
+            used: 200_000,
+            limit_value: 3_000_000,
+            resets_at: null,
+          },
+        ],
         error: null,
       });
       const ctx = freshCtx({ activeOrgId: 'org-1', orgRoleId: 'role-member' });
 
       const usage = await getUsage(ctx, AI_TOKENS_LIMIT_KEY);
 
-      expect(usage.pool).toEqual({ poolId: 'pool-1', used: 40_000, dailyLimit: 100_000 });
-      const [fn, args] = asJson<[string, { p_org_id: string; p_livemode: boolean }]>(
-        mock.rpc.mock.calls[0],
-      );
-      expect(fn).toBe('seat_pool_token_usage');
-      // The test suite runs `PAYMENT_DRIVER=mock`, so the mode is test mode.
-      expect(args).toEqual({ p_org_id: 'org-1', p_livemode: false });
+      expect(usage.pool?.poolId).toBe('pool-1');
+      expect(usage.pool?.session.used).toBe(150_000);
+      expect(usage.pool?.session.limit).toBe(150_000);
+      // The spent pool session has the least headroom, so it binds, and a tie
+      // between scopes resolves the pool first (#1721 F6).
+      expect(usage.binding).toEqual({ scope: 'pool', window: 'session' });
     });
 
-    it('reports no pool when the function answers zero rows (unseated member)', async () => {
+    it('fills a window the read omitted, so a partial answer still has three', async () => {
       mockResolverTables(mock, {
-        orgPlan: 'hub',
-        roleProfile: 'learner',
         personalPlanKey: 'free',
-        planLimits: { hub: ORG_LIMITS, free: PERSONAL_LIMITS },
+        planLimits: { free: { ...PERSONAL_LIMITS, max_ai_tokens_per_month: 5000 } },
       });
-      const baseImpl: (table: string) => unknown = vi.mocked(mock.from).getMockImplementation()!;
-      mock.from.mockImplementation((table: string) =>
-        table === 'user_daily_activity' ? chain(null) : baseImpl(table),
-      );
       mock.rpc.mockResolvedValue({ data: [], error: null });
-      const ctx = freshCtx({ activeOrgId: 'org-1', orgRoleId: 'role-member' });
 
-      const usage = await getUsage(ctx, AI_TOKENS_LIMIT_KEY);
+      const usage = await getUsage(freshCtx(), AI_TOKENS_LIMIT_KEY);
 
+      expect(Object.keys(usage.member).toSorted()).toEqual(['month', 'session', 'week']);
+      expect(usage.member.month.limit).toBe(5_000);
+      expect(usage.member.session.limit).toBe(250);
+      expect(usage.member.week.resetsAt).toBeNull();
       expect(usage.pool).toBeNull();
     });
 
-    it('fails the read when the seat licence read fails, instead of reporting no pool', async () => {
+    it('fails the read when the usage read fails, instead of reporting no usage', async () => {
       mockResolverTables(mock, {
         orgPlan: 'hub',
         roleProfile: 'learner',
         personalPlanKey: 'free',
         planLimits: { hub: ORG_LIMITS, free: PERSONAL_LIMITS },
       });
-      const baseImpl: (table: string) => unknown = vi.mocked(mock.from).getMockImplementation()!;
-      mock.from.mockImplementation((table: string) =>
-        table === 'user_daily_activity' ? chain(null) : baseImpl(table),
-      );
       mock.rpc.mockResolvedValue({ data: null, error: STATEMENT_TIMEOUT });
       const ctx = freshCtx({ activeOrgId: 'org-1', orgRoleId: 'role-member' });
 
@@ -345,7 +397,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
     function mockTokenLimit(): void {
       mockResolverTables(mock, {
         personalPlanKey: 'free',
-        planLimits: { free: { ...PERSONAL_LIMITS, max_ai_tokens_per_day: TOKEN_LIMIT } },
+        planLimits: { free: { ...PERSONAL_LIMITS, max_ai_tokens_per_month: TOKEN_LIMIT } },
       });
     }
 
@@ -411,7 +463,7 @@ describe('limits wrappers over the single resolver (phase 3b)', () => {
 
       expect(reservation).toEqual({ accepted: false, inputTotal: 100, outputTotal: 4 });
       expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('AI token usage recorded past the daily ceiling'),
+        expect.stringContaining('AI token usage recorded past the monthly ceiling'),
       );
       warnSpy.mockRestore();
     });

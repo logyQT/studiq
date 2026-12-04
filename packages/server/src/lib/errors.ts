@@ -46,11 +46,18 @@ export function isAppError(error: unknown): error is AppError {
 
 export class AppError extends Error {
   readonly code: AppErrorCode;
+  /**
+   * A machine-readable reason the client renders instead of the generic copy.
+   * `USAGE_LIMIT_EXCEEDED` carries `{ scope, window }` (#1721); it is a response
+   * field, never an input, so a client cannot forge it.
+   */
+  readonly detail: Record<string, unknown> | undefined;
 
-  constructor(code: AppErrorCode) {
+  constructor(code: AppErrorCode, detail?: Record<string, unknown>) {
     super(APP_ERRORS[code].code);
     this.name = 'AppError';
     this.code = code;
+    this.detail = detail;
   }
 
   get statusCode(): number {
