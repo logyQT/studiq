@@ -20,6 +20,8 @@
   public signup at the controller. Invite links still work.
   `DISABLE_REGISTRATION` closes signup in any posture.
 - Admin: still not deployed; ADR-0009 blocks it.
+- Discovery: `robots.txt` disallows every crawler and every response carries
+  `X-Robots-Tag: noindex` in staging; a fixed "Staging" badge marks the UI.
 - Nightly: not added. Push-to-main already deploys; a nightly run is a backstop
   only.
 - Build runtime: Vercel uses Bun 1.3.14. The repo pins a Bun 1.4.5 canary for
@@ -263,7 +265,8 @@ Verify:
 - If protected, pass the bypass via Playwright `extraHTTPHeaders` / `httpCredentials`; never publish the token.
 - Agents use seeded test accounts and per-test tenants.
 - Agents never use admin.
-- Add a visible staging banner and `noindex`.
+- A fixed "Staging" badge and `X-Robots-Tag: noindex` are implemented;
+  `robots.txt` disallows every crawler when `APP_ENV=staging`.
 
 ## 10. CI/CD
 

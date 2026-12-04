@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { Archivo, Geist, Geist_Mono } from 'next/font/google';
 import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getMessages, getTranslations } from 'next-intl/server';
+import { StagingEnvironmentBadge } from '@/components/layout/StagingEnvironmentBadge';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { BrandAccent } from '@/components/providers/BrandAccent';
 import { QueryProvider } from '@/components/providers/QueryProvider';
@@ -11,6 +12,7 @@ import { LocaleAnnouncerProvider } from '@/components/shared/language-switcher/l
 // eslint-disable-next-line import/no-unassigned-import -- side-effect import: global stylesheet.
 import '@/app/globals.css';
 import { Sonner, ToastProvider } from '@studiq/ui';
+import { isStagingEnv } from '@studiq/server/lib/app-env';
 import { getSiteUrl } from '@studiq/server/lib/site-url';
 import { preconnectOrigin } from '@/lib/preconnect-origin';
 
@@ -114,6 +116,7 @@ export default async function RootLayout({
 }>) {
   const locale = await getLocale();
   const messages = await getMessages();
+  const staging = isStagingEnv();
 
   const supabaseOrigin = preconnectOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL || '');
 
@@ -134,6 +137,7 @@ export default async function RootLayout({
               <QueryProvider>
                 <AuthProvider>
                   <BrandAccent />
+                  {staging && <StagingEnvironmentBadge />}
                   <ToastProvider>{children}</ToastProvider>
                   <Sonner
                     position="top-center"
