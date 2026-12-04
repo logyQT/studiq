@@ -4,6 +4,7 @@ import { warn } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
 import { getPaymentGateway } from '@studiq/server/lib/payment/payment-gateway.factory';
 import { createClient } from '@studiq/server/lib/supabase/server';
+import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { mapSupabaseError } from '@studiq/server/lib/supabase-errors';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { entitlementResolver } from '@studiq/server/services/entitlement.resolver';
@@ -19,7 +20,8 @@ import type { Database } from '../types/database';
  * The caller's seat licence for the active org (#1650). `used` and `dailyLimit`
  * are the pool's own aggregate, not this member's row: a pool of `N` seats gets
  * `N × tier quota` per day, whatever the membership churn. `dailyLimit` is `-1`
- * when the tier quota is unlimited.
+ * when the tier quota is unlimited. `used` is the settled ledger plus the open
+ * holds of in-flight streams (#1712), so the pre-stream gate counts them.
  */
 export interface PoolUsage {
   poolId: string;
@@ -197,9 +199,10 @@ export interface TokenReservation {
  * Record the stream's tokens against the caller's daily counter.
  *
  * One database statement does the accounting (ADR-0015 R29): `reserve_ai_tokens`
- * derives the actor from `auth.uid()` and adds to the day's row in a single
- * `insert … on conflict … do update`, so two concurrent streams serialize on the
- * row and no increment is lost.
+ * adds to the day's row in a single `insert … on conflict … do update`, so two
+ * concurrent streams serialize on the row and no increment is lost. The day is
+ * the server's UTC day, derived inside the function: a client cannot name one,
+ * so it cannot bill a future day (#1712 F2).
  *
  * The write **always records**, including past the ceiling: `onFinish` runs after
  * the answer has streamed, so a refused write would leave the stored total just
@@ -208,6 +211,10 @@ export interface TokenReservation {
  * `accepted: false` and is logged, and the honest total makes the *next* request
  * fail the gate. One stream may overshoot the ceiling by its own token count —
  * that is the quota's precision, not a bug.
+ *
+ * The function is `service_role` only and takes the authenticated actor
+ * explicitly, so this runs on the service client: a signed-in client cannot
+ * write the ledger for itself or for a day it chooses.
  */
 export async function trackTokenUsage(
   ctx: RequestContext,
@@ -215,11 +222,10 @@ export async function trackTokenUsage(
   outputTokens: number,
 ): Promise<TokenReservation> {
   const limit = await getEffectiveLimit(ctx, AI_TOKENS_LIMIT_KEY);
-  const today = new Date().toISOString().slice(0, 10);
-  const supabase = await createClient();
+  const supabase = createServiceClient();
 
   const { data, error } = await supabase.rpc('reserve_ai_tokens', {
-    p_day: today,
+    p_actor: ctx.userId,
     p_org_id: ctx.activeOrgId,
     p_input_tokens: inputTokens,
     p_output_tokens: outputTokens,
@@ -248,6 +254,114 @@ export async function trackTokenUsage(
   };
 }
 
+/**
+ * A stream's hold on a member's or a seat licence's daily budget, as
+ * `reserve_ai_budget` returns it (#1712). It is not a charge: the settle below
+ * releases the difference once the true usage is known.
+ */
+export interface BudgetReservation {
+  reservationId: string;
+  reserved: number;
+}
+
+/** The settled usage, as `settle_ai_budget` returns it. */
+export interface BudgetSettlement {
+  inputTotal: number;
+  outputTotal: number;
+  /** The hold that was released. */
+  reserved: number;
+  /** Provider usage above the hold, capped off the ledger; logged, never an error. */
+  overrun: number;
+}
+
+/**
+ * The SQLSTATE `reserve_ai_budget` raises when the prompt does not fit the
+ * remaining budget. It is the one refusal the caller can answer by shortening
+ * the message, so it maps to `AI_REQUEST_TOO_LARGE` (422); the zero-row refusals
+ * stay `USAGE_LIMIT_EXCEEDED` (429) (#1712 F3).
+ */
+const PROMPT_REFUSAL_SQLSTATE = 'P0002';
+
+/**
+ * Hold the least of the member's remaining budget, the licence's remaining day,
+ * the member's per-pool capacity and the per-request cap before a stream starts
+ * (#1712). The pool, quota, cap, hold cap and minimum are derived inside the
+ * function from the actor's own seat; `limit` is only the resolved per-member
+ * bound.
+ *
+ * `promptTokens` is the route's conservative prompt estimate. The function
+ * refuses a hold that cannot cover it plus the 256-token output floor, so an
+ * existing hold always bounds the prompt and the answer together and the
+ * provider spend tracks the charge (#1712 F3).
+ *
+ * `null` means nothing could be reserved because the budget is spent: the caller
+ * is refused before the stream and no ledger row is written. A prompt the
+ * remaining budget cannot pay for throws `AI_REQUEST_TOO_LARGE` instead, because
+ * that refusal carries a different answer: shorten the message, do not wait for
+ * tomorrow.
+ *
+ * The function is `service_role` only and takes the actor explicitly, so this
+ * runs on the service client: a signed-in client cannot call it and park the
+ * pool's day (#1712).
+ */
+export async function reserveAiBudget(
+  ctx: RequestContext,
+  limit: number,
+  promptTokens: number,
+): Promise<BudgetReservation | null> {
+  const supabase = createServiceClient();
+  const { data, error } = await supabase.rpc('reserve_ai_budget', {
+    p_actor: ctx.userId,
+    p_org_id: ctx.activeOrgId,
+    p_livemode: getPaymentGateway().livemode,
+    p_limit: limit,
+    p_prompt_tokens: promptTokens,
+  });
+  if (error) {
+    if (error.code === PROMPT_REFUSAL_SQLSTATE) throw new AppError('AI_REQUEST_TOO_LARGE');
+    mapSupabaseError(error);
+  }
+
+  const row = dbRows(data)[0];
+  if (!row) return null;
+  return { reservationId: row.reservation_id, reserved: row.reserved };
+}
+
+/**
+ * Settle a hold with the stream's true usage (#1712). `actorId` is the user the
+ * route authenticated; the delete inside the function is scoped to it, so a
+ * second settle or another user's id matches no row and charges nothing. `null`
+ * reports that no-op.
+ *
+ * The function is `service_role` only, so this runs on the service client and
+ * passes the actor explicitly: the settle never depends on the request's cookie
+ * client.
+ */
+export async function settleAiBudget(
+  actorId: string,
+  reservationId: string,
+  inputTokens: number,
+  outputTokens: number,
+): Promise<BudgetSettlement | null> {
+  const supabase = createServiceClient();
+  const { data, error } = await supabase.rpc('settle_ai_budget', {
+    p_actor: actorId,
+    p_reservation_id: reservationId,
+    p_input_tokens: inputTokens,
+    p_output_tokens: outputTokens,
+  });
+  if (error) mapSupabaseError(error);
+
+  const row = dbRows(data)[0];
+  if (!row) return null;
+  return {
+    inputTotal: row.input_total,
+    outputTotal: row.output_total,
+    reserved: row.reserved,
+    overrun: row.overrun,
+  };
+}
+
 /** The service-shaped facade over these helpers (`limitsResolver.checkLimit(...)`). */
 export const limitsResolver = wrapService(
   {
@@ -255,6 +369,8 @@ export const limitsResolver = wrapService(
     checkOrgLimit,
     getUsage,
     getEffectiveLimit,
+    reserveAiBudget,
+    settleAiBudget,
     trackTokenUsage,
   },
   'limits.service',

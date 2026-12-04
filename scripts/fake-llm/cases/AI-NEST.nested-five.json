@@ -1,0 +1,50 @@
+{
+  "key": "AI-NEST:nested-five",
+  "case": "AI-NEST",
+  "match": { "lastUserContains": "five separate times" },
+  "turns": [
+    {
+      "usage": { "input": 1000, "output": 500 },
+      "toolCalls": [
+        {
+          "id": "call_material_1",
+          "name": "fetch_material",
+          "arguments": {
+            "topic": "Photosynthesis",
+            "depth": "basic",
+            "focusAreas": ["ai-nest-fixture"]
+          }
+        },
+        {
+          "id": "call_material_2",
+          "name": "fetch_material",
+          "arguments": {
+            "topic": "Respiration",
+            "depth": "basic",
+            "focusAreas": ["ai-nest-fixture"]
+          }
+        },
+        {
+          "id": "call_material_3",
+          "name": "fetch_material",
+          "arguments": { "topic": "Osmosis", "depth": "basic", "focusAreas": ["ai-nest-fixture"] }
+        },
+        {
+          "id": "call_material_4",
+          "name": "fetch_material",
+          "arguments": { "topic": "Mitosis", "depth": "basic", "focusAreas": ["ai-nest-fixture"] }
+        },
+        {
+          "id": "call_material_5",
+          "name": "fetch_material",
+          "arguments": { "topic": "Enzymes", "depth": "basic", "focusAreas": ["ai-nest-fixture"] }
+        }
+      ]
+    },
+    {
+      "match": { "hasToolResult": true },
+      "usage": { "input": 1000, "output": 500 },
+      "content": "All five topics are now loaded."
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
+import { NESTED_OUTPUT_CEILING } from '@studiq/server/ai/token-budget';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const generateTextMock = vi.fn<(...args: unknown[]) => Promise<unknown>>();
@@ -17,7 +18,7 @@ vi.mock('@studiq/server/services/limits', () => ({
 }));
 
 import { evaluateQualityTool } from '@studiq/server/agents/tools/generic/evaluate-quality.tool';
-import { conversationStorage } from '@studiq/server/lib/conversation-context';
+import { conversationStorage, type RequestBudget } from '@studiq/server/lib/conversation-context';
 
 const requestContext: RequestContext = {
   traceId: 'test',
@@ -34,7 +35,7 @@ const requestContext: RequestContext = {
 
 const toolContext = { toolCallId: 'call', messages: [], context: {} };
 
-/** Runs the tool inside a conversation, as the chat route does, so it can meter and trace. */
+/** Runs the tool inside a conversation, as the chat route does, so it can trace. */
 function evaluate(input: {
   question: string;
   userAnswer: string;
@@ -44,6 +45,33 @@ function evaluate(input: {
   return conversationStorage.run({ conversationId: 'conv-1', requestContext }, () =>
     evaluateQualityTool.execute(input, toolContext),
   );
+}
+
+/** Runs the tool inside a request with a hold, as the route's store does. */
+function evaluateWithBudget(
+  input: {
+    question: string;
+    userAnswer: string;
+    expectedAnswer?: string;
+    rubric?: string;
+  },
+  requestBudget: RequestBudget,
+) {
+  return conversationStorage.run(
+    { conversationId: 'conv-1', requestContext, budget: requestBudget },
+    () => evaluateQualityTool.execute(input, toolContext),
+  );
+}
+
+function budget(overrides: Partial<RequestBudget> = {}): RequestBudget {
+  return {
+    reserved: 32_768,
+    stepPrompt: 8_193,
+    spent: 0,
+    nested: { input: 0, output: 0 },
+    committed: 0,
+    ...overrides,
+  };
 }
 
 const QUESTION = 'Where does photosynthesis take place?';
@@ -156,26 +184,73 @@ describe('evaluateQualityTool', () => {
     });
   });
 
-  describe('the nested call is metered against the daily budget', () => {
-    it('records the tokens the model used, for the caller of the conversation', async () => {
+  describe('the nested call is part of the request', () => {
+    it('adds the usage to the request budget instead of charging the ledger', async () => {
       modelAnswers(
         { verdict: 'correct', feedback: 'Yes.', nextDifficulty: 'harder' },
         { inputTokens: 200, outputTokens: 45 },
       );
+      const requestBudget = budget();
 
-      const result = await evaluate({ question: QUESTION, userAnswer: 'The chloroplast, a bit' });
+      const result = await evaluateWithBudget(
+        { question: QUESTION, userAnswer: 'The chloroplast, a bit' },
+        requestBudget,
+      );
 
-      expect(trackTokenUsageMock).toHaveBeenCalledExactlyOnceWith(requestContext, 200, 45);
+      expect(trackTokenUsageMock).not.toHaveBeenCalled();
+      expect(requestBudget.nested).toEqual({ input: 200, output: 45 });
+      expect(requestBudget.committed).toBe(0);
       expect(result).toMatchObject({ tokens: { input: 200, output: 45 } });
     });
 
-    it('still returns the verdict when the usage write fails', async () => {
+    it('passes the nested output cap to the model', async () => {
       modelAnswers({ verdict: 'correct', feedback: 'Yes.', nextDifficulty: 'harder' });
-      trackTokenUsageMock.mockRejectedValue(new Error('rpc down'));
 
-      const result = await evaluate({ question: QUESTION, userAnswer: 'The chloroplast, a bit' });
+      await evaluateWithBudget(
+        { question: QUESTION, userAnswer: 'The chloroplast, a bit' },
+        budget(),
+      );
 
-      expect(result).toMatchObject({ verdict: 'correct', passed: true });
+      const call = generateTextMock.mock.calls[0]?.[0];
+      expect(call).toMatchObject({ maxOutputTokens: NESTED_OUTPUT_CEILING });
+    });
+
+    it('skips the grade when the hold cannot pay for the call (R3-F2)', async () => {
+      // The step prompt already took the hold: less than the nested prompt and
+      // the output floor is left.
+      const requestBudget = budget({ reserved: 32_768, stepPrompt: 32_700 });
+
+      const result = await evaluateWithBudget(
+        { question: QUESTION, userAnswer: 'The chloroplast, a bit' },
+        requestBudget,
+      );
+
+      expect(generateTextMock).not.toHaveBeenCalled();
+      expect(requestBudget.nested).toEqual({ input: 0, output: 0 });
+      expect(requestBudget.committed).toBe(0);
+      expect(result).toMatchObject({
+        verdict: 'error',
+        passed: false,
+        graded: 'skipped',
+      });
+    });
+
+    it('never passes a grade whose model answer the cap cut short', async () => {
+      generateTextMock.mockResolvedValue({
+        text: '{"verdict":"corr',
+        finishReason: 'length',
+        usage: { inputTokens: 100, outputTokens: 4_096 },
+      });
+
+      const requestBudget = budget();
+      const result = await evaluateWithBudget(
+        { question: QUESTION, userAnswer: 'The chloroplast, a bit' },
+        requestBudget,
+      );
+
+      expect(result).toMatchObject({ verdict: 'error', passed: false, graded: 'skipped' });
+      expect(requestBudget.nested).toEqual({ input: 100, output: 4_096 });
+      expect(trackTokenUsageMock).not.toHaveBeenCalled();
     });
   });
 
@@ -200,9 +275,12 @@ describe('evaluateQualityTool', () => {
 
       const result = await evaluate({ question: QUESTION, userAnswer: 'The chloroplast, a bit' });
 
-      expect(result).toMatchObject({ verdict: 'error', passed: false });
-      // The call happened, so its tokens are still on the budget.
-      expect(trackTokenUsageMock).toHaveBeenCalledExactlyOnceWith(requestContext, 10, 5);
+      expect(result).toMatchObject({
+        verdict: 'error',
+        passed: false,
+        tokens: { input: 10, output: 5 },
+      });
+      expect(trackTokenUsageMock).not.toHaveBeenCalled();
     });
 
     it('reads the JSON out of a code fence', async () => {

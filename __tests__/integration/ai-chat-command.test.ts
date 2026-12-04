@@ -108,8 +108,12 @@ describe('AI chat route: slash commands (#1150)', () => {
       case: 'CMD',
       match: { lastUserContains: '/quiz', hasTools: true },
       maxTurns: 50,
+      // A turn reports usage like a real provider: a missing count is a provider
+      // fault the route now charges the whole hold for (#1712 F1), which would
+      // spend this fixture's Lite day after three streams.
       turns: [
         {
+          usage: { input: 120, output: 40 },
           toolCalls: [
             {
               id: 'call_questions',
@@ -119,6 +123,7 @@ describe('AI chat route: slash commands (#1150)', () => {
           ],
         },
         {
+          usage: { input: 140, output: 30 },
           match: { hasToolResult: true },
           toolCalls: [
             {
@@ -136,7 +141,7 @@ describe('AI chat route: slash commands (#1150)', () => {
         case: 'CMD',
         match: { hasTools: true },
         maxTurns: 50,
-        turns: [{ content: 'A model answer.' }],
+        turns: [{ usage: { input: 120, output: 20 }, content: 'A model answer.' }],
       },
       quizFixture,
     ]);

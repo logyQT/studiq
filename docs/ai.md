@@ -60,6 +60,9 @@ The chat route registers these nine tools:
 | `generate_questions`  | Validates each question with `TransferQuestionSchema` and returns the valid ones.    | Trace row       |
 | `finish`              | Returns chat text or the final flashcard list. Stops the stream.                     | Trace row       |
 
+`fetch_material` caps its nested call at the request's remaining hold; a hold that cannot pay returns the
+`NESTED_SKIPPED_NOTE` note and calls no model, and a generation cut by its cap ends with the budget marker.
+
 ### Study notes (`generate_notes`)
 
 The model writes the notes in the tool call itself (`title`, ordered `sections[{heading, content}]`,
@@ -90,9 +93,10 @@ failed grading can never read as a pass.
 - An answer equal to `expectedAnswer` after normalisation (case, diacritics, punctuation) is `correct` without a model.
 - Anything else is one nested `generateText` call (`EVALUATE_ANSWER_PROMPT`; the answer is data, not instructions) that must
   answer with one JSON object. A model error or an answer that does not parse is `error`.
-- The nested call never reaches the route's `onFinish`, so its tokens are recorded here with
-  `limitsResolver.trackTokenUsage` against the same daily budget (a failed write does not turn the verdict into an error), and
-  are returned in `tokens`.
+- The nested call adds its usage to the request's settle instead of writing the ledger, so the same
+  reservation charges it once. A hold that cannot pay for it returns `graded: 'skipped'`,
+  `verdict: 'error'` and `passed: false`; the tokens are returned in `tokens`, and a `length` finish that
+  cuts the JSON is skipped the same way.
 
 It is stateless and callable by tutor mode (#1148) and the question flow without a second implementation.
 
@@ -132,9 +136,11 @@ no bucket, no table, nothing to sweep.
   (`materialPartText` in `lib/ai-material.ts`). The bubble shows the user's text and a file chip, not the material. An
   upload that fails throws before anything is sent: the composer puts the typed text back, the file stays attached,
   and a toast names the reason (`AiChatPage.material_*`).
-- A tool's own model call never reaches the route's `onFinish` total. `trackNestedUsage`
-  (`lib/ai/nested-usage.ts`) records those tokens against the caller's daily budget; `fetch_material` and
-  `evaluate_quality` use it. A failed write is traced and swallowed.
+- A tool's own model call never reaches the route's `onFinish` total. `admitNestedCall`
+  (`lib/ai/nested-usage.ts`) takes hold inside the request's budget, caps the nested output at what the
+  hold can pay, and `settleNestedCall` adds the usage to the request's one settle; `fetch_material` and
+  `evaluate_quality` use it. A refused hold returns a stated note and calls no model. The tool writes no
+  ledger row.
 
 ## Slash commands
 
