@@ -127,7 +127,12 @@ bun scripts/stripe-bootstrap.ts --live
 The script accepts secret (`sk_`) and restricted (`rk_`) keys, derives live vs
 test from the prefix, and ties the mode to the posture: production only runs a
 live bootstrap (`--live`, `APP_ENV=production`, `https://` non-localhost site
-URL), and development/test/QA only run a test-mode bootstrap. It never deletes a
+URL), and development/test/QA/staging only run a test-mode bootstrap.
+
+Adding or changing inventory (a plan, a price, a seat tier) follows the same
+bootstrap: see
+[stripe-inventory-runbook.md](plans/stripe-inventory-runbook.md) for the order,
+the automation options and the per-change checklist. It never deletes a
 Stripe Price (it rotates the lookup key) and writes the `stripe_prices` rows.
 Price ids live in the database, never in git. Never run `--live` from a
 developer machine; the production operator runs it in the production secret
