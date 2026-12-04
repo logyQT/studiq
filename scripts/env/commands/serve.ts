@@ -2,7 +2,12 @@ import type { ParsedCommand } from '../atoms';
 import { EXIT_CONFLICT, EXIT_START_FAILED, EnvFailure } from '../lib/exit';
 import { appPortSource, readContract } from '../lib/contract';
 import { applyContractEnv, contractWithLease } from '../lib/contract-lease';
-import { buildInProgress, buildInProgressFailure, withCheckoutLock } from '../lib/locks';
+import {
+  buildInProgress,
+  buildInProgressFailure,
+  withCheckoutLock,
+  withServeMutex,
+} from '../lib/locks';
 import { readStackStrict } from '../lib/stack';
 import { applyStackEnv } from '../lib/stack-lifecycle';
 import { assertOwnWorkdir, assertOwnedStack } from '../lib/ownership';
@@ -169,31 +174,35 @@ export async function runServe(parsed: ParsedCommand): Promise<number> {
       } else {
         // The stack read above takes hundreds of milliseconds, and the build takes
         // its mutex only after releasing the checkout lock this command waited on.
-        // This is the check that decides: it must name the build, not report the
-        // artifact the build is rewriting as missing.
+        // This early read names a build that is already running; the mutex below is
+        // what keeps one out from here on.
         refuseBuildInProgress();
-        const previous = readWebPid();
-        if (previous !== null) stopWebServer();
-        const built = buildFingerprintOrNull(envHash);
-        // A fingerprint match is not enough: the artifact must also be the one
-        // `.dev/build.json` describes, and a raw `next build` (or a `--no-lock`
-        // one) moves `BUILD_ID` past that record. Only `current` may be served.
-        const state = classifyBuildArtifact({ fingerprint: built, envHash });
-        if (state !== 'current') {
-          throw new EnvFailure(
-            EXIT_START_FAILED,
-            `no current production build for this stack — ${artifactStateLabel(state)}; run 'bun run env:build' (or 'env:ensure --profile web')`,
-          );
-        }
-        // Fingerprinting the tree takes long enough for a build to start, so the
-        // mutex is read once more at the point of no return.
-        refuseBuildInProgress();
-        webPid = startWebServer({
-          appPort: contract.appPort,
-          appUrl: contract.appUrl,
-          env: process.env,
+        // Fingerprinting the tree and spawning take long enough for a build to
+        // take its mutex. Holding it as a serve holder closes that window: a build
+        // that starts here waits for the pid write below, then its own read under
+        // the mutex refuses before it spawns.
+        webPid = await withServeMutex(() => {
+          const previous = readWebPid();
+          if (previous !== null) stopWebServer();
+          const built = buildFingerprintOrNull(envHash);
+          // A fingerprint match is not enough: the artifact must also be the one
+          // `.dev/build.json` describes, and a raw `next build` (or a `--no-lock`
+          // one) moves `BUILD_ID` past that record. Only `current` may be served.
+          const artifact = classifyBuildArtifact({ fingerprint: built, envHash });
+          if (artifact !== 'current') {
+            throw new EnvFailure(
+              EXIT_START_FAILED,
+              `no current production build for this stack — ${artifactStateLabel(artifact)}; run 'bun run env:build' (or 'env:ensure --profile web')`,
+            );
+          }
+          const pid = startWebServer({
+            appPort: contract.appPort,
+            appUrl: contract.appUrl,
+            env: process.env,
+          });
+          if (lease) writeLease(touchLease(lease, { appPort: contract.appPort, ownerPid: pid }));
+          return pid;
         });
-        if (lease) writeLease(touchLease(lease, { appPort: contract.appPort, ownerPid: webPid }));
         const waited = await waitForWeb(contract.appUrl, webPid, 120, contract.appPort);
         webHttp = waited.http;
         if (!waited.ok) {
