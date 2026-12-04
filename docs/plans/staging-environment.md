@@ -235,6 +235,10 @@ Verify:
 
 ## 8. Stripe test mode
 
+> Inventory changes (a new plan, a price change, a seat tier or a seat purchase)
+> follow the bootstrap order and checklist in
+> [`stripe-inventory-runbook.md`](stripe-inventory-runbook.md).
+
 - **Prerequisite: satisfied.** The real Stripe driver, signature-verified
   webhook, preflight and checkout kill switch are on `main` and documented in
   [`deployment.md`](../deployment.md). The thin slice still runs the mock driver.
