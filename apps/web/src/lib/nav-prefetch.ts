@@ -2,6 +2,14 @@ import type { QueryKey } from '@tanstack/react-query';
 import { organizationKeys, studentStatsKeys, teacherStatsKeys } from '@/lib/query-keys';
 import { TEACHER_FEED_LIMIT, TEACHER_RESULT_DAYS } from '@/lib/stats';
 
+/**
+ * The reads the `/app` and `/manage` dashboards issue. The pages import these
+ * too, so a page cannot change its URL and leave the warm-up on the old one.
+ */
+export const STUDENT_STATS_URL = '/api/v1/stats/student';
+export const STUDENT_OVERVIEW_URL = '/api/v1/stats/student/overview';
+export const ORG_MEMBERS_URL = '/api/v1/organization/members';
+
 /** One read a destination dashboard issues on mount, addressed the way that page addresses it. */
 export interface NavPrefetchEntry {
   queryKey: QueryKey;
@@ -33,8 +41,8 @@ export function navPrefetchEntries(
   switch (href) {
     case '/app':
       return [
-        { queryKey: studentStatsKeys.all, url: '/api/v1/stats/student' },
-        { queryKey: studentStatsKeys.overview, url: '/api/v1/stats/student/overview' },
+        { queryKey: studentStatsKeys.all, url: STUDENT_STATS_URL },
+        { queryKey: studentStatsKeys.overview, url: STUDENT_OVERVIEW_URL },
       ];
     case '/edu': {
       const entries: NavPrefetchEntry[] = [
@@ -59,7 +67,7 @@ export function navPrefetchEntries(
         ? [
             {
               queryKey: organizationKeys.members(orgId),
-              url: '/api/v1/organization/members',
+              url: ORG_MEMBERS_URL,
             },
           ]
         : [];

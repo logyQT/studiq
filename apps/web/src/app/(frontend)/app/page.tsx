@@ -35,6 +35,7 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import type { StudentOverview } from '@studiq/server/models/student-overview.model';
 import { useApiQuery } from '@/hooks/use-api';
 import { greetingName } from '@/lib/greeting-name';
+import { STUDENT_OVERVIEW_URL, STUDENT_STATS_URL } from '@/lib/nav-prefetch';
 import { studentStatsKeys } from '@/lib/query-keys';
 import { formatScorePercent } from '@/lib/stats';
 
@@ -71,7 +72,7 @@ export default function AppOverviewPage() {
     refetch: refetchStats,
   } = useApiQuery<StudentStats>({
     queryKey: studentStatsKeys.all,
-    url: '/api/v1/stats/student',
+    url: STUDENT_STATS_URL,
     staleTime: 0,
   });
 
@@ -84,7 +85,7 @@ export default function AppOverviewPage() {
     refetch: refetchOverview,
   } = useApiQuery<StudentOverview>({
     queryKey: studentStatsKeys.overview,
-    url: '/api/v1/stats/student/overview',
+    url: STUDENT_OVERVIEW_URL,
     staleTime: 0,
   });
 
