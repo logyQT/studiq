@@ -193,8 +193,8 @@ describe('hasAreaAccess', () => {
 
 /**
  * The switcher is the way out of an area the landing did not choose. It must
- * never offer the area the caller is already in, must never offer an area the
- * gate would refuse, and must always leave `/app` reachable.
+ * never offer the area the caller is already in, must offer only a shell whose
+ * identity set the caller holds, and must always leave `/app` reachable.
  */
 describe('areaLinks', () => {
   const dual: PermissionMap = {
@@ -223,6 +223,19 @@ describe('areaLinks', () => {
     // teacher without an `org.*` key gets no `/manage` entry.
     expect(areaLinks(managerOnly, '/manage')).toEqual(['/app']);
     expect(areaLinks(teacherOnly, '/edu')).toEqual(['/app']);
+  });
+
+  it('does not offer /edu to a learner who holds only content reads', () => {
+    // The gate admits a member to `/edu` (the content surfaces live there), but
+    // `/app` is the member's shell and carries the same surfaces: content access
+    // is not shell identity. `hasAreaAccess` would offer `/edu` here.
+    const studentOnly = personalPermissions();
+    expect(hasAreaAccess(studentOnly, '/edu'), 'the gate still admits the area').toBe(true);
+    expect(areaLinks(studentOnly, '/app')).toEqual([]);
+    expect(areaLinks(studentOnly, '/manage')).toEqual(['/app']);
+    for (const area of ['/manage', '/edu', '/app'] as const) {
+      expect(areaLinks(studentOnly, area), area).not.toContain('/edu');
+    }
   });
 
   it('offers the one other area from /app to a single-area caller', () => {

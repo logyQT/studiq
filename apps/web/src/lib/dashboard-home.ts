@@ -105,10 +105,17 @@ const AREA_LINK_ORDER: readonly DashboardArea[] = ['/manage', '/edu', '/app'];
  *
  * `resolveDashboardArea` answers one home, and a caller holding both an `org.*`
  * key and a class key lands on `/manage` with no link to `/edu` (the staging
- * gap). The switcher lists the *other* areas the caller may use; it never
- * changes the landing. `/app` is always offered, `/manage` and `/edu` only when
- * `hasAreaAccess` admits them — the same predicate the area gate uses, so a
- * link is never offered to a surface that would show the no-access card.
+ * gap). The switcher lists the *other* shells the caller calls home; it never
+ * changes the landing. `/app` is always offered, `/manage` only for the nine
+ * `org.*` keys and `/edu` only for the three class-management keys — the same
+ * identity sets `resolveDashboardArea` uses, so the offer cannot drift from the
+ * landing.
+ *
+ * This is deliberately narrower than `hasAreaAccess`: that gate answers "may
+ * this caller open any page of the area", so a Member's content reads admit
+ * `/edu`. A member's home is `/app`, which carries the same content surfaces;
+ * content access is not shell identity, and the switcher must not offer a shell
+ * the landing would never choose (QA finding, #1762).
  *
  * An unresolved or empty map offers nothing beyond the current area: absence
  * means deny, exactly as it does in `usePermission`.
@@ -120,7 +127,8 @@ export function areaLinks(
   return AREA_LINK_ORDER.filter((area) => {
     if (area === currentArea) return false;
     if (area === '/app') return true;
-    return hasAreaAccess(permissions, area);
+    if (area === '/manage') return holdsAny(permissions, MANAGER_AREA_KEYS);
+    return holdsAny(permissions, EDUCATOR_AREA_KEYS);
   });
 }
 
