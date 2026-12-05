@@ -48,13 +48,13 @@ describe('OrgController', () => {
   });
 
   describe('switchOrg', () => {
-    it('switches org successfully', async () => {
+    it('answers the membership row’s canonical id, not the posted spelling', async () => {
       mockService.verifyMembership.mockResolvedValueOnce({
         success: true,
-        data: { organization_id: 'org-1' },
+        data: { organization_id: '550e8400-e29b-41d4-a716-446655440000' },
       });
       const response = await controller.switchOrg(mockCtx, {
-        orgId: '550e8400-e29b-41d4-a716-446655440000',
+        orgId: '550E8400-E29B-41D4-A716-446655440000',
       });
       expect(response.success).toBe(true);
       expect(dataOf(response)).toEqual({ orgId: '550e8400-e29b-41d4-a716-446655440000' });

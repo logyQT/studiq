@@ -4,6 +4,7 @@ import { requirePermission } from '@studiq/server/lib/authz';
 import { requireEntitlement } from '@studiq/server/lib/entitlements';
 import { handleApiError, toNextResponse } from '@studiq/server/lib/http-utils';
 import { error as logError } from '@studiq/server/lib/log';
+import { sameOrgId } from '@studiq/server/lib/org-id';
 import { withAuth } from '@studiq/server/lib/with-auth';
 import { storageService } from '@studiq/server/services/storage.service';
 import { type NextRequest, NextResponse } from 'next/server';
@@ -16,7 +17,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // real org_members row exists for this exact org+user, so a forged
     // active_org_id cookie cannot reach here. Both checks are kept as
     // defence in depth.
-    if (id !== ctx.activeOrgId || !ctx.orgRoleId) {
+    if (!sameOrgId(id, ctx.activeOrgId) || !ctx.orgRoleId) {
       return NextResponse.json({ success: false, error: 'FORBIDDEN' }, { status: 403 });
     }
 

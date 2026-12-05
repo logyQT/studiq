@@ -1,6 +1,7 @@
 import type { RequestContext } from '@studiq/authz';
 import { organizationController } from '@studiq/server/controllers/organization.controller';
 import { AppError } from '@studiq/server/lib/errors';
+import { sameOrgId } from '@studiq/server/lib/org-id';
 import { authedRouteWithParams } from '@studiq/server/lib/route-handler';
 
 type Params = { id: string };
@@ -11,7 +12,7 @@ type Params = { id: string };
  * cookie cannot reach here. Both comparisons stay as defence in depth.
  */
 function requireActiveOrg(ctx: RequestContext, id: string): void {
-  if (id !== ctx.activeOrgId || !ctx.orgRoleId) throw new AppError('FORBIDDEN');
+  if (!sameOrgId(id, ctx.activeOrgId) || !ctx.orgRoleId) throw new AppError('FORBIDDEN');
 }
 
 /** The org row every member of the active org may read (ADR-0015 §7). */

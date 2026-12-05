@@ -15,7 +15,10 @@ import {
   seedOrganization,
   seedOrgMembership,
 } from '#test/integration/helpers';
-import { createNextRequest } from '#test/integration/test-utils';
+import { createNextRequest, createNextRequestWithParams } from '#test/integration/test-utils';
+import { GET as getOrganization } from '@/app/(backend)/api/v1/organization/[id]/route';
+import { GET as getPermissions } from '@/app/(backend)/api/v1/me/permissions/route';
+import { POST as switchPost } from '@/app/(backend)/api/v1/me/orgs/switch/route';
 
 /**
  * ADR-0015 §4.3/§7: the group route asks `group.*` for ONE group.
@@ -91,6 +94,53 @@ const setGroupMembers = (id: string) => async (ctx: RequestContext) =>
 
 const createGroup = (name: string) => async (ctx: RequestContext) =>
   toNextResponse(await groupController.createGroup(ctx, { name }));
+
+const deleteGroup = (id: string) => async (ctx: RequestContext) =>
+  toNextResponse(await groupController.deleteGroup(ctx, id));
+
+/**
+ * The real switch route: it answers the canonical id and writes it into the
+ * `active_org_id` cookie. The request carries `cookieOrgId`, which is the state
+ * a legacy (hand-set or pre-fix) cookie leaves behind.
+ */
+async function postSwitch(
+  session: Session,
+  bodyOrgId: string,
+  cookieOrgId: string,
+): Promise<{ status: number; body: unknown; setCookie: string | null }> {
+  vi.mocked(supabaseModule.createClient).mockImplementation(() => Promise.resolve(session.build()));
+  const res = await switchPost(
+    createNextRequest(
+      'http://localhost/api/v1/me/orgs/switch',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orgId: bodyOrgId }),
+      },
+      { [ACTIVE_ORG_COOKIE]: cookieOrgId },
+    ),
+  );
+  const body: unknown = await res.json();
+  return { status: res.status, body, setCookie: res.headers.get('set-cookie') };
+}
+
+/** `GET /api/v1/organization/<id>` through the real withAuth + route guard. */
+async function getOrganizationById(
+  session: Session,
+  orgId: string,
+  cookieOrgId: string,
+): Promise<{ status: number; body: unknown }> {
+  vi.mocked(supabaseModule.createClient).mockImplementation(() => Promise.resolve(session.build()));
+  const { request, params } = createNextRequestWithParams(
+    `http://localhost/api/v1/organization/${orgId}`,
+    { id: orgId },
+    { method: 'GET' },
+    { [ACTIVE_ORG_COOKIE]: cookieOrgId },
+  );
+  const res = await getOrganization(request, { params });
+  const body: unknown = await res.json();
+  return { status: res.status, body };
+}
 
 function isCreatedRow(value: unknown): value is { id: string; name: string } {
   return (
@@ -512,5 +562,99 @@ describe('group routes authorize on group permissions', () => {
 
     const list = await call(rosterOnlySessionNoRead, orgId, listGroups);
     expect(list.status).toBe(403);
+  });
+
+  // #1759: a caller shown the manage controls got 403 because `canGroup`
+  // compared the cookie's spelling with the row's lowercase uuid. The cookie is
+  // the legacy state here: written verbatim, before the switch canonicalises it.
+  it('admits a group write with the org id in another hex case', async () => {
+    const upperOrgId = orgId.toUpperCase();
+    expect(upperOrgId, 'the fixture uuid carries hex letters in lowercase').not.toBe(orgId);
+
+    const switched = await postSwitch(adminSession, upperOrgId, orgId);
+    expect(switched.status, 'the switch accepts any hex case').toBe(200);
+    expect(switched.body, 'the switch answers the canonical id').toMatchObject({
+      success: true,
+      data: { orgId },
+    });
+    expect(switched.setCookie ?? '', 'the switch writes the canonical cookie').toContain(
+      `${ACTIVE_ORG_COOKIE}=${orgId};`,
+    );
+
+    // The list's answer and the write must agree for the same caller, org and
+    // group: the row offers `group.manage`, so `PUT`/`DELETE` cannot answer 403.
+    const created = await call(adminSession, upperOrgId, createGroup(`upper-case-${tag}`));
+    expect(created.status).toBe(201);
+    if (
+      typeof created.body !== 'object' ||
+      created.body === null ||
+      !('data' in created.body) ||
+      !isCreatedRow(created.body.data)
+    ) {
+      throw new Error(`upper-case group returned no created row: ${JSON.stringify(created.body)}`);
+    }
+    const groupId = created.body.data.id;
+
+    const list = await call(adminSession, upperOrgId, listGroups);
+    expect(list.status).toBe(200);
+    expect(manageVia(list.body, groupId), 'the list offers the write it admits').toBe(
+      'group.manage',
+    );
+
+    const renamed = await call(
+      adminSession,
+      upperOrgId,
+      updateGroup(groupId, `upper-renamed-${tag}`),
+    );
+    expect(renamed.status, 'the advertised PUT is admitted').toBe(200);
+
+    const deleted = await call(adminSession, upperOrgId, deleteGroup(groupId));
+    expect(deleted.status, 'the advertised DELETE is admitted').toBe(200);
+  });
+
+  it('reports the canonical org id to the client under a legacy cookie', async () => {
+    // The permission map is keyed by this id on the client (`['permissions',
+    // orgId]`) and compared with `/me/orgs`'s rows, so an echoed uppercased
+    // cookie leaves the dashboard gate pending.
+    vi.mocked(supabaseModule.createClient).mockImplementation(() =>
+      Promise.resolve(adminSession.build()),
+    );
+    const res = await getPermissions(
+      createNextRequest(
+        'http://localhost/api/v1/me/permissions',
+        { method: 'GET' },
+        { [ACTIVE_ORG_COOKIE]: orgId.toUpperCase() },
+      ),
+    );
+    const body: unknown = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body).toMatchObject({ success: true, data: { orgId } });
+  });
+
+  it('opens the organization route with the id in another hex case, and still refuses another org', async () => {
+    const own = await getOrganizationById(adminSession, orgId.toUpperCase(), orgId);
+    expect(own.status, 'the active org stays readable through a differently spelled URL').toBe(200);
+    expect(own.body).toMatchObject({ success: true, data: { id: orgId } });
+
+    const foreign = await getOrganizationById(adminSession, foreignOrgId.toUpperCase(), orgId);
+    expect(foreign.status, 'another org is still refused').toBe(403);
+  });
+
+  it('keeps another org out of reach in either case', async () => {
+    const foreignGroupId = await createGroupRow(foreignOrgId, 'foreign-1759');
+
+    for (const cookie of [orgId, orgId.toUpperCase()]) {
+      const foreignGroup = await call(adminSession, cookie, updateGroup(foreignGroupId, 'stolen'));
+      expect(foreignGroup.status, `a foreign org's group under ${cookie}`).toBe(404);
+    }
+
+    for (const cookie of [foreignOrgId, foreignOrgId.toUpperCase()]) {
+      const list = await call(adminSession, cookie, listGroups);
+      expect(list.status, `no membership in the org named by ${cookie}`).toBe(403);
+
+      const write = await call(adminSession, cookie, updateGroup(groupAId, 'cross-org'));
+      expect(write.status, `a foreign org cookie grants no write (${cookie})`).toBe(403);
+    }
   });
 });

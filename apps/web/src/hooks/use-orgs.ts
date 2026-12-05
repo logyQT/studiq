@@ -60,9 +60,12 @@ export function useOrgs() {
 
   const switchOrgMutation = useMutation({
     mutationFn: async ({ orgId }: SwitchOrgVariables) => {
-      await apiPost('/api/v1/me/orgs/switch', { orgId });
+      // The server answers the canonical org id, which can differ in hex case
+      // from the posted value (#1759). Key the cache with the answer.
+      return apiPost<{ orgId?: string }>('/api/v1/me/orgs/switch', { orgId });
     },
-    onSuccess: async (_data, { orgId, navigate }) => {
+    onSuccess: async (data, { orgId: posted, navigate }) => {
+      const orgId = data.orgId ?? posted;
       setAutoSelectError(false);
       // The active org is server state (the `active_org_id` cookie) that has
       // just changed. Flip the cached isActive flag immediately so org-scoped
