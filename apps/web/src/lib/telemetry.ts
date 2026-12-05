@@ -47,12 +47,24 @@ function activeWaitUntil(): ((promise: Promise<unknown>) => void) | undefined {
  * its own schedule.
  */
 export class FlushWithinInvocationLogProcessor implements LogRecordProcessor {
+  private pendingFlush: Promise<void> = Promise.resolve();
+
   constructor(private readonly inner: LogRecordProcessor) {}
 
   onEmit(record: ReadWriteLogRecord, context?: Context): void {
     this.inner.onEmit(record, context);
     const waitUntil = activeWaitUntil();
-    if (waitUntil) waitUntil(this.inner.forceFlush());
+    if (!waitUntil) return;
+
+    // A batch processor returns at once when a flush is already running. Chain
+    // each flush on the previous one, so a record emitted during an export gets
+    // its own flush instead of waiting for a timer a frozen instance never runs.
+    const flush = this.pendingFlush.then(() => this.inner.forceFlush());
+    this.pendingFlush = flush.then(
+      () => undefined,
+      () => undefined,
+    );
+    waitUntil(flush);
   }
 
   forceFlush(): Promise<void> {
@@ -64,24 +76,26 @@ export class FlushWithinInvocationLogProcessor implements LogRecordProcessor {
   }
 }
 
-export async function registerTelemetry(): Promise<void> {
+export async function registerTelemetry(options: { serverless?: boolean } = {}): Promise<void> {
   if (process.env.OTEL_SDK_DISABLED === 'true') return;
 
   const { registerOTel } = await import('@vercel/otel');
-  const { resourceFromAttributes } = await import('@opentelemetry/resources');
+  const { defaultResource, resourceFromAttributes } = await import('@opentelemetry/resources');
   const { ATTR_DEPLOYMENT_ENVIRONMENT_NAME, ATTR_SERVICE_NAME } =
     await import('@opentelemetry/semantic-conventions');
   const { resolveAppEnv } = await import('@studiq/server/lib/app-env');
   const { OTLPLogExporter } = await import('@opentelemetry/exporter-logs-otlp-http');
   const { BatchLogRecordProcessor, LoggerProvider } = await import('@opentelemetry/sdk-logs');
 
-  const serverless = Boolean(process.env.VERCEL_ENV);
+  const serverless = options.serverless ?? Boolean(process.env.VERCEL_ENV);
   const serviceName = process.env.OTEL_SERVICE_NAME ?? 'studiq';
   const environment = resolveAppEnv();
-  const resource = resourceFromAttributes({
-    [ATTR_SERVICE_NAME]: serviceName,
-    [ATTR_DEPLOYMENT_ENVIRONMENT_NAME]: environment,
-  });
+  const resource = defaultResource().merge(
+    resourceFromAttributes({
+      [ATTR_SERVICE_NAME]: serviceName,
+      [ATTR_DEPLOYMENT_ENVIRONMENT_NAME]: environment,
+    }),
+  );
 
   const { getNodeAutoInstrumentations } = await import('@opentelemetry/auto-instrumentations-node');
 

@@ -71,14 +71,22 @@ OTLP gateway, and `APP_ENV` sets the environment label.
 | `service.name`                | `studiq-staging` (set `OTEL_SERVICE_NAME` in the Vercel project) |
 | `deployment.environment.name` | `staging` (from `APP_ENV=staging`)                               |
 
+The trace resource carries `cloud.provider=vercel` on every runtime, including
+the local server. `@vercel/otel` sets it; it is a known cosmetic attribute from
+the wrapper, not a statement that the local run is on Vercel.
+
 The Vercel project needs `OTEL_EXPORTER_OTLP_ENDPOINT`,
 `OTEL_EXPORTER_OTLP_HEADERS` (the instance token, base64-encoded) and
 `OTEL_SERVICE_NAME`. Keep the token in the host secret store. Never paste it into
 a document or a shell log.
 
-Query a deployed request:
+Query a deployed request that runs through `withAuth`. An unauthenticated
+`GET /api/v1/flashcards` is a good probe: it returns `401`, carries the header
+and emits a WARN log.
 
-1. Read the `x-trace-id` response header. Every API response carries it.
+1. Read the `x-trace-id` response header. `withAuth` and `withPublicTracing`
+   attach it; a route that uses neither, such as `/api/v1/health`, returns no
+   header and emits no log.
 2. In Grafana Cloud, open **Explore → Tempo** and run
    `{ resource.service.name = "studiq-staging" && resource."deployment.environment.name" = "staging" }`.
    Open the trace that matches the request.
@@ -203,8 +211,9 @@ bun run env:observability   # MCP auth state and token path
 - **You do not own it** (a worktree/agent session): stop, report `BLOCKED/env`
   with both outputs, and ask the coordinator/operator to start it. Never start
   or stop a stack you do not own.
-- A response with no `x-trace-id`, or empty Tempo/Loki while the app answers, is
-  an environment fault, not a product bug. Do not invent an id to fill the gap.
+- An authenticated response with no `x-trace-id`, or empty Tempo/Loki while the
+  app answers, is an environment fault, not a product bug. Do not invent an id
+  to fill the gap.
 - **Traces in Tempo but Loki empty:** check that the app posts `/v1/logs` to the
   collector, and that `packages/server/src/lib/log.ts` imports `logs` from
   `@opentelemetry/api` (the registry `NodeSDK` registers), not `@opentelemetry/api-logs`.
@@ -218,7 +227,7 @@ network log.
 
 ### 2. Read `x-trace-id` from the failed response
 
-Every API response carries the header:
+Every response from `withAuth` or `withPublicTracing` carries the header:
 
 ```
 x-trace-id: 4f1c9c2a9f7d4a0e8b3c1d2e3f4a5b6c

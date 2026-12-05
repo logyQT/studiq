@@ -64,12 +64,16 @@ service name.
   metrics and synthetic checks are a later slice.
 - `@vercel/otel` owns the trace exporter, so the protocol follows its default
   (`http/protobuf`). `OTEL_EXPORTER_OTLP_PROTOCOL` still overrides it.
+- `@vercel/otel` always sets `cloud.provider=vercel`, including on the local
+  server. It is a known cosmetic attribute from the wrapper, not a statement
+  that the local run is on Vercel. Do not replace it with a fake value.
 - The managed backend needs a secret. `OTEL_EXPORTER_OTLP_HEADERS` is marked
   sensitive and optional in `.env.schema`; the value lives in the host's secret
   store.
-- The log flush costs one `forceFlush` per emitted record inside a request. A
-  request that logs many records pays for each one. This is the price of not
-  losing records after the response.
+- The log flush costs one serialised flush chain per invocation: the first
+  record starts a flush, and each later record waits for the previous flush and
+  starts another. A request that logs many records pays for that chain. This is
+  the price of not losing records after the response.
 
 ## Rollback
 
