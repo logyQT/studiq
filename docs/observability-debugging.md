@@ -60,6 +60,45 @@ an explicit value in `.env.local` wins. Make sure `OTEL_SDK_DISABLED` is **not**
 `true` when you want telemetry. See the
 [plan doc](./plans/archive/prometheus-metrics-monitoring.md).
 
+## Staging and production
+
+Staging and production send the same OTLP to Grafana Cloud (EU region). No
+local stack takes part: the two application variables point at the Grafana Cloud
+OTLP gateway, and `APP_ENV` sets the environment label.
+
+| Signal                        | Staging label                                                    |
+| ----------------------------- | ---------------------------------------------------------------- |
+| `service.name`                | `studiq-staging` (set `OTEL_SERVICE_NAME` in the Vercel project) |
+| `deployment.environment.name` | `staging` (from `APP_ENV=staging`)                               |
+
+The Vercel project needs `OTEL_EXPORTER_OTLP_ENDPOINT`,
+`OTEL_EXPORTER_OTLP_HEADERS` (the instance token, base64-encoded) and
+`OTEL_SERVICE_NAME`. Keep the token in the host secret store. Never paste it into
+a document or a shell log.
+
+Query a deployed request:
+
+1. Read the `x-trace-id` response header. Every API response carries it.
+2. In Grafana Cloud, open **Explore → Tempo** and run
+   `{ resource.service.name = "studiq-staging" && resource."deployment.environment.name" = "staging" }`.
+   Open the trace that matches the request.
+3. Open **Explore → Loki** and run `{ service_name = "studiq-staging" } | trace_id = "<trace id>"`.
+   The OTLP receiver stores `trace_id` as structured metadata, so the filter
+   finds the matching log line without a full scan.
+
+A serverless instance flushes the trace and the log batch inside each request.
+If a request is missing, check these in order:
+
+- The response header is present. Without it, the request failed before
+  `withAuth` started a span (for example at the proxy or the platform).
+- Grafana Cloud answers `401` on ingest. The authorisation header is wrong or
+  missing.
+- Traces arrive with no log line. The log batch did not flush: check that the
+  runtime sets `VERCEL_ENV` and that the instance did not time out.
+- No `studiq_*` app metric arrives. This is expected: a serverless runtime
+  registers no meter provider, because per-instance counters reset on a cold
+  start. Platform metrics and synthetic checks follow in a later slice.
+
 ## The Grafana MCP is ready to use
 
 The MCP server is declared in [`opencode.jsonc`](../opencode.jsonc). Its
