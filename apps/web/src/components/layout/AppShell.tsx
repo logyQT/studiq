@@ -4,23 +4,32 @@ import { Separator, SidebarInset, SidebarProvider, SidebarTrigger } from '@studi
 import type React from 'react';
 import { AppSidebar } from '@/components/app-sidebar';
 import { AppSearch } from '@/components/layout/app-search';
+import { AreaGate } from '@/components/layout/area-gate';
 import { DashboardBreadcrumbs } from '@/components/layout/DashboardBreadcrumbs';
 import { GlobalShortcuts, ShortcutsButton } from '@/components/layout/global-shortcuts';
 import { NotificationBell } from '@/components/layout/notification-bell';
 import { BreadcrumbProvider } from '@/components/providers/BreadcrumbProvider';
+import type { DashboardArea } from '@/lib/dashboard-home';
 import { cn } from '@/lib/utils';
 
-export function DashboardLayout({
+/**
+ * The one dashboard shell. It receives the active area instead of reading the
+ * pathname, so each area layout states its area once and the sidebar renders from
+ * the one manifest. `/app` is ungated; `/manage` and `/edu` keep the org gate.
+ */
+export function AppShell({
+  area,
   children,
   fullWidth = false,
 }: {
+  area: DashboardArea;
   children: React.ReactNode;
   fullWidth?: boolean;
 }) {
   return (
     <BreadcrumbProvider>
       <SidebarProvider style={{ maxHeight: '100dvh' }}>
-        <AppSidebar />
+        <AppSidebar area={area} />
         <SidebarInset className="bg-paper-grain">
           <header className="print:hidden flex h-14 shrink-0 items-center gap-2 border-b transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
             <div className="flex items-center gap-2 px-4">
@@ -47,7 +56,7 @@ export function DashboardLayout({
                 fullWidth ? 'flex flex-col' : 'p-content',
               )}
             >
-              {children}
+              {area === '/app' ? children : <AreaGate area={area}>{children}</AreaGate>}
             </main>
           </div>
         </SidebarInset>

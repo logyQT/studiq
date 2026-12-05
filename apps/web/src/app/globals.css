@@ -331,7 +331,7 @@
 }
 
 /* The paper surface of the shells: one lighting ramp, the grain and the dither,
-   all behind type. The marketing shells and the product shell (`DashboardLayout`)
+   all behind type. The marketing shells and the product shell (`AppShell`)
    both carry it.
    The lighting is one `to bottom right` linear gradient rather than two pools.
    Its iso-lines are straight, so no stop can curve into a band, and the ramp is

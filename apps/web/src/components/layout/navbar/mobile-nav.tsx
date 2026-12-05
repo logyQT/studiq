@@ -21,10 +21,13 @@ import {
 import { CtaButton } from '@/components/marketing/ui/cta-button';
 import { LanguageSwitcher } from '@/components/shared/language-switcher/language-switcher';
 import { ThemeSwitch } from '@/components/shared/theme-switch/theme-switch';
+import type { NavId } from '@/lib/nav-manifest';
 import { cn } from '@/lib/utils';
 import { usePanelChrome } from '@/components/layout/navbar/use-panel-chrome';
 
 interface MobileNavItem {
+  /** The manifest id of a dashboard link; absent for a public one. */
+  id?: NavId;
   /** Already translated: the menu's destinations span three i18n namespaces. */
   label: string;
   href: string;
@@ -144,12 +147,13 @@ export function MobileNav({
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1"
         >
           <ul className={PANEL_LIST}>
-            {items.map(({ label, href }) => {
+            {items.map(({ id, label, href }) => {
               const active = isActive(href);
               return (
                 <li key={href}>
                   <Link
                     href={href}
+                    data-nav-id={id}
                     onClick={close}
                     aria-current={isCurrent(href) ? 'page' : undefined}
                     className={cn(PANEL_ROW, active && 'bg-accent')}

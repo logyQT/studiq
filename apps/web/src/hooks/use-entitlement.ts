@@ -10,7 +10,7 @@ import { useEntitlements } from '@/hooks/use-entitlements';
  */
 export function useEntitlement() {
   const { data } = useEntitlements();
-  // `string` keeps the checker assignable to the nav gates' `(feature: string)`
+  // `string` keeps the checker assignable to the nav gates' `(key: string)`
   // contract; the payload itself is the closed `EntitlementKey` union.
   const enabledEntitlements: readonly string[] | undefined = data?.entitlements;
 
