@@ -40,9 +40,9 @@ export function AppSidebar({
     <Sidebar collapsible="icon" {...props}>
       <SidebarHeader>
         <OrgSwitcher />
+        <AreaSwitcher currentArea={area} />
       </SidebarHeader>
       <SidebarContent>
-        <AreaSwitcher currentArea={area} />
         {groups.map((group) => (
           <NavMain key={group.label} items={group.items} label={group.label} activeId={activeId} />
         ))}
