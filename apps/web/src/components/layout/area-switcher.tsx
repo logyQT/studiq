@@ -27,8 +27,8 @@ const AREA_LABEL_KEYS = {
 /**
  * The way out of an area the landing did not choose. It reads the same
  * `/me/permissions` map as the nav gates, so `/manage` and `/edu` appear only
- * when `hasAreaAccess` admits them; `/app` always does. One compact row, and
- * nothing at all for a caller with no other area to reach.
+ * when the landing's own identity keys are held; `/app` always does. One compact
+ * row, and nothing at all for a caller with no other shell to reach.
  *
  * The existing sidebar primitives keep the collapsed icon mode working: the
  * tooltip carries the label and the text span stays in the DOM as the link's
