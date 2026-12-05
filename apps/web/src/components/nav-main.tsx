@@ -17,6 +17,7 @@ import { ChevronRight, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { useNavPrefetch } from '@/hooks/use-nav-prefetch';
 export type NavItem = {
   titleKey: string;
   href: string;
@@ -44,6 +45,9 @@ export function NavMain({
 }) {
   const pathname = usePathname();
   const t = useTranslations('DashboardLayout');
+  // Both the pointer entering a link and the keyboard focus landing on it mean
+  // the destination is likely next: warm its data before the click.
+  const prefetch = useNavPrefetch();
 
   return (
     <SidebarGroup>
@@ -83,7 +87,11 @@ export function NavMain({
                               isActive={isChildActive}
                               className="data-[active=true]:bg-[var(--brand-accent-sidebar)]"
                             >
-                              <Link href={child.href}>
+                              <Link
+                                href={child.href}
+                                onMouseEnter={() => prefetch(child.href)}
+                                onFocus={() => prefetch(child.href)}
+                              >
                                 <span>{t(child.titleKey)}</span>
                               </Link>
                             </SidebarMenuSubButton>
@@ -106,7 +114,11 @@ export function NavMain({
                 tooltip={t(item.titleKey)}
                 className="data-[active=true]:bg-[var(--brand-accent-sidebar)]"
               >
-                <Link href={item.href}>
+                <Link
+                  href={item.href}
+                  onMouseEnter={() => prefetch(item.href)}
+                  onFocus={() => prefetch(item.href)}
+                >
                   {item.icon && <item.icon />}
                   <span className="flex-1">{t(item.titleKey)}</span>
                   {!!item.badge && (
