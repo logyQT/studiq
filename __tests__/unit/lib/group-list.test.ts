@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { filterGroups, type GroupListRow, sortGroups } from '@/lib/group-list';
+import {
+  filterGroups,
+  GROUP_TEXT_CELL_CLASSES,
+  GROUP_TEXT_CLASSES,
+  type GroupListRow,
+  sortGroups,
+} from '@/lib/group-list';
 
 function row(
   name: string,
@@ -16,6 +22,20 @@ const rows: GroupListRow[] = [
   row('Chemia', null, 10, 3),
   row('Historia', 'Europa nowożytna', 12, 1),
 ];
+
+describe('group text presentation', () => {
+  it('wraps the name and description inside the card instead of widening the table', () => {
+    // The table sizes its free-text column from content. `wrap-anywhere` is the
+    // one wrap mode that also shrinks min-content, so a lone 65-character token
+    // cannot push the page past the viewport; `line-clamp-2` caps the row height.
+    expect(GROUP_TEXT_CLASSES).toContain('wrap-anywhere');
+    expect(GROUP_TEXT_CLASSES).toContain('line-clamp-2');
+  });
+
+  it('overrides the shared cell no-wrap declaration', () => {
+    expect(GROUP_TEXT_CELL_CLASSES).toBe('whitespace-normal');
+  });
+});
 
 describe('filterGroups', () => {
   it('matches the name case-insensitively and ignores surrounding whitespace', () => {

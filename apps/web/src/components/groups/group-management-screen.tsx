@@ -45,7 +45,14 @@ import {
   type GroupMemberRole,
   toGroupMemberOptions,
 } from '@/lib/group-role';
-import { filterGroups, type GroupSortKey, type GroupSortOrder, sortGroups } from '@/lib/group-list';
+import {
+  filterGroups,
+  GROUP_TEXT_CELL_CLASSES,
+  GROUP_TEXT_CLASSES,
+  type GroupSortKey,
+  type GroupSortOrder,
+  sortGroups,
+} from '@/lib/group-list';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { SrLabel } from '@/components/shared/sr-label';
 import { EmptyState, ErrorState, NoResultsState } from '@/components/shared/empty-state';
@@ -140,6 +147,8 @@ export function GroupManagementScreen({ t }: GroupManagementScreenProps) {
     <div className="space-y-6">
       <h1 className="text-3xl font-bold tracking-tight">{t('title')}</h1>
 
+      {/* The toolbar holds this page's only search and its only create action,
+          so it stays on small screens; the shared default hides both below `sm`. */}
       <PageToolbar
         alwaysVisible
         search={{
@@ -200,29 +209,36 @@ export function GroupManagementScreen({ t }: GroupManagementScreenProps) {
             {t('title')}
           </CardTitle>
           {!loadError && (
-            <span className="text-sm text-muted-foreground">
+            <span className="text-sm text-muted-foreground" aria-live="polite">
               {t('count', { count: visible.length })}
             </span>
           )}
         </CardHeader>
         <CardContent>
-          <Table>
+          <Table className="table-fixed min-w-[40rem]">
             <TableHeader>
               <TableRow>
                 <TableHead>{t('col_name')}</TableHead>
-                <TableHead className="text-center">{t('col_members')}</TableHead>
-                <TableHead className="text-center">{t('col_teachers')}</TableHead>
-                <TableHead className="text-right">{t('col_actions')}</TableHead>
+                <TableHead className="w-24 text-center">{t('col_members')}</TableHead>
+                <TableHead className="w-24 text-center">{t('col_teachers')}</TableHead>
+                <TableHead className="w-48 text-right">{t('col_actions')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {visible.map((group) => (
                 <TableRow key={group.id}>
-                  <TableCell>
-                    <div>
-                      <p className="font-medium">{group.name}</p>
+                  <TableCell className={GROUP_TEXT_CELL_CLASSES}>
+                    <div className="min-w-0">
+                      <p className={`font-medium ${GROUP_TEXT_CLASSES}`} title={group.name}>
+                        {group.name}
+                      </p>
                       {group.description && (
-                        <p className="text-xs text-muted-foreground">{group.description}</p>
+                        <p
+                          className={`text-xs text-muted-foreground ${GROUP_TEXT_CLASSES}`}
+                          title={group.description}
+                        >
+                          {group.description}
+                        </p>
                       )}
                     </div>
                   </TableCell>

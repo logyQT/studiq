@@ -11,6 +11,19 @@ export interface GroupListRow {
   teacherCount: number;
 }
 
+/**
+ * The groups table sizes its free-text column from content. Without a wrap rule
+ * its min-content width is the longest unbroken run — a 158-character
+ * description, a 65-character token — and that width travels up the shell's flex
+ * chain, widening the page and pushing the toolbar's create action off-screen.
+ * `wrap-anywhere` lets the browser break inside a word (so min-content is one
+ * character, not one word) and `line-clamp-2` caps the row height; each cell
+ * carries the full value in its `title`.
+ */
+export const GROUP_TEXT_CLASSES = 'line-clamp-2 wrap-anywhere';
+/** The name/description cells inherit `whitespace-nowrap` from the shared table. */
+export const GROUP_TEXT_CELL_CLASSES = 'whitespace-normal';
+
 /** Case-insensitive compare that keeps accented Polish names in their alphabet. */
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
