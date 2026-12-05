@@ -108,6 +108,15 @@ export const UpdateProfileSchema = registry.register(
   }),
 );
 
+/**
+ * The caller's own account name. `profiles.full_name` is the single source of
+ * truth for it; `null` means the row carries no name yet.
+ */
+export const AccountProfileSchema = z.object({
+  fullName: z.string().nullable(),
+});
+export type AccountProfile = z.infer<typeof AccountProfileSchema>;
+
 export type RegisterInput = z.infer<typeof RegisterSchema>;
 export type LoginInput = z.infer<typeof LoginSchema>;
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;

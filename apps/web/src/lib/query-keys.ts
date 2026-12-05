@@ -167,6 +167,14 @@ export const paymentKeys = {
   all: ['me', 'payments'] as const,
 };
 
+/**
+ * The caller's own account name (`profiles.full_name`). One entry, shared by
+ * every surface that renders the name, so a rename refetches each of them once.
+ */
+export const accountKeys = {
+  profile: ['me', 'profile'] as const,
+};
+
 export const statusKeys = {
   all: ['status'] as const,
   health: ['status', 'health'] as const,

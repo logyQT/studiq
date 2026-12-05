@@ -1,3 +1,4 @@
+import { type RequestContext } from '@studiq/authz';
 import { isRegistrationEnabled } from '@studiq/server/lib/app-env';
 import type { ControllerResponse } from '@studiq/server/lib/controller-response';
 import { controllerResponse } from '@studiq/server/lib/controller-response';
@@ -94,7 +95,17 @@ export class AuthController {
     return controllerResponse.success({ message: 'SUCCESS_PASSWORD_RESET_REQUESTED' });
   }
 
-  async updateProfile(body: unknown): Promise<ControllerResponse> {
+  async getProfile(ctx: RequestContext): Promise<ControllerResponse> {
+    const result = await this.service.getProfile(ctx.userId);
+
+    if (isFailure(result)) {
+      return controllerResponse.error(result.error);
+    }
+
+    return controllerResponse.success(result.data);
+  }
+
+  async updateProfile(body: unknown, ctx: RequestContext): Promise<ControllerResponse> {
     const parsed = UpdateProfileSchema.safeParse(body);
 
     if (!parsed.success) {
@@ -106,7 +117,7 @@ export class AuthController {
       };
     }
 
-    const result = await this.service.updateProfile(parsed.data);
+    const result = await this.service.updateProfile(ctx.userId, parsed.data);
 
     if (isFailure(result)) {
       return controllerResponse.error(result.error);

@@ -1,13 +1,15 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { json } from '#test/helpers/json';
-import { useRealSupabase, mockUser } from '#test/integration/helpers';
+import { useRealSupabase, mockSignedInUser, mockUser } from '#test/integration/helpers';
 import { createTestUser, type TestUserFixture } from '#test/helpers/test-user';
-import { createNextRequest } from '#test/integration/test-utils';
+import { createNextRequest, createTypedServiceClient } from '#test/integration/test-utils';
 import { POST as loginPost } from '@/app/(backend)/api/v1/auth/login/route';
 import { POST as logoutPost } from '@/app/(backend)/api/v1/auth/logout/route';
 import { POST as resetPost } from '@/app/(backend)/api/v1/auth/password/reset/route';
 import { POST as updatePasswordPost } from '@/app/(backend)/api/v1/auth/password/update/route';
+import { PUT as updateProfilePut } from '@/app/(backend)/api/v1/auth/profile/route';
 import { POST as registerPost } from '@/app/(backend)/api/v1/auth/register/route';
+import { GET as myProfileGet } from '@/app/(backend)/api/v1/me/profile/route';
 
 const suiteId = crypto.randomUUID().slice(0, 8);
 
@@ -19,6 +21,17 @@ interface AuthBody {
   issues?: {
     properties: Record<'name' | 'email' | 'password', { errors: string[] }>;
   };
+}
+
+/** A `PUT /api/v1/auth/profile` request, signed-in or not — the caller's session decides. */
+function profilePut(name: string) {
+  return updateProfilePut(
+    createNextRequest('http://localhost/api/v1/auth/profile', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    }),
+  );
 }
 
 // Auth tests: register creates users with Date.now() emails (already unique).
@@ -292,6 +305,62 @@ describe(`Auth Integration`, () => {
 
         expect(profile?.full_name, name).toBe(name);
       }
+    });
+  });
+
+  // #1751: a rename must reach `profiles.full_name` — the name every roster
+  // reads — and stay scoped to the authenticated user.
+  describe('PUT /api/v1/auth/profile', () => {
+    it('writes the caller profile row, keeps the metadata in step and leaves another row unchanged', async () => {
+      const [caller, other] = await Promise.all([
+        createTestUser({ role: 'student', name: 'Old Caller' }),
+        createTestUser({ role: 'student', name: 'Other Student' }),
+      ]);
+      await mockSignedInUser(caller);
+
+      const response = await profilePut('Anna Nowak');
+      expect(response.status, await response.clone().text()).toBe(200);
+
+      const service = createTypedServiceClient();
+      const { data: rows } = await service
+        .from('profiles')
+        .select('id, full_name')
+        .in('id', [caller.id, other.id]);
+      const fullNameById = new Map((rows ?? []).map((row) => [row.id, row.full_name]));
+
+      expect(fullNameById.get(caller.id)).toBe('Anna Nowak');
+      expect(fullNameById.get(other.id), 'another profile row is untouched').toBe('Other Student');
+
+      const { data: updated } = await service.auth.admin.getUserById(caller.id);
+      expect(updated.user?.user_metadata.name, 'the metadata write stays for /auth/me').toBe(
+        'Anna Nowak',
+      );
+    });
+
+    it('returns success for a repeated save and keeps writing only the caller row (AC6)', async () => {
+      const caller = await createTestUser({ role: 'student', name: 'Old Caller' });
+      await mockSignedInUser(caller);
+
+      expect((await profilePut('Same Name')).status).toBe(200);
+      expect((await profilePut('Same Name')).status).toBe(200);
+
+      const { data: profile } = await createTypedServiceClient()
+        .from('profiles')
+        .select('full_name')
+        .eq('id', caller.id)
+        .single();
+      expect(profile?.full_name).toBe('Same Name');
+    });
+
+    it('serves the signed-in name from GET /api/v1/me/profile', async () => {
+      const caller = await createTestUser({ role: 'student', name: 'Anna Nowak' });
+      await mockSignedInUser(caller);
+
+      const response = await myProfileGet(createNextRequest('http://localhost/api/v1/me/profile'));
+      expect(response.status, await response.clone().text()).toBe(200);
+
+      const body = await json<{ data: { fullName: string | null } }>(response);
+      expect(body.data.fullName).toBe('Anna Nowak');
     });
   });
 
