@@ -1,0 +1,2 @@
+# Rendered output. Build it with render.sh; never commit a build made from real data.
+*.pdf
