@@ -30,7 +30,10 @@ export function AppSidebar({
   });
 
   const groups = navSections(area, { permission, entitlement }, reportsUnread?.count);
-  const activeId = activeNavId(pathname);
+  const activeId = activeNavId(
+    pathname,
+    groups.flatMap((group) => group.items),
+  );
 
   return (
     <Sidebar collapsible="icon" {...props}>

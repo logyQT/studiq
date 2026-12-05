@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { t } from '#test/e2e/utils';
-import { HEADER_IDS, NAV_MANIFEST, type NavId } from '@/lib/nav-manifest';
+import { HEADER_IDS, type NavId } from '@/lib/nav-manifest';
 
 const PASSWORD = 'pass';
 
@@ -45,8 +45,6 @@ const MANAGE_IDS: readonly NavId[] = [
   'manage.settings',
 ];
 
-const KNOWN_IDS: ReadonlySet<string> = new Set(NAV_MANIFEST.map((entry) => entry.id));
-
 async function loginAs(page: Page, email: string) {
   await page.goto('/login');
   await page.getByLabel(t('LoginPage.email_label')).fill(email);
@@ -70,7 +68,6 @@ async function expectSidebarIds(page: Page, ids: readonly NavId[]) {
   await expect(page.locator('[data-slot="sidebar"] a[data-nav-id]')).toHaveCount(ids.length);
   const rendered = await sidebarIds(page);
   expect(rendered).toEqual([...ids]);
-  for (const id of rendered) expect(KNOWN_IDS.has(id), id).toBe(true);
 }
 
 test.describe('nav manifest ids', () => {

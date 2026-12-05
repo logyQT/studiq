@@ -418,7 +418,10 @@ export interface NavGates {
  */
 export function canSeeItem(entry: NavEntry, gates: NavGates): boolean {
   const permissions = entry.requires.permission;
-  if (permissions && permissions.length > 0 && !permissions.some(gates.permission)) {
+  // Call the gate per key: a direct `some(gates.permission)` passes the element
+  // index as the checker's `resource`, so keys after the first fail a scoped
+  // check.
+  if (permissions && permissions.length > 0 && !permissions.some((key) => gates.permission(key))) {
     return false;
   }
   const entitlement = entry.requires.entitlement;
@@ -456,10 +459,14 @@ export function navSections(
   }));
 }
 
-/** The id of the entry the pathname is under (longest route prefix), or null. */
-export function activeNavId(pathname: string): NavId | null {
+/**
+ * The id of the visible entry the pathname is under (longest route prefix), or
+ * null. It scans only the rendered entries, so a page whose own entry is hidden
+ * leaves the area root active, as the base sidebar did.
+ */
+export function activeNavId(pathname: string, items: readonly NavEntry[]): NavId | null {
   let best: NavEntry | null = null;
-  for (const entry of NAV_MANIFEST) {
+  for (const entry of items) {
     const matches = pathname === entry.route || pathname.startsWith(`${entry.route}/`);
     if (matches && (!best || entry.route.length > best.route.length)) best = entry;
   }

@@ -262,6 +262,16 @@ const PERSONAS: readonly Persona[] = [
     manage: ['manage.overview', 'manage.members', 'manage.groups'],
   },
   {
+    // The QA repro: a seeded org member holds `group.read` at `group` scope and
+    // no `group.manage`, so `manage.groups` must show from the second key alone.
+    name: 'org member holding only group.read',
+    permissions: { 'group.read': 'group' },
+    entitlements: [],
+    app: APP_ALL,
+    edu: ['edu.overview', 'edu.reports', 'edu.groups'],
+    manage: ['manage.overview', 'manage.groups'],
+  },
+  {
     name: 'custom role holding only org.member.manage',
     permissions: { 'org.member.manage': 'organization' },
     entitlements: [],
@@ -377,6 +387,26 @@ describe('the visibility rule', () => {
     expect(idsOf('/manage', allowNone)).not.toContain('manage.members');
   });
 
+  it('passes each declared key to the gate, never the array index', () => {
+    const entry = pickNav(['manage.members'])[0];
+    const keys = entry.requires.permission ?? [];
+    const second = keys[1];
+    const calls: unknown[][] = [];
+    const gates: NavGates = {
+      permission: (...args: unknown[]) => {
+        calls.push(args);
+        return args[0] === second;
+      },
+      entitlement: () => true,
+    };
+
+    expect(canSeeItem(entry, gates), 'the second key alone shows the entry').toBe(true);
+    for (const args of calls) {
+      expect(args, 'the gate receives the key only').toHaveLength(1);
+    }
+    expect(calls.map((args) => args[0])).toContain(second);
+  });
+
   it('requires both the entitlement and one permission when both are declared', () => {
     const ai = pickNav(['edu.ai'])[0];
     const both: NavEntry = {
@@ -483,11 +513,38 @@ describe('the id namespaces', () => {
   });
 });
 
+describe('the permission scopes', () => {
+  it('shows a group entry at own, group and organization scope', () => {
+    for (const scope of ['own', 'group', 'organization'] as const) {
+      const gates: NavGates = {
+        permission: (key) => permissionScope({ 'group.read': scope }, key) !== null,
+        entitlement: () => false,
+      };
+      expect(idsOf('/edu', gates), scope).toContain('edu.groups');
+    }
+    expect(idsOf('/edu', allowNone)).not.toContain('edu.groups');
+  });
+});
+
 describe('the active entry', () => {
-  it('matches the longest route prefix', () => {
-    expect(activeNavId('/app/stats/content')).toBe('app.stats.content');
-    expect(activeNavId('/manage/reports/123')).toBe('manage.reports');
-    expect(activeNavId('/edu')).toBe('edu.overview');
-    expect(activeNavId('/marketing')).toBeNull();
+  it('matches the longest route prefix among the visible entries', () => {
+    expect(activeNavId('/app/stats/content', visibleNavItems('/app', allowAll))).toBe(
+      'app.stats.content',
+    );
+    expect(activeNavId('/manage/reports/123', visibleNavItems('/manage', allowAll))).toBe(
+      'manage.reports',
+    );
+    expect(activeNavId('/edu', visibleNavItems('/edu', allowAll))).toBe('edu.overview');
+    expect(activeNavId('/marketing', visibleNavItems('/app', allowAll))).toBeNull();
+  });
+
+  it('leaves the area root active when the page entry is hidden', () => {
+    const gates: NavGates = {
+      permission: (key) => key === 'group.read',
+      entitlement: () => false,
+    };
+    const items = visibleNavItems('/manage', gates);
+    expect(items.map((entry) => entry.id)).toEqual(['manage.overview', 'manage.groups']);
+    expect(activeNavId('/manage/members', items)).toBe('manage.overview');
   });
 });
