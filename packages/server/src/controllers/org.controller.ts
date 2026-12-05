@@ -43,7 +43,7 @@ export class OrgController {
       return controllerResponse.error(result.error);
     }
 
-    return controllerResponse.success({ orgId: parsed.data.orgId });
+    return controllerResponse.success({ orgId: result.data.organization_id });
   }
 }
 export const orgController = wrapService(new OrgController(orgService), 'org.controller');

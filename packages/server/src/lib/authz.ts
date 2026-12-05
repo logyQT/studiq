@@ -12,6 +12,7 @@ import {
   resolveStoredScope,
 } from '@studiq/authz';
 import { AppError } from '@studiq/server/lib/errors';
+import { sameOrgId } from '@studiq/server/lib/org-id';
 import { createClient } from '@studiq/server/lib/supabase/server';
 
 export type { PermissionKey, PermissionScope, ResourceAccess };
@@ -157,7 +158,7 @@ export async function can(
 
   switch (scope) {
     case 'organization':
-      return ctx.activeOrgId != null && resource.organization_id === ctx.activeOrgId;
+      return ctx.activeOrgId != null && sameOrgId(resource.organization_id, ctx.activeOrgId);
     case 'own':
       return resource.created_by === ctx.userId;
     case 'group': {
@@ -347,7 +348,7 @@ export function canGroup(
   permission: string,
   group: { id: string; organization_id: string; created_by?: string | null },
 ): boolean {
-  return group.organization_id === ctx.activeOrgId
+  return sameOrgId(group.organization_id, ctx.activeOrgId)
     ? resolveGroupScope(ctx, permission, group.id, { created_by: group.created_by ?? null })
     : false;
 }

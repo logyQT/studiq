@@ -697,6 +697,36 @@ describe('authz (unified lib)', () => {
       ).toBe(false);
     });
 
+    // #1759: PostgREST returns uuids in lowercase while the `active_org_id`
+    // cookie is stored verbatim, so the same organization can reach this
+    // comparison in two spellings.
+    it('matches the group org under any hex case through canGroup', () => {
+      const ctx: RequestContext = {
+        ...roleCtx('group.manage', 'organization'),
+        activeOrgId: '00000000-0000-4000-8000-00000000000E',
+      };
+      expect(
+        canGroup(ctx, 'group.manage', groupRow('g-same', '00000000-0000-4000-8000-00000000000e')),
+      ).toBe(true);
+    });
+
+    it('refuses a different uuid in either case through canGroup', () => {
+      const upperCtx: RequestContext = {
+        ...roleCtx('group.manage', 'organization'),
+        activeOrgId: '00000000-0000-4000-8000-00000000000E',
+      };
+      const lowerCtx: RequestContext = {
+        ...roleCtx('group.manage', 'organization'),
+        activeOrgId: '00000000-0000-4000-8000-00000000000e',
+      };
+      expect(
+        canGroup(upperCtx, 'group.manage', groupRow('g-a', '00000000-0000-4000-8000-00000000000a')),
+      ).toBe(false);
+      expect(
+        canGroup(lowerCtx, 'group.manage', groupRow('g-a', '00000000-0000-4000-8000-00000000000A')),
+      ).toBe(false);
+    });
+
     it('resolves for a teacher of the group through requireGroupPermission', () => {
       expect(() =>
         requireGroupPermission(

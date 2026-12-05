@@ -2,6 +2,7 @@ import type { RequestContext } from '@studiq/authz';
 import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
 import { recordExposure } from '@studiq/server/lib/exposure-ledger';
 import { wrapService } from '@studiq/server/lib/observability';
+import { sameOrgId } from '@studiq/server/lib/org-id';
 import { applyAccessFilter } from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
 import {
@@ -402,7 +403,7 @@ export class QuestionService {
     if (!question) return failure('NOT_FOUND');
     // A question of another org is indistinguishable from a missing one (ADR-0015 §7.1);
     // a personal question (organization_id NULL) stays reachable for its author.
-    if (question.organization_id && question.organization_id !== ctx.activeOrgId) {
+    if (question.organization_id && !sameOrgId(question.organization_id, ctx.activeOrgId)) {
       return failure('NOT_FOUND');
     }
     if (!canReadQuestionKey(ctx, question)) return failure('FORBIDDEN');
@@ -602,7 +603,10 @@ export class QuestionService {
       .maybeSingle();
     if (error) return toDbFailure(error);
     // A question of another organisation is indistinguishable from a missing one (ADR-0015 §7.1).
-    if (!source || (source.organization_id && source.organization_id !== ctx.activeOrgId)) {
+    if (
+      !source ||
+      (source.organization_id && !sameOrgId(source.organization_id, ctx.activeOrgId))
+    ) {
       return failure('NOT_FOUND');
     }
     if (!canReadQuestionKey(ctx, source)) return failure('FORBIDDEN');

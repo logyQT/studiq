@@ -1,3 +1,4 @@
+import { normalizeOrgId } from '@studiq/server/lib/org-id';
 import type { NextResponse } from 'next/server';
 
 export const ACTIVE_ORG_COOKIE = 'active_org_id';
@@ -24,7 +25,9 @@ const ACTIVE_ORG_COOKIE_FLAGS = {
 };
 
 export function setActiveOrgCookie(res: NextResponse, orgId: string): NextResponse {
-  res.cookies.set(ACTIVE_ORG_COOKIE, orgId, {
+  // Write the canonical spelling so a fresh cookie matches every row it will be
+  // compared with, whatever the caller posted (#1759).
+  res.cookies.set(ACTIVE_ORG_COOKIE, normalizeOrgId(orgId), {
     ...ACTIVE_ORG_COOKIE_FLAGS,
     maxAge: ONE_YEAR_IN_SECONDS,
   });

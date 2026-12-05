@@ -1,5 +1,6 @@
 import { Permission, type RequestContext } from '@studiq/authz';
 import { wrapService } from '@studiq/server/lib/observability';
+import { sameOrgId } from '@studiq/server/lib/org-id';
 import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
@@ -72,7 +73,7 @@ export class OrgService {
           orgRoleName: roleName,
           orgRoleDisplayName: orgRole?.display_name ?? roleName,
           orgRoleId: m.org_role_id,
-          isActive: m.organization_id === ctx.activeOrgId,
+          isActive: sameOrgId(m.organization_id, ctx.activeOrgId),
           logo_url: org?.logo_url ?? null,
           brand_color: org?.brand_color ?? null,
           canBill: dbRows(orgRole?.org_role_permissions).some(
