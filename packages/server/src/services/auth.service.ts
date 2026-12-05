@@ -3,7 +3,14 @@ import { warn } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
-import type { LoginInput, RegisterInput, User } from '@studiq/server/models/auth.model';
+import { createServiceClient } from '@studiq/server/lib/supabase/service';
+import { toDbFailure } from '@studiq/server/lib/supabase-errors';
+import type {
+  AccountProfile,
+  LoginInput,
+  RegisterInput,
+  User,
+} from '@studiq/server/models/auth.model';
 import {
   // Aliased: the constructor parameter below shadows the barrel name, and a
   // self-referencing default would be a TDZ error at module init.
@@ -37,6 +44,10 @@ export class AuthService {
   constructor(
     private clientFactory: () => Promise<SupabaseClient<Database>>,
     private invitationService: InvitationService = defaultInvitationService,
+    // `authenticated` has no UPDATE grant on `profiles` (20261022000001), so the
+    // account-name write runs on the service-role client and scopes itself by
+    // the authenticated user id.
+    private createAdminClient: () => SupabaseClient<Database> = createServiceClient,
   ) {}
 
   async register(
@@ -178,7 +189,39 @@ export class AuthService {
     return success(undefined);
   }
 
-  async updateProfile(data: { name: string }): Promise<ServiceResult<User, 'BAD_REQUEST'>> {
+  /**
+   * The caller's own account name, read from `profiles.full_name`. The row is
+   * visible under the "Own or same-org profile read" policy, so this stays on
+   * the user-scoped client.
+   */
+  async getProfile(userId: string): Promise<ServiceResult<AccountProfile>> {
+    const supabase = await this.clientFactory();
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('full_name')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (error) return toDbFailure(error);
+
+    return success({ fullName: data?.full_name ?? null });
+  }
+
+  /**
+   * Save the account name. `profiles.full_name` is the name every roster reads,
+   * so its write runs first and its failure fails the save. The GoTrue metadata
+   * write keeps `user_metadata.name` in step but does not decide the result: the
+   * profile row is the source of truth (#1751).
+   */
+  async updateProfile(userId: string, data: { name: string }): Promise<ServiceResult<User | null>> {
+    const { error: profileError } = await this.createAdminClient()
+      .from('profiles')
+      .update({ full_name: data.name })
+      .eq('id', userId);
+
+    if (profileError) return toDbFailure(profileError);
+
     const supabase = await this.clientFactory();
 
     const { data: updatedUser, error } = await supabase.auth.updateUser({
@@ -186,10 +229,16 @@ export class AuthService {
     });
 
     if (error) {
-      return failure('BAD_REQUEST');
+      warn('Profile name saved, auth metadata write failed', {
+        'user.id': userId,
+        'error.code': error.code ?? 'unknown',
+      });
+
+      const { data: current } = await supabase.auth.getUser();
+      return success(current.user);
     }
 
-    return success(updatedUser.user as User);
+    return success(updatedUser.user);
   }
 
   async updatePassword(data: {

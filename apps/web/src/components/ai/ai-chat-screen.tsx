@@ -22,6 +22,7 @@ import { UsageBadge } from '@/components/ai/usage-badge';
 import { useAuth } from '@/components/providers/AuthProvider';
 
 import { ScrollBackToBar } from '@/components/shared/scroll-back-to-bar';
+import { useAccountName } from '@/hooks/use-account-name';
 import { useAiChat } from '@/hooks/use-ai-chat';
 import { useApiQuery } from '@/hooks/use-api';
 import { useEntitlement } from '@/hooks/use-entitlement';
@@ -72,6 +73,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
     retry,
   } = useAiChat({ enabled: canChat });
   const { user } = useAuth();
+  const accountName = useAccountName();
   const router = useRouter();
   const pathname = usePathname();
   const permission = usePermission();
@@ -118,9 +120,8 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
     [deck, canSaveToDeck],
   );
 
-  // `user_metadata` is an untyped Supabase map; `name` must be narrowed.
-  const rawName: unknown = user?.user_metadata.name;
-  const userName = typeof rawName === 'string' ? greetingName(rawName) : user?.email?.split('@')[0];
+  // `profiles.full_name` is the account name (the greeting drops its last word).
+  const userName = greetingName(accountName);
 
   // The URL is the single source of truth for the target, so a same-route
   // replace keeps the chat state and restores correctly on back/forward.

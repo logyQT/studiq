@@ -26,6 +26,7 @@ import {
   handleUserMenuTab,
 } from '@/components/layout/user-menu-content';
 import { useAuth } from '@/components/providers/AuthProvider';
+import { useAccountName } from '@/hooks/use-account-name';
 import { useBranding } from '@/hooks/use-branding';
 import { cn } from '@/lib/utils';
 
@@ -91,6 +92,7 @@ export function Navbar() {
   const tFooter = useTranslations('Footer');
   const tDash = useTranslations('DashboardLayout');
   const { user, isLoading } = useAuth();
+  const accountName = useAccountName();
   const pathname = usePathname();
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -146,11 +148,10 @@ export function Navbar() {
     };
   }, []);
 
-  // `user_metadata` / `app_metadata` are untyped Supabase maps; narrow before use.
+  // `app_metadata` is an untyped Supabase map; narrow before use.
   const rawAccountType: unknown = user?.app_metadata.account_type;
   const accountType = typeof rawAccountType === 'string' ? rawAccountType : undefined;
-  const rawName: unknown = user?.user_metadata.name;
-  const userName = typeof rawName === 'string' ? rawName : undefined;
+  const userName = accountName || undefined;
 
   const navLinks: NavLink[] = (() => {
     switch (accountType) {

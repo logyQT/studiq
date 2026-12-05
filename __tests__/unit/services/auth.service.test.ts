@@ -16,6 +16,36 @@ function stubInvitationService() {
 
 const now = () => Math.floor(Date.now() / 1000);
 
+type WriteError = { code: string; message: string };
+
+/**
+ * The `update({…}).eq(…)` builder of the service-role client. Awaiting the
+ * chain destructures its result, so the builder carries the `error` it resolves.
+ */
+function updateBuilder(error: WriteError | null = null) {
+  const update = vi.fn();
+  const eq = vi.fn();
+  const builder = { update, eq, error };
+  update.mockReturnValue(builder);
+  eq.mockReturnValue(builder);
+  return { builder, update, eq };
+}
+
+/** The `select(…).eq(…).maybeSingle()` builder of the user-scoped client. */
+function profileReader(
+  row: { full_name: string | null } | null,
+  error: { code: string; message: string } | null = null,
+) {
+  const select = vi.fn();
+  const eq = vi.fn();
+  const maybeSingle = vi.fn().mockResolvedValue({ data: row, error });
+  const builder: Record<string, unknown> = {};
+  builder.select = select.mockReturnValue(builder);
+  builder.eq = eq.mockReturnValue(builder);
+  builder.maybeSingle = maybeSingle;
+  return { builder, select, eq, maybeSingle };
+}
+
 describe('AuthService', () => {
   // `signUp` carries its argument type so the metadata assertions stay typed.
   let mock: ReturnType<typeof mockSupabaseClient> & {
@@ -529,6 +559,125 @@ describe('AuthService', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('BAD_REQUEST');
+    });
+  });
+
+  // #1751: profiles.full_name is the account name every roster reads, so the save
+  // must write it for the authenticated id — never the metadata write alone.
+  describe('updateProfile', () => {
+    let admin: ReturnType<typeof mockSupabaseClient>;
+
+    beforeEach(() => {
+      admin = mockSupabaseClient();
+      service = new AuthService(
+        () => Promise.resolve(mock),
+        undefined,
+        () => admin,
+      );
+    });
+
+    it('writes the profile row for the caller and keeps the metadata in step', async () => {
+      const profile = updateBuilder();
+      admin.from.mockReturnValueOnce(profile.builder);
+      mock.auth.updateUser.mockResolvedValueOnce({
+        data: { user: { id: 'user-1' } },
+        error: null,
+      });
+
+      const result = await service.updateProfile('user-1', { name: 'Anna Nowak' });
+
+      expect(result).toEqual(success({ id: 'user-1' }));
+      expect(admin.from).toHaveBeenCalledWith('profiles');
+      expect(profile.update).toHaveBeenCalledWith({ full_name: 'Anna Nowak' });
+      expect(profile.eq).toHaveBeenCalledWith('id', 'user-1');
+      expect(mock.auth.updateUser).toHaveBeenCalledWith({ data: { name: 'Anna Nowak' } });
+      // The user-scoped client cannot write profiles; the row goes through the admin client.
+      expect(mock.from).not.toHaveBeenCalledWith('profiles');
+    });
+
+    it('scopes a repeated save to the same caller and reports success (AC6)', async () => {
+      const first = updateBuilder();
+      const second = updateBuilder();
+      admin.from.mockReturnValueOnce(first.builder).mockReturnValueOnce(second.builder);
+      mock.auth.updateUser.mockResolvedValue({
+        data: { user: { id: 'user-1' } },
+        error: null,
+      });
+
+      const firstSave = await service.updateProfile('user-1', { name: 'Anna Nowak' });
+      const secondSave = await service.updateProfile('user-1', { name: 'Anna Nowak' });
+
+      expect(firstSave.success).toBe(true);
+      expect(secondSave.success).toBe(true);
+      expect(first.eq).toHaveBeenCalledWith('id', 'user-1');
+      expect(second.eq).toHaveBeenCalledWith('id', 'user-1');
+    });
+
+    it('fails the save and skips the metadata write when the profile row cannot be written', async () => {
+      const profile = updateBuilder({ code: '42501', message: 'permission denied' });
+      admin.from.mockReturnValueOnce(profile.builder);
+
+      const result = await service.updateProfile('user-1', { name: 'Anna Nowak' });
+
+      expect(result).toEqual({ success: false, error: 'FORBIDDEN' });
+      expect(mock.auth.updateUser).not.toHaveBeenCalled();
+    });
+
+    it('reports success when the profile row is written but the metadata write fails', async () => {
+      const profile = updateBuilder();
+      admin.from.mockReturnValueOnce(profile.builder);
+      mock.auth.updateUser.mockResolvedValueOnce({
+        data: { user: null },
+        error: { code: 'unexpected_failure', message: 'GoTrue is down' },
+      });
+      mock.auth.getUser.mockResolvedValueOnce({
+        data: { user: { id: 'user-1', email: 'john@example.com' } },
+        error: null,
+      });
+
+      const result = await service.updateProfile('user-1', { name: 'Anna Nowak' });
+
+      // The profile row is the source of truth, so the save is not reported failed.
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data?.id).toBe('user-1');
+      }
+    });
+  });
+
+  describe('getProfile', () => {
+    it('reads the signed-in row by id', async () => {
+      const reader = profileReader({ full_name: 'Anna Nowak' });
+      mock.from.mockReturnValueOnce(reader.builder);
+
+      const result = await service.getProfile('user-1');
+
+      expect(result).toEqual(success({ fullName: 'Anna Nowak' }));
+      expect(mock.from).toHaveBeenCalledWith('profiles');
+      expect(reader.select).toHaveBeenCalledWith('full_name');
+      expect(reader.eq).toHaveBeenCalledWith('id', 'user-1');
+      expect(reader.maybeSingle).toHaveBeenCalledOnce();
+    });
+
+    it('answers null when the row carries no name', async () => {
+      const reader = profileReader({ full_name: null });
+      mock.from.mockReturnValueOnce(reader.builder);
+
+      expect(await service.getProfile('user-1')).toEqual(success({ fullName: null }));
+    });
+
+    it('answers null when no row is visible', async () => {
+      const reader = profileReader(null);
+      mock.from.mockReturnValueOnce(reader.builder);
+
+      expect(await service.getProfile('user-1')).toEqual(success({ fullName: null }));
+    });
+
+    it('maps a read failure', async () => {
+      const reader = profileReader(null, { code: '42501', message: 'permission denied' });
+      mock.from.mockReturnValueOnce(reader.builder);
+
+      expect(await service.getProfile('user-1')).toEqual({ success: false, error: 'FORBIDDEN' });
     });
   });
 });
