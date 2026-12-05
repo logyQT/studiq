@@ -44,8 +44,11 @@ LLM_MODEL_NAME=gpt-4o-mini
 # Exports to OTEL_EXPORTER_OTLP_ENDPOINT. The SDK default is
 # http://localhost:4318; the local env tool sets http://localhost:7318, which
 # is where docker-compose.yml publishes the machine-wide collector.
+# A managed backend also needs OTEL_EXPORTER_OTLP_HEADERS (for example
+# `Authorization=Basic <base64>`); keep it in the secret store, never here.
 # Leave OTEL_SDK_DISABLED unset to keep telemetry on; set it to "true" to disable.
 # OTEL_EXPORTER_OTLP_ENDPOINT=https://otlp.example.com:4318
+# OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic <base64>
 # OTEL_SDK_DISABLED=true
 ```
 
@@ -646,13 +649,39 @@ bootstraps the pool manually — see
 
 ## Observability
 
-The app exports OTLP (traces + metrics + logs) from `apps/web/src/instrumentation.ts`
-to `OTEL_EXPORTER_OTLP_ENDPOINT` (SDK default `http://localhost:4318`; the local
-env tool sets `http://localhost:7318`). The local
-Collector/Tempo/Loki/Prometheus/Grafana stack in `docker-compose.yml` is for
-development only — in production point the endpoint at your own collector or a
-managed backend (e.g. Grafana Cloud), or leave it unset and telemetry is simply
-dropped harmlessly. See [observability-debugging.md](./observability-debugging.md).
+One setup ships telemetry in every environment. `apps/web/src/lib/telemetry.ts`
+is the only registration path; `apps/web/src/instrumentation.ts` calls it after
+the boot checks. The destination is configuration, not a code path.
+
+| Variable                      | Purpose                                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP base URL. The SDK appends `/v1/traces`, `/v1/logs` and `/v1/metrics`.                                     |
+| `OTEL_EXPORTER_OTLP_HEADERS`  | Authorisation header for a managed backend, for example `Authorization=Basic <base64>`. Set it in the secret store. |
+| `OTEL_SERVICE_NAME`           | `service.name`. Defaults to `studiq`; the local env tool sets `studiq-<branch>`.                                    |
+| `OTEL_SDK_DISABLED`           | `true` turns telemetry off.                                                                                         |
+| `APP_ENV`                     | `deployment.environment.name`. Production is the default.                                                           |
+
+Staging and production point the two OTLP variables at Grafana Cloud. The
+machine-wide Collector stack in `docker-compose.yml` is for development only,
+and an unset endpoint sends to the SDK default `http://localhost:4318` (the env
+tool sets `http://localhost:7318`).
+
+The transport depends on the runtime:
+
+- **Long-lived server (local, container, VM):** batch processors export traces
+  and logs on their timer, and a periodic metric reader exports app metrics
+  every 15 s. Node auto-instrumentation adds DB and HTTP client spans.
+- **Vercel serverless:** the platform instruments inbound HTTP, and the code
+  keeps only fetch spans. Traces and logs flush inside each invocation through
+  `waitUntil`, because a frozen instance never runs a batch timer. The app
+  registers **no meter provider**: per-instance counters reset on every cold
+  start, so app metrics are not correct there.
+
+The last point is deliberate. Do not enable the periodic metric reader on
+Vercel to complete the setup. Platform metrics and synthetic checks are
+separate work. See
+[observability-debugging.md](./observability-debugging.md#staging-and-production)
+and [ADR-0018](./decisions/0018-canonical-telemetry.md).
 
 ## Build and Deploy
 

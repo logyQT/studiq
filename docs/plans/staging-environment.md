@@ -24,6 +24,12 @@
   `db push` job.
 - Posture: `APP_ENV=staging` and `PAYMENT_DRIVER=stripe` in Stripe test mode.
   Test-mode checkout, subscription and webhook events are live.
+- Telemetry: `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` point
+  at Grafana Cloud (EU). `APP_ENV=staging` sets
+  `deployment.environment.name=staging`, and the Vercel project sets
+  `OTEL_SERVICE_NAME=studiq-staging`. Traces and logs flush per request. The app
+  registers no meter provider on Vercel, so `studiq_*` metrics stay local. See
+  [ADR-0018](../decisions/0018-canonical-telemetry.md).
 - Registration: Supabase signups are disabled and `APP_ENV=staging` refuses
   public signup at the controller. Invite links still work.
   `DISABLE_REGISTRATION` closes signup in any posture.
