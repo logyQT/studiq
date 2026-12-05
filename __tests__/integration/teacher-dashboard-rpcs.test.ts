@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createSeedDb } from '#test/helpers/tenant-seed';
 import { asJson } from '#test/helpers/json';
+import { publishAndServe, type ServedItem } from '#test/helpers/served-items';
 import { requiredAt } from '#test/integration/test-utils';
 
 /** One row of `get_teacher_activity_feed()`. */
@@ -153,6 +154,7 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
   let positiveQuestionId: string;
   let positiveReportId: string;
   let mixedQuestionIds: string[] = [];
+  let openItem: ServedItem;
   let stampQuestionIds: string[] = [];
   const restampPracticeIds: string[] = [];
   const restampCardIds: string[] = [];
@@ -187,6 +189,17 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     });
     expect(error).toBeNull();
     return asJson<ActivityFeedItem[]>(data);
+  }
+
+  async function answerOpen(assignmentId: string, attemptId: string) {
+    await publishAndServe(service, assignmentId, attemptId, [openItem]);
+    const { error } = await service.from('student_answers').insert({
+      attempt_id: attemptId,
+      question_id: openItem.questionId,
+      question_type: 'open',
+      text_answer: 'x',
+    });
+    if (error) throw error;
   }
 
   async function stampOf(attemptId: string) {
@@ -251,16 +264,36 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     ownAssignmentId = assignments.find((a) => a.organization_id === ORG)!.id;
     foreignAssignmentId = assignments.find((a) => a.organization_id === FOREIGN_ORG)!.id;
 
-    const { error: attemptError } = await service.from('quiz_attempts').insert([
-      finished(ORG, { title: `${MARK}-own` }),
-      finished(FOREIGN_ORG, { title: `${MARK}-foreign` }),
-      finished(null, { title: `${MARK}-personal` }),
-      // submitted, not yet graded: reported apart, never averaged in as 0 %
-      finished(null, {}, { assignment_id: ownAssignmentId }),
-      // a practice quiz as the app really stores it: the generator request, no title
-      finished(ORG, { bankId: BANK, questionCount: 2, questionTypes: ['mcq'] }),
-    ]);
+    const open = await service
+      .from('questions')
+      .insert({
+        organization_id: ORG,
+        created_by: TEACHER_ID,
+        bank_id: BANK,
+        type: 'open',
+        content: `${MARK}-open-item`,
+        visibility: 'group',
+      })
+      .select('id')
+      .single();
+    if (open.error) throw open.error;
+    openItem = { questionId: open.data.id, type: 'open' };
+
+    const { data: attempts, error: attemptError } = await service
+      .from('quiz_attempts')
+      .insert([
+        finished(ORG, { title: `${MARK}-own` }),
+        finished(FOREIGN_ORG, { title: `${MARK}-foreign` }),
+        finished(null, { title: `${MARK}-personal` }),
+        // submitted, not yet graded: reported apart, never averaged in as 0 %
+        finished(null, {}, { assignment_id: ownAssignmentId }),
+        // a practice quiz as the app really stores it: the generator request, no title
+        finished(ORG, { bankId: BANK, questionCount: 2, questionTypes: ['mcq'] }),
+      ])
+      .select('id, assignment_id');
     if (attemptError) throw attemptError;
+    const waiting = attempts.find((a) => a.assignment_id === ownAssignmentId)!;
+    await answerOpen(ownAssignmentId, waiting.id);
 
     const { data: card } = await service
       .from('flashcards')
@@ -302,7 +335,8 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
       ...mixedQuestionIds,
       ...stampQuestionIds,
       ...scopeQuestionIds,
-    ].filter(Boolean);
+      openItem.questionId,
+    ].filter((id): id is string => Boolean(id));
     if (questionIds.length > 0) {
       await service.from('questions').delete().in('id', questionIds);
     }
@@ -602,7 +636,7 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     expect(ownRow?.personName).toBe(studentName);
   });
 
-  it('keeps an assignment attempt one after its assignment is deleted', async () => {
+  it('keeps an assignment attempt one after its assignment is deleted, without a wait', async () => {
     const { data: assignment, error: assignmentError } = await service
       .from('teacher_assignments')
       .insert({ created_by: TEACHER_ID, organization_id: ORG, title: `${MARK}-marker` })
@@ -621,6 +655,7 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     // stamped by the assignment, and marked durable by the #657 trigger
     expect(attempt?.organization_id).toBe(ORG);
     expect(attempt?.is_assignment_attempt).toBe(true);
+    await answerOpen(assignment!.id, attempt!.id);
 
     const awaitingBefore = (await perf()).totals.awaitingGrade;
     // Before the delete the feed names the attempt after its assignment, not the config title.
@@ -646,10 +681,11 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     expect(orphaned?.assignment_id).toBeNull();
     expect(orphaned?.is_assignment_attempt).toBe(true);
 
-    expect((await perf()).totals.awaitingGrade).toBe(awaitingBefore);
+    // Its published items went with the assignment, so a teacher cannot grade it (#1303).
+    expect((await perf()).totals.awaitingGrade).toBe(awaitingBefore - 1);
     const after = (await feed()).find((item) => item.title === `${MARK}-marker-attempt`);
     expect(after?.kind).toBe('assignment_submitted');
-    expect(after?.needsGrading).toBe(true);
+    expect(after?.needsGrading).toBe(false);
   });
 
   it('an auto-scored assignment counts without waiting for a grade', async () => {
@@ -710,12 +746,7 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
       .single();
     expect(attemptError).toBeNull();
 
-    const { error: answerError } = await service.from('student_answers').insert({
-      attempt_id: attempt!.id,
-      question_type: 'open',
-      text_answer: 'x',
-    });
-    expect(answerError).toBeNull();
+    await answerOpen(assignment!.id, attempt!.id);
 
     const awaiting = await perf();
     expect(awaiting.totals.awaitingGrade - before.totals.awaitingGrade).toBe(1);
@@ -724,9 +755,9 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     expect(waiting?.needsGrading).toBe(true);
 
     const { error: gradeError } = await service
-      .from('quiz_attempts')
-      .update({ graded_at: new Date().toISOString() })
-      .eq('id', attempt!.id);
+      .from('student_answers')
+      .update({ teacher_points: 1 })
+      .eq('attempt_id', attempt!.id);
     expect(gradeError).toBeNull();
 
     const graded = await perf();
@@ -736,7 +767,7 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     expect(marked?.needsGrading).toBe(false);
   });
 
-  it('a mixed assignment with only its MCQ answered still waits for a mark', async () => {
+  it('a mixed assignment with only its MCQ answered does not wait for a mark', async () => {
     const before = await perf();
 
     const { data: mixedAssignment, error: assignmentError } = await service
@@ -771,14 +802,6 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     mixedQuestionIds = asJson<Array<{ id: string }>>(questions).map((question) => question.id);
     const mcqQuestion = questions!.find((question) => question.type === 'mcq')!;
 
-    const { error: linkError } = await service.from('assignment_questions').insert(
-      questions!.map((question) => ({
-        assignment_id: mixedAssignment!.id,
-        question_id: question.id,
-      })),
-    );
-    expect(linkError).toBeNull();
-
     const { data: attempt, error: attemptError } = await service
       .from('quiz_attempts')
       .insert(
@@ -788,7 +811,14 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
       .single();
     expect(attemptError).toBeNull();
 
-    // Only the MCQ is answered: no `open` answer row exists, but the assignment still asks one.
+    await publishAndServe(
+      service,
+      mixedAssignment!.id,
+      attempt!.id,
+      questions!.map((q) => ({ questionId: q.id, type: q.type === 'open' ? 'open' : 'mcq' })),
+    );
+
+    // Only the MCQ is answered: the open item was skipped, so there is nothing to grade (#1303).
     const { error: answerError } = await service.from('student_answers').insert({
       attempt_id: attempt!.id,
       question_id: mcqQuestion.id,
@@ -798,10 +828,10 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     expect(answerError).toBeNull();
 
     const awaiting = await perf();
-    expect(awaiting.totals.awaitingGrade - before.totals.awaitingGrade).toBe(1);
+    expect(awaiting.totals.awaitingGrade - before.totals.awaitingGrade).toBe(0);
     const row = (await feed()).find((item) => item.assignmentId === mixedAssignment!.id);
     expect(row?.kind).toBe('assignment_submitted');
-    expect(row?.needsGrading).toBe(true);
+    expect(row?.needsGrading).toBe(false);
   });
 
   it('clears the organization stamp when a practice snapshot becomes mixed', async () => {
@@ -943,7 +973,8 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     expect(attemptError).toBeNull();
     expect(attempt?.organization_id).toBe(ORG);
 
-    const { data: moved, error: moveError } = await student
+    // A client cannot change the link (#1303), so a server write does it here.
+    const { data: moved, error: moveError } = await service
       .from('quiz_attempts')
       .update({ assignment_id: foreignAssignmentId })
       .eq('id', attempt!.id)
@@ -953,7 +984,7 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     expect(moved?.organization_id).toBe(FOREIGN_ORG);
 
     // ON DELETE SET NULL semantics, reached here by clearing the link directly.
-    const { data: cleared, error: clearError } = await student
+    const { data: cleared, error: clearError } = await service
       .from('quiz_attempts')
       .update({ assignment_id: null })
       .eq('id', attempt!.id)
@@ -1060,12 +1091,6 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
     expect(questionError).toBeNull();
     scopeQuestionIds.push(openQuestion!.id);
 
-    const { error: linkError } = await service.from('assignment_questions').insert({
-      assignment_id: foreignAssignmentId,
-      question_id: openQuestion!.id,
-    });
-    expect(linkError).toBeNull();
-
     const { data: attempt, error: attemptError } = await service
       .from('quiz_attempts')
       .insert(
@@ -1075,12 +1100,14 @@ describe('teacher dashboard organization isolation (#654 review)', () => {
       .single();
     expect(attemptError).toBeNull();
 
-    // A non-open answer disables the "nothing answered" arm, so only the assignment-question
-    // lookup could mark this as waiting.
+    await publishAndServe(service, foreignAssignmentId, attempt!.id, [
+      { questionId: openQuestion!.id, type: 'open' },
+    ]);
     const { error: answerError } = await service.from('student_answers').insert({
       attempt_id: attempt!.id,
-      question_type: 'mcq',
-      is_correct: false,
+      question_id: openQuestion!.id,
+      question_type: 'open',
+      text_answer: 'x',
     });
     expect(answerError).toBeNull();
 

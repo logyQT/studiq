@@ -136,7 +136,7 @@ export const TeacherGroupPerformanceItemSchema = z.object({
   completedAttempts: z.number(),
   /** Submitted assignment attempts still waiting for the teacher's grade; not in `avgScore`. */
   awaitingGrade: z.number(),
-  /** Mean score of the GRADED attempts, 0–100; `null` without any ("no data" is not 0 %). */
+  /** Mean of attempts not awaiting a grade nor orphaned, 0–100; `null` without any (not 0 %). */
   avgScore: z.number().nullable(),
   flashcardReviews: z.number(),
   /** Share of correct flashcard reviews, 0–100; `null` without reviews. */
