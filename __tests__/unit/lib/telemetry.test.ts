@@ -167,4 +167,25 @@ describe('registerTelemetry', () => {
     setMeterProvider.mockRestore();
     setLoggerProvider.mockRestore();
   });
+
+  it('reads the serverless runtime from VERCEL_ENV when no argument is given', async () => {
+    const setMeterProvider = vi.spyOn(metrics, 'setGlobalMeterProvider');
+    const setLoggerProvider = vi.spyOn(logs, 'setGlobalLoggerProvider').mockReturnValue(true);
+
+    try {
+      vi.stubEnv('VERCEL_ENV', 'production');
+      await registerTelemetry();
+      expect(setMeterProvider).not.toHaveBeenCalled();
+      expect(metricSdk.constructed).not.toHaveBeenCalled();
+
+      vi.stubEnv('VERCEL_ENV', undefined);
+      await registerTelemetry();
+      expect(setMeterProvider).toHaveBeenCalledTimes(1);
+      expect(metricSdk.constructed).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+      setMeterProvider.mockRestore();
+      setLoggerProvider.mockRestore();
+    }
+  });
 });

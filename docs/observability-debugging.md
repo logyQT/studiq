@@ -216,7 +216,7 @@ bun run env:observability   # MCP auth state and token path
   to fill the gap.
 - **Traces in Tempo but Loki empty:** check that the app posts `/v1/logs` to the
   collector, and that `packages/server/src/lib/log.ts` imports `logs` from
-  `@opentelemetry/api` (the registry `NodeSDK` registers), not `@opentelemetry/api-logs`.
+  `@opentelemetry/api` (the registry `telemetry.ts` registers), not `@opentelemetry/api-logs`.
 
 ## The loop
 
