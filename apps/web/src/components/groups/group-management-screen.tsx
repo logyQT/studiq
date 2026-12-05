@@ -31,7 +31,7 @@ import {
 } from '@studiq/ui';
 import { Layers, Loader2, Lock, Pencil, Plus, Trash2, Users } from 'lucide-react';
 import type { useTranslations } from 'next-intl';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { ReportQuestionDialog } from '@/components/question-reports/report-question-dialog';
 import { usePermission } from '@/hooks/use-permission';
@@ -45,8 +45,12 @@ import {
   type GroupMemberRole,
   toGroupMemberOptions,
 } from '@/lib/group-role';
+import { filterGroups, type GroupSortKey, type GroupSortOrder, sortGroups } from '@/lib/group-list';
+import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { SrLabel } from '@/components/shared/sr-label';
-import { EmptyState, ErrorState } from '@/components/shared/empty-state';
+import { EmptyState, ErrorState, NoResultsState } from '@/components/shared/empty-state';
+import { PageToolbar } from '@/components/shared/page-toolbar';
+import { SortSelect } from '@/components/shared/sort-select';
 
 interface Group {
   id: string;
@@ -78,6 +82,9 @@ export function GroupManagementScreen({ t }: GroupManagementScreenProps) {
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Group | null>(null);
   const [managingMembers, setManagingMembers] = useState<Group | null>(null);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState<GroupSortKey>('name');
+  const [sortOrder, setSortOrder] = useState<GroupSortOrder>('asc');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -121,36 +128,82 @@ export function GroupManagementScreen({ t }: GroupManagementScreenProps) {
     }
   }
 
+  const visible = useMemo(
+    () => sortGroups(filterGroups(data ?? [], search), sortBy, sortOrder),
+    [data, search, sortBy, sortOrder],
+  );
+  const emptyView = resolveListEmptyView({ visibleCount: visible.length, query: search });
+
   if (loading) return <Spinner t={t} />;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold tracking-tight">{t('title')}</h1>
-        {canCreate && (
-          <Dialog open={creating} onOpenChange={setCreating}>
-            <DialogTrigger asChild>
-              <Button>
-                <Plus className="w-4 h-4 mr-2" />
-                {t('new_group')}
-              </Button>
-            </DialogTrigger>
-            <DialogContent aria-describedby={undefined}>
-              <DialogHeader>
-                <DialogTitle>{t('create_title')}</DialogTitle>
-              </DialogHeader>
-              <GroupForm onSave={(g) => handleSave(g)} onCancel={() => setCreating(false)} t={t} />
-            </DialogContent>
-          </Dialog>
-        )}
-      </div>
+      <h1 className="text-3xl font-bold tracking-tight">{t('title')}</h1>
+
+      <PageToolbar
+        alwaysVisible
+        search={{
+          value: search,
+          onChange: setSearch,
+          placeholder: t('search_placeholder'),
+          ariaLabel: t('search_placeholder'),
+          clearLabel: t('clear_search'),
+        }}
+        actions={
+          canCreate ? (
+            <Dialog open={creating} onOpenChange={setCreating}>
+              <DialogTrigger asChild>
+                <Button>
+                  <Plus className="w-4 h-4 mr-2" />
+                  {t('new_group')}
+                </Button>
+              </DialogTrigger>
+              <DialogContent aria-describedby={undefined}>
+                <DialogHeader>
+                  <DialogTitle>{t('create_title')}</DialogTitle>
+                </DialogHeader>
+                <GroupForm
+                  onSave={(g) => handleSave(g)}
+                  onCancel={() => setCreating(false)}
+                  t={t}
+                />
+              </DialogContent>
+            </Dialog>
+          ) : null
+        }
+      >
+        <SortSelect
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onChange={(nextSortBy, nextSortOrder) => {
+            if (nextSortBy !== 'name' && nextSortBy !== 'members' && nextSortBy !== 'teachers') {
+              return;
+            }
+            setSortBy(nextSortBy);
+            setSortOrder(nextSortOrder === 'asc' ? 'asc' : 'desc');
+          }}
+          options={[
+            { value: 'name:asc', label: t('sort_name_asc') },
+            { value: 'name:desc', label: t('sort_name_desc') },
+            { value: 'members:desc', label: t('sort_members_desc') },
+            { value: 'members:asc', label: t('sort_members_asc') },
+            { value: 'teachers:desc', label: t('sort_teachers_desc') },
+            { value: 'teachers:asc', label: t('sort_teachers_asc') },
+          ]}
+        />
+      </PageToolbar>
 
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2">
             <Layers className="w-5 h-5" />
             {t('title')}
           </CardTitle>
+          {!loadError && (
+            <span className="text-sm text-muted-foreground">
+              {t('count', { count: visible.length })}
+            </span>
+          )}
         </CardHeader>
         <CardContent>
           <Table>
@@ -163,7 +216,7 @@ export function GroupManagementScreen({ t }: GroupManagementScreenProps) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {data?.map((group) => (
+              {visible.map((group) => (
                 <TableRow key={group.id}>
                   <TableCell>
                     <div>
@@ -267,11 +320,18 @@ export function GroupManagementScreen({ t }: GroupManagementScreenProps) {
                   </TableCell>
                 </TableRow>
               ))}
-              {(!data || data.length === 0) && (
+              {visible.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={4} className="p-0">
                     {loadError ? (
                       <ErrorState compact onRetry={load} />
+                    ) : emptyView.kind === 'no-results' ? (
+                      <NoResultsState
+                        compact
+                        query={emptyView.query}
+                        subject={t('no_results_subject')}
+                        onClear={() => setSearch('')}
+                      />
                     ) : (
                       <EmptyState compact icon={Users} title={t('no_groups')} />
                     )}
