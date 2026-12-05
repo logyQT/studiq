@@ -51,6 +51,8 @@ const COPY = {
   notOwned: 'Grupa utworzona przez kogoś innego — nie możesz jej edytować',
   edit: 'Edytuj grupę',
   remove: 'Usuń grupę',
+  openGroup: 'Otwórz grupę',
+  namesHidden: 'Widzisz liczbę członków i ich role, ale nie ich nazwiska.',
 } as const;
 
 const GROUPS_URL = '/api/v1/organization/groups';
@@ -173,6 +175,21 @@ test.describe('@case:EDU-GRP-05 @area:EDU @prio:P2 educator without group.manage
       page.getByRole('button', { name: /^(Nowa grupa|Edytuj grupę|Usuń grupę)/ }),
       'no create/edit/delete control on the whole page',
     ).toHaveCount(0);
+
+    // The row link opens the group page for a caller who may only read it: the
+    // counts and the roles render, every write control is absent, and the names
+    // (which need a roster read this role lacks) degrade to the note.
+    await seeded.getByRole('link', { name: `${COPY.openGroup} ${tenant.group!.name}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/edu/groups/${tenant.group!.id}$`));
+    await expect(page.getByRole('heading', { name: tenant.group!.name, level: 1 })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: /^(Dodaj członków|Zapisz|Cofnij)$/ }),
+      'no roster write control on the detail page',
+    ).toHaveCount(0);
+    await expect(page.getByRole('combobox'), 'no role control for a reader').toHaveCount(0);
+    await expect(page.getByText(COPY.namesHidden)).toHaveCount(2);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/edu\/groups$/);
 
     // 3. Writes are rejected at the API, not just hidden in the UI. Every body is
     //    well-formed and would succeed for an entitled user, so the 403 is the feature

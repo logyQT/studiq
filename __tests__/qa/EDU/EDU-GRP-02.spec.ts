@@ -48,15 +48,25 @@ const COPY = {
   membersColumn: 'Członkowie',
   teachersColumn: 'Nauczyciele',
   actionsColumn: 'Akcje',
-  manageMembers: 'Zarządzaj członkami',
-  manageMembersDesc: 'Wybierz, kto należy do tej grupy.',
-  membersLabel: 'Członkowie',
-  membersPlaceholder: 'Wybierz osoby...',
+  openGroup: 'Otwórz grupę',
+  addMembers: 'Dodaj członków',
+  addMembersTitle: 'Dodaj członków',
+  addMembersDesc: 'Wybierz osoby z organizacji.',
+  addMembersSearch: 'Szukaj po nazwie lub e-mailu',
+  addMembersAdd: 'Dodaj',
+  addMembersDone: 'Gotowe',
+  membersEmptyTitle: 'Brak członków',
+  rolesHint:
+    'Nauczyciel prowadzi tę grupę w zakresie dozwolonym przez swoją rolę organizacyjną; członek tylko czyta treści grupy.',
   memberRoles: 'Role w grupie',
   roleTeacher: 'Nauczyciel',
   roleMember: 'Członek',
   save: 'Zapisz',
   membersUpdated: 'Skład grupy zaktualizowany',
+  zeroMembers: '0 członków',
+  zeroTeachers: '0 nauczycieli',
+  twoMembers: '2 członkowie',
+  oneTeacher: '1 nauczyciel',
 } as const;
 
 /** The EDU-GRP-01 group this case manages. */
@@ -311,46 +321,47 @@ test.describe('@case:EDU-GRP-02 @area:EDU @prio:P2 group member management', () 
       'untouched group member count',
     ).toHaveText(String(g1Before!.memberCount));
 
-    // --- Step 1: „Zarządzaj członkami” --------------------------------------
-    await row.getByRole('button', { name: COPY.manageMembers, exact: true }).click();
+    // --- Step 1: the row opens the group's own page -------------------------
+    await row.getByRole('link', { name: `${COPY.openGroup} ${GROUP_NAME}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/edu/groups/${group.id}$`));
+    await expect(page.getByRole('heading', { name: GROUP_NAME, level: 1 })).toBeVisible();
+    await expect(page.getByText(COPY.membersEmptyTitle, { exact: true })).toBeVisible();
+    await expect(page.getByText(COPY.zeroMembers, { exact: true })).toBeVisible();
+    await expect(page.getByText(COPY.zeroTeachers, { exact: true })).toBeVisible();
 
-    const dialog = page.getByRole('dialog', { name: COPY.manageMembers });
+    // --- Step 2: „Dodaj członków” offers exactly the org's own members -------
+    await page.getByRole('button', { name: COPY.addMembers, exact: true }).click();
+
+    const dialog = page.getByRole('dialog', { name: COPY.addMembersTitle });
     await expect(dialog).toBeVisible();
     await expect(dialog.locator('[data-slot="dialog-description"]')).toHaveText(
-      COPY.manageMembersDesc,
+      COPY.addMembersDesc,
     );
-    await expect(dialog.getByText(COPY.membersLabel, { exact: true })).toBeVisible();
+    await expect(dialog.getByLabel(COPY.addMembersSearch)).toBeVisible();
 
-    // --- Step 2: „Wybierz osoby…” offers exactly the org's own members -------
     const orgMembers = await getJson<OrgMember[]>(page, '/api/v1/organization/members');
     const addable = await getJson<AddableMember[]>(
       page,
       `${GROUPS_URL}/${group.id}/addable-members`,
     );
-    expect(addable, 'the picker is built from the org member list').toHaveLength(orgMembers.length);
-
-    const combobox = dialog.getByRole('combobox').first();
-    await expect(combobox).toContainText(COPY.membersPlaceholder);
-    await combobox.click();
-
-    const options = page.getByRole('option');
-    await expect(options).toHaveCount(orgMembers.length);
-    const optionTexts = await options.allInnerTexts();
+    expect(addable, 'the add list is built from the org member list').toHaveLength(
+      orgMembers.length,
+    );
 
     // Every org member is offered…
     for (const member of orgMembers) {
-      expect(
-        optionTexts.some((text) => text.includes(member.email)),
+      await expect(
+        dialog.getByText(member.email, { exact: true }),
         `org member ${member.email} is offered`,
-      ).toBe(true);
+      ).toHaveCount(1);
     }
     // …and nobody outside the organization is. The invitees exist in the tenant
     // but were never added to the org, so their emails must not appear.
     for (const outsider of [invitee1, invitee2]) {
-      expect(
-        optionTexts.some((text) => text.includes(outsider.email)),
+      await expect(
+        dialog.getByText(outsider.email, { exact: true }),
         `non-member ${outsider.email} is not offered`,
-      ).toBe(false);
+      ).toHaveCount(0);
     }
 
     const secondTeacherOption = addable.find((member) => member.id === secondTeacher.id);
@@ -360,37 +371,57 @@ test.describe('@case:EDU-GRP-02 @area:EDU @prio:P2 group member management', () 
     );
     expect(studentOption?.orgRoleName, 'the student is an org member').toBe('member');
 
+    // The search narrows the list by name or e-mail.
+    const search = dialog.getByLabel(COPY.addMembersSearch);
+    await search.fill(student.email);
+    await expect(dialog.getByRole('listitem')).toHaveCount(1);
+    await expect(dialog.getByText(student.email, { exact: true })).toBeVisible();
+    await search.fill('');
+
     for (const option of [studentOption!, secondTeacherOption!]) {
-      await page.getByRole('option', { name: optionLabel(option), exact: true }).click();
+      const item = dialog.getByRole('listitem').filter({ hasText: option.email });
+      const addButton = item.getByRole('button', {
+        name: `${COPY.addMembersAdd}: ${optionLabel(option)}`,
+      });
+      await addButton.click();
+      await expect(addButton, `${option.email} is marked as added`).toBeDisabled();
     }
+    await dialog.getByRole('button', { name: COPY.addMembersDone, exact: true }).click();
+    await expect(dialog).toHaveCount(0);
 
-    // The group role defaults from the org role: student → Członek,
-    // teacher → Nauczyciel. That is what moves the teacher counter to 1.
-    await expect(
-      dialog.getByRole('combobox', { name: `${optionLabel(studentOption!)}: ${COPY.memberRoles}` }),
-    ).toHaveText(COPY.roleMember);
-    await expect(
-      dialog.getByRole('combobox', {
-        name: `${optionLabel(secondTeacherOption!)}: ${COPY.memberRoles}`,
-      }),
-    ).toHaveText(COPY.roleTeacher);
+    const membersCard = page.locator('[data-slot="card"]').filter({ hasText: COPY.addMembers });
+    await membersCard.getByRole('button', { name: COPY.save, exact: true }).click();
 
-    // The multi-select stays open after a pick; close it so the click lands on
-    // the dialog's own Save button.
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('option')).toHaveCount(0);
-
-    await dialog.getByRole('button', { name: COPY.save, exact: true }).click();
-
-    // --- Expected result: toast + table counters ----------------------------
+    // --- Expected result: toast + member counters ---------------------------
     await expect(
       page.locator('[data-sonner-toast]').filter({ hasText: COPY.membersUpdated }),
       'success toast',
     ).toBeVisible();
-    await expect(dialog, 'the dialog closes after saving').toHaveCount(0);
+    await expect(page.getByText(COPY.twoMembers, { exact: true })).toBeVisible();
+    await expect(page.getByText(COPY.oneTeacher, { exact: true })).toBeVisible();
 
-    await expect(row.locator('td').nth(1), 'member count after the save').toHaveText('2');
-    await expect(row.locator('td').nth(2), 'teacher count after the save').toHaveText('1');
+    // The group role defaults from the org role: student → Członek,
+    // teacher → Nauczyciel. That is what moved the teacher counter to 1.
+    const rolesCard = page.locator('[data-slot="card"]').filter({ hasText: COPY.rolesHint });
+    await expect(
+      rolesCard.getByRole('combobox', {
+        name: `${optionLabel(studentOption!)}: ${COPY.memberRoles}`,
+      }),
+      'student defaults to member',
+    ).toHaveText(COPY.roleMember);
+    await expect(
+      rolesCard.getByRole('combobox', {
+        name: `${optionLabel(secondTeacherOption!)}: ${COPY.memberRoles}`,
+      }),
+      'teacher defaults to teacher',
+    ).toHaveText(COPY.roleTeacher);
+
+    // --- The list counters agree after the save -----------------------------
+    await page.goto('/edu/groups');
+    await expect(page).toHaveURL(/\/edu\/groups$/);
+    const updatedRow = groupRow(page, GROUP_NAME);
+    await expect(updatedRow.locator('td').nth(1), 'member count after the save').toHaveText('2');
+    await expect(updatedRow.locator('td').nth(2), 'teacher count after the save').toHaveText('1');
 
     // Regression: the other group's counters are unchanged.
     await expect(

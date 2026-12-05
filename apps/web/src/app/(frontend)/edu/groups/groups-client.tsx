@@ -5,5 +5,5 @@ import { GroupManagementScreen } from '@/components/groups/group-management-scre
 
 export default function EduGroupsClient() {
   const t = useTranslations('ManageGroupsPage');
-  return <GroupManagementScreen t={t} />;
+  return <GroupManagementScreen area="edu" t={t} />;
 }
