@@ -13,7 +13,7 @@ Grupa „Grupa C”.
 
 ## Steps
 
-1. Kliknij „Zarządzaj członkami”, wybierz S1 i T2, zapisz.
+1. Kliknij „Otwórz grupę” w wierszu „Grupa C”, dodaj S1 i T2 w sekcji „Członkowie”, zapisz.
 
 ## Expected result
 
