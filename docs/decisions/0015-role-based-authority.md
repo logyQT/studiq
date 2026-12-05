@@ -868,6 +868,9 @@ active org's permissions; the API remains the boundary.**
   share link stays governed by its own token/visibility rules.
 - Not-found vs forbidden: use 403 for "member but lacks permission in this org"
   and 404 for "not a member / not in this org" so tenant existence is not leaked.
+- An organization id is canonical lowercase at the trust boundary (`withAuth`
+  and the cookie write), and every server comparison of one uses `sameOrgId`;
+  hex case never widens access.
 
 Concrete case: a `student` persona who is Admin in org B sees the admin links
 **while org B is active**; the same links are dead (and the API denies) while

@@ -171,6 +171,39 @@ describe('POST /api/v1/organization/[id]/logo (#273)', () => {
     expect(await res.json()).toEqual({ success: true, data: { id: 'org-1', logoUrl: url } });
   });
 
+  it('uses the canonical org id for the storage key and every controller call (#1759)', async () => {
+    const canonical = '11111111-1111-4111-8111-aaaaaaaaaaa1';
+    const mixedCase = '11111111-1111-4111-8111-AAAAAAAAAAA1';
+    mockCtx = { ...mockCtx, activeOrgId: canonical };
+    getByIdMock.mockResolvedValue({
+      success: true,
+      statusCode: 200,
+      data: { id: canonical, logo_url: PREVIOUS_URL },
+    });
+    uploadToBucketMock.mockResolvedValue({ url: NEXT_URL });
+    updateMock.mockResolvedValue({
+      success: true,
+      statusCode: 200,
+      data: { id: canonical, logoUrl: NEXT_URL },
+    });
+
+    const res = await POST(
+      fakeRequest(() => Promise.resolve(imageFormData())),
+      { params: Promise.resolve({ id: mixedCase }) },
+    );
+
+    expect(res.status).toBe(200);
+    expect(getByIdMock).toHaveBeenCalledWith(canonical);
+    expect(uploadToBucketMock).toHaveBeenCalledWith(
+      'user-1',
+      expect.any(File),
+      'org-logos',
+      canonical,
+    );
+    expect(updateMock).toHaveBeenCalledWith(mockCtx, canonical, { logoUrl: NEXT_URL });
+    expect(deleteObjectByPublicUrlMock).toHaveBeenCalledWith('org-logos', PREVIOUS_URL, canonical);
+  });
+
   it('requires the branding entitlement before uploading', async () => {
     uploadToBucketMock.mockResolvedValue({ url: 'https://storage.test/org-logos/org-1/x.png' });
     updateMock.mockResolvedValue({ success: true, statusCode: 200, data: { id: 'org-1' } });
