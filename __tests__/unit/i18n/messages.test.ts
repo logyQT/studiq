@@ -825,6 +825,129 @@ describe('i18n message script hygiene', () => {
   );
 });
 
+type JsonToken = { type: 'punctuation' | 'string' | 'literal'; value: string };
+
+/** Strings keep their escapes; any other run is a number, `true`, `false` or `null`. */
+const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|[{}[\],:]|[^\s{}[\],:]+/g;
+
+function tokenizeJson(text: string): JsonToken[] {
+  return [...text.matchAll(JSON_TOKEN)].map(([value]) => ({
+    type: value.startsWith('"')
+      ? 'string'
+      : value.length === 1 && '{}[],:'.includes(value)
+        ? 'punctuation'
+        : 'literal',
+    value,
+  }));
+}
+
+/**
+ * #1722 — `JSON.parse` keeps the last value of a repeated key, so the earlier
+ * line is unreachable and an edit to it silently does nothing. Parse the raw
+ * text again and throw on a key repeated inside one object; the error names the
+ * file and the dotted path.
+ */
+function assertNoDuplicateKeys(file: string, text: string): void {
+  const tokens = tokenizeJson(text);
+  let index = 0;
+
+  function fail(reason: string): never {
+    throw new Error(`${file}: ${reason}`);
+  }
+
+  function consume(symbol: string): boolean {
+    const current = tokens[index];
+    if (current?.type !== 'punctuation' || current.value !== symbol) return false;
+    index += 1;
+    return true;
+  }
+
+  function take(symbol: string): void {
+    if (!consume(symbol)) fail(`expected "${symbol}"`);
+  }
+
+  function parseKey(literal: string): string {
+    const value: unknown = JSON.parse(literal);
+    if (typeof value !== 'string') fail('expected a string key');
+    return value;
+  }
+
+  function readValue(prefix: string): void {
+    const current = tokens[index];
+    if (!current) fail('unexpected end of file');
+    if (current.value === '{') {
+      index += 1;
+      readObject(prefix);
+      return;
+    }
+    if (current.value === '[') {
+      index += 1;
+      readArray(prefix);
+      return;
+    }
+    if (current.type === 'punctuation') fail(`unexpected "${current.value}"`);
+    index += 1;
+  }
+
+  function readObject(prefix: string): void {
+    const seen = new Set<string>();
+    if (consume('}')) return;
+    for (;;) {
+      const keyToken = tokens[index];
+      if (keyToken?.type !== 'string') fail('expected a string key');
+      index += 1;
+      const key = parseKey(keyToken.value);
+      const keyPath = prefix ? `${prefix}.${key}` : key;
+      if (seen.has(key)) fail(`duplicate key "${keyPath}"`);
+      seen.add(key);
+      take(':');
+      readValue(keyPath);
+      if (consume(',')) continue;
+      take('}');
+      return;
+    }
+  }
+
+  function readArray(prefix: string): void {
+    if (consume(']')) return;
+    for (let item = 0; ; item += 1) {
+      readValue(`${prefix}[${item}]`);
+      if (consume(',')) continue;
+      take(']');
+      return;
+    }
+  }
+
+  readValue('');
+  if (tokens[index]) fail('trailing content after the root value');
+}
+
+/**
+ * #1722 — a duplicate key shipped in a message file and only a post-merge check
+ * caught it. A broken scanner must not pass every file, so the literal probe
+ * below proves the detector fires at depth.
+ */
+const STRICT_MESSAGE_PATHS = [
+  'apps/web/src/i18n/messages/en.json',
+  'apps/web/src/i18n/messages/pl.json',
+  'apps/admin/src/i18n/messages/en.json',
+  'apps/admin/src/i18n/messages/pl.json',
+] as const;
+
+describe('i18n message duplicate keys (#1722)', () => {
+  it('rejects a repeated key inside a nested object', () => {
+    expect(() =>
+      assertNoDuplicateKeys('probe.json', '{"a": {"b": "first", "b": "second"}}'),
+    ).toThrow('probe.json: duplicate key "a.b"');
+  });
+
+  it.each(STRICT_MESSAGE_PATHS)('%s parses without a duplicate key', (file) => {
+    const text = readFileSync(path.join(process.cwd(), file), 'utf8');
+
+    expect(() => assertNoDuplicateKeys(file, text)).not.toThrow();
+  });
+});
+
 describe('language switcher copy (#634)', () => {
   /**
    * One shared panel serves the footer, the navbar menu, the sidebar menu and
