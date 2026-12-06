@@ -29,12 +29,18 @@ const CASE = 'MGR-GRP-02';
 const COPY = {
   membersColumn: 'Członkowie',
   teachersColumn: 'Nauczyciele',
-  manageMembers: 'Zarządzaj członkami',
+  openGroup: 'Otwórz grupę',
+  addMembers: 'Dodaj członków',
+  addMembersTitle: 'Dodaj członków',
+  addTwoPeople: 'Dodaj 2 osoby',
+  members: 'Członkowie',
   memberRoles: 'Role w grupie',
   roleTeacher: 'Nauczyciel',
   roleMember: 'Członek',
   save: 'Zapisz',
   membersUpdated: 'Skład grupy zaktualizowany',
+  twoMembers: '2 członkowie',
+  oneTeacher: '1 nauczyciel',
 } as const;
 
 const GROUP_NAME = 'Grupa C';
@@ -208,45 +214,49 @@ test('assigns a student and a teacher to Grupa C and shows the group’s own cou
     String(otherGroupBefore!.teacherCount),
   );
 
-  // --- Step 1: „Zarządzaj członkami”, pick S1 and T2, save -----------------
-  await row.getByRole('button', { name: COPY.manageMembers, exact: true }).click();
+  // --- Step 1: open the group page, add S1 and T2, save --------------------
+  await row.getByRole('link', { name: `${COPY.openGroup} ${GROUP_NAME}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/manage/groups/${group.id}$`));
+  await expect(page.getByRole('heading', { name: GROUP_NAME, level: 1 })).toBeVisible();
 
-  const dialog = page.getByRole('dialog', { name: COPY.manageMembers });
+  await page.getByRole('button', { name: COPY.addMembers, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: COPY.addMembersTitle });
   await expect(dialog).toBeVisible();
 
-  const combobox = dialog.getByRole('combobox').first();
-  await expect(combobox).toBeVisible();
-  await combobox.click();
-
   for (const entry of roster) {
     const label = optionLabel(entry.member);
-    await page.getByRole('option', { name: label, exact: true }).click();
+    await dialog.getByRole('checkbox', { name: label }).check();
   }
+  await dialog.getByRole('button', { name: COPY.addTwoPeople, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
 
-  // The default group role follows the org role (T2 → Nauczyciel, S1 → Członek);
-  // this is what makes the teacher counter 1 after the save.
-  for (const entry of roster) {
-    const label = optionLabel(entry.member);
-    const roleSelect = dialog.getByRole('combobox', { name: `${label}: ${COPY.memberRoles}` });
-    await expect(roleSelect, `group role for ${label}`).toHaveText(
-      entry.groupRole === 'teacher' ? COPY.roleTeacher : COPY.roleMember,
-    );
-  }
-
-  // The multi-select stays open after picking; close it so the click lands on
-  // the dialog's own Save button.
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('option')).toHaveCount(0);
-
-  await dialog.getByRole('button', { name: COPY.save, exact: true }).click();
+  const membersCard = page
+    .locator('[data-slot="card"]')
+    .filter({ has: page.getByText(COPY.members, { exact: true }) });
+  await membersCard.getByRole('button', { name: COPY.save, exact: true }).click();
 
   // --- Expected result: toast + counters match the new roster --------------
   await expect(
     page.locator('[data-sonner-toast]').filter({ hasText: COPY.membersUpdated }),
     'success toast',
   ).toBeVisible();
-  await expect(dialog, 'the dialog closes after saving').toHaveCount(0);
+  await expect(page.getByText(COPY.twoMembers, { exact: true })).toBeVisible();
+  await expect(page.getByText(COPY.oneTeacher, { exact: true })).toBeVisible();
 
+  // The default group role follows the org role (T2 → Nauczyciel, S1 → Członek);
+  // this is what makes the teacher counter 1.
+  for (const entry of roster) {
+    const label = optionLabel(entry.member);
+    const roleSelect = membersCard.getByRole('combobox', {
+      name: `${label}: ${COPY.memberRoles}`,
+    });
+    await expect(roleSelect, `group role for ${label}`).toHaveText(
+      entry.groupRole === 'teacher' ? COPY.roleTeacher : COPY.roleMember,
+    );
+  }
+
+  await page.goto('/manage/groups');
+  await expect(page).toHaveURL(/\/manage\/groups$/, { timeout: 20_000 });
   const updatedRow = groupRow(page, GROUP_NAME);
   await expect(updatedRow.locator('td').nth(1), 'Grupa C member count').toHaveText(
     String(expectedCounts.members),

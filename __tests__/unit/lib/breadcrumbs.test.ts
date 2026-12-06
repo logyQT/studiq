@@ -76,6 +76,26 @@ describe('buildBreadcrumbs', () => {
     expect(trail[2]).toMatchObject({ isCurrent: true, href: null });
   });
 
+  it('keeps the educator group detail under the list', () => {
+    const trail = crumbs(`/edu/groups/${DECK_ID}`, { [DECK_ID]: 'Klasa 1A' });
+
+    expect(trail.map((crumb) => crumb.label)).toEqual(['Panel Nauczyciela', 'Grupy', 'Klasa 1A']);
+    expect(trail[1]).toMatchObject({ href: '/edu/groups', isCurrent: false });
+    expect(trail[2]).toMatchObject({ href: null, isCurrent: true });
+  });
+
+  it('keeps the manager group detail under the list', () => {
+    const trail = crumbs(`/manage/groups/${DECK_ID}`, { [DECK_ID]: 'Klasa 1A' });
+
+    expect(trail.map((crumb) => crumb.label)).toEqual([
+      'Zarządzanie Uczelnią',
+      'Grupy',
+      'Klasa 1A',
+    ]);
+    expect(trail[1]).toMatchObject({ href: '/manage/groups', isCurrent: false });
+    expect(trail[2]).toMatchObject({ href: null, isCurrent: true });
+  });
+
   it('keeps nested static routes after a dynamic segment', () => {
     const trail = crumbs(`/edu/assignments/${ASSIGNMENT_ID}/results`, {
       [ASSIGNMENT_ID]: 'Kartkówka 1',
