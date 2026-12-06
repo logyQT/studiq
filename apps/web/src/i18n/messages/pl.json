@@ -3483,6 +3483,7 @@
     "closed_on": "Zamknięto: {date}",
     "search_placeholder": "Szukaj kartkówek...",
     "clear_search": "Wyczyść wyszukiwanie",
+    "sort_label": "Sortowanie",
     "sort_deadline_asc": "Termin: najbliższy",
     "sort_deadline_desc": "Termin: najdalszy",
     "sort_title_asc": "Nazwa (A-Z)",

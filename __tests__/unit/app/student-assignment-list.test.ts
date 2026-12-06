@@ -107,8 +107,8 @@ describe('StudentAssignmentList', () => {
     expect(html).not.toContain('<h1');
   });
 
-  it('keeps the server order: nearest deadline first', () => {
-    const html = render('', 'deadline:asc');
+  it('restores the nearest deadline first when the server order is reversed', () => {
+    const html = render('', 'deadline:asc', [pendingLater, pendingNoon, completed]);
 
     expect(links(section(html, 'Oczekujące (2)'))).toEqual([
       '/app/assignments/zadanie-z',
@@ -163,6 +163,14 @@ describe('StudentAssignmentList', () => {
 
     expect(html).toContain('placeholder="Szukaj kartkówek..."');
     expect(html).toContain('value="algebra"');
+  });
+
+  it('names the sort control for assistive technology', () => {
+    const html = render('', 'deadline:asc');
+
+    const trigger = /<button[^>]*role="combobox"[^>]*>/.exec(html)?.[0] ?? '';
+
+    expect(trigger).toContain('aria-label="Sortowanie"');
   });
 });
 

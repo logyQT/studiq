@@ -3502,6 +3502,7 @@
     "closed_on": "Closed: {date}",
     "search_placeholder": "Search assignments...",
     "clear_search": "Clear search",
+    "sort_label": "Sort",
     "sort_deadline_asc": "Deadline: nearest",
     "sort_deadline_desc": "Deadline: furthest",
     "sort_title_asc": "Title (A-Z)",

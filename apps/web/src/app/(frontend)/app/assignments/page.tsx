@@ -40,10 +40,19 @@ export default function StudentAssignmentsPage() {
       <FirstVisitHint id="app_assignments" />
 
       {isLoading ? (
-        <div className="space-y-3">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="h-24 bg-muted animate-pulse rounded-lg" />
-          ))}
+        <div className="space-y-6" aria-hidden>
+          <div className="flex flex-wrap items-center gap-3 max-sm:hidden">
+            <div className="h-9 w-full basis-full rounded-md bg-muted animate-pulse lg:w-112 lg:flex-none" />
+            <div className="h-9 w-48 rounded-md bg-muted animate-pulse" />
+          </div>
+          <div className="space-y-3">
+            <div className="h-5 w-28 rounded bg-muted animate-pulse" />
+            <div className="grid gap-3 lg:grid-cols-2">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={i} className="h-28 bg-muted animate-pulse rounded-lg" />
+              ))}
+            </div>
+          </div>
         </div>
       ) : isError ? (
         <ErrorState onRetry={() => refetch()} />

@@ -227,6 +227,7 @@ export function StudentAssignmentList({
           onChange={onSortChange}
           options={studentAssignmentSortOptions(t)}
           triggerClassName="w-48 truncate"
+          ariaLabel={t('sort_label')}
         />
       </PageToolbar>
 
