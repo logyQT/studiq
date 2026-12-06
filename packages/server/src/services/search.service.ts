@@ -19,16 +19,16 @@ export class SearchService {
     const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
     if (isImpossibleFilter(filter)) return success([]);
 
-    // `search_flashcards` reads a NULL `p_organization_id` as "any org", so it
-    // cannot express the personal scope's `organization_id IS NULL` conjunct.
-    // Refuse the unpartitioned shape instead of returning every org row the
-    // caller created (#1710).
-    if (filter.organization_id_null) return success([]);
+    // `search_flashcards` reads a NULL `p_organization_id` as "any org", so the
+    // personal scope's `organization_id IS NULL` conjunct travels as its own
+    // flag (#1711). Without it the answer also holds org rows the caller
+    // created, and a full `result_limit` hides the personal ones.
+    const personal = filter.organization_id_null === true;
 
     // `undefined` omits the argument, so PostgREST applies the SQL `DEFAULT NULL`
     // — the same "no filter" value an explicit NULL would send.
     let p_user_id: string | undefined = filter.created_by;
-    const p_organization_id: string | undefined = filter.organization_id;
+    const p_organization_id: string | undefined = personal ? undefined : filter.organization_id;
 
     // A group filter is an `or` tree the RPC cannot read; keep its own-rows half.
     if (filter.or) p_user_id = ctx.userId;
@@ -38,6 +38,7 @@ export class SearchService {
       result_limit: limit,
       p_user_id,
       p_organization_id,
+      p_personal_only: personal,
     });
 
     if (error) return toDbFailure(error);

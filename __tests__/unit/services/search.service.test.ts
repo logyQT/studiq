@@ -65,18 +65,36 @@ describe('SearchService', () => {
       expect(expectSuccess(result)).toEqual([]);
     });
 
-    it('returns nothing for the personal scope, which the RPC cannot partition', async () => {
+    it('asks the RPC for the personal scope and keeps its personal row', async () => {
       const { accessibleFilter } = await import('@studiq/server/lib/authz');
       vi.mocked(accessibleFilter).mockResolvedValueOnce({
         created_by: 'user-1',
         organization_id_null: true,
       });
+      mock.rpc.mockReturnValueOnce(
+        qb([
+          {
+            id: 'fc-personal',
+            front: 'Hello',
+            back: 'Cześć',
+            rank: 0.9,
+            deck_id: 'd-1',
+            deck_name: 'Deck',
+          },
+        ]),
+      );
 
       const result = await service.search('test', ctx);
 
       expect(result.success).toBe(true);
-      expect(expectSuccess(result)).toEqual([]);
-      expect(mock.rpc).not.toHaveBeenCalled();
+      expect(expectSuccess(result).map((row) => row.id)).toEqual(['fc-personal']);
+      expect(mock.rpc).toHaveBeenCalledWith('search_flashcards', {
+        search_query: 'test',
+        result_limit: 10,
+        p_user_id: 'user-1',
+        p_personal_only: true,
+        p_organization_id: undefined,
+      });
     });
 
     it('returns search results', async () => {

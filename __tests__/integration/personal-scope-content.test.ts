@@ -6,9 +6,14 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { json } from '#test/helpers/json';
 import { createSeedDb } from '#test/helpers/tenant-seed';
 import { createTestUser, seedViaApi, type TestUserFixture } from '#test/helpers/test-user';
-import { cleanupOrganizationDeep, seedOrgMembership } from '#test/integration/helpers';
+import {
+  cleanupOrganizationDeep,
+  seedFlashcard,
+  seedOrgMembership,
+} from '#test/integration/helpers';
 import { createNextRequest } from '#test/integration/test-utils';
 import { GET as listBanks, POST as createBank } from '@/app/(backend)/api/v1/questions/banks/route';
+import { GET as search } from '@/app/(backend)/api/v1/search/route';
 import {
   GET as getBank,
   PUT as updateBank,
@@ -130,6 +135,8 @@ describe('personal scope content (#1711)', () => {
 
   afterAll(async () => {
     await service.from('question_banks').delete().eq('created_by', memberUser.id);
+    await service.from('flashcards').delete().eq('created_by', memberUser.id);
+    await service.from('flashcard_decks').delete().eq('created_by', memberUser.id);
     if (orgId) await cleanupOrganizationDeep(orgId);
     await service.auth.admin.deleteUser(memberUser.id).catch(() => {});
     await service.auth.admin.deleteUser(outsiderUser.id).catch(() => {});
@@ -206,5 +213,46 @@ describe('personal scope content (#1711)', () => {
     );
 
     expect(res.status).toBe(403);
+  });
+
+  it('answers a personal search with the personal card, not the org card the same user made', async () => {
+    const term = `personalsearch${tag}`;
+    const personalCard = await seedFlashcard({
+      front: `${term} personal`,
+      back: 'personal card',
+      created_by: memberUser.id,
+    });
+    const { data: orgDeck, error: deckError } = await service
+      .from('flashcard_decks')
+      .insert({ name: `org-deck-${tag}`, created_by: memberUser.id, organization_id: orgId })
+      .select('id')
+      .single();
+    if (deckError) throw new Error(`[setup] org deck insert failed: ${deckError.message}`);
+    const { data: orgCard, error: cardError } = await service
+      .from('flashcards')
+      .insert({
+        front: `${term} org`,
+        back: 'org card',
+        created_by: memberUser.id,
+        organization_id: orgId,
+        deck_id: orgDeck.id,
+      })
+      .select('id')
+      .single();
+    if (cardError) throw new Error(`[setup] org card insert failed: ${cardError.message}`);
+
+    actAs(member);
+    const res = await search(
+      createNextRequest(
+        `${BASE_URL}/api/v1/search?q=${term}&limit=10`,
+        { method: 'GET' },
+        { active_scope: 'personal' },
+      ),
+    );
+    const body = await json<{ data: Array<{ id: string }> }>(res);
+
+    expect(res.status).toBe(200);
+    expect(body.data.map((row) => row.id)).toContain(personalCard.id);
+    expect(body.data.map((row) => row.id)).not.toContain(orgCard.id);
   });
 });
