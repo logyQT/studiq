@@ -1465,7 +1465,6 @@
     "members_empty_title": "Brak członków",
     "members_empty_desc": "Dodaj osoby z organizacji do tej grupy.",
     "members_readonly_empty": "Ta grupa nie ma członków.",
-    "roles_hint": "Nauczyciel prowadzi tę grupę w zakresie dozwolonym przez swoją rolę organizacyjną; członek tylko czyta treści grupy.",
     "names_hidden": "Widzisz liczbę członków i ich role, ale nie ich nazwiska.",
     "former_member": "Były członek",
     "back_to_groups": "Wróć do grup",

@@ -1483,7 +1483,6 @@
     "members_empty_title": "No members yet",
     "members_empty_desc": "Add people from your organization to this group.",
     "members_readonly_empty": "This group has no members.",
-    "roles_hint": "A teacher is shown as leading this class and gets the class permissions their organization role allows; a member only reads the class content.",
     "names_hidden": "You can see the member counts and their roles, but not their names.",
     "former_member": "Former member",
     "back_to_groups": "Back to groups",
