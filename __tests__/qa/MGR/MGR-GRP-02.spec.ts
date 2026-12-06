@@ -32,10 +32,8 @@ const COPY = {
   openGroup: 'Otwórz grupę',
   addMembers: 'Dodaj członków',
   addMembersTitle: 'Dodaj członków',
-  addMembersAdd: 'Dodaj',
-  addMembersDone: 'Gotowe',
-  rolesHint:
-    'Nauczyciel prowadzi tę grupę w zakresie dozwolonym przez swoją rolę organizacyjną; członek tylko czyta treści grupy.',
+  addTwoPeople: 'Dodaj 2 osoby',
+  members: 'Członkowie',
   memberRoles: 'Role w grupie',
   roleTeacher: 'Nauczyciel',
   roleMember: 'Członek',
@@ -227,13 +225,14 @@ test('assigns a student and a teacher to Grupa C and shows the group’s own cou
 
   for (const entry of roster) {
     const label = optionLabel(entry.member);
-    const item = dialog.getByRole('listitem').filter({ hasText: entry.member.email });
-    await item.getByRole('button', { name: `${COPY.addMembersAdd}: ${label}` }).click();
+    await dialog.getByRole('checkbox', { name: label }).check();
   }
-  await dialog.getByRole('button', { name: COPY.addMembersDone, exact: true }).click();
+  await dialog.getByRole('button', { name: COPY.addTwoPeople, exact: true }).click();
   await expect(dialog).toHaveCount(0);
 
-  const membersCard = page.locator('[data-slot="card"]').filter({ hasText: COPY.addMembers });
+  const membersCard = page
+    .locator('[data-slot="card"]')
+    .filter({ has: page.getByText(COPY.members, { exact: true }) });
   await membersCard.getByRole('button', { name: COPY.save, exact: true }).click();
 
   // --- Expected result: toast + counters match the new roster --------------
@@ -246,10 +245,9 @@ test('assigns a student and a teacher to Grupa C and shows the group’s own cou
 
   // The default group role follows the org role (T2 → Nauczyciel, S1 → Członek);
   // this is what makes the teacher counter 1.
-  const rolesCard = page.locator('[data-slot="card"]').filter({ hasText: COPY.rolesHint });
   for (const entry of roster) {
     const label = optionLabel(entry.member);
-    const roleSelect = rolesCard.getByRole('combobox', {
+    const roleSelect = membersCard.getByRole('combobox', {
       name: `${label}: ${COPY.memberRoles}`,
     });
     await expect(roleSelect, `group role for ${label}`).toHaveText(

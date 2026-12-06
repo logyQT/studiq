@@ -9,7 +9,6 @@ import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
 import { GroupDetailHeader } from '@/components/groups/group-detail-header';
 import { GroupMembersSection } from '@/components/groups/group-members-section';
-import { GroupRolesSection } from '@/components/groups/group-roles-section';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { ErrorState } from '@/components/shared/empty-state';
 import { useApiQuery } from '@/hooks/use-api';
@@ -26,7 +25,7 @@ import {
   resolveGroupAccess,
   resolveGroupView,
   type RosterEdit,
-  rosterLabel,
+  type RosterPerson,
 } from '@/lib/group-detail';
 import { canLoadOrgScoped } from '@/lib/org-scoped-load';
 import { groupKeys, organizationKeys } from '@/lib/query-keys';
@@ -95,19 +94,19 @@ export function GroupDetailScreen({ area }: { area: GroupArea }) {
           : 'pending';
   const access = resolveGroupAccess(group?.manageVia ?? null, addableProbe);
 
-  const labels = useMemo(() => {
-    const map: Record<string, string> = {};
+  const people = useMemo(() => {
+    const map: Record<string, RosterPerson> = {};
     for (const member of orgMembersQuery.data ?? []) {
-      map[member.id] = rosterLabel(member.full_name, member.email);
+      map[member.id] = { name: member.full_name, email: member.email };
     }
     for (const member of addableQuery.data ?? []) {
-      map[member.id] = rosterLabel(member.fullName, member.email);
+      map[member.id] = { name: member.fullName, email: member.email };
     }
     return map;
   }, [orgMembersQuery.data, addableQuery.data]);
 
   const confirmed = membersQuery.data ?? [];
-  const hasLabels = Object.keys(labels).length > 0;
+  const hasPeople = Object.keys(people).length > 0;
   const rosterOptions = useMemo(
     () => toGroupMemberOptions(addableQuery.data ?? []),
     [addableQuery.data],
@@ -138,8 +137,7 @@ export function GroupDetailScreen({ area }: { area: GroupArea }) {
     return (
       <div className="space-y-6">
         <Skeleton className="h-32 w-full" />
-        <Skeleton className="h-48 w-full" />
-        <Skeleton className="h-48 w-full" />
+        <Skeleton className="h-64 w-full" />
       </div>
     );
   }
@@ -178,10 +176,9 @@ export function GroupDetailScreen({ area }: { area: GroupArea }) {
       />
       <GroupMembersSection
         key={`members-${view.group.id}`}
-        group={view.group}
         confirmed={confirmed}
-        labels={labels}
-        hasLabels={hasLabels}
+        people={people}
+        hasPeople={hasPeople}
         addable={addableQuery.data ?? []}
         canWrite={access.canWriteRoster}
         loading={membersQuery.isPending && !membersQuery.isError}
@@ -191,19 +188,6 @@ export function GroupDetailScreen({ area }: { area: GroupArea }) {
         saving={saving}
         onRetry={() => void membersQuery.refetch()}
         onRetryAddable={() => void addableQuery.refetch()}
-        onSave={saveRoster}
-        t={t}
-      />
-      <GroupRolesSection
-        key={`roles-${view.group.id}`}
-        confirmed={confirmed}
-        labels={labels}
-        hasLabels={hasLabels}
-        canWrite={access.canWriteRoster}
-        loading={membersQuery.isPending && !membersQuery.isError}
-        error={membersQuery.isError}
-        saving={saving}
-        onRetry={() => void membersQuery.refetch()}
         onSave={saveRoster}
         t={t}
       />

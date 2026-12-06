@@ -65,7 +65,7 @@ test('inline edit renames the group and a reload keeps it', async ({ page, tenan
   await expect(page.getByText('Renamed from the detail page')).toBeVisible();
 });
 
-test('the roles section saves one member role and a reload keeps it', async ({
+test('the roster saves one member role and a reload keeps it', async ({
   page,
   tenant,
   loginAs,
@@ -74,16 +74,16 @@ test('the roles section saves one member role and a reload keeps it', async ({
   await page.goto(`/edu/groups/${tenant.ids.group}`);
   await expect(page.getByRole('heading', { name: 'G1', level: 1 })).toBeVisible();
 
-  const rolesCard = page
+  const rosterCard = page
     .locator('[data-slot="card"]')
-    .filter({ hasText: 'A teacher is shown as leading this class' });
+    .filter({ has: page.getByText('Members', { exact: true }) });
   const studentLabel = `student (${tenant.users.student.email})`;
-  const roleSelect = rolesCard.getByRole('combobox', { name: `${studentLabel}: Group roles` });
+  const roleSelect = rosterCard.getByRole('combobox', { name: `${studentLabel}: Group roles` });
   await expect(roleSelect).toHaveText('Member');
 
   await roleSelect.click();
   await page.getByRole('option', { name: 'Teacher' }).click();
-  await rolesCard.getByRole('button', { name: 'Save', exact: true }).click();
+  await rosterCard.getByRole('button', { name: 'Save', exact: true }).click();
 
   await expect(
     page.locator('[data-sonner-toast]').filter({ hasText: 'Group members updated' }),
