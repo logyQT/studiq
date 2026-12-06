@@ -31,6 +31,7 @@ import { toast } from 'sonner';
 import { ReportQuestionDialog } from '@/components/question-reports/report-question-dialog';
 import { usePermission } from '@/hooks/use-permission';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
+import { cn } from '@/lib/utils';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
 import { isArrayOf } from '@/lib/unknown-value';
 import { groupDetailHref, type GroupArea, type GroupSummary } from '@/lib/group-detail';
@@ -117,7 +118,10 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
     () => sortGroups(filterGroups(data ?? [], search), sortBy, sortOrder),
     [data, search, sortBy, sortOrder],
   );
-  const emptyView = resolveListEmptyView({ visibleCount: visible.length, query: search });
+  const emptyView = resolveListEmptyView({
+    visibleCount: visible.length,
+    query: search,
+  });
 
   if (loading) return <Spinner t={t} />;
 
@@ -193,7 +197,24 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
           )}
         </CardHeader>
         <CardContent>
-          <Table className="table-fixed min-w-[40rem]">
+          {/* Both surfaces render and CSS picks one, so a wide viewport never
+              paints the stacked rows first (SSR has no `matchMedia`). */}
+          <GroupMobileList
+            groups={visible}
+            area={area}
+            loadError={loadError}
+            emptyView={emptyView}
+            editing={editing}
+            deleting={deleting}
+            setEditing={setEditing}
+            setDeleting={setDeleting}
+            onSave={handleSave}
+            onDelete={handleDelete}
+            onRetry={load}
+            onClear={() => setSearch('')}
+            t={t}
+          />
+          <Table containerClassName="hidden lg:block" className="table-fixed min-w-[40rem]">
             <TableHeader>
               <TableRow>
                 <TableHead>{t('col_name')}</TableHead>
@@ -229,108 +250,30 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
                   </TableCell>
                   <TableCell className="text-center">{group.teacherCount}</TableCell>
                   <TableCell className="text-right">
-                    {/* The API's answer, not the caller's `/me/permissions` scope:
-                        a Teacher holds these keys at group scope, so an org-wide
-                        checker would hide the roster on the classes they teach
-                        (ADR-0015 §4.3). */}
-                    <div className="flex justify-end gap-1">
-                      {/* Opening the detail page is a read: it is never gated,
-                          because a read-only caller must be able to open the
-                          group and see the roster. */}
-                      <Button asChild variant="ghost" size="icon" title={t('open_group')}>
-                        <Link href={groupDetailHref(area, group.id)}>
-                          <Users className="w-4 h-4" aria-hidden="true" />
-                          <SrLabel k="open_group" values={{ name: group.name }} />
-                        </Link>
-                      </Button>
-                      {group.manageVia === null ? (
-                        <span
-                          title={t('not_owned')}
-                          className="inline-flex h-9 w-9 items-center justify-center text-muted-foreground/50"
-                        >
-                          <Lock className="w-4 h-4" />
-                        </span>
-                      ) : (
-                        group.manageVia === 'group.manage' && (
-                          <>
-                            <Dialog>
-                              <DialogTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() => setEditing(group)}
-                                >
-                                  <Pencil className="w-4 h-4" />
-                                  <SrLabel k="edit_group" values={{ name: group.name }} />
-                                </Button>
-                              </DialogTrigger>
-                              <DialogContent aria-describedby={undefined}>
-                                <DialogHeader>
-                                  <DialogTitle>{t('edit_title')}</DialogTitle>
-                                </DialogHeader>
-                                {editing?.id === group.id && (
-                                  <GroupForm
-                                    initial={group}
-                                    onSave={(g) => handleSave(g, group.id)}
-                                    onCancel={() => setEditing(null)}
-                                    t={t}
-                                  />
-                                )}
-                              </DialogContent>
-                            </Dialog>
-                            <Dialog
-                              open={deleting?.id === group.id}
-                              onOpenChange={(o) => !o && setDeleting(null)}
-                            >
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => setDeleting(group)}
-                              >
-                                <Trash2 className="w-4 h-4 text-destructive" />
-                                <SrLabel k="delete_group" values={{ name: group.name }} />
-                              </Button>
-                              <DialogContent>
-                                <DialogHeader>
-                                  <DialogTitle>{t('delete_title')}</DialogTitle>
-                                  <DialogDescription>{t('delete_desc')}</DialogDescription>
-                                </DialogHeader>
-                                <DialogFooter>
-                                  <Button variant="outline" onClick={() => setDeleting(null)}>
-                                    {t('cancel')}
-                                  </Button>
-                                  <Button
-                                    variant="destructive"
-                                    onClick={() => handleDelete(group.id)}
-                                  >
-                                    {t('delete')}
-                                  </Button>
-                                </DialogFooter>
-                              </DialogContent>
-                            </Dialog>
-                          </>
-                        )
-                      )}
-                      <ReportQuestionDialog groupId={group.id} />
-                    </div>
+                    <GroupRowActions
+                      group={group}
+                      area={area}
+                      editing={editing}
+                      deleting={deleting}
+                      setEditing={setEditing}
+                      setDeleting={setDeleting}
+                      onSave={handleSave}
+                      onDelete={handleDelete}
+                      t={t}
+                    />
                   </TableCell>
                 </TableRow>
               ))}
               {visible.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={4} className="p-0">
-                    {loadError ? (
-                      <ErrorState compact onRetry={load} />
-                    ) : emptyView.kind === 'no-results' ? (
-                      <NoResultsState
-                        compact
-                        query={emptyView.query}
-                        subject={t('no_results_subject')}
-                        onClear={() => setSearch('')}
-                      />
-                    ) : (
-                      <EmptyState compact icon={Users} title={t('no_groups')} />
-                    )}
+                    <GroupListStatus
+                      loadError={loadError}
+                      emptyView={emptyView}
+                      onRetry={load}
+                      onClear={() => setSearch('')}
+                      t={t}
+                    />
                   </TableCell>
                 </TableRow>
               )}
@@ -349,6 +292,248 @@ function Spinner({ t }: { t: (key: string) => string }) {
       {t('common_loading')}
     </div>
   );
+}
+
+type Translator = ReturnType<typeof useTranslations>;
+
+/** The group and draft state both row surfaces hand to the actions. */
+interface GroupRowActionTarget {
+  group: GroupSummary;
+  area: GroupArea;
+  editing: GroupSummary | null;
+  deleting: GroupSummary | null;
+  setEditing: (group: GroupSummary | null) => void;
+  setDeleting: (group: GroupSummary | null) => void;
+  onSave: (group: { name: string; description?: string | null }, id?: string) => Promise<void>;
+  onDelete: (id: string) => void;
+}
+
+interface GroupRowActionsProps extends GroupRowActionTarget {
+  /** A stacked row sizes every action to a 44 px touch target. */
+  touch?: boolean;
+  /** The stacked row itself opens the group, so its actions do not repeat it. */
+  showOpen?: boolean;
+  t: Translator;
+}
+
+function GroupRowActions({
+  group,
+  area,
+  editing,
+  deleting,
+  setEditing,
+  setDeleting,
+  onSave,
+  onDelete,
+  touch = false,
+  showOpen = true,
+  t,
+}: GroupRowActionsProps) {
+  const iconClass = touch ? 'size-11' : undefined;
+  return (
+    // The API's answer, not the caller's `/me/permissions` scope: a Teacher
+    // holds these keys at group scope, so an org-wide checker would hide the
+    // roster on the classes they teach (ADR-0015 §4.3).
+    <div className="flex items-center justify-end gap-1">
+      {/* Opening the detail page is a read: it is never gated, because a
+          read-only caller must be able to open the group and see the roster. */}
+      {showOpen && (
+        <Button asChild variant="ghost" size="icon" title={t('open_group')} className={iconClass}>
+          <Link href={groupDetailHref(area, group.id)}>
+            <Users className="w-4 h-4" aria-hidden="true" />
+            <SrLabel k="open_group" values={{ name: group.name }} />
+          </Link>
+        </Button>
+      )}
+      {group.manageVia === null ? (
+        <span
+          title={t('not_owned')}
+          className={cn(
+            'inline-flex items-center justify-center text-muted-foreground/50',
+            touch ? 'size-11' : 'h-9 w-9',
+          )}
+        >
+          <Lock className="w-4 h-4" />
+        </span>
+      ) : (
+        group.manageVia === 'group.manage' && (
+          <>
+            <Dialog>
+              <DialogTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className={iconClass}
+                  onClick={() => setEditing(group)}
+                >
+                  <Pencil className="w-4 h-4" />
+                  <SrLabel k="edit_group" values={{ name: group.name }} />
+                </Button>
+              </DialogTrigger>
+              <DialogContent aria-describedby={undefined}>
+                <DialogHeader>
+                  <DialogTitle>{t('edit_title')}</DialogTitle>
+                </DialogHeader>
+                {editing?.id === group.id && (
+                  <GroupForm
+                    initial={group}
+                    onSave={(g) => onSave(g, group.id)}
+                    onCancel={() => setEditing(null)}
+                    t={t}
+                  />
+                )}
+              </DialogContent>
+            </Dialog>
+            <Dialog open={deleting?.id === group.id} onOpenChange={(o) => !o && setDeleting(null)}>
+              <Button
+                variant="ghost"
+                size="icon"
+                className={iconClass}
+                onClick={() => setDeleting(group)}
+              >
+                <Trash2 className="w-4 h-4 text-destructive" />
+                <SrLabel k="delete_group" values={{ name: group.name }} />
+              </Button>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>{t('delete_title')}</DialogTitle>
+                  <DialogDescription>{t('delete_desc')}</DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setDeleting(null)}>
+                    {t('cancel')}
+                  </Button>
+                  <Button variant="destructive" onClick={() => onDelete(group.id)}>
+                    {t('delete')}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </>
+        )
+      )}
+      {/* The report trigger belongs to the shared dialog, so the row sizes it
+          through a child selector instead of a prop the dialog does not take. */}
+      <div className={cn('flex', touch && '[&>button]:size-11')}>
+        <ReportQuestionDialog groupId={group.id} />
+      </div>
+    </div>
+  );
+}
+
+interface GroupMobileListProps
+  extends
+    Omit<GroupRowActionTarget, 'group' | 'onSave'>,
+    Pick<GroupListStatusProps, 'loadError' | 'emptyView' | 'onRetry' | 'onClear'> {
+  groups: GroupSummary[];
+  onSave: (group: { name: string; description?: string | null }, id?: string) => Promise<void>;
+  t: Translator;
+}
+
+function GroupMobileList({
+  groups,
+  area,
+  loadError,
+  emptyView,
+  editing,
+  deleting,
+  setEditing,
+  setDeleting,
+  onSave,
+  onDelete,
+  onRetry,
+  onClear,
+  t,
+}: GroupMobileListProps) {
+  return (
+    <div className="lg:hidden">
+      {groups.length === 0 ? (
+        <GroupListStatus
+          loadError={loadError}
+          emptyView={emptyView}
+          onRetry={onRetry}
+          onClear={onClear}
+          t={t}
+        />
+      ) : (
+        <ul className="space-y-2" data-testid="group-mobile-list">
+          {groups.map((group) => (
+            <li
+              key={group.id}
+              className="relative flex min-w-0 flex-col gap-3 rounded-md border p-3"
+            >
+              <Link
+                href={groupDetailHref(area, group.id)}
+                className="absolute inset-0 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <SrLabel k="open_group" values={{ name: group.name }} />
+              </Link>
+              {/* The text is inert so a tap anywhere on it reaches the overlay
+                  link; only the actions below sit above that link. */}
+              <div className="pointer-events-none min-w-0 space-y-1">
+                <p className="line-clamp-2 wrap-anywhere text-sm font-medium" title={group.name}>
+                  {group.name}
+                </p>
+                {group.description && (
+                  <p
+                    className="line-clamp-2 wrap-anywhere text-xs text-muted-foreground"
+                    title={group.description}
+                  >
+                    {group.description}
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="pointer-events-none text-xs text-muted-foreground">
+                  {t('member_count', { count: group.memberCount })}
+                  <span aria-hidden="true"> · </span>
+                  {t('teacher_count', { count: group.teacherCount })}
+                </p>
+                <div className="relative z-10 ml-auto">
+                  <GroupRowActions
+                    group={group}
+                    area={area}
+                    editing={editing}
+                    deleting={deleting}
+                    setEditing={setEditing}
+                    setDeleting={setDeleting}
+                    onSave={onSave}
+                    onDelete={onDelete}
+                    touch
+                    showOpen={false}
+                    t={t}
+                  />
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+interface GroupListStatusProps {
+  loadError: boolean;
+  emptyView: ReturnType<typeof resolveListEmptyView>;
+  onRetry: () => void;
+  onClear: () => void;
+  t: Translator;
+}
+
+function GroupListStatus({ loadError, emptyView, onRetry, onClear, t }: GroupListStatusProps) {
+  if (loadError) return <ErrorState compact onRetry={onRetry} />;
+  if (emptyView.kind === 'no-results') {
+    return (
+      <NoResultsState
+        compact
+        query={emptyView.query}
+        subject={t('no_results_subject')}
+        onClear={onClear}
+      />
+    );
+  }
+  return <EmptyState compact icon={Users} title={t('no_groups')} />;
 }
 
 function GroupForm({
