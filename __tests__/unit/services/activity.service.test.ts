@@ -63,17 +63,24 @@ function qb(data: unknown, error: unknown = null): QueryBuilder {
   return b;
 }
 
-/** `count` daily-activity rows of one learner, enough to fill a PostgREST page. */
-function dailyPage(userId: string, count: number, date: string) {
-  return Array.from({ length: count }, () => ({
+/** One daily-activity row. `user_daily_activity` is keyed by `(user_id, date)`. */
+function dailyRow(userId: string, daysAgo: number) {
+  return {
     user_id: userId,
-    date,
+    date: new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
     reviews_count: 1,
     reviews_correct: 1,
     quizzes_count: 0,
     quizzes_score: 0,
     quizzes_total: 0,
-  }));
+  };
+}
+
+/** `days` consecutive rows per learner, each `(user_id, date)` pair distinct. */
+function dailyRows(userIds: string[], days: number, firstDaysAgo = 0) {
+  return userIds.flatMap((userId) =>
+    Array.from({ length: days }, (_, day) => dailyRow(userId, firstDaysAgo + day)),
+  );
 }
 
 /** `count` practice rows of one learner, all sharing one `practiced_at`. */
@@ -224,24 +231,30 @@ describe('ActivityService', () => {
     });
 
     it('keeps every page of the daily activity and asks for the next offset (#1780)', async () => {
-      const pageOne = qb(dailyPage('s-1', 1_000, TODAY));
-      const pageTwo = qb(dailyPage('s-1', 5, TODAY));
+      // A full page needs 1,000 distinct `(user_id, date)` pairs, so it is 100
+      // learners over 10 days. Page two is five further days of s-1.
+      const studentIds = Array.from({ length: 100 }, (_, i) => `s-${i}`);
+      const pageOne = qb(dailyRows(studentIds, 10));
+      const pageTwo = qb(dailyRows(['s-1'], 5, 10));
 
-      mock.from.mockReturnValueOnce(qb([{ user_id: 's-1' }])); // org_members
-      mock.from.mockReturnValueOnce(qb([{ id: 's-1', email: 's@test.com', full_name: 'S' }]));
+      mock.from.mockReturnValueOnce(qb(studentIds.map((user_id) => ({ user_id })))); // org_members
+      mock.from.mockReturnValueOnce(
+        qb(studentIds.map((id) => ({ id, email: `${id}@test.com`, full_name: id }))),
+      );
       mock.from.mockReturnValueOnce(pageOne);
       mock.from.mockReturnValueOnce(pageTwo);
       mock.from.mockReturnValueOnce(qb([])); // flashcard_practice
 
-      const result = await service.getClassActivity(ctx, { range: '7d' });
+      const result = await service.getClassActivity(ctx, { range: '30d' });
 
       expect(result.success).toBe(true);
       expect(pageOne.range).toHaveBeenCalledWith(0, 999);
       // The second page starts after the first: an offset of 0 would re-read it.
       expect(pageTwo.range).toHaveBeenCalledWith(1_000, 1_999);
-      // 1,000 reviews on page one + 5 on page two, not the first page alone.
+      // 1,000 rows on page one + 5 on page two, not the first page alone.
       expect(expectSuccess(result).summary.totalPractices.current).toBe(1_005);
-      expect(expectSuccess(result).students[0]?.practices7d).toBe(1_005);
+      const s1 = expectSuccess(result).students.find((row) => row.id === 's-1');
+      expect(s1?.practices7d).toBe(15);
     });
 
     it('orders the last-practice read totally so a page boundary cannot skip a learner (#1780)', async () => {
@@ -341,16 +354,54 @@ describe('ActivityService', () => {
       expect(expectSuccess(result).students.map((row) => row.lastActive)).toEqual([TODAY, TODAY]);
     });
 
-    it('fails when a later daily-activity page answers an error (#1780)', async () => {
+    it('stops the last-practice read when a full page removes no learner (#1780)', async () => {
+      // The `trg_reviews` trigger cannot store a practice row without a timestamp,
+      // so this page is defensive. A loop that exits on a short page alone would
+      // re-read these 1,000 rows at offset 0 forever.
+      const undated = practicePage('s-1', 1_000, TODAY).map((row) => ({
+        ...row,
+        practiced_at: null,
+      }));
+      const practice = qb(undated);
+      let reads = 0;
+      practice.range.mockImplementation(() => {
+        reads += 1;
+        // A regression re-reads the same page; fail on the second read instead
+        // of hanging the suite.
+        if (reads > 1) throw new Error('last-practice read did not terminate');
+        return practice;
+      });
+
       mock.from.mockReturnValueOnce(qb([{ user_id: 's-1' }]));
       mock.from.mockReturnValueOnce(qb([{ id: 's-1', email: 's@test.com', full_name: 'S' }]));
-      mock.from.mockReturnValueOnce(qb(dailyPage('s-1', 1_000, TODAY)));
-      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
+      mock.from.mockReturnValueOnce(qb([])); // user_daily_activity
+      mock.from.mockReturnValueOnce(practice);
 
       const result = await service.getClassActivity(ctx, { range: '7d' });
 
+      expect(result.success).toBe(true);
+      expect(reads).toBe(1);
+      expect(expectSuccess(result).students.map((row) => row.lastActive)).toEqual([null]);
+    });
+
+    it('fails when a later daily-activity page answers an error (#1780)', async () => {
+      const studentIds = Array.from({ length: 100 }, (_, i) => `s-${i}`);
+
+      mock.from.mockReturnValueOnce(qb(studentIds.map((user_id) => ({ user_id }))));
+      mock.from.mockReturnValueOnce(
+        qb(studentIds.map((id) => ({ id, email: `${id}@test.com`, full_name: id }))),
+      );
+      mock.from.mockReturnValueOnce(qb(dailyRows(studentIds, 10)));
+      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
+      // Reached only if the failed page is mistaken for the end of the class.
+      mock.from.mockReturnValueOnce(qb([])); // flashcard_practice
+
+      const result = await service.getClassActivity(ctx, { range: '30d' });
+
       expect(result.success).toBe(false);
       expect(result.error).toBe('INTERNAL_SERVER');
+      // The failed page ends the request: the last-practice read never runs.
+      expect(mock.from).toHaveBeenCalledTimes(4);
     });
 
     it('fails when a later last-practice page answers an error (#1780)', async () => {

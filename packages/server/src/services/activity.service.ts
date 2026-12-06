@@ -245,15 +245,19 @@ export class ActivityService {
         if (lastPracticeError) return toDbFailure(lastPracticeError);
 
         const page = dbRows(lastPractice);
+        let removed = 0;
         for (const row of page) {
           // A practice row without a user or a timestamp carries no "last active" answer.
           if (!row.user_id || !row.practiced_at) continue;
           if (!lastActiveMap.has(row.user_id)) {
             lastActiveMap.set(row.user_id, row.practiced_at);
             missing.delete(row.user_id);
+            removed += 1;
           }
         }
-        if (page.length < ACTIVITY_PAGE) break;
+        // A full page that removes no learner cannot move the read forward: the
+        // next request asks for the same ids and repeats the same rows.
+        if (page.length < ACTIVITY_PAGE || removed === 0) break;
       }
     }
 
