@@ -1465,7 +1465,7 @@
     "members_empty_title": "Brak członków",
     "members_empty_desc": "Dodaj osoby z organizacji do tej grupy.",
     "members_readonly_empty": "Ta grupa nie ma członków.",
-    "names_hidden": "Widzisz liczbę członków i ich role, ale nie ich nazwiska.",
+    "names_hidden": "Widzisz liczbę członków i nauczycieli, ale nie ich nazwiska.",
     "former_member": "Były członek",
     "back_to_groups": "Wróć do grup",
     "members_addable_failed": "Nie udało się wczytać osób, które możesz dodać.",

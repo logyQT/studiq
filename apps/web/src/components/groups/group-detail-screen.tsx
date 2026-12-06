@@ -76,7 +76,7 @@ export function GroupDetailScreen({ area }: { area: GroupArea }) {
     enabled: enabled && ready,
   });
   const addableQuery = useApiQuery<AddableOrgMember[]>({
-    queryKey: ['groups', groupId, 'addable-members'],
+    queryKey: groupKeys.addable(groupId),
     url: `${GROUPS_URL}/${groupId}/addable-members`,
     enabled: enabled && ready && group.manageVia !== null,
     retry: 0,
@@ -122,6 +122,7 @@ export function GroupDetailScreen({ area }: { area: GroupArea }) {
       toast.success(t('members_updated'));
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: groupKeys.members(groupId) }),
+        queryClient.invalidateQueries({ queryKey: groupKeys.addable(groupId) }),
         queryClient.invalidateQueries({ queryKey: groupKeys.list(activeOrgId) }),
       ]);
       return true;

@@ -52,7 +52,7 @@ const COPY = {
   edit: 'Edytuj grupę',
   remove: 'Usuń grupę',
   openGroup: 'Otwórz grupę',
-  namesHidden: 'Widzisz liczbę członków i ich role, ale nie ich nazwiska.',
+  namesHidden: 'Widzisz liczbę członków i nauczycieli, ale nie ich nazwiska.',
 } as const;
 
 const GROUPS_URL = '/api/v1/organization/groups';
@@ -177,8 +177,8 @@ test.describe('@case:EDU-GRP-05 @area:EDU @prio:P2 educator without group.manage
     ).toHaveCount(0);
 
     // The row link opens the group page for a caller who may only read it: the
-    // counts and the roles render, every write control is absent, and the names
-    // (which need a roster read this role lacks) degrade to the note.
+    // counts render, every write control is absent, and the names (which need a
+    // roster read this role lacks) degrade to the note.
     await seeded.getByRole('link', { name: `${COPY.openGroup} ${tenant.group!.name}` }).click();
     await expect(page).toHaveURL(new RegExp(`/edu/groups/${tenant.group!.id}$`));
     await expect(page.getByRole('heading', { name: tenant.group!.name, level: 1 })).toBeVisible();

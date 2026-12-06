@@ -1483,7 +1483,7 @@
     "members_empty_title": "No members yet",
     "members_empty_desc": "Add people from your organization to this group.",
     "members_readonly_empty": "This group has no members.",
-    "names_hidden": "You can see the member counts and their roles, but not their names.",
+    "names_hidden": "You can see how many members and teachers the group has, but not their names.",
     "former_member": "Former member",
     "back_to_groups": "Back to groups",
     "members_addable_failed": "Could not load the people you can add.",

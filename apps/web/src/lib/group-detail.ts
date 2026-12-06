@@ -80,15 +80,39 @@ export interface GroupAccess {
 
 /**
  * `manageVia` is the API's per-row answer, so `group.manage` does not imply
- * `group.member.manage` on a custom role. The addable probe settles it: a 403
- * means the roster renders read-only and no write control appears.
+ * `group.member.manage` on a custom role. The addable probe settles it: the
+ * roster renders read-only until the probe answers, and a 403 keeps it read-only.
  */
 export function resolveGroupAccess(manageVia: GroupManageVia, addable: AddableProbe): GroupAccess {
   const canManageRoster = manageVia === 'group.manage' || manageVia === 'group.member.manage';
   return {
     canEditGroup: manageVia === 'group.manage',
-    canWriteRoster: canManageRoster && addable !== 'forbidden',
+    canWriteRoster: canManageRoster && addable === 'granted',
   };
+}
+
+/**
+ * The ids the add dialog must not offer: everyone on the page, which is the
+ * confirmed roster plus the people added in the unsaved draft. A draft addition
+ * that is not in this set reads unchecked, so a reopen offers the same person
+ * twice and "Add N people" can add fewer than N.
+ */
+export function rosterTakenIds(
+  confirmed: readonly GroupMember[],
+  edit: RosterEdit,
+): ReadonlySet<string> {
+  const taken = new Set(confirmed.map((member) => member.userId));
+  for (const userId of edit.add) taken.add(userId);
+  return taken;
+}
+
+/**
+ * Cancel and Save disable themselves when the draft resets, so the control that
+ * had focus cannot keep it. Focus moves to the section heading, which outlives
+ * the reset and names the section that changed.
+ */
+export function focusAfterRosterReset(heading: { focus: () => void } | null): void {
+  heading?.focus();
 }
 
 /** The same limits `UpdateGroupSchema` enforces: trim, non-empty, 3 to 64. */
