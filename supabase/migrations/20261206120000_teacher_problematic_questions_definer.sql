@@ -9,13 +9,23 @@
 -- `/api/v1/stats/teacher` did not finish inside the request budget and answered
 -- 500. As `SECURITY DEFINER` the same call takes 18–37 ms.
 --
--- The tenant boundary never depended on RLS. The function already:
+-- The tenant boundary does not depend on RLS. The function is `SECURITY
+-- DEFINER`, so the row policies do not run: its own predicates and one
+-- capability guard define the row set. It:
 --
 --   * raises 42501 when `p_user_id` is not `auth.uid()` (except service role);
 --   * limits `scoped_questions` to `q.created_by = p_user_id`, optionally
 --     narrowed to `p_organization_id`;
 --   * limits `visible_students` to learners of the organisations the caller
---     belongs to, and drops the caller's own attempts from the count.
+--     belongs to, and only when the caller covers `stats.read` at `group` or
+--     stronger in that organisation (or is the service role);
+--   * drops the caller's own attempts from the count.
+--
+-- The caller must therefore cover `stats.read` at `group` or stronger in the
+-- organisation, or be the service role. A `member` holds `stats.read` at `own`
+-- and gets no rows. This is the capability the `quiz_attempts` policy required
+-- for another user's attempt; a definer bypasses that policy, so the function
+-- asserts the capability itself.
 --
 -- `search_path` stays empty, so every object stays schema-qualified. The grants
 -- are re-applied for the new function version: nothing for `PUBLIC` or `anon`,
@@ -67,6 +77,12 @@ BEGIN
         FROM public.org_members mine
         WHERE mine.user_id = p_user_id
           AND (p_organization_id IS NULL OR mine.organization_id = p_organization_id)
+      )
+      -- RLS no longer filters these rows: re-assert the staff capability the
+      -- quiz_attempts policy required for another user's attempt.
+      AND (
+        auth.role() = 'service_role'
+        OR public.rls_caller_covers_permission(om.organization_id, 'stats.read', 'group')
       )
   ),
   attempt_answers AS (
