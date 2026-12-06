@@ -320,6 +320,27 @@ describe('ActivityService', () => {
       expect(rows.map((row) => row.lastActive)).toEqual([TODAY, null]);
     });
 
+    it('stops the last-practice read once every learner of the chunk has a value (#1780)', async () => {
+      // A full page that satisfies both learners leaves nothing to ask for.
+      const practice = qb([...practicePage('s-1', 500, TODAY), ...practicePage('s-2', 500, TODAY)]);
+
+      mock.from.mockReturnValueOnce(qb([{ user_id: 's-1' }, { user_id: 's-2' }]));
+      mock.from.mockReturnValueOnce(
+        qb([
+          { id: 's-1', email: 's1@test.com', full_name: 'S1' },
+          { id: 's-2', email: 's2@test.com', full_name: 'S2' },
+        ]),
+      );
+      mock.from.mockReturnValueOnce(qb([])); // user_daily_activity
+      mock.from.mockReturnValueOnce(practice);
+
+      const result = await service.getClassActivity(ctx, { range: '7d' });
+
+      expect(result.success).toBe(true);
+      expect(practice.range).toHaveBeenCalledTimes(1);
+      expect(expectSuccess(result).students.map((row) => row.lastActive)).toEqual([TODAY, TODAY]);
+    });
+
     it('fails when a later daily-activity page answers an error (#1780)', async () => {
       mock.from.mockReturnValueOnce(qb([{ user_id: 's-1' }]));
       mock.from.mockReturnValueOnce(qb([{ id: 's-1', email: 's@test.com', full_name: 'S' }]));
