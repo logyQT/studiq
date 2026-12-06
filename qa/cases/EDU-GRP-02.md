@@ -28,13 +28,16 @@ Expected:
 ## Steps
 
 1. Kliknij „Otwórz grupę” w wierszu grupy.
-2. W sekcji „Członkowie” kliknij „Dodaj członków”, wyszukaj osoby i dodaj je, a potem zapisz.
+2. W sekcji „Członkowie” kliknij „Dodaj członków”, zaznacz osoby na liście i kliknij
+   „Dodaj 2 osoby”, a potem zapisz.
 
 ## Expected result
 
 - Dostępni są wyłącznie członkowie tej organizacji.
 - Toast „Skład grupy zaktualizowany”; liczniki w tabeli aktualizują się.
 - Dodany student widzi treści udostępnione tej grupie.
+- Nowa osoba dostaje domyślnie rolę wynikającą z roli organizacyjnej (nauczyciel →
+  Nauczyciel, pozostali → Członek); rolę można zmienić w wierszu przed zapisem.
 
 ## Seed (QA-suite tenant)
 

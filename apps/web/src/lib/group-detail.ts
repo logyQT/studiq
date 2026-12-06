@@ -99,56 +99,95 @@ export function groupNameError(name: string): 'required' | 'too_short' | null {
   return null;
 }
 
-/** The draft one section owns; nothing is sent until its Save. */
+/** The roster draft; nothing is sent until the one Save. */
 export interface RosterEdit {
   add: readonly string[];
   remove: readonly string[];
   roles: Readonly<Record<string, GroupMemberRole>>;
 }
 
+/** One rendered roster row: a confirmed member or a person added in the draft. */
+export interface RosterRow {
+  userId: string;
+  role: GroupMemberRole;
+  /** Added in this draft and not yet saved. */
+  added: boolean;
+  /** Marked for removal; the row stays visible until the save. */
+  removed: boolean;
+}
+
 /**
- * One wholesale payload for `PUT /members`. Both sections start from the same
- * confirmed roster, so a save from one section keeps every change the other has
- * already saved; an unsaved draft in the other section is not applied.
+ * The rows the roster shows. A confirmed row keeps its saved role until the
+ * draft overrides it; a person added in the draft gets the role their org role
+ * implies (org teacher → group teacher, everyone else → member). The row is the
+ * single source for both the visible default and the payload, so the role the
+ * manager sees is the role the save sends.
  */
+export function buildRosterRows(
+  confirmed: readonly GroupMember[],
+  edit: RosterEdit,
+  options: readonly Pick<GroupMemberOption, 'value' | 'orgRoleName'>[],
+): RosterRow[] {
+  const removed = new Set(edit.remove);
+  const rows: RosterRow[] = confirmed.map((member) => ({
+    userId: member.userId,
+    role: edit.roles[member.userId] ?? member.role,
+    added: false,
+    removed: removed.has(member.userId),
+  }));
+
+  for (const userId of edit.add) {
+    if (removed.has(userId)) continue;
+    if (rows.some((row) => row.userId === userId)) continue;
+    const orgRoleName = options.find((option) => option.value === userId)?.orgRoleName;
+    rows.push({
+      userId,
+      role: edit.roles[userId] ?? defaultGroupRole(orgRoleName),
+      added: true,
+      removed: false,
+    });
+  }
+
+  return rows;
+}
+
+/** One wholesale payload for `PUT /members`, built from the same rows. */
 export function buildRosterPayload(
   confirmed: readonly GroupMember[],
   edit: RosterEdit,
   options: readonly Pick<GroupMemberOption, 'value' | 'orgRoleName'>[],
 ): { members: GroupMember[] } {
-  const removed = new Set(edit.remove);
-  const members: GroupMember[] = [];
+  return {
+    members: buildRosterRows(confirmed, edit, options)
+      .filter((row) => !row.removed)
+      .map(({ userId, role }) => ({ userId, role })),
+  };
+}
 
-  for (const member of confirmed) {
-    if (removed.has(member.userId)) continue;
-    members.push({ userId: member.userId, role: edit.roles[member.userId] ?? member.role });
-  }
+/** True when the draft would change the saved roster. */
+export function rosterChanged(confirmed: readonly GroupMember[], edit: RosterEdit): boolean {
+  if (edit.remove.length > 0) return true;
+  const confirmedIds = new Set(confirmed.map((member) => member.userId));
+  if (edit.add.some((userId) => !confirmedIds.has(userId))) return true;
+  return confirmed.some(
+    (member) =>
+      edit.roles[member.userId] !== undefined && edit.roles[member.userId] !== member.role,
+  );
+}
 
-  for (const userId of edit.add) {
-    if (removed.has(userId)) continue;
-    if (members.some((member) => member.userId === userId)) continue;
-    const orgRoleName = options.find((option) => option.value === userId)?.orgRoleName;
-    members.push({ userId, role: edit.roles[userId] ?? defaultGroupRole(orgRoleName) });
-  }
-
-  return { members };
+/** A member's identity from whatever label source answered for the active org. */
+export interface RosterPerson {
+  name: string | null;
+  email: string;
 }
 
 /**
- * The human label for a member id. An id with no label source (a member who
- * left the org, or a caller who may not read the org roster) falls back to the
- * neutral `former_member` copy — never to the raw UUID.
+ * `Name (email)` when a name exists, `email` otherwise, and the neutral fallback
+ * for an id no label source returned (a member who left the org, or a caller who
+ * may not read the org roster) — never the raw UUID.
  */
-export function memberLabel(
-  userId: string,
-  labels: Readonly<Record<string, string>>,
-  fallback: string,
-): string {
-  const label = labels[userId]?.trim();
-  return label ? label : fallback;
-}
-
-/** `Name (email)` when a name exists, `email` otherwise. */
-export function rosterLabel(fullName: string | null | undefined, email: string): string {
-  return fullName ? `${fullName} (${email})` : email;
+export function personLabel(person: RosterPerson | undefined, fallback: string): string {
+  if (!person) return fallback;
+  const name = person.name?.trim();
+  return name ? `${name} (${person.email})` : person.email;
 }

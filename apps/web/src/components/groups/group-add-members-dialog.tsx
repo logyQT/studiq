@@ -2,19 +2,20 @@
 
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   Input,
   Label,
 } from '@studiq/ui';
-import { Check, Plus } from 'lucide-react';
 import type { useTranslations } from 'next-intl';
 import { useEffect, useMemo, useState } from 'react';
+import { personLabel } from '@/lib/group-detail';
 import type { AddableOrgMember } from '@/lib/group-role';
-import { rosterLabel } from '@/lib/group-detail';
 
 type Translator = ReturnType<typeof useTranslations>;
 
@@ -23,31 +24,33 @@ interface GroupAddMembersDialogProps {
   onOpenChange: (open: boolean) => void;
   /** Every org member the roster endpoint offers. */
   members: AddableOrgMember[];
-  /** Ids already in the confirmed roster; they are not offered again. */
+  /** Ids already in the roster; they are not offered again. */
   memberIds: ReadonlySet<string>;
-  /** Ids added to the draft in this session; they render as Added. */
-  addedIds: readonly string[];
-  onAdd: (userId: string) => void;
+  /** Adds every selected person to the draft in one action. */
+  onAdd: (userIds: string[]) => void;
   t: Translator;
 }
 
 /**
- * The add list is a dialog, not a multi-select: long e-mails wrap onto their own
- * line instead of widening a chip row (the defect this page replaces).
+ * Bulk add from the organization's own members. A checkbox list instead of a
+ * chip row: a long e-mail wraps onto its own line instead of widening the
+ * control, and selecting several people is one action.
  */
 export function GroupAddMembersDialog({
   open,
   onOpenChange,
   members,
   memberIds,
-  addedIds,
   onAdd,
   t,
 }: GroupAddMembersDialogProps) {
   const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
-    if (open) setSearch('');
+    if (!open) return;
+    setSearch('');
+    setSelected(new Set());
   }, [open]);
 
   const available = useMemo(
@@ -66,7 +69,21 @@ export function GroupAddMembersDialog({
           ),
     [available, needle],
   );
-  const added = new Set(addedIds);
+
+  function toggle(userId: string, checked: boolean) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (checked) next.add(userId);
+      else next.delete(userId);
+      return next;
+    });
+  }
+
+  function confirm() {
+    if (selected.size === 0) return;
+    onAdd([...selected]);
+    onOpenChange(false);
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -82,58 +99,53 @@ export function GroupAddMembersDialog({
             id="add-members-search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder={t('members_placeholder')}
           />
         </div>
 
-        <ul className="max-h-[50vh] space-y-2 overflow-y-auto pr-1" aria-live="polite">
+        <ul className="max-h-[50vh] space-y-2 overflow-y-auto pr-1">
           {visible.map((member) => {
-            const isAdded = added.has(member.id);
-            const label = rosterLabel(member.fullName, member.email);
+            const checked = selected.has(member.id);
             return (
-              <li
-                key={member.id}
-                className="flex min-w-0 items-start justify-between gap-3 rounded-md border p-3"
-              >
-                <div className="min-w-0 space-y-1">
-                  {member.fullName && (
-                    <p className="wrap-anywhere text-sm font-medium" title={member.fullName}>
-                      {member.fullName}
-                    </p>
-                  )}
-                  <p className="wrap-anywhere text-xs text-muted-foreground" title={member.email}>
-                    {member.email}
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  variant={isAdded ? 'outline' : 'secondary'}
-                  size="sm"
-                  className="shrink-0"
-                  disabled={isAdded}
-                  onClick={() => onAdd(member.id)}
-                  aria-label={`${t('add_members_add')}: ${label}`}
-                >
-                  {isAdded ? (
-                    <Check className="mr-1 h-4 w-4" aria-hidden="true" />
-                  ) : (
-                    <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
-                  )}
-                  {isAdded ? t('add_members_added') : t('add_members_add')}
-                </Button>
+              <li key={member.id}>
+                <label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-md border p-3">
+                  <Checkbox
+                    checked={checked}
+                    onCheckedChange={(value) => toggle(member.id, value === true)}
+                    aria-label={personLabel(
+                      { name: member.fullName, email: member.email },
+                      member.email,
+                    )}
+                    className="mt-0.5 shrink-0"
+                  />
+                  <span className="min-w-0">
+                    <span className="wrap-anywhere block text-sm font-medium">
+                      {member.fullName ?? member.email}
+                    </span>
+                    {member.fullName && (
+                      <span className="wrap-anywhere block text-xs text-muted-foreground">
+                        {member.email}
+                      </span>
+                    )}
+                  </span>
+                </label>
               </li>
             );
           })}
           {visible.length === 0 && (
-            <li className="py-6 text-center text-sm text-muted-foreground">{t('members_empty')}</li>
+            <li className="py-6 text-center text-sm text-muted-foreground">
+              {available.length === 0 ? t('add_members_none') : t('members_empty')}
+            </li>
           )}
         </ul>
 
-        <div className="flex justify-end">
+        <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-            {t('add_members_done')}
+            {t('cancel')}
           </Button>
-        </div>
+          <Button type="button" disabled={selected.size === 0} onClick={confirm}>
+            {t('add_selected', { count: selected.size })}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

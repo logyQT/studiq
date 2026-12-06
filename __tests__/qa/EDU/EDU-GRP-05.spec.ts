@@ -187,7 +187,7 @@ test.describe('@case:EDU-GRP-05 @area:EDU @prio:P2 educator without group.manage
       'no roster write control on the detail page',
     ).toHaveCount(0);
     await expect(page.getByRole('combobox'), 'no role control for a reader').toHaveCount(0);
-    await expect(page.getByText(COPY.namesHidden)).toHaveCount(2);
+    await expect(page.getByText(COPY.namesHidden)).toHaveCount(1);
     await page.goBack();
     await expect(page).toHaveURL(/\/edu\/groups$/);
 

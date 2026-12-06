@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildRosterPayload,
+  buildRosterRows,
   findGroup,
   groupDetailHref,
   groupNameError,
-  memberLabel,
+  personLabel,
   resolveGroupAccess,
   resolveGroupView,
+  rosterChanged,
   type GroupMember,
   type GroupSummary,
 } from '@/lib/group-detail';
@@ -81,72 +83,104 @@ describe('findGroup', () => {
   });
 });
 
-describe('buildRosterPayload', () => {
-  const confirmed: GroupMember[] = [
-    { userId: 'u1', role: 'teacher' },
-    { userId: 'u2', role: 'member' },
-    { userId: 'u3', role: 'member' },
-  ];
-  const options = [
-    { value: 'u1', orgRoleName: 'teacher' },
-    { value: 'u2', orgRoleName: 'member' },
-    { value: 'u3', orgRoleName: 'member' },
-    { value: 'u4', orgRoleName: 'teacher' },
-    { value: 'u5', orgRoleName: 'member' },
-  ];
+const CONFIRMED: GroupMember[] = [
+  { userId: 'u1', role: 'teacher' },
+  { userId: 'u2', role: 'member' },
+  { userId: 'u3', role: 'member' },
+];
 
+const OPTIONS = [
+  { value: 'u1', orgRoleName: 'teacher' },
+  { value: 'u2', orgRoleName: 'member' },
+  { value: 'u3', orgRoleName: 'member' },
+  { value: 'u4', orgRoleName: 'teacher' },
+  { value: 'u5', orgRoleName: 'admin' },
+];
+
+describe('buildRosterRows', () => {
+  it('gives each added person the role their org role implies', () => {
+    const rows = buildRosterRows(CONFIRMED, { add: ['u4', 'u5'], remove: [], roles: {} }, OPTIONS);
+    expect(rows.filter((row) => row.added)).toEqual([
+      { userId: 'u4', role: 'teacher', added: true, removed: false },
+      { userId: 'u5', role: 'member', added: true, removed: false },
+    ]);
+  });
+
+  it('keeps confirmed roles and applies the role draft', () => {
+    const rows = buildRosterRows(CONFIRMED, { add: [], remove: [], roles: { u2: 'teacher' } }, []);
+    expect(rows).toEqual([
+      { userId: 'u1', role: 'teacher', added: false, removed: false },
+      { userId: 'u2', role: 'teacher', added: false, removed: false },
+      { userId: 'u3', role: 'member', added: false, removed: false },
+    ]);
+  });
+
+  it('keeps a removed row visible until the save', () => {
+    const rows = buildRosterRows(CONFIRMED, { add: [], remove: ['u2'], roles: {} }, []);
+    expect(rows).toHaveLength(3);
+    expect(rows.find((row) => row.userId === 'u2')).toMatchObject({ removed: true });
+  });
+});
+
+describe('buildRosterPayload', () => {
   it('removes and adds against the confirmed roster', () => {
     const payload = buildRosterPayload(
-      confirmed,
+      CONFIRMED,
       { add: ['u4', 'u5'], remove: ['u2'], roles: {} },
-      options,
+      OPTIONS,
     );
     expect(payload.members.map((member) => member.userId)).toEqual(['u1', 'u3', 'u4', 'u5']);
   });
 
-  it('keeps confirmed roles and applies the role drafts', () => {
+  it('sends the role draft and drops a person marked for removal', () => {
     const payload = buildRosterPayload(
-      confirmed,
-      { add: [], remove: [], roles: { u2: 'teacher', u3: 'member' } },
-      options,
+      CONFIRMED,
+      { add: [], remove: ['u3'], roles: { u2: 'teacher' } },
+      OPTIONS,
     );
     expect(payload.members).toEqual([
       { userId: 'u1', role: 'teacher' },
       { userId: 'u2', role: 'teacher' },
-      { userId: 'u3', role: 'member' },
     ]);
   });
 
-  it('gives an added member the default role from its org role', () => {
-    const payload = buildRosterPayload(
-      confirmed,
-      { add: ['u4', 'u5'], remove: [], roles: {} },
-      options,
-    );
-    expect(payload.members).toEqual(
-      expect.arrayContaining([
-        { userId: 'u4', role: 'teacher' },
-        { userId: 'u5', role: 'member' },
-      ]),
-    );
-  });
-
   it('does not add a member that is already confirmed', () => {
-    const payload = buildRosterPayload(confirmed, { add: ['u1'], remove: [], roles: {} }, options);
+    const payload = buildRosterPayload(CONFIRMED, { add: ['u1'], remove: [], roles: {} }, OPTIONS);
     expect(payload.members).toHaveLength(3);
   });
 });
 
-describe('memberLabel', () => {
+describe('rosterChanged', () => {
+  it('is false for an empty or unchanged draft', () => {
+    expect(rosterChanged(CONFIRMED, { add: [], remove: [], roles: {} }), 'nothing touched').toBe(
+      false,
+    );
+    expect(
+      rosterChanged(CONFIRMED, { add: [], remove: [], roles: { u2: 'member' } }),
+      'role set back to the saved value',
+    ).toBe(false);
+  });
+
+  it('is true for an added person, a marked removal or a changed role', () => {
+    expect(rosterChanged(CONFIRMED, { add: ['u4'], remove: [], roles: {} })).toBe(true);
+    expect(rosterChanged(CONFIRMED, { add: [], remove: ['u2'], roles: {} })).toBe(true);
+    expect(rosterChanged(CONFIRMED, { add: [], remove: [], roles: { u2: 'teacher' } })).toBe(true);
+  });
+});
+
+describe('personLabel', () => {
   it('never returns the raw user id', () => {
-    const label = memberLabel('user-1', {}, 'Former member');
+    const label = personLabel(undefined, 'Former member');
     expect(label).toBe('Former member');
     expect(label).not.toBe('user-1');
   });
 
-  it('prefers the label source', () => {
-    expect(memberLabel('user-1', { 'user-1': 'Ada (ada@example.com)' }, 'Former member')).toBe(
+  it('uses the name and the e-mail the label source returned', () => {
+    expect(personLabel({ name: 'Ada', email: 'ada@example.com' }, 'Former member')).toBe(
       'Ada (ada@example.com)',
+    );
+    expect(personLabel({ name: null, email: 'ada@example.com' }, 'Former member')).toBe(
+      'ada@example.com',
     );
   });
 });

@@ -53,11 +53,9 @@ const COPY = {
   addMembersTitle: 'Dodaj członków',
   addMembersDesc: 'Wybierz osoby z organizacji.',
   addMembersSearch: 'Szukaj po nazwie lub e-mailu',
-  addMembersAdd: 'Dodaj',
-  addMembersDone: 'Gotowe',
+  addTwoPeople: 'Dodaj 2 osoby',
+  members: 'Członkowie',
   membersEmptyTitle: 'Brak członków',
-  rolesHint:
-    'Nauczyciel prowadzi tę grupę w zakresie dozwolonym przez swoją rolę organizacyjną; członek tylko czyta treści grupy.',
   memberRoles: 'Role w grupie',
   roleTeacher: 'Nauczyciel',
   roleMember: 'Członek',
@@ -379,17 +377,14 @@ test.describe('@case:EDU-GRP-02 @area:EDU @prio:P2 group member management', () 
     await search.fill('');
 
     for (const option of [studentOption!, secondTeacherOption!]) {
-      const item = dialog.getByRole('listitem').filter({ hasText: option.email });
-      const addButton = item.getByRole('button', {
-        name: `${COPY.addMembersAdd}: ${optionLabel(option)}`,
-      });
-      await addButton.click();
-      await expect(addButton, `${option.email} is marked as added`).toBeDisabled();
+      await dialog.getByRole('checkbox', { name: optionLabel(option) }).check();
     }
-    await dialog.getByRole('button', { name: COPY.addMembersDone, exact: true }).click();
+    await dialog.getByRole('button', { name: COPY.addTwoPeople, exact: true }).click();
     await expect(dialog).toHaveCount(0);
 
-    const membersCard = page.locator('[data-slot="card"]').filter({ hasText: COPY.addMembers });
+    const membersCard = page
+      .locator('[data-slot="card"]')
+      .filter({ has: page.getByText(COPY.members, { exact: true }) });
     await membersCard.getByRole('button', { name: COPY.save, exact: true }).click();
 
     // --- Expected result: toast + member counters ---------------------------
@@ -402,15 +397,14 @@ test.describe('@case:EDU-GRP-02 @area:EDU @prio:P2 group member management', () 
 
     // The group role defaults from the org role: student → Członek,
     // teacher → Nauczyciel. That is what moved the teacher counter to 1.
-    const rolesCard = page.locator('[data-slot="card"]').filter({ hasText: COPY.rolesHint });
     await expect(
-      rolesCard.getByRole('combobox', {
+      membersCard.getByRole('combobox', {
         name: `${optionLabel(studentOption!)}: ${COPY.memberRoles}`,
       }),
       'student defaults to member',
     ).toHaveText(COPY.roleMember);
     await expect(
-      rolesCard.getByRole('combobox', {
+      membersCard.getByRole('combobox', {
         name: `${optionLabel(secondTeacherOption!)}: ${COPY.memberRoles}`,
       }),
       'teacher defaults to teacher',
