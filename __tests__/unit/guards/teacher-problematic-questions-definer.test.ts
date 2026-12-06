@@ -10,8 +10,10 @@
  *
  * That directive is only safe because the tenant boundary is written into the
  * function itself. The caller guard refuses a foreign `p_user_id` (service role
- * exempt), and `visible_students` admits only learners of an organisation where
- * the caller covers `stats.read` at `group` or stronger, or the service role.
+ * exempt), `visible_students` admits only learners of an organisation where the
+ * caller covers `stats.read` at `group` or stronger (or the service role), and
+ * `attempt_answers` keeps only an attempt stamped with the caller's
+ * organisation or an unstamped practice attempt.
  *
  * This is a source scan rather than a behavioural test: it needs no database,
  * and it fails in both directions — a later definition that returns to
@@ -20,11 +22,15 @@
  * not pass). The matcher is exercised against a synthetic source below, so it
  * cannot silently stop matching.
  *
- * The scan reads every statement that touches the function, `CREATE OR REPLACE
- * FUNCTION` and `ALTER FUNCTION`, and evaluates the newest definition plus every
- * later statement. `ALTER FUNCTION … SECURITY INVOKER` and `ALTER FUNCTION …
- * RESET search_path` change the effective state without a new definition, so
- * they are rejected anywhere in the chain.
+ * The scan reads every migration that names the function, whatever statement it
+ * uses, and evaluates the newest definition plus every later statement.
+ * `CREATE FUNCTION` counts as a definition, not only `CREATE OR REPLACE
+ * FUNCTION`. `ALTER FUNCTION … SECURITY INVOKER`, `ALTER FUNCTION … SET
+ * search_path` and `ALTER FUNCTION … RESET search_path` change the effective
+ * state without a new definition, so they are rejected anywhere in the chain. A
+ * `GRANT EXECUTE` in any migration must hand the function to `authenticated`
+ * and `service_role` only: a later migration that adds `anon` or `PUBLIC` is a
+ * widening the newest definition cannot show.
  */
 
 import fs from 'node:fs';
@@ -33,8 +39,11 @@ import { describe, expect, it } from 'vitest';
 
 const MIGRATIONS_DIR = path.join(process.cwd(), 'supabase/migrations');
 const FUNCTION_NAME = 'get_teacher_problematic_questions';
-const CREATE = `CREATE OR REPLACE FUNCTION\\s+public\\.${FUNCTION_NAME}\\s*\\(`;
-const ALTER = `ALTER FUNCTION\\s+public\\.${FUNCTION_NAME}\\s*\\(`;
+const NAME = `public\\.${FUNCTION_NAME}`;
+/** `CREATE OR REPLACE FUNCTION` and a bare `CREATE FUNCTION` both define it. */
+const CREATE = `CREATE\\s+(?:OR\\s+REPLACE\\s+)?FUNCTION\\s+${NAME}\\s*\\(`;
+const ALTER = `ALTER\\s+FUNCTION\\s+${NAME}\\s*\\(`;
+const MENTION = new RegExp(`\\b${FUNCTION_NAME}\\b`, 'i');
 
 /**
  * `\s+` → one space, so a grant split across lines still matches. Line comments
@@ -43,7 +52,7 @@ const ALTER = `ALTER FUNCTION\\s+public\\.${FUNCTION_NAME}\\s*\\(`;
  */
 const flatten = (sql: string) => sql.replace(/--[^\n]*/g, ' ').replace(/\s+/g, ' ');
 
-/** Every migration that touches the function, oldest first. */
+/** Every migration that names the function, oldest first. */
 function migrations(): Array<{ file: string; sql: string }> {
   return fs
     .readdirSync(MIGRATIONS_DIR)
@@ -51,11 +60,13 @@ function migrations(): Array<{ file: string; sql: string }> {
     .toSorted()
     .flatMap((file) => {
       const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
-      return new RegExp(`(?:${CREATE}|${ALTER})`, 'i').test(flatten(sql)) ? [{ file, sql }] : [];
+      // A migration that only grants, revokes or alters the function still
+      // changes it, so the chain collects it by name and not by statement.
+      return MENTION.test(flatten(sql)) ? [{ file, sql }] : [];
     });
 }
 
-/** The `CREATE OR REPLACE` block in one migration, or '' when it defines nothing. */
+/** The definition in one migration, or '' when it defines nothing. */
 function definition(sql: string): string {
   const code = sql.replace(/--[^\n]*/g, ' ');
   return code.match(new RegExp(`${CREATE}[\\s\\S]*?\\$\\$;`, 'i'))?.[0] ?? '';
@@ -70,12 +81,7 @@ function statements(sql: string): string {
   const code = sql.replace(/--[^\n]*/g, ' ');
   const alters = code.match(new RegExp(`${ALTER}[^;]*;`, 'gi')) ?? [];
   const grants =
-    code.match(
-      new RegExp(
-        `(?:REVOKE|GRANT)[^;]*ON FUNCTION\\s+public\\.${FUNCTION_NAME}\\s*\\([^;]*;`,
-        'gi',
-      ),
-    ) ?? [];
+    code.match(new RegExp(`(?:REVOKE|GRANT)[^;]*ON FUNCTION\\s+${NAME}\\s*\\([^;]*;`, 'gi')) ?? [];
   return [definition(sql), ...alters, ...grants].join('\n');
 }
 
@@ -97,17 +103,49 @@ function effectiveState(
   };
 }
 
+/** The `attempt_answers` CTE, so its predicate is checked where it runs. */
+function attemptAnswers(def: string): string {
+  const start = def.indexOf('attempt_answers AS (');
+  const end = def.indexOf('answer_stats AS (');
+  return start === -1 || end === -1 ? '' : def.slice(start, end);
+}
+
+/**
+ * Every `GRANT EXECUTE` on the function must hand the two roles the permission.
+ * A later migration that adds `anon` or `PUBLIC` is a widening the newest
+ * definition cannot show, so the whole chain is checked.
+ */
+function grantViolations(sql: string): string[] {
+  const flat = flatten(sql);
+  const grants =
+    flat.match(new RegExp(`GRANT\\s+EXECUTE\\s+ON\\s+FUNCTION\\s+${NAME}\\s*\\([^;]*;`, 'gi')) ??
+    [];
+  return grants.flatMap((grant) => {
+    const roles = (grant.split(/\s+TO\s+/i)[1] ?? '')
+      .replace(/;$/, '')
+      .split(',')
+      .map((role) => role.trim().toLowerCase())
+      .toSorted();
+    if (roles.includes('anon') || roles.includes('public')) {
+      return ['a GRANT EXECUTE names anon or PUBLIC'];
+    }
+    if (roles.join(', ') !== 'authenticated, service_role') {
+      return ['a GRANT EXECUTE names a role other than authenticated and service_role'];
+    }
+    return [];
+  });
+}
+
 /** `ALTER FUNCTION` shapes that change the effective state without a definition. */
 function alterViolations(sql: string): string[] {
-  const flat = flatten(statements(sql));
-  const found: string[] = [];
-  if (new RegExp(`${ALTER}[^;]*?SECURITY INVOKER`, 'i').test(flat)) {
-    found.push('an ALTER FUNCTION sets SECURITY INVOKER');
-  }
-  if (new RegExp(`${ALTER}[^;]*?RESET search_path`, 'i').test(flat)) {
-    found.push('an ALTER FUNCTION resets search_path');
-  }
-  return found;
+  const flat = flatten(sql);
+  return (flat.match(new RegExp(`${ALTER}[^;]*;`, 'gi')) ?? []).flatMap((alter) => [
+    ...(/\bSECURITY\s+INVOKER\b/i.test(alter) ? ['an ALTER FUNCTION sets SECURITY INVOKER'] : []),
+    ...(/\bSET\s+search_path\b/i.test(alter) ? ['an ALTER FUNCTION sets search_path'] : []),
+    ...(/\bRESET\s+(?:search_path|ALL)\b/i.test(alter)
+      ? ['an ALTER FUNCTION resets search_path']
+      : []),
+  ]);
 }
 
 /**
@@ -136,6 +174,14 @@ function violations(sql: string): string[] {
   if (!/rls_caller_covers_permission\(om\.organization_id, 'stats\.read', 'group'\)/.test(flat)) {
     found.push('the stats.read capability guard is missing');
   }
+  const attempts = attemptAnswers(def);
+  if (
+    !/p_organization_id IS NULL/.test(attempts) ||
+    !/qa\.organization_id IS NULL/.test(attempts) ||
+    !/qa\.organization_id = p_organization_id/.test(attempts)
+  ) {
+    found.push('the attempt organization predicate is missing');
+  }
   if (
     !/GRANT EXECUTE ON FUNCTION public\.get_teacher_problematic_questions\(uuid, uuid, uuid\) TO authenticated, service_role;/i.test(
       flat,
@@ -146,7 +192,7 @@ function violations(sql: string): string[] {
   if (!/FROM PUBLIC, anon, authenticated;/.test(flat)) {
     found.push('PUBLIC and anon still hold EXECUTE');
   }
-  found.push(...alterViolations(sql));
+  found.push(...grantViolations(sql), ...alterViolations(sql));
   return found;
 }
 
@@ -166,6 +212,19 @@ const VALID = `
       RAISE EXCEPTION 'nope' USING ERRCODE = '42501';
     END IF;
     RETURN (
+      WITH attempt_answers AS (
+        SELECT sa.question_id, sa.attempt_id
+        FROM public.student_answers sa
+        JOIN public.quiz_attempts qa ON qa.id = sa.attempt_id
+        WHERE qa.completed_at IS NOT NULL
+          AND (
+            p_organization_id IS NULL
+            OR qa.organization_id IS NULL
+            OR qa.organization_id = p_organization_id
+          )
+        GROUP BY sa.question_id, sa.attempt_id
+      ),
+      answer_stats AS (SELECT question_id FROM attempt_answers)
       SELECT jsonb_agg(om.user_id)
       FROM public.org_members om
       WHERE auth.role() = 'service_role'
@@ -191,6 +250,13 @@ describe('get_teacher_problematic_questions definition', () => {
   it('never changes the effective state with an ALTER in any migration', () => {
     const found = migrations().flatMap(({ file, sql }) =>
       alterViolations(sql).map((violation) => `${file}: ${violation}`),
+    );
+    expect(found).toEqual([]);
+  });
+
+  it('grants EXECUTE to authenticated and service_role only, in every migration', () => {
+    const found = migrations().flatMap(({ file, sql }) =>
+      grantViolations(sql).map((violation) => `${file}: ${violation}`),
     );
     expect(found).toEqual([]);
   });
@@ -230,15 +296,59 @@ describe('get_teacher_problematic_questions definition', () => {
     ]);
   });
 
+  it('rejects an attempt set that ignores the attempt organization', () => {
+    const source = VALID.replace(
+      /AND \(\s*p_organization_id IS NULL\s*OR qa\.organization_id IS NULL\s*OR qa\.organization_id = p_organization_id\s*\)/,
+      '',
+    );
+    expect(violations(source)).toEqual(['the attempt organization predicate is missing']);
+  });
+
+  it('rejects an attempt set that drops the unstamped practice attempts', () => {
+    const source = VALID.replace(/\s*OR qa\.organization_id IS NULL/, '');
+    expect(violations(source)).toEqual(['the attempt organization predicate is missing']);
+  });
+
+  it('sees a definition written without OR REPLACE', () => {
+    const source = VALID.replace('CREATE OR REPLACE FUNCTION', 'CREATE FUNCTION');
+    expect(violations(source)).toEqual([]);
+  });
+
+  it('rejects a GRANT EXECUTE to anon or PUBLIC', () => {
+    const source = `${VALID}
+      GRANT EXECUTE ON FUNCTION public.get_teacher_problematic_questions(uuid, uuid, uuid)
+        TO anon;`;
+    expect(grantViolations(source)).toEqual(['a GRANT EXECUTE names anon or PUBLIC']);
+  });
+
+  it('rejects a GRANT EXECUTE to another role', () => {
+    const source = VALID.replace('TO authenticated, service_role;', 'TO service_role;');
+    expect(grantViolations(source)).toEqual([
+      'a GRANT EXECUTE names a role other than authenticated and service_role',
+    ]);
+  });
+
   it('rejects an ALTER FUNCTION that sets SECURITY INVOKER', () => {
     const source = `${VALID}
       ALTER FUNCTION public.get_teacher_problematic_questions(uuid, uuid, uuid) SECURITY INVOKER;`;
     expect(violations(source)).toEqual(['an ALTER FUNCTION sets SECURITY INVOKER']);
   });
 
+  it('rejects an ALTER FUNCTION that sets search_path', () => {
+    const source = `${VALID}
+      ALTER FUNCTION public.get_teacher_problematic_questions(uuid, uuid, uuid) SET search_path = 'public';`;
+    expect(violations(source)).toEqual(['an ALTER FUNCTION sets search_path']);
+  });
+
   it('rejects an ALTER FUNCTION that resets search_path', () => {
     const source = `${VALID}
       ALTER FUNCTION public.get_teacher_problematic_questions(uuid, uuid, uuid) RESET search_path;`;
+    expect(violations(source)).toEqual(['an ALTER FUNCTION resets search_path']);
+  });
+
+  it('rejects an ALTER FUNCTION that resets every setting', () => {
+    const source = `${VALID}
+      ALTER FUNCTION public.get_teacher_problematic_questions(uuid, uuid, uuid) RESET ALL;`;
     expect(violations(source)).toEqual(['an ALTER FUNCTION resets search_path']);
   });
 });

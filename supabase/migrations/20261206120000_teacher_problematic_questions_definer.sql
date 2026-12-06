@@ -7,7 +7,9 @@
 -- `rls_caller_covers_permission()` calls per row. On an organization with
 -- 1,155 learners, 1,742 attempts and 19,647 answers one call took 8.0–15.7 s;
 -- `/api/v1/stats/teacher` did not finish inside the request budget and answered
--- 500. As `SECURITY DEFINER` the same call takes 18–37 ms.
+-- 500. As `SECURITY DEFINER` the same call took 18–37 ms. That figure predates
+-- the per-learner `stats.read` guard in `visible_students`; QA measures the
+-- guarded call at 1,200 members, and that measurement is the one that counts.
 --
 -- The tenant boundary does not depend on RLS. The function is `SECURITY
 -- DEFINER`, so the row policies do not run: its own predicates and one
@@ -19,6 +21,8 @@
 --   * limits `visible_students` to learners of the organisations the caller
 --     belongs to, and only when the caller covers `stats.read` at `group` or
 --     stronger in that organisation (or is the service role);
+--   * counts an attempt only when its organization is the caller's, and keeps
+--     unstamped practice attempts;
 --   * drops the caller's own attempts from the count.
 --
 -- The caller must therefore cover `stats.read` at `group` or stronger in the
@@ -93,6 +97,16 @@ BEGIN
     WHERE qa.completed_at IS NOT NULL
       AND qa.user_id IS DISTINCT FROM p_user_id
       AND qa.user_id IN (SELECT user_id FROM visible_students)
+      -- A learner can belong to two organizations, so the learner set alone
+      -- admits an attempt stamped with another organization. Keep only an
+      -- attempt with the caller's organization or no stamp (practice); with no
+      -- active organization the call spans every organization of the caller,
+      -- so the stamp cannot narrow it.
+      AND (
+        p_organization_id IS NULL
+        OR qa.organization_id IS NULL
+        OR qa.organization_id = p_organization_id
+      )
     GROUP BY sa.question_id, sa.attempt_id
   ),
   answer_stats AS (
