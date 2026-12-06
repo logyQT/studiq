@@ -65,6 +65,20 @@ describe('SearchService', () => {
       expect(expectSuccess(result)).toEqual([]);
     });
 
+    it('returns nothing for the personal scope, which the RPC cannot partition', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({
+        created_by: 'user-1',
+        organization_id_null: true,
+      });
+
+      const result = await service.search('test', ctx);
+
+      expect(result.success).toBe(true);
+      expect(expectSuccess(result)).toEqual([]);
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+
     it('returns search results', async () => {
       const rows = [
         { id: 'fc-1', front: 'Hello', back: 'Cześć', rank: 0.9, deck_id: 'd-1', deck_name: 'Deck' },

@@ -24,11 +24,13 @@ const COPY = {
     heading: 'Moje pytania',
     personal: 'Osobiste',
     join: 'Dołącz do klasy',
+    manage: 'Zarządzaj',
   },
   en: {
     heading: 'My Questions',
     personal: 'Personal',
     join: 'Join classroom',
+    manage: 'Manage',
   },
 } as const;
 
@@ -42,6 +44,18 @@ function switcher(page: Page) {
 
 function menu(page: Page) {
   return page.getByRole('menu');
+}
+
+/** The card whose heading names the bank (the grid renders a desktop and a mobile copy). */
+function bankCard(page: Page, name: string) {
+  return page
+    .locator('main [data-slot="card"]')
+    .filter({ has: page.getByRole('heading', { name, exact: true }) });
+}
+
+/** The page name the shell renders in the breadcrumb (the case's „Moje pytania”). */
+function pageTitle(page: Page, label: string) {
+  return page.getByRole('navigation', { name: 'breadcrumb' }).getByText(label, { exact: true });
 }
 
 async function createPersonalBank(
@@ -97,7 +111,7 @@ async function runFlow(page: Page, locale: Locale, suffix: string): Promise<void
 
   // Org scope: the personal bank is gone from the list.
   await page.goto('/app/questions');
-  await expect(page.getByRole('heading', { level: 1, name: copy.heading })).toBeVisible();
+  await expect(pageTitle(page, copy.heading)).toBeVisible();
   await expect(page.getByText(bankName)).toHaveCount(0);
 
   // The switcher offers Personal and the entry reaches it.
@@ -105,11 +119,15 @@ async function runFlow(page: Page, locale: Locale, suffix: string): Promise<void
   await expect(menu(page).getByRole('menuitem', { name: copy.join })).toBeVisible();
   await menu(page).getByRole('menuitem', { name: copy.personal }).click();
   await expect(page).toHaveURL(/\/app$/, { timeout: 20_000 });
+  // The chosen scope is the trigger's own label, not the organization name.
+  await expect(switcher(page)).toContainText(copy.personal);
 
   // Personal scope: the bank is listed and its question loads.
   await page.goto('/app/questions');
-  await expect(page.getByRole('heading', { level: 1, name: copy.heading })).toBeVisible();
-  await page.getByText(bankName).click();
+  await expect(pageTitle(page, copy.heading)).toBeVisible();
+  const card = bankCard(page, bankName);
+  await expect(card, 'the personal bank is in the personal list').toBeVisible();
+  await card.getByRole('button', { name: copy.manage, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/app/questions/${bankId}$`));
   await expect(page.getByText(questionContent)).toBeVisible();
 
@@ -119,7 +137,7 @@ async function runFlow(page: Page, locale: Locale, suffix: string): Promise<void
     .getByRole('menuitem', { name: new RegExp(tenant.org!.name) })
     .click();
   await page.goto('/app/questions');
-  await expect(page.getByRole('heading', { level: 1, name: copy.heading })).toBeVisible();
+  await expect(pageTitle(page, copy.heading)).toBeVisible();
   await expect(page.getByText(bankName)).toHaveCount(0);
 }
 

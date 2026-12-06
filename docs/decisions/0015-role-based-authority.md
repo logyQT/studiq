@@ -649,7 +649,7 @@ personal)`; `-1` short-circuits). A seat is an upgrade, not a cap.
 
 ### 5.5 Personal plans
 
-- Outside an org: personal entitlements + personal limits.
+- Outside an active org: personal entitlements + personal limits.
 - Inside an org: personal plans are additive for `personalPortable` keys only
   (the #971 intent). They never add org-scoped entitlements or org capacity.
 - Managers hold no personal plan (ADR-0007): a manager is an organization
@@ -669,6 +669,11 @@ personal)`; `-1` short-circuits). A seat is an upgrade, not a cap.
 > scope and `org.billing.manage`, never on the caller's persona: seated → seat
 > plan; else in a verified org with `org.billing.manage` → the org plan; else
 > the personal plan.
+
+> **2026-12-06 (#1711, ADR-0019 §3).** "Outside an org" above reads **"outside an
+> active org"**. A personal plan never pays for an org row and still applies
+> inside an org only through `personalPortable`. A manager holds no personal
+> plan, so the personal scope is not offered to one.
 
 ### 5.6 Overrides and flags
 
@@ -757,7 +762,7 @@ user-scope keys; #233 Q1 still holds for `scope: 'org'`.
 
 ```
 resolvePermissions(ctx):
-  if (!org) return PERSONAL_PERMISSION_KEYS  // each at `own`; the persona is never read
+  if (!activeOrg) return PERSONAL_PERMISSION_KEYS  // each at `own`; the persona is never read
   perms = org_role_permissions(role)         // key -> scope
   group = group_members(ctx.userId)          // group -> role (teacher/member)
   return { perms, group }
@@ -783,10 +788,22 @@ content key is added without being classified.
 > authority path never does. Inside an org nothing changes: the stored role row
 > is the whole answer, and a key without one is denied.
 
+> **2026-12-06 (#1711, ADR-0019 §3).** The `if (!org)` branch above reads
+> **"no active org"**, not "no membership". A chosen personal scope is a
+> legitimate active scope for a member, not a transient wait before the first
+> organization. A caller with memberships and no active org resolves
+> `PERSONAL_PERMISSION_KEYS` at `own`; the role row is consulted only for the
+> active, verified org. `resolveScope` is unchanged: it already answers this, and
+> it must not be widened, because widening it would widen authority.
+
 A permission check is `(key, resource?)`:
 
 - no row → deny
-- scope `own` → `resource.created_by = caller`
+- scope `own` → the row is the caller's **and** in the active scope: with no
+  active org a NULL-org row (`organization_id IS NULL`), inside an org a row of
+  that org. The conjunct ships with #1711, so a personal read and write stay
+  inside the creator's own NULL-org rows and an org row is never reached from the
+  personal scope (#1710's cross-scope write).
 - scope `group` → caller is a `teacher` of the group (or `created_by` for
   groups) and the resource belongs to the group
 - scope `organization` → caller's role has the key and the resource belongs to
@@ -1056,6 +1073,20 @@ org A is active. Persona is irrelevant — the active org's role is the switch.
 > and not 200)" for a bookmarked admin URL is read as its data read: the route
 > is auth-only and answers `200` with the page, the roster read answers the D25
 > empty deny shape, and the writes answer `403`.
+
+> **2026-12-06 (#1711, ADR-0019 §3).** The active scope is one of `org`,
+> `personal` or `unset`, and a member may select the personal one. It is a
+> positive, server-visible value (`active_scope=personal` beside a cleared
+> `active_org_id`), never "the cookie is absent". `unset` is the first-run state
+> in which the first-org auto-selection may run. A chosen personal scope is
+> resolved by the shell, not treated as pending: `areaGateState` and
+> `resolveLandingArea` must not hold a skeleton for it, and the auto-selection
+> must never override an explicit personal choice. Content query keys follow the
+> same rule as the authority keys: a scope-wide list carries the active org (or
+> the literal `personal`) in its key, and an aggregate that cannot be partitioned
+> is invalidated on every switch without a refetch. `active_scope` is a hint to
+> the two `/me/orgs` handlers only; `withAuth` still derives `activeOrgId` from
+> the membership proof, so no cookie widens a tenant.
 
 ---
 

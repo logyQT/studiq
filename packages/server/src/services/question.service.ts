@@ -524,9 +524,11 @@ export class QuestionService {
       .neq('status', 'deleted');
 
     // questions.organization_id is nullable (personal questions). Mirror `accessibleFilter`'s
-    // `own` scope: apply the tenant filter only while an org is active. A bare
-    // .eq('organization_id', null) serialises to `eq.null` → 22P02 → 500 (#148).
+    // `own` scope: apply the tenant filter only while an org is active, otherwise stay in the
+    // caller's NULL-org rows. A bare .eq('organization_id', null) serialises to `eq.null` →
+    // 22P02 → 500 (#148).
     if (ctx.activeOrgId) updateQuery = updateQuery.eq('organization_id', ctx.activeOrgId);
+    else updateQuery = updateQuery.is('organization_id', null);
 
     // `select('id')` for the same reason as `create`: a bare `select()` is `*` (#1173).
     const { data: question, error: qError } = await updateQuery.select('id').single();
@@ -714,6 +716,7 @@ export class QuestionService {
       .eq('created_by', ctx.userId)
       .neq('status', 'deleted');
     if (ctx.activeOrgId) query = query.eq('organization_id', ctx.activeOrgId);
+    else query = query.is('organization_id', null);
 
     const { data, error } = await query.maybeSingle();
     if (error) return toDbFailure(error);

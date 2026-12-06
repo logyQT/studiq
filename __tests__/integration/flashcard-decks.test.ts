@@ -422,7 +422,9 @@ describe(`Flashcard Decks Integration`, () => {
     it('lists decks for user', async () => {
       mockUser(teacher.user);
 
-      const req = createNextRequest('http://localhost/api/v1/flashcards/decks');
+      const req = createNextRequest('http://localhost/api/v1/flashcards/decks', undefined, {
+        active_org_id: teacher.orgId!,
+      });
       const response = await GET(req);
       const body = await json<DeckListPayload>(response);
 
@@ -436,13 +438,19 @@ describe(`Flashcard Decks Integration`, () => {
       mockUser(teacher.user);
 
       const first = await json<DeckListPayload>(
-        await GET(createNextRequest('http://localhost/api/v1/flashcards/decks?limit=2')),
+        await GET(
+          createNextRequest('http://localhost/api/v1/flashcards/decks?limit=2', undefined, {
+            active_org_id: teacher.orgId!,
+          }),
+        ),
       );
       expect(first.data.hasMore).toBe(true);
       const second = await json<DeckListPayload>(
         await GET(
           createNextRequest(
             `http://localhost/api/v1/flashcards/decks?limit=2&cursor=${first.data.nextCursor}`,
+            undefined,
+            { active_org_id: teacher.orgId! },
           ),
         ),
       );
@@ -470,6 +478,8 @@ describe(`Flashcard Decks Integration`, () => {
       const { request, params } = createNextRequestWithParams(
         `http://localhost/api/v1/flashcards/decks/${deckId}`,
         { id: deckId },
+        undefined,
+        { active_org_id: teacher.orgId! },
       );
       const response = await getById(request, { params });
       const body = await json<DeckEnvelope>(response);
@@ -508,6 +518,7 @@ describe(`Flashcard Decks Integration`, () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: 'Updated' }),
         },
+        { active_org_id: teacher.orgId! },
       );
       const response = await update(request, { params });
       const body = await json<DeckEnvelope>(response);
@@ -546,6 +557,7 @@ describe(`Flashcard Decks Integration`, () => {
         `http://localhost/api/v1/flashcards/decks/${deckId}`,
         { id: deckId },
         { method: 'DELETE' },
+        { active_org_id: teacher.orgId! },
       );
       const response = await deleteFn(request, { params });
       const body = await json<ApiEnvelope>(response);

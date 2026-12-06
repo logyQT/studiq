@@ -4,7 +4,7 @@ Every case in `qa/cases/` mapped to the technique that should own it. This is th
 classification, not the scoreboard — what has actually shipped is tracked in `#926`
 (which owns the counts, so this file does not restate a snapshot that goes stale).
 
-- **201 cases**: 183 end-to-end, 10 API-level,
+- **202 cases**: 184 end-to-end, 10 API-level,
   8 manual-owned — four of them carry a partial spec, and all eight are listed
   with the reason automation cannot cover the whole case at the bottom.
 - First pass, generated from each case's front-matter and steps; a case that mixes UI and
@@ -27,11 +27,11 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | LIM       |       2 |      1 |      1 |       4 |
 | MGR       |      30 |      0 |      0 |      30 |
 | NFR       |       3 |      0 |      5 |       8 |
-| ONB       |      10 |      0 |      0 |      10 |
+| ONB       |      11 |      0 |      0 |      11 |
 | PUB       |       8 |      0 |      0 |       8 |
 | SEC       |       5 |      8 |      0 |      13 |
 | STU       |      52 |      1 |      0 |      53 |
-| **total** | **183** | **10** |  **8** | **201** |
+| **total** | **184** | **10** |  **8** | **202** |
 
 ## Cases
 
@@ -164,6 +164,7 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | ONB-08      | ONB  | P2   | e2e    |                                                                      |
 | ONB-09      | ONB  | P2   | e2e    |                                                                      |
 | ONB-10      | ONB  | P1   | e2e    |                                                                      |
+| ONB-11      | ONB  | P1   | e2e    |                                                                      |
 | PUB-01      | PUB  | P1   | e2e    |                                                                      |
 | PUB-02      | PUB  | P2   | e2e    |                                                                      |
 | PUB-03      | PUB  | P1   | e2e    |                                                                      |

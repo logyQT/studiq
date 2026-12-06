@@ -39,6 +39,7 @@ type QueryChain = {
   select: Mock<(...args: unknown[]) => QueryChain>;
   eq: Mock<(...args: unknown[]) => QueryChain>;
   in: Mock<(...args: unknown[]) => QueryChain>;
+  is: Mock<(...args: unknown[]) => QueryChain>;
   or: Mock<(...args: unknown[]) => QueryChain>;
   order: Mock<(...args: unknown[]) => QueryChain>;
   limit: Mock<(...args: unknown[]) => QueryChain>;
@@ -69,6 +70,7 @@ function chain(terminal: QueryResult = { data: null, error: null }) {
     select: vi.fn(() => c),
     eq: vi.fn(() => c),
     in: vi.fn(() => c),
+    is: vi.fn(() => c),
     or: vi.fn(() => c),
     order: vi.fn(() => c),
     limit: vi.fn(() => c),
@@ -1091,6 +1093,20 @@ describe('FlashcardPracticeService', () => {
       expect(cardQuery.or).not.toHaveBeenCalled();
     });
 
+    it('adds the NULL-org conjunct in the personal scope so an org card is excluded (#1710)', async () => {
+      await mockAccessibleFilter({ created_by: 'test-user-id', organization_id_null: true });
+
+      const suspended = chain({ data: [], error: null });
+      const cardQuery = chain({ data: [], error: null });
+      mock.from.mockReturnValueOnce(suspended).mockReturnValueOnce(cardQuery);
+
+      const result = await service.getAllCardStats(ctx);
+
+      expect(result.success).toBe(true);
+      expect(cardQuery.eq).toHaveBeenCalledWith('created_by', 'test-user-id');
+      expect(cardQuery.is).toHaveBeenCalledWith('organization_id', null);
+    });
+
     it('reports the interval magnitude with its unit so 1 min and 1 day differ (#341)', async () => {
       await mockAccessibleFilter({ created_by: 'test-user-id' });
 
@@ -1258,6 +1274,23 @@ describe('FlashcardPracticeService', () => {
       const ids = cardIdList(result);
       expect(ids).toEqual(['fc-1']);
       expect(ids).not.toContain('fc-2');
+    });
+
+    it('adds the NULL-org conjunct when matching cards in the personal scope (#1710)', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({
+        created_by: 'test-user-id',
+        organization_id_null: true,
+      });
+
+      const matching = chain({ data: [], error: null });
+      mock.from.mockReturnValueOnce(matching);
+
+      const result = await service.getCardsForPractice(ctx, { deckIds: ['deck-1'] });
+
+      expect(result.success).toBe(true);
+      expect(matching.eq).toHaveBeenCalledWith('created_by', 'test-user-id');
+      expect(matching.is).toHaveBeenCalledWith('organization_id', null);
     });
   });
 

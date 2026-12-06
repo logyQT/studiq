@@ -81,6 +81,7 @@ type QueryResult = { data: unknown; error: unknown; count?: number };
 type QueryChain = {
   select: Mock<(columns: string) => QueryChain>;
   eq: Mock<(...args: unknown[]) => QueryChain>;
+  is: Mock<(...args: unknown[]) => QueryChain>;
   neq: Mock<(...args: unknown[]) => QueryChain>;
   not: Mock<(...args: unknown[]) => QueryChain>;
   range: Mock<(...args: unknown[]) => QueryChain>;
@@ -106,6 +107,7 @@ function chain(result: unknown, count?: number) {
   const c: QueryChain = {
     select: vi.fn(() => c),
     eq: vi.fn(() => c),
+    is: vi.fn(() => c),
     neq: vi.fn(() => c),
     not: vi.fn(() => c),
     range: vi.fn(() => c),
@@ -558,6 +560,24 @@ describe('QuestionService', () => {
       // The stored item is read without the explanation: a user-session select of it is refused at
       // the database boundary (#1180).
       expect(firstCall(stored.select)[0]).not.toContain('explanation');
+    });
+
+    it('keeps an update inside the caller NULL-org rows without an active org (#1710)', async () => {
+      const updated = { id: 'q-1', content: 'Updated' };
+      const stored = chain(CURRENT);
+      const write = chain(updated);
+
+      mock.from.mockReturnValueOnce(stored);
+      mock.from.mockReturnValueOnce(write);
+      mock.from.mockReturnValueOnce(chain(updated));
+
+      const result = await service.update('q-1', { content: 'Updated' }, ctx);
+
+      expect(result.success).toBe(true);
+      // `ctx.activeOrgId` is null: both the read that proves authorship and the
+      // write are narrowed to the caller's own NULL-org rows.
+      expect(stored.is).toHaveBeenCalledWith('organization_id', null);
+      expect(write.is).toHaveBeenCalledWith('organization_id', null);
     });
 
     it('refuses an update that leaves a choice item without a usable explanation (R16)', async () => {

@@ -128,10 +128,10 @@ test('a manager without an organization creates it from /setup/org and lands on 
   const afterResponse = await page.request.get('/api/v1/me/orgs');
   expect(afterResponse.status(), 'GET /api/v1/me/orgs').toBe(200);
   const after = await json<{
-    data: Array<{ id: string; name: string; orgRoleName: string; isActive: boolean }>;
+    data: { orgs: Array<{ id: string; name: string; orgRoleName: string; isActive: boolean }> };
   }>(afterResponse);
-  expect(after.data).toHaveLength(1);
-  expect(after.data[0]).toMatchObject({
+  expect(after.data.orgs).toHaveLength(1);
+  expect(after.data.orgs[0]).toMatchObject({
     id: orgId,
     name: ORG_NAME,
     orgRoleName: 'admin',

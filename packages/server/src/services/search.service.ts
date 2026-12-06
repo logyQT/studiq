@@ -19,18 +19,19 @@ export class SearchService {
     const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
     if (isImpossibleFilter(filter)) return success([]);
 
+    // `search_flashcards` reads a NULL `p_organization_id` as "any org", so it
+    // cannot express the personal scope's `organization_id IS NULL` conjunct.
+    // Refuse the unpartitioned shape instead of returning every org row the
+    // caller created (#1710).
+    if (filter.organization_id_null) return success([]);
+
     // `undefined` omits the argument, so PostgREST applies the SQL `DEFAULT NULL`
     // — the same "no filter" value an explicit NULL would send.
-    let p_user_id: string | undefined;
-    let p_organization_id: string | undefined;
+    let p_user_id: string | undefined = filter.created_by;
+    const p_organization_id: string | undefined = filter.organization_id;
 
-    // Construct search RPC params based on access filter
-    if (filter.created_by) {
-      p_user_id = ctx.userId;
-    } else if (filter.or) {
-      p_user_id = ctx.userId;
-      p_organization_id = ctx.activeOrgId ?? undefined;
-    }
+    // A group filter is an `or` tree the RPC cannot read; keep its own-rows half.
+    if (filter.or) p_user_id = ctx.userId;
 
     const { data, error } = await supabase.rpc('search_flashcards', {
       search_query: q,
