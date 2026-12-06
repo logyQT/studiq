@@ -21,8 +21,9 @@
 --   * limits `visible_students` to learners of the organisations the caller
 --     belongs to, and only when the caller covers `stats.read` at `group` or
 --     stronger in that organisation (or is the service role);
---   * counts an attempt only when its organization is the caller's, and keeps
---     unstamped practice attempts;
+--   * when an organization is given, counts an attempt only when its stamp is
+--     that organization or empty; with no organization the stamp check does not
+--     run and every organization of the caller counts;
 --   * drops the caller's own attempts from the count.
 --
 -- The caller must therefore cover `stats.read` at `group` or stronger in the

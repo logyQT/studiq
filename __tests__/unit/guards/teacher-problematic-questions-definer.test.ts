@@ -12,8 +12,9 @@
  * function itself. The caller guard refuses a foreign `p_user_id` (service role
  * exempt), `visible_students` admits only learners of an organisation where the
  * caller covers `stats.read` at `group` or stronger (or the service role), and
- * `attempt_answers` keeps only an attempt stamped with the caller's
- * organisation or an unstamped practice attempt.
+ * `attempt_answers` keeps, when an organization is given, only an attempt
+ * stamped with that organization or an unstamped practice attempt; with no
+ * organization the stamp check does not run.
  *
  * This is a source scan rather than a behavioural test: it needs no database,
  * and it fails in both directions — a later definition that returns to
@@ -28,10 +29,10 @@
  * FUNCTION`. `ALTER FUNCTION … SECURITY INVOKER`, `ALTER FUNCTION … SET
  * search_path` and `ALTER FUNCTION … RESET search_path` change the effective
  * state without a new definition, so they are rejected anywhere in the chain. A
- * grant in any migration — `GRANT EXECUTE`, or `GRANT ALL`, which also grants
- * EXECUTE — must hand the function to `authenticated` and `service_role` only: a
- * later migration that adds `anon` or `PUBLIC` is a widening the newest
- * definition cannot show.
+ * grant in any migration — `GRANT EXECUTE` or `GRANT ALL`, with or without the
+ * argument list, or `ON ALL FUNCTIONS IN SCHEMA public` — must hand the function
+ * to `authenticated` and `service_role` only: a later migration that adds `anon`
+ * or `PUBLIC` is a widening the newest definition cannot show.
  */
 
 import fs from 'node:fs';
@@ -126,12 +127,14 @@ const ATTEMPT_PREDICATE = `(
 const compact = (sql: string) => sql.replace(/\s+/g, '');
 
 /**
- * Every grant of EXECUTE on the function — `GRANT EXECUTE`, or `GRANT ALL`,
- * which also grants EXECUTE — must hand it to `authenticated` and `service_role`
- * only. A later migration that adds `anon` or `PUBLIC` is a widening the newest
- * definition cannot show, so the whole chain is checked.
+ * Every grant of EXECUTE on the function must hand it to `authenticated` and
+ * `service_role` only. A later migration that adds `anon` or `PUBLIC` is a
+ * widening the newest definition cannot show, so the whole chain is checked.
+ * Both grammars count: `GRANT ALL` grants EXECUTE like `GRANT EXECUTE` does, the
+ * argument list is optional, and `ON ALL FUNCTIONS IN SCHEMA public` reaches the
+ * function too.
  */
-const GRANT = `GRANT\\s+(?:ALL(?:\\s+PRIVILEGES)?|EXECUTE)\\s+ON\\s+FUNCTION\\s+${NAME}\\s*\\([^;]*;`;
+const GRANT = `GRANT\\s+(?:ALL(?:\\s+PRIVILEGES)?|EXECUTE)\\s+ON\\s+(?:FUNCTION\\s+${NAME}(?:\\s*\\([^;]*?\\))?|ALL\\s+FUNCTIONS\\s+IN\\s+SCHEMA\\s+public)\\s+TO\\s+[^;]*;`;
 
 function grantViolations(sql: string): string[] {
   const grants = flatten(sql).match(new RegExp(GRANT, 'gi')) ?? [];
@@ -338,6 +341,16 @@ describe('get_teacher_problematic_questions definition', () => {
     ]);
   });
 
+  it('rejects an attempt predicate with an extra always-true branch', () => {
+    const source = VALID.replace(
+      'OR qa.organization_id = p_organization_id',
+      'OR qa.organization_id = p_organization_id OR true',
+    );
+    expect(violations(source)).toEqual([
+      'the attempt organization predicate is not the three-branch OR',
+    ]);
+  });
+
   it('sees a definition written without OR REPLACE', () => {
     const source = VALID.replace('CREATE OR REPLACE FUNCTION', 'CREATE FUNCTION');
     expect(violations(source)).toEqual([]);
@@ -361,6 +374,18 @@ describe('get_teacher_problematic_questions definition', () => {
       GRANT ALL ON FUNCTION public.get_teacher_problematic_questions(uuid, uuid, uuid)
         TO authenticated, service_role;`;
     expect(grantViolations(source)).toEqual([]);
+  });
+
+  it('rejects a grant without the argument list', () => {
+    const source = `${VALID}
+      GRANT EXECUTE ON FUNCTION public.get_teacher_problematic_questions TO anon;`;
+    expect(grantViolations(source)).toEqual(['a GRANT names anon or PUBLIC']);
+  });
+
+  it('rejects a grant on every function in the schema', () => {
+    const source = `${VALID}
+      GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon;`;
+    expect(grantViolations(source)).toEqual(['a GRANT names anon or PUBLIC']);
   });
 
   it('rejects a GRANT EXECUTE to another role', () => {
