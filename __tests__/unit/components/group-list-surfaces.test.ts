@@ -1,12 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-// The groups list switched its two surfaces at `md` and moved the desktop table
-// inside a JS branch, which re-indented 74 unchanged lines. It now keeps both
-// surfaces in the DOM and lets CSS pick one at `lg` (the operator's breakpoint
-// for the list and the add-members picker). This suite has no component harness,
-// so the switch is pinned at the source level, the same contract style
-// `org-scoped-list-load.test.ts` uses.
+// Both surfaces stay in the DOM and CSS picks one at `lg` — the operator's
+// breakpoint for the list and the add-members picker. This suite has no
+// component harness, so the switch is pinned at the source level, the same
+// contract style `__tests__/unit/lib/org-scoped-list-gate.test.ts` uses.
 
 const SOURCE = readFileSync('apps/web/src/components/groups/group-management-screen.tsx', 'utf8');
 
@@ -20,5 +18,18 @@ describe('groups list surfaces', () => {
     );
     expect(SOURCE, 'the stacked rows do not switch at md').not.toMatch(/\bmd:hidden\b/);
     expect(SOURCE, 'the table does not switch at md').not.toMatch(/\bmd:block\b/);
+  });
+
+  it('renders the delete confirmation once, outside the rows', () => {
+    // Both surfaces stay in the DOM, so a confirmation inside `GroupRowActions`
+    // mounts once per surface; Radix then hides each copy from the other.
+    const rowActions = SOURCE.slice(SOURCE.indexOf('function GroupRowActions('));
+    expect(
+      SOURCE.match(/open=\{deleting !== null\}/g),
+      'one screen-level confirmation',
+    ).toHaveLength(1);
+    expect(rowActions, 'a row opens the confirmation and owns none').not.toContain(
+      "t('delete_title')",
+    );
   });
 });

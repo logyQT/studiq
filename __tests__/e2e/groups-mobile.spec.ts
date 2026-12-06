@@ -72,3 +72,35 @@ test('at lg the list returns to the table', async ({ page, loginAs }) => {
   await expect(page.getByTestId('group-mobile-list')).toBeHidden();
   await expect(page.getByRole('columnheader', { name: 'Members' })).toBeVisible();
 });
+
+test('the delete confirmation is one dialog at 390 and at 1440', async ({ page, loginAs }) => {
+  await loginAs('teacher');
+
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/edu/groups');
+
+    // Both surfaces stay in the DOM, so a confirmation rendered per row mounts
+    // once per surface; Radix `hideOthers` then hides each copy from the other
+    // and `getByRole` finds none.
+    const row =
+      width < 1024
+        ? page
+            .getByTestId('group-mobile-list')
+            .getByRole('listitem')
+            .filter({ has: page.getByRole('button', { name: 'Delete group G1' }) })
+        : page
+            .getByRole('row')
+            .filter({ has: page.getByRole('button', { name: 'Delete group G1' }) });
+
+    await row.getByRole('button', { name: 'Delete group G1' }).click();
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog, `one delete confirmation at ${width} px`).toHaveCount(1);
+    await expect(dialog.getByText('Delete group?', { exact: true })).toBeVisible();
+
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(row, `cancelling keeps the row at ${width} px`).toBeVisible();
+  }
+});

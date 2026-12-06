@@ -205,11 +205,9 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
             loadError={loadError}
             emptyView={emptyView}
             editing={editing}
-            deleting={deleting}
             setEditing={setEditing}
             setDeleting={setDeleting}
             onSave={handleSave}
-            onDelete={handleDelete}
             onRetry={load}
             onClear={() => setSearch('')}
             t={t}
@@ -254,11 +252,9 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
                       group={group}
                       area={area}
                       editing={editing}
-                      deleting={deleting}
                       setEditing={setEditing}
                       setDeleting={setDeleting}
                       onSave={handleSave}
-                      onDelete={handleDelete}
                       t={t}
                     />
                   </TableCell>
@@ -281,6 +277,30 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
           </Table>
         </CardContent>
       </Card>
+
+      {/* One confirmation for both row surfaces: a dialog per row would mount
+          twice (table and stacked list stay in the DOM), and Radix `hideOthers`
+          would then hide each copy from the other. */}
+      <Dialog open={deleting !== null} onOpenChange={(o) => !o && setDeleting(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('delete_title')}</DialogTitle>
+            <DialogDescription>{t('delete_desc')}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleting(null)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deleting === null}
+              onClick={() => deleting !== null && handleDelete(deleting.id)}
+            >
+              {t('delete')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -296,16 +316,15 @@ function Spinner({ t }: { t: (key: string) => string }) {
 
 type Translator = ReturnType<typeof useTranslations>;
 
-/** The group and draft state both row surfaces hand to the actions. */
+/** The group and edit state both row surfaces hand to the actions. */
 interface GroupRowActionTarget {
   group: GroupSummary;
   area: GroupArea;
   editing: GroupSummary | null;
-  deleting: GroupSummary | null;
   setEditing: (group: GroupSummary | null) => void;
+  /** The delete confirmation is the screen's, so a row only names its group. */
   setDeleting: (group: GroupSummary | null) => void;
   onSave: (group: { name: string; description?: string | null }, id?: string) => Promise<void>;
-  onDelete: (id: string) => void;
 }
 
 interface GroupRowActionsProps extends GroupRowActionTarget {
@@ -320,11 +339,9 @@ function GroupRowActions({
   group,
   area,
   editing,
-  deleting,
   setEditing,
   setDeleting,
   onSave,
-  onDelete,
   touch = false,
   showOpen = true,
   t,
@@ -384,31 +401,15 @@ function GroupRowActions({
                 )}
               </DialogContent>
             </Dialog>
-            <Dialog open={deleting?.id === group.id} onOpenChange={(o) => !o && setDeleting(null)}>
-              <Button
-                variant="ghost"
-                size="icon"
-                className={iconClass}
-                onClick={() => setDeleting(group)}
-              >
-                <Trash2 className="w-4 h-4 text-destructive" />
-                <SrLabel k="delete_group" values={{ name: group.name }} />
-              </Button>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>{t('delete_title')}</DialogTitle>
-                  <DialogDescription>{t('delete_desc')}</DialogDescription>
-                </DialogHeader>
-                <DialogFooter>
-                  <Button variant="outline" onClick={() => setDeleting(null)}>
-                    {t('cancel')}
-                  </Button>
-                  <Button variant="destructive" onClick={() => onDelete(group.id)}>
-                    {t('delete')}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={iconClass}
+              onClick={() => setDeleting(group)}
+            >
+              <Trash2 className="w-4 h-4 text-destructive" />
+              <SrLabel k="delete_group" values={{ name: group.name }} />
+            </Button>
           </>
         )
       )}
@@ -436,11 +437,9 @@ function GroupMobileList({
   loadError,
   emptyView,
   editing,
-  deleting,
   setEditing,
   setDeleting,
   onSave,
-  onDelete,
   onRetry,
   onClear,
   t,
@@ -465,20 +464,16 @@ function GroupMobileList({
               <Link
                 href={groupDetailHref(area, group.id)}
                 className="absolute inset-0 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                title={group.name}
               >
                 <SrLabel k="open_group" values={{ name: group.name }} />
               </Link>
               {/* The text is inert so a tap anywhere on it reaches the overlay
                   link; only the actions below sit above that link. */}
               <div className="pointer-events-none min-w-0 space-y-1">
-                <p className="line-clamp-2 wrap-anywhere text-sm font-medium" title={group.name}>
-                  {group.name}
-                </p>
+                <p className="line-clamp-2 wrap-anywhere text-sm font-medium">{group.name}</p>
                 {group.description && (
-                  <p
-                    className="line-clamp-2 wrap-anywhere text-xs text-muted-foreground"
-                    title={group.description}
-                  >
+                  <p className="line-clamp-2 wrap-anywhere text-xs text-muted-foreground">
                     {group.description}
                   </p>
                 )}
@@ -494,11 +489,9 @@ function GroupMobileList({
                     group={group}
                     area={area}
                     editing={editing}
-                    deleting={deleting}
                     setEditing={setEditing}
                     setDeleting={setDeleting}
                     onSave={onSave}
-                    onDelete={onDelete}
                     touch
                     showOpen={false}
                     t={t}
