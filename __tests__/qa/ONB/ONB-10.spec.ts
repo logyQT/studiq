@@ -171,12 +171,12 @@ test.describe('ONB-10 — organization member limit at invitation acceptance', (
 
     // The UI consumed the code and the invitee now belongs to the org.
     await expect(page.locator('#token')).toHaveValue('');
-    const orgs1 = await getJson<Array<{ id: string; orgRoleName: string }>>(
+    const orgs1 = await getJson<{ orgs: Array<{ id: string; orgRoleName: string }> }>(
       page,
       '/api/v1/me/orgs',
     );
-    expect(orgs1.data, 'the first invitee is now a member of the tenant org').toHaveLength(1);
-    const [joinedOrg] = orgs1.data;
+    expect(orgs1.data.orgs, 'the first invitee is now a member of the tenant org').toHaveLength(1);
+    const [joinedOrg] = orgs1.data.orgs;
     if (!joinedOrg) throw new Error(`${CASE} the first invitee joined no organization`);
     expect(joinedOrg.id).toBe(org.id);
     expect(joinedOrg.orgRoleName).toBe('member');
@@ -184,8 +184,8 @@ test.describe('ONB-10 — organization member limit at invitation acceptance', (
     // --- Step 3: the second invitee is refused — the org is at capacity -----
     await context.clearCookies();
     await loginAs(page, tenant, 'invitee2', { activeOrgId: null });
-    const orgs2Before = await getJson<Array<unknown>>(page, '/api/v1/me/orgs');
-    expect(orgs2Before.data, 'the second invitee starts outside the org').toHaveLength(0);
+    const orgs2Before = await getJson<{ orgs: Array<unknown> }>(page, '/api/v1/me/orgs');
+    expect(orgs2Before.data.orgs, 'the second invitee starts outside the org').toHaveLength(0);
 
     const accept2 = await acceptInvite(page, token2);
     expect(accept2.status(), 'the second acceptance must be refused by the plan limit').toBe(429);
@@ -200,8 +200,11 @@ test.describe('ONB-10 — organization member limit at invitation acceptance', (
     await expect(page.locator('#token')).toHaveValue(token2);
     await expect(page.locator('#token')).toHaveAttribute('aria-invalid', 'true');
 
-    const orgs2After = await getJson<Array<unknown>>(page, '/api/v1/me/orgs');
-    expect(orgs2After.data, 'the refused invitee must not be added to org_members').toHaveLength(0);
+    const orgs2After = await getJson<{ orgs: Array<unknown> }>(page, '/api/v1/me/orgs');
+    expect(
+      orgs2After.data.orgs,
+      'the refused invitee must not be added to org_members',
+    ).toHaveLength(0);
     // The invitation itself is still live: only the seat limit refused it.
     const preview = await getJson<{ email: string }>(
       page,

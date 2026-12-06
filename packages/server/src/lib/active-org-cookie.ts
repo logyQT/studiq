@@ -2,6 +2,8 @@ import { normalizeOrgId } from '@studiq/server/lib/org-id';
 import type { NextResponse } from 'next/server';
 
 export const ACTIVE_ORG_COOKIE = 'active_org_id';
+export const ACTIVE_SCOPE_COOKIE = 'active_scope';
+export const PERSONAL_SCOPE = 'personal' as const;
 
 const ONE_YEAR_IN_SECONDS = 60 * 60 * 24 * 365;
 
@@ -41,4 +43,23 @@ export function clearActiveOrgCookie(res: NextResponse): NextResponse {
   // push the expiry a year into the future instead of deleting the cookie.
   res.cookies.delete({ name: ACTIVE_ORG_COOKIE, ...ACTIVE_ORG_COOKIE_FLAGS });
   return res;
+}
+
+export function setPersonalScopeCookie(res: NextResponse): NextResponse {
+  res.cookies.set(ACTIVE_SCOPE_COOKIE, PERSONAL_SCOPE, {
+    ...ACTIVE_ORG_COOKIE_FLAGS,
+    maxAge: ONE_YEAR_IN_SECONDS,
+  });
+  return res;
+}
+
+export function clearPersonalScopeCookie(res: NextResponse): NextResponse {
+  res.cookies.delete({ name: ACTIVE_SCOPE_COOKIE, ...ACTIVE_ORG_COOKIE_FLAGS });
+  return res;
+}
+
+export function isPersonalScopeSelected(cookies: {
+  get(name: string): { value: string } | undefined;
+}): boolean {
+  return cookies.get(ACTIVE_SCOPE_COOKIE)?.value === PERSONAL_SCOPE;
 }

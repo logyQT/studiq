@@ -11,6 +11,8 @@ import { cleanupOrganizationDeep, seedOrgMembership } from '#test/integration/he
 import { createNextRequest, requiredAt } from '#test/integration/test-utils';
 import { POST as logoutPost } from '@/app/(backend)/api/v1/auth/logout/route';
 import { GET as getMyOrgs } from '@/app/(backend)/api/v1/me/orgs/route';
+import { POST as switchOrgPost } from '@/app/(backend)/api/v1/me/orgs/switch/route';
+import { GET as getMyPermissions } from '@/app/(backend)/api/v1/me/permissions/route';
 import { GET as getMyPlan } from '@/app/(backend)/api/v1/me/plan/route';
 
 /**
@@ -21,6 +23,10 @@ import { GET as getMyPlan } from '@/app/(backend)/api/v1/me/plan/route';
  * Every request runs through the real `withAuth()` → controller → service stack
  * with a real signed-in session (see `question-reports-api.test.ts`): the only
  * stub is the cookie store Next.js would provide from `next/headers`.
+ *
+ * #1711 extends the same suite to the second cookie: `active_scope=personal` is
+ * a positive choice beside a cleared `active_org_id`, and it is a hint to the two
+ * `/me/orgs` handlers only.
  */
 const PASSWORD = 'ActOrg186!';
 const BASE_URL = 'http://localhost';
@@ -41,7 +47,10 @@ interface MyPlanBody {
 
 /** `GET /api/v1/me/orgs` body — the fields the assertions below read. */
 interface MyOrgsBody {
-  data: Array<{ id: string; isActive: boolean }>;
+  data: {
+    activeScope: 'org' | 'personal' | 'unset';
+    orgs: Array<{ id: string; isActive: boolean }>;
+  };
 }
 
 async function signIn(email: string, user: TestUserFixture): Promise<Session> {
@@ -244,7 +253,7 @@ describe('active_org_id membership gate (#186)', () => {
     const body = await json<MyOrgsBody>(res);
 
     expect(res.status).toBe(200);
-    expect(body.data).toEqual([]);
+    expect(body.data).toEqual({ activeScope: 'unset', orgs: [] });
   });
 
   it('reports the org as active for a real member', async () => {
@@ -255,7 +264,69 @@ describe('active_org_id membership gate (#186)', () => {
     const body = await json<MyOrgsBody>(res);
 
     expect(res.status).toBe(200);
-    expect(body.data).toEqual([expect.objectContaining({ id: orgId, isActive: true })]);
+    expect(body.data.activeScope).toBe('org');
+    expect(body.data.orgs).toEqual([expect.objectContaining({ id: orgId, isActive: true })]);
+  });
+
+  it('switches a member to the personal scope and clears the tenant cookie', async () => {
+    actAs(member);
+    const switchRes = await switchOrgPost(
+      createNextRequest(
+        `${BASE_URL}/api/v1/me/orgs/switch`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope: 'personal' }),
+        },
+        { active_org_id: orgId },
+      ),
+    );
+    const switchBody = await json<{ data: { scope: string; orgId: string | null } }>(switchRes);
+    const cookies = switchRes.headers.getSetCookie().join('\n');
+
+    expect(switchRes.status).toBe(200);
+    expect(switchBody.data).toEqual({ scope: 'personal', orgId: null });
+    expect(cookies).toContain('active_scope=personal');
+    expect(cookies).toContain('active_org_id=;');
+
+    // The browser now carries the pair the route wrote.
+    const orgsRes = await getMyOrgs(
+      createNextRequest(
+        `${BASE_URL}/api/v1/me/orgs`,
+        { method: 'GET' },
+        { active_scope: 'personal' },
+      ),
+    );
+    const orgsBody = await json<MyOrgsBody>(orgsRes);
+    expect(orgsBody.data.activeScope).toBe('personal');
+    expect(orgsBody.data.orgs).toEqual([expect.objectContaining({ id: orgId, isActive: false })]);
+
+    const permissionsRes = await getMyPermissions(
+      createNextRequest(
+        `${BASE_URL}/api/v1/me/permissions`,
+        { method: 'GET' },
+        { active_scope: 'personal' },
+      ),
+    );
+    const permissionsBody = await json<{ data: { orgId: string | null } }>(permissionsRes);
+    expect(permissionsBody.data.orgId).toBeNull();
+  });
+
+  it('refuses a personal switch for a manager', async () => {
+    actAs(orgManager);
+    const res = await switchOrgPost(
+      createNextRequest(
+        `${BASE_URL}/api/v1/me/orgs/switch`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope: 'personal' }),
+        },
+        { active_org_id: orgId },
+      ),
+    );
+
+    expect(res.status).toBe(403);
   });
 
   it('clears active_org_id on logout', async () => {
@@ -269,5 +340,16 @@ describe('active_org_id membership gate (#186)', () => {
     expect(header).toContain('active_org_id=;');
     expect(header).toContain('Expires=Thu, 01 Jan 1970');
     expect(header).not.toContain('Max-Age');
+  });
+
+  it('clears active_scope on logout', async () => {
+    actAs(member);
+    const res = await logoutPost(
+      createNextRequest(`${BASE_URL}/api/v1/auth/logout`, { method: 'POST' }),
+    );
+    const cookies = res.headers.get('set-cookie') ?? '';
+
+    expect(res.status).toBe(200);
+    expect(cookies).toContain('active_scope=;');
   });
 });

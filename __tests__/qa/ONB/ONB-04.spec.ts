@@ -63,8 +63,8 @@ test('a manager without an organization creates it from /setup/org and lands on 
 
   const beforeResponse = await page.request.get('/api/v1/me/orgs');
   expect(beforeResponse.status(), 'GET /api/v1/me/orgs').toBe(200);
-  const before = await json<{ data: unknown[] }>(beforeResponse);
-  expect(before.data, 'the fixture manager must belong to no organization').toEqual([]);
+  const before = await json<{ data: { orgs: unknown[] } }>(beforeResponse);
+  expect(before.data.orgs, 'the fixture manager must belong to no organization').toEqual([]);
 
   // Adjacent regression: the dashboard itself is gated, not just `/login`.
   await page.goto('/manage');

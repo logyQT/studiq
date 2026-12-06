@@ -57,7 +57,27 @@ describe('OrgController', () => {
         orgId: '550E8400-E29B-41D4-A716-446655440000',
       });
       expect(response.success).toBe(true);
-      expect(dataOf(response)).toEqual({ orgId: '550e8400-e29b-41d4-a716-446655440000' });
+      expect(dataOf(response)).toEqual({
+        scope: 'org',
+        orgId: '550e8400-e29b-41d4-a716-446655440000',
+      });
+    });
+    it('accepts a personal scope body and answers scope personal with a null orgId', async () => {
+      const response = await controller.switchOrg(mockCtx, { scope: 'personal' });
+
+      expect(response.success).toBe(true);
+      expect(dataOf(response)).toEqual({ scope: 'personal', orgId: null });
+      expect(mockService.verifyMembership).not.toHaveBeenCalled();
+    });
+    it('refuses a personal switch for a manager', async () => {
+      const response = await controller.switchOrg(
+        { ...mockCtx, accountType: AccountType.MANAGER },
+        { scope: 'personal' },
+      );
+
+      expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(403);
+      expect(mockService.verifyMembership).not.toHaveBeenCalled();
     });
     it('returns 422 on invalid body', async () => {
       const response = await controller.switchOrg(mockCtx, { orgId: 'not-a-uuid' });

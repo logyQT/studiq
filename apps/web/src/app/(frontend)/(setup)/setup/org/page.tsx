@@ -44,14 +44,14 @@ export default function OrgSetupPage() {
       // default 'active' would only mark the entry stale.
       await queryClient.invalidateQueries({ queryKey: ['orgs'], refetchType: 'all' });
 
-      const cachedOrgs = queryClient.getQueryData<Array<{ id: string }>>(['orgs']);
+      const cachedOrgs = queryClient.getQueryData<{ orgs: Array<{ id: string }> }>(['orgs']);
 
       // Authority is resolved from the active org; no observer for it is mounted
       // here, so it is marked stale and refetches on mount (same as
       // useOrgs.switchOrgMutation, where the key change drives the fetch).
       invalidateAuthority(queryClient, { refetchPartitioned: false });
 
-      if (cachedOrgs && !cachedOrgs.some((o) => o.id === org.id)) {
+      if (cachedOrgs && !cachedOrgs.orgs.some((o) => o.id === org.id)) {
         // The refresh failed while a stale list is cached. A full load drops the SPA
         // cache, so the successfully created org is not "lost" and cannot bounce.
         window.location.assign('/manage');

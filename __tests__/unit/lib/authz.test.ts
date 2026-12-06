@@ -314,9 +314,10 @@ describe('authz (unified lib)', () => {
   });
 
   describe('buildQueryFilter', () => {
-    it('produces an own filter for the personal default', () => {
+    it('produces an own filter narrowed to NULL-org rows for the personal default', () => {
       expect(buildQueryFilter(baseCtx, 'flashcard.read')).toEqual({
         created_by: 'user-1',
+        organization_id_null: true,
       });
     });
 
@@ -355,6 +356,64 @@ describe('authz (unified lib)', () => {
 
     it('marks the filter impossible when scope is null', () => {
       expect(buildQueryFilter(baseCtx, 'org_role.manage')).toEqual({ _impossible: true });
+    });
+  });
+
+  describe('accessibleFilter own scope', () => {
+    it('scopes an own filter to NULL-org rows when no org is active', async () => {
+      expect(await accessibleFilter(baseCtx, 'question_bank.read', 'question_bank')).toEqual({
+        created_by: 'user-1',
+        organization_id_null: true,
+      });
+    });
+
+    it('scopes an own filter to the active org without the NULL-org conjunct', async () => {
+      const ctx = {
+        ...baseCtx,
+        activeOrgId: 'org-1',
+        permissionScopes: { 'question_bank.read': 'own' as const },
+      };
+      expect(await accessibleFilter(ctx, 'question_bank.read', 'question_bank')).toEqual({
+        created_by: 'user-1',
+        organization_id: 'org-1',
+      });
+    });
+  });
+
+  describe('can own-scope resource boundary', () => {
+    it('refuses an org row for own scope with no active org', async () => {
+      expect(
+        await can(baseCtx, 'question_bank.update', {
+          id: 'bank-1',
+          created_by: 'user-1',
+          organization_id: 'org-1',
+        }),
+      ).toBe(false);
+    });
+
+    it('admits a NULL-org row for own scope with no active org', async () => {
+      expect(
+        await can(baseCtx, 'question_bank.update', {
+          id: 'bank-1',
+          created_by: 'user-1',
+          organization_id: null,
+        }),
+      ).toBe(true);
+    });
+
+    it('refuses a NULL-org row inside an active org', async () => {
+      const ctx = {
+        ...baseCtx,
+        activeOrgId: 'org-1',
+        permissionScopes: { 'question_bank.update': 'own' as const },
+      };
+      expect(
+        await can(ctx, 'question_bank.update', {
+          id: 'bank-1',
+          created_by: 'user-1',
+          organization_id: null,
+        }),
+      ).toBe(false);
     });
   });
 

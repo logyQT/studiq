@@ -25,7 +25,8 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { useManagerRedirect } from '@/hooks/use-manager-redirect';
 import { apiPost, ApiError } from '@/lib/api';
-import { resolveCheckoutOrg, type CheckoutOrg, type OrgsStatus } from '@/lib/checkout-org';
+import { resolveCheckoutOrg, type OrgsStatus } from '@/lib/checkout-org';
+import { type OrgsPayload } from '@/lib/orgs';
 import { getHighlightedFeatures, sortFeaturesByPriority } from '@/lib/pricing-benefits';
 import { getFeatureLabel } from '@/lib/pricing-features';
 import { getLimitLabel, SORTED_LIMIT_KEYS } from '@/lib/pricing-limits';
@@ -146,7 +147,7 @@ export function CheckoutMockForm() {
   // The target org comes from the self-scoped membership list (RLS: members
   // only) — never from the URL, which is user-editable and goes stale on a
   // rename. Shared key with the navbar so coming from the org ladder reuses it.
-  const orgsQuery = useApiQuery<CheckoutOrg[]>({
+  const orgsQuery = useApiQuery<OrgsPayload>({
     queryKey: ['orgs'],
     url: '/api/v1/me/orgs',
     enabled: !!user && isOrgPlan,
@@ -159,7 +160,7 @@ export function CheckoutMockForm() {
   const resolution = resolveCheckoutOrg({
     isOrgPlan,
     orgId,
-    orgs: orgsQuery.data,
+    orgs: orgsQuery.data?.orgs,
     orgsStatus,
   });
 

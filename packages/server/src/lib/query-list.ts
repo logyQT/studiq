@@ -25,6 +25,7 @@ export interface AccessFilter {
   or?: string;
   created_by?: string;
   organization_id?: string;
+  organization_id_null?: true;
 }
 
 /**
@@ -40,6 +41,7 @@ export function applyAccessFilter<T extends FilterableBuilder<T>>(
   if (filter.or) filtered = filtered.or(filter.or);
   if (filter.created_by) filtered = filtered.eq('created_by', filter.created_by);
   if (filter.organization_id) filtered = filtered.eq('organization_id', filter.organization_id);
+  if (filter.organization_id_null) filtered = filtered.is('organization_id', null);
   return filtered;
 }
 

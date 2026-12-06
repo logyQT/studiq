@@ -44,6 +44,7 @@ export function AreaGate({ area, children }: { area: GatedArea; children: React.
   const t = useTranslations('AreaGate');
   const {
     activeOrg,
+    activeScope,
     orgs,
     switchOrg,
     isSwitching,
@@ -61,6 +62,7 @@ export function AreaGate({ area, children }: { area: GatedArea; children: React.
       orgsError,
       orgsCount: orgs.length,
       activeOrgId: activeOrg?.id ?? null,
+      activeScope,
       autoSelectError,
       permissions,
     },
