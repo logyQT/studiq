@@ -1,5 +1,6 @@
 import type { RequestContext } from '@studiq/authz';
 import { idChunks } from '@studiq/server/lib/id-chunks';
+import { learnerIds } from '@studiq/server/lib/learner-roster';
 import { wrapService } from '@studiq/server/lib/observability';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -35,14 +36,9 @@ export class ActivityService {
     const rangeStart = new Date(now.getTime() - rangeDays * 24 * 60 * 60 * 1000);
     const prevRangeStart = new Date(rangeStart.getTime() - rangeDays * 24 * 60 * 60 * 1000);
 
-    const { data: studentMembers, error: memberError } = await supabase
-      .from('org_members')
-      .select('user_id, org_roles!inner(name)')
-      .eq('organization_id', orgId)
-      .eq('org_roles.name', 'member');
-
-    if (memberError) return toDbFailure(memberError);
-    const studentIds = studentMembers.map((m: { user_id: string }) => m.user_id);
+    const members = await learnerIds(supabase, orgId);
+    if (isFailure(members)) return failure(members.error);
+    const studentIds = members.data;
     if (studentIds.length === 0) {
       return success({
         summary: this.emptySummary(),

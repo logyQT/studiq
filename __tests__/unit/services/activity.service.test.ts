@@ -203,7 +203,9 @@ describe('ActivityService', () => {
       // request URL limit and the endpoint answered 431/500.
       const studentIds = Array.from({ length: 1_155 }, (_, i) => `s-${i}`);
       const profiles = studentIds.map((id) => ({ id, email: `${id}@test.com`, full_name: id }));
-      const members = qb(studentIds.map((user_id) => ({ user_id })));
+      const memberRows = studentIds.map((user_id) => ({ user_id }));
+      // The roster is paged too: a second page is what reaches the last 155 (#1786).
+      const memberPages = [qb(memberRows.slice(0, 1_000)), qb(memberRows.slice(1_000))];
       const profileBuilders = Array.from({ length: 12 }, (_, i) =>
         qb(profiles.slice(i * 100, i * 100 + 100)),
       );
@@ -217,7 +219,8 @@ describe('ActivityService', () => {
         });
       }
 
-      mock.from.mockReturnValueOnce(members);
+      mock.from.mockReturnValueOnce(memberPages[0]);
+      mock.from.mockReturnValueOnce(memberPages[1]);
       for (const b of profileBuilders) mock.from.mockReturnValueOnce(b);
       for (const b of activityBuilders) mock.from.mockReturnValueOnce(b);
       for (const b of practiceBuilders) mock.from.mockReturnValueOnce(b);
@@ -422,6 +425,82 @@ describe('ActivityService', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('INTERNAL_SERVER');
+    });
+
+    it('reaches the learners on the second roster page, not just the first 1,000 (#1786)', async () => {
+      // PostgREST answers at most 1,000 `org_members` rows, so a class of 1,155
+      // answered only 1,000 of them and every number under-reported.
+      const studentIds = Array.from({ length: 1_155 }, (_, i) => `s-${i}`);
+      const memberRows = studentIds.map((user_id) => ({ user_id }));
+      const memberPageOne = qb(memberRows.slice(0, 1_000));
+      const memberPageTwo = qb(memberRows.slice(1_000));
+      const profileBuilders = Array.from({ length: 12 }, (_, index) =>
+        qb(
+          studentIds
+            .slice(index * 100, index * 100 + 100)
+            .map((id) => ({ id, email: `${id}@test.com`, full_name: id })),
+        ),
+      );
+      // The last chunk holds s-1100…s-1154: learners that only arrive on page two.
+      const activityBuilders = Array.from({ length: 12 }, (_, index) =>
+        qb(index === 11 ? [dailyRow('s-1154', 0)] : []),
+      );
+      const practiceBuilders = Array.from({ length: 12 }, () => qb([]));
+      const askedIds: string[] = [];
+      for (const builder of profileBuilders) {
+        builder.in.mockImplementation((_column: string, ids: string[]) => {
+          askedIds.push(...ids);
+          return builder;
+        });
+      }
+
+      mock.from.mockReturnValueOnce(memberPageOne);
+      mock.from.mockReturnValueOnce(memberPageTwo);
+      for (const builder of profileBuilders) mock.from.mockReturnValueOnce(builder);
+      for (const builder of activityBuilders) mock.from.mockReturnValueOnce(builder);
+      for (const builder of practiceBuilders) mock.from.mockReturnValueOnce(builder);
+
+      const result = await service.getClassActivity(ctx, { range: '7d' });
+
+      expect(memberPageOne.range).toHaveBeenCalledWith(0, 999);
+      expect(memberPageTwo.range).toHaveBeenCalledWith(1_000, 1_999);
+      // Every learner reaches the profile read, not the first page alone.
+      expect(askedIds.toSorted()).toEqual(studentIds.toSorted());
+      expect(result.success).toBe(true);
+      const students = expectSuccess(result).students;
+      expect(students).toHaveLength(1_155);
+      // A learner that only exists on page two still lands in the aggregate.
+      expect(students.find((row) => row.id === 's-1154')?.practices7d).toBe(1);
+      expect(expectSuccess(result).summary.totalPractices.current).toBe(1);
+    });
+
+    it('ends the roster read on a short page instead of asking for another (#1786)', async () => {
+      const studentIds = Array.from({ length: 1_155 }, (_, i) => `s-${i}`);
+      const memberRows = studentIds.map((user_id) => ({ user_id }));
+      mock.from.mockReturnValueOnce(qb(memberRows.slice(0, 1_000)));
+      mock.from.mockReturnValueOnce(qb(memberRows.slice(1_000)));
+      mock.from.mockReturnValue(qb([])); // profiles, activity and practice
+
+      const result = await service.getClassActivity(ctx, { range: '7d' });
+
+      expect(result.success).toBe(true);
+      // A full page continues the read; the short page after it ends it.
+      expect(mock.from.mock.calls.filter(([table]) => table === 'org_members')).toHaveLength(2);
+    });
+
+    it('fails the request when the second roster page answers an error (#1786)', async () => {
+      const studentIds = Array.from({ length: 1_155 }, (_, i) => `s-${i}`);
+      const memberRows = studentIds.map((user_id) => ({ user_id }));
+      mock.from.mockReturnValueOnce(qb(memberRows.slice(0, 1_000)));
+      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
+      mock.from.mockReturnValue(qb([]));
+
+      const result = await service.getClassActivity(ctx, { range: '7d' });
+
+      // Page one alone would under-report the class, so the failure stands.
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('INTERNAL_SERVER');
+      expect(mock.from).not.toHaveBeenCalledWith('profiles');
     });
   });
 });

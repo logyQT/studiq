@@ -4,6 +4,7 @@ import { warn } from '@studiq/server/lib/log';
 import { hiddenResultAssignmentIds } from '@studiq/server/lib/assignment-visibility';
 import { gradableQuestionCounts } from '@studiq/server/lib/gradable-questions';
 import { idChunks } from '@studiq/server/lib/id-chunks';
+import { learnerIds } from '@studiq/server/lib/learner-roster';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -403,15 +404,10 @@ export class StatsService {
 
     if (!ctx.activeOrgId || !ctx.orgRoleId) return success([]);
 
-    const { data: members, error: membersError } = await supabase
-      .from('org_members')
-      .select('user_id, org_roles!inner(name)')
-      .eq('organization_id', ctx.activeOrgId)
-      .eq('org_roles.name', 'member');
+    const members = await learnerIds(supabase, ctx.activeOrgId);
+    if (isFailure(members)) return members;
 
-    if (membersError) return toDbFailure(membersError);
-
-    const studentIds = dbRows(members).map((m) => m.user_id);
+    const studentIds = members.data;
     if (studentIds.length === 0) return success([]);
 
     // Every learner of a large organization does not fit in one request URL
