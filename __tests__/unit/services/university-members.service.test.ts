@@ -12,6 +12,7 @@ type QueryBuilder = {
   in: Mock;
   or: Mock;
   order: Mock;
+  range: Mock;
   filter: Mock;
   limit: Mock;
   single: Mock;
@@ -32,6 +33,7 @@ function chain(result: unknown, error: unknown = null): QueryBuilder {
     in: vi.fn(() => c),
     or: vi.fn(() => c),
     order: vi.fn(() => c),
+    range: vi.fn(() => c),
     filter: vi.fn(() => c),
     limit: vi.fn(() => c),
     single: terminal,
@@ -128,6 +130,8 @@ describe('OrganizationMemberService', () => {
       expect(result.success).toBe(true);
       expect(orgChain.eq).toHaveBeenCalledWith('organization_id', ctx.activeOrgId);
       expect(orgChain.select).toHaveBeenCalledWith(expect.stringContaining('org_roles!inner'));
+      // PostgREST caps a read at 1000 rows, so the roster asks for that page.
+      expect(orgChain.range).toHaveBeenCalledWith(0, 999);
       expect(groupChain.in).toHaveBeenCalledWith('user_id', ['user-1']);
       expect(groupChain.eq).toHaveBeenCalledWith('groups.organization_id', ctx.activeOrgId);
       expect(result.data).toEqual([
@@ -149,7 +153,11 @@ describe('OrganizationMemberService', () => {
       mock.from.mockReturnValue({
         select: vi.fn().mockReturnValue({
           eq: vi.fn().mockReturnValue({
-            order: vi.fn().mockResolvedValue({ data: null, error: { message: 'DB error' } }),
+            order: vi.fn().mockReturnValue({
+              order: vi.fn().mockReturnValue({
+                range: vi.fn().mockResolvedValue({ data: null, error: { message: 'DB error' } }),
+              }),
+            }),
           }),
         }),
       });
