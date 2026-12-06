@@ -20,10 +20,14 @@ import {
 import type { useTranslations } from 'next-intl';
 import type { RefObject } from 'react';
 import { useEffect, useMemo, useState } from 'react';
-import { useViewportWidth } from '@/hooks/use-viewport-width';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { personLabel, returnFocusToPicker } from '@/lib/group-detail';
 import type { AddableOrgMember } from '@/lib/group-role';
-import { resolveMemberPickerSurface, type MemberPickerSurface } from '@/lib/member-picker-surface';
+import {
+  MEMBER_PICKER_DESKTOP_QUERY,
+  resolveMemberPickerSurface,
+  type MemberPickerSurface,
+} from '@/lib/member-picker-surface';
 
 type Translator = ReturnType<typeof useTranslations>;
 
@@ -38,6 +42,8 @@ interface GroupAddMembersDialogProps {
   onAdd: (userIds: string[]) => void;
   /** Where focus returns on close: the button that opened the picker. */
   returnFocusRef?: RefObject<HTMLElement | null>;
+  /** Focused instead when that button unmounted while the picker was open. */
+  fallbackFocusRef?: RefObject<HTMLElement | null>;
   t: Translator;
 }
 
@@ -57,9 +63,10 @@ export function GroupAddMembersDialog({
   takenIds,
   onAdd,
   returnFocusRef,
+  fallbackFocusRef,
   t,
 }: GroupAddMembersDialogProps) {
-  const surface = resolveMemberPickerSurface(useViewportWidth());
+  const surface = resolveMemberPickerSurface(useMediaQuery(MEMBER_PICKER_DESKTOP_QUERY));
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 
@@ -107,14 +114,14 @@ export function GroupAddMembersDialog({
         <Button
           type="button"
           variant="outline"
-          className="h-11 sm:h-9"
+          className="h-11 lg:h-9"
           onClick={() => onOpenChange(false)}
         >
           {t('cancel')}
         </Button>
         <Button
           type="button"
-          className="h-11 sm:h-9"
+          className="h-11 lg:h-9"
           disabled={selected.size === 0}
           onClick={confirm}
         >
@@ -190,7 +197,13 @@ export function GroupAddMembersDialog({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent
           className="max-h-[90vh] overflow-y-auto sm:max-w-lg"
-          onCloseAutoFocus={(event) => returnFocusToPicker(event, returnFocusRef?.current ?? null)}
+          onCloseAutoFocus={(event) =>
+            returnFocusToPicker(
+              event,
+              returnFocusRef?.current ?? null,
+              fallbackFocusRef?.current ?? null,
+            )
+          }
         >
           <DialogHeader>
             <DialogTitle>{t('add_members_title')}</DialogTitle>
@@ -207,7 +220,13 @@ export function GroupAddMembersDialog({
       <DrawerContent
         className="flex flex-col overflow-clip"
         style={{ height: '95dvh', maxHeight: '95dvh' }}
-        onCloseAutoFocus={(event) => returnFocusToPicker(event, returnFocusRef?.current ?? null)}
+        onCloseAutoFocus={(event) =>
+          returnFocusToPicker(
+            event,
+            returnFocusRef?.current ?? null,
+            fallbackFocusRef?.current ?? null,
+          )
+        }
       >
         <DrawerHeader>
           <DrawerTitle>{t('add_members_title')}</DrawerTitle>

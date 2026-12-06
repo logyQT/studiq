@@ -138,13 +138,38 @@ test('below lg Add members opens a bottom drawer and returns focus', async ({
   await expect(page.locator('li').filter({ hasText: spareEmail })).toBeVisible();
 });
 
-test('at lg Add members keeps the dialog', async ({ page, tenant, loginAs }) => {
+test('at lg Add members keeps the dialog and returns focus', async ({ page, tenant, loginAs }) => {
   await loginAs('teacher');
   await page.setViewportSize({ width: 1024, height: 900 });
   await page.goto(`/edu/groups/${tenant.ids.group}`);
   await expect(page.getByRole('heading', { name: 'G1', level: 1 })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Add members' }).click();
+  const addButton = page.getByRole('button', { name: 'Add members' });
+  await addButton.click();
   await expect(page.locator('[data-slot="dialog-content"]')).toBeVisible();
   await expect(page.locator('[data-vaul-drawer]')).toHaveCount(0);
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-slot="dialog-content"]')).toHaveCount(0);
+  await expect(addButton).toBeFocused();
+});
+
+test('at 768 the drawer actions stay 44 px', async ({ page, tenant, loginAs }) => {
+  await loginAs('teacher');
+  await page.setViewportSize({ width: 768, height: 900 });
+  await page.goto(`/edu/groups/${tenant.ids.group}`);
+  await expect(page.getByRole('heading', { name: 'G1', level: 1 })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add members' }).click();
+  const drawer = page.locator('[data-vaul-drawer]');
+  await expect(drawer).toBeVisible();
+
+  for (const action of [
+    drawer.getByRole('button', { name: 'Cancel', exact: true }),
+    drawer.getByRole('button', { name: 'Add 0 people' }),
+  ]) {
+    const box = await action.boundingBox();
+    expect(box, 'the drawer action is rendered').not.toBeNull();
+    expect(box!.height, 'the drawer action is a touch target').toBeGreaterThanOrEqual(44);
+  }
 });

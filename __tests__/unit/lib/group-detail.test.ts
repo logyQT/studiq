@@ -249,4 +249,24 @@ describe('returnFocusToPicker', () => {
     returnFocusToPicker({ preventDefault: () => (prevented = true) }, null);
     expect(prevented).toBe(false);
   });
+
+  it('takes the heading when the empty roster remounted the button', () => {
+    const calls: string[] = [];
+    returnFocusToPicker(
+      { preventDefault: () => calls.push('prevent') },
+      { focus: () => calls.push('detached'), isConnected: false },
+      { focus: () => calls.push('heading') },
+    );
+    expect(calls).toEqual(['prevent', 'heading']);
+  });
+
+  it('keeps the button when it is still in the document', () => {
+    const calls: string[] = [];
+    returnFocusToPicker(
+      { preventDefault: () => calls.push('prevent') },
+      { focus: () => calls.push('button'), isConnected: true },
+      { focus: () => calls.push('heading') },
+    );
+    expect(calls).toEqual(['prevent', 'button']);
+  });
 });

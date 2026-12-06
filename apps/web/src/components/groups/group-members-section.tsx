@@ -305,6 +305,7 @@ export function GroupMembersSection({
           takenIds={takenIds}
           onAdd={add}
           returnFocusRef={addButtonRef}
+          fallbackFocusRef={headingRef}
           t={t}
         />
       )}
