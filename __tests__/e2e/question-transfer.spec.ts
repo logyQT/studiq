@@ -595,11 +595,7 @@ test.describe('Question bank transfer', () => {
     await deleteBank(page, name);
   });
 
-  test('An import writes its rows in the bank organisation, not the request context', async ({
-    page,
-    tenant,
-    loginAs,
-  }) => {
+  test('An import writes its rows in the bank organisation', async ({ page, tenant, loginAs }) => {
     const name = uniqueBankName('Tenant');
     const content = 'Pytanie zaimportowane do banku organizacji.';
 
