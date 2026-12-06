@@ -3480,7 +3480,13 @@
     "scheduled_badge": "Scheduled",
     "opens": "Opens: {date}",
     "closed": "Closed ({count})",
-    "closed_on": "Closed: {date}"
+    "closed_on": "Closed: {date}",
+    "search_placeholder": "Search assignments...",
+    "clear_search": "Clear search",
+    "sort_deadline_asc": "Deadline: nearest",
+    "sort_deadline_desc": "Deadline: furthest",
+    "sort_title_asc": "Title (A-Z)",
+    "no_results_subject": "assignments"
   },
   "AppAssignmentDetailPage": {
     "scheduled_badge": "Scheduled",

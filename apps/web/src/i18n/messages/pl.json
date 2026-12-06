@@ -3461,7 +3461,13 @@
     "scheduled_badge": "Zaplanowana",
     "opens": "Dostępna od: {date}",
     "closed": "Zamknięte ({count})",
-    "closed_on": "Zamknięto: {date}"
+    "closed_on": "Zamknięto: {date}",
+    "search_placeholder": "Szukaj kartkówek...",
+    "clear_search": "Wyczyść wyszukiwanie",
+    "sort_deadline_asc": "Termin: najbliższy",
+    "sort_deadline_desc": "Termin: najdalszy",
+    "sort_title_asc": "Nazwa (A-Z)",
+    "no_results_subject": "kartkówek"
   },
   "AppAssignmentDetailPage": {
     "scheduled_badge": "Zaplanowana",
