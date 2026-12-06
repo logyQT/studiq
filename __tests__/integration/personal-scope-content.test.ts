@@ -12,6 +12,7 @@ import {
   seedOrgMembership,
 } from '#test/integration/helpers';
 import { createNextRequest } from '#test/integration/test-utils';
+import { DELETE as deleteQuestion } from '@/app/(backend)/api/v1/questions/[id]/route';
 import { GET as listBanks, POST as createBank } from '@/app/(backend)/api/v1/questions/banks/route';
 import { GET as search } from '@/app/(backend)/api/v1/search/route';
 import {
@@ -134,6 +135,7 @@ describe('personal scope content (#1711)', () => {
   });
 
   afterAll(async () => {
+    await service.from('questions').delete().eq('created_by', memberUser.id);
     await service.from('question_banks').delete().eq('created_by', memberUser.id);
     await service.from('flashcards').delete().eq('created_by', memberUser.id);
     await service.from('flashcard_decks').delete().eq('created_by', memberUser.id);
@@ -213,6 +215,44 @@ describe('personal scope content (#1711)', () => {
     );
 
     expect(res.status).toBe(403);
+  });
+
+  it('refuses to delete an org question from the personal scope', async () => {
+    const bankId = await createBankAs(member, `delete-${tag}`, { active_org_id: orgId });
+    const content = `org-question-${tag}`;
+    const { data: orgQuestion, error } = await service
+      .from('questions')
+      .insert({
+        type: 'open',
+        content,
+        created_by: memberUser.id,
+        organization_id: orgId,
+        bank_id: bankId,
+      })
+      .select('id')
+      .single();
+    if (error) throw new Error(`[setup] question insert failed: ${error.message}`);
+
+    actAs(member);
+    const res = await deleteQuestion(
+      createNextRequest(
+        `${BASE_URL}/api/v1/questions/${orgQuestion.id}`,
+        { method: 'DELETE' },
+        { active_scope: 'personal' },
+      ),
+      { params: Promise.resolve({ id: orgQuestion.id }) },
+    );
+
+    expect(res.status).toBe(403);
+
+    const { data: kept, error: keptError } = await service
+      .from('questions')
+      .select('status, content')
+      .eq('id', orgQuestion.id)
+      .single();
+    if (keptError) throw new Error(`[assert] question lookup failed: ${keptError.message}`);
+    expect(kept.status).toBe('open');
+    expect(kept.content).toBe(content);
   });
 
   it('answers a personal search with the personal card, not the org card the same user made', async () => {

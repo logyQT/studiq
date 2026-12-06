@@ -673,14 +673,19 @@ export class QuestionService {
   async delete(id: string, ctx: RequestContext): Promise<ServiceResult<void>> {
     const supabase = await this.clientFactory();
 
-    const { data, error } = await supabase
+    let deleteQuery = supabase
       .from('questions')
       .update({ status: 'deleted' })
       .eq('id', id)
       .eq('created_by', ctx.userId)
-      .neq('status', 'deleted')
-      .select('id')
-      .single();
+      .neq('status', 'deleted');
+
+    // Mirror `accessibleFilter`'s `own` scope like the update sibling: a personal delete
+    // stays in the caller's NULL-org rows, so an org question is refused there (#1711).
+    if (ctx.activeOrgId) deleteQuery = deleteQuery.eq('organization_id', ctx.activeOrgId);
+    else deleteQuery = deleteQuery.is('organization_id', null);
+
+    const { data, error } = await deleteQuery.select('id').single();
 
     if (error && error.code !== 'PGRST116') return toDbFailure(error);
     if (!data || (Array.isArray(data) && data.length === 0)) return failure('FORBIDDEN');

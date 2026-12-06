@@ -864,6 +864,26 @@ describe('QuestionService', () => {
       expect(result.success).toBe(false);
       expect(result.error).toBe('FORBIDDEN');
     });
+
+    it('stays in the caller NULL-org rows when no org is active (#1711)', async () => {
+      const c = chain({ id: 'q-1' });
+      mock.from.mockReturnValue(c);
+
+      const result = await service.delete('q-1', ctx);
+
+      expect(result.success).toBe(true);
+      expect(c.is).toHaveBeenCalledWith('organization_id', null);
+    });
+
+    it('filters by the active org when one is active (#1711)', async () => {
+      const c = chain({ id: 'q-1' });
+      mock.from.mockReturnValue(c);
+
+      const result = await service.delete('q-1', { ...ctx, activeOrgId: 'org-1' });
+
+      expect(result.success).toBe(true);
+      expect(c.eq).toHaveBeenCalledWith('organization_id', 'org-1');
+    });
   });
 
   describe('answer key projection (#1170)', () => {
