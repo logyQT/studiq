@@ -1214,5 +1214,28 @@ describe('StatsService', () => {
 
       expect(result.success).toBe(false);
     });
+
+    it('reads the attempts in bounded id chunks on a large organization (#1780)', async () => {
+      // 1,155 learners is about 52 KB of UUIDs: one `.in()` filter exceeded the
+      // request URL limit and the endpoint answered 431/500.
+      const studentIds = Array.from({ length: 1_155 }, (_, i) => `s-${i}`);
+      const builders = Array.from({ length: 12 }, () => qb([]));
+      const chunkSizes: number[] = [];
+      for (const builder of builders) {
+        builder.in.mockImplementation((_column: string, ids: string[]) => {
+          chunkSizes.push(ids.length);
+          return builder;
+        });
+      }
+      mock.from.mockReturnValueOnce(qb(studentIds.map((user_id) => ({ user_id }))));
+      for (const builder of builders) mock.from.mockReturnValueOnce(builder);
+
+      const result = await service.getTeacherQuizStats(orgCtx);
+
+      expect(result.success).toBe(true);
+      expect(chunkSizes).toHaveLength(12);
+      expect(Math.max(...chunkSizes)).toBeLessThanOrEqual(100);
+      expect(chunkSizes.reduce((sum, size) => sum + size, 0)).toBe(1_155);
+    });
   });
 });

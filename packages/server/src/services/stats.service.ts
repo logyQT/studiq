@@ -3,6 +3,7 @@ import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { warn } from '@studiq/server/lib/log';
 import { hiddenResultAssignmentIds } from '@studiq/server/lib/assignment-visibility';
 import { gradableQuestionCounts } from '@studiq/server/lib/gradable-questions';
+import { idChunks } from '@studiq/server/lib/id-chunks';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -64,6 +65,9 @@ const EMPTY_GROUP_PERFORMANCE: TeacherGroupPerformance = {
   groups: [],
   totals: { students: 0, completedAttempts: 0, awaitingGrade: 0 },
 };
+
+/** PostgREST answers at most `api.max_rows` (1000) rows, so the read is paged. */
+const ATTEMPT_PAGE = 1000;
 
 /** Reads a to-one embed (a to-many shape is tolerated) as an untyped record. */
 function toOne(value: unknown): Record<string, unknown> | null {
@@ -410,16 +414,39 @@ export class StatsService {
     const studentIds = dbRows(members).map((m) => m.user_id);
     if (studentIds.length === 0) return success([]);
 
-    const { data, error } = await supabase
-      .from('quiz_attempts')
-      .select(
-        'id, score, total_questions, total_points, started_at, completed_at, config, assignment_id',
-      )
-      .in('user_id', studentIds);
+    // Every learner of a large organization does not fit in one request URL
+    // (#1780), so the ids are read in bounded chunks. One chunk can still hold
+    // more attempts than PostgREST answers at once, so each chunk is paged; the
+    // order over the primary key keeps the pages stable.
+    const attempts: Array<{
+      id: string;
+      score: number;
+      total_questions: number;
+      total_points: number | null;
+      started_at: string | null;
+      completed_at: string | null;
+      config: unknown;
+      assignment_id: string | null;
+    }> = [];
 
-    if (error) return toDbFailure(error);
+    for (const chunk of idChunks(studentIds)) {
+      for (let from = 0; ; from += ATTEMPT_PAGE) {
+        const { data, error } = await supabase
+          .from('quiz_attempts')
+          .select(
+            'id, score, total_questions, total_points, started_at, completed_at, config, assignment_id',
+          )
+          .in('user_id', chunk)
+          .order('id', { ascending: true })
+          .range(from, from + ATTEMPT_PAGE - 1);
 
-    const attempts = dbRows(data);
+        if (error) return toDbFailure(error);
+
+        const page = dbRows(data);
+        attempts.push(...page);
+        if (page.length < ATTEMPT_PAGE) break;
+      }
+    }
 
     // Assignment attempts never store `config.title` (`startAttempt` writes
     // only user/assignment/score columns), so a config-less row with an
@@ -438,28 +465,32 @@ export class StatsService {
     ];
 
     if (assignmentIds.length > 0) {
-      const { data: assignments, error: assignmentsError } = await supabase
-        .from('teacher_assignments')
-        .select('id, title, quiz_id')
-        .in('id', assignmentIds)
-        .eq('organization_id', ctx.activeOrgId);
+      const assignments: Array<{ id: string; title: string; quiz_id: string | null }> = [];
+      for (const chunk of idChunks(assignmentIds)) {
+        const { data, error: assignmentsError } = await supabase
+          .from('teacher_assignments')
+          .select('id, title, quiz_id')
+          .in('id', chunk)
+          .eq('organization_id', ctx.activeOrgId);
 
-      if (assignmentsError) return toDbFailure(assignmentsError);
+        if (assignmentsError) return toDbFailure(assignmentsError);
+        assignments.push(...dbRows(data));
+      }
 
       const quizIds = [
         ...new Set(
-          dbRows(assignments)
+          assignments
             .map((assignment) => assignment.quiz_id)
             .filter((id): id is string => typeof id === 'string'),
         ),
       ];
 
       const quizNames = new Map<string, string>();
-      if (quizIds.length > 0) {
+      for (const chunk of idChunks(quizIds)) {
         const { data: quizzes, error: quizzesError } = await supabase
           .from('quizzes')
           .select('id, name')
-          .in('id', quizIds)
+          .in('id', chunk)
           // Defence in depth: the ids already come from active-org assignments,
           // but the FK does not enforce same-org linkage.
           .eq('organization_id', ctx.activeOrgId);
@@ -468,7 +499,7 @@ export class StatsService {
         for (const quiz of dbRows(quizzes)) quizNames.set(quiz.id, quiz.name);
       }
 
-      for (const assignment of dbRows(assignments)) {
+      for (const assignment of assignments) {
         const name =
           (assignment.quiz_id ? quizNames.get(assignment.quiz_id) : undefined) ?? assignment.title;
         if (name) assignmentNames.set(assignment.id, name);
