@@ -356,23 +356,58 @@ export class GroupService {
     const prepared = await this.managedGroupScope(ctx, groupId, 'group.member.manage');
     if (isFailure(prepared)) return prepared;
 
-    const { error: deleteError } = await supabase
+    // Replace the roster as a diff, never as delete-all-then-insert: the INSERT
+    // policy asks `group.member.manage`, and a group-scoped manager's only
+    // authority for that key is their own `teacher` row. Deleting the roster
+    // first removes it, so the insert that would restore it is refused with
+    // 42501 (#1767). Additions and role changes go first, so a refused write
+    // leaves the previous roster intact; removals go second, while the caller's
+    // row still authorizes them.
+    const { data: current, error: readError } = await supabase
       .from('group_members')
-      .delete()
+      .select('user_id, role')
       .eq('group_id', groupId);
 
-    if (deleteError) return toDbFailure(deleteError);
+    if (readError) return toDbFailure(readError);
 
-    if (data.members.length > 0) {
-      const rows = data.members.map((m) => ({
-        group_id: groupId,
-        user_id: m.userId,
-        role: m.role,
-      }));
+    const currentRoles = new Map(dbRows(current).map((m) => [m.user_id, m.role]));
+    const desiredRoles = new Map(data.members.map((m) => [m.userId, m.role]));
 
-      const { error: insertError } = await supabase.from('group_members').insert(rows);
+    // Duplicate ids collapse to the last role, so one UPSERT never names the
+    // same conflict key twice.
+    const changed = [...desiredRoles]
+      .filter(([userId, role]) => currentRoles.get(userId) !== role)
+      .map(([userId, role]) => ({ userId, role }));
+    // The caller's own row is written last: demoting it to `member` drops the
+    // `teacher` row that authorizes the removals.
+    const othersChanged = changed.filter((m) => m.userId !== ctx.userId);
+    const callerChanged = changed.filter((m) => m.userId === ctx.userId);
+    const removed = [...currentRoles.keys()].filter((userId) => !desiredRoles.has(userId));
 
-      if (insertError) return toDbFailure(insertError);
+    const upsertRows = (members: SetGroupMembersInput['members']) =>
+      supabase.from('group_members').upsert(
+        members.map((m) => ({ group_id: groupId, user_id: m.userId, role: m.role })),
+        { onConflict: 'group_id,user_id' },
+      );
+
+    if (othersChanged.length > 0) {
+      const { error } = await upsertRows(othersChanged);
+      if (error) return toDbFailure(error);
+    }
+
+    if (removed.length > 0) {
+      const { error } = await supabase
+        .from('group_members')
+        .delete()
+        .eq('group_id', groupId)
+        .in('user_id', removed);
+
+      if (error) return toDbFailure(error);
+    }
+
+    if (callerChanged.length > 0) {
+      const { error } = await upsertRows(callerChanged);
+      if (error) return toDbFailure(error);
     }
 
     return success(undefined);

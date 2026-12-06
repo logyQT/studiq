@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import * as supabaseModule from '@studiq/server/lib/supabase/server';
 import type { RequestContext } from '@studiq/authz';
 import { groupController } from '@studiq/server/controllers/group.controller';
@@ -92,6 +93,11 @@ const getGroupMembers = (id: string) => async (ctx: RequestContext) =>
 const setGroupMembers = (id: string) => async (ctx: RequestContext) =>
   toNextResponse(await groupController.setGroupMembers(ctx, id, { members: [] }));
 
+const setRoster =
+  (id: string, members: { userId: string; role: 'teacher' | 'member' }[]) =>
+  async (ctx: RequestContext) =>
+    toNextResponse(await groupController.setGroupMembers(ctx, id, { members }));
+
 const createGroup = (name: string) => async (ctx: RequestContext) =>
   toNextResponse(await groupController.createGroup(ctx, { name }));
 
@@ -164,6 +170,29 @@ function isListRow(value: unknown): value is { id: string; manageVia: string | n
       value.manageVia === 'group.member.manage' ||
       value.manageVia === null)
   );
+}
+
+function isRosterRow(value: unknown): value is { userId: string; role: string } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'userId' in value &&
+    typeof value.userId === 'string' &&
+    'role' in value &&
+    typeof value.role === 'string'
+  );
+}
+
+/** The rows the members read answered, or null when the body is not a roster. */
+function rosterRows(body: unknown): { userId: string; role: string }[] | null {
+  if (typeof body !== 'object' || body === null || !('data' in body)) return null;
+  const { data } = body;
+  if (!Array.isArray(data)) return null;
+  const rows: { userId: string; role: string }[] = [];
+  for (const row of data) {
+    if (isRosterRow(row)) rows.push(row);
+  }
+  return rows;
 }
 
 /** The `manageVia` answer the list route renders for one group. */
@@ -534,6 +563,87 @@ describe('group routes authorize on group permissions', () => {
       'group.member.manage',
     );
     expect(manageVia(body, groupAId), 'does not teach it').toBeNull();
+  });
+
+  // #1767: the roster replace used to delete every row before it inserted the
+  // new set, which removed the caller's own `teacher` row — the only authority a
+  // group-scoped `group.member.manage` holder has — so a non-empty save got 403.
+  it('lets a roster-only manager save a non-empty roster that keeps their own row', async () => {
+    const list = await call(rosterOnlySession, orgId, listGroups);
+    expect(list.status).toBe(200);
+    expect(manageVia(list.body, groupBId), 'the list offers the save it admits').toBe(
+      'group.member.manage',
+    );
+
+    const saved = await call(
+      rosterOnlySession,
+      orgId,
+      setRoster(groupBId, [
+        { userId: rosterOnlyTeacher.id, role: 'teacher' },
+        { userId: member.id, role: 'member' },
+      ]),
+    );
+    expect(saved.status, 'a non-empty save is admitted').toBe(200);
+
+    const read = await call(rosterOnlySession, orgId, getGroupMembers(groupBId));
+    expect(read.status).toBe(200);
+    expect(rosterRows(read.body)).toEqual(
+      expect.arrayContaining([
+        { userId: rosterOnlyTeacher.id, role: 'teacher' },
+        { userId: member.id, role: 'member' },
+      ]),
+    );
+  });
+
+  it('refuses a roster save without group.member.manage and leaves the rows untouched', async () => {
+    const before = await service
+      .from('group_members')
+      .select('user_id, role')
+      .eq('group_id', groupBId)
+      .order('user_id');
+
+    const refused = await call(
+      memberSession,
+      orgId,
+      setRoster(groupBId, [{ userId: member.id, role: 'teacher' }]),
+    );
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ success: false, error: 'FORBIDDEN' });
+
+    const after = await service
+      .from('group_members')
+      .select('user_id, role')
+      .eq('group_id', groupBId)
+      .order('user_id');
+    expect(after.data, 'the refused write changed nothing').toEqual(before.data);
+  });
+
+  it('leaves the previous roster intact when the save cannot be written', async () => {
+    const before = await service
+      .from('group_members')
+      .select('user_id, role')
+      .eq('group_id', groupBId)
+      .order('user_id');
+
+    // The unknown user id fails the `profiles` foreign key, so the insert is
+    // refused. The neighbour the save would have removed must still be there:
+    // the rows are inserted before any are deleted.
+    const refused = await call(
+      rosterOnlySession,
+      orgId,
+      setRoster(groupBId, [
+        { userId: rosterOnlyTeacher.id, role: 'teacher' },
+        { userId: randomUUID(), role: 'member' },
+      ]),
+    );
+    expect(refused.status).toBe(400);
+
+    const after = await service
+      .from('group_members')
+      .select('user_id, role')
+      .eq('group_id', groupBId)
+      .order('user_id');
+    expect(after.data, 'no delete ran before the refused insert').toEqual(before.data);
   });
 
   it('answers 403 rather than 404 for a caller with no org membership', async () => {

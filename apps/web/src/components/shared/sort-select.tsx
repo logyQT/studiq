@@ -9,6 +9,8 @@ interface SortSelectProps {
   onChange: (sortBy: string, sortOrder: string) => void;
   options: SortOption[];
   triggerClassName?: string;
+  /** The control's purpose, announced in place of its current value alone. */
+  ariaLabel?: string;
 }
 
 /** The `sortBy:sortOrder` select every content list uses, with its own option list. */
@@ -18,6 +20,7 @@ export function SortSelect({
   onChange,
   options,
   triggerClassName = 'w-37.5 truncate',
+  ariaLabel,
 }: SortSelectProps) {
   return (
     <Select
@@ -28,7 +31,7 @@ export function SortSelect({
         onChange(nextSortBy, nextSortOrder);
       }}
     >
-      <SelectTrigger className={triggerClassName}>
+      <SelectTrigger className={triggerClassName} aria-label={ariaLabel}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
