@@ -148,6 +148,7 @@ export function GroupMembersSection({
   const [draft, setDraft] = useState<RosterEdit>(EMPTY_DRAFT);
   const [adding, setAdding] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
 
   const takenIds = useMemo(() => rosterTakenIds(confirmed, draft), [confirmed, draft]);
   const rows = buildRosterRows(confirmed, draft, addable.map(toOption));
@@ -204,6 +205,7 @@ export function GroupMembersSection({
 
   const addButton = canWrite ? (
     <Button
+      ref={addButtonRef}
       type="button"
       variant="outline"
       size="sm"
@@ -302,6 +304,7 @@ export function GroupMembersSection({
           members={addable}
           takenIds={takenIds}
           onAdd={add}
+          returnFocusRef={addButtonRef}
           t={t}
         />
       )}

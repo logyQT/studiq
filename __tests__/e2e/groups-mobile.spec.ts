@@ -104,3 +104,47 @@ test('the delete confirmation is one dialog at 390 and at 1440', async ({ page, 
     await expect(row, `cancelling keeps the row at ${width} px`).toBeVisible();
   }
 });
+
+test('below lg Add members opens a bottom drawer and returns focus', async ({
+  page,
+  tenant,
+  loginAs,
+}) => {
+  await loginAs('teacher');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/edu/groups/${tenant.ids.group}`);
+  await expect(page.getByRole('heading', { name: 'G1', level: 1 })).toBeVisible();
+
+  const addButton = page.getByRole('button', { name: 'Add members' });
+  await addButton.click();
+
+  const drawer = page.locator('[data-vaul-drawer]');
+  await expect(drawer).toBeVisible();
+  await expect(page.locator('[data-slot="dialog-content"]')).toHaveCount(0);
+  await expect(drawer.getByLabel('Search by name or email')).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'Add 0 people' })).toBeDisabled();
+
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
+  await expect(addButton).toBeFocused();
+
+  const spareEmail = tenant.users.spare.email;
+  await addButton.click();
+  await drawer.getByRole('checkbox', { name: `spare (${spareEmail})` }).check();
+  await drawer.getByRole('button', { name: 'Add 1 person' }).click();
+
+  await expect(drawer).toHaveCount(0);
+  await expect(addButton).toBeFocused();
+  await expect(page.locator('li').filter({ hasText: spareEmail })).toBeVisible();
+});
+
+test('at lg Add members keeps the dialog', async ({ page, tenant, loginAs }) => {
+  await loginAs('teacher');
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.goto(`/edu/groups/${tenant.ids.group}`);
+  await expect(page.getByRole('heading', { name: 'G1', level: 1 })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add members' }).click();
+  await expect(page.locator('[data-slot="dialog-content"]')).toBeVisible();
+  await expect(page.locator('[data-vaul-drawer]')).toHaveCount(0);
+});

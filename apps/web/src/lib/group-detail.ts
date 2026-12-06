@@ -231,3 +231,23 @@ export function personLabel(person: RosterPerson | undefined, fallback: string):
   const name = person.name?.trim();
   return name ? `${name} (${person.email})` : person.email;
 }
+
+/** The event `returnFocusToPicker` reads: a close handler's veto and no more. */
+export interface CloseFocusEvent {
+  preventDefault(): void;
+}
+
+/**
+ * The add-members surface is controlled by state, not by a Radix `Trigger`, so
+ * its close leaves focus on `<body>` unless the button that opened it takes it
+ * back. Radix runs this handler before its own close behaviour; a target that is
+ * absent leaves the default alone.
+ */
+export function returnFocusToPicker(
+  event: CloseFocusEvent,
+  target: { focus(): void } | null,
+): void {
+  if (!target) return;
+  event.preventDefault();
+  target.focus();
+}

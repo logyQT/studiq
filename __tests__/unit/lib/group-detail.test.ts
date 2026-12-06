@@ -10,6 +10,7 @@ import {
   personLabel,
   resolveGroupAccess,
   resolveGroupView,
+  returnFocusToPicker,
   rosterChanged,
   rosterTakenIds,
   type GroupMember,
@@ -230,5 +231,22 @@ describe('groupDetailHref', () => {
   it('links the row inside its own area', () => {
     expect(groupDetailHref('edu', 'group-1')).toBe('/edu/groups/group-1');
     expect(groupDetailHref('manage', 'group-1')).toBe('/manage/groups/group-1');
+  });
+});
+
+describe('returnFocusToPicker', () => {
+  it('vetoes the default close and focuses the button that opened the picker', () => {
+    const calls: string[] = [];
+    returnFocusToPicker(
+      { preventDefault: () => calls.push('prevent') },
+      { focus: () => calls.push('focus') },
+    );
+    expect(calls).toEqual(['prevent', 'focus']);
+  });
+
+  it('leaves the close alone when no button is held', () => {
+    let prevented = false;
+    returnFocusToPicker({ preventDefault: () => (prevented = true) }, null);
+    expect(prevented).toBe(false);
   });
 });
