@@ -68,7 +68,11 @@ BEGIN
 END;
 $$;
 
--- The hardening migration revoked the schema's default EXECUTE grants, so a
--- new signature gets none. Grant the backend and the web app's user session.
+-- A new signature comes back with the platform's default EXECUTE grant (the
+-- migration owner is not the role the hardening migration altered defaults
+-- for), so revoke it explicitly, then grant the backend and the web app's user
+-- session. `grant-parity.test.ts` fails on a public function anon can execute.
+REVOKE ALL ON FUNCTION public.search_flashcards(text, integer, uuid, uuid, boolean)
+  FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.search_flashcards(text, integer, uuid, uuid, boolean)
   TO service_role, authenticated;
