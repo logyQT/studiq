@@ -464,6 +464,12 @@ describe('ActivityService', () => {
 
       expect(memberPageOne.range).toHaveBeenCalledWith(0, 999);
       expect(memberPageTwo.range).toHaveBeenCalledWith(1_000, 1_999);
+      // `joined_at` is not unique, so `user_id` makes the order total: a page
+      // boundary can neither repeat nor skip a learner.
+      expect(memberPageOne.order.mock.calls).toEqual([
+        ['joined_at', { ascending: false }],
+        ['user_id', { ascending: true }],
+      ]);
       // Every learner reaches the profile read, not the first page alone.
       expect(askedIds.toSorted()).toEqual(studentIds.toSorted());
       expect(result.success).toBe(true);
