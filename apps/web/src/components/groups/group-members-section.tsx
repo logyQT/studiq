@@ -230,25 +230,22 @@ export function GroupMembersSection({
         ) : !hasPeople ? (
           <p className="text-sm text-muted-foreground">{t('names_hidden')}</p>
         ) : (
-          <>
-            <p className="text-sm text-muted-foreground">{t('roles_hint')}</p>
-            <ul className="space-y-2">
-              {rows.map((row) => (
-                <RosterRow
-                  key={row.userId}
-                  person={people[row.userId]}
-                  fallback={t('former_member')}
-                  role={row.role}
-                  removed={row.removed}
-                  canWrite={canWrite}
-                  onRoleChange={(role) => setRole(row.userId, role)}
-                  onRemove={() => remove(row.userId, row.added)}
-                  onUndo={() => undo(row.userId)}
-                  t={t}
-                />
-              ))}
-            </ul>
-          </>
+          <ul className="space-y-2">
+            {rows.map((row) => (
+              <RosterRow
+                key={row.userId}
+                person={people[row.userId]}
+                fallback={t('former_member')}
+                role={row.role}
+                removed={row.removed}
+                canWrite={canWrite}
+                onRoleChange={(role) => setRole(row.userId, role)}
+                onRemove={() => remove(row.userId, row.added)}
+                onUndo={() => undo(row.userId)}
+                t={t}
+              />
+            ))}
+          </ul>
         )}
 
         {addableError && (
