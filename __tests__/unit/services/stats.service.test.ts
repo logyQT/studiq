@@ -1237,5 +1237,45 @@ describe('StatsService', () => {
       expect(Math.max(...chunkSizes)).toBeLessThanOrEqual(100);
       expect(chunkSizes.reduce((sum, size) => sum + size, 0)).toBe(1_155);
     });
+
+    it('reads every attempts page, not just the first (#1780)', async () => {
+      const attempt = {
+        score: 1,
+        total_questions: 2,
+        total_points: null,
+        started_at: '2024-01-01',
+        completed_at: '2024-01-01T10:00:00Z',
+        config: { title: 'Quiz A' },
+        assignment_id: null,
+      };
+      const pageOne = Array.from({ length: 1_000 }, (_, index) => ({
+        ...attempt,
+        id: `a-${index}`,
+      }));
+      const pageTwo = [{ ...attempt, id: 'a-1000' }];
+      const firstPageBuilder = qb(pageOne);
+      const secondPageBuilder = qb(pageTwo);
+
+      mock.from.mockReturnValueOnce(qb([{ user_id: 's-1' }]));
+      mock.from.mockReturnValueOnce(firstPageBuilder);
+      mock.from.mockReturnValueOnce(secondPageBuilder);
+
+      const result = await service.getTeacherQuizStats(orgCtx);
+
+      expect(result.success).toBe(true);
+      expect(firstPageBuilder.range).toHaveBeenCalledWith(0, 999);
+      // The second page starts after the first: an offset of 0 would re-read it.
+      expect(secondPageBuilder.range).toHaveBeenCalledWith(1_000, 1_999);
+      // 1,000 attempts on page one + 1 on page two.
+      expect(expectSuccess(result)).toEqual([
+        {
+          id: 'Quiz A',
+          title: 'Quiz A',
+          totalAttempts: 1_001,
+          avgScore: 50,
+          avgCompletionRate: 100,
+        },
+      ]);
+    });
   });
 });

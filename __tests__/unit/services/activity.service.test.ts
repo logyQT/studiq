@@ -63,6 +63,30 @@ function qb(data: unknown, error: unknown = null): QueryBuilder {
   return b;
 }
 
+/** `count` daily-activity rows of one learner, enough to fill a PostgREST page. */
+function dailyPage(userId: string, count: number, date: string) {
+  return Array.from({ length: count }, () => ({
+    user_id: userId,
+    date,
+    reviews_count: 1,
+    reviews_correct: 1,
+    quizzes_count: 0,
+    quizzes_score: 0,
+    quizzes_total: 0,
+  }));
+}
+
+/** `count` practice rows of one learner, all sharing one `practiced_at`. */
+function practicePage(userId: string, count: number, practicedAt: string) {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `${userId}-p-${index}`,
+    user_id: userId,
+    practiced_at: practicedAt,
+  }));
+}
+
+const TODAY = new Date().toISOString().slice(0, 10);
+
 describe('ActivityService', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
   let service: ActivityService;
@@ -197,6 +221,133 @@ describe('ActivityService', () => {
       expect(expectSuccess(result).students).toHaveLength(1_155);
       expect(chunkSizes).toHaveLength(36);
       expect(Math.max(...chunkSizes)).toBeLessThanOrEqual(100);
+    });
+
+    it('keeps every page of the daily activity and asks for the next offset (#1780)', async () => {
+      const pageOne = qb(dailyPage('s-1', 1_000, TODAY));
+      const pageTwo = qb(dailyPage('s-1', 5, TODAY));
+
+      mock.from.mockReturnValueOnce(qb([{ user_id: 's-1' }])); // org_members
+      mock.from.mockReturnValueOnce(qb([{ id: 's-1', email: 's@test.com', full_name: 'S' }]));
+      mock.from.mockReturnValueOnce(pageOne);
+      mock.from.mockReturnValueOnce(pageTwo);
+      mock.from.mockReturnValueOnce(qb([])); // flashcard_practice
+
+      const result = await service.getClassActivity(ctx, { range: '7d' });
+
+      expect(result.success).toBe(true);
+      expect(pageOne.range).toHaveBeenCalledWith(0, 999);
+      // The second page starts after the first: an offset of 0 would re-read it.
+      expect(pageTwo.range).toHaveBeenCalledWith(1_000, 1_999);
+      // 1,000 reviews on page one + 5 on page two, not the first page alone.
+      expect(expectSuccess(result).summary.totalPractices.current).toBe(1_005);
+      expect(expectSuccess(result).students[0]?.practices7d).toBe(1_005);
+    });
+
+    it('orders the last-practice read totally so a page boundary cannot skip a learner (#1780)', async () => {
+      // One batch insert shares `practiced_at` (its default is `now()`), so
+      // `(practiced_at, user_id)` is not unique; the primary key is.
+      const practicePageOne = qb(practicePage('s-1', 1_000, TODAY));
+      const practicePageTwo = qb(practicePage('s-2', 1, TODAY));
+
+      mock.from.mockReturnValueOnce(qb([{ user_id: 's-1' }, { user_id: 's-2' }]));
+      mock.from.mockReturnValueOnce(
+        qb([
+          { id: 's-1', email: 's1@test.com', full_name: 'S1' },
+          { id: 's-2', email: 's2@test.com', full_name: 'S2' },
+        ]),
+      );
+      mock.from.mockReturnValueOnce(qb([])); // user_daily_activity
+      mock.from.mockReturnValueOnce(practicePageOne);
+      mock.from.mockReturnValueOnce(practicePageTwo);
+
+      const result = await service.getClassActivity(ctx, { range: '7d' });
+
+      expect(result.success).toBe(true);
+      expect(practicePageTwo.order.mock.calls).toEqual([
+        ['practiced_at', { ascending: false }],
+        ['user_id', { ascending: true }],
+        ['id', { ascending: true }],
+      ]);
+      // The learner whose newest practice starts page two keeps that value.
+      const rows = expectSuccess(result).students;
+      expect(rows.map((row) => row.lastActive)).toEqual([TODAY, TODAY]);
+    });
+
+    it('stops the last-practice read after one request when the chunk has no practice (#1780)', async () => {
+      const practice = qb([]);
+
+      mock.from.mockReturnValueOnce(qb([{ user_id: 's-1' }, { user_id: 's-2' }]));
+      mock.from.mockReturnValueOnce(
+        qb([
+          { id: 's-1', email: 's1@test.com', full_name: 'S1' },
+          { id: 's-2', email: 's2@test.com', full_name: 'S2' },
+        ]),
+      );
+      mock.from.mockReturnValueOnce(qb([])); // user_daily_activity
+      mock.from.mockReturnValueOnce(practice);
+
+      const result = await service.getClassActivity(ctx, { range: '7d' });
+
+      expect(result.success).toBe(true);
+      expect(practice.range).toHaveBeenCalledTimes(1);
+      expect(expectSuccess(result).students.map((row) => row.lastActive)).toEqual([null, null]);
+    });
+
+    it('asks only for the learners still missing on the last-practice pages (#1780)', async () => {
+      // s-1 fills page one; s-2 has no practice at all, so it stays missing.
+      const practicePageOne = qb(practicePage('s-1', 1_000, TODAY));
+      const practicePageTwo = qb([]);
+
+      mock.from.mockReturnValueOnce(qb([{ user_id: 's-1' }, { user_id: 's-2' }]));
+      mock.from.mockReturnValueOnce(
+        qb([
+          { id: 's-1', email: 's1@test.com', full_name: 'S1' },
+          { id: 's-2', email: 's2@test.com', full_name: 'S2' },
+        ]),
+      );
+      mock.from.mockReturnValueOnce(qb([])); // user_daily_activity
+      mock.from.mockReturnValueOnce(practicePageOne);
+      mock.from.mockReturnValueOnce(practicePageTwo);
+
+      const result = await service.getClassActivity(ctx, { range: '7d' });
+
+      expect(result.success).toBe(true);
+      expect(practicePageOne.in).toHaveBeenCalledWith('user_id', ['s-1', 's-2']);
+      // s-1 is satisfied, so page two asks for s-2 alone and ends the chunk.
+      expect(practicePageTwo.in).toHaveBeenCalledWith('user_id', ['s-2']);
+      const rows = expectSuccess(result).students;
+      expect(rows.map((row) => row.lastActive)).toEqual([TODAY, null]);
+    });
+
+    it('fails when a later daily-activity page answers an error (#1780)', async () => {
+      mock.from.mockReturnValueOnce(qb([{ user_id: 's-1' }]));
+      mock.from.mockReturnValueOnce(qb([{ id: 's-1', email: 's@test.com', full_name: 'S' }]));
+      mock.from.mockReturnValueOnce(qb(dailyPage('s-1', 1_000, TODAY)));
+      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
+
+      const result = await service.getClassActivity(ctx, { range: '7d' });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('INTERNAL_SERVER');
+    });
+
+    it('fails when a later last-practice page answers an error (#1780)', async () => {
+      mock.from.mockReturnValueOnce(qb([{ user_id: 's-1' }, { user_id: 's-2' }]));
+      mock.from.mockReturnValueOnce(
+        qb([
+          { id: 's-1', email: 's1@test.com', full_name: 'S1' },
+          { id: 's-2', email: 's2@test.com', full_name: 'S2' },
+        ]),
+      );
+      mock.from.mockReturnValueOnce(qb([])); // user_daily_activity
+      mock.from.mockReturnValueOnce(qb(practicePage('s-1', 1_000, TODAY)));
+      mock.from.mockReturnValueOnce(qb(null, { message: 'DB error' }));
+
+      const result = await service.getClassActivity(ctx, { range: '7d' });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('INTERNAL_SERVER');
     });
   });
 });
