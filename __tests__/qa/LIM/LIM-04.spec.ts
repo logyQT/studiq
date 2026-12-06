@@ -155,7 +155,7 @@ async function openGroups(page: Page, tenant: QaTenant): Promise<void> {
   // The dashboard settles the active organization before the groups page loads;
   // a bare deep link right after an API login can answer 403 until it does.
   await expect(
-    page.locator('[data-slot="sidebar-header"] [data-sidebar="menu-button"]'),
+    page.locator('[data-slot="sidebar-header"] button[data-sidebar="menu-button"]'),
   ).toContainText(tenant.org!.name);
   await page.locator('a[href="/edu/groups"]').first().click();
   await expect(page).toHaveURL(/\/edu\/groups$/);

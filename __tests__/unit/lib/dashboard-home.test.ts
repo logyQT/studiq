@@ -10,6 +10,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   areaGateState,
+  areaLinks,
   hasAreaAccess,
   MANAGER_AREA_KEYS,
   type PermissionMap,
@@ -187,6 +188,72 @@ describe('hasAreaAccess', () => {
     expect(hasAreaAccess({ [Permission.GROUP_READ]: 'group' }, '/manage')).toBe(false);
     expect(hasAreaAccess({ [Permission.ORG_AUDIT_READ]: 'organization' }, '/manage')).toBe(true);
     expect(hasAreaAccess({ [Permission.ORG_AUDIT_READ]: 'organization' }, '/edu')).toBe(false);
+  });
+});
+
+/**
+ * The switcher is the way out of an area the landing did not choose. It must
+ * never offer the area the caller is already in, must offer only a shell whose
+ * identity set the caller holds, and must always leave `/app` reachable.
+ */
+describe('areaLinks', () => {
+  const dual: PermissionMap = {
+    [Permission.ORG_MEMBER_MANAGE]: 'organization',
+    [Permission.GROUP_MANAGE]: 'group',
+  };
+  const managerOnly: PermissionMap = { [Permission.ORG_MEMBER_MANAGE]: 'organization' };
+  const teacherOnly: PermissionMap = { [Permission.GROUP_MANAGE]: 'group' };
+
+  it('offers /edu and /app to a dual-access caller in /manage', () => {
+    expect(areaLinks(dual, '/manage')).toEqual(['/edu', '/app']);
+  });
+
+  it('offers /manage and /app to a dual-access caller in /edu', () => {
+    expect(areaLinks(dual, '/edu')).toEqual(['/manage', '/app']);
+  });
+
+  it('never offers the current area', () => {
+    for (const area of ['/manage', '/edu', '/app'] as const) {
+      expect(areaLinks(dual, area), area).not.toContain(area);
+    }
+  });
+
+  it('offers only /app to a single-area caller inside that area', () => {
+    // No dead links: a manager without a class key gets no `/edu` entry, and a
+    // teacher without an `org.*` key gets no `/manage` entry.
+    expect(areaLinks(managerOnly, '/manage')).toEqual(['/app']);
+    expect(areaLinks(teacherOnly, '/edu')).toEqual(['/app']);
+  });
+
+  it('does not offer /edu to a learner who holds only content reads', () => {
+    // The gate admits a member to `/edu` (the content surfaces live there), but
+    // `/app` is the member's shell and carries the same surfaces: content access
+    // is not shell identity. `hasAreaAccess` would offer `/edu` here.
+    const studentOnly = personalPermissions();
+    expect(hasAreaAccess(studentOnly, '/edu'), 'the gate still admits the area').toBe(true);
+    expect(areaLinks(studentOnly, '/app')).toEqual([]);
+    expect(areaLinks(studentOnly, '/manage')).toEqual(['/app']);
+    for (const area of ['/manage', '/edu', '/app'] as const) {
+      expect(areaLinks(studentOnly, area), area).not.toContain('/edu');
+    }
+  });
+
+  it('offers the one other area from /app to a single-area caller', () => {
+    expect(areaLinks(managerOnly, '/app')).toEqual(['/manage']);
+    expect(areaLinks(teacherOnly, '/app')).toEqual(['/edu']);
+  });
+
+  it('offers nothing beyond /app when there is no permission answer', () => {
+    // No org and an unresolved map: `/app` is home and there is no other area
+    // to offer, so the switcher renders no row at all.
+    expect(areaLinks(undefined, '/app')).toEqual([]);
+    expect(areaLinks({}, '/app')).toEqual([]);
+    expect(areaLinks(undefined, '/manage')).toEqual(['/app']);
+    expect(areaLinks(undefined, '/edu')).toEqual(['/app']);
+  });
+
+  it('keeps the fixed order /manage, /edu, /app', () => {
+    expect(areaLinks(dual, '/app')).toEqual(['/manage', '/edu']);
   });
 });
 

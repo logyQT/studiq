@@ -2,6 +2,7 @@
 
 import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarRail } from '@studiq/ui';
 import { usePathname } from 'next/navigation';
+import { AreaSwitcher } from '@/components/layout/area-switcher';
 import { OrgSwitcher } from '@/components/layout/org-switcher';
 import { UserMenu } from '@/components/layout/user-menu';
 import { NavMain } from '@/components/nav-main';
@@ -39,6 +40,7 @@ export function AppSidebar({
     <Sidebar collapsible="icon" {...props}>
       <SidebarHeader>
         <OrgSwitcher />
+        <AreaSwitcher currentArea={area} />
       </SidebarHeader>
       <SidebarContent>
         {groups.map((group) => (

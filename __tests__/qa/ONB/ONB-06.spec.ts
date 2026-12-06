@@ -184,7 +184,7 @@ async function currentOrgs(page: Page): Promise<OrgMembership[]> {
 }
 
 function orgSwitcher(page: Page) {
-  return page.locator('[data-slot="sidebar-header"] [data-sidebar="menu-button"]').first();
+  return page.locator('[data-slot="sidebar-header"] button[data-sidebar="menu-button"]').first();
 }
 
 /** Sonner renders every toast inside this persistent live region. */
