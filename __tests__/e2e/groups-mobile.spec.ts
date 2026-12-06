@@ -138,6 +138,49 @@ test('below lg Add members opens a bottom drawer and returns focus', async ({
   await expect(page.locator('li').filter({ hasText: spareEmail })).toBeVisible();
 });
 
+test('below lg the add-members drawer takes focus and traps Tab', async ({
+  page,
+  tenant,
+  loginAs,
+}) => {
+  await loginAs('teacher');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/edu/groups/${tenant.ids.group}`);
+  await expect(page.getByRole('heading', { name: 'G1', level: 1 })).toBeVisible();
+
+  const drawer = page.locator('[data-vaul-drawer]');
+  const search = drawer.getByLabel('Search by name or email');
+  await page.getByRole('button', { name: 'Add members' }).click();
+  await expect(drawer).toBeVisible();
+
+  // Opening the drawer moves focus into it. Vaul skips Radix's mount focus by
+  // default, so without an initial focus the trigger keeps it and Tab walks the
+  // page behind first.
+  await expect(search).toBeFocused();
+
+  // Checking one person enables the confirm action, which is the last control.
+  await drawer.getByRole('checkbox', { name: `spare (${tenant.users.spare.email})` }).check();
+  const confirm = drawer.getByRole('button', { name: 'Add 1 person' });
+  await expect(confirm).toBeEnabled();
+
+  // Tab stays inside the drawer for a full cycle; the page behind is unreachable.
+  for (let step = 0; step < 12; step += 1) {
+    await page.keyboard.press('Tab');
+    expect(
+      await drawer.evaluate((element) => element.contains(document.activeElement)),
+      `Tab step ${step} keeps focus in the drawer`,
+    ).toBe(true);
+  }
+
+  await confirm.focus();
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(search).toBeFocused();
+
+  await page.keyboard.press('Shift+Tab');
+  await expect(confirm).toBeFocused();
+});
+
 test('at lg Add members keeps the dialog and returns focus', async ({ page, tenant, loginAs }) => {
   await loginAs('teacher');
   await page.setViewportSize({ width: 1024, height: 900 });

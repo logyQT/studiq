@@ -19,7 +19,7 @@ import {
 } from '@studiq/ui';
 import type { useTranslations } from 'next-intl';
 import type { RefObject } from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { personLabel, returnFocusToPicker } from '@/lib/group-detail';
 import type { AddableOrgMember } from '@/lib/group-role';
@@ -69,6 +69,7 @@ export function GroupAddMembersDialog({
   const surface = resolveMemberPickerSurface(useMediaQuery(MEMBER_PICKER_DESKTOP_QUERY));
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -136,6 +137,7 @@ export function GroupAddMembersDialog({
           <Label htmlFor="add-members-search">{t('add_members_search')}</Label>
           <Input
             id="add-members-search"
+            ref={searchRef}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
@@ -215,11 +217,18 @@ export function GroupAddMembersDialog({
     );
   }
 
+  // Vaul prevents Radix's mount focus by default, so the trigger would keep it
+  // and the focus scope would have nothing to trap. Focus the search field: it
+  // is the first control, after the drag handle.
   return (
     <Drawer open={open} onOpenChange={onOpenChange} direction="bottom">
       <DrawerContent
         className="flex flex-col overflow-clip"
         style={{ height: '95dvh', maxHeight: '95dvh' }}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          searchRef.current?.focus();
+        }}
         onCloseAutoFocus={(event) =>
           returnFocusToPicker(
             event,
