@@ -39,6 +39,8 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *    group-shared deck back.
  * 6. „Moje grupy” selects the educator's groups, leaves only the `G1` decks, marks
  *    itself disabled, and clearing the selection restores the full list.
+ * 7. The list also offers the „Zawieszone” row (`includeSuspended`), the same row
+ *    every account type gets; there is no separate suspend button in the toolbar.
  */
 
 const CASE = 'EDU-DECK-01';
@@ -49,6 +51,7 @@ const COPY = {
   filters: 'Filtry',
   ownerMine: 'Moje',
   groups: 'Grupy',
+  suspended: 'Zawieszone',
 } as const;
 
 /** Decks the spec prepares in its own tenant; names are case-scoped. */
@@ -345,6 +348,33 @@ test.describe('@case:EDU-DECK-01 @area:EDU @prio:P2 educator flashcard deck hub'
     await expect(filters).toContainText(COPY.filters);
     await expectDecksCount(page, 3);
     await expect(deckCard(page, DECKS.ownPersonal)).toBeVisible();
+
+    // --- Step 3: the suspend filter is a row, not a toolbar button --------
+    // Every account type gets the same row; the educator used to get an
+    // eye-icon toolbar button instead.
+    await filters.click();
+    const suspendedRow = filterRow(COPY.suspended);
+    await expect(suspendedRow, 'the educator sees the suspend filter').toBeVisible();
+    await expect(suspendedRow).toHaveAttribute('aria-checked', 'false');
+    await expect(
+      page.getByRole('button', { name: COPY.suspended, exact: true }),
+      'no separate suspend button in the toolbar',
+    ).toHaveCount(0);
+
+    const suspendedRequest = page.waitForRequest((request) => {
+      if (!request.url().includes(`${DECKS_URL}?`)) return false;
+      return new URL(request.url()).searchParams.get('includeSuspended') === 'true';
+    });
+    await suspendedRow.click();
+    await suspendedRequest;
+    await closeFilterPopover(page);
+    await expect(filters).toContainText(COPY.suspended);
+
+    await filters.click();
+    await expect(filterRow(COPY.suspended)).toHaveAttribute('aria-checked', 'true');
+    await filterRow(COPY.suspended).click();
+    await closeFilterPopover(page);
+    await expect(filters).toContainText(COPY.filters);
 
     expect(pageErrors, 'uncaught page errors').toEqual([]);
   });

@@ -234,7 +234,7 @@ export function ScopeGroupFilter({
           // The chips are the control's value, not its name.
           aria-label={t('filter_label')}
           title={chips.length === 0 ? undefined : chips.join(' · ')}
-          className="w-44 justify-between gap-1.5 border-input bg-card dark:bg-card"
+          className="w-44 justify-between gap-1.5 border-input bg-card font-normal hover:bg-card hover:text-foreground dark:bg-card dark:hover:bg-card"
         >
           {chips.length === 0 ? (
             <span className="truncate text-muted-foreground">{t('filter_label')}</span>

@@ -74,3 +74,11 @@ workaround protected now holds for the real system role: `deck.read` is `group` 
 Teacher. `__tests__/qa/profiles/EDU-DECK-01.json` names `orgRole: "teacher"` again (the
 default the 2b-3 note said failed), and the spec's explanatory comment cites the Teacher
 role instead of the Member role. Assertions and steps are unchanged.
+
+## Observed 2026-12-06 — the filter list gains the suspend row
+
+The educator's `/edu/flashcards` renders the shared deck screen, so its „Filtry” control
+now lists a third row, „Zawieszone” (`show_suspended`), beside „Moje” and „Grupy”: the
+dedicated eye-icon toolbar button is gone for every account type. The test document's
+step and expected result name only the first two rows; the spec asserts the third row and
+that it drives `includeSuspended`. No other assertion changed.
