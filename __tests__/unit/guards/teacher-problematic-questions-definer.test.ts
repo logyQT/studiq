@@ -28,9 +28,10 @@
  * FUNCTION`. `ALTER FUNCTION … SECURITY INVOKER`, `ALTER FUNCTION … SET
  * search_path` and `ALTER FUNCTION … RESET search_path` change the effective
  * state without a new definition, so they are rejected anywhere in the chain. A
- * `GRANT EXECUTE` in any migration must hand the function to `authenticated`
- * and `service_role` only: a later migration that adds `anon` or `PUBLIC` is a
- * widening the newest definition cannot show.
+ * grant in any migration — `GRANT EXECUTE`, or `GRANT ALL`, which also grants
+ * EXECUTE — must hand the function to `authenticated` and `service_role` only: a
+ * later migration that adds `anon` or `PUBLIC` is a widening the newest
+ * definition cannot show.
  */
 
 import fs from 'node:fs';
@@ -111,15 +112,29 @@ function attemptAnswers(def: string): string {
 }
 
 /**
- * Every `GRANT EXECUTE` on the function must hand the two roles the permission.
- * A later migration that adds `anon` or `PUBLIC` is a widening the newest
+ * The attempt predicate as one grouped expression. Its three tokens survive an
+ * `OR` → `AND` swap on their own, and that swap makes the function return no
+ * rows, so the boolean structure is part of the match.
+ */
+const ATTEMPT_PREDICATE = `(
+  p_organization_id IS NULL
+  OR qa.organization_id IS NULL
+  OR qa.organization_id = p_organization_id
+)`;
+
+/** Whitespace-free form, so indentation and line breaks cannot hide a mismatch. */
+const compact = (sql: string) => sql.replace(/\s+/g, '');
+
+/**
+ * Every grant of EXECUTE on the function — `GRANT EXECUTE`, or `GRANT ALL`,
+ * which also grants EXECUTE — must hand it to `authenticated` and `service_role`
+ * only. A later migration that adds `anon` or `PUBLIC` is a widening the newest
  * definition cannot show, so the whole chain is checked.
  */
+const GRANT = `GRANT\\s+(?:ALL(?:\\s+PRIVILEGES)?|EXECUTE)\\s+ON\\s+FUNCTION\\s+${NAME}\\s*\\([^;]*;`;
+
 function grantViolations(sql: string): string[] {
-  const flat = flatten(sql);
-  const grants =
-    flat.match(new RegExp(`GRANT\\s+EXECUTE\\s+ON\\s+FUNCTION\\s+${NAME}\\s*\\([^;]*;`, 'gi')) ??
-    [];
+  const grants = flatten(sql).match(new RegExp(GRANT, 'gi')) ?? [];
   return grants.flatMap((grant) => {
     const roles = (grant.split(/\s+TO\s+/i)[1] ?? '')
       .replace(/;$/, '')
@@ -127,10 +142,10 @@ function grantViolations(sql: string): string[] {
       .map((role) => role.trim().toLowerCase())
       .toSorted();
     if (roles.includes('anon') || roles.includes('public')) {
-      return ['a GRANT EXECUTE names anon or PUBLIC'];
+      return ['a GRANT names anon or PUBLIC'];
     }
     if (roles.join(', ') !== 'authenticated, service_role') {
-      return ['a GRANT EXECUTE names a role other than authenticated and service_role'];
+      return ['a GRANT names a role other than authenticated and service_role'];
     }
     return [];
   });
@@ -175,12 +190,8 @@ function violations(sql: string): string[] {
     found.push('the stats.read capability guard is missing');
   }
   const attempts = attemptAnswers(def);
-  if (
-    !/p_organization_id IS NULL/.test(attempts) ||
-    !/qa\.organization_id IS NULL/.test(attempts) ||
-    !/qa\.organization_id = p_organization_id/.test(attempts)
-  ) {
-    found.push('the attempt organization predicate is missing');
+  if (!compact(attempts).includes(compact(ATTEMPT_PREDICATE))) {
+    found.push('the attempt organization predicate is not the three-branch OR');
   }
   if (
     !/GRANT EXECUTE ON FUNCTION public\.get_teacher_problematic_questions\(uuid, uuid, uuid\) TO authenticated, service_role;/i.test(
@@ -301,12 +312,30 @@ describe('get_teacher_problematic_questions definition', () => {
       /AND \(\s*p_organization_id IS NULL\s*OR qa\.organization_id IS NULL\s*OR qa\.organization_id = p_organization_id\s*\)/,
       '',
     );
-    expect(violations(source)).toEqual(['the attempt organization predicate is missing']);
+    expect(violations(source)).toEqual([
+      'the attempt organization predicate is not the three-branch OR',
+    ]);
   });
 
   it('rejects an attempt set that drops the unstamped practice attempts', () => {
     const source = VALID.replace(/\s*OR qa\.organization_id IS NULL/, '');
-    expect(violations(source)).toEqual(['the attempt organization predicate is missing']);
+    expect(violations(source)).toEqual([
+      'the attempt organization predicate is not the three-branch OR',
+    ]);
+  });
+
+  it('rejects an attempt predicate whose branches are ANDed together', () => {
+    const source = VALID.replace(
+      /\(\s*p_organization_id IS NULL\s*OR qa\.organization_id IS NULL\s*OR qa\.organization_id = p_organization_id\s*\)/,
+      `(
+        p_organization_id IS NULL
+        AND qa.organization_id IS NULL
+        AND qa.organization_id = p_organization_id
+      )`,
+    );
+    expect(violations(source)).toEqual([
+      'the attempt organization predicate is not the three-branch OR',
+    ]);
   });
 
   it('sees a definition written without OR REPLACE', () => {
@@ -318,13 +347,26 @@ describe('get_teacher_problematic_questions definition', () => {
     const source = `${VALID}
       GRANT EXECUTE ON FUNCTION public.get_teacher_problematic_questions(uuid, uuid, uuid)
         TO anon;`;
-    expect(grantViolations(source)).toEqual(['a GRANT EXECUTE names anon or PUBLIC']);
+    expect(grantViolations(source)).toEqual(['a GRANT names anon or PUBLIC']);
+  });
+
+  it('rejects a GRANT ALL to anon', () => {
+    const source = `${VALID}
+      GRANT ALL ON FUNCTION public.get_teacher_problematic_questions(uuid, uuid, uuid) TO anon;`;
+    expect(grantViolations(source)).toEqual(['a GRANT names anon or PUBLIC']);
+  });
+
+  it('accepts a GRANT ALL to authenticated and service_role', () => {
+    const source = `${VALID}
+      GRANT ALL ON FUNCTION public.get_teacher_problematic_questions(uuid, uuid, uuid)
+        TO authenticated, service_role;`;
+    expect(grantViolations(source)).toEqual([]);
   });
 
   it('rejects a GRANT EXECUTE to another role', () => {
     const source = VALID.replace('TO authenticated, service_role;', 'TO service_role;');
     expect(grantViolations(source)).toEqual([
-      'a GRANT EXECUTE names a role other than authenticated and service_role',
+      'a GRANT names a role other than authenticated and service_role',
     ]);
   });
 
