@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   CardContent,
+  CardHeader,
   Select,
   SelectContent,
   SelectItem,
@@ -13,18 +14,19 @@ import {
 } from '@studiq/ui';
 import { Plus, Trash2, Undo2, Users } from 'lucide-react';
 import type { useTranslations } from 'next-intl';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { EmptyState, ErrorState } from '@/components/shared/empty-state';
 import { GroupAddMembersDialog } from '@/components/groups/group-add-members-dialog';
-import { GroupSectionFooter, GroupSectionHeader } from '@/components/groups/group-section';
 import { SrLabel } from '@/components/shared/sr-label';
 import {
   buildRosterRows,
+  focusAfterRosterReset,
   type GroupMember,
   personLabel,
   type RosterEdit,
   type RosterPerson,
   rosterChanged,
+  rosterTakenIds,
 } from '@/lib/group-detail';
 import type { AddableOrgMember, GroupMemberRole } from '@/lib/group-role';
 
@@ -145,8 +147,9 @@ export function GroupMembersSection({
 }: GroupMembersSectionProps) {
   const [draft, setDraft] = useState<RosterEdit>(EMPTY_DRAFT);
   const [adding, setAdding] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
-  const memberIds = useMemo(() => new Set(confirmed.map((member) => member.userId)), [confirmed]);
+  const takenIds = useMemo(() => rosterTakenIds(confirmed, draft), [confirmed, draft]);
   const rows = buildRosterRows(confirmed, draft, addable.map(toOption));
   const dirty = rosterChanged(confirmed, draft);
 
@@ -184,7 +187,19 @@ export function GroupMembersSection({
 
   async function handleSave() {
     const saved = await onSave(draft);
-    if (saved) setDraft(EMPTY_DRAFT);
+    if (saved) discardDraft();
+  }
+
+  /** Cancel and Save both disable themselves, so focus moves off them. */
+  function discardDraft() {
+    setDraft(EMPTY_DRAFT);
+    focusAfterRosterReset(headingRef.current);
+  }
+
+  function cancelOnEscape(event: React.KeyboardEvent<HTMLElement>) {
+    if (event.key !== 'Escape' || event.defaultPrevented || !dirty) return;
+    event.preventDefault();
+    discardDraft();
   }
 
   const addButton = canWrite ? (
@@ -205,12 +220,18 @@ export function GroupMembersSection({
 
   return (
     <Card>
-      <GroupSectionHeader
-        icon={Users}
-        title={t('members_label')}
-        action={rosterEmpty ? undefined : addButton}
-      />
-      <CardContent className="space-y-4">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+        <h2
+          ref={headingRef}
+          tabIndex={-1}
+          className="flex items-center gap-2 leading-none font-semibold"
+        >
+          <Users className="h-5 w-5" aria-hidden="true" />
+          {t('members_label')}
+        </h2>
+        {rosterEmpty ? null : addButton}
+      </CardHeader>
+      <CardContent className="space-y-4" onKeyDown={cancelOnEscape}>
         {error ? (
           <ErrorState compact onRetry={onRetry} />
         ) : loading ? (
@@ -258,13 +279,19 @@ export function GroupMembersSection({
         )}
 
         {canWrite && !error && !loading && !rosterEmpty && hasPeople && (
-          <GroupSectionFooter
-            dirty={dirty}
-            saving={saving}
-            onCancel={() => setDraft(EMPTY_DRAFT)}
-            onSave={() => void handleSave()}
-            t={t}
-          />
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!dirty || saving}
+              onClick={discardDraft}
+            >
+              {t('cancel')}
+            </Button>
+            <Button type="button" disabled={!dirty || saving} onClick={() => void handleSave()}>
+              {saving ? t('saving') : t('save')}
+            </Button>
+          </div>
         )}
       </CardContent>
 
@@ -273,7 +300,7 @@ export function GroupMembersSection({
           open={adding}
           onOpenChange={setAdding}
           members={addable}
-          memberIds={memberIds}
+          takenIds={takenIds}
           onAdd={add}
           t={t}
         />

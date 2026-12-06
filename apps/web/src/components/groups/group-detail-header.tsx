@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Badge,
   Button,
   Card,
   CardContent,
@@ -18,7 +19,6 @@ import { useRouter } from 'next/navigation';
 import type { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { GroupCounts } from '@/components/groups/group-section';
 import { SrLabel } from '@/components/shared/sr-label';
 import { useApiMutation } from '@/hooks/use-api';
 import { apiDelete, apiPut } from '@/lib/api';
@@ -217,7 +217,10 @@ export function GroupDetailHeader({ group, canEdit, orgId, basePath, t }: GroupD
                 </div>
               )}
             </div>
-            <GroupCounts memberCount={group.memberCount} teacherCount={group.teacherCount} t={t} />
+            <div className="flex flex-wrap gap-2">
+              <Badge variant="secondary">{t('member_count', { count: group.memberCount })}</Badge>
+              <Badge variant="secondary">{t('teacher_count', { count: group.teacherCount })}</Badge>
+            </div>
           </>
         )}
       </CardContent>

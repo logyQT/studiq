@@ -35,7 +35,7 @@ const COPY = {
   undo: 'Cofnij',
   save: 'Zapisz',
   membersUpdated: 'Skład grupy zaktualizowany',
-  namesHidden: 'Widzisz liczbę członków i ich role, ale nie ich nazwiska.',
+  namesHidden: 'Widzisz liczbę członków i nauczycieli, ale nie ich nazwiska.',
 } as const;
 
 /** English copy, asserted on the same page after the locale switch. */

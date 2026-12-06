@@ -1,14 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildRosterPayload,
   buildRosterRows,
   findGroup,
+  focusAfterRosterReset,
   groupDetailHref,
   groupNameError,
   personLabel,
   resolveGroupAccess,
   resolveGroupView,
   rosterChanged,
+  rosterTakenIds,
   type GroupMember,
   type GroupSummary,
 } from '@/lib/group-detail';
@@ -42,6 +44,12 @@ describe('resolveGroupAccess', () => {
   it('a 403 addable probe renders the roster read-only', () => {
     expect(resolveGroupAccess('group.manage', 'forbidden').canWriteRoster).toBe(false);
     expect(resolveGroupAccess('group.member.manage', 'forbidden').canWriteRoster).toBe(false);
+  });
+
+  it('renders the roster read-only until the addable probe answers', () => {
+    expect(resolveGroupAccess('group.manage', 'pending').canWriteRoster).toBe(false);
+    expect(resolveGroupAccess('group.member.manage', 'pending').canWriteRoster).toBe(false);
+    expect(resolveGroupAccess('group.manage', 'granted').canWriteRoster).toBe(true);
   });
 });
 
@@ -168,11 +176,26 @@ describe('rosterChanged', () => {
   });
 });
 
+describe('rosterTakenIds', () => {
+  it('counts the confirmed roster and the unsaved draft as taken', () => {
+    const taken = rosterTakenIds(CONFIRMED, { add: ['u4'], remove: ['u2'], roles: {} });
+    expect([...taken]).toEqual(['u1', 'u2', 'u3', 'u4']);
+  });
+});
+
+describe('focusAfterRosterReset', () => {
+  it('moves focus to the heading that survives the reset', () => {
+    const focus = vi.fn();
+    focusAfterRosterReset({ focus });
+    expect(focus).toHaveBeenCalledTimes(1);
+    focusAfterRosterReset(null);
+  });
+});
+
 describe('personLabel', () => {
   it('never returns the raw user id', () => {
     const label = personLabel(undefined, 'Former member');
     expect(label).toBe('Former member');
-    expect(label).not.toBe('user-1');
   });
 
   it('uses the name and the e-mail the label source returned', () => {

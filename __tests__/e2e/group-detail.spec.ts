@@ -3,7 +3,7 @@ import { expect, test } from '#test/e2e/fixtures/tenant';
 /**
  * The dedicated group page. The seeded tenant's teacher owns the group (`G1`),
  * so `manageVia` is `group.manage` and every control renders; the seeded student
- * is the group's only other member, which the Roles section changes.
+ * is the group's only other member, and the roster's role control changes them.
  *
  * The add/remove flow and the 390 px checks live in the QA case (EDU-GRP-06):
  * the e2e tenant has no spare org member to add.

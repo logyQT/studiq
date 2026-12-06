@@ -24,8 +24,8 @@ interface GroupAddMembersDialogProps {
   onOpenChange: (open: boolean) => void;
   /** Every org member the roster endpoint offers. */
   members: AddableOrgMember[];
-  /** Ids already in the roster; they are not offered again. */
-  memberIds: ReadonlySet<string>;
+  /** Ids already on the page — the confirmed roster and the unsaved draft. */
+  takenIds: ReadonlySet<string>;
   /** Adds every selected person to the draft in one action. */
   onAdd: (userIds: string[]) => void;
   t: Translator;
@@ -40,7 +40,7 @@ export function GroupAddMembersDialog({
   open,
   onOpenChange,
   members,
-  memberIds,
+  takenIds,
   onAdd,
   t,
 }: GroupAddMembersDialogProps) {
@@ -54,8 +54,8 @@ export function GroupAddMembersDialog({
   }, [open]);
 
   const available = useMemo(
-    () => members.filter((member) => !memberIds.has(member.id)),
-    [members, memberIds],
+    () => members.filter((member) => !takenIds.has(member.id)),
+    [members, takenIds],
   );
   const needle = search.trim().toLocaleLowerCase();
   const visible = useMemo(
