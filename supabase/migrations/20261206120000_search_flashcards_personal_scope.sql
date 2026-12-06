@@ -68,10 +68,11 @@ BEGIN
 END;
 $$;
 
--- A new signature comes back with the platform's default EXECUTE grant (the
--- migration owner is not the role the hardening migration altered defaults
--- for), so revoke it explicitly, then grant the backend and the web app's user
--- session. `grant-parity.test.ts` fails on a public function anon can execute.
+-- A new signature comes back with the platform's default EXECUTE grant to
+-- PUBLIC and anon, which the hardening migration's `ALTER DEFAULT PRIVILEGES`
+-- does not cover (observed on this function in the integration job). Revoke it
+-- explicitly, then grant the backend and the web app's user session.
+-- `grant-parity.test.ts` fails on a public function anon can execute.
 REVOKE ALL ON FUNCTION public.search_flashcards(text, integer, uuid, uuid, boolean)
   FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.search_flashcards(text, integer, uuid, uuid, boolean)
