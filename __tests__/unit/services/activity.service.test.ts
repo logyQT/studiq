@@ -376,6 +376,8 @@ describe('ActivityService', () => {
       mock.from.mockReturnValueOnce(qb([{ id: 's-1', email: 's@test.com', full_name: 'S' }]));
       mock.from.mockReturnValueOnce(qb([])); // user_daily_activity
       mock.from.mockReturnValueOnce(practice);
+      // Every later read is the same page, so a loop that cannot finish hits the cap.
+      mock.from.mockReturnValue(practice);
 
       const result = await service.getClassActivity(ctx, { range: '7d' });
 
