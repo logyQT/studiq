@@ -197,8 +197,8 @@ function deckMenuTrigger(page: Page, name: string): Locator {
 }
 
 /**
- * The student's suspend filter. It is a row inside the list filters (teachers
- * keep the toolbar toggle), so flipping it means opening the filter control.
+ * The „Zawieszone” filter. It is a row inside the list filters for every account
+ * type, so flipping it means opening the filter control.
  */
 async function toggleShowSuspended(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Filtry', exact: true }).click();
