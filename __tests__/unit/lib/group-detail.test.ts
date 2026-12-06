@@ -1,11 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   buildRosterPayload,
   buildRosterRows,
   findGroup,
-  focusAfterRosterReset,
   groupDetailHref,
   groupNameError,
+  isHeaderEscape,
+  isRosterEscape,
   personLabel,
   resolveGroupAccess,
   resolveGroupView,
@@ -183,12 +184,20 @@ describe('rosterTakenIds', () => {
   });
 });
 
-describe('focusAfterRosterReset', () => {
-  it('moves focus to the heading that survives the reset', () => {
-    const focus = vi.fn();
-    focusAfterRosterReset({ focus });
-    expect(focus).toHaveBeenCalledTimes(1);
-    focusAfterRosterReset(null);
+describe('isHeaderEscape', () => {
+  it('cancels the header edit on Escape unless a popup consumed it', () => {
+    expect(isHeaderEscape({ key: 'Escape', defaultPrevented: false })).toBe(true);
+    expect(isHeaderEscape({ key: 'Escape', defaultPrevented: true })).toBe(false);
+    expect(isHeaderEscape({ key: 'Enter', defaultPrevented: false })).toBe(false);
+  });
+});
+
+describe('isRosterEscape', () => {
+  it('cancels a dirty roster draft on Escape unless a popup consumed it', () => {
+    expect(isRosterEscape({ key: 'Escape', defaultPrevented: false }, true)).toBe(true);
+    expect(isRosterEscape({ key: 'Escape', defaultPrevented: false }, false)).toBe(false);
+    expect(isRosterEscape({ key: 'Escape', defaultPrevented: true }, true)).toBe(false);
+    expect(isRosterEscape({ key: 'a', defaultPrevented: false }, true)).toBe(false);
   });
 });
 

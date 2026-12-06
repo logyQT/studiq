@@ -20,8 +20,8 @@ import { GroupAddMembersDialog } from '@/components/groups/group-add-members-dia
 import { SrLabel } from '@/components/shared/sr-label';
 import {
   buildRosterRows,
-  focusAfterRosterReset,
   type GroupMember,
+  isRosterEscape,
   personLabel,
   type RosterEdit,
   type RosterPerson,
@@ -193,11 +193,11 @@ export function GroupMembersSection({
   /** Cancel and Save both disable themselves, so focus moves off them. */
   function discardDraft() {
     setDraft(EMPTY_DRAFT);
-    focusAfterRosterReset(headingRef.current);
+    headingRef.current?.focus();
   }
 
   function cancelOnEscape(event: React.KeyboardEvent<HTMLElement>) {
-    if (event.key !== 'Escape' || event.defaultPrevented || !dirty) return;
+    if (!isRosterEscape(event, dirty)) return;
     event.preventDefault();
     discardDraft();
   }
@@ -219,7 +219,7 @@ export function GroupMembersSection({
   const rosterEmpty = rows.length === 0;
 
   return (
-    <Card>
+    <Card onKeyDown={cancelOnEscape}>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
         <h2
           ref={headingRef}
@@ -231,7 +231,7 @@ export function GroupMembersSection({
         </h2>
         {rosterEmpty ? null : addButton}
       </CardHeader>
-      <CardContent className="space-y-4" onKeyDown={cancelOnEscape}>
+      <CardContent className="space-y-4">
         {error ? (
           <ErrorState compact onRetry={onRetry} />
         ) : loading ? (

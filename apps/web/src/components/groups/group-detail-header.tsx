@@ -22,7 +22,7 @@ import { toast } from 'sonner';
 import { SrLabel } from '@/components/shared/sr-label';
 import { useApiMutation } from '@/hooks/use-api';
 import { apiDelete, apiPut } from '@/lib/api';
-import { type GroupSummary, groupNameError } from '@/lib/group-detail';
+import { type GroupSummary, groupNameError, isHeaderEscape } from '@/lib/group-detail';
 import { groupKeys } from '@/lib/query-keys';
 
 type Translator = ReturnType<typeof useTranslations>;
@@ -43,10 +43,24 @@ export function GroupDetailHeader({ group, canEdit, orgId, basePath, t }: GroupD
   const [description, setDescription] = useState(group.description ?? '');
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const focusEditOnExit = useRef(false);
 
   useEffect(() => {
     if (editing) nameInputRef.current?.focus();
+  }, [editing]);
+
+  useEffect(() => {
+    const form = editing ? formRef.current : null;
+    if (!form) return () => {};
+    function cancelOnEscape(event: KeyboardEvent) {
+      if (!isHeaderEscape(event)) return;
+      event.preventDefault();
+      focusEditOnExit.current = true;
+      setEditing(false);
+    }
+    form.addEventListener('keydown', cancelOnEscape);
+    return () => form.removeEventListener('keydown', cancelOnEscape);
   }, [editing]);
 
   useEffect(() => {
@@ -83,12 +97,6 @@ export function GroupDetailHeader({ group, canEdit, orgId, basePath, t }: GroupD
     setEditing(false);
   }
 
-  function cancelOnEscape(event: React.KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    exitEditing();
-  }
-
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (nameError || unchanged) return;
@@ -119,7 +127,7 @@ export function GroupDetailHeader({ group, canEdit, orgId, basePath, t }: GroupD
     <Card>
       <CardContent className="space-y-3 pt-6">
         {editing ? (
-          <form onSubmit={handleSubmit} className="space-y-3">
+          <form ref={formRef} onSubmit={handleSubmit} className="space-y-3">
             <div className="space-y-2">
               <Label htmlFor="group-name">{t('name_label')}</Label>
               <Input
@@ -127,7 +135,6 @@ export function GroupDetailHeader({ group, canEdit, orgId, basePath, t }: GroupD
                 ref={nameInputRef}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                onKeyDown={cancelOnEscape}
                 maxLength={64}
                 required
               />
@@ -143,7 +150,6 @@ export function GroupDetailHeader({ group, canEdit, orgId, basePath, t }: GroupD
                 id="group-description"
                 value={description}
                 onChange={(event) => setDescription(event.target.value)}
-                onKeyDown={cancelOnEscape}
               />
             </div>
             <div className="flex flex-wrap justify-end gap-2">

@@ -107,12 +107,28 @@ export function rosterTakenIds(
 }
 
 /**
- * Cancel and Save disable themselves when the draft resets, so the control that
- * had focus cannot keep it. Focus moves to the section heading, which outlives
- * the reset and names the section that changed.
+ * The keyboard event shape the Escape handlers read. A DOM `KeyboardEvent`
+ * satisfies it, and a test can pass a plain object.
  */
-export function focusAfterRosterReset(heading: { focus: () => void } | null): void {
-  heading?.focus();
+export interface EscapeEvent {
+  key: string;
+  defaultPrevented: boolean;
+}
+
+/**
+ * Escape cancels the header edit. A popup that consumed the key first (an open
+ * select, a dialog) sets `defaultPrevented`, and the edit stays open.
+ */
+export function isHeaderEscape(event: EscapeEvent): boolean {
+  return event.key === 'Escape' && !event.defaultPrevented;
+}
+
+/**
+ * Escape cancels a dirty roster draft. A draft with no change is left alone, and
+ * a popup that consumed the key first keeps the draft too.
+ */
+export function isRosterEscape(event: EscapeEvent, dirty: boolean): boolean {
+  return dirty && event.key === 'Escape' && !event.defaultPrevented;
 }
 
 /** The same limits `UpdateGroupSchema` enforces: trim, non-empty, 3 to 64. */

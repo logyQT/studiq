@@ -43,6 +43,19 @@ test('inline edit renames the group and a reload keeps it', async ({ page, tenan
   await page.getByRole('button', { name: 'Edit group G1' }).click();
   const nameInput = page.getByLabel('Name', { exact: true });
   await expect(nameInput).toHaveValue('G1');
+
+  // Escape cancels from any control in the form, including the Save button, and
+  // the edit exits without submitting.
+  await page
+    .locator('[data-slot="card"]')
+    .first()
+    .getByRole('button', { name: 'Save', exact: true })
+    .focus();
+  await page.keyboard.press('Escape');
+  await expect(nameInput).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Edit group G1' })).toBeFocused();
+
+  await page.getByRole('button', { name: 'Edit group G1' }).click();
   await nameInput.fill('G1 renamed');
   await page.getByLabel('Description', { exact: true }).fill('Renamed from the detail page');
   await page
@@ -80,6 +93,15 @@ test('the roster saves one member role and a reload keeps it', async ({
   const studentLabel = `student (${tenant.users.student.email})`;
   const roleSelect = rosterCard.getByRole('combobox', { name: `${studentLabel}: Group roles` });
   await expect(roleSelect).toHaveText('Member');
+  const membersHeading = rosterCard.getByRole('heading', { name: 'Members', level: 2 });
+
+  // Cancel resets the draft and moves focus to the heading: both footer buttons
+  // disable themselves, so the focused control cannot keep focus.
+  await roleSelect.click();
+  await page.getByRole('option', { name: 'Teacher' }).click();
+  await rosterCard.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(membersHeading).toBeFocused();
+  await expect(roleSelect).toHaveText('Member');
 
   await roleSelect.click();
   await page.getByRole('option', { name: 'Teacher' }).click();
@@ -88,6 +110,7 @@ test('the roster saves one member role and a reload keeps it', async ({
   await expect(
     page.locator('[data-sonner-toast]').filter({ hasText: 'Group members updated' }),
   ).toBeVisible();
+  await expect(membersHeading).toBeFocused();
   await expect(roleSelect).toHaveText('Teacher');
 
   await page.reload();
