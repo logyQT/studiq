@@ -231,3 +231,33 @@ export function personLabel(person: RosterPerson | undefined, fallback: string):
   const name = person.name?.trim();
   return name ? `${name} (${person.email})` : person.email;
 }
+
+/** The event `returnFocusToPicker` reads: a close handler's veto and no more. */
+export interface CloseFocusEvent {
+  preventDefault(): void;
+}
+
+/** Anything that can take focus. A plain proxy has no node, so no connection state. */
+interface FocusTarget {
+  focus(): void;
+  isConnected?: boolean;
+}
+
+/**
+ * The add-members surface is controlled by state, not by a Radix `Trigger`, so
+ * its close leaves focus on `<body>` unless the button that opened it takes it
+ * back. Radix runs this handler before its own close behaviour. A detached
+ * button cannot take focus — an empty roster remounts it in the header when the
+ * picker confirms — so `fallback` takes it instead. With neither, the default
+ * close behaviour stands.
+ */
+export function returnFocusToPicker(
+  event: CloseFocusEvent,
+  target: FocusTarget | null,
+  fallback: FocusTarget | null = null,
+): void {
+  const destination = target?.isConnected === false ? fallback : (target ?? fallback);
+  if (!destination) return;
+  event.preventDefault();
+  destination.focus();
+}

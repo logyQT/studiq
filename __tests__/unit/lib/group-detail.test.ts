@@ -10,6 +10,7 @@ import {
   personLabel,
   resolveGroupAccess,
   resolveGroupView,
+  returnFocusToPicker,
   rosterChanged,
   rosterTakenIds,
   type GroupMember,
@@ -230,5 +231,42 @@ describe('groupDetailHref', () => {
   it('links the row inside its own area', () => {
     expect(groupDetailHref('edu', 'group-1')).toBe('/edu/groups/group-1');
     expect(groupDetailHref('manage', 'group-1')).toBe('/manage/groups/group-1');
+  });
+});
+
+describe('returnFocusToPicker', () => {
+  it('vetoes the default close and focuses the button that opened the picker', () => {
+    const calls: string[] = [];
+    returnFocusToPicker(
+      { preventDefault: () => calls.push('prevent') },
+      { focus: () => calls.push('focus') },
+    );
+    expect(calls).toEqual(['prevent', 'focus']);
+  });
+
+  it('leaves the close alone when no button is held', () => {
+    let prevented = false;
+    returnFocusToPicker({ preventDefault: () => (prevented = true) }, null);
+    expect(prevented).toBe(false);
+  });
+
+  it('takes the heading when the empty roster remounted the button', () => {
+    const calls: string[] = [];
+    returnFocusToPicker(
+      { preventDefault: () => calls.push('prevent') },
+      { focus: () => calls.push('detached'), isConnected: false },
+      { focus: () => calls.push('heading') },
+    );
+    expect(calls).toEqual(['prevent', 'heading']);
+  });
+
+  it('keeps the button when it is still in the document', () => {
+    const calls: string[] = [];
+    returnFocusToPicker(
+      { preventDefault: () => calls.push('prevent') },
+      { focus: () => calls.push('button'), isConnected: true },
+      { focus: () => calls.push('heading') },
+    );
+    expect(calls).toEqual(['prevent', 'button']);
   });
 });
