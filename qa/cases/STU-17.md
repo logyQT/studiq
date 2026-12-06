@@ -52,10 +52,10 @@ the legacy accounts.
   „Więcej akcji: <talia>” menu: „Zawieś talię” / „Przywróć talię”. Both actions raise
   a toast („Talia zawieszona” / „Talia przywrócona”) and the deck leaves / returns to
   the default list.
-- „Pokaż zawieszone” is the eye-off icon button in the toolbar: it is icon-only while
-  off, and only after enabling it does it render the text label „Pokaż zawieszone”.
-  With it on, the suspended deck renders with the „Zawieszona” badge next to its card
-  counter („3 fiszki”); the deck card also gets `opacity-60 saturate-50`.
+- „Pokaż zawieszone” is a row inside the „Filtry” control (the control shows
+  „Zawieszone” as its value once it is on). With it on, the suspended deck renders
+  with the „Zawieszona” badge next to its card counter („3 fiszki”); the deck card
+  also gets `opacity-60 saturate-50`.
 - The deck view (`/app/flashcards/<id>`) shows the exact notice
   „Ta talia jest zawieszona. Fiszki z tej talii nie będą wyświetlane w sesjach nauki
   ani statystykach.” above the card list; the cards themselves stay listed there.

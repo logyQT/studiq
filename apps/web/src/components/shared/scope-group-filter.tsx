@@ -225,14 +225,16 @@ export function ScopeGroupFilter({
     >
       <PopoverTrigger asChild>
         {/* Fixed width so the toolbar does not shift between locales or as filters
-            are added; it fits the longest label ("Zawieszone" / "Suspended"). */}
+            are added; it fits the longest label ("Zawieszone" / "Suspended").
+            Same surface as the search field and the sort select: the `outline`
+            variant would paint `--input` at 30% in dark mode and the decorative
+            `--border` edge, so the control read as a different kind of thing. */}
         <Button
           variant="outline"
-          size="sm"
           // The chips are the control's value, not its name.
           aria-label={t('filter_label')}
           title={chips.length === 0 ? undefined : chips.join(' · ')}
-          className="w-44 justify-between gap-1.5"
+          className="w-44 justify-between gap-1.5 border-input bg-card dark:bg-card"
         >
           {chips.length === 0 ? (
             <span className="truncate text-muted-foreground">{t('filter_label')}</span>
