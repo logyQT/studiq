@@ -53,6 +53,11 @@ export interface TenantGraphSpec {
   extraGroups: SeedGroup[];
   owner: SeedAccount;
   members: SeedAccount[];
+  /**
+   * Org members who never join the default group, so a test can add them from
+   * the group page's add dialog. Default: none.
+   */
+  groupExcluded?: SeedAccount[];
   /** Org role the creator gets — the org creator is always `admin` via the API. */
   ownerOrgRole: 'admin' | 'teacher' | 'member';
 }
@@ -305,10 +310,12 @@ export async function seedTenantGraph(
   spec: TenantGraphSpec,
   write?: AccountWriter,
 ): Promise<SeededTenantGraph> {
-  const accounts = await ensureAccounts(db, [spec.owner, ...spec.members], write);
+  const groupExcluded = spec.groupExcluded ?? [];
+  const accounts = await ensureAccounts(db, [spec.owner, ...spec.members, ...groupExcluded], write);
   const owner = accounts[0];
   if (!owner) throw new Error(`seed ${spec.key}: the account writer returned no owner`);
-  const members = accounts.slice(1);
+  const members = accounts.slice(1, 1 + spec.members.length);
+  const orgOnly = accounts.slice(1 + spec.members.length);
 
   const org = spec.org;
   if (!org) {
@@ -359,6 +366,13 @@ export async function seedTenantGraph(
       },
       ...members.map((member, index) => ({
         id: tenantId(spec.key, `member:${index}`),
+        organization_id: org.id,
+        user_id: member.id,
+        org_role_id: roleIdFor(member.orgRole ?? 'member'),
+        joined_at: now,
+      })),
+      ...orgOnly.map((member, index) => ({
+        id: tenantId(spec.key, `member:org:${index}`),
         organization_id: org.id,
         user_id: member.id,
         org_role_id: roleIdFor(member.orgRole ?? 'member'),

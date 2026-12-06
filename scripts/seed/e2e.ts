@@ -46,7 +46,7 @@ import {
   runBounded,
 } from './cli';
 
-type Role = 'teacher' | 'student';
+type Role = 'teacher' | 'student' | 'spare';
 
 interface TenantUser {
   id: string;
@@ -159,6 +159,12 @@ function buildTenant(file: string, title: string, project: string): Tenant {
     email: `e2e+${tag}+student@test.local`,
     name: 'student',
   });
+  // An org member outside the default group, so the group page's add dialog has
+  // someone to offer without touching the seeded roster.
+  const spare = buildAccount(key, 'spare', 'student', {
+    email: `e2e+${tag}+spare@test.local`,
+    name: 'spare',
+  });
   return {
     key,
     file,
@@ -181,6 +187,13 @@ function buildTenant(file: string, title: string, project: string): Tenant {
         role: 'student',
         accountType: 'student',
       },
+      spare: {
+        id: spare.id,
+        email: spare.email,
+        password: spare.password,
+        role: 'student',
+        accountType: 'student',
+      },
     },
     ids: {
       group: tenantId(key, 'group'),
@@ -199,6 +212,7 @@ function buildTenant(file: string, title: string, project: string): Tenant {
 async function seedTenant(db: SeedDb, writeAccounts: AccountWriter, t: Tenant): Promise<void> {
   const teacher: SeedAccount = { ...t.users.teacher, role: 'educator' };
   const student: SeedAccount = { ...t.users.student, role: 'student' };
+  const spare: SeedAccount = { ...t.users.spare, role: 'student', name: 'spare' };
 
   await seedTenantGraph(
     db,
@@ -209,6 +223,7 @@ async function seedTenant(db: SeedDb, writeAccounts: AccountWriter, t: Tenant): 
       extraGroups: [],
       owner: teacher,
       members: [student],
+      groupExcluded: [spare],
       ownerOrgRole: 'teacher',
     },
     writeAccounts,

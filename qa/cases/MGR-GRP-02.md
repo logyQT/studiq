@@ -13,11 +13,14 @@ Grupa „Grupa C”.
 
 ## Steps
 
-1. Kliknij „Zarządzaj członkami”, wybierz S1 i T2, zapisz.
+1. Kliknij „Otwórz grupę” w wierszu „Grupa C”, zaznacz S1 i T2 na liście dodawania i kliknij
+   „Dodaj 2 osoby”, a potem zapisz.
 
 ## Expected result
 
 - Toast „Skład grupy zaktualizowany”; liczba członków i nauczycieli w tabeli się zgadza.
+- Domyślna rola w grupie wynika z roli organizacyjnej: T2 (org `teacher`) → Nauczyciel,
+  S1 (org `member`) → Członek.
 
 ## Seed (QA-suite tenant)
 
