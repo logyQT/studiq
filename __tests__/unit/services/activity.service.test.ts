@@ -26,6 +26,7 @@ type QueryBuilder = {
   is: Mock;
   not: Mock;
   order: Mock;
+  range: Mock;
   single: Mock;
   maybeSingle: Mock;
 } & Pick<Promise<QueryResult>, 'then' | 'catch' | 'finally'>;
@@ -52,6 +53,7 @@ function qb(data: unknown, error: unknown = null): QueryBuilder {
     is: vi.fn(() => b),
     not: vi.fn(() => b),
     order: vi.fn(() => b),
+    range: vi.fn(() => b),
     single: vi.fn().mockResolvedValue({ data: data ?? null, error }),
     maybeSingle: vi.fn().mockResolvedValue({ data: data ?? null, error }),
     then: promise.then.bind(promise),
@@ -163,6 +165,38 @@ describe('ActivityService', () => {
 
       expect(result.success).toBe(true);
       expect(expectSuccess(result).dailyActivity).toHaveLength(90);
+    });
+
+    it('reads a large class in bounded id chunks (#1780)', async () => {
+      // 1,155 learners is about 52 KB of UUIDs: one `.in()` filter exceeded the
+      // request URL limit and the endpoint answered 431/500.
+      const studentIds = Array.from({ length: 1_155 }, (_, i) => `s-${i}`);
+      const profiles = studentIds.map((id) => ({ id, email: `${id}@test.com`, full_name: id }));
+      const members = qb(studentIds.map((user_id) => ({ user_id })));
+      const profileBuilders = Array.from({ length: 12 }, (_, i) =>
+        qb(profiles.slice(i * 100, i * 100 + 100)),
+      );
+      const activityBuilders = Array.from({ length: 12 }, () => qb([]));
+      const practiceBuilders = Array.from({ length: 12 }, () => qb([]));
+      const chunkSizes: number[] = [];
+      for (const builder of [...profileBuilders, ...activityBuilders, ...practiceBuilders]) {
+        builder.in.mockImplementation((_column: string, ids: string[]) => {
+          chunkSizes.push(ids.length);
+          return builder;
+        });
+      }
+
+      mock.from.mockReturnValueOnce(members);
+      for (const b of profileBuilders) mock.from.mockReturnValueOnce(b);
+      for (const b of activityBuilders) mock.from.mockReturnValueOnce(b);
+      for (const b of practiceBuilders) mock.from.mockReturnValueOnce(b);
+
+      const result = await service.getClassActivity(ctx, { range: '7d' });
+
+      expect(result.success).toBe(true);
+      expect(expectSuccess(result).students).toHaveLength(1_155);
+      expect(chunkSizes).toHaveLength(36);
+      expect(Math.max(...chunkSizes)).toBeLessThanOrEqual(100);
     });
   });
 });

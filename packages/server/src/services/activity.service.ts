@@ -1,4 +1,5 @@
 import type { RequestContext } from '@studiq/authz';
+import { idChunks } from '@studiq/server/lib/id-chunks';
 import { wrapService } from '@studiq/server/lib/observability';
 import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -12,6 +13,9 @@ import type {
 } from '@studiq/server/models/activity.model';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
+
+/** PostgREST answers at most `api.max_rows` (1000) rows, so the read is paged. */
+const ACTIVITY_PAGE = 1000;
 
 export class ActivityService {
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
@@ -46,29 +50,25 @@ export class ActivityService {
       });
     }
 
-    const studentIdSet = studentIds;
+    // Every learner of a large organization does not fit in one request URL
+    // (#1780), so the ids are read in bounded chunks. One chunk of daily rows
+    // can still be more than PostgREST answers at once, so that read is paged.
+    const profiles: Array<{ id: string; email: string; full_name: string | null }> = [];
+    for (const chunk of idChunks(studentIds)) {
+      const { data, error: profilesError } = await supabase
+        .from('profiles')
+        .select('id, email, full_name')
+        .in('id', chunk);
 
-    const { data: profiles, error: profilesError } = await supabase
-      .from('profiles')
-      .select('id, email, full_name')
-      .in('id', studentIds);
-
-    if (profilesError) return toDbFailure(profilesError);
+      if (profilesError) return toDbFailure(profilesError);
+      profiles.push(...data);
+    }
 
     const profileMap = new Map(
       profiles.map((p: { id: string; email: string; full_name: string | null }) => [p.id, p]),
     );
 
-    const { data: activity } = await supabase
-      .from('user_daily_activity')
-      .select(
-        'user_id, date, reviews_count, reviews_correct, quizzes_count, quizzes_score, quizzes_total',
-      )
-      .in('user_id', studentIds)
-      .gte('date', prevRangeStart.toISOString().slice(0, 10))
-      .lte('date', now.toISOString().slice(0, 10));
-
-    const rows = (activity || []) as Array<{
+    const activity: Array<{
       user_id: string;
       date: string;
       reviews_count: number;
@@ -76,7 +76,30 @@ export class ActivityService {
       quizzes_count: number;
       quizzes_score: number;
       quizzes_total: number;
-    }>;
+    }> = [];
+    for (const chunk of idChunks(studentIds)) {
+      for (let from = 0; ; from += ACTIVITY_PAGE) {
+        const { data } = await supabase
+          .from('user_daily_activity')
+          .select(
+            'user_id, date, reviews_count, reviews_correct, quizzes_count, quizzes_score, quizzes_total',
+          )
+          .in('user_id', chunk)
+          .gte('date', prevRangeStart.toISOString().slice(0, 10))
+          .lte('date', now.toISOString().slice(0, 10))
+          // A total order keeps the pages stable: the table has no single
+          // unique column in this projection.
+          .order('user_id', { ascending: true })
+          .order('date', { ascending: true })
+          .range(from, from + ACTIVITY_PAGE - 1);
+
+        const page = data ?? [];
+        activity.push(...page);
+        if (page.length < ACTIVITY_PAGE) break;
+      }
+    }
+
+    const rows = activity;
 
     const currentRows = rows.filter((r) => new Date(r.date) >= rangeStart);
     const previousRows = rows.filter(
@@ -89,7 +112,7 @@ export class ActivityService {
 
     const students = await this.computeStudentActivity(
       supabase,
-      studentIdSet,
+      studentIds,
       profileMap,
       currentRows,
       rangeStart,
@@ -190,18 +213,32 @@ export class ActivityService {
     }>,
     _rangeStart: Date,
   ): Promise<StudentActivityRow[]> {
-    const { data: lastPractice } = await supabase
-      .from('flashcard_practice')
-      .select('user_id, practiced_at')
-      .in('user_id', studentIds)
-      .order('practiced_at', { ascending: false });
-
+    // The read is bounded per chunk, and it stops as soon as every learner of
+    // the chunk has a last-active value: the rows arrive newest first, so the
+    // first row of a user is the one that matters.
     const lastActiveMap = new Map<string, string>();
-    for (const row of lastPractice ?? []) {
-      // A practice row without a user or a timestamp carries no "last active" answer.
-      if (!row.user_id || !row.practiced_at) continue;
-      if (!lastActiveMap.has(row.user_id)) {
-        lastActiveMap.set(row.user_id, row.practiced_at);
+    for (const chunk of idChunks(studentIds)) {
+      const missing = new Set(chunk);
+      for (let from = 0; missing.size > 0; from += ACTIVITY_PAGE) {
+        const { data: lastPractice } = await supabase
+          .from('flashcard_practice')
+          .select('user_id, practiced_at')
+          .in('user_id', chunk)
+          // A total order keeps the pages stable; `practiced_at` alone is not unique.
+          .order('practiced_at', { ascending: false })
+          .order('user_id', { ascending: true })
+          .range(from, from + ACTIVITY_PAGE - 1);
+
+        const page = lastPractice ?? [];
+        for (const row of page) {
+          // A practice row without a user or a timestamp carries no "last active" answer.
+          if (!row.user_id || !row.practiced_at) continue;
+          if (!lastActiveMap.has(row.user_id)) {
+            lastActiveMap.set(row.user_id, row.practiced_at);
+            missing.delete(row.user_id);
+          }
+        }
+        if (page.length < ACTIVITY_PAGE) break;
       }
     }
 
