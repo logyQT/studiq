@@ -1,4 +1,5 @@
 import {
+  type ActiveScope,
   isPermissionCatalogKey,
   PERMISSIONS,
   Permission,
@@ -139,8 +140,10 @@ export interface AreaGateInput {
   orgsError: boolean;
   /** Memberships `/me/orgs` reported. */
   orgsCount: number;
-  /** The org `/me/orgs` reports as active; `null` is the personal layer. */
+  /** The org `/me/orgs` reports as active; `null` is no active org. */
   activeOrgId: string | null;
+  /** The layer `/me/orgs` reports: `personal` is a chosen destination. */
+  activeScope: ActiveScope;
   /**
    * The first-org auto-selection ran and failed. Distinct from "has not run":
    * only the former is a retryable failure, and nothing retries it on its own.
@@ -188,7 +191,7 @@ export function areaGateState(input: AreaGateInput, area: '/manage' | '/edu'): A
   if (input.orgsLoading) return { state: 'pending' };
   if (input.orgsError) return { state: 'error', source: 'orgs' };
 
-  if (input.orgsCount > 0 && input.activeOrgId === null) {
+  if (input.activeScope === 'unset' && input.orgsCount > 0 && input.activeOrgId === null) {
     return input.autoSelectError ? { state: 'error', source: 'auto-select' } : { state: 'pending' };
   }
 
@@ -201,6 +204,29 @@ export function areaGateState(input: AreaGateInput, area: '/manage' | '/edu'): A
   return { state: hasAreaAccess(permissions.data.permissions, area) ? 'allowed' : 'denied' };
 }
 
+/**
+ * Whether the first-org auto-selection may run. It runs only while the scope is
+ * `unset`: a chosen personal scope is a destination, and auto-selecting the
+ * first membership over it would override the caller's choice.
+ */
+export function shouldAutoSelectFirstOrg(input: {
+  activeScope: ActiveScope;
+  orgsCount: number;
+  activeOrgId: string | null;
+  orgsLoading: boolean;
+  autoSelectError: boolean;
+  attempted: boolean;
+}): boolean {
+  return (
+    input.activeScope === 'unset' &&
+    !input.orgsLoading &&
+    !input.autoSelectError &&
+    !input.attempted &&
+    input.orgsCount > 0 &&
+    input.activeOrgId === null
+  );
+}
+
 export interface LandingInput {
   /** Memberships `/me/orgs` reported. */
   orgsCount: number;
@@ -210,8 +236,10 @@ export interface LandingInput {
   orgsFetching: boolean;
   /** The first-org auto-selection is in flight. */
   isSwitching: boolean;
-  /** The org `/me/orgs` reports as active; `null` is the personal layer. */
+  /** The org `/me/orgs` reports as active; `null` is no active org. */
   activeOrgId: string | null;
+  /** The layer `/me/orgs` reports: `personal` is a chosen destination. */
+  activeScope: ActiveScope;
   /** `app_metadata.account_type`, read by the onboarding branch alone. */
   accountType?: string | null;
   /** The `/me/permissions` answer, absent until it resolves. */
@@ -259,8 +287,11 @@ export function resolveLandingArea(input: LandingInput): LandingArea | null {
   if (input.orgsPending || input.isSwitching || !permissions) return null;
   // A settled membership list whose active org is still `null` is between the
   // list and the auto-select: the map under `null` describes the personal layer,
-  // not the org this caller is about to enter.
-  if (input.orgsCount > 0 && input.activeOrgId === null) return null;
+  // not the org this caller is about to enter. A chosen personal scope is the
+  // exception — the caller is already where they asked to be.
+  if (input.activeScope !== 'personal' && input.orgsCount > 0 && input.activeOrgId === null) {
+    return null;
+  }
   if (permissions.orgId !== input.activeOrgId) return null;
   return resolveDashboardArea(permissions.permissions);
 }

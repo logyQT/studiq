@@ -1,5 +1,20 @@
 import type { QueryClient, QueryKey } from '@tanstack/react-query';
-import { aiKeys, entitlementKeys, permissionKeys, questionReportKeys } from '@/lib/query-keys';
+import {
+  aiKeys,
+  assignmentKeys,
+  entitlementKeys,
+  flashcardKeys,
+  groupKeys,
+  permissionKeys,
+  questionKeys,
+  questionReportKeys,
+  quizAttemptKeys,
+  quizKeys,
+  searchKeys,
+  studentAssignmentKeys,
+  studentStatsKeys,
+  topicKeys,
+} from '@/lib/query-keys';
 
 /**
  * The one place the derived authority caches are dropped (ADR-0015 §7.1, §13
@@ -41,6 +56,33 @@ export function invalidateAuthority(
   void queryClient.invalidateQueries({ queryKey: ['me', 'personal-plan'] });
   void queryClient.invalidateQueries({ queryKey: aiKeys.all });
   void queryClient.invalidateQueries({ queryKey: questionReportKeys.all });
+}
+
+/**
+ * Marks the scope-sensitive content caches stale on an org/personal switch.
+ *
+ * A scope-wide list already carries the active org (or the literal `personal`)
+ * in its key, so a switch changes the segment and the old entry is never read.
+ * The unpartitioned aggregates are different: `useApiQuery` defaults to
+ * `staleTime: Infinity`, so an entry left fresh is served under the new scope,
+ * which is #1710's stale read. Mark stale, never refetch: a refetch now would
+ * write the new scope's data under a key the outgoing screen still observes.
+ * The user-initiated switch navigates, so the next mount fetches.
+ */
+export function invalidateScopeContent(queryClient: Pick<QueryClient, 'invalidateQueries'>): void {
+  for (const queryKey of [
+    flashcardKeys.all,
+    topicKeys.all,
+    questionKeys.all,
+    groupKeys.all,
+    assignmentKeys.all,
+    studentAssignmentKeys.all,
+    quizKeys.all,
+    quizAttemptKeys.all,
+    studentStatsKeys.all,
+    searchKeys.all,
+  ])
+    void queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
 }
 
 /**

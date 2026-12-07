@@ -1,5 +1,6 @@
 import { AppError } from '@studiq/server/lib/errors';
 import {
+  applyAccessFilter,
   applyListFilters,
   decodeCursor,
   encodeCursor,
@@ -169,5 +170,59 @@ describe('readPage', () => {
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error).toBe('NOT_FOUND');
+  });
+});
+
+/** Records the row-scoping filters `applyAccessFilter` puts on a query. */
+function accessBuilder() {
+  const calls: Array<readonly [string, ...string[]]> = [];
+  const query: FilterableBuilder<unknown> = {
+    or: (filters: string) => {
+      calls.push(['or', filters]);
+      return query;
+    },
+    eq: (column: string, value: string) => {
+      calls.push(['eq', column, value]);
+      return query;
+    },
+    is: (column: string, value: boolean | null) => {
+      calls.push(['is', column, String(value)]);
+      return query;
+    },
+    neq: () => query,
+    not: () => query,
+    in: (column: string, values: readonly string[]) => {
+      calls.push(['in', column, ...values]);
+      return query;
+    },
+    ilike: (column: string, pattern: string) => {
+      calls.push(['ilike', column, pattern]);
+      return query;
+    },
+  };
+  return { calls, query };
+}
+
+describe('applyAccessFilter NULL-org conjunct', () => {
+  it('applies the NULL-org conjunct beside created_by', () => {
+    const { calls, query } = accessBuilder();
+
+    applyAccessFilter(query, { created_by: 'user-1', organization_id_null: true });
+
+    expect(calls).toEqual([
+      ['eq', 'created_by', 'user-1'],
+      ['is', 'organization_id', 'null'],
+    ]);
+  });
+
+  it('does not add the conjunct to an org- or owner-only filter', () => {
+    const { calls, query } = accessBuilder();
+
+    applyAccessFilter(query, { created_by: 'user-1', organization_id: 'org-1' });
+
+    expect(calls).toEqual([
+      ['eq', 'created_by', 'user-1'],
+      ['eq', 'organization_id', 'org-1'],
+    ]);
   });
 });

@@ -239,7 +239,7 @@ describe(`No active org guards`, () => {
     expect(data?.organization_id).toBeNull();
   });
 
-  it('PUT /api/v1/questions/{id} updates the caller own org question without an active org', async () => {
+  it('PUT /api/v1/questions/{id} refuses the caller own org question without an active org', async () => {
     mockUser(orgEducator.user);
     const questionId = requiredAt(orgEducator.created.questions, 0, 'seeded question');
     const content = `own-org-question-updated-${suiteId}`;
@@ -255,17 +255,20 @@ describe(`No active org guards`, () => {
     );
     const res = await questionPut(request, { params });
 
-    // No active org drops only the tenant filter: ownership (created_by) is still the gate,
-    // matching accessibleFilter's `own` scope, so the caller keeps access to their own row.
-    expect(res.status).toBe(200);
-    if (res.status !== 200) return;
+    // `own` at no active org is the caller's **and** a NULL-org row. An org row is
+    // reached only through that org's scope, so this is #1710's cross-scope write.
+    expect(res.status).toBe(403);
+    if (res.status !== 403) return;
+
+    const body = await json<ForbiddenBody>(res);
+    expect(body).toEqual({ success: false, error: 'FORBIDDEN' });
 
     const { data } = await service
       .from('questions')
       .select('content, organization_id')
       .eq('id', questionId)
       .single();
-    expect(data?.content).toBe(content);
+    expect(data?.content).not.toBe(content);
     expect(data?.organization_id).toBe(orgEducator.orgId);
   });
 

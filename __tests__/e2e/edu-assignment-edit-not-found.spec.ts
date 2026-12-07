@@ -29,8 +29,8 @@ async function login(page: Page) {
       async () => {
         const res = await page.request.get('/api/v1/me/orgs');
         if (!res.ok()) return false;
-        const { data } = await json<{ data?: Array<{ isActive: boolean }> }>(res);
-        return (data ?? []).some((org) => org.isActive);
+        const { data } = await json<{ data?: { orgs?: Array<{ isActive: boolean }> } }>(res);
+        return (data?.orgs ?? []).some((org) => org.isActive);
       },
       { timeout: 15_000 },
     )

@@ -47,6 +47,7 @@ vi.mock('@/hooks/use-orgs', () => ({
     switchOrg: () => {},
     isSwitching: false,
     isLoading: false,
+    activeScope: 'unset',
     isError: gate.orgsError,
     refetch: () => {},
     autoSelectError: gate.autoSelectError,

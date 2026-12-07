@@ -16,6 +16,7 @@ import {
   type PermissionMap,
   resolveDashboardArea,
   resolveLandingArea,
+  shouldAutoSelectFirstOrg,
 } from '@/lib/dashboard-home';
 
 /**
@@ -276,6 +277,7 @@ describe('areaGateState', () => {
     orgsError: false,
     orgsCount: 1,
     activeOrgId: orgId,
+    activeScope: 'org' as const,
     autoSelectError: false,
     permissions: {
       isPending: false,
@@ -303,6 +305,7 @@ describe('areaGateState', () => {
         {
           ...base,
           activeOrgId: null,
+          activeScope: 'unset',
           permissions: {
             isPending: false,
             isError: false,
@@ -322,6 +325,7 @@ describe('areaGateState', () => {
         {
           ...base,
           activeOrgId: null,
+          activeScope: 'unset',
           autoSelectError: true,
           permissions: {
             isPending: false,
@@ -406,6 +410,7 @@ describe('areaGateState', () => {
       ...base,
       orgsCount: 0,
       activeOrgId: null,
+      activeScope: 'unset' as const,
       permissions: {
         isPending: false,
         isError: false,
@@ -415,6 +420,24 @@ describe('areaGateState', () => {
     // The personal set holds the content reads, not the `org.*` keys.
     expect(areaGateState(personal, '/manage')).toEqual({ state: 'denied' });
     expect(areaGateState(personal, '/edu')).toEqual({ state: 'allowed' });
+  });
+
+  it('resolves a chosen personal scope instead of pausing the gate', () => {
+    // The caller has memberships but chose personal: this is a destination, not
+    // the wait before the auto-selection.
+    const chosen = {
+      ...base,
+      activeOrgId: null,
+      activeScope: 'personal' as const,
+      permissions: {
+        isPending: false,
+        isError: false,
+        data: { orgId: null, permissions: personalPermissions() },
+      },
+    };
+
+    expect(areaGateState(chosen, '/manage')).toEqual({ state: 'denied' });
+    expect(areaGateState(chosen, '/edu')).toEqual({ state: 'allowed' });
   });
 });
 
@@ -435,6 +458,7 @@ describe('resolveLandingArea', () => {
     orgsFetching: false,
     isSwitching: false,
     activeOrgId: orgId,
+    activeScope: 'org' as const,
     accountType: 'manager',
   };
 
@@ -463,6 +487,7 @@ describe('resolveLandingArea', () => {
       resolveLandingArea({
         ...base,
         activeOrgId: null,
+        activeScope: 'unset',
         permissions: { orgId: null, permissions: personalPermissions() },
       }),
     ).toBeNull();
@@ -505,7 +530,19 @@ describe('resolveLandingArea', () => {
         orgsFetching: false,
         isSwitching: false,
         activeOrgId: null,
+        activeScope: 'unset',
         accountType: 'student',
+        permissions: { orgId: null, permissions: personalPermissions() },
+      }),
+    ).toBe('/app');
+  });
+
+  it('lands a personal-scope member on /app instead of waiting', () => {
+    expect(
+      resolveLandingArea({
+        ...base,
+        activeOrgId: null,
+        activeScope: 'personal',
         permissions: { orgId: null, permissions: personalPermissions() },
       }),
     ).toBe('/app');
@@ -518,6 +555,7 @@ describe('resolveLandingArea', () => {
       orgsFetching: false,
       isSwitching: false,
       activeOrgId: null,
+      activeScope: 'unset' as const,
     };
 
     it('sends a manager to /setup/org before the permission answer exists', () => {
@@ -554,5 +592,33 @@ describe('resolveLandingArea', () => {
         resolveLandingArea({ ...firstRun, accountType: 'manager', orgsFetching: true }),
       ).toBeNull();
     });
+  });
+});
+
+/**
+ * The auto-selection is a first-run behaviour, not a scope override. A chosen
+ * personal scope must survive every render, and the latch/error/loading guards
+ * keep the hook from retrying on its own.
+ */
+describe('shouldAutoSelectFirstOrg', () => {
+  const input = {
+    activeScope: 'unset' as const,
+    orgsCount: 1,
+    activeOrgId: null,
+    orgsLoading: false,
+    autoSelectError: false,
+    attempted: false,
+  };
+
+  it('selects the first org only while the scope is unset', () => {
+    expect(shouldAutoSelectFirstOrg(input)).toBe(true);
+
+    expect(shouldAutoSelectFirstOrg({ ...input, activeScope: 'personal' })).toBe(false);
+    expect(shouldAutoSelectFirstOrg({ ...input, activeScope: 'org' })).toBe(false);
+    expect(shouldAutoSelectFirstOrg({ ...input, orgsLoading: true })).toBe(false);
+    expect(shouldAutoSelectFirstOrg({ ...input, autoSelectError: true })).toBe(false);
+    expect(shouldAutoSelectFirstOrg({ ...input, attempted: true })).toBe(false);
+    expect(shouldAutoSelectFirstOrg({ ...input, orgsCount: 0 })).toBe(false);
+    expect(shouldAutoSelectFirstOrg({ ...input, activeOrgId: 'org-1' })).toBe(false);
   });
 });

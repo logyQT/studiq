@@ -205,10 +205,10 @@ test.describe('AUT-17 — a teacher on the routes of other roles', () => {
     // the landing, which resolves the area from the org's permissions.
     const orgs = await page.request.get('/api/v1/me/orgs');
     expect(orgs.ok(), 'GET /api/v1/me/orgs').toBe(true);
-    const orgList = await json<{ data?: Array<{ id: string; name: string }> }>(orgs);
-    expect(orgList.data, 'the teacher belongs to an organization').toHaveLength(1);
-    expect(orgList.data?.[0]?.id).toBe(tenant.org!.id);
-    expect(orgList.data?.[0]?.name).toBe(tenant.org!.name);
+    const orgList = await json<{ data?: { orgs?: Array<{ id: string; name: string }> } }>(orgs);
+    expect(orgList.data?.orgs, 'the teacher belongs to an organization').toHaveLength(1);
+    expect(orgList.data?.orgs?.[0]?.id).toBe(tenant.org!.id);
+    expect(orgList.data?.orgs?.[0]?.name).toBe(tenant.org!.name);
 
     // The parenthetical of the case: an already-onboarded teacher is sent to the
     // dashboard, not shown the first-run chooser.

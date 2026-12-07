@@ -17,6 +17,7 @@ interface QueryBuilder {
   update: ChainMock;
   delete: ChainMock;
   eq: ChainMock;
+  is: ChainMock;
   in: ChainMock;
   order: ChainMock;
   limit: ChainMock;
@@ -35,6 +36,7 @@ const CHAIN_METHODS = [
   'update',
   'delete',
   'eq',
+  'is',
   'in',
   'order',
   'limit',
@@ -51,6 +53,7 @@ function qb(data: unknown, error: unknown = null, count: number | null = null): 
     update: vi.fn(),
     delete: vi.fn(),
     eq: vi.fn(),
+    is: vi.fn(),
     in: vi.fn(),
     order: vi.fn(),
     limit: vi.fn(),
@@ -305,7 +308,13 @@ describe('TopicService', () => {
 
   describe('update group sharing', () => {
     it('returns FORBIDDEN and leaves links untouched when adding an untaught group', async () => {
-      const existing = { id: 't-1', name: 'Topic', created_by: ctx.userId, visibility: 'group' };
+      const existing = {
+        id: 't-1',
+        name: 'Topic',
+        created_by: ctx.userId,
+        organization_id: 'org-1',
+        visibility: 'group',
+      };
       mock.from.mockReturnValueOnce(qb(existing));
       vi.mocked(groupService.canShareContentToGroups).mockResolvedValue({
         success: true,
@@ -325,7 +334,7 @@ describe('TopicService', () => {
       expect(mock.from).not.toHaveBeenCalledWith('topic_groups');
     });
 
-    it('rejects a group from another org than the topic, even when the caller teaches it there', async () => {
+    it('refuses a topic from another org before the share guard', async () => {
       const existing = {
         id: 't-1',
         name: 'Topic',
@@ -339,24 +348,15 @@ describe('TopicService', () => {
         data: false,
       });
 
-      const result = await service.update(
-        't-1',
-        { groupIds: ['g-in-B'] },
-        { ...ctx, activeOrgId: 'org-B' },
-      );
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('FORBIDDEN');
-      expect(groupService.canShareContentToGroups).toHaveBeenCalledWith(
-        { ...ctx, activeOrgId: 'org-B' },
-        ['g-in-B'],
-        'org-A',
-      );
+      await expect(
+        service.update('t-1', { groupIds: ['g-in-B'] }, { ...ctx, activeOrgId: 'org-B' }),
+      ).rejects.toMatchObject({ name: 'AppError', code: 'FORBIDDEN' });
+      expect(groupService.canShareContentToGroups).not.toHaveBeenCalled();
       expect(mock.from).toHaveBeenCalledTimes(1);
       expect(mock.from).not.toHaveBeenCalledWith('topic_groups');
     });
 
-    it('falls back to the active org when the topic has no organization', async () => {
+    it('refuses a NULL-org topic when an org is active', async () => {
       const existing = {
         id: 't-1',
         name: 'Topic',
@@ -364,24 +364,14 @@ describe('TopicService', () => {
         organization_id: null,
         visibility: 'group',
       };
-      const linked = { id: 't-1', name: 'Topic', created_by: ctx.userId };
       mock.from.mockReturnValueOnce(qb(existing));
-      mock.from.mockReturnValueOnce(qb(undefined));
-      mock.from.mockReturnValueOnce(qb(undefined));
-      mock.from.mockReturnValueOnce(qb(linked));
 
-      const result = await service.update(
-        't-1',
-        { groupIds: ['g-1'] },
-        { ...ctx, activeOrgId: 'org-B' },
-      );
-
-      expect(result.success).toBe(true);
-      expect(groupService.canShareContentToGroups).toHaveBeenCalledWith(
-        { ...ctx, activeOrgId: 'org-B' },
-        ['g-1'],
-        'org-B',
-      );
+      await expect(service.update('t-1', { groupIds: ['g-1'] }, ctx)).rejects.toMatchObject({
+        name: 'AppError',
+        code: 'FORBIDDEN',
+      });
+      expect(groupService.canShareContentToGroups).not.toHaveBeenCalled();
+      expect(mock.from).toHaveBeenCalledTimes(1);
     });
 
     it('replaces group links when every requested group is taught', async () => {
@@ -425,7 +415,13 @@ describe('TopicService', () => {
     });
 
     it('rejects an empty groupIds list on a group topic and keeps the link', async () => {
-      const existing = { id: 't-1', name: 'Topic', created_by: ctx.userId, visibility: 'group' };
+      const existing = {
+        id: 't-1',
+        name: 'Topic',
+        created_by: ctx.userId,
+        organization_id: 'org-1',
+        visibility: 'group',
+      };
       mock.from.mockReturnValueOnce(qb(existing)); // existence read
 
       const result = await service.update('t-1', { groupIds: [] }, ctx);
@@ -473,7 +469,13 @@ describe('TopicService', () => {
     });
 
     it('rejects switching a personal topic to group without a list', async () => {
-      const existing = { id: 't-1', name: 'Topic', created_by: ctx.userId, visibility: 'personal' };
+      const existing = {
+        id: 't-1',
+        name: 'Topic',
+        created_by: ctx.userId,
+        organization_id: 'org-1',
+        visibility: 'personal',
+      };
       mock.from.mockReturnValueOnce(qb(existing)); // existence read
 
       const result = await service.update('t-1', { visibility: 'group' }, ctx);
@@ -567,6 +569,7 @@ describe('TopicService', () => {
         id: 't-1',
         name: 'Topic',
         created_by: ctx.userId,
+        organization_id: 'org-1',
         visibility: 'group',
         topic_groups: [{ group_id: 'g-1' }],
       };

@@ -178,9 +178,9 @@ let expiredInvite: Invite;
 async function currentOrgs(page: Page): Promise<OrgMembership[]> {
   const response = await page.request.get('/api/v1/me/orgs');
   expect(response.status(), 'GET /api/v1/me/orgs').toBe(200);
-  const body = await json<{ success: boolean; data: OrgMembership[] }>(response);
+  const body = await json<{ success: boolean; data: { orgs: OrgMembership[] } }>(response);
   expect(body.success).toBe(true);
-  return body.data;
+  return body.data.orgs;
 }
 
 function orgSwitcher(page: Page) {

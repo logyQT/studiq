@@ -107,6 +107,7 @@ describe('Item states and versioning (#1171)', () => {
       `http://localhost/api/v1/questions/${questionId}`,
       { id: questionId },
       { method: 'DELETE' },
+      { active_org_id: teacher.orgId ?? '' },
     );
     const response = await deleteQuestion(request, { params });
     expect(response.status).toBe(200);
@@ -114,11 +115,15 @@ describe('Item states and versioning (#1171)', () => {
 
   async function createBank(label: string): Promise<string> {
     mockUser(teacher.user);
-    const request = createNextRequest('http://localhost/api/v1/questions/banks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: `state-bank-${label}`, visibility: 'group' }),
-    });
+    const request = createNextRequest(
+      'http://localhost/api/v1/questions/banks',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: `state-bank-${label}`, visibility: 'group' }),
+      },
+      { active_org_id: teacher.orgId ?? '' },
+    );
     const response = await createBankPost(request);
     const body = await json<{ data: { id: string } }>(response);
     expect(response.status, JSON.stringify(body)).toBe(201);
@@ -129,20 +134,24 @@ describe('Item states and versioning (#1171)', () => {
     const targetBank =
       bankId ?? (await bankOf(requiredAt(teacher.created.questions, 0, 'seeded question')));
     mockUser(teacher.user);
-    const request = createNextRequest('http://localhost/api/v1/questions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        bankId: targetBank,
-        type: 'mcq',
-        content: `state-${label}-stem`,
-        explanation: fixtureExplanation(`state-${label}`),
-        answers: [
-          { content: `state-${label}-correct`, isCorrect: true, orderIndex: 0 },
-          { content: `state-${label}-wrong`, isCorrect: false, orderIndex: 1 },
-        ],
-      }),
-    });
+    const request = createNextRequest(
+      'http://localhost/api/v1/questions',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bankId: targetBank,
+          type: 'mcq',
+          content: `state-${label}-stem`,
+          explanation: fixtureExplanation(`state-${label}`),
+          answers: [
+            { content: `state-${label}-correct`, isCorrect: true, orderIndex: 0 },
+            { content: `state-${label}-wrong`, isCorrect: false, orderIndex: 1 },
+          ],
+        }),
+      },
+      { active_org_id: teacher.orgId ?? '' },
+    );
     const response = await createQuestionPost(request);
     const body = await json<{ data: { id: string } }>(response);
     expect(response.status, JSON.stringify(body)).toBe(201);
@@ -215,6 +224,7 @@ describe('Item states and versioning (#1171)', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ questionIds: teacher.created.questions }),
       },
+      { active_org_id: teacher.orgId },
     );
     expect((await addQuestionsPost(questionsReq, { params: questionsParams })).status).toBe(200);
 
@@ -226,6 +236,7 @@ describe('Item states and versioning (#1171)', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ studentIds: [student.user.id] }),
       },
+      { active_org_id: teacher.orgId },
     );
     expect((await targetsPut(targetsReq, { params: targetsParams })).status).toBe(200);
 
@@ -237,6 +248,7 @@ describe('Item states and versioning (#1171)', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ deadline: DEADLINE }),
       },
+      { active_org_id: teacher.orgId },
     );
     const publishRes = await publishPost(publishReq, { params: publishParams });
     expect(publishRes.status, await publishRes.text()).toBe(200);
@@ -297,6 +309,7 @@ describe('Item states and versioning (#1171)', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ questionIds: [questionId] }),
       },
+      { active_org_id: teacher.orgId ?? '' },
     );
     const response = await addQuestionsPost(request, { params });
     expect(response.status).toBe(422);
@@ -313,6 +326,7 @@ describe('Item states and versioning (#1171)', () => {
       `http://localhost/api/v1/questions/${questionId}`,
       { id: questionId },
       { method: 'DELETE' },
+      { active_org_id: teacher.orgId ?? '' },
     );
     expect((await deleteQuestion(deleteReq, { params: deleteParams })).status).toBe(200);
 
@@ -328,19 +342,29 @@ describe('Item states and versioning (#1171)', () => {
     const { request: getReq, params: getParams } = createNextRequestWithParams(
       `http://localhost/api/v1/questions/${questionId}`,
       { id: questionId },
+      undefined,
+      { active_org_id: teacher.orgId ?? '' },
     );
     expect((await getQuestion(getReq, { params: getParams })).status).toBe(404);
 
     mockUser(teacher.user);
-    const listReq = createNextRequest(`http://localhost/api/v1/questions?bankId=${bankId}`);
+    const listReq = createNextRequest(
+      `http://localhost/api/v1/questions?bankId=${bankId}`,
+      undefined,
+      { active_org_id: teacher.orgId ?? '' },
+    );
     const listBody = await json<{ data: Array<{ id: string }> }>(await listQuestions(listReq));
     expect(listBody.data.some((item) => item.id === questionId)).toBe(false);
 
-    const quizReq = createNextRequest('http://localhost/api/v1/quiz/new', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bankId, questionTypes: ['mcq'], questionCount: 10 }),
-    });
+    const quizReq = createNextRequest(
+      'http://localhost/api/v1/quiz/new',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bankId, questionTypes: ['mcq'], questionCount: 10 }),
+      },
+      { active_org_id: teacher.orgId ?? '' },
+    );
     const quizRes = await generateQuiz(quizReq);
     const quizBody = await json<{ success: boolean; data?: { questions: Array<{ id: string }> } }>(
       quizRes,
@@ -360,6 +384,7 @@ describe('Item states and versioning (#1171)', () => {
       `http://localhost/api/v1/questions/banks/${bankId}`,
       { id: bankId },
       { method: 'DELETE' },
+      { active_org_id: teacher.orgId ?? '' },
     );
     const response = await deleteBank(request, { params });
     expect(response.status, 'the bound item must not be cascaded away').toBe(409);
@@ -375,6 +400,8 @@ describe('Item states and versioning (#1171)', () => {
     const { request: detailReq, params: detailParams } = createNextRequestWithParams(
       `http://localhost/api/v1/questions/banks/${bankId}`,
       { id: bankId },
+      undefined,
+      { active_org_id: teacher.orgId ?? '' },
     );
     const detail = await json<{ data: { question_count: number } }>(
       await getBank(detailReq, { params: detailParams }),
@@ -382,7 +409,9 @@ describe('Item states and versioning (#1171)', () => {
     expect(detail.data.question_count, 'the detail contradicts the list otherwise').toBe(1);
 
     const listRes = await listBanks(
-      createNextRequest('http://localhost/api/v1/questions/banks?limit=100'),
+      createNextRequest('http://localhost/api/v1/questions/banks?limit=100', undefined, {
+        active_org_id: teacher.orgId ?? '',
+      }),
     );
     const listBody = await json<{ data: { items: Array<{ id: string; question_count: number }> } }>(
       listRes,

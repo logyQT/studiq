@@ -59,12 +59,13 @@ import {
 import { FOCUS_RING } from '@/components/shared/focus-ring';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
-import { useOrgs, type OrgMembership } from '@/hooks/use-orgs';
+import { useOrgs } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api';
 import { formatDate } from '@/lib/datetime';
 import { formatPlanPrice } from '@/lib/landing-pricing';
 import { formatLimitValue, formatUsageLimit } from '@/lib/pricing-ladders';
+import { type OrgsPayload, withActiveOrg } from '@/lib/orgs';
 import { invalidateAuthority } from '@/lib/query-cache';
 import { seatRefusal, tierCardAction, type SeatRefusal } from '@/lib/seats';
 
@@ -237,8 +238,8 @@ function ManageSeatsContent() {
           // authenticated reconcile sees the org the seats were bought for.
           if (purchasedOrgId) {
             await apiPost('/api/v1/me/orgs/switch', { orgId: purchasedOrgId });
-            queryClient.setQueryData<OrgMembership[]>(['orgs'], (previous) =>
-              previous?.map((org) => ({ ...org, isActive: org.id === purchasedOrgId })),
+            queryClient.setQueryData<OrgsPayload>(['orgs'], (previous) =>
+              withActiveOrg(previous, purchasedOrgId),
             );
             void queryClient.invalidateQueries({ queryKey: ['orgs'] });
           }

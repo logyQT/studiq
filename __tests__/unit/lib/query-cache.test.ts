@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { invalidateAuthority, resetUserScopedCache } from '@/lib/query-cache';
+import {
+  invalidateAuthority,
+  invalidateScopeContent,
+  resetUserScopedCache,
+} from '@/lib/query-cache';
 
 function stub() {
   return { clear: vi.fn() };
@@ -64,6 +68,31 @@ describe('invalidateAuthority', () => {
     const [permissions, entitlements] = filtersOf(queryClient);
     expect(permissions?.refetchType).toBe('active');
     expect(entitlements?.refetchType).toBe('active');
+  });
+});
+
+describe('invalidateScopeContent', () => {
+  // `useApiQuery` defaults to `staleTime: Infinity`, so an unpartitioned
+  // aggregate left fresh is served under the new scope (#1710). The switch
+  // navigates; a refetch here would write the new scope's data under a key the
+  // outgoing screen still observes.
+  it('marks every scope-wide content prefix stale without refetching', () => {
+    const queryClient = authorityStub();
+
+    invalidateScopeContent(queryClient);
+
+    expect(filtersOf(queryClient)).toEqual([
+      { queryKey: ['flashcards'], refetchType: 'none' },
+      { queryKey: ['topics'], refetchType: 'none' },
+      { queryKey: ['questions'], refetchType: 'none' },
+      { queryKey: ['groups'], refetchType: 'none' },
+      { queryKey: ['teacher-assignments'], refetchType: 'none' },
+      { queryKey: ['student-assignments'], refetchType: 'none' },
+      { queryKey: ['teacher-quizzes'], refetchType: 'none' },
+      { queryKey: ['quiz', 'attempts'], refetchType: 'none' },
+      { queryKey: ['stats', 'student'], refetchType: 'none' },
+      { queryKey: ['search'], refetchType: 'none' },
+    ]);
   });
 });
 

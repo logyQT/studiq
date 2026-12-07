@@ -366,9 +366,9 @@ test.describe('LIM-04 — Launch organization limits: 3 groups, 5 members', () =
     expect(accept1Body.data.id).toBe(org.id);
 
     await expect(page.locator('#token')).toHaveValue('');
-    const orgs1 = await getJson<MyOrg[]>(page, '/api/v1/me/orgs');
-    expect(orgs1.data, 'the first invitee is now a member of the tenant org').toHaveLength(1);
-    const [joinedOrg] = orgs1.data;
+    const orgs1 = await getJson<{ orgs: MyOrg[] }>(page, '/api/v1/me/orgs');
+    expect(orgs1.data.orgs, 'the first invitee is now a member of the tenant org').toHaveLength(1);
+    const [joinedOrg] = orgs1.data.orgs;
     if (!joinedOrg) throw new Error(`${CASE} the first invitee joined no organization`);
     expect(joinedOrg.id).toBe(org.id);
     expect(joinedOrg.orgRoleName).toBe('member');
@@ -376,8 +376,8 @@ test.describe('LIM-04 — Launch organization limits: 3 groups, 5 members', () =
     // The second invitee is refused by the same limit.
     await context.clearCookies();
     await loginAs(page, tenant, 'invitee2', { locale: 'pl', activeOrgId: null });
-    const orgs2Before = await getJson<unknown[]>(page, '/api/v1/me/orgs');
-    expect(orgs2Before.data, 'the second invitee starts outside the org').toHaveLength(0);
+    const orgs2Before = await getJson<{ orgs: unknown[] }>(page, '/api/v1/me/orgs');
+    expect(orgs2Before.data.orgs, 'the second invitee starts outside the org').toHaveLength(0);
 
     const accept2 = await acceptInvite(page, token2);
     expect(accept2.status(), 'the second acceptance must be refused by the plan limit').toBe(429);
@@ -391,8 +391,11 @@ test.describe('LIM-04 — Launch organization limits: 3 groups, 5 members', () =
     await expect(limitMessage).toHaveText(COPY.memberLimit);
     await expect(page.locator('#token')).toHaveValue(token2);
     await expect(page.locator('#token')).toHaveAttribute('aria-invalid', 'true');
-    const orgs2After = await getJson<unknown[]>(page, '/api/v1/me/orgs');
-    expect(orgs2After.data, 'the refused invitee must not be added to org_members').toHaveLength(0);
+    const orgs2After = await getJson<{ orgs: unknown[] }>(page, '/api/v1/me/orgs');
+    expect(
+      orgs2After.data.orgs,
+      'the refused invitee must not be added to org_members',
+    ).toHaveLength(0);
 
     // --- Boundaries from the manager's view ---------------------------------
     await context.clearCookies();

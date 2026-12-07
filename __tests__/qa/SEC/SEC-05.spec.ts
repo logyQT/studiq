@@ -237,7 +237,7 @@ test.describe('@case:SEC-05 @area:SEC @prio:P1 student cannot call teacher endpo
 
     const orgsResponse = await page.request.get('/api/v1/me/orgs');
     expect(orgsResponse.status(), 'GET /api/v1/me/orgs as the student').toBe(200);
-    const orgs = (await json<ApiBody<MyOrg[]>>(orgsResponse)).data ?? [];
+    const orgs = (await json<ApiBody<{ orgs: MyOrg[] }>>(orgsResponse)).data?.orgs ?? [];
     expect(
       orgs.find((row) => row.id === org.id),
       'the student’s own organization is the active tenant scope',

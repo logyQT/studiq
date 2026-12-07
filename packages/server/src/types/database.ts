@@ -3261,6 +3261,7 @@ export type Database = {
       search_flashcards: {
         Args: {
           p_organization_id?: string;
+          p_personal_only?: boolean;
           p_user_id?: string;
           result_limit?: number;
           search_query: string;

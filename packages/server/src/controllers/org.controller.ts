@@ -1,4 +1,5 @@
-import type { RequestContext } from '@studiq/authz';
+import { AccountType, type RequestContext } from '@studiq/authz';
+import { PERSONAL_SCOPE } from '@studiq/server/lib/active-org-cookie';
 import {
   type ControllerResponse,
   controllerResponse,
@@ -9,15 +10,16 @@ import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { z } from '@studiq/server/lib/zod';
 import { type OrgService, orgService } from '@studiq/server/services/org.service';
 
-const SwitchOrgSchema = z.object({
-  orgId: z.uuid({ error: ValidationErrorCode.INVALID_INPUT }),
-});
+const SwitchOrgSchema = z.union([
+  z.object({ orgId: z.uuid({ error: ValidationErrorCode.INVALID_INPUT }) }),
+  z.object({ scope: z.literal(PERSONAL_SCOPE) }),
+]);
 
 export class OrgController {
   constructor(private service: OrgService) {}
 
-  async listOrgs(ctx: RequestContext): Promise<ControllerResponse> {
-    const result = await this.service.listOrgs(ctx);
+  async listOrgs(ctx: RequestContext, personalRequested = false): Promise<ControllerResponse> {
+    const result = await this.service.listOrgs(ctx, personalRequested);
 
     if (isFailure(result)) {
       return controllerResponse.error(result.error);
@@ -37,13 +39,20 @@ export class OrgController {
       };
     }
 
+    if ('scope' in parsed.data) {
+      if (ctx.accountType === AccountType.MANAGER) {
+        return controllerResponse.error('FORBIDDEN');
+      }
+      return controllerResponse.success({ scope: 'personal', orgId: null });
+    }
+
     const result = await this.service.verifyMembership(ctx.userId, parsed.data.orgId);
 
     if (isFailure(result)) {
       return controllerResponse.error(result.error);
     }
 
-    return controllerResponse.success({ orgId: result.data.organization_id });
+    return controllerResponse.success({ scope: 'org', orgId: result.data.organization_id });
   }
 }
 export const orgController = wrapService(new OrgController(orgService), 'org.controller');
