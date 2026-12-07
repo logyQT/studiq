@@ -1021,6 +1021,7 @@
     "menu_topics": "Topics",
     "menu_move": "Move to Another Deck",
     "menu_copy": "Copy to Another Deck",
+    "menu_report": "Report an issue",
     "menu_delete": "Delete",
     "create_title": "Create New Flashcard",
     "create_desc": "Add a new flashcard to this deck. You can assign multiple topics.",

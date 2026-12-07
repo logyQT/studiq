@@ -16,7 +16,6 @@ import {
   DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -31,6 +30,7 @@ import { AlertCircle, ArrowDownToLine, ArrowUpFromLine, FileUp, Loader2 } from '
 import { useTranslations } from 'next-intl';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { ActionMenuItem } from '@/components/shared/action-menu/action-menu';
 import { useApiMutation } from '@/hooks/use-api';
 import { ApiError, apiPost } from '@/lib/api';
 import { questionKeys } from '@/lib/query-keys';
@@ -390,21 +390,26 @@ export function QuestionBankTransfer({
           <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
             {t('export_note')}
           </DropdownMenuLabel>
-          <DropdownMenuItem disabled={exporting} onSelect={() => void handleExport('csv')}>
-            <ArrowDownToLine className="mr-2 h-4 w-4" aria-hidden="true" />
+          <ActionMenuItem
+            icon={ArrowDownToLine}
+            disabled={exporting}
+            onSelect={() => void handleExport('csv')}
+          >
             {t('export_csv')}
-          </DropdownMenuItem>
-          <DropdownMenuItem disabled={exporting} onSelect={() => void handleExport('json')}>
-            <ArrowDownToLine className="mr-2 h-4 w-4" aria-hidden="true" />
+          </ActionMenuItem>
+          <ActionMenuItem
+            icon={ArrowDownToLine}
+            disabled={exporting}
+            onSelect={() => void handleExport('json')}
+          >
             {t('export_json')}
-          </DropdownMenuItem>
+          </ActionMenuItem>
           {canImport && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => setImportOpen(true)}>
-                <ArrowUpFromLine className="mr-2 h-4 w-4" aria-hidden="true" />
+              <ActionMenuItem icon={ArrowUpFromLine} onSelect={() => setImportOpen(true)}>
                 {t('import_action')}
-              </DropdownMenuItem>
+              </ActionMenuItem>
             </>
           )}
         </DropdownMenuContent>

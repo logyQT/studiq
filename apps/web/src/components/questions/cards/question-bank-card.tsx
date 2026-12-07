@@ -1,22 +1,18 @@
 'use client';
 
 import type { QuestionBank } from '@studiq/server/models/question-bank.model';
-import {
-  Badge,
-  Button,
-  Card,
-  Checkbox,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@studiq/ui';
-import { ArrowRight, CheckSquare, Eye, MoreVertical } from 'lucide-react';
+import { Badge, Card } from '@studiq/ui';
 import { useRouter } from 'next/navigation';
 import type { useTranslations } from 'next-intl';
 import { memo } from 'react';
-import { getGradientHex } from '@/lib/color-utils';
-import { SrLabel } from '@/components/shared/sr-label';
+import {
+  CardActionMenu,
+  type CardActionMenuProps,
+} from '@/components/shared/action-menu/action-menu';
+import { CardOpenButton } from '@/components/shared/card-open-button';
+import { CardPanel } from '@/components/shared/card-panel';
+import { CardRow } from '@/components/shared/card-row';
+import { GroupNameBadges } from '@/components/shared/group-name-badges';
 
 interface QuestionBankCardProps {
   bank: QuestionBank;
@@ -49,8 +45,21 @@ export const QuestionBankCard = memo(
     groupNames,
   }: QuestionBankCardProps) {
     const router = useRouter();
-    const gradientHex = getGradientHex(bank.id);
     const bankHref = `${basePath}/${bank.id}`;
+    const menu: Omit<CardActionMenuProps, 'placement' | 'hidden'> = {
+      name: bank.name,
+      t,
+      onSelect,
+      onToggleSelect,
+      selectKey: 'select_banks',
+      edit: canUpdate ? onEdit : undefined,
+      open: {
+        mode: canUpdate ? 'manage' : 'view',
+        label: canUpdate ? t('common_manage') : t('view_bank'),
+        onSelect: () => router.push(bankHref),
+      },
+      onDelete: canDelete ? onDelete : undefined,
+    };
 
     return (
       <Card
@@ -66,222 +75,28 @@ export const QuestionBankCard = memo(
         }}
       >
         {/* Mobile: Compact row */}
-        <div className="relative flex items-center justify-between gap-3 p-3.5 sm:hidden max-w-[calc(100vw-2rem)]">
-          {isSelecting && (
-            <div
-              role="presentation"
-              className="absolute top-4 right-4 z-10"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <Checkbox
-                checked={isSelected}
-                onCheckedChange={onToggleSelect}
-                className="h-4 w-4 bg-background/90 border-muted-foreground/40 shadow-sm"
-              />
-            </div>
-          )}
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            <div className="relative shrink-0">
-              <div className="h-10 w-10 rounded-xl bg-muted/50 border border-border/40 shadow-sm flex items-center justify-center">
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none">
-                  <defs>
-                    <linearGradient id={`mob-grad-${bank.id}`} x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stopColor={gradientHex.from} />
-                      <stop offset="100%" stopColor={gradientHex.to} />
-                    </linearGradient>
-                  </defs>
-                  <ellipse
-                    cx="12"
-                    cy="5"
-                    rx="9"
-                    ry="3"
-                    stroke={`url(#mob-grad-${bank.id})`}
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M3 5V19A9 3 0 0 0 21 19V5"
-                    stroke={`url(#mob-grad-${bank.id})`}
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M3 12A9 3 0 0 0 21 12"
-                    stroke={`url(#mob-grad-${bank.id})`}
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </div>
-            </div>
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <h3 className="text-[15px] font-bold tracking-tight text-foreground truncate">
-                {bank.name}
-              </h3>
-              <div className="flex items-center gap-1.5 text-muted-foreground/80">
-                <Badge
-                  variant="secondary"
-                  className="bg-secondary/40 text-secondary-foreground hover:bg-secondary/40 border-transparent text-[11px] font-medium leading-none px-1.5 py-0.5 shadow-none"
-                >
-                  {t('n_questions', { count: bank.question_count })}
-                </Badge>
-                {groupNames?.map((name) => (
-                  <Badge
-                    key={name}
-                    variant="outline"
-                    className="text-[11px] font-medium leading-none px-1.5 py-0.5 text-muted-foreground"
-                  >
-                    {name}
-                  </Badge>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {!isSelecting ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 text-muted-foreground/80 hover:text-foreground shrink-0 -mr-1"
-                >
-                  <MoreVertical className="h-4 w-4" />
-                  <SrLabel k="more_actions_for" values={{ name: bank.name }} />
-                </Button>
-              </DropdownMenuTrigger>
-              {/* The menu is portaled to body but stays a React child of the clickable Card,
-                  so clicks on its items still bubble through the React tree. Stop them here
-                  or item activation triggers Card's onClick (router.push) and unmounts the dialog. */}
-              <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-                <DropdownMenuItem
-                  onSelect={() => {
-                    onSelect();
-                    onToggleSelect();
-                  }}
-                >
-                  <CheckSquare className="mr-2 h-4 w-4" /> {t('select_banks')}
-                </DropdownMenuItem>
-                {canUpdate && (
-                  <DropdownMenuItem onSelect={onEdit}>{t('common_edit')}</DropdownMenuItem>
-                )}
-                <DropdownMenuItem onSelect={() => router.push(bankHref)}>
-                  {canUpdate ? t('common_manage') : t('view_bank')}
-                </DropdownMenuItem>
-                {canDelete && (
-                  <DropdownMenuItem onSelect={onDelete} className="text-destructive">
-                    {t('common_delete')}
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : (
-            <div className="w-5 shrink-0" />
-          )}
-        </div>
+        <CardRow
+          id={bank.id}
+          title={bank.name}
+          count={t('n_questions', { count: bank.question_count })}
+          glyph="bank"
+          extras={<GroupNameBadges names={groupNames} size="row" />}
+          isSelecting={isSelecting}
+          isSelected={isSelected}
+          onToggleSelect={onToggleSelect}
+          menu={<CardActionMenu {...menu} placement="row" hidden={isSelecting} />}
+        />
 
         {/* Desktop: Card grid item */}
-        <div className="hidden sm:flex flex-col flex-1 p-5 relative">
-          {isSelecting && (
-            <div
-              role="presentation"
-              className="absolute top-4 right-4 z-10"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <Checkbox
-                checked={isSelected}
-                onCheckedChange={onToggleSelect}
-                className="h-4 w-4 bg-background/80 shadow-sm"
-              />
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0 flex-1">
-              <div className="shrink-0">
-                <div className="h-10 w-10 rounded-xl bg-muted/40 border border-border/50 shadow-sm flex items-center justify-center">
-                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none">
-                    <defs>
-                      <linearGradient id={`bank-grad-${bank.id}`} x1="0" y1="0" x2="1" y2="1">
-                        <stop offset="0%" stopColor={gradientHex.from} />
-                        <stop offset="100%" stopColor={gradientHex.to} />
-                      </linearGradient>
-                    </defs>
-                    <ellipse
-                      cx="12"
-                      cy="5"
-                      rx="9"
-                      ry="3"
-                      stroke={`url(#bank-grad-${bank.id})`}
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d="M3 5V19A9 3 0 0 0 21 19V5"
-                      stroke={`url(#bank-grad-${bank.id})`}
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                    <path
-                      d="M3 12A9 3 0 0 0 21 12"
-                      stroke={`url(#bank-grad-${bank.id})`}
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </div>
-              </div>
-              <h3 className="text-lg font-bold tracking-tight text-foreground truncate min-w-0">
-                {bank.name}
-              </h3>
-            </div>
-
-            {!isSelecting && (
-              <div className="opacity-0 group-hover:opacity-100 transition-opacity shrink-0 -mr-2">
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                    >
-                      <MoreVertical className="h-4 w-4" />
-                      <SrLabel k="more_actions_for" values={{ name: bank.name }} />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  {/* Portaled to body but still in the Card's React subtree — see mobile variant. */}
-                  <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        onSelect();
-                        onToggleSelect();
-                      }}
-                    >
-                      <CheckSquare className="mr-2 h-4 w-4" /> {t('select_banks')}
-                    </DropdownMenuItem>
-                    {canUpdate && (
-                      <DropdownMenuItem onSelect={onEdit}>{t('common_edit')}</DropdownMenuItem>
-                    )}
-                    <DropdownMenuItem onSelect={() => router.push(bankHref)}>
-                      {canUpdate ? t('common_manage') : t('view_bank')}
-                    </DropdownMenuItem>
-                    {canDelete && (
-                      <DropdownMenuItem onSelect={onDelete} className="text-destructive">
-                        {t('common_delete')}
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            )}
-          </div>
-
+        <CardPanel
+          id={bank.id}
+          title={bank.name}
+          glyph="bank"
+          isSelecting={isSelecting}
+          isSelected={isSelected}
+          onToggleSelect={onToggleSelect}
+          menu={<CardActionMenu {...menu} placement="hover" hidden={isSelecting} />}
+        >
           <div className="mt-3 mb-4 flex-1">
             {bank.description && (
               <p className="text-sm text-muted-foreground/90 leading-relaxed line-clamp-2">
@@ -298,31 +113,17 @@ export const QuestionBankCard = memo(
               >
                 {t('n_questions', { count: bank.question_count })}
               </Badge>
-              {groupNames?.map((name) => (
-                <Badge
-                  key={name}
-                  variant="outline"
-                  className="max-w-full truncate font-medium px-2.5 py-0.5 text-muted-foreground"
-                >
-                  {name}
-                </Badge>
-              ))}
+              <GroupNameBadges names={groupNames} size="card" />
             </div>
 
-            <Button
-              variant="ghost"
-              size="sm"
-              className="ml-auto shrink-0 gap-1.5 text-primary hover:text-primary hover:bg-primary/10 font-semibold px-2 -mr-2 transition-colors"
-              onClick={(e) => {
-                e.stopPropagation();
-                router.push(`${basePath}/${bank.id}`);
-              }}
-            >
-              {canUpdate ? t('common_manage') : t('view_bank')}
-              {canUpdate ? <ArrowRight className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </Button>
+            <CardOpenButton
+              canUpdate={canUpdate}
+              manageLabel={t('common_manage')}
+              readLabel={t('view_bank')}
+              onOpen={() => router.push(`${basePath}/${bank.id}`)}
+            />
           </div>
-        </div>
+        </CardPanel>
       </Card>
     );
   },
