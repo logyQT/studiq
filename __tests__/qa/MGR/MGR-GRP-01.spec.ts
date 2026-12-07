@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
+import { openGroupRowMenu } from '#test/qa/fixtures/group-row-menu';
 
 /**
  * MGR-GRP-01 — listing, creating, editing and deleting organization groups
@@ -154,7 +155,7 @@ test.describe('@case:MGR-GRP-01 @area:MGR @prio:P1 organization groups CRUD', ()
     expect(createdRow.manageVia, 'an Admin manages every class it creates').not.toBeNull();
 
     // 3. Edit the name — the form opens pre-filled, the description survives.
-    await created.getByRole('button', { name: 'Edytuj grupę Grupa C' }).click();
+    await (await openGroupRowMenu(created)).getByRole('menuitem', { name: 'Edytuj' }).click();
     const editDialog = page.getByRole('dialog');
     await expect(editDialog).toBeVisible();
     await expect(editDialog.getByText('Edytuj grupę', { exact: true })).toBeVisible();
@@ -179,7 +180,7 @@ test.describe('@case:MGR-GRP-01 @area:MGR @prio:P1 organization groups CRUD', ()
     expect(afterEdit.filter((group) => group.name === 'Grupa C2')).toHaveLength(1);
 
     // 4. Delete — the window warns that the members are removed from the group.
-    await renamed.getByRole('button', { name: 'Usuń grupę Grupa C2' }).click();
+    await (await openGroupRowMenu(renamed)).getByRole('menuitem', { name: 'Usuń' }).click();
     const deleteDialog = page.getByRole('dialog');
     await expect(deleteDialog).toBeVisible();
     await expect(deleteDialog.getByText('Usunąć grupę?', { exact: true })).toBeVisible();
@@ -200,7 +201,7 @@ test.describe('@case:MGR-GRP-01 @area:MGR @prio:P1 organization groups CRUD', ()
     ).toBe(true);
 
     // Confirming deletes it.
-    await renamed.getByRole('button', { name: 'Usuń grupę Grupa C2' }).click();
+    await (await openGroupRowMenu(renamed)).getByRole('menuitem', { name: 'Usuń' }).click();
     await expect(deleteDialog).toBeVisible();
     await deleteDialog.getByRole('button', { name: 'Usuń', exact: true }).click();
 

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
+import { openGroupRowMenu } from '#test/qa/fixtures/group-row-menu';
 
 /**
  * EDU-GRP-01 — the educator's group list and „Nowa grupa” (`/edu/groups`).
@@ -207,14 +208,16 @@ test.describe('@case:EDU-GRP-01 @area:EDU @prio:P2 teacher group list and creati
         'the educator may still manage the class it made',
       ).not.toBeNull();
 
+      const authorMenu = await openGroupRowMenu(created);
       await expect(
-        created.getByRole('button', { name: `Edytuj grupę ${GROUP_NAME}` }),
+        authorMenu.getByRole('menuitem', { name: 'Edytuj' }),
         'the author may edit the group',
       ).toBeVisible();
       await expect(
-        created.getByRole('button', { name: `Usuń grupę ${GROUP_NAME}` }),
+        authorMenu.getByRole('menuitem', { name: 'Usuń' }),
         'the author may delete the group',
       ).toBeVisible();
+      await page.keyboard.press('Escape');
 
       // The seeded groups were not touched by the creation.
       const after = await listGroups(page);

@@ -254,7 +254,7 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
                     <Badge variant="secondary">{group.memberCount}</Badge>
                   </TableCell>
                   <TableCell className="text-center">{group.teacherCount}</TableCell>
-                  <TableCell className="text-right">
+                  <TableCell className="text-right align-top">
                     <GroupRowMenu
                       group={group}
                       t={t}
@@ -401,22 +401,19 @@ function GroupMobileList({
                 <SrLabel k="open_group" values={{ name: group.name }} />
               </Link>
               {/* The text is inert so a tap anywhere on it reaches the overlay
-                  link; only the actions below sit above that link. */}
-              <div className="pointer-events-none min-w-0 space-y-1">
-                <p className="line-clamp-2 wrap-anywhere text-sm font-medium">{group.name}</p>
-                {group.description && (
-                  <p className="line-clamp-2 wrap-anywhere text-xs text-muted-foreground">
-                    {group.description}
-                  </p>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="pointer-events-none text-xs text-muted-foreground">
-                  {t('member_count', { count: group.memberCount })}
-                  <span aria-hidden="true"> · </span>
-                  {t('teacher_count', { count: group.teacherCount })}
-                </p>
-                <div className="relative z-10 ml-auto">
+                  link; only the trigger sits above that link. The trigger holds
+                  the card's top-right corner, level with the title line, the same
+                  place the deck, topic and bank rows put it. */}
+              <div className="flex min-w-0 items-start justify-between gap-2">
+                <div className="pointer-events-none min-w-0 space-y-1">
+                  <p className="line-clamp-2 wrap-anywhere text-sm font-medium">{group.name}</p>
+                  {group.description && (
+                    <p className="line-clamp-2 wrap-anywhere text-xs text-muted-foreground">
+                      {group.description}
+                    </p>
+                  )}
+                </div>
+                <div className="relative z-10 -mt-2 -mr-2 shrink-0">
                   <GroupRowMenu
                     group={group}
                     t={t}
@@ -428,6 +425,11 @@ function GroupMobileList({
                   />
                 </div>
               </div>
+              <p className="pointer-events-none text-xs text-muted-foreground">
+                {t('member_count', { count: group.memberCount })}
+                <span aria-hidden="true"> · </span>
+                {t('teacher_count', { count: group.teacherCount })}
+              </p>
             </li>
           ))}
         </ul>
