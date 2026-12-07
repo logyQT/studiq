@@ -1603,6 +1603,10 @@
     "branding_locked_cta": "View plans"
   },
   "AppOnboarding": {
+    "open_class_deck": "Open a deck from your class",
+    "first_review": "Finish your first review",
+    "check_assignments": "Check your assignments",
+    "optional": "Optional",
     "title": "Getting Started",
     "description": "Complete these steps to start learning",
     "all_done_title": "All set!",
