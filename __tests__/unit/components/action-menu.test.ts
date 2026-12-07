@@ -34,6 +34,7 @@ import {
 import en from '@/i18n/messages/en.json';
 
 const noop = () => {};
+const t = createTranslator({ locale: 'en', messages: en, namespace: 'Common' });
 
 function propsOf(node: ReactNode): Record<string, unknown> {
   if (!isValidElement<Record<string, unknown>>(node)) throw new Error('not an element');
@@ -132,6 +133,7 @@ describe('action menu click isolation', () => {
   it('stops the click at the trigger and at the content, so the card never sees it', () => {
     const cardClick = vi.fn();
     const tree = ActionMenu({
+      t,
       srLabel: { k: 'more_actions_for', values: { name: 'Deck' } },
       select: selectSlot,
       edit: editSlot,
@@ -155,6 +157,7 @@ describe('action menu click isolation', () => {
   it('still runs the item’s action', () => {
     const edit = vi.fn();
     const tree = ActionMenu({
+      t,
       srLabel: { k: 'more_actions_for' },
       edit: { label: 'Edit', onSelect: edit },
     });
@@ -168,6 +171,7 @@ describe('action menu click isolation', () => {
 describe('action menu order', () => {
   it('renders select, edit, toggles, delete with one separator between groups', () => {
     const tree = ActionMenu({
+      t,
       srLabel: { k: 'more_actions_for' },
       select: selectSlot,
       edit: editSlot,
@@ -184,6 +188,7 @@ describe('action menu order', () => {
 
   it('keeps destructive last behind a separator when the middle groups are empty', () => {
     const tree = ActionMenu({
+      t,
       srLabel: { k: 'more_actions_for' },
       select: selectSlot,
       edit: undefined,
@@ -200,6 +205,7 @@ describe('action menu order', () => {
 
   it('renders no edit or delete item when the caller has no permission', () => {
     const tree = ActionMenu({
+      t,
       srLabel: { k: 'more_actions_for' },
       select: selectSlot,
       edit: undefined,
@@ -215,6 +221,7 @@ describe('action menu order', () => {
 describe('action menu item', () => {
   it('renders the delete slot as a destructive Trash2 item', () => {
     const tree = ActionMenu({
+      t,
       srLabel: { k: 'more_actions_for' },
       deleteAction: { label: 'Delete', onSelect: noop },
     });
@@ -244,7 +251,6 @@ describe('card action menu select item', () => {
     const onToggleSelect = vi.fn<() => void>();
     const edit = vi.fn<() => void>();
     const onDelete = vi.fn<() => void>();
-    const t = createTranslator({ locale: 'en', messages: en, namespace: 'Common' });
 
     const tree = CardActionMenu({
       name: 'Cell Biology',

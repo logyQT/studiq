@@ -86,6 +86,7 @@ function FlashcardActionsMenu({
   onViewByTopic,
 }: FlashcardActionsMenuProps) {
   const menu: ActionMenuProps = {
+    t,
     srLabel: { k: 'more_actions_flashcard' },
     className: TRIGGER_CLASS[variant],
     select: {

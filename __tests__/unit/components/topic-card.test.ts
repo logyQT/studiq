@@ -1,5 +1,5 @@
 /**
- * Guard for the topic card's glyph hue (#1771, review R1-2).
+ * Guard for the topic card's glyph hue (#1771).
  *
  * At base the topic card seeded its gradient from `getGradientHex(topic.name)`,
  * like the topic dialogs, chips and view dialog still do. The shared `CardIcon`

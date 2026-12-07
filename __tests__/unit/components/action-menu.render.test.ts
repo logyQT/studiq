@@ -12,7 +12,7 @@ import type * as Ui from '@studiq/ui';
 import type * as React from 'react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { NextIntlClientProvider } from 'next-intl';
+import { createTranslator, NextIntlClientProvider } from 'next-intl';
 import { Eye } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -22,6 +22,8 @@ import {
 } from '@/components/shared/action-menu/action-menu';
 import en from '@/i18n/messages/en.json';
 import pl from '@/i18n/messages/pl.json';
+
+const messages = { en, pl } as const;
 
 vi.mock('@studiq/ui', async (importOriginal) => {
   const react = await vi.importActual<typeof React>('react');
@@ -55,19 +57,23 @@ vi.mock('@studiq/ui', async (importOriginal) => {
   };
 });
 
-const menu: ActionMenuProps = {
-  srLabel: { k: 'more_actions_for', values: { name: 'Deck' } },
-  select: { label: 'Select Cards', onSelect: () => {} },
-  edit: { label: 'Edit', onSelect: () => {} },
-  secondary: createElement(ActionMenuItem, { icon: Eye, onSelect: () => {} }, 'Suspend'),
-  deleteAction: { label: 'Delete', onSelect: () => {} },
-};
+function menuFor(locale: 'en' | 'pl', open?: ActionMenuProps['open']): ActionMenuProps {
+  return {
+    t: createTranslator({ locale, messages: messages[locale], namespace: 'Common' }),
+    srLabel: { k: 'more_actions_for', values: { name: 'Deck' } },
+    select: { label: 'Select Cards', onSelect: () => {} },
+    edit: { label: 'Edit', onSelect: () => {} },
+    open,
+    secondary: createElement(ActionMenuItem, { icon: Eye, onSelect: () => {} }, 'Suspend'),
+    deleteAction: { label: 'Delete', onSelect: () => {} },
+  };
+}
 
 function render(locale: 'en' | 'pl', props: ActionMenuProps): string {
   return renderToStaticMarkup(
     createElement(
       NextIntlClientProvider,
-      { locale, messages: locale === 'en' ? en : pl, timeZone: 'UTC' },
+      { locale, messages: messages[locale], timeZone: 'UTC' },
       createElement(ActionMenu, props),
     ),
   );
@@ -76,9 +82,16 @@ function render(locale: 'en' | 'pl', props: ActionMenuProps): string {
 const iconClasses = (markup: string) =>
   [...markup.matchAll(/class="(lucide [^"]*)"/g)].map(([, classes = '']) => classes);
 
+/** The item that carries `label`, from its own opening tag up to the label. */
+const itemBefore = (markup: string, label: string) =>
+  markup.slice(
+    markup.lastIndexOf('data-slot="dropdown-menu-item"', markup.indexOf(label)),
+    markup.indexOf(label),
+  );
+
 describe('action menu render', () => {
   it('renders one destructive Trash2 delete, last and behind a separator', () => {
-    const markup = render('en', menu);
+    const markup = render('en', menuFor('en'));
 
     expect(markup.match(/data-variant="destructive"/g) ?? []).toHaveLength(1);
     expect(markup.indexOf('lucide-trash-2')).toBeGreaterThan(markup.lastIndexOf('<hr'));
@@ -86,7 +99,7 @@ describe('action menu render', () => {
   });
 
   it('renders the groups in the fixed order', () => {
-    const markup = render('en', menu);
+    const markup = render('en', menuFor('en'));
 
     for (const label of ['Select Cards', 'Edit', 'Suspend', 'Delete']) {
       expect(markup.indexOf(label)).toBeGreaterThanOrEqual(0);
@@ -97,7 +110,7 @@ describe('action menu render', () => {
   });
 
   it('renders every icon at size-4 with no hand-tuned gap', () => {
-    const classes = iconClasses(render('en', menu));
+    const classes = iconClasses(render('en', menuFor('en')));
 
     expect(classes.length).toBeGreaterThan(0);
     for (const icon of classes) expect(icon).toContain('size-4');
@@ -105,7 +118,42 @@ describe('action menu render', () => {
   });
 
   it('names the trigger in the page language', () => {
-    expect(render('en', menu)).toContain('More actions: Deck');
-    expect(render('pl', menu)).toContain('Więcej akcji: Deck');
+    expect(render('en', menuFor('en'))).toContain('More actions: Deck');
+    expect(render('pl', menuFor('pl'))).toContain('Więcej akcji: Deck');
+  });
+
+  it('renders the manage word and the arrow for the manage variant', () => {
+    const markup = render('pl', menuFor('pl', { mode: 'manage', onSelect: () => {} }));
+    const word = pl.Common.common_manage;
+
+    expect(word.length).toBeGreaterThan(0);
+    expect(markup).toContain(`>${word}<`);
+    expect(itemBefore(markup, `>${word}<`)).toContain('lucide-arrow-right');
+  });
+
+  it('renders the caller’s word and the eye for the view variant', () => {
+    const markup = render(
+      'en',
+      menuFor('en', { mode: 'view', label: 'View Bank', onSelect: () => {} }),
+    );
+
+    expect(markup).toContain('>View Bank<');
+    expect(itemBefore(markup, '>View Bank<')).toContain('lucide-eye');
+  });
+
+  it('takes the manage word from the caller’s translator', () => {
+    const overridden = createTranslator({
+      locale: 'en',
+      messages: { ...en, Common: { ...en.Common, common_manage: 'Open' } },
+      namespace: 'Common',
+    });
+    const markup = render('en', {
+      ...menuFor('en'),
+      t: overridden,
+      open: { mode: 'manage', onSelect: () => {} },
+    });
+
+    expect(markup).toContain('>Open<');
+    expect(markup).not.toContain(`>${en.Common.common_manage}<`);
   });
 });

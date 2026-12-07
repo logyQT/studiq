@@ -619,6 +619,7 @@ export function DeckDetailScreen({
       <div className="relative rounded-xl border bg-card p-6">
         <div className="absolute right-4 top-4 z-10">
           <ActionMenu
+            t={t}
             srLabel={{ k: 'more_actions_deck' }}
             edit={
               canUpdateDeck

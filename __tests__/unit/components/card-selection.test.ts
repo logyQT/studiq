@@ -1,5 +1,5 @@
 /**
- * Guard for the selection checkbox on the shared card chrome (#1771, review R2-2).
+ * Guard for the selection checkbox on the shared card chrome (#1771).
  *
  * A checkbox click bubbles to the card, whose own click toggles selection, so
  * the deck and topic cards toggled twice per click. `CardRow` and `CardPanel`

@@ -128,13 +128,13 @@ export type ActionMenuOpen =
   | { mode: 'manage'; onSelect: () => void }
   | { mode: 'view'; label: ReactNode; onSelect: () => void };
 
-/** The `open` item's word; the kit takes no translator, so a child resolves it. */
-function OpenLabel({ open }: { open: ActionMenuOpen }) {
-  const t = useTranslations('Common');
-  return open.mode === 'manage' ? t('common_manage') : open.label;
-}
-
 export interface ActionMenuProps {
+  /**
+   * The calling screen's translator. The manage word resolves here, not from the
+   * kit, so a page that overrides `common_manage` shows the same word in the menu
+   * and in the card footer.
+   */
+  t: ReturnType<typeof useTranslations>;
   /** Accessible name of the three-dot trigger. */
   srLabel: ActionMenuLabel;
   /** Extra trigger classes; the box size stays with the screen that owns the row. */
@@ -155,6 +155,7 @@ export interface ActionMenuProps {
 }
 
 export function ActionMenu({
+  t,
   srLabel,
   className,
   align = 'end',
@@ -190,7 +191,7 @@ export function ActionMenu({
             icon={open.mode === 'manage' ? ArrowRight : Eye}
             onSelect={open.onSelect}
           >
-            <OpenLabel open={open} />
+            {open.mode === 'manage' ? t('common_manage') : open.label}
           </ActionMenuItem>
         ) : null,
         ...Children.toArray(actions),
@@ -286,6 +287,7 @@ export function CardActionMenu({
 
   const menu = (
     <ActionMenu
+      t={t}
       srLabel={{ k: 'more_actions_for', values: { name } }}
       className={placement === 'row' ? '-mr-1' : undefined}
       select={{
