@@ -33,12 +33,15 @@ updates:
     # every PR. All three use the same 7-day window; change them together.
     cooldown:
       default-days: 7
-    # Only minor/patch bumps are grouped. Major versions arrive as separate
-    # PRs so a single bump (e.g. recharts 3, react-resizable-panels 4) can be
-    # migrated and reviewed on its own instead of landing in one mega-PR.
+    # Most bumps are grouped into the minor/patch PRs, so a major bump (e.g.
+    # recharts 3, react-resizable-panels 4) can be migrated and reviewed on
+    # its own instead of landing in one mega-PR.
     #
-    # OTel is the exception: 0.x "minors" are breaking (sdk-node 0.300 needs
-    # resources/sdk-metrics 3.x), so the whole family moves in one PR.
+    # A family that must move as one unit is grouped across every update type:
+    # OTel because 0.x "minors" are breaking (sdk-node 0.300 needs
+    # resources/sdk-metrics 3.x), the AI SDK because its packages are released
+    # in lockstep, and DiceBear because its style definitions depend on its
+    # renderer.
     groups:
       opentelemetry:
         patterns: ['@opentelemetry/*']
@@ -48,10 +51,11 @@ updates:
       ai-sdk:
         patterns: ['ai', '@ai-sdk/*']
       # DiceBear ships the renderer (`@dicebear/core`) apart from the style
-      # definitions (`@dicebear/styles`), and the two are version-locked:
-      # styles 11 definitions throw `StyleValidationError` under core 10.7,
-      # and the avatar routes build their `Style` at module load. Bumped in
-      # separate PRs, either one lands an incompatible pair.
+      # definitions (`@dicebear/styles`), and the definitions depend on the
+      # renderer: styles 11 throws `StyleValidationError` under core 10.7, and
+      # the avatar routes build their `Style` at module load. Bumping styles
+      # alone lands definitions the installed renderer rejects; bumping core
+      # alone leaves the styles behind.
       dicebear:
         patterns: ['@dicebear/*']
       production-minor-patch:
