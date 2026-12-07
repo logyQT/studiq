@@ -1584,6 +1584,15 @@
     "branding_locked_desc": "Własny branding jest dostępny w planie Campus.",
     "branding_locked_cta": "Zobacz plany"
   },
+  "DeckProgressReset": {
+    "action": "Zresetuj postęp…",
+    "title": "Zresetować Twój postęp?",
+    "description": "{count, plural, one {Fiszka z tej talii będzie dla Ciebie znowu nowa.} few {Wszystkie # fiszki z tej talii będą dla Ciebie znowu nowe.} other {Wszystkie fiszki z tej talii (#) będą dla Ciebie znowu nowe.}} Dotychczasowe odpowiedzi zostają w statystykach.",
+    "confirm": "Zresetuj",
+    "cancel": "Anuluj",
+    "done": "Postęp zresetowany",
+    "failed": "Nie udało się zresetować postępu"
+  },
   "AppOnboarding": {
     "title": "Pierwsze kroki",
     "description": "Wykonaj te kroki, aby rozpocząć naukę",

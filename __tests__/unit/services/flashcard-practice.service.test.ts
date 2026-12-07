@@ -1888,3 +1888,27 @@ describe('FlashcardPracticeService', () => {
     });
   });
 });
+
+describe('FlashcardPracticeService.resetProgress (#1345)', () => {
+  it('removes only the caller schedule rows and never touches the answer log', async () => {
+    const mock = mockSupabaseClient();
+    const inCards = vi.fn().mockResolvedValue({ count: 1, error: null });
+    const ofUser = vi.fn().mockReturnValue({ in: inCards });
+    mock.from.mockImplementation((table: string) =>
+      table === 'flashcards'
+        ? chain({ data: [{ id: 'c1' }], error: null })
+        : { delete: () => ({ eq: ofUser }) },
+    );
+    const service = new FlashcardPracticeService(() => Promise.resolve(mock));
+
+    const result = await service.resetProgress('deck-1', ctx);
+
+    expect(result).toEqual({ success: true, data: { reset: 1 } });
+    expect(mock.from.mock.calls.map(([table]) => String(table))).toEqual([
+      'flashcards',
+      'flashcard_review_state',
+    ]);
+    expect(ofUser).toHaveBeenCalledWith('user_id', ctx.userId);
+    expect(inCards).toHaveBeenCalledWith('flashcard_id', ['c1']);
+  });
+});

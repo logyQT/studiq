@@ -211,6 +211,31 @@ export class FlashcardPracticeService {
     });
   }
 
+  /**
+   * Makes the caller's cards of a deck new again (#1345): their schedule rows are removed and
+   * the answer log stays, so the statistics keep the history.
+   */
+  async resetProgress(
+    deckId: string,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<{ reset: number }>> {
+    const cardIds = await this.getMatchingFlashcardIds(ctx, { deckIds: [deckId] });
+    const supabase = await this.clientFactory();
+
+    let reset = 0;
+    for (const ids of idChunks(cardIds)) {
+      const { count, error } = await supabase
+        .from('flashcard_review_state')
+        .delete({ count: 'exact' })
+        .eq('user_id', ctx.userId)
+        .in('flashcard_id', ids);
+      if (error) return toDbFailure(error);
+      reset += count ?? 0;
+    }
+
+    return success({ reset });
+  }
+
   async batch(data: BatchPracticeInput, ctx: RequestContext): Promise<ServiceResult<unknown>> {
     // Cram performs zero DB statements (#606/#617) — stronger than "skip the
     // schedule write", and it makes the "no practice row / no review-state row /

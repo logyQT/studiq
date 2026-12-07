@@ -19,6 +19,7 @@ import {
   Sparkles,
   Tags,
   Trash2,
+  RotateCcw,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -32,10 +33,12 @@ import { BulkActionBar } from '@/components/shared/bulk-action-bar';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { PageGrid } from '@/components/shared/page-grid';
 import { SelectAllRow } from '@/components/shared/select-all-row';
+import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useOrgs } from '@/hooks/use-orgs';
+import { useResetDeckProgress } from '@/hooks/use-reset-deck-progress';
 import { usePermission } from '@/hooks/use-permission';
 import { apiDelete, apiPost, apiPut } from '@/lib/api';
 import { saveFailureMessage } from '@/lib/error-messages';
@@ -234,6 +237,8 @@ export function DeckDetailScreen({
     invalidateKeys: [...flashcardKeys.afterDeckSuspend, flashcardKeys.decks.detail(deckId)],
     onError: () => toast.error(t('save_failed')),
   });
+
+  const resetProgress = useResetDeckProgress(deckId, currentDeck?.flashcard_count ?? 0);
 
   const deleteDeck = useApiMutation({
     mutationFn: (id: string) => apiDelete(`/api/v1/flashcards/decks/${id}`),
@@ -652,6 +657,9 @@ export function DeckDetailScreen({
               >
                 {currentDeck?.suspended ? t('unsuspend_deck') : t('suspend_deck')}
               </ActionMenuItem>,
+              <ActionMenuItem key="reset" icon={RotateCcw} onSelect={resetProgress.ask}>
+                {resetProgress.label}
+              </ActionMenuItem>,
               <ActionMenuItem
                 key="export"
                 icon={FileDown}
@@ -1040,6 +1048,8 @@ export function DeckDetailScreen({
           />
         </div>
       )}
+
+      <DeleteConfirmDialog {...resetProgress.dialog} />
 
       <ScrollBackToBar
         chevronDirection="up"
