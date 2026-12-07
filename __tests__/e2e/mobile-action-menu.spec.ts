@@ -64,15 +64,23 @@ for (const locale of ['en', 'pl']) {
     await page.goto('/app/flashcards');
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
     await expectReachableMenu(page, [
-      t('AppFlashcardDecksPage.new_deck'),
       t('Common.common_import'),
       t('AppFlashcardDecksPage.select_cards'),
     ]);
+    // The deck create action is the floating button, not a menu entry.
+    await expect(
+      page.getByRole('button', { name: t('AppFlashcardDecksPage.new_deck') }),
+    ).toBeVisible();
 
+    // The deck detail adds a card in one tap, and its header menu carries the
+    // generator below `sm` (the toolbar button owns it on desktop).
     await page.goto(`/app/flashcards/${id}`);
-    await expectReachableMenu(page, [
-      t('AppFlashcardDeckViewPage.new_flashcard'),
-      t('AppFlashcardDeckViewPage.generate'),
-    ]);
+    await expect(
+      page.getByRole('button', { name: t('AppFlashcardDeckViewPage.new_flashcard') }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: t('A11y.more_actions_deck') }).click();
+    await expect(
+      page.getByRole('menuitem', { name: t('AppFlashcardDeckViewPage.generate') }),
+    ).toBeVisible();
   });
 }

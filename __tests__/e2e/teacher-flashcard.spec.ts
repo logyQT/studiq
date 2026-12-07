@@ -164,20 +164,19 @@ test.describe('Teacher Flashcards', () => {
     await expect(page.getByText('Teacher Updated Deck')).toHaveCount(0);
   });
 
-  test('FAB has new deck, import, and select cards items', async ({ page }) => {
+  test('the phone offers a create FAB and the remaining actions in the menu', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/edu/flashcards');
+
+    const fab = page.getByRole('button', { name: t('EduFlashcardDecksPage.new_deck') });
+    await expect(fab).toBeVisible();
 
     await page.getByRole('button', { name: t('A11y.mobile_actions') }).click();
 
     const items = page.getByRole('menuitem');
-    await expect(items).toHaveCount(3);
+    await expect(items).toHaveCount(2);
 
-    const labels = [
-      t('EduFlashcardDecksPage.new_deck'),
-      t('Common.common_import'),
-      t('EduFlashcardDecksPage.select_cards'),
-    ];
+    const labels = [t('Common.common_import'), t('EduFlashcardDecksPage.select_cards')];
     for (const [i, label] of labels.entries()) await expect(items.nth(i)).toHaveText(label);
   });
 });

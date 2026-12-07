@@ -10,7 +10,6 @@ import {
   FileUp,
   FolderOpen,
   Plus,
-  SquarePen,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -200,7 +199,6 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
         </>
       }
       mobileActions={[
-        { icon: SquarePen, label: t('new_deck'), onClick: screen.openCreate },
         { icon: Upload, label: t('common_import'), onClick: () => setImportOpen(true) },
         {
           icon: CheckSquare,
@@ -208,6 +206,7 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
           onClick: () => selection.setIsSelecting(true),
         },
       ]}
+      createAction={{ label: t('new_deck'), onClick: screen.openCreate }}
       renderCard={(deck) => (
         <DeckCard
           deck={deck}

@@ -13,6 +13,7 @@ import {
 import { BulkActionBar } from '@/components/shared/bulk-action-bar';
 import { ContentListToolbar } from '@/components/shared/content-list-toolbar';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
+import { MobileCreateFab } from '@/components/shared/mobile-create-fab';
 import { PageGrid } from '@/components/shared/page-grid';
 import { SelectAllRow } from '@/components/shared/select-all-row';
 import { isRecord, readString } from '@studiq/server/lib/record';
@@ -444,8 +445,10 @@ interface CollectionScreenProps<T extends { id: string }> {
    * bulk operations (the deck suspend/export bar) supply their own.
    */
   bulkActions?: ReactNode;
-  /** Mobile action entries, shown while not selecting. */
+  /** Mobile action entries for the top-right menu, shown while not selecting. */
   mobileActions?: MobileAction[];
+  /** The phone create action: a floating button that runs it in one tap. */
+  createAction?: { label: string; onClick: () => void };
   /** The screen's own dialogs (form, view, import). */
   children?: ReactNode;
 }
@@ -472,6 +475,7 @@ export function CollectionScreen<T extends { id: string }>({
   deleteError,
   bulkActions,
   mobileActions,
+  createAction,
   children,
 }: CollectionScreenProps<T>) {
   const { remove, batchDelete, selection } = screen;
@@ -586,6 +590,10 @@ export function CollectionScreen<T extends { id: string }>({
         cancelText={t('common_cancel')}
         confirmText={t('common_delete')}
       />
+
+      {createAction && !selection.isSelecting && (
+        <MobileCreateFab label={createAction.label} onCreate={createAction.onClick} />
+      )}
 
       <BulkActionBar
         selectedCount={selection.selectedIds.size}
