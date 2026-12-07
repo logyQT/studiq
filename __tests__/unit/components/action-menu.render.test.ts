@@ -80,7 +80,7 @@ describe('action menu render', () => {
   it('renders one destructive Trash2 delete, last and behind a separator', () => {
     const markup = render('en', menu);
 
-    expect(markup.match(/data-variant="destructive"/g)).toHaveLength(1);
+    expect(markup.match(/data-variant="destructive"/g) ?? []).toHaveLength(1);
     expect(markup.indexOf('lucide-trash-2')).toBeGreaterThan(markup.lastIndexOf('<hr'));
     expect(markup.slice(markup.lastIndexOf('<hr'))).not.toContain('Edit');
   });
