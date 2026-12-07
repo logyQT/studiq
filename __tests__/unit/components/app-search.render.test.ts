@@ -112,7 +112,7 @@ const results: SearchResult[] = [
     id: 'card-1',
     title: 'Pareto principle',
     subtitle: '80/20',
-    decks: [{ id: 'deck-1', name: 'Biologia', href: '/app/flashcards/deck-1/card-1' }],
+    decks: [{ id: 'deck-1', name: 'Biologia', href: '/app/flashcards/deck-1' }],
     rank: 1,
   },
   {
@@ -121,8 +121,8 @@ const results: SearchResult[] = [
     title: 'Photosynthesis',
     subtitle: 'Light',
     decks: [
-      { id: 'deck-1', name: 'Biologia', href: '/app/flashcards/deck-1/card-2' },
-      { id: 'deck-2', name: 'Botanika', href: '/app/flashcards/deck-2/card-2' },
+      { id: 'deck-1', name: 'Biologia', href: '/app/flashcards/deck-1' },
+      { id: 'deck-2', name: 'Botanika', href: '/app/flashcards/deck-2' },
     ],
     rank: 2,
   },
@@ -176,7 +176,7 @@ describe('app search palette', () => {
 
     const selected = captured.items.at(-1);
     selected?.onSelect?.();
-    expect(push).toHaveBeenCalledWith('/app/flashcards/deck-2/card-2');
+    expect(push).toHaveBeenCalledWith('/app/flashcards/deck-2');
   });
 
   it('renders the no-results copy in both locales', () => {
