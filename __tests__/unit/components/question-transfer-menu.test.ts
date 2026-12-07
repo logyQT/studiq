@@ -146,7 +146,7 @@ describe('question transfer permission', () => {
     expect(markup).not.toContain('data-slot="dropdown-menu-separator"');
   });
 
-  it('offers only the import item to a caller without question_bank.read', () => {
+  it('offers only the import item to a caller who may not export', () => {
     const markup = render('en', { canExport: false, canImport: true });
 
     expect(markup).toContain('data-slot="dropdown-menu-trigger"');

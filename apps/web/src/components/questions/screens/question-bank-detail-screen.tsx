@@ -95,11 +95,12 @@ export function QuestionBankDetailScreen({
   const canUpdateBank = !!bank && permission('question_bank.update', bankResource);
   const access = bankAccess(!!bank, canUpdateBank);
 
-  // Each transfer item needs the pair its API route checks: the export reads the bank
-  // (`question_bank.read`) and then needs `question_bank.update` for the answer key; the import
-  // needs `question_bank.update` and creates questions (`question.create`). A custom role can
-  // hold one pair and not the other, so the trigger appears when either item would work.
-  const canExport = canUpdateBank && permission('question_bank.read', bankResource);
+  // Each transfer item needs the pair its API route checks. Read is already proven here: the
+  // screen loaded the bank, and the export route refuses an unreadable bank before its staff
+  // check. The export then needs `question_bank.update` for the answer key; the import needs
+  // `question_bank.update` and creates questions (`question.create`). A custom role can hold one
+  // pair and not the other, so the trigger appears when either item would work.
+  const canExport = canUpdateBank;
   const canImport = canUpdateBank && permission('question.create');
 
   // The bank name is the breadcrumb leaf; the raw bank UUID must never render.

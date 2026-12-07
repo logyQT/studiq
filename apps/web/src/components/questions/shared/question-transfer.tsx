@@ -355,7 +355,7 @@ export function QuestionBankTransfer({
   canImport,
 }: {
   bankId: string;
-  /** `question_bank.read` and `question_bank.update` on this bank, as the export checks them. */
+  /** `question_bank.update` on this bank; the loaded bank already proves the export's read. */
   canExport: boolean;
   /** `question_bank.update` and `question.create` on this bank, as the import checks them. */
   canImport: boolean;

@@ -23,9 +23,10 @@ describe('question bank export access (#652, #1803)', () => {
   );
 
   it('gates each item on the permission pair the API checks for it', () => {
-    expect(screen).toContain(
-      "const canExport = canUpdateBank && permission('question_bank.read', bankResource);",
-    );
+    // The screen loaded the bank, so read holds: re-checking it would refuse a role whose
+    // read is wider than its `createdBy` at the same scope, which the API allows.
+    expect(screen).toContain('const canExport = canUpdateBank;');
+    expect(screen).not.toContain("permission('question_bank.read'");
     expect(screen).toContain("const canImport = canUpdateBank && permission('question.create');");
     expect(screen).toContain(
       '<QuestionBankTransfer bankId={bankId} canExport={canExport} canImport={canImport} />',
