@@ -77,6 +77,12 @@ export type StudentStatsResponse = {
   totalQuestionsCreated: number;
   flashcardsPracticed: number;
   flashcardAccuracy: number;
+  /** Decks the caller owns in the active scope; personal means NULL-org only (#1785). */
+  totalDecks: number;
+  /** Cards the caller owns in the active scope; personal means NULL-org only (#1785). */
+  totalFlashcards: number;
+  /** Due review-state rows on a card in the active scope (#1785). */
+  dueToday: number;
   /** Only attempts with a gradable denominator; `total` is that denominator. */
   attemptsOverTime: {
     date: string;

@@ -327,6 +327,21 @@ describe('FlashcardService', () => {
       expect(result.success).toBe(false);
       expect(result.error).toBe('NOT_FOUND');
     });
+
+    it('answers INTERNAL_SERVER when the card read fails (#1805)', async () => {
+      // A fault must not look like an unreadable card: the detail read of a
+      // card that exists answers 5xx, not 404.
+      const failed = chain(null);
+      failed.maybeSingle = vi
+        .fn()
+        .mockResolvedValue({ data: null, error: { code: '08006', message: 'connection failure' } });
+      mock.from.mockReturnValue(failed);
+
+      const result = await service.getById('fc-1', ctx);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('INTERNAL_SERVER');
+    });
   });
 
   describe('update', () => {
