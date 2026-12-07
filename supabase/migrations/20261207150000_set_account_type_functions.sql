@@ -17,9 +17,9 @@
 --
 -- `mode = 'complete'` is the onboarding path: it types only while the row is
 -- untyped, answers `unchanged` for the same value (a retry) and `conflict` for a
--- different one (another tab). `mode = 'change'` is the settings path and is
--- refused while a paid personal plan or an assigned organization seat depends
--- on the current persona.
+-- different one (another tab). `mode = 'change'` is the settings path: it needs
+-- an already typed row and is refused while a paid personal plan or an assigned
+-- organization seat depends on the current persona.
 --
 -- The catalogue has one personal ladder (`free` / `plus` / `pro` / `max`) and no
 -- `audience` column since `20261126170000`, so the "new family's free plan" is
@@ -69,6 +69,11 @@ begin
       end if;
       return 'conflict';
     end if;
+  elsif v_current is null then
+    -- Typing an untyped row is `complete`'s job. `change` has no persona to
+    -- leave, and the complete path's unchanged/conflict rule is the only one
+    -- that can answer a first write.
+    return 'conflict';
   else
     -- A paid personal plan is bought for the current persona, and an
     -- organization seat supplies the person's plan; changing persona under
@@ -84,6 +89,11 @@ begin
       return 'refused';
     end if;
 
+    -- ADR-0016 §4.3 says "under the current persona". `subscription_plans.audience`
+    -- was dropped by 20261126170000, so no column records which persona a seat
+    -- supplies and the check cannot be narrowed to the persona being left.
+    -- Refusing any assigned seat is the stricter, safe superset; narrow it only
+    -- when the seat records the persona it supplies.
     if exists (
       select 1
       from public.org_seat_assignments sa
@@ -257,6 +267,10 @@ begin
   end if;
   if position('org_seat_assignments' in v_apply) = 0 then
     raise exception 'guard: _apply_account_type no longer refuses an assigned seat'
+      using errcode = '23514';
+  end if;
+  if position('for update' in v_apply) = 0 then
+    raise exception 'guard: _apply_account_type no longer locks the profile row'
       using errcode = '23514';
   end if;
 

@@ -85,8 +85,9 @@ export const routeRules: RouteRule[] = [
 
 /**
  * The API surface that is open by design. Nothing here is enforced at runtime —
- * the proxy skips `/api/*` and `withAuth()` decides per handler — so this is the
- * only record of which unauthenticated handlers were intended.
+ * the proxy skips `/api/*` and the route's own `withAuth()` or `withSession()`
+ * decides — so this is the only record of which unauthenticated handlers were
+ * intended.
  *
  * An entry is what exempts a route from
  * `__tests__/unit/proxy/api-auth-inventory.test.ts`, so the entry's width is the

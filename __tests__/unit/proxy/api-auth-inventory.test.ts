@@ -8,9 +8,9 @@
  *
  * These tests replace that prose with something the pre-push hook enforces:
  * a route file outside `PUBLIC_API` must wrap **every** exported HTTP handler in
- * `withAuth()` (a file-wide search passes as soon as one handler is gated),
- * every declaration must still describe a real route, and no route rule may
- * claim an API path (which would be dead code again).
+ * `withAuth()` or `withSession()` (a file-wide search passes as soon as one
+ * handler is gated), every declaration must still describe a real route, and no
+ * route rule may claim an API path (which would be dead code again).
  */
 
 import fs from 'node:fs';
@@ -134,13 +134,26 @@ function isGated(body: string): boolean {
 }
 
 /**
+ * The index at which `body` reads the one-time credential `param`, or -1.
+ *
+ * Both quote styles are matched: a double-quoted `searchParams.get("token")`
+ * is the same open branch as a single-quoted one. A read that never calls
+ * `.get()` (for example `Object.fromEntries(searchParams)`) stays invisible,
+ * so a session route that consumes a query credential is better declared than
+ * left to this detector.
+ */
+function credentialReadIndex(body: string, param: string): number {
+  return body.search(new RegExp(`searchParams\\.get\\(\\s*(['"\`])${param}\\1\\s*\\)`));
+}
+
+/**
  * Whether a handler returns on a one-time credential before its gate runs: the
  * branch is open, and only a declaration can say so.
  */
 function isCredentialBranch(body: string): boolean {
   const gate = gateIndex(body);
   return CREDENTIAL_PARAMS.some((param) => {
-    const read = body.indexOf(`searchParams.get('${param}')`);
+    const read = credentialReadIndex(body, param);
     return read !== -1 && (gate === -1 || read < gate);
   });
 }
@@ -238,7 +251,7 @@ describe('API auth inventory', () => {
           `${branch.urlPath} ${branch.method} is declared but the file exports no ${branch.method}`,
         ];
       }
-      if (!handler.body.includes(`searchParams.get('${branch.param}')`)) {
+      if (credentialReadIndex(handler.body, branch.param) === -1) {
         return [
           `${branch.urlPath} ${branch.method} is declared public on ?${branch.param}= but never reads it`,
         ];
@@ -365,6 +378,19 @@ export async function GET(req: NextRequest) {
 }
 `;
 
+const DOUBLE_QUOTED_CREDENTIAL_BRANCH_ROUTE = `
+import { authedRoute } from '@studiq/server/lib/route-handler';
+
+export async function GET(req: NextRequest) {
+  const { searchParams } = new URL(req.url);
+  const token = searchParams.get("token");
+
+  if (token) return toNextResponse(await invites.preview(token));
+
+  return authedRoute(() => [], (ctx) => invites.list(ctx))(req);
+}
+`;
+
 describe('ungatedHandlers()', () => {
   it('passes a file whose two handlers are both gated', () => {
     expect(ungatedHandlers(GATED_PAIR)).toEqual([]);
@@ -396,6 +422,20 @@ describe('ungatedHandlers()', () => {
         file: 'apps/web/src/app/(backend)/api/v1/organization/invites/preview/route.ts',
         urlPath: '/api/v1/organization/invites/preview',
         source: CREDENTIAL_BRANCH_ROUTE,
+      },
+    ]);
+
+    expect(findings).toEqual([
+      'apps/web/src/app/(backend)/api/v1/organization/invites/preview/route.ts (/api/v1/organization/invites/preview) GET',
+    ]);
+  });
+
+  it('reads a double-quoted credential the same as a single-quoted one', () => {
+    const findings = undeclaredPublicBranches([
+      {
+        file: 'apps/web/src/app/(backend)/api/v1/organization/invites/preview/route.ts',
+        urlPath: '/api/v1/organization/invites/preview',
+        source: DOUBLE_QUOTED_CREDENTIAL_BRANCH_ROUTE,
       },
     ]);
 
