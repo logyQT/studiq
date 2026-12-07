@@ -1,4 +1,5 @@
 import { expect, test } from '#test/e2e/fixtures/tenant';
+import { openGroupRowMenu } from '#test/helpers/group-row-menu';
 
 /**
  * The `lg` switch for the groups list. The seeded tenant's teacher owns `G1`
@@ -32,13 +33,18 @@ test('below lg the list stacks and the whole row opens the group', async ({
   expect(openBox, 'the row is the open target').not.toBeNull();
   expect(openBox!.height, 'the open target is a touch target').toBeGreaterThanOrEqual(44);
 
-  const edit = row.getByRole('button', { name: 'Edit group G1' });
-  await expect(edit).toBeVisible();
-  const editBox = await edit.boundingBox();
-  expect(editBox, 'the edit action is rendered').not.toBeNull();
-  expect(editBox!.height, 'the edit action is a touch target').toBeGreaterThanOrEqual(44);
-  await expect(row.getByRole('button', { name: 'Delete group G1' })).toBeVisible();
-  await expect(row.getByRole('button', { name: 'Report an issue' })).toBeVisible();
+  const trigger = row.getByRole('button', { name: 'More actions: G1' });
+  await expect(trigger).toBeVisible();
+  const triggerBox = await trigger.boundingBox();
+  expect(triggerBox, 'the action trigger is rendered').not.toBeNull();
+  expect(triggerBox!.height, 'the action trigger is a touch target').toBeGreaterThanOrEqual(44);
+
+  const menu = await openGroupRowMenu(row);
+  for (const item of ['Edit', 'Open group', 'Report group', 'Delete']) {
+    await expect(menu.getByRole('menuitem', { name: item })).toBeVisible();
+  }
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
 
   const overflow = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -88,12 +94,12 @@ test('the delete confirmation is one dialog at 390 and at 1440', async ({ page, 
         ? page
             .getByTestId('group-mobile-list')
             .getByRole('listitem')
-            .filter({ has: page.getByRole('button', { name: 'Delete group G1' }) })
+            .filter({ has: page.getByRole('button', { name: 'More actions: G1' }) })
         : page
             .getByRole('row')
-            .filter({ has: page.getByRole('button', { name: 'Delete group G1' }) });
+            .filter({ has: page.getByRole('button', { name: 'More actions: G1' }) });
 
-    await row.getByRole('button', { name: 'Delete group G1' }).click();
+    await (await openGroupRowMenu(row)).getByRole('menuitem', { name: 'Delete' }).click();
 
     const dialog = page.getByRole('dialog');
     await expect(dialog, `one delete confirmation at ${width} px`).toHaveCount(1);

@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
-import { openGroupRowMenu } from '#test/qa/fixtures/group-row-menu';
+import { openGroupRowMenu } from '#test/helpers/group-row-menu';
 
 /**
  * EDU-GRP-03 — a teacher edits and deletes their own group, and cannot touch a

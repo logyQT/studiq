@@ -2,7 +2,7 @@ import { isPermissionCatalogKey, PERMISSIONS, type PermissionScope } from '@stud
 import { expect, test, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
-import { openGroupRowMenu } from '#test/qa/fixtures/group-row-menu';
+import { openGroupRowMenu } from '#test/helpers/group-row-menu';
 
 /**
  * EDU-GRP-05 — an educator without `group.manage` („Brak funkcji group.manage”).

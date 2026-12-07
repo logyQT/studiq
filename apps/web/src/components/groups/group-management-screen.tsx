@@ -254,7 +254,7 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
                     <Badge variant="secondary">{group.memberCount}</Badge>
                   </TableCell>
                   <TableCell className="text-center">{group.teacherCount}</TableCell>
-                  <TableCell className="text-right align-top">
+                  <TableCell className="text-right">
                     <GroupRowMenu
                       group={group}
                       t={t}
