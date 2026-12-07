@@ -261,6 +261,7 @@ describe('FlashcardPracticeService', () => {
     const insertMock = vi.fn().mockReturnValue({ select: practiceSelectMock });
 
     mock.from.mockImplementation((table: string) => {
+      if (table === 'flashcards') return chain({ data: { id: 'fc-1' }, error: null });
       if (table === 'flashcard_practice') return { insert: insertMock };
       if (table === 'flashcard_review_state')
         return { select: getStateSelectMock, upsert: upsertMock };
@@ -392,7 +393,10 @@ describe('FlashcardPracticeService', () => {
       const practiceSelectMock = vi.fn().mockReturnValue({ single: practiceSingleMock });
       const insertMock = vi.fn().mockReturnValue({ select: practiceSelectMock });
 
-      mock.from.mockReturnValue({ insert: insertMock });
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'flashcards') return chain({ data: { id: 'fc-1' }, error: null });
+        return { insert: insertMock };
+      });
 
       const result = await service.log('fc-1', true, ctx);
 
@@ -519,6 +523,7 @@ describe('FlashcardPracticeService', () => {
       const lookupChain = chain({ data: existingState, error: null });
 
       mock.from.mockImplementation((table: string) => {
+        if (table === 'flashcards') return chain({ data: { id: 'fc-1' }, error: null });
         if (table === 'flashcard_practice')
           return {
             insert: vi.fn().mockReturnValue({
@@ -554,6 +559,19 @@ describe('FlashcardPracticeService', () => {
       expect(payload.interval_days).toBeGreaterThanOrEqual(6);
     });
 
+    it('refuses a card outside the active scope without writing (#1785)', async () => {
+      mock.from.mockImplementation((table: string) =>
+        table === 'flashcards' ? chain({ data: null, error: null }) : chain(),
+      );
+
+      const result = await service.log('fc-org', true, ctx);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('NOT_FOUND');
+      expect(mock.from).toHaveBeenCalledTimes(1);
+      expect(mock.from).toHaveBeenCalledWith('flashcards');
+    });
+
     it('writes nothing in cram mode (#617)', async () => {
       const result = await service.log(
         'fc-1',
@@ -568,6 +586,44 @@ describe('FlashcardPracticeService', () => {
       expect(result.success).toBe(true);
       expect(result.data).toEqual({ practice: null, reviewState: null });
       expect(mock.from).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getStatsForFlashcard (#1785)', () => {
+    it('refuses a card outside the active scope', async () => {
+      mock.from.mockImplementation((table: string) =>
+        table === 'flashcards' ? chain({ data: null, error: null }) : chain(),
+      );
+
+      const result = await service.getStatsForFlashcard('fc-org', ctx);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('NOT_FOUND');
+      expect(mock.from).not.toHaveBeenCalledWith('flashcard_practice');
+    });
+
+    it('answers the per-card state for a card the caller can read', async () => {
+      const practiceRows = [
+        { was_correct: true, response_time_ms: 1000, practiced_at: '2024-01-01' },
+        { was_correct: false, response_time_ms: 2000, practiced_at: '2024-01-02' },
+      ];
+      const state = { user_id: ctx.userId, flashcard_id: 'fc-1', repetitions: 1 };
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'flashcards') return chain({ data: { id: 'fc-1' }, error: null });
+        if (table === 'flashcard_practice') return chain({ data: practiceRows, error: null });
+        if (table === 'flashcard_review_state') return chain({ data: state, error: null });
+        return chain();
+      });
+
+      const result = await service.getStatsForFlashcard('fc-1', ctx);
+
+      expect(expectSuccess(result)).toEqual({
+        totalAttempts: 2,
+        correctRate: 50,
+        averageResponseTimeMs: 1500,
+        mistakeCount: 1,
+        reviewState: state,
+      });
     });
   });
 

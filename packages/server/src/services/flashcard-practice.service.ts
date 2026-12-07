@@ -3,10 +3,10 @@ import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { warn } from '@studiq/server/lib/log';
 import { accessibleFilter, buildQueryFilter, Permission } from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
-import { pickDefined } from '@studiq/server/lib/query-list';
+import { pickDefined, applyAccessFilter } from '@studiq/server/lib/query-list';
 import { idChunks } from '@studiq/server/lib/id-chunks';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
-import { type ServiceResult, success } from '@studiq/server/lib/service-result';
+import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import {
@@ -173,6 +173,11 @@ export class FlashcardPracticeService {
     // completeSession() (flashcard_study_sessions.mode = 'cram').
     if (mode === 'cram') return success({ practice: null, reviewState: null });
 
+    // The practice row and the echoed payload name the card, so the card has to
+    // be readable in the active scope: the personal scope accepts no org card
+    // (#1785).
+    if (!(await this.cardIsReadable(flashcardId, ctx))) return failure('NOT_FOUND');
+
     const supabase = await this.clientFactory();
 
     const { data: practice, error } = await supabase
@@ -242,6 +247,23 @@ export class FlashcardPracticeService {
     }
 
     return success({ success: true, results });
+  }
+
+  /**
+   * A per-card practice read or write answers only for a card the caller can
+   * read in the active scope. The personal scope has no org card, so an id from
+   * another scope answers `NOT_FOUND` rather than serving its state (#1785).
+   */
+  private async cardIsReadable(flashcardId: string, ctx: RequestContext): Promise<boolean> {
+    const supabase = await this.clientFactory();
+    const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
+    if (isImpossibleFilter(filter)) return false;
+
+    const { data } = await applyAccessFilter(
+      supabase.from('flashcards').select('id').eq('id', flashcardId),
+      filter,
+    ).maybeSingle();
+    return data !== null;
   }
 
   private async getReviewState(
@@ -745,6 +767,10 @@ export class FlashcardPracticeService {
     flashcardId: string,
     ctx: RequestContext,
   ): Promise<ServiceResult<unknown>> {
+    // The answer names the card in `reviewState`, so it must be a card the caller
+    // can read in the active scope (#1785).
+    if (!(await this.cardIsReadable(flashcardId, ctx))) return failure('NOT_FOUND');
+
     const supabase = await this.clientFactory();
 
     const { data: attempts, error } = await supabase

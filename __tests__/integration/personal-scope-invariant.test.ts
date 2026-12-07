@@ -58,6 +58,9 @@ import { GET as practicePrepare } from '@/app/(backend)/api/v1/flashcards/practi
 import { GET as practiceReview } from '@/app/(backend)/api/v1/flashcards/practice/review/route';
 import { GET as practiceSettings } from '@/app/(backend)/api/v1/flashcards/practice/settings/route';
 import { GET as practiceStats } from '@/app/(backend)/api/v1/flashcards/practice/stats/route';
+import { GET as cardPracticeStats } from '@/app/(backend)/api/v1/flashcards/[id]/practice/stats/route';
+import { POST as logCardPractice } from '@/app/(backend)/api/v1/flashcards/[id]/practice/route';
+import { GET as getStudentStats } from '@/app/(backend)/api/v1/stats/student/route';
 
 /**
  * #1711 — the personal-scope invariant, discovered surface by surface.
@@ -95,6 +98,14 @@ interface Observed {
 interface Envelope<T> {
   success: boolean;
   data: T;
+}
+
+/** The content counts `GET /stats/student` answers; the modal fields stay unread. */
+interface StudentStatsCounts {
+  totalDecks: number;
+  totalFlashcards: number;
+  totalQuestionsCreated: number;
+  dueToday: number;
 }
 
 type DetailHandler = (
@@ -148,9 +159,10 @@ async function call(
   handler: (req: Parameters<typeof getDeck>[0]) => Promise<Response>,
   url: string,
   init?: RequestInit,
+  cookies: Record<string, string> = PERSONAL_COOKIES,
 ): Promise<Observed> {
   EXERCISED_ROUTES.add(inventoryRoute(url));
-  const res = await handler(createNextRequest(url, init ?? { method: 'GET' }, PERSONAL_COOKIES));
+  const res = await handler(createNextRequest(url, init ?? { method: 'GET' }, cookies));
   return { status: res.status, body: await res.text() };
 }
 
@@ -188,6 +200,8 @@ const CONTENT_AREAS = new Set(['flashcards', 'questions', 'topics', 'search', 'q
 const INVENTORY_ROUTES = new Set([
   'flashcards',
   'flashcards/[id]',
+  'flashcards/[id]/practice',
+  'flashcards/[id]/practice/stats',
   'flashcards/decks',
   'flashcards/decks/[id]',
   'flashcards/practice/cards-stats',
@@ -205,6 +219,7 @@ const INVENTORY_ROUTES = new Set([
   'questions/banks/[id]/export',
   'search',
   'quiz/new',
+  'stats/student',
   'stats/student/overview',
   'topics',
   'topics/[id]',
@@ -217,14 +232,6 @@ const INVENTORY_ROUTES = new Set([
 const EXEMPT: Record<string, { reason: string; issue: string }> = {
   'flashcards/[id]/copy': {
     reason: 'copies one card inside the caller scope; covered by card read and create',
-    issue: '#1711',
-  },
-  'flashcards/[id]/practice': {
-    reason: 'per-card practice state; names no content row',
-    issue: '#1711',
-  },
-  'flashcards/[id]/practice/stats': {
-    reason: 'per-card practice state; names no content row',
     issue: '#1711',
   },
   'flashcards/batch/[action]': {
@@ -307,13 +314,12 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
     reason: 'attempt and session counts only; names no content row',
     issue: '#1711',
   },
-  'stats/student': {
-    reason: 'attempt aggregates only; names no content row',
-    issue: '#1711',
-  },
   'stats/student/insights': {
-    reason: 'attempt aggregates only; names no content row',
-    issue: '#1711',
+    // The counts are the caller's own answers and reviews, but the mastery block
+    // names a topic and counts its cross-scope reviews. The topic link is #1777;
+    // no card, deck or question row appears in this answer.
+    reason: 'own attempt and review aggregates, plus per-topic names owned by #1777',
+    issue: '#1777',
   },
   'stats/teacher': {
     reason: 'teacher-only org aggregate',
@@ -345,7 +351,7 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
   },
 };
 
-const EXPECTED_EXEMPTIONS = 32;
+const EXPECTED_EXEMPTIONS = 29;
 
 type ContentTable = 'flashcard_decks' | 'flashcards' | 'question_banks' | 'questions' | 'topics';
 
@@ -922,6 +928,132 @@ describe('personal scope invariant (#1711)', () => {
         `practice settings: new cards must count only the personal row (1), got ${body.data.totalNewCards}`,
       )
       .toBe(1);
+  });
+
+  it('personal scope — student stats — content counts exclude the org rows', async () => {
+    const personal = await call(getStudentStats, `${BASE_URL}/api/v1/stats/student`);
+    expect(personal.status, 'student stats personal status').toBe(200);
+    const counts = asJson<Envelope<StudentStatsCounts>>(JSON.parse(personal.body)).data;
+    // One personal deck, two personal cards (the fixture seeds a due card and a
+    // new card), one personal question and one due review state per scope.
+    expect
+      .soft(
+        counts.totalDecks,
+        `student stats: decks must count only the personal deck, got ${counts.totalDecks}`,
+      )
+      .toBe(1);
+    expect
+      .soft(
+        counts.totalFlashcards,
+        `student stats: cards must count only the personal cards, got ${counts.totalFlashcards}`,
+      )
+      .toBe(2);
+    expect
+      .soft(
+        counts.totalQuestionsCreated,
+        `student stats: questions must count only the personal question, got ${counts.totalQuestionsCreated}`,
+      )
+      .toBe(1);
+    expect
+      .soft(
+        counts.dueToday,
+        `student stats: due must count only the personal card, got ${counts.dueToday}`,
+      )
+      .toBe(1);
+    expect(personal.body.includes(fixture.org.deckId), 'student stats leaked the org deck id').toBe(
+      false,
+    );
+    expect(personal.body.includes(fixture.org.cardId), 'student stats leaked the org card id').toBe(
+      false,
+    );
+    expect(
+      personal.body.includes(fixture.org.questionId),
+      'student stats leaked the org question id',
+    ).toBe(false);
+
+    const org = await call(getStudentStats, `${BASE_URL}/api/v1/stats/student`, undefined, {
+      active_org_id: fixture.orgId,
+    });
+    expect(org.status, 'student stats org status').toBe(200);
+    const orgCounts = asJson<Envelope<StudentStatsCounts>>(JSON.parse(org.body)).data;
+    // The org answer keeps its current values: org content counts, and the due
+    // count still reads the caller's review states without an org partition.
+    expect(orgCounts.totalDecks, 'org scope: decks').toBe(1);
+    expect(orgCounts.totalFlashcards, 'org scope: cards').toBe(2);
+    expect(orgCounts.totalQuestionsCreated, 'org scope: questions').toBe(1);
+    expect(orgCounts.dueToday, 'org scope: due reviews').toBe(2);
+  });
+
+  it('personal scope — card practice stats — exclude+include', async () => {
+    const personal = await call(
+      detail(cardPracticeStats, fixture.personal.cardId),
+      `${BASE_URL}/api/v1/flashcards/${fixture.personal.cardId}/practice/stats`,
+    );
+    const org = await call(
+      detail(cardPracticeStats, fixture.org.cardId),
+      `${BASE_URL}/api/v1/flashcards/${fixture.org.cardId}/practice/stats`,
+    );
+    const orgScope = await call(
+      detail(cardPracticeStats, fixture.org.cardId),
+      `${BASE_URL}/api/v1/flashcards/${fixture.org.cardId}/practice/stats`,
+      undefined,
+      { active_org_id: fixture.orgId },
+    );
+    expect(personal.status, 'card practice stats personal status').toBe(200);
+    expect(
+      personal.body.includes(fixture.personal.cardId),
+      'card practice stats is missing the personal card',
+    ).toBe(true);
+    expect([403, 404], 'card practice stats must refuse the org card').toContain(org.status);
+    expect(
+      org.body.includes(fixture.org.cardId),
+      'card practice stats leaked the org card id',
+    ).toBe(false);
+    expect(orgScope.status, 'the org scope must still serve its own card').toBe(200);
+  });
+
+  it('personal scope — card practice log — exclude+include', async () => {
+    const before = await service
+      .from('flashcard_practice')
+      .select('*', { count: 'exact', head: true })
+      .eq('user_id', memberUser.id)
+      .eq('flashcard_id', fixture.org.cardId);
+
+    const org = await call(
+      detail(logCardPractice, fixture.org.cardId),
+      `${BASE_URL}/api/v1/flashcards/${fixture.org.cardId}/practice`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wasCorrect: true }),
+      },
+    );
+    const after = await service
+      .from('flashcard_practice')
+      .select('*', { count: 'exact', head: true })
+      .eq('user_id', memberUser.id)
+      .eq('flashcard_id', fixture.org.cardId);
+
+    expect([403, 404], 'card practice log must refuse the org card').toContain(org.status);
+    expect(org.body.includes(fixture.org.cardId), 'card practice log leaked the org card id').toBe(
+      false,
+    );
+    expect(after.count, 'a refused log must write no practice row').toBe(before.count);
+
+    const personal = await call(
+      detail(logCardPractice, fixture.personal.cardId),
+      `${BASE_URL}/api/v1/flashcards/${fixture.personal.cardId}/practice`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wasCorrect: true }),
+      },
+    );
+    expect(personal.status, 'card practice log personal status').toBe(201);
+    expect(
+      personal.body.includes(fixture.personal.cardId),
+      'card practice log is missing the personal card',
+    ).toBe(true);
   });
 
   // ── edit: create ────────────────────────────────────────────────────────
