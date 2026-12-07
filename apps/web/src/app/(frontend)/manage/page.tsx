@@ -14,6 +14,7 @@ import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgs } from '@/hooks/use-orgs';
+import { ORG_MEMBERS_URL } from '@/lib/nav-prefetch';
 import { organizationKeys } from '@/lib/query-keys';
 
 interface Member {
@@ -36,7 +37,7 @@ export default function ManageOverviewPage() {
   // one-shot fetch did.
   const { data: members = [], isPending } = useApiQuery<Member[]>({
     queryKey: organizationKeys.members(activeOrg?.id),
-    url: '/api/v1/organization/members',
+    url: ORG_MEMBERS_URL,
     enabled: !!activeOrg?.id,
     staleTime: 0,
   });

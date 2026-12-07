@@ -12,6 +12,7 @@ import {
   resolveStoredScope,
 } from '@studiq/authz';
 import { AppError } from '@studiq/server/lib/errors';
+import { sameOrgId } from '@studiq/server/lib/org-id';
 import { createClient } from '@studiq/server/lib/supabase/server';
 
 export type { PermissionKey, PermissionScope, ResourceAccess };
@@ -92,6 +93,7 @@ export type QueryFilter = {
   _useRpc?: true;
   or?: string;
   organization_id?: string;
+  organization_id_null?: true;
   created_by?: string;
 };
 
@@ -115,7 +117,7 @@ export function buildQueryFilter(
     case 'own':
       return ctx.activeOrgId
         ? { created_by: ctx.userId, organization_id: ctx.activeOrgId }
-        : { created_by: ctx.userId };
+        : { created_by: ctx.userId, organization_id_null: true };
     default:
       return { _impossible: true };
   }
@@ -157,9 +159,14 @@ export async function can(
 
   switch (scope) {
     case 'organization':
-      return ctx.activeOrgId != null && resource.organization_id === ctx.activeOrgId;
+      return ctx.activeOrgId != null && sameOrgId(resource.organization_id, ctx.activeOrgId);
     case 'own':
-      return resource.created_by === ctx.userId;
+      return (
+        resource.created_by === ctx.userId &&
+        (ctx.activeOrgId == null
+          ? resource.organization_id == null
+          : sameOrgId(resource.organization_id, ctx.activeOrgId))
+      );
     case 'group': {
       if (resource.created_by === ctx.userId) return true;
       if (ctx.groupIds.length === 0) return false;
@@ -347,7 +354,7 @@ export function canGroup(
   permission: string,
   group: { id: string; organization_id: string; created_by?: string | null },
 ): boolean {
-  return group.organization_id === ctx.activeOrgId
+  return sameOrgId(group.organization_id, ctx.activeOrgId)
     ? resolveGroupScope(ctx, permission, group.id, { created_by: group.created_by ?? null })
     : false;
 }
@@ -373,6 +380,7 @@ interface AccessibleFilterResult {
   _impossible?: true;
   or?: string;
   organization_id?: string;
+  organization_id_null?: true;
   created_by?: string;
 }
 
@@ -464,7 +472,7 @@ export async function accessibleFilter(
     case 'own':
       return ctx.activeOrgId
         ? { created_by: ctx.userId, organization_id: ctx.activeOrgId }
-        : { created_by: ctx.userId };
+        : { created_by: ctx.userId, organization_id_null: true };
     case 'group': {
       if (!ctx.activeOrgId) return { _impossible: true };
       if (ctx.groupIds.length === 0) {

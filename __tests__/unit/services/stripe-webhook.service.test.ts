@@ -1427,6 +1427,61 @@ describe('StripeWebhookService', () => {
       expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
     });
 
+    it('records the payment when a concurrent writer owns the mirror', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValue(
+        success(makeMirror()),
+      );
+      vi.mocked(harness.repository.upsertSubscription).mockResolvedValue(
+        success({ outcome: 'conflict', generation: null }),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValue(makeSubscription());
+      const first = makeEvent('invoice.paid', makeInvoice({ id: 'in_conflict' }), {
+        created: 1_700_000_800,
+      });
+      const replay = makeEvent('invoice.paid', makeInvoice({ id: 'in_conflict' }), {
+        created: 1_700_000_801,
+      });
+
+      const result = await sign(harness, first);
+      const replayResult = await sign(harness, replay);
+
+      // The subscription event owns the mirror, but the money is collected, so
+      // the delivery succeeds and the history row exists exactly once.
+      expect(result).toEqual({ success: true, data: { received: true } });
+      expect(replayResult).toEqual({ success: true, data: { received: true } });
+      expect(harness.repository.finishEvent).toHaveBeenCalledWith(
+        first.id,
+        CLAIM_TOKEN,
+        'processed',
+      );
+      expect(harness.repository.payments).toHaveLength(1);
+      expect(harness.repository.payments[0]?.stripeInvoiceId).toBe('in_conflict');
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('retries the delivery when the mirror write fails for another reason', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValue(
+        success(makeMirror()),
+      );
+      vi.mocked(harness.repository.upsertSubscription).mockResolvedValueOnce(
+        failure('INTERNAL_SERVER'),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValue(makeSubscription());
+      const event = makeEvent('invoice.paid', makeInvoice({ id: 'in_mirror_failed' }), {
+        created: 1_700_000_802,
+      });
+
+      const result = await sign(harness, event);
+
+      // Only the generation conflict is the invoice's to absorb; a dead
+      // repository still fails the delivery so Stripe retries it.
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+      expect(harness.repository.payments).toHaveLength(0);
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
     it('attributes an organization invoice to the recorded purchaser', async () => {
       const harness = createHarness();
       vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValue(

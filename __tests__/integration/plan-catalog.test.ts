@@ -63,7 +63,7 @@ const MATRIX: Record<string, PlanMatrixEntry> = {
       max_decks: 10,
       max_question_banks: 5,
       max_quiz_attempts_per_day: 10,
-      max_ai_tokens_per_day: 0,
+      max_ai_tokens_per_month: 0,
     },
   },
   plus: {
@@ -77,7 +77,7 @@ const MATRIX: Record<string, PlanMatrixEntry> = {
       max_decks: 100,
       max_question_banks: 50,
       max_quiz_attempts_per_day: 50,
-      max_ai_tokens_per_day: 100000,
+      max_ai_tokens_per_month: 3_000_000,
     },
   },
   pro: {
@@ -91,7 +91,7 @@ const MATRIX: Record<string, PlanMatrixEntry> = {
       max_decks: 500,
       max_question_banks: 200,
       max_quiz_attempts_per_day: 100,
-      max_ai_tokens_per_day: 250000,
+      max_ai_tokens_per_month: 7_500_000,
     },
   },
   max: {
@@ -105,7 +105,7 @@ const MATRIX: Record<string, PlanMatrixEntry> = {
       max_decks: 2000,
       max_question_banks: 1000,
       max_quiz_attempts_per_day: 200,
-      max_ai_tokens_per_day: 500000,
+      max_ai_tokens_per_month: 15_000_000,
     },
   },
   launch: {
@@ -173,21 +173,21 @@ const MATRIX: Record<string, PlanMatrixEntry> = {
     price: 1999,
     channels: ['seat_pool'],
     entitlements: ['ai.chat'],
-    limits: { max_ai_tokens_per_day: 100000 },
+    limits: { max_ai_tokens_per_month: 3_000_000 },
   },
   ai_pro: {
     scope: 'personal',
     price: 3999,
     channels: ['seat_pool'],
     entitlements: ['ai.chat'],
-    limits: { max_ai_tokens_per_day: 300000 },
+    limits: { max_ai_tokens_per_month: 9_000_000 },
   },
   ai_max: {
     scope: 'personal',
     price: 7999,
     channels: ['seat_pool'],
     entitlements: ['ai.chat'],
-    limits: { max_ai_tokens_per_day: 1000000 },
+    limits: { max_ai_tokens_per_month: 30_000_000 },
   },
 };
 
@@ -359,6 +359,38 @@ async function ensureUnlistedRuntimePlan(tx: postgres.ISql): Promise<string> {
     [RUNTIME_PLAN_KEY],
   );
   return RUNTIME_PLAN_KEY;
+}
+
+/**
+ * The catalogue files below predate #1721, when the AI quota key was
+ * `max_ai_tokens_per_day`. They replay on the current schema inside a
+ * rolled-back transaction, so the retired key is restored for the replay and the
+ * monthly rename applied after it — the same chain the real migrations ran, in
+ * the same order. Without this the replay would stop on the FK instead of
+ * reaching the assertion it exists for.
+ */
+async function restoreRetiredDailyKey(tx: postgres.ISql): Promise<void> {
+  await tx.unsafe(
+    `insert into public.limit_catalog (key, scope)
+     values ('max_ai_tokens_per_day', 'user')
+     on conflict (key) do nothing`,
+  );
+}
+
+/** The rename #1721 applies to the catalogue, replayed for a pre-#1721 file. */
+async function applyMonthlyRename(tx: postgres.ISql): Promise<void> {
+  await tx.unsafe(
+    `update public.plan_limits
+     set limit_key = 'max_ai_tokens_per_month',
+         limit_value = case when limit_value = -1 then -1 else limit_value * 30 end
+     where limit_key = 'max_ai_tokens_per_day'`,
+  );
+  await tx.unsafe(
+    `update public.entitlement_catalog
+     set quota_limit_key = 'max_ai_tokens_per_month'
+     where quota_limit_key = 'max_ai_tokens_per_day'`,
+  );
+  await tx.unsafe(`delete from public.limit_catalog where key = 'max_ai_tokens_per_day'`);
 }
 
 /** The same plan, pinned to an organization, which is how B3 supports it. */
@@ -585,6 +617,7 @@ describe('plan catalogue is migration-owned (#1494)', () => {
         // `on delete restrict` refuses that delete with `23503`. That refusal
         // is the protection, not a failure.
         const runtimeKey = await ensurePinnedRuntimePlan(tx);
+        await restoreRetiredDailyKey(tx);
         await tx.unsafe('savepoint pinned_replay');
         pinnedRuntimeRefusal = await refusal(() => tx.unsafe(broken));
         await tx.unsafe('rollback to savepoint pinned_replay');
@@ -598,6 +631,10 @@ describe('plan catalogue is migration-owned (#1494)', () => {
         await tx.unsafe('savepoint unpinned_replay');
         sweptRefusal = await refusal(() => tx.unsafe(broken));
         await tx.unsafe('rollback to savepoint unpinned_replay');
+        // Both replays rolled back the catalogue they wrote; restore the row
+        // the renamed catalogue owns, then make the transaction throw.
+        await restoreRetiredDailyKey(tx);
+        await applyMonthlyRename(tx);
 
         throw rollback;
       });
@@ -649,7 +686,7 @@ describe('plan catalogue is migration-owned (#1494)', () => {
   it('no organization plan carries an AI quota (AI is an organization licence in #1511)', () => {
     for (const [key, expected] of Object.entries(MATRIX)) {
       if (expected.scope !== 'organization') continue;
-      expect(limitsFor(key), key).not.toHaveProperty('max_ai_tokens_per_day');
+      expect(limitsFor(key), key).not.toHaveProperty('max_ai_tokens_per_month');
     }
   });
 
@@ -690,8 +727,10 @@ describe('plan catalogue is migration-owned (#1494)', () => {
 
         // The owning file deletes no plan row, so a runtime contract plan
         // survives it. Applied twice, the matrix is unchanged.
+        await restoreRetiredDailyKey(tx);
         await tx.unsafe(migrationSql);
         await tx.unsafe(migrationSql);
+        await applyMonthlyRename(tx);
 
         // The migration writes the catalogue, not a customer's subscription.
         expect(await appliedKey(tx), 'the mirror row is left alone').toBe('hub');

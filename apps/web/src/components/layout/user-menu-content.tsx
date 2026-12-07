@@ -19,6 +19,7 @@ import { PANEL_ROW, PANEL_ROW_ARROW, PANEL_ROW_ICON } from '@/components/layout/
 import { useAuth } from '@/components/providers/AuthProvider';
 import { LanguageMenuRow } from '@/components/shared/language-switcher/language-menu-row';
 import { ThemeSwitch } from '@/components/shared/theme-switch/theme-switch';
+import { useAccountName } from '@/hooks/use-account-name';
 import { usePermissions } from '@/hooks/use-permissions';
 import { resolveDashboardArea } from '@/lib/dashboard-home';
 import { OPEN_NOTIFICATIONS_EVENT } from '@/lib/notifications';
@@ -28,10 +29,7 @@ import { cn } from '@/lib/utils';
 export function UserMenuHeader({ variant = 'menu' }: { variant?: 'menu' | 'panel' }) {
   const { user } = useAuth();
   const t = useTranslations('DashboardLayout');
-  // `user_metadata` is an untyped Supabase map; `name` must be narrowed.
-  const rawName: unknown = user?.user_metadata.name;
-  const storedName = typeof rawName === 'string' ? rawName : '';
-  const userName = storedName || user?.email?.split('@')[0] || t('default_user');
+  const userName = useAccountName(t('default_user'));
 
   if (variant === 'panel') {
     // The identity block adopts the row metrics — 72px band, 16px inset,

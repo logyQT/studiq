@@ -13,13 +13,18 @@ import {
   UserAvatar,
 } from '@studiq/ui';
 import { Loader2, Lock, Mail, PenLine, User } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '@/components/providers/AuthProvider';
+import { useAccountProfileName } from '@/hooks/use-account-name';
 import { useOrgs } from '@/hooks/use-orgs';
+import { resolveAccountName } from '@/lib/account-name';
 import { ApiError, apiPost, apiPut, getFieldErrorCode, getFieldErrorCodes } from '@/lib/api';
 import { formatDate } from '@/lib/datetime';
+import { invalidateAfterWrite } from '@/lib/query-cache';
+import { accountKeys } from '@/lib/query-keys';
 import { PageHeading } from '@/components/shared/page-heading';
 
 export function AccountPageContent() {
@@ -28,13 +33,18 @@ export function AccountPageContent() {
   const locale = useLocale();
   const { user, refresh } = useAuth();
   const { activeOrg } = useOrgs();
+  const queryClient = useQueryClient();
+  const profileName = useAccountProfileName();
+  // `user_metadata` is an untyped Supabase map; `name` must be narrowed.
+  const metadataName =
+    typeof user?.user_metadata.name === 'string' ? user.user_metadata.name : undefined;
+  // The stored name is `profiles.full_name`; the sign-up metadata is the
+  // fallback while the read is pending and for a row that predates the backfill.
+  const storedName = profileName ?? metadataName;
 
   // `null` until the user edits, so the field follows the stored name as it loads (hard reload)
   // without overwriting what has been typed.
   const [draftName, setDraftName] = useState<string | null>(null);
-  // `user_metadata` is an untyped Supabase map; `name` must be narrowed.
-  const rawStoredName: unknown = user?.user_metadata.name;
-  const storedName = typeof rawStoredName === 'string' ? rawStoredName : undefined;
   const name = draftName ?? storedName ?? '';
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -42,7 +52,7 @@ export function AccountPageContent() {
   const [isSavingName, setIsSavingName] = useState(false);
   const [isSavingPassword, setIsSavingPassword] = useState(false);
 
-  const userName = storedName || user?.email?.split('@')[0] || '';
+  const userName = resolveAccountName({ profileName, metadataName, email: user?.email });
   // `account_type` is part of the untyped Supabase map too; only a string is renderable.
   const rawRole: unknown = activeOrg?.orgRoleName ?? user?.app_metadata.account_type;
   const role = typeof rawRole === 'string' ? rawRole : '';
@@ -53,8 +63,10 @@ export function AccountPageContent() {
     setIsSavingName(true);
     try {
       await apiPut('/api/v1/auth/profile', { name: name.trim() });
+      // The save writes the profile row first; refetch it and the session's
+      // metadata so every surface shows the same name without a reload.
+      await Promise.all([refresh(), invalidateAfterWrite(queryClient, accountKeys.profile)]);
       toast.success(t('name_saved'));
-      await refresh();
       setDraftName(null);
     } catch (err) {
       const validationCode = getFieldErrorCode(err, 'name');

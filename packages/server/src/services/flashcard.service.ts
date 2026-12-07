@@ -559,9 +559,11 @@ export class FlashcardService {
   /**
    * One readable card in the list projection. The RBAC scope decides
    * visibility, so a card the caller may not read is indistinguishable from a
-   * missing one.
+   * missing one. This is the readability predicate every per-card practice read
+   * and write shares (#1785): the practice service asks this instead of
+   * repeating the query.
    */
-  private async loadVisible(id: string, ctx: RequestContext): Promise<FlashcardListRow | null> {
+  async loadVisible(id: string, ctx: RequestContext): Promise<FlashcardListRow | null> {
     const supabase = await this.clientFactory();
 
     const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');

@@ -1,6 +1,14 @@
 import type { DailyActivityItem, TeacherStatsResponse } from '@studiq/server/models/stats.model';
 
 /**
+ * Window of the per-group results on the teacher dashboard, and the page size of
+ * its activity feed. The sidebar warm-up (`@/lib/nav-prefetch`) reads the same
+ * pair, so the prefetched entry is the key the destination page observes.
+ */
+export const TEACHER_RESULT_DAYS = 30;
+export const TEACHER_FEED_LIMIT = 10;
+
+/**
  * „Powtórki w tym tygodniu” / „Poprawne” are a fixed last-7-days metric: the
  * 7 dni / 30 dni / 1 rok switch only recalcs the chart (#383). Keep this window
  * in sync with the server's rolling `range=7d` boundary in

@@ -6,7 +6,7 @@ export const SORTED_LIMIT_KEYS = [
   'max_questions',
   'max_question_banks',
   'max_quiz_attempts_per_day',
-  'max_ai_tokens_per_day',
+  'max_ai_tokens_per_month',
   'max_students',
   'max_groups',
 ];

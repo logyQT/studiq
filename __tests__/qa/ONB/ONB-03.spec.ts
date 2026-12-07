@@ -132,9 +132,9 @@ let invite: Invite;
 async function currentOrgs(page: Page): Promise<OrgMembership[]> {
   const response = await page.request.get('/api/v1/me/orgs');
   expect(response.status(), 'GET /api/v1/me/orgs').toBe(200);
-  const body = await json<{ success: boolean; data: OrgMembership[] }>(response);
+  const body = await json<{ success: boolean; data: { orgs: OrgMembership[] } }>(response);
   expect(body.success).toBe(true);
-  return body.data;
+  return body.data.orgs;
 }
 
 test.beforeEach(resolveCaseAccounts);
@@ -221,7 +221,9 @@ test.describe('@case:ONB-03 @area:ONB @prio:P2 join an organization by invite co
 
     // Accepted: the teacher dashboard, with the org in the switcher.
     await expect(page).toHaveURL(/\/edu$/);
-    const switcher = page.locator('[data-slot="sidebar-header"] [data-sidebar="menu-button"]');
+    const switcher = page.locator(
+      '[data-slot="sidebar-header"] button[data-sidebar="menu-button"]',
+    );
     await expect(switcher).toContainText(ORG.name);
     await expect(switcher).toContainText('Teacher');
 

@@ -62,9 +62,9 @@ async function orgsOf(
   const res = await page.request.get('/api/v1/me/orgs');
   expect(res.ok(), 'GET /api/v1/me/orgs').toBe(true);
   const body = await json<{
-    data?: Array<{ id: string; name: string; orgRoleName: string; isActive: boolean }>;
+    data?: { orgs?: Array<{ id: string; name: string; orgRoleName: string; isActive: boolean }> };
   }>(res);
-  return body.data ?? [];
+  return body.data?.orgs ?? [];
 }
 
 test.describe('ONB-08 — invitation link registration', () => {

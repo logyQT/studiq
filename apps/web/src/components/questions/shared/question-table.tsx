@@ -23,6 +23,7 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Layers,
   Pencil,
   Search,
@@ -59,11 +60,17 @@ interface QuestionTableProps {
   onSortChange: (sortBy: string, sortOrder: string) => void;
   onEdit: (question: Question) => void;
   onDelete: (id: string) => void;
+  /** Makes a copy in the same bank and opens it in the editor (#1357). */
+  onDuplicate?: (question: Question) => void;
+  /** A copy is in flight: the copy buttons wait, so one click makes one copy. */
+  duplicating?: boolean;
   /** Opens the study sheet; absent where studying is not offered. */
   onStudy?: (question: Question) => void;
   onCreateFlashcard?: (question: Question) => void;
   canUpdate: (question: Question) => boolean;
   canDelete: (question: Question) => boolean;
+  /** Whether the copy button is offered: the rule of the answer key, which the copy carries. */
+  canDuplicate?: (question: Question) => boolean;
   /** Additionally offer the report action; it never replaces the authoring actions. */
   showReportButton?: boolean;
   /** Replaces the default empty state, e.g. when the viewer cannot add questions. */
@@ -113,10 +120,13 @@ export function QuestionTable({
   onSortChange,
   onEdit,
   onDelete,
+  onDuplicate,
+  duplicating = false,
   onStudy,
   onCreateFlashcard,
   canUpdate,
   canDelete,
+  canDuplicate,
   showReportButton = false,
   emptyText,
   isError = false,
@@ -261,6 +271,18 @@ export function QuestionTable({
                         onClick={() => onCreateFlashcard(q)}
                       >
                         <Layers className="h-4 w-4" />
+                      </Button>
+                    )}
+                    {onDuplicate && canDuplicate?.(q) && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        title={t('duplicate_title')}
+                        aria-label={t('duplicate_title')}
+                        disabled={duplicating}
+                        onClick={() => onDuplicate(q)}
+                      >
+                        <Copy className="h-4 w-4" />
                       </Button>
                     )}
                     {canUpdate(q) && (

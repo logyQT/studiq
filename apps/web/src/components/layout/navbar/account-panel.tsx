@@ -32,7 +32,7 @@ const UNREAD_PILL =
 
 /**
  * Notifications are the one account surface with no page of its own: the centre
- * is the bell in the dashboard header (`DashboardLayout`), and its popover only
+ * is the bell in the dashboard header (`AppShell`), and its popover only
  * exists there. So this row does not open a popover nobody mounted — it takes
  * you to the dashboard header that has one, and carries the unread count from
  * the bell's own query (`useNotifications`), not a second implementation.

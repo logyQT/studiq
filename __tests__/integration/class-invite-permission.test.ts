@@ -161,6 +161,7 @@ describe('class invites (2b-5) — API + PostgREST', () => {
       email,
       password: PASSWORD,
       email_confirm: true,
+      app_metadata: { account_type: accountType },
       user_metadata: { name: label, account_type: accountType },
     });
     if (error) throw new Error(`createUser ${label} failed: ${error.message}`);

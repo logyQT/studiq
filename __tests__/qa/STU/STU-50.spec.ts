@@ -18,7 +18,7 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * Nothing global is read or written: no admin setting, feature flag, plan,
  * platform stat or singleton row. The spec signs in as the tenant student (the
  * legacy seed's „TS” / `test-student@dev.local` analogue) and only touches that
- * user's own `user_metadata.name`.
+ * user's own `profiles.full_name`.
  *
  * The case was written against the legacy manual seed (`student1@dev.local`,
  * password `pass`); the suite version uses the tenant student.
@@ -30,7 +30,7 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  *    menu immediately, and the button becomes disabled (nothing left to save).
  * 2. After a full reload the input, the sidebar user menu and the dashboard
  *    greeting still carry the new name, i.e. it is persisted in
- *    `user_metadata.name` (confirmed through `GET /api/v1/auth/me`), not just a
+ *    `profiles.full_name` (read through `GET /api/v1/me/profile`), not just a
  *    client cache patch. The greeting uses **all words but the last** — „Cześć,
  *    Anna.” for „Anna Nowak” (`AppOverviewPage.hello_greeting`), while the
  *    sidebar shows the full name; the case's „nowa nazwa widoczna w całej
@@ -46,6 +46,12 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * first resets the name to the account's seeded „QA student” through the profile
  * API (a valid, idempotent save) and only then walks the case. The second
  * attempt therefore starts from the same first-run state as the first.
+ *
+ * Mutation (proves this spec can fail): remove the `profiles` `.update()` call
+ * from `AuthService.updateProfile` (keep the `user_metadata.name` write) and
+ * rebuild. The save still answers 200, the metadata still holds the new name,
+ * and the run fails at „the new name is persisted for the account” with
+ * `Expected: "Anna Nowak"` / `Received: "QA student"`. Restored: green.
  */
 
 const CASE = 'STU-50';
@@ -71,11 +77,7 @@ const COPY = {
 } as const;
 
 const PROFILE_URL = '/api/v1/auth/profile';
-const ME_URL = '/api/v1/auth/me';
-
-interface ApiUser {
-  user_metadata?: { name?: string };
-}
+const ME_PROFILE_URL = '/api/v1/me/profile';
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -83,12 +85,15 @@ interface ApiEnvelope<T> {
 }
 
 /** The name the API currently stores for the signed-in student. */
-async function storedName(page: Page): Promise<string | undefined> {
-  const response = await page.request.get(ME_URL);
-  expect(response.ok(), `GET ${ME_URL} → ${response.status()} ${await response.text()}`).toBe(true);
-  const body = await json<ApiEnvelope<{ user: ApiUser }>>(response);
-  expect(body.success, `GET ${ME_URL} success flag`).toBe(true);
-  return body.data.user.user_metadata?.name;
+async function storedName(page: Page): Promise<string | null | undefined> {
+  const response = await page.request.get(ME_PROFILE_URL);
+  expect(
+    response.ok(),
+    `GET ${ME_PROFILE_URL} → ${response.status()} ${await response.text()}`,
+  ).toBe(true);
+  const body = await json<ApiEnvelope<{ fullName: string | null }>>(response);
+  expect(body.success, `GET ${ME_PROFILE_URL} success flag`).toBe(true);
+  return body.data.fullName;
 }
 
 /** The account page's „Nazwa” input (the only `#name` on the page). */
@@ -194,6 +199,7 @@ test.describe('@case:STU-50 @area:STU @prio:P2 account name change', () => {
     // ── Step 1: change the name to „Anna Nowak” and save ────────────────────
     const saved = await submitName(page, NEW_NAME);
     expect(saved.status, `PUT ${PROFILE_URL} (${NEW_NAME}) status`).toBe(200);
+    expect(await storedName(page), 'the new name is persisted for the account').toBe(NEW_NAME);
     await expect(
       toast(page, COPY.saved),
       'the „Nazwa zaktualizowana pomyślnie” toast',
@@ -207,7 +213,6 @@ test.describe('@case:STU-50 @area:STU @prio:P2 account name change', () => {
       saveButton(page),
       'nothing is left to save once the form matches the stored name',
     ).toBeDisabled();
-    expect(await storedName(page), 'the new name is persisted for the account').toBe(NEW_NAME);
 
     // ── Step 2: refresh, then check the sidebar and the dashboard greeting ──
     await page.reload();

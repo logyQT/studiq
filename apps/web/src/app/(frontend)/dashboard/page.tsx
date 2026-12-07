@@ -32,6 +32,7 @@ export default function DashboardLandingPage() {
   const {
     orgs,
     activeOrg,
+    activeScope,
     accountType,
     isPending: orgsPending,
     isFetching: orgsFetching,
@@ -51,6 +52,7 @@ export default function DashboardLandingPage() {
     orgsFetching,
     isSwitching,
     activeOrgId: activeOrg?.id ?? null,
+    activeScope,
     accountType,
     permissions: permissions.data,
   });

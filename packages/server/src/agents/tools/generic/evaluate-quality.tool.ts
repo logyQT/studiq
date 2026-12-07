@@ -1,6 +1,11 @@
 import { chatModel } from '@studiq/server/ai/model';
+import { estimatePlainTextTokens } from '@studiq/server/ai/token-budget';
+import {
+  admitNestedCall,
+  settleNestedCall,
+  type NestedUsage,
+} from '@studiq/server/lib/ai/nested-usage';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
-import { trackNestedUsage } from '@studiq/server/lib/ai/nested-usage';
 import { normalizeOptionText } from '@studiq/server/lib/question-explanation';
 import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { z } from '@studiq/server/lib/zod';
@@ -25,12 +30,19 @@ interface Evaluation {
   feedback: string;
   nextDifficulty: NextDifficulty;
   /** How the verdict was reached: no model call for an empty or exact answer. */
-  graded: 'empty' | 'exact' | 'model' | 'failed';
-  /** Tokens the nested model call used, recorded against the daily budget. */
+  graded: 'empty' | 'exact' | 'model' | 'failed' | 'skipped';
+  /** Tokens the nested model call used, added to the request's settle. */
   tokens: { input: number; output: number };
 }
 
 const NO_TOKENS = { input: 0, output: 0 };
+
+/** A grade the hold could not pay for: it never reads as a pass without a model. */
+const SKIPPED_FEEDBACK =
+  'The answer was not graded: this request has no token budget left for another model call.';
+
+/** A model answer cut by its output cap cannot hold the verdict JSON. */
+const TRUNCATED_FEEDBACK = 'The answer was not graded: the model answer was cut short.';
 
 function note(conversationId: string | undefined, label: string, data: Record<string, unknown>) {
   enqueueTrace({ conversationId, agentName: 'general', eventType: 'tool_call', label, data });
@@ -95,18 +107,45 @@ export const evaluateQualityTool = tool({
       });
     }
 
+    const prompt = JSON.stringify({ question, userAnswer, expectedAnswer, rubric });
+    const promptTokens = estimatePlainTextTokens(EVALUATE_ANSWER_PROMPT, prompt);
+    const grant = admitNestedCall(promptTokens);
+    if (!grant) {
+      return evaluation({
+        verdict: 'error',
+        feedback: SKIPPED_FEEDBACK,
+        nextDifficulty: 'same',
+        graded: 'skipped',
+      });
+    }
+
+    let settled = false;
+    let usage: NestedUsage | undefined;
     try {
-      const { text, usage } = await generateText({
+      const result = await generateText({
         model: chatModel,
         system: EVALUATE_ANSWER_PROMPT,
-        prompt: JSON.stringify({ question, userAnswer, expectedAnswer, rubric }),
+        prompt,
+        maxOutputTokens: grant.maxOutputTokens,
         maxRetries: 2,
       });
-      // A nested call never reaches the route's `onFinish`, so its tokens are recorded here,
-      // against the same daily budget.
-      const tokens = await trackNestedUsage(usage, 'evaluate_quality');
+      usage = result.usage;
+      // A nested call never reaches the route's `onFinish`: its usage joins the
+      // request's one settle, so the same hold charges it exactly once.
+      const tokens = settleNestedCall(grant, usage);
+      settled = true;
 
-      const parsed = modelVerdictSchema.safeParse(jsonIn(text));
+      if (result.finishReason === 'length') {
+        return evaluation({
+          verdict: 'error',
+          feedback: TRUNCATED_FEEDBACK,
+          nextDifficulty: 'same',
+          graded: 'skipped',
+          tokens,
+        });
+      }
+
+      const parsed = modelVerdictSchema.safeParse(jsonIn(result.text));
       if (!parsed.success) {
         return evaluation({
           verdict: 'error',
@@ -118,6 +157,8 @@ export const evaluateQualityTool = tool({
       }
       return evaluation({ ...parsed.data, graded: 'model', tokens });
     } catch (error) {
+      // The call threw: it reported no usage and costs nothing.
+      if (!settled) settleNestedCall(grant, usage);
       note(store?.conversationId, 'evaluate_quality failed', {
         error: String(error),
       });

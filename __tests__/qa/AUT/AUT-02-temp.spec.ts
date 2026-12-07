@@ -179,9 +179,9 @@ async function tokenClaims(context: BrowserContext): Promise<{
 async function organizationsOf(page: Page): Promise<unknown[]> {
   const response = await page.request.get('/api/v1/me/orgs');
   expect(response.status(), 'GET /api/v1/me/orgs').toBe(200);
-  const body = await json<{ success: boolean; data: unknown[] }>(response);
+  const body = await json<{ success: boolean; data: { orgs: unknown[] } }>(response);
   expect(body.success).toBe(true);
-  return body.data;
+  return body.data.orgs;
 }
 
 test('an educator registers, activates and lands on /setup with account_type educator', async ({

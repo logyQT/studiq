@@ -3,6 +3,8 @@ import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { warn } from '@studiq/server/lib/log';
 import { hiddenResultAssignmentIds } from '@studiq/server/lib/assignment-visibility';
 import { gradableQuestionCounts } from '@studiq/server/lib/gradable-questions';
+import { idChunks } from '@studiq/server/lib/id-chunks';
+import { learnerIds } from '@studiq/server/lib/learner-roster';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -64,6 +66,9 @@ const EMPTY_GROUP_PERFORMANCE: TeacherGroupPerformance = {
   groups: [],
   totals: { students: 0, completedAttempts: 0, awaitingGrade: 0 },
 };
+
+/** PostgREST answers at most `api.max_rows` (1000) rows, so the read is paged. */
+const ATTEMPT_PAGE = 1000;
 
 /** Reads a to-one embed (a to-many shape is tolerated) as an untyped record. */
 function toOne(value: unknown): Record<string, unknown> | null {
@@ -207,10 +212,13 @@ export class StatsService {
     const supabase = await this.clientFactory();
 
     // quiz_attempts, flashcard_practice and flashcard_review_state are pure user-activity
-    // logs keyed by user_id (flashcard_id for practice), so these stay unscoped by org — a user
-    // in multiple orgs will see their activity from all of them combined here. (quiz_attempts
-    // does carry organization_id since 20261028100000, but it is stamped from the assignment
-    // and is not the scope of a personal read: the filter below is the caller's own user_id.)
+    // logs keyed by user_id (flashcard_id for practice), so the attempt and practice
+    // aggregates stay unscoped by org — a user in multiple orgs will see their activity
+    // from all of them combined here. (quiz_attempts does carry organization_id since
+    // 20261028100000, but it is stamped from the assignment and is not the scope of a
+    // personal read: the filter below is the caller's own user_id.) A content count below
+    // is different: it answers for the active scope, so a NULL org means "personal", never
+    // "any org" (#1785).
     const { data: attempts, error: attemptsError } = await supabase
       .from('quiz_attempts')
       .select(
@@ -278,14 +286,27 @@ export class StatsService {
 
     if (practiceError) return toDbFailure(practiceError);
 
-    const questions = await scopedQuestionRows(supabase, ctx);
-    if (isFailure(questions)) return questions;
+    // Content counts answer for the active scope: without the conjunct, the
+    // personal page counted the caller's org material too (#1785).
+    let questionsCountQuery = supabase
+      .from('questions')
+      // `authenticated` holds a column grant, not `questions(*)` (#1180); a count
+      // needs one column it may select.
+      .select('id', { count: 'exact', head: true })
+      .eq('created_by', ctx.userId)
+      .neq('status', 'deleted');
+    if (ctx.activeOrgId)
+      questionsCountQuery = questionsCountQuery.eq('organization_id', ctx.activeOrgId);
+    else questionsCountQuery = questionsCountQuery.is('organization_id', null);
+    const { count: questionsCount, error: questionsCountError } = await questionsCountQuery;
+    if (questionsCountError) return toDbFailure(questionsCountError);
 
     let decksQuery = supabase
       .from('flashcard_decks')
       .select('*', { count: 'exact', head: true })
       .eq('created_by', ctx.userId);
     if (ctx.activeOrgId) decksQuery = decksQuery.eq('organization_id', ctx.activeOrgId);
+    else decksQuery = decksQuery.is('organization_id', null);
     const { count: decksCount, error: decksError } = await decksQuery;
 
     if (decksError) return toDbFailure(decksError);
@@ -296,17 +317,38 @@ export class StatsService {
       .eq('created_by', ctx.userId);
     if (ctx.activeOrgId)
       flashcardsCountQuery = flashcardsCountQuery.eq('organization_id', ctx.activeOrgId);
+    else flashcardsCountQuery = flashcardsCountQuery.is('organization_id', null);
     const { count: flashcardsCount, error: flashcardsCountError } = await flashcardsCountQuery;
 
     if (flashcardsCountError) return toDbFailure(flashcardsCountError);
 
-    const { count: dueCount, error: dueError } = await supabase
-      .from('flashcard_review_state')
-      .select('*', { count: 'exact', head: true })
-      .eq('user_id', ctx.userId)
-      .lte('next_review_at', new Date().toISOString());
-
-    if (dueError) return toDbFailure(dueError);
+    // A due card is a content-derived count: the review-state row carries no scope,
+    // so the personal scope joins the card and keeps only a NULL-org one (#1785).
+    // The active-org answer stays as it was, including a personal card's state.
+    const reviewCutoff = new Date().toISOString();
+    let dueCount: number;
+    if (ctx.activeOrgId) {
+      const { count, error } = await supabase
+        .from('flashcard_review_state')
+        .select('*', { count: 'exact', head: true })
+        .eq('user_id', ctx.userId)
+        .lte('next_review_at', reviewCutoff);
+      if (error) return toDbFailure(error);
+      dueCount = count ?? 0;
+    } else {
+      const { count, error } = await supabase
+        .from('flashcard_review_state')
+        .select('flashcard_id, flashcards!inner(created_by, organization_id)', {
+          count: 'exact',
+          head: true,
+        })
+        .eq('user_id', ctx.userId)
+        .eq('flashcards.created_by', ctx.userId)
+        .is('flashcards.organization_id', null)
+        .lte('next_review_at', reviewCutoff);
+      if (error) return toDbFailure(error);
+      dueCount = count ?? 0;
+    }
 
     const totalQuizzes = dbRows(attempts).length;
     // `null` = no attempt had a gradable denominator, so there is no result to
@@ -347,13 +389,13 @@ export class StatsService {
       totalQuizzes,
       avgScore,
       bestScore,
-      totalQuestionsCreated: questions.data.length,
+      totalQuestionsCreated: questionsCount ?? 0,
       flashcardsPracticed: flashcardTotal,
       flashcardAccuracy:
         flashcardTotal > 0 ? Math.round((flashcardCorrect / flashcardTotal) * 100) : 0,
       totalDecks: decksCount ?? 0,
       totalFlashcards: flashcardsCount ?? 0,
-      dueToday: dueCount ?? 0,
+      dueToday: dueCount,
       // `started_at` has a `DEFAULT now()` but the column is nullable; an attempt
       // without a date cannot be plotted, so it is left out of the series.
       attemptsOverTime: gradedAttempts.flatMap(({ attempt, total }) =>
@@ -399,27 +441,45 @@ export class StatsService {
 
     if (!ctx.activeOrgId || !ctx.orgRoleId) return success([]);
 
-    const { data: members, error: membersError } = await supabase
-      .from('org_members')
-      .select('user_id, org_roles!inner(name)')
-      .eq('organization_id', ctx.activeOrgId)
-      .eq('org_roles.name', 'member');
+    const members = await learnerIds(supabase, ctx.activeOrgId);
+    if (isFailure(members)) return members;
 
-    if (membersError) return toDbFailure(membersError);
-
-    const studentIds = dbRows(members).map((m) => m.user_id);
+    const studentIds = members.data;
     if (studentIds.length === 0) return success([]);
 
-    const { data, error } = await supabase
-      .from('quiz_attempts')
-      .select(
-        'id, score, total_questions, total_points, started_at, completed_at, config, assignment_id',
-      )
-      .in('user_id', studentIds);
+    // Every learner of a large organization does not fit in one request URL
+    // (#1780), so the ids are read in bounded chunks. One chunk can still hold
+    // more attempts than PostgREST answers at once, so each chunk is paged; the
+    // order over the primary key keeps the pages stable.
+    const attempts: Array<{
+      id: string;
+      score: number;
+      total_questions: number;
+      total_points: number | null;
+      started_at: string | null;
+      completed_at: string | null;
+      config: unknown;
+      assignment_id: string | null;
+    }> = [];
 
-    if (error) return toDbFailure(error);
+    for (const chunk of idChunks(studentIds)) {
+      for (let from = 0; ; from += ATTEMPT_PAGE) {
+        const { data, error } = await supabase
+          .from('quiz_attempts')
+          .select(
+            'id, score, total_questions, total_points, started_at, completed_at, config, assignment_id',
+          )
+          .in('user_id', chunk)
+          .order('id', { ascending: true })
+          .range(from, from + ATTEMPT_PAGE - 1);
 
-    const attempts = dbRows(data);
+        if (error) return toDbFailure(error);
+
+        const page = dbRows(data);
+        attempts.push(...page);
+        if (page.length < ATTEMPT_PAGE) break;
+      }
+    }
 
     // Assignment attempts never store `config.title` (`startAttempt` writes
     // only user/assignment/score columns), so a config-less row with an
@@ -438,28 +498,32 @@ export class StatsService {
     ];
 
     if (assignmentIds.length > 0) {
-      const { data: assignments, error: assignmentsError } = await supabase
-        .from('teacher_assignments')
-        .select('id, title, quiz_id')
-        .in('id', assignmentIds)
-        .eq('organization_id', ctx.activeOrgId);
+      const assignments: Array<{ id: string; title: string; quiz_id: string | null }> = [];
+      for (const chunk of idChunks(assignmentIds)) {
+        const { data, error: assignmentsError } = await supabase
+          .from('teacher_assignments')
+          .select('id, title, quiz_id')
+          .in('id', chunk)
+          .eq('organization_id', ctx.activeOrgId);
 
-      if (assignmentsError) return toDbFailure(assignmentsError);
+        if (assignmentsError) return toDbFailure(assignmentsError);
+        assignments.push(...dbRows(data));
+      }
 
       const quizIds = [
         ...new Set(
-          dbRows(assignments)
+          assignments
             .map((assignment) => assignment.quiz_id)
             .filter((id): id is string => typeof id === 'string'),
         ),
       ];
 
       const quizNames = new Map<string, string>();
-      if (quizIds.length > 0) {
+      for (const chunk of idChunks(quizIds)) {
         const { data: quizzes, error: quizzesError } = await supabase
           .from('quizzes')
           .select('id, name')
-          .in('id', quizIds)
+          .in('id', chunk)
           // Defence in depth: the ids already come from active-org assignments,
           // but the FK does not enforce same-org linkage.
           .eq('organization_id', ctx.activeOrgId);
@@ -468,7 +532,7 @@ export class StatsService {
         for (const quiz of dbRows(quizzes)) quizNames.set(quiz.id, quiz.name);
       }
 
-      for (const assignment of dbRows(assignments)) {
+      for (const assignment of assignments) {
         const name =
           (assignment.quiz_id ? quizNames.get(assignment.quiz_id) : undefined) ?? assignment.title;
         if (name) assignmentNames.set(assignment.id, name);

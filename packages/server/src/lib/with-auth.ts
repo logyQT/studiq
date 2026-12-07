@@ -8,6 +8,7 @@ import {
 import { ACTIVE_ORG_COOKIE } from '@studiq/server/lib/active-org-cookie';
 import { isAccountType, isPermissionScope } from '@studiq/server/lib/authz';
 import { toNextResponse } from '@studiq/server/lib/http-utils';
+import { normalizeOrgId } from '@studiq/server/lib/org-id';
 import { withRequestInstrumentation } from '@studiq/server/lib/request-instrumentation';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import type { NextRequest, NextResponse } from 'next/server';
@@ -42,14 +43,18 @@ export async function withAuth(
       return toNextResponse({ success: false, statusCode: 401, error: 'UNAUTHORIZED' });
     }
 
-    // Every account is stamped with its type at signup; without a valid claim
-    // nothing can be authorized, so the request fails closed.
+    // An untyped session carries no valid claim, so the request fails closed
+    // until setup writes the persona.
     const rawAccountType: unknown = user.app_metadata.account_type;
     if (!isAccountType(rawAccountType)) {
       return toNextResponse({ success: false, statusCode: 401, error: 'UNAUTHORIZED' });
     }
     const accountType: AccountType = rawAccountType;
-    const cookieOrgId = req.cookies.get(ACTIVE_ORG_COOKIE)?.value ?? null;
+    const rawCookieOrgId = req.cookies.get(ACTIVE_ORG_COOKIE)?.value ?? null;
+    // The cookie is stored verbatim, while PostgREST returns uuids in lowercase,
+    // so the context carries the canonical form. Every comparison against a
+    // row's `organization_id` is then a plain string compare (#1759).
+    const cookieOrgId = rawCookieOrgId ? normalizeOrgId(rawCookieOrgId) : null;
     // The cookie is only a *hint*. It becomes the tenant scope exclusively when
     // the caller has an `org_members` row for that exact org — membership-row
     // presence is the proof (same rule as the entitlement resolver), so a forged or

@@ -189,6 +189,26 @@ describe('QuizService', () => {
       expect(mock.from).not.toHaveBeenCalled();
     });
 
+    it('scopes the question query to the NULL-org conjunct in the personal scope (#1710)', async () => {
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({
+        created_by: 'test-user-id',
+        organization_id_null: true,
+      });
+      const questionsBuilder = qb([
+        { id: 'q-1', type: 'mcq', content: 'Q1', question_answers: [] },
+      ]);
+      mock.from.mockReturnValueOnce(qb(null, null, 0)); // daily attempt count
+      mock.from.mockReturnValueOnce(questionsBuilder);
+      mock.from.mockReturnValueOnce(qb({ id: 'attempt-1', user_id: ctx.userId }));
+      mock.from.mockReturnValueOnce(qb(null));
+
+      const result = await service.generateQuiz({ questionTypes: ['mcq'], questionCount: 1 }, ctx);
+
+      expect(result.success).toBe(true);
+      expect(questionsBuilder.is).toHaveBeenCalledWith('organization_id', null);
+      expect(questionsBuilder.eq).not.toHaveBeenCalledWith('organization_id', expect.anything());
+    });
+
     it('scopes the question query to the group-visibility filter instead of the whole org', async () => {
       vi.mocked(accessibleFilter).mockResolvedValueOnce({
         organization_id: 'org-1',

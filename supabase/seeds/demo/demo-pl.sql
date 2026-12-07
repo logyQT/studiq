@@ -128,9 +128,9 @@ WHERE u.id::text LIKE 'e0000000-0000-4000-8001-%'
 ON CONFLICT DO NOTHING;
 
 -- handle_new_user already inserted the profiles; this keeps the seed readable
--- on its own and pins the demo plan for the two accounts the shots use.
-INSERT INTO public.profiles (id, email, full_name)
-SELECT u.id, u.email, u.raw_user_meta_data->>'name'
+-- on its own and types the row if it ever runs first.
+INSERT INTO public.profiles (id, email, full_name, account_type)
+SELECT u.id, u.email, u.raw_user_meta_data->>'name', (u.raw_app_meta_data->>'account_type')::public.account_type
 FROM auth.users u
 WHERE u.id::text LIKE 'e0000000-0000-4000-8001-%'
 ON CONFLICT (id) DO NOTHING;

@@ -16,8 +16,9 @@ AI włączone.
 - Not a shard case: it runs in the `ai-suite` job (`__tests__/qa/AI/STU-48.spec.ts`)
   against the fake inference server (`bun run mock:llm`). Besides the documented
   flow it covers what a model sometimes does wrong: truncated or unknown tool
-  calls, prose instead of a tool call, a runaway tool loop (capped at 30 steps), a
-  stream that breaks, a cut connection and a provider that is down.
+  calls, prose instead of a tool call, a runaway tool loop (stopped at the
+  request's reserved budget, before the 30-step cap), a stream that breaks, a
+  cut connection and a provider that is down.
 - Tenant: `bun scripts/qa-tenant.ts STU-48 --fresh` (`content` on the `hub` plan with
   `personalPlan: "plus"`, so the student's personal Plus plan carries `ai.chat` into an
   organization whose plan has no AI licence). The spec signs in as the tenant's `users.student`.

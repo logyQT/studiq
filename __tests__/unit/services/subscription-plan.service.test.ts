@@ -469,21 +469,21 @@ describe('SubscriptionPlanService', () => {
             launch: {
               max_flashcards: 100,
               max_quiz_attempts_per_day: 10,
-              max_ai_tokens_per_day: 0,
+              max_ai_tokens_per_month: 0,
               max_students: 5,
               max_groups: 3,
             },
             pro: {
               max_flashcards: 2000,
               max_quiz_attempts_per_day: -1,
-              max_ai_tokens_per_day: 200000,
+              max_ai_tokens_per_month: 200000,
               max_students: -1,
               max_groups: -1,
             },
             free: {
               max_flashcards: 100,
               max_quiz_attempts_per_day: 10,
-              max_ai_tokens_per_day: 0,
+              max_ai_tokens_per_month: 0,
               max_students: -1,
               max_groups: -1,
             },
@@ -506,7 +506,7 @@ describe('SubscriptionPlanService', () => {
       // org-scope limits stay the org's.
       expect(plan.features).toEqual(['ai.chat', 'flashcards', 'quiz', 'stats.insights']);
       expect(plan.limits.max_flashcards).toBe(2000);
-      expect(plan.limits.max_ai_tokens_per_day).toBe(200000);
+      expect(plan.limits.max_ai_tokens_per_month).toBe(200000);
       expect(plan.limits.max_students).toBe(5);
       expect(plan.sources).toEqual([
         { planKey: 'launch', origin: 'org' },
@@ -532,9 +532,9 @@ describe('SubscriptionPlanService', () => {
             free: ['flashcards', 'quiz'],
           },
           planLimits: {
-            launch: { max_flashcards: 100, max_ai_tokens_per_day: 0 },
-            ai_lite: { max_ai_tokens_per_day: 100000 },
-            free: { max_flashcards: 100, max_ai_tokens_per_day: 0 },
+            launch: { max_flashcards: 100, max_ai_tokens_per_month: 0 },
+            ai_lite: { max_ai_tokens_per_month: 100000 },
+            free: { max_flashcards: 100, max_ai_tokens_per_month: 0 },
           },
         },
         'ai_lite',
@@ -552,7 +552,7 @@ describe('SubscriptionPlanService', () => {
       expect(plan.key).toBe('ai_lite');
       expect(plan.salesChannels).toEqual(['seat_pool']);
       expect(plan.features).toContain('ai.chat');
-      expect(plan.limits.max_ai_tokens_per_day).toBe(100000);
+      expect(plan.limits.max_ai_tokens_per_month).toBe(100000);
       expect(plan.sources).toContainEqual({ planKey: 'ai_lite', origin: 'seat' });
     });
 

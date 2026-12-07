@@ -90,8 +90,8 @@ describe('OrgService', () => {
       const result = await service.listOrgs(ctx);
 
       expect(result.success).toBe(true);
-      expect(expectSuccess(result)).toHaveLength(1);
-      expect(expectSuccess(result)[0]?.name).toBe('Test Org');
+      expect(expectSuccess(result).orgs).toHaveLength(1);
+      expect(expectSuccess(result).orgs[0]?.name).toBe('Test Org');
     });
 
     it('surfaces org branding fields for the navbar (issue #108)', async () => {
@@ -116,8 +116,8 @@ describe('OrgService', () => {
       const result = await service.listOrgs(ctx);
 
       expect(result.success).toBe(true);
-      expect(expectSuccess(result)[0]?.logo_url).toBe('https://cdn.example.com/logo.png');
-      expect(expectSuccess(result)[0]?.brand_color).toBe('#FF6600');
+      expect(expectSuccess(result).orgs[0]?.logo_url).toBe('https://cdn.example.com/logo.png');
+      expect(expectSuccess(result).orgs[0]?.brand_color).toBe('#FF6600');
     });
 
     it('defaults branding fields to null when the org has none set', async () => {
@@ -135,8 +135,8 @@ describe('OrgService', () => {
       const result = await service.listOrgs(ctx);
 
       expect(result.success).toBe(true);
-      expect(expectSuccess(result)[0]?.logo_url).toBeNull();
-      expect(expectSuccess(result)[0]?.brand_color).toBeNull();
+      expect(expectSuccess(result).orgs[0]?.logo_url).toBeNull();
+      expect(expectSuccess(result).orgs[0]?.brand_color).toBeNull();
     });
 
     it('marks a membership billable only when its role carries org.billing.manage', async () => {
@@ -168,7 +168,7 @@ describe('OrgService', () => {
         ]),
       );
 
-      const rows = expectSuccess(await service.listOrgs(ctx));
+      const rows = expectSuccess(await service.listOrgs(ctx)).orgs;
 
       // The key, not the name: `custom-billing` bills, and a role named `admin`
       // without the row does not.
@@ -181,7 +181,7 @@ describe('OrgService', () => {
       );
       mock.from.mockReturnValueOnce(qb([{ id: 'org-1', name: 'Plain Org' }]));
 
-      const rows = expectSuccess(await service.listOrgs(ctx));
+      const rows = expectSuccess(await service.listOrgs(ctx)).orgs;
 
       expect(rows[0]?.canBill).toBe(false);
     });
@@ -217,7 +217,7 @@ describe('OrgService', () => {
       const result = await service.listOrgs(ctx);
 
       expect(result.success).toBe(true);
-      expect(result.data).toEqual([]);
+      expect(result.data).toEqual({ activeScope: 'org', orgs: [] });
     });
 
     it('returns error on membership query failure', async () => {
@@ -227,6 +227,41 @@ describe('OrgService', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('INTERNAL_SERVER');
+    });
+
+    it('reports the personal scope when the personal cookie is set and no org is active', async () => {
+      mock.from.mockReturnValueOnce(qb([]));
+
+      const result = await service.listOrgs({ ...ctx, activeOrgId: null }, true);
+
+      expect(expectSuccess(result)).toEqual({ activeScope: 'personal', orgs: [] });
+    });
+
+    it('reports unset with neither cookie', async () => {
+      mock.from.mockReturnValueOnce(qb([]));
+
+      const result = await service.listOrgs({ ...ctx, activeOrgId: null }, false);
+
+      expect(expectSuccess(result).activeScope).toBe('unset');
+    });
+
+    it('reports org for a verified active org, even with the personal cookie', async () => {
+      mock.from.mockReturnValueOnce(qb([]));
+
+      const result = await service.listOrgs(ctx, true);
+
+      expect(expectSuccess(result).activeScope).toBe('org');
+    });
+
+    it('reports unset for a manager even with the personal cookie', async () => {
+      mock.from.mockReturnValueOnce(qb([]));
+
+      const result = await service.listOrgs(
+        { ...ctx, activeOrgId: null, accountType: AccountType.MANAGER },
+        true,
+      );
+
+      expect(expectSuccess(result).activeScope).toBe('unset');
     });
 
     it('returns error on org query failure', async () => {

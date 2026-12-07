@@ -80,8 +80,10 @@ async function openInvites(page: Page, tenant: QaTenant): Promise<void> {
       async () => {
         const res = await page.request.get('/api/v1/me/orgs');
         if (!res.ok()) return null;
-        const body = await json<{ data?: Array<{ id: string; isActive: boolean }> }>(res);
-        return body.data?.find((row) => row.isActive)?.id ?? null;
+        const body = await json<{ data?: { orgs?: Array<{ id: string; isActive: boolean }> } }>(
+          res,
+        );
+        return body.data?.orgs?.find((row) => row.isActive)?.id ?? null;
       },
       { timeout: 30_000 },
     )

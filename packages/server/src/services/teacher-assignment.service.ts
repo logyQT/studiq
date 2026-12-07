@@ -34,6 +34,7 @@ import {
   isAssessmentLive,
 } from '@studiq/server/lib/assessment-close';
 import { wrapService } from '@studiq/server/lib/observability';
+import { sameOrgId } from '@studiq/server/lib/org-id';
 import { openQuestionIds } from '@studiq/server/lib/question-status';
 import { sample as randomSample, shuffle } from '@studiq/server/lib/random';
 import { insertAssessmentItemLinks } from '@studiq/server/lib/quiz-assignment';
@@ -456,7 +457,7 @@ export class TeacherAssignmentService {
     if (assignment.created_by !== ctx.userId) {
       const scope = ctx.permissionScopes['assignment.read'];
       if (scope !== 'organization') return failure('FORBIDDEN');
-      if (assignment.organization_id !== ctx.activeOrgId) return failure('FORBIDDEN');
+      if (!sameOrgId(assignment.organization_id, ctx.activeOrgId)) return failure('FORBIDDEN');
     }
 
     const rows = dbRows(assignment.assignment_questions);
@@ -2403,7 +2404,8 @@ export class TeacherAssignmentService {
     if (assignment.created_by === ctx.userId) return true;
 
     const scope = ctx.permissionScopes[permission];
-    if (scope === 'organization' && assignment.organization_id === ctx.activeOrgId) return true;
+    if (scope === 'organization' && sameOrgId(assignment.organization_id, ctx.activeOrgId))
+      return true;
 
     return false;
   }

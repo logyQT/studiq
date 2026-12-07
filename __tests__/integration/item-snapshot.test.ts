@@ -325,11 +325,15 @@ describe('Item states, versioning and the frozen assignment snapshot (#1171)', (
     expect(live, 'the previous test edited the item').toContain('edited');
 
     mockUser(teacher.user);
-    const request = createNextRequest('http://localhost/api/v1/quiz/new', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bankId, questionTypes: ['mcq'], questionCount: 10 }),
-    });
+    const request = createNextRequest(
+      'http://localhost/api/v1/quiz/new',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bankId, questionTypes: ['mcq'], questionCount: 10 }),
+      },
+      { active_org_id: teacher.orgId ?? '' },
+    );
     const response = await generateQuiz(request);
     expect(response.status).toBe(201);
     const body = await json<{ data: TakePayload }>(response);

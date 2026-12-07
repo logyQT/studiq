@@ -48,7 +48,7 @@ const COPY = {
   cancel: 'Anuluj',
   delete: 'Usuń',
   deleted: 'Grupa usunięta',
-  manageMembers: 'Zarządzaj członkami',
+  openGroup: 'Otwórz grupę',
   notOwned: 'Grupa utworzona przez kogoś innego — nie możesz jej edytować',
 } as const;
 
@@ -207,7 +207,9 @@ test.describe('@case:EDU-GRP-03 @area:EDU @prio:P2 teacher edits and deletes own
         ownRow.getByRole('button', { name: `Usuń grupę ${ownName}` }),
         'own group is deletable',
       ).toBeVisible();
-      await expect(ownRow.getByRole('button', { name: COPY.manageMembers })).toBeVisible();
+      await expect(
+        ownRow.getByRole('link', { name: `${COPY.openGroup} ${ownName}` }),
+      ).toBeVisible();
       await expect(ownRow.locator('span[title]'), 'own group has no lock').toHaveCount(0);
 
       // Colleague's group: actions disabled and the reason is shown on the lock.
@@ -215,7 +217,11 @@ test.describe('@case:EDU-GRP-03 @area:EDU @prio:P2 teacher edits and deletes own
       await expect(foreignRow, "T2's group is listed").toHaveCount(1);
       await expect(foreignRow.getByRole('button', { name: /Edytuj grupę/ })).toHaveCount(0);
       await expect(foreignRow.getByRole('button', { name: /Usuń grupę/ })).toHaveCount(0);
-      await expect(foreignRow.getByRole('button', { name: COPY.manageMembers })).toHaveCount(0);
+      // Opening the detail page is a read, so the link stays for a group the
+      // caller cannot manage; only the writes are withheld.
+      await expect(
+        foreignRow.getByRole('link', { name: `${COPY.openGroup} ${foreignName}` }),
+      ).toBeVisible();
       await expect(
         foreignRow.locator('span[title]'),
         'the lock carries the not-owned explanation',

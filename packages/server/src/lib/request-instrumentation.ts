@@ -156,7 +156,12 @@ export async function withRequestInstrumentation(
       } catch (error) {
         if (error instanceof AppError) {
           return settle(
-            toNextResponse({ success: false, statusCode: error.statusCode, error: error.code }),
+            toNextResponse({
+              success: false,
+              statusCode: error.statusCode,
+              error: error.code,
+              ...(error.detail ? { detail: error.detail } : {}),
+            }),
             error.statusCode,
             {},
             error,

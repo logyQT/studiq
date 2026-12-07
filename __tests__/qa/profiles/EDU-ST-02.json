@@ -1,6 +1,14 @@
 {
-  "profile": "org-limit",
+  "profile": "content",
   "plan": "campus",
   "personalPlan": "pro",
-  "personalRole": "teacher"
+  "personalRole": "teacher",
+  "members": [
+    { "key": "manager", "accountType": "manager", "orgRole": "admin" },
+    { "key": "teacher", "accountType": "educator", "orgRole": "teacher" },
+    { "key": "teacher2", "accountType": "educator", "orgRole": "teacher" },
+    { "key": "student", "accountType": "student", "orgRole": "member" }
+  ],
+  "groups": ["G1"],
+  "groupTeachers": { "teacher": ["G1"] }
 }

@@ -2,8 +2,7 @@
 
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect } from 'react';
-import { AreaGate } from '@/components/layout/area-gate';
-import { DashboardLayout } from '@/components/layout/DashboardLayout';
+import { AppShell } from '@/components/layout/AppShell';
 import { useOrgs } from '@/hooks/use-orgs';
 
 const FULL_WIDTH_ROUTES = ['/edu/ai'];
@@ -21,8 +20,8 @@ export default function EduLayout({ children }: { children: React.ReactNode }) {
   }, [needsOnboarding, router]);
 
   return (
-    <DashboardLayout fullWidth={fullWidth}>
-      <AreaGate area="/edu">{children}</AreaGate>
-    </DashboardLayout>
+    <AppShell area="/edu" fullWidth={fullWidth}>
+      {children}
+    </AppShell>
   );
 }

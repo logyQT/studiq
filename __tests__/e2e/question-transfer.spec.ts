@@ -14,11 +14,9 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  *   the body with `res.text()` instead of `res.blob()` strips the BOM (P1 regression);
  * - a file whose `correct` column points at a missing answer is rejected row by row and
  *   writes nothing;
- * - an import into a bank owned by an organisation keeps the questions in that
- *   organisation, not in the organisation the caller happened to have active (P2 regression).
- *   That mismatch is unreachable from the screens (`useOrgs` auto-selects an org, and a
- *   bank outside the active org is 404), so the last test asserts it at the API layer
- *   the screens call.
+ * - an import into a bank owned by an organisation writes its questions in that
+ *   organisation — the bank's tenant, never the request context (P2 regression) — and
+ *   the last test asserts it at the API layer the screens call.
  */
 
 const newBankButton = t('QuestionBankManagement.new_bank');
@@ -597,29 +595,17 @@ test.describe('Question bank transfer', () => {
     await deleteBank(page, name);
   });
 
-  test('An import without an active organisation stays in the bank', async ({
-    page,
-    tenant,
-    loginAs,
-  }) => {
+  test('An import writes its rows in the bank organisation', async ({ page, tenant, loginAs }) => {
     const name = uniqueBankName('Tenant');
-    const content = 'Pytanie zaimportowane bez aktywnej organizacji.';
+    const content = 'Pytanie zaimportowane do banku organizacji.';
 
     await loginAs('teacher');
     await openBanksPage(page);
     await createBank(page, name);
     const bankId = await openBank(page, name);
-    const host = new URL(page.url()).hostname;
 
-    // The UI cannot produce this mismatch: `useOrgs` auto-selects the first membership
-    // as soon as the hint is missing, and a bank outside the active org is 404 for an
-    // `own`-scoped role. The API still accepts the request (the caller authored the
-    // bank), so the tenant rule is asserted where it is reachable: the cookie is
-    // dropped for exactly this request, as a session without the hint would send it.
-    await page.context().clearCookies({ name: 'active_org_id' });
-
-    // P2 regression: taking the tenant from the context writes these rows with no
-    // organisation, which hides them from the bank as soon as the org is active again.
+    // P2 regression: taking the tenant from the request context writes these rows in
+    // the wrong organisation, which hides them from the bank.
     const imported = await page.request.post(`/api/v1/questions/banks/${bankId}/import`, {
       data: {
         questions: [
@@ -640,18 +626,14 @@ test.describe('Question bank transfer', () => {
     const importedBody = await json<{ data: { imported: number } }>(imported);
     expect(importedBody.data.imported).toBe(1);
 
-    await page
-      .context()
-      .addCookies([
-        { name: 'active_org_id', value: tenant.org.id, domain: host, path: '/', httpOnly: true },
-      ]);
-
-    // The rows follow the bank's tenant, so the bank still lists what was imported.
+    // The rows follow the bank's tenant: each carries the bank's organisation, and the
+    // bank still lists what was imported.
     const listed = await page.request.get(`/api/v1/questions?bankId=${bankId}&page=1&limit=25`);
     expect(listed.status(), await listed.text()).toBe(200);
-    const page1 = await json<{ data: { items: Array<{ content: string }>; total: number } }>(
-      listed,
-    );
+    const page1 = await json<{
+      data: { items: Array<{ content: string; organization_id: string | null }>; total: number };
+    }>(listed);
+    expect(page1.data.items.map((item) => item.organization_id)).toEqual([tenant.org.id]);
     expect(page1.data.items.map((item) => item.content)).toEqual([content]);
     expect(page1.data.total).toBe(1);
 

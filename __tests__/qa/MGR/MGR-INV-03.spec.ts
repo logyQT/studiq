@@ -193,7 +193,7 @@ test.describe('@case:MGR-INV-03 @area:MGR @prio:P2 cancelling a pending invitati
     // The dashboard settles the active organization first; the case's own entry
     // point is the „Zaproszenia” sidebar item.
     await expect(
-      page.locator('[data-slot="sidebar-header"] [data-sidebar="menu-button"]'),
+      page.locator('[data-slot="sidebar-header"] button[data-sidebar="menu-button"]'),
     ).toContainText(org.name);
     await page.locator('a[href="/manage/invites"]').first().click();
     await expect(page).toHaveURL(/\/manage\/invites$/);

@@ -155,6 +155,7 @@ describe('RLS tenant isolation (#191)', () => {
       email,
       password: PASSWORD,
       email_confirm: true,
+      app_metadata: { account_type: accountType },
       user_metadata: { name: label, account_type: accountType },
     });
     if (error) throw new Error(`createUser ${label} failed: ${error.message}`);

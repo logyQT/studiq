@@ -65,6 +65,57 @@ describe('SearchService', () => {
       expect(expectSuccess(result)).toEqual([]);
     });
 
+    it('asks the RPC for the personal scope and keeps its personal row', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({
+        created_by: 'user-1',
+        organization_id_null: true,
+      });
+      mock.rpc.mockReturnValueOnce(
+        qb([
+          {
+            id: 'fc-personal',
+            front: 'Hello',
+            back: 'Cześć',
+            rank: 0.9,
+            deck_id: 'd-1',
+            deck_name: 'Deck',
+          },
+        ]),
+      );
+
+      const result = await service.search('test', ctx);
+
+      expect(result.success).toBe(true);
+      expect(expectSuccess(result).map((row) => row.id)).toEqual(['fc-personal']);
+      expect(mock.rpc).toHaveBeenCalledWith('search_flashcards', {
+        search_query: 'test',
+        result_limit: 10,
+        p_user_id: 'user-1',
+        p_personal_only: true,
+        p_organization_id: undefined,
+      });
+    });
+
+    it('sends an active org as the RPC organization parameter', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({
+        created_by: 'user-1',
+        organization_id: 'org-1',
+      });
+      mock.rpc.mockReturnValueOnce(qb([]));
+
+      await service.search('test', ctx);
+
+      expect(mock.rpc).toHaveBeenCalledWith('search_flashcards', {
+        search_query: 'test',
+        result_limit: 10,
+        p_user_id: 'user-1',
+        p_personal_only: false,
+        p_organization_id: 'org-1',
+      });
+    });
+
     it('returns search results', async () => {
       const rows = [
         { id: 'fc-1', front: 'Hello', back: 'Cześć', rank: 0.9, deck_id: 'd-1', deck_name: 'Deck' },
