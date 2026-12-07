@@ -186,7 +186,8 @@ describe(`Auth Integration`, () => {
         email: uniqueEmail,
         password: 'TestPass123',
         email_confirm: true,
-        user_metadata: { name: 'Existing Account', account_type: 'student' },
+        app_metadata: { account_type: 'student' },
+        user_metadata: { name: 'Existing Account' },
       });
       expect(createError).toBeNull();
 
@@ -215,6 +216,50 @@ describe(`Auth Integration`, () => {
         .eq('email', uniqueEmail);
 
       expect(count).toBe(1);
+    });
+
+    // The register service skips the persona write when GoTrue answers an
+    // existing address with an empty identities list. That guard was only
+    // asserted against a mock; this drives it through real GoTrue.
+    it('does not retype an existing unconfirmed account', async () => {
+      const { createServiceClient } = await import('@studiq/server/lib/supabase/service');
+      const serviceClient = createServiceClient();
+      const uniqueEmail = `unconfirmed-${suiteId}-${Date.now()}@example.com`;
+
+      const { data: created, error: createError } = await serviceClient.auth.admin.createUser({
+        email: uniqueEmail,
+        password: 'TestPass123',
+        email_confirm: false,
+        app_metadata: { account_type: 'student' },
+        user_metadata: { name: 'Unconfirmed Account' },
+      });
+      expect(createError).toBeNull();
+
+      // A second sign-up for an unconfirmed address resends the confirmation
+      // and returns the obfuscated user (no identities), not an error.
+      const response = await registerPost(
+        createNextRequest('http://localhost/api/v1/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: uniqueEmail,
+            password: 'OtherPass456',
+            name: 'Unconfirmed Two',
+            accountType: 'manager',
+          }),
+        }),
+      );
+      expect(response.status).toBe(202);
+
+      const { data: profile } = await serviceClient
+        .from('profiles')
+        .select('account_type')
+        .eq('email', uniqueEmail)
+        .single();
+      expect(profile?.account_type).toBe('student');
+
+      const { data: fetched } = await serviceClient.auth.admin.getUserById(created.user!.id);
+      expect(fetched.user?.app_metadata.account_type).toBe('student');
     });
   });
 

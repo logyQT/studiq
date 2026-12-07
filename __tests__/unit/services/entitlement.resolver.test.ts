@@ -435,6 +435,19 @@ describe('EntitlementResolver', () => {
       expect(mock.from).not.toHaveBeenCalledWith('org_members');
     });
 
+    it('reports no primary plan and a zero personal layer when the profile holds no plan', async () => {
+      mockTables({ personalPlanKey: null });
+
+      const resolved = await resolver.resolveEntitlements(baseCtx);
+
+      // ADR-0016 §4.4: a held plan is the absent key, never a `'free'` key the
+      // caller does not own.
+      expect(resolved.plan).toEqual({ primary: null, sources: [] });
+      expect(resolved.sources.personal).toBeNull();
+      expect(resolved.entitlements).toEqual([]);
+      expect(resolved.limits.max_flashcards).toBe(0);
+    });
+
     it('applies the whole personal plan outside an org, including org-scoped keys', async () => {
       mockTables({ personalPlanKey: 'hub' });
 

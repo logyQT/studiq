@@ -395,7 +395,9 @@ export class EntitlementResolver {
       return quota == null || limits[quota] !== 0;
     });
 
-    const primary = sources.org?.planKey ?? sources.personal?.planKey ?? 'free';
+    // No fallback key: a held plan (ADR-0016 §4.4) reports `null`, not a plan
+    // the catalogue does not describe as the caller's own.
+    const primary = sources.org?.planKey ?? sources.personal?.planKey ?? null;
 
     return {
       entitlements,

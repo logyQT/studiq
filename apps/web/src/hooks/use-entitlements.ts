@@ -11,7 +11,7 @@ export interface EntitlementsPayload {
   orgId: string | null;
   entitlements: EntitlementKey[];
   limits: Record<LimitKey, number>;
-  plan: { primary: string; sources: PlanSource[] };
+  plan: { primary: string | null; sources: PlanSource[] };
 }
 
 /** How long an authority answer stays fresh before a focus refetch may replace it. */

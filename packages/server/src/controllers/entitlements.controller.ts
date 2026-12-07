@@ -17,7 +17,7 @@ export interface MyEntitlementsData {
    * and its own test mocks the resolver.
    */
   limits: Record<string, number>;
-  plan: { primary: string; sources: PlanSource[] };
+  plan: { primary: string | null; sources: PlanSource[] };
 }
 
 export class EntitlementsController {

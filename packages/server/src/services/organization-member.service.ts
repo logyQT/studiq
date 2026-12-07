@@ -23,7 +23,7 @@ interface MemberRow {
     email: string;
     full_name: string | null;
     created_at: string | null;
-    account_type: string;
+    account_type: Database['public']['Enums']['account_type'] | null;
   };
 }
 
@@ -54,7 +54,7 @@ export function toMemberRows(
       id: row.user_id,
       email: profile.email,
       full_name: profile.full_name,
-      /** The persona seat assignment validates against (D33); NOT NULL. */
+      /** The persona seat assignment validates against (D33); null for an untyped member (ADR-0016 §4.4). */
       accountType: profile.account_type,
       orgRoleName: roleName,
       orgRoleDisplayName: orgRole.display_name ?? roleName,

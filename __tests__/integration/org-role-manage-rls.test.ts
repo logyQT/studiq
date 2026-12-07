@@ -147,6 +147,7 @@ describe('org.role.manage RLS predicate', () => {
       email,
       password: PASSWORD,
       email_confirm: true,
+      app_metadata: { account_type: 'manager' },
       user_metadata: { name: label, account_type: 'manager' },
     });
     if (error) throw new Error(`createUser ${label} failed: ${error.message}`);

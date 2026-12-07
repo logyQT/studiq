@@ -264,18 +264,16 @@ export class UserAdminService {
 
   async createUser(input: CreateUserInput) {
     const supabase = await this.clientFactory();
-    // handle_new_user() validates account_type on INSERT. app_metadata
-    // passed here isn't visible to the trigger in time (GoTrue applies it
-    // in a separate step after the row exists), so account_type has to go
-    // through user_metadata -- the trigger's own documented fallback path
-    // for "client-supplied" values. It re-normalizes into app_metadata
-    // itself once the row is validated.
+    // handle_new_user() reads the persona from server-controlled app metadata
+    // only (ADR-0016 §4.4). GoTrue writes app_metadata in a second statement
+    // for the Admin API, and the trigger's update arm types the profile from
+    // that claim. user_metadata carries the display name only.
     const { data, error } = await supabase.auth.admin.createUser({
       email: input.email,
       password: input.password,
       email_confirm: true,
+      app_metadata: { account_type: input.accountType },
       user_metadata: {
-        account_type: input.accountType,
         ...(input.fullName ? { name: input.fullName } : {}),
       },
     });
