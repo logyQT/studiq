@@ -69,9 +69,6 @@
     "remove_row": "Usuń wiersz {number}",
     "copy_invite_link": "Skopiuj link zaproszenia",
     "remove_member": "Usuń członka {name}",
-    "role_permissions": "Uprawnienia roli {name}",
-    "edit_role": "Edytuj rolę {name}",
-    "delete_role": "Usuń rolę {name}",
     "stop_generating": "Zatrzymaj generowanie",
     "send_message": "Wyślij wiadomość",
     "dismiss_checklist": "Ukryj listę pierwszych kroków",
@@ -1489,6 +1486,7 @@
   "ManageRolesPage": {
     "title": "Role",
     "new_role": "Nowa rola",
+    "menu_permissions": "Uprawnienia",
     "template_label": "Szablon startowy",
     "template_hint": "Szablon ustawia początkowe uprawnienia roli. Po utworzeniu możesz je zmienić w edytorze uprawnień.",
     "template_assistant": "Asystent",

@@ -53,6 +53,10 @@ const COPY = {
   confirm: 'Usuń',
   deleted: 'Rola usunięta',
   cantDeleteHasMembers: 'Usuń wszystkich członków z tej roli przed usunięciem',
+  menuTrigger: 'Więcej akcji',
+  permissionsItem: 'Uprawnienia',
+  editItem: 'Edytuj',
+  deleteItem: 'Usuń',
 } as const;
 
 const SYSTEM_ROLES = ['admin', 'teacher', 'member'] as const;
@@ -122,8 +126,12 @@ function roleRow(page: Page, name: string): Locator {
   });
 }
 
-function deleteButton(row: Locator, name: string): Locator {
-  return row.getByRole('button', { name: `Usuń rolę ${name}`, exact: true });
+/** Open one row's action menu; one trigger is named for its role (#1804). */
+async function openRowMenu(page: Page, name: string): Promise<Locator> {
+  const row = roleRow(page, name);
+  await expect(row, `${name} row`).toHaveCount(1);
+  await row.getByRole('button', { name: `${COPY.menuTrigger}: ${name}`, exact: true }).click();
+  return page.getByRole('menu');
 }
 
 function deleteDialog(page: Page): Locator {
@@ -163,10 +171,10 @@ async function openRoles(page: Page, tenant: QaTenant): Promise<void> {
 
 /** Open the delete dialog for one custom role. */
 async function openDeleteDialog(page: Page, name: string): Promise<Locator> {
-  const row = roleRow(page, name);
-  await expect(row, `${name} row`).toHaveCount(1);
-  await expect(deleteButton(row, name)).toHaveCount(1);
-  await deleteButton(row, name).click();
+  const menu = await openRowMenu(page, name);
+  const item = menu.getByRole('menuitem', { name: COPY.deleteItem, exact: true });
+  await expect(item).toHaveCount(1);
+  await item.click();
 
   const dialog = deleteDialog(page);
   await expect(dialog).toBeVisible();
@@ -208,14 +216,22 @@ test('a system role offers no delete control and the API refuses to delete it', 
     const row = roleRow(page, name);
     await expect(row, `${name} row`).toHaveCount(1);
     await expect(row.getByText(COPY.typeSystem, { exact: true })).toBeVisible();
-    // The permissions and edit controls are there; the destructive one is not.
+    // The permissions and edit items are there; the destructive one is not.
+    const menu = await openRowMenu(page, name);
     await expect(
-      row.getByRole('button', { name: `Uprawnienia roli ${name}`, exact: true }),
+      menu.getByRole('menuitem', { name: COPY.permissionsItem, exact: true }),
     ).toHaveCount(1);
-    await expect(row.getByRole('button', { name: `Edytuj rolę ${name}`, exact: true })).toHaveCount(
-      1,
-    );
-    await expect(deleteButton(row, name), `delete control for system role ${name}`).toHaveCount(0);
+    await expect(menu.getByRole('menuitem', { name: COPY.editItem, exact: true })).toHaveCount(1);
+    await expect(
+      menu.getByRole('menuitem', { name: COPY.deleteItem, exact: true }),
+      `delete item for system role ${name}`,
+    ).toHaveCount(0);
+    // Escape closes the menu and returns focus to the row's trigger.
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(
+      row.getByRole('button', { name: `${COPY.menuTrigger}: ${name}`, exact: true }),
+    ).toBeFocused();
   }
 
   // --- Forced past the UI: the service still refuses -----------------------
