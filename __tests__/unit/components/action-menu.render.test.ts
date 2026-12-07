@@ -88,6 +88,9 @@ describe('action menu render', () => {
   it('renders the groups in the fixed order', () => {
     const markup = render('en', menu);
 
+    for (const label of ['Select Cards', 'Edit', 'Suspend', 'Delete']) {
+      expect(markup.indexOf(label)).toBeGreaterThanOrEqual(0);
+    }
     expect(markup.indexOf('Select Cards')).toBeLessThan(markup.indexOf('Edit'));
     expect(markup.indexOf('Edit')).toBeLessThan(markup.indexOf('Suspend'));
     expect(markup.indexOf('Suspend')).toBeLessThan(markup.indexOf('Delete'));

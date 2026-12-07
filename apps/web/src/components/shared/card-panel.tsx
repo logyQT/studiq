@@ -5,8 +5,10 @@ import type { ReactNode } from 'react';
 import { CardIcon, type CardGlyph } from '@/components/shared/card-icon';
 
 interface CardPanelProps {
-  /** Stable id of the row; it seeds the icon's gradient. */
+  /** Stable id of the row; it names the icon's gradient element. */
   id: string;
+  /** What seeds the icon's gradient; defaults to `id`. */
+  seed?: string;
   title: string;
   glyph: CardGlyph;
   isSelecting: boolean;
@@ -25,6 +27,7 @@ interface CardPanelProps {
  */
 export function CardPanel({
   id,
+  seed,
   title,
   glyph,
   isSelecting,
@@ -52,7 +55,7 @@ export function CardPanel({
       <div className="flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className="shrink-0">
-            <CardIcon id={id} glyph={glyph} frame="card" />
+            <CardIcon id={id} seed={seed} glyph={glyph} frame="card" />
           </div>
           <h3 className="text-lg font-bold tracking-tight text-foreground truncate min-w-0">
             {title}

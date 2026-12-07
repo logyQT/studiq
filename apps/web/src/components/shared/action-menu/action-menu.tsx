@@ -20,7 +20,7 @@ import {
   Trash2,
   type LucideIcon,
 } from 'lucide-react';
-import type { useTranslations } from 'next-intl';
+import { useTranslations } from 'next-intl';
 import { Children, Fragment, type MouseEvent, type ReactNode } from 'react';
 import { SrLabel } from '@/components/shared/sr-label';
 import { cn } from '@/lib/utils';
@@ -120,6 +120,20 @@ interface ActionMenuAction {
   onSelect: () => void;
 }
 
+/**
+ * The `open` slot: one variant carries the arrow and the word together, so a
+ * caller cannot pair the manage arrow with a read label.
+ */
+export type ActionMenuOpen =
+  | { mode: 'manage'; onSelect: () => void }
+  | { mode: 'view'; label: ReactNode; onSelect: () => void };
+
+/** The `open` item's word; the kit takes no translator, so a child resolves it. */
+function OpenLabel({ open }: { open: ActionMenuOpen }) {
+  const t = useTranslations('Common');
+  return open.mode === 'manage' ? t('common_manage') : open.label;
+}
+
 export interface ActionMenuProps {
   /** Accessible name of the three-dot trigger. */
   srLabel: ActionMenuLabel;
@@ -130,8 +144,8 @@ export interface ActionMenuProps {
   select?: ActionMenuAction;
   /** Edit: `Pencil`, after select. */
   edit?: ActionMenuAction;
-  /** The row's own page; the kit picks the arrow for manage and the eye for view. */
-  open?: ActionMenuAction & { mode: 'manage' | 'view' };
+  /** The row's own page; the mode picks both the arrow and the word. */
+  open?: ActionMenuOpen;
   /** Further edit and read actions, submenus included. */
   actions?: ReactNode;
   /** State toggles, export and transfer. */
@@ -176,7 +190,7 @@ export function ActionMenu({
             icon={open.mode === 'manage' ? ArrowRight : Eye}
             onSelect={open.onSelect}
           >
-            {open.label}
+            <OpenLabel open={open} />
           </ActionMenuItem>
         ) : null,
         ...Children.toArray(actions),
@@ -238,7 +252,7 @@ export interface CardActionMenuProps {
   /** Present when the caller may edit, which names the item `common_edit`. */
   edit?: () => void;
   /** The row's own page. */
-  open?: ActionMenuAction & { mode: 'manage' | 'view' };
+  open?: ActionMenuOpen;
   actions?: ReactNode;
   secondary?: ReactNode;
   /** Present when the caller may delete, which names the item `common_delete`. */

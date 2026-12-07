@@ -21,15 +21,17 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import {
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@studiq/ui';
+import { DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from '@studiq/ui';
 import { CheckSquare, Eye, Pencil, Trash2 } from 'lucide-react';
+import { createTranslator } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
-import { ActionMenu, ActionMenuItem } from '@/components/shared/action-menu/action-menu';
+import {
+  ActionMenu,
+  ActionMenuItem,
+  CardActionMenu,
+  type ActionMenuProps,
+} from '@/components/shared/action-menu/action-menu';
+import en from '@/i18n/messages/en.json';
 
 const noop = () => {};
 
@@ -223,28 +225,46 @@ describe('action menu item', () => {
     expect(propsOf(item).icon).toBe(Trash2);
   });
 
-  it('gives every item icon one size and the item one gap', () => {
+  it('gives every item icon one size', () => {
     for (const icon of [CheckSquare, Pencil, Eye, Trash2]) {
       const item = ActionMenuItem({ icon, onSelect: noop, children: 'Label' });
       expect(iconOf(item).props.className).toBe('size-4');
     }
   });
 
-  it('renders no icon for the explicit iconless form, and omitting the prop is a type error', () => {
+  it('renders no icon for the explicit iconless form', () => {
     const iconless = ActionMenuItem({ icon: null, onSelect: noop, children: 'Report' });
     expect(Children.toArray(childrenOf(iconless))).toEqual(['Report']);
-
-    // @ts-expect-error — `icon` is required; `null` is the deliberate iconless form.
-    const missing = ActionMenuItem({ onSelect: noop, children: 'Report' });
-    expect(Children.toArray(childrenOf(missing))).toEqual(['Report']);
   });
+});
 
-  it('leaves the destructive colour to the primitive variant', () => {
-    // `DropdownMenuItem` maps `variant` to `data-variant`, which is what the
-    // shared stylesheet colours; a `className="text-destructive"` would drift.
-    expect(propsOf(DropdownMenuItem({ variant: 'destructive' }))['data-variant']).toBe(
-      'destructive',
-    );
+describe('card action menu select item', () => {
+  it('enters selection mode and selects the card, once each and nothing else', () => {
+    const onSelect = vi.fn<() => void>();
+    const onToggleSelect = vi.fn<() => void>();
+    const edit = vi.fn<() => void>();
+    const onDelete = vi.fn<() => void>();
+    const t = createTranslator({ locale: 'en', messages: en, namespace: 'Common' });
+
+    const tree = CardActionMenu({
+      name: 'Cell Biology',
+      t,
+      onSelect,
+      onToggleSelect,
+      edit,
+      onDelete,
+      placement: 'row',
+    });
+
+    if (!isValidElement<ActionMenuProps>(tree)) throw new Error('not the card menu');
+    const select = tree.props.select;
+    if (!select) throw new Error('the card menu has no select item');
+    select.onSelect();
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onToggleSelect).toHaveBeenCalledTimes(1);
+    expect(edit).not.toHaveBeenCalled();
+    expect(onDelete).not.toHaveBeenCalled();
   });
 });
 

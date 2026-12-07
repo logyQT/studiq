@@ -18,15 +18,20 @@ const FRAME_CLASS = {
 } as const;
 
 interface CardIconProps {
-  /** Stable row id; it seeds the gradient. */
+  /** Stable row id; it names the gradient element, so two icons never share one. */
   id: string;
+  /**
+   * What seeds the gradient. Defaults to the row id; the topic card seeds from
+   * the topic name so its glyph matches the topic's other hues (#1771).
+   */
+  seed?: string;
   glyph: CardGlyph;
   frame: keyof typeof FRAME_CLASS;
 }
 
 /** The card's own glyph, drawn in its row's gradient colours. */
-export function CardIcon({ id, glyph, frame }: CardIconProps) {
-  const gradient = getGradientHex(id);
+export function CardIcon({ id, seed, glyph, frame }: CardIconProps) {
+  const gradient = getGradientHex(seed ?? id);
   const gradientId = `card-grad-${frame}-${id}`;
   const stroke = `url(#${gradientId})`;
 

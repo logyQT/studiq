@@ -5,8 +5,10 @@ import type { ReactNode } from 'react';
 import { CardIcon, type CardGlyph } from '@/components/shared/card-icon';
 
 interface CardRowProps {
-  /** Stable id of the row; it seeds the icon's gradient. */
+  /** Stable id of the row; it names the icon's gradient element. */
   id: string;
+  /** What seeds the icon's gradient; defaults to `id`. */
+  seed?: string;
   title: string;
   /** The row's count, already translated by the card. */
   count: ReactNode;
@@ -28,6 +30,7 @@ interface CardRowProps {
  */
 export function CardRow({
   id,
+  seed,
   title,
   count,
   glyph,
@@ -54,7 +57,7 @@ export function CardRow({
       )}
       <div className="flex items-center gap-3 min-w-0 flex-1">
         <div className="relative shrink-0">
-          <CardIcon id={id} glyph={glyph} frame="row" />
+          <CardIcon id={id} seed={seed} glyph={glyph} frame="row" />
         </div>
         <div className="min-w-0 flex-1 space-y-0.5">
           <h3 className="text-[15px] font-bold tracking-tight text-foreground truncate">{title}</h3>

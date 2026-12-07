@@ -64,6 +64,7 @@ export function TopicCard({
       {/* Mobile: Compact row */}
       <CardRow
         id={topic.id}
+        seed={topic.name}
         title={topic.name}
         count={t('flashcards_count', { count: topic.flashcard_count })}
         glyph="topic"
@@ -76,6 +77,7 @@ export function TopicCard({
       {/* Desktop: Card grid item */}
       <CardPanel
         id={topic.id}
+        seed={topic.name}
         title={topic.name}
         glyph="topic"
         isSelecting={isSelecting}

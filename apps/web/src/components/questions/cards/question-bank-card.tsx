@@ -53,11 +53,9 @@ export const QuestionBankCard = memo(
       onToggleSelect,
       selectKey: 'select_banks',
       edit: canUpdate ? onEdit : undefined,
-      open: {
-        mode: canUpdate ? 'manage' : 'view',
-        label: canUpdate ? t('common_manage') : t('view_bank'),
-        onSelect: () => router.push(bankHref),
-      },
+      open: canUpdate
+        ? { mode: 'manage', onSelect: () => router.push(bankHref) }
+        : { mode: 'view', label: t('view_bank'), onSelect: () => router.push(bankHref) },
       onDelete: canDelete ? onDelete : undefined,
     };
 
