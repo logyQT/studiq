@@ -277,25 +277,29 @@ export function QuestionBankDetailScreen({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <Button variant="ghost" size="icon" asChild>
-          <Link href={basePath}>
-            <ArrowLeft className="h-4 w-4" />
-            <SrLabel k="back" />
-          </Link>
-        </Button>
-        <div className="flex-1">
-          <h2 className="text-2xl font-bold">{bank?.name ?? t('title')}</h2>
-          {bank?.description && (
-            <p className="text-sm text-muted-foreground mt-1">{bank.description}</p>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+        <div className="flex min-w-0 items-start gap-3 sm:flex-1 sm:items-center sm:gap-4">
+          <Button variant="ghost" size="icon" asChild className="shrink-0">
+            <Link href={basePath}>
+              <ArrowLeft className="h-4 w-4" />
+              <SrLabel k="back" />
+            </Link>
+          </Button>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-2xl font-bold break-words">{bank?.name ?? t('title')}</h2>
+            {bank?.description && (
+              <p className="text-sm text-muted-foreground mt-1">{bank.description}</p>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:gap-4">
+          <QuestionBankTransfer bankId={bankId} canExport={canExport} canImport={canImport} />
+          {access.canCreateQuestion && (
+            <Button onClick={openCreate}>
+              <Plus className="mr-2 h-4 w-4" /> {t('create_question')}
+            </Button>
           )}
         </div>
-        <QuestionBankTransfer bankId={bankId} canExport={canExport} canImport={canImport} />
-        {access.canCreateQuestion && (
-          <Button onClick={openCreate}>
-            <Plus className="mr-2 h-4 w-4" /> {t('create_question')}
-          </Button>
-        )}
       </div>
 
       <HeldNotice heldCount={bank?.heldCount ?? 0} heldUntil={bank?.heldUntil ?? null} />
