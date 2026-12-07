@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, tenantUser, type QaTenant } from '#test/qa/fixtures/tenant';
 import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
@@ -57,7 +57,7 @@ const REPORTS_URL = '/api/v1/question-reports';
 
 /** Polish copy from `AnswerQuestion`/`QuestionBankDetail`/`CreateFlashcardFromQuestion`/`QuestionReports`. */
 const COPY = {
-  createFlashcard: 'Utwórz fiszkę z tego pytania',
+  createFlashcard: 'Utwórz fiszkę',
   dialogTitle: 'Utwórz fiszkę z pytania',
   dialogDescription: 'Fiszka zostanie powiązana z pytaniem',
   deckPlaceholder: 'Wybierz talię...',
@@ -84,6 +84,15 @@ const QUESTION_CONTENT = 'EDU-Q-06 Jaka jest stolica Francji?';
 const CORRECT_ANSWER = 'Paryż';
 const WRONG_ANSWER = 'Lyon';
 const REPORT_MESSAGE = 'Odpowiedź jest błędna';
+
+/** One row's actions live behind its single menu (#1800). */
+const ROW_MENU = 'Więcej akcji pytania';
+
+/** The row menu's item, chosen by its visible label. */
+async function chooseRowAction(page: Page, row: Locator, label: string): Promise<void> {
+  await row.getByRole('button', { name: ROW_MENU, exact: true }).click();
+  await page.getByRole('menuitem', { name: label, exact: true }).click();
+}
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -365,7 +374,7 @@ test.describe('@case:EDU-Q-06 @area:EDU @prio:P2 flashcard from a question', () 
     const questionRow = page.locator('tbody tr').filter({ hasText: QUESTION_CONTENT });
     await expect(questionRow, 'the case question is listed in its bank').toBeVisible();
 
-    await questionRow.getByRole('button', { name: COPY.createFlashcard, exact: true }).click();
+    await chooseRowAction(page, questionRow, COPY.createFlashcard);
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
@@ -410,7 +419,7 @@ test.describe('@case:EDU-Q-06 @area:EDU @prio:P2 flashcard from a question', () 
     expect(newDeckCard.question_id, 'the card is linked to the question').toBe(question.id);
 
     // ── Step 2b: pick an existing (group-shared) deck ──────────────────────
-    await questionRow.getByRole('button', { name: COPY.createFlashcard, exact: true }).click();
+    await chooseRowAction(page, questionRow, COPY.createFlashcard);
     const secondDialog = page.getByRole('dialog');
     await expect(secondDialog).toBeVisible();
     await secondDialog.locator('[data-slot="select-trigger"]').click();
