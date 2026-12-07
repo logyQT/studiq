@@ -418,9 +418,8 @@ describe('QuizTeacherService', () => {
       mock.from
         .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
         .mockReturnValueOnce(chain(null))
-        .mockReturnValueOnce(chain(null))
-        .mockReturnValueOnce(chain(null))
         .mockReturnValue(chain(updated));
+      mock.rpc.mockResolvedValue({ error: null });
 
       const result = await service.bulkSave(quizId, bulkData, ctx);
 
@@ -433,12 +432,11 @@ describe('QuizTeacherService', () => {
     it('saves quiz with empty questions array', async () => {
       const updated = { id: quizId, name: 'Updated Quiz', quiz_questions: [] };
       const updateChain = chain(null);
-      const deleteChain = chain(null);
       mock.from
         .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
         .mockReturnValueOnce(updateChain)
-        .mockReturnValueOnce(deleteChain)
         .mockReturnValue(chain(updated));
+      mock.rpc.mockResolvedValue({ error: null });
 
       const result = await service.bulkSave(quizId, { ...bulkData, questions: [] }, ctx);
 
@@ -446,9 +444,10 @@ describe('QuizTeacherService', () => {
       expect(updateChain.update).toHaveBeenCalledWith(
         expect.objectContaining({ name: 'Updated Quiz', description: 'Updated desc' }),
       );
-      expect(deleteChain.eq).toHaveBeenCalledWith('quiz_id', quizId);
-      // Access, update, delete, select — no fifth call, so nothing was inserted.
-      expect(mock.from).toHaveBeenCalledTimes(4);
+      expect(mock.rpc).toHaveBeenCalledWith('replace_quiz_questions', {
+        p_quiz_id: quizId,
+        p_questions: [],
+      });
     });
 
     it('returns NOT_FOUND when quiz does not exist', async () => {
@@ -483,16 +482,15 @@ describe('QuizTeacherService', () => {
       expect(result.success).toBe(false);
     });
 
-    it('returns error when insert fails', async () => {
+    it('returns FORBIDDEN when the database refuses an item', async () => {
       mock.from
         .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
-        .mockReturnValueOnce(chain(null))
-        .mockReturnValueOnce(chain(null))
-        .mockReturnValueOnce(chainError({ message: 'fail', code: 'XX000' }));
+        .mockReturnValueOnce(chain(null));
+      mock.rpc.mockResolvedValue({ error: { message: 'refused', code: '42501' } });
 
       const result = await service.bulkSave(quizId, bulkData, ctx);
 
-      expect(result.success).toBe(false);
+      expect(result).toMatchObject({ success: false, error: 'FORBIDDEN' });
     });
   });
 

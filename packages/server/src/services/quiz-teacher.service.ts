@@ -190,22 +190,17 @@ export class QuizTeacherService {
 
     if (updateError) return toDbFailure(updateError);
 
-    const { error: deleteError } = await supabase.from('quiz_questions').delete().eq('quiz_id', id);
+    // One transaction: a refused item must not leave the quiz empty (#1819).
+    const { error: replaceError } = await supabase.rpc('replace_quiz_questions', {
+      p_quiz_id: id,
+      p_questions: data.questions.map((q) => ({
+        question_id: q.question_id,
+        order_index: q.order_index,
+        points: q.points,
+      })),
+    });
 
-    if (deleteError) return toDbFailure(deleteError);
-
-    if (data.questions.length > 0) {
-      const { error: insertError } = await supabase.from('quiz_questions').insert(
-        data.questions.map((q) => ({
-          quiz_id: id,
-          question_id: q.question_id,
-          order_index: q.order_index,
-          points: q.points,
-        })),
-      );
-
-      if (insertError) return toDbFailure(insertError);
-    }
+    if (replaceError) return toDbFailure(replaceError);
 
     const { data: updated, error: selectError } = await supabase
       .from('quizzes')
