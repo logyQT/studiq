@@ -40,6 +40,10 @@ test('below lg the list stacks and the whole row opens the group', async ({
   expect(triggerBox!.height, 'the action trigger is a touch target').toBeGreaterThanOrEqual(44);
 
   const menu = await openGroupRowMenu(row);
+  // The content zooms in from 95%; measure each item's settled box, not the frame.
+  await menu.evaluate(async (el) => {
+    await Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished));
+  });
   for (const item of ['Edit', 'Open group', 'Report group', 'Delete']) {
     const entry = menu.getByRole('menuitem', { name: item });
     await expect(entry).toBeVisible();
@@ -90,6 +94,9 @@ test('at lg the table menu items keep the compact height', async ({ page, loginA
 
   const row = page.getByRole('row').filter({ hasText: 'G1' });
   const menu = await openGroupRowMenu(row);
+  await menu.evaluate(async (el) => {
+    await Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished));
+  });
   const item = menu.getByRole('menuitem', { name: 'Edit' });
   const box = await item.boundingBox();
   expect(box, 'the table item is rendered').not.toBeNull();
