@@ -63,11 +63,11 @@ test.describe('Student Question Flow', () => {
 
     // Edit. The row is re-rendered by the refetch that follows creation, and a
     // click issued in that window can be swallowed; retry until the dialog opens.
+    // The retry stays on the row that holds `questionContent`, so a reorder cannot
+    // make it edit another question.
+    const questionRow = page.locator('tbody tr').filter({ hasText: questionContent });
     await expect(async () => {
-      await page
-        .getByRole('button', { name: t('A11y.more_actions_question') })
-        .first()
-        .click();
+      await questionRow.getByRole('button', { name: t('A11y.more_actions_question') }).click();
       await page.getByRole('menuitem', { name: t('Common.common_edit') }).click();
       await expect(
         formDialog.getByRole('heading', { name: t('QuestionForm.edit_title') }),

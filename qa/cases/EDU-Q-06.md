@@ -42,7 +42,7 @@ same tenant, so the report must land with the educator who authored the question
 
 ## Steps
 
-1. W tabeli pytań kliknij ikonę „Utwórz fiszkę z tego pytania”.
+1. W wierszu pytania otwórz menu „Więcej akcji pytania” i wybierz „Utwórz fiszkę”.
 2. Wybierz talię lub „Nowa talia” z nazwą i zapisz.
 3. Jako student z grupy zgłoś nieprawidłowość tej fiszki (STU-39).
 
@@ -53,9 +53,9 @@ same tenant, so the report must land with the educator who authored the question
 
 ## Observed on the shared app (worker qa-env-5)
 
-- The question row carries the icon with the tooltip/accessible name „Utwórz fiszkę
-  z tego pytania”; the dialog is titled „Utwórz fiszkę z pytania”, explains the
-  question link and prefills „Przód (Pytanie)” / „Tył (Odpowiedź)”.
+- The question row's menu „Więcej akcji pytania” holds the item „Utwórz fiszkę”; the
+  dialog is titled „Utwórz fiszkę z pytania”, explains the question link and prefills
+  „Przód (Pytanie)” / „Tył (Odpowiedź)”.
 - Deck picker lists the tenant's decks plus „+ Nowa talia”; creating a new deck from
   the dialog yields a personal deck holding the card, and the toast is „Fiszka
   utworzona”. Picking the existing group deck stores the card with `group` visibility.

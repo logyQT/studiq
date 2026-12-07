@@ -276,15 +276,18 @@ describe('question row action variants', () => {
 
 describe('question row click isolation', () => {
   it('stops the click at the trigger and at the content, so the row never sees it', () => {
-    const rowClick = vi.fn();
-
     render(fullRow);
 
     // The row is the next handler after the menu boundary: the portal keeps the
     // React ancestry, so a click that is not stopped here reaches the row.
     expect(recorded.boundary).toHaveLength(2);
-    expect(clickThrough([...recorded.boundary, rowClick])).toBe(true);
-    expect(rowClick).not.toHaveBeenCalled();
+    // One walk stops at the first handler that stops, which would leave the
+    // second one unproven; give each handler its own event and its own row.
+    for (const handler of recorded.boundary) {
+      const rowClick = vi.fn();
+      expect(clickThrough([handler, rowClick])).toBe(true);
+      expect(rowClick).not.toHaveBeenCalled();
+    }
   });
 
   it('keeps the propagation stop in the kit, not in the row', () => {
