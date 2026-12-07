@@ -31,6 +31,9 @@ export function RoleRowActions({
     <ActionMenu
       t={t}
       srLabel={{ k: 'more_actions_for', values: { name: roleName } }}
+      // The cell is `align-top`; the 6 px lift centres the 32 px trigger on the
+      // row's first text line instead of on the two-line name block.
+      className="-mt-1.5"
       edit={{ label: t('common_edit'), onSelect: onEdit }}
       actions={
         <ActionMenuItem icon={ShieldCheck} onSelect={onPermissions}>

@@ -218,5 +218,8 @@ describe('roles page dialogs', () => {
   it('lets a row name its role and nothing else', () => {
     expect(SOURCE).toContain('onEdit={() => setEditing(role)}');
     expect(SOURCE).toContain('onDelete={() => setDeleting(role)}');
+    // The app's row-menu rule: one trigger at the trailing edge, on the row's
+    // first line, not centred on a two-line name or pushed into a footer.
+    expect(SOURCE).toContain('text-right align-top');
   });
 });
