@@ -70,4 +70,22 @@ describe('GET /api/v1/auth/callback (#301)', () => {
     expect(res.headers.get('x-trace-id')).toMatch(/^[0-9a-f]{32}$/);
     expect(warn).not.toHaveBeenCalled();
   });
+
+  it.each([
+    // The intent decides the landing of an activation (#1192).
+    ['signup', 'start-quiz', '/app/study/quiz'],
+    // A value that is not in the allowlist, and another link type, keep `next`.
+    ['signup', 'https://evil.example', '/login'],
+    ['recovery', 'start-quiz', '/login'],
+  ])('lands a %s link with the intent %s on %s', async (type, intent, path) => {
+    claimInvitation.mockResolvedValue(null);
+    mock.auth.verifyOtp.mockResolvedValue({
+      data: { user: { id: 'u1', user_metadata: { signup_intent: intent } }, session: null },
+      error: null,
+    });
+
+    const res = await GET(callback(`?token_hash=fake&type=${type}&next=/login`));
+
+    expect(res.headers.get('location')).toBe(`http://localhost${path}`);
+  });
 });

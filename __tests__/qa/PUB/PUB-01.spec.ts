@@ -123,10 +123,13 @@ test.describe('PUB-01 — landing page for an anonymous visitor', () => {
     // Primary action first: a screen reader reaches "sign up" before the tour.
     const heroLinks = page.locator('#hero a');
     await expect(heroLinks).toHaveCount(2);
-    await expect(heroLinks.nth(0)).toHaveAttribute('href', '/register');
+    await expect(heroLinks.nth(0)).toHaveAttribute('href', '/register?intent=start-learning');
     await expect(heroLinks.nth(1)).toHaveAttribute('href', '/features');
 
-    await expect(page.locator('#get-started a').first()).toHaveAttribute('href', '/register');
+    await expect(page.locator('#get-started a').first()).toHaveAttribute(
+      'href',
+      '/register?intent=start-learning',
+    );
     await expect(page.locator('#pricing a[href="/pricing"]').first()).toBeVisible();
 
     const footer = page.locator('footer');

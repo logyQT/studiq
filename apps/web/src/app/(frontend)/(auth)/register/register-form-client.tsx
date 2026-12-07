@@ -46,7 +46,13 @@ import { ApiError, apiPost } from '@/lib/api';
 import { translateErrorCode } from '@/lib/error-messages';
 import { cn } from '@/lib/utils';
 
-export function RegisterForm({ registrationDisabled = false }: { registrationDisabled?: boolean }) {
+export function RegisterForm({
+  registrationDisabled = false,
+  intent,
+}: {
+  registrationDisabled?: boolean;
+  intent?: string;
+}) {
   const t = useTranslations('RegisterPage');
   const tErr = useTranslations('Errors');
   const [isSuccess, setIsSuccess] = useState(false);
@@ -60,7 +66,7 @@ export function RegisterForm({ registrationDisabled = false }: { registrationDis
 
   async function onSubmit(data: RegisterInput) {
     try {
-      await apiPost('/api/v1/auth/register', data);
+      await apiPost('/api/v1/auth/register', { ...data, intent });
       setIsSuccess(true);
     } catch (error) {
       toast.error(

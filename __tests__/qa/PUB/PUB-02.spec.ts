@@ -35,7 +35,7 @@ const CLUSTERS = [
 ] as const;
 
 /** Destinations the page must keep offering: register, pricing, contact. */
-const DESTINATIONS = ['/register', '/pricing', '/contact'] as const;
+const DESTINATIONS = ['/register?intent=start-learning', '/pricing', '/contact'] as const;
 
 /** Collect browser-side failures so "the page loads without errors" is asserted. */
 function watchForErrors(page: Page) {
@@ -133,7 +133,7 @@ test.describe('@case:PUB-02 @area:PUB @prio:P2 features page', () => {
     for (const href of DESTINATIONS) {
       await expect(page.locator(`main a[href="${href}"]`).first(), href).toBeVisible();
     }
-    const primary = page.locator('main a[href="/register"]').first();
+    const primary = page.locator('main a[href="/register?intent=start-learning"]').first();
     const box = await primary.boundingBox();
     expect(box?.height ?? 0, 'primary CTA is at least 44px tall').toBeGreaterThanOrEqual(44);
 
@@ -170,8 +170,8 @@ test.describe('@case:PUB-02 @area:PUB @prio:P2 features page', () => {
     await expect(page.locator('h1')).toHaveCount(1);
 
     // The page's action, not a link to it: registration must open.
-    await page.locator('main a[href="/register"]').first().click();
-    await expect(page).toHaveURL(/\/register$/);
+    await page.locator('main a[href="/register?intent=start-learning"]').first().click();
+    await expect(page).toHaveURL(/\/register\?intent=start-learning$/);
     await expect(page.getByRole('button', { name: 'Zarejestruj się', exact: true })).toBeVisible();
 
     errors.expectClean();

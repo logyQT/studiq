@@ -1,5 +1,6 @@
 'use client';
 
+import { registerHref } from '@studiq/server/lib/signup-intent';
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
 import { useTranslations } from 'next-intl';
 import { CtaButton } from '@/components/marketing/ui/cta-button';
@@ -56,7 +57,12 @@ export function PlanAction({
 
   if (action === 'register') {
     return (
-      <CtaButton href="/register" tone={tone} fullWidth className={className}>
+      <CtaButton
+        href={registerHref(`plan:${plan.key}`)}
+        tone={tone}
+        fullWidth
+        className={className}
+      >
         {registerLabel ?? label}
       </CtaButton>
     );

@@ -314,7 +314,7 @@ describe('QuizResultPreview', () => {
     const cta = landingCopy('quiz_end_cta');
     const restart = landingCopy('quiz_end_restart');
 
-    expect(html).toContain('href="/register"');
+    expect(html).toContain('href="/register?intent=start-quiz"');
     expect(html).toContain(cta);
     expect(html).toContain('type="button"');
     expect(html).toContain(restart);

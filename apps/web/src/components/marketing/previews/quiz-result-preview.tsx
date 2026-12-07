@@ -1,5 +1,6 @@
 'use client';
 
+import { registerHref } from '@studiq/server/lib/signup-intent';
 import { Check, Minus, X } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef } from 'react';
@@ -113,7 +114,7 @@ export function QuizResultPreview({
       </ul>
       <div className="mt-auto flex flex-col gap-3 pt-6">
         <Link
-          href="/register"
+          href={registerHref('start-quiz')}
           className={`${control} bg-primary text-primary-foreground hover:bg-cobalt-hover`}
         >
           {labels.cta}

@@ -1,5 +1,6 @@
 'use client';
 
+import { registerHref } from '@studiq/server/lib/signup-intent';
 import { ArrowRight } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { MarketingShell } from '@/components/layout/MarketingShell';
@@ -210,7 +211,7 @@ export default function FeaturesPage() {
                * accident rather than as one primary and one secondary.
                */}
               <div className="mt-8 flex flex-col items-stretch gap-3 md:mt-10 md:flex-row md:items-center">
-                <CtaButton href="/register" tone="signal">
+                <CtaButton href={registerHref('start-learning')} tone="signal">
                   {t('cta_start')}
                 </CtaButton>
                 <CtaButton href="/pricing" tone="quiet">
@@ -289,7 +290,7 @@ export default function FeaturesPage() {
             </p>
           </div>
           <div className="mt-8 md:col-span-5 md:col-start-8 md:mt-0">
-            <CtaButton href="/register" tone="signal" fullWidth>
+            <CtaButton href={registerHref('start-learning')} tone="signal" fullWidth>
               {t('cta_start')}
             </CtaButton>
             <ul className="mt-6 border-t border-border">
