@@ -56,14 +56,23 @@ export function AppSearch() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open]);
 
+  /**
+   * A closed palette must not keep its query: cmdk's selection dies with the
+   * unmounted list, and a kept query reopens the old rows and makes the next
+   * keystroke append to it (#1828).
+   */
+  function handleOpenChange(nextOpen: boolean) {
+    setOpen(nextOpen);
+    if (!nextOpen) setQuery('');
+  }
+
   function handleSelect(href: string) {
-    setOpen(false);
-    setQuery('');
+    handleOpenChange(false);
     router.push(href);
   }
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen} shouldFilter={false}>
+    <CommandDialog open={open} onOpenChange={handleOpenChange} shouldFilter={false}>
       <CommandInput placeholder={t('search_placeholder')} value={query} onValueChange={setQuery} />
       <CommandList>
         {isLoading && <CommandEmpty>{t('search_loading')}</CommandEmpty>}

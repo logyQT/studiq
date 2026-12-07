@@ -1,5 +1,5 @@
 /**
- * Render guard for the command palette's rows (#1789).
+ * Render guard for the command palette's rows (#1789) and its query reset (#1828).
  *
  * cmdk filtered the deck name against the query the server matched over the
  * card text, so every row was dropped client-side. The palette must render the
@@ -7,6 +7,11 @@
  * primitives are recorders — the same static-render approach as
  * `action-menu.render.test.ts` — and the mocks let each state be pinned without
  * a browser.
+ *
+ * A close has to be observable too, so `useState` is backed by a small store
+ * (`paletteState`): each `render()` replays the component on the state the
+ * previous step left behind. That is enough to type, close, reopen and assert
+ * what a user sees; it is not a DOM.
  */
 
 import type { SearchResult } from '@studiq/server/models/search.model';
@@ -23,11 +28,14 @@ import pl from '@/i18n/messages/pl.json';
 const messages = { en, pl } as const;
 
 type ItemProps = { value?: string; onSelect?: () => void; children?: React.ReactNode };
+type InputProps = { placeholder?: string; value?: string; onValueChange?: (value: string) => void };
+type DialogProps = { shouldFilter?: boolean; onOpenChange?: (open: boolean) => void };
 
 const captured = vi.hoisted(() => ({
-  dialogs: [] as Record<string, unknown>[],
+  dialogs: [] as DialogProps[],
   groups: [] as { heading?: React.ReactNode }[],
   items: [] as ItemProps[],
+  inputs: [] as InputProps[],
   empties: [] as React.ReactNode[],
 }));
 
@@ -37,23 +45,55 @@ const query = vi.hoisted(() => ({
   isError: false,
 }));
 
+/** The component's hook slots, kept across renders so a close can be replayed. */
+const paletteState = vi.hoisted(() => ({ slots: [] as unknown[], index: 0 }));
+
+/** `true` makes the debounce real, so an empty query disables the search. */
+const debounce = vi.hoisted(() => ({ passthrough: false }));
+
 const push = vi.hoisted(() => vi.fn());
+
+vi.mock('react', async (importOriginal) => {
+  const actual = await importOriginal<typeof React>();
+  return {
+    ...actual,
+    useState<T>(initial: T | (() => T)) {
+      const slot = paletteState.index++;
+      if (!(slot in paletteState.slots)) {
+        paletteState.slots[slot] =
+          typeof initial === 'function' ? (initial as () => T)() : initial;
+      }
+      const setValue = (next: T | ((previous: T) => T)) => {
+        const previous = paletteState.slots[slot] as T;
+        paletteState.slots[slot] =
+          typeof next === 'function' ? (next as (value: T) => T)(previous) : next;
+      };
+      return [paletteState.slots[slot] as T, setValue] as [
+        T,
+        (next: T | ((previous: T) => T)) => void,
+      ];
+    },
+  };
+});
 
 vi.mock('@studiq/ui', async (importOriginal) => {
   const react = await vi.importActual<typeof React>('react');
   return {
     ...(await importOriginal<typeof Ui>()),
-    CommandDialog(props: { children?: React.ReactNode } & Record<string, unknown>) {
+    CommandDialog(props: DialogProps & { children?: React.ReactNode }) {
       captured.dialogs.push(props);
       return react.createElement('div', { 'data-slot': 'command-dialog' }, props.children);
     },
     CommandList(props: { children?: React.ReactNode }) {
       return react.createElement('div', { 'data-slot': 'command-list' }, props.children);
     },
-    CommandInput(props: { placeholder?: string }) {
+    CommandInput(props: InputProps) {
+      captured.inputs.push(props);
       return react.createElement('input', {
         'data-slot': 'command-input',
         placeholder: props.placeholder,
+        value: props.value,
+        readOnly: true,
       });
     },
     CommandGroup(props: { heading?: React.ReactNode; children?: React.ReactNode }) {
@@ -81,15 +121,15 @@ vi.mock('@studiq/ui', async (importOriginal) => {
 });
 
 vi.mock('@/hooks/use-api', () => ({
-  useApiQuery: () => ({
-    data: query.data,
+  useApiQuery: (options?: { enabled?: boolean }) => ({
+    data: options?.enabled === false ? undefined : query.data,
     isLoading: query.isLoading,
     isError: query.isError,
   }),
 }));
 
 vi.mock('@/hooks/use-debounce', () => ({
-  useDebounce: () => 'Par',
+  useDebounce: (value: string) => (debounce.passthrough ? value : 'Par'),
 }));
 
 vi.mock('next/navigation', () => ({
@@ -97,6 +137,12 @@ vi.mock('next/navigation', () => ({
 }));
 
 function render(locale: 'en' | 'pl'): string {
+  captured.dialogs.length = 0;
+  captured.groups.length = 0;
+  captured.items.length = 0;
+  captured.inputs.length = 0;
+  captured.empties.length = 0;
+  paletteState.index = 0;
   return renderToStaticMarkup(
     createElement(
       NextIntlClientProvider,
@@ -140,7 +186,11 @@ beforeEach(() => {
   captured.dialogs.length = 0;
   captured.groups.length = 0;
   captured.items.length = 0;
+  captured.inputs.length = 0;
   captured.empties.length = 0;
+  paletteState.slots.length = 0;
+  paletteState.index = 0;
+  debounce.passthrough = false;
   push.mockReset();
   query.data = results;
   query.isLoading = false;
@@ -177,6 +227,31 @@ describe('app search palette', () => {
     const selected = captured.items.at(-1);
     selected?.onSelect?.();
     expect(push).toHaveBeenCalledWith('/app/flashcards/deck-2');
+  });
+
+  it('starts empty after a close, so the next character begins a new query', () => {
+    debounce.passthrough = true;
+
+    render('en');
+    captured.inputs.at(-1)?.onValueChange?.('Pareto');
+
+    render('en');
+    expect(captured.inputs.at(-1)?.value).toBe('Pareto');
+    expect(captured.items.length).toBeGreaterThan(0);
+
+    // Esc reaches the dialog as `onOpenChange(false)`.
+    captured.dialogs.at(-1)?.onOpenChange?.(false);
+
+    const reopened = render('en');
+    expect(captured.inputs.at(-1)?.value).toBe('');
+    expect(captured.groups).toHaveLength(0);
+    expect(captured.items).toHaveLength(0);
+    expect(reopened).not.toContain('Biologia');
+
+    captured.inputs.at(-1)?.onValueChange?.('P');
+    render('en');
+    expect(captured.inputs.at(-1)?.value).toBe('P');
+    expect(captured.items).toHaveLength(0);
   });
 
   it('renders the no-results copy, and not the error copy, for a successful empty answer', () => {
