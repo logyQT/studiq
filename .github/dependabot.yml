@@ -47,13 +47,20 @@ updates:
       # generations talking different UI-message protocols.
       ai-sdk:
         patterns: ['ai', '@ai-sdk/*']
+      # DiceBear ships the renderer (`@dicebear/core`) apart from the style
+      # definitions (`@dicebear/styles`), and the two are version-locked:
+      # styles 11 definitions throw `StyleValidationError` under core 10.7,
+      # and the avatar routes build their `Style` at module load. Bumped in
+      # separate PRs, either one lands an incompatible pair.
+      dicebear:
+        patterns: ['@dicebear/*']
       production-minor-patch:
         dependency-type: 'production'
-        exclude-patterns: ['@opentelemetry/*', 'ai', '@ai-sdk/*']
+        exclude-patterns: ['@opentelemetry/*', 'ai', '@ai-sdk/*', '@dicebear/*']
         update-types: ['minor', 'patch']
       development-minor-patch:
         dependency-type: 'development'
-        exclude-patterns: ['@opentelemetry/*', 'ai', '@ai-sdk/*']
+        exclude-patterns: ['@opentelemetry/*', 'ai', '@ai-sdk/*', '@dicebear/*']
         update-types: ['minor', 'patch']
     commit-message:
       prefix: 'build(deps)'
