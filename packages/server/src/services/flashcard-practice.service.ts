@@ -751,6 +751,9 @@ export class FlashcardPracticeService {
     if (cardFilter.created_by) {
       query = query.eq('created_by', cardFilter.created_by);
     }
+    if (cardFilter.organization_id_null) {
+      query = query.is('organization_id', null);
+    }
 
     // A learner with more than a page of cards can have a suspended card past
     // the 100-row slice, so this filter has to reach the query, not the page.
@@ -900,6 +903,9 @@ export class FlashcardPracticeService {
     }
     if (filter.created_by) {
       query = query.eq('created_by', filter.created_by);
+    }
+    if (filter.organization_id_null) {
+      query = query.is('organization_id', null);
     }
 
     if (filters.topicIds && filters.topicIds.length > 0) {

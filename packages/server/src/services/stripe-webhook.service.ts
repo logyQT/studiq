@@ -115,6 +115,24 @@ interface ResolvedPlan {
   priceId: string;
 }
 
+/** One delivery's mirror write, shared by checkout, subscription and invoice. */
+interface SubscriptionSyncInput {
+  /** `null` for the authenticated reconcile path (no event row). */
+  eventId: string | null;
+  /** Event timestamp, or the mirror's freshness value for reconcile. */
+  eventCreated: number;
+  claimToken: string | null;
+  subscription: Stripe.Subscription;
+  owner: ResolvedOwner;
+  resolved: ResolvedPlan;
+  mirror?: SubscriptionMirror | null;
+  /** Generation read before the provider snapshot was retrieved. */
+  expectedGeneration: number;
+  checkoutSessionId: string | null;
+  applyEntitlement: boolean;
+  forceDowngrade?: boolean;
+}
+
 /** The two paid changes that share one completion (#1610, #1511 PR5). */
 type PaidChangeScope = 'plan_change' | 'pool_tier';
 
@@ -247,6 +265,18 @@ function invoiceSubscriptionId(invoice: Stripe.Invoice): string | null {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'unknown error';
+}
+
+/**
+ * The mirror's freshness CAS lost to a concurrent writer, so this snapshot was
+ * never applied. A typed signal keeps `onInvoicePaid` from absorbing an
+ * unrelated throw: only this conflict is the invoice's to ignore (#1729).
+ */
+class MirrorSnapshotConflictError extends Error {
+  constructor() {
+    super('subscription snapshot conflict');
+    this.name = 'MirrorSnapshotConflictError';
+  }
 }
 
 function isResourceMissing(error: unknown): boolean {
@@ -2171,13 +2201,14 @@ export class StripeWebhookService {
     if (result.data.outcome === 'conflict') {
       // A concurrent writer changed the mirror after we read its generation.
       // This attempt may carry an older same-second snapshot, so never apply
-      // it. Throwing makes the delivery retryable.
+      // it. A subscription event retries against the newer snapshot;
+      // `onInvoicePaid` absorbs the typed error and still records the payment.
       logWarn('billing.webhook_snapshot_conflict', {
         eventId: input.eventId,
         subscriptionId: input.subscriptionId,
         expectedGeneration: input.expectedGeneration,
       });
-      throw new Error('subscription snapshot conflict');
+      throw new MirrorSnapshotConflictError();
     }
 
     return null;
@@ -2436,22 +2467,7 @@ export class StripeWebhookService {
    * state. Shared by checkout/subscription events so every path re-fetches and
    * writes the same absolute snapshot.
    */
-  private async syncSubscription(input: {
-    /** `null` for the authenticated reconcile path (no event row). */
-    eventId: string | null;
-    /** Event timestamp, or the mirror's freshness value for reconcile. */
-    eventCreated: number;
-    claimToken: string | null;
-    subscription: Stripe.Subscription;
-    owner: ResolvedOwner;
-    resolved: ResolvedPlan;
-    mirror?: SubscriptionMirror | null;
-    /** Generation read before the provider snapshot was retrieved. */
-    expectedGeneration: number;
-    checkoutSessionId: string | null;
-    applyEntitlement: boolean;
-    forceDowngrade?: boolean;
-  }): Promise<DispatchResult> {
+  private async syncSubscription(input: SubscriptionSyncInput): Promise<DispatchResult> {
     const { subscription, owner, resolved } = input;
     const status = subscription.status;
 
@@ -2625,7 +2641,7 @@ export class StripeWebhookService {
 
     // Reconcile the mirror from the *current* subscription (an upgrade with
     // `pending_if_incomplete` applies its price only after payment).
-    const synced = await this.syncSubscription({
+    const synced = await this.syncInvoiceMirror({
       eventId: event.id,
       eventCreated: event.created,
       claimToken,
@@ -2637,7 +2653,7 @@ export class StripeWebhookService {
       checkoutSessionId: mirror?.checkoutSessionId ?? null,
       applyEntitlement: ENTITLED_STATUSES.has(current.status),
     });
-    if (synced.ignored && !synced.stale) return synced;
+    if (synced?.ignored && !synced.stale) return synced;
 
     const checkoutSessionId =
       invoice.billing_reason === 'subscription_create' ? (mirror?.checkoutSessionId ?? null) : null;
@@ -2651,6 +2667,27 @@ export class StripeWebhookService {
       planName: resolved.plan.name,
       checkoutSessionId,
     });
+  }
+
+  /**
+   * The plan mirror write for a paid invoice. The invoice is authoritative for
+   * the payment row, the subscription mirror is owned by subscription events:
+   * a concurrent writer already holds a snapshot at least as new, so absorb the
+   * conflict and let the payment through (#1729). A retry would not help — the
+   * same generation race would repeat until Stripe's retry window ends.
+   * Every other answer keeps today's meaning.
+   */
+  private async syncInvoiceMirror(input: SubscriptionSyncInput): Promise<DispatchResult | null> {
+    try {
+      return await this.syncSubscription(input);
+    } catch (error) {
+      if (!(error instanceof MirrorSnapshotConflictError)) throw error;
+      logWarn('billing.invoice_mirror_conflict', {
+        eventId: input.eventId,
+        subscriptionId: input.subscription.id,
+      });
+      return null;
+    }
   }
 
   /**

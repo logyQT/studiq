@@ -281,9 +281,12 @@ test.describe('@case:SEC-06 @area:SEC @prio:P1 student and teacher do not manage
 
     // The student has a real tenant scope: the 403s below are a permission
     // boundary, not "authenticated with no organization".
-    const studentOrgs = await getData<
-      Array<{ id: string; orgRoleName: string; isActive: boolean }>
-    >(page, '/api/v1/me/orgs');
+    const studentOrgs = (
+      await getData<{ orgs: Array<{ id: string; orgRoleName: string; isActive: boolean }> }>(
+        page,
+        '/api/v1/me/orgs',
+      )
+    ).orgs;
     expect(
       studentOrgs.find((row) => row.id === org.id),
       'the student’s own organization is the active tenant scope',
@@ -335,9 +338,12 @@ test.describe('@case:SEC-06 @area:SEC @prio:P1 student and teacher do not manage
       'the case teacher is an educator',
     ).toBe('educator');
 
-    const teacherOrgs = await getData<
-      Array<{ id: string; orgRoleName: string; isActive: boolean }>
-    >(page, '/api/v1/me/orgs');
+    const teacherOrgs = (
+      await getData<{ orgs: Array<{ id: string; orgRoleName: string; isActive: boolean }> }>(
+        page,
+        '/api/v1/me/orgs',
+      )
+    ).orgs;
     expect(
       teacherOrgs.find((row) => row.id === org.id),
       'the teacher holds the org teacher role in the active organization',

@@ -23,6 +23,10 @@ export function toNextResponse<T>(response: ControllerResponse<T>): NextResponse
     body.issues = z.treeifyError(zodError);
   }
 
+  if (response.detail) {
+    body.detail = response.detail;
+  }
+
   if (response.errorId) {
     body.errorId = response.errorId;
   }
@@ -55,7 +59,11 @@ export async function handleApiError(
 
   if (error instanceof AppError) {
     return NextResponse.json(
-      { success: false, error: error.code },
+      {
+        success: false,
+        error: error.code,
+        ...(error.detail ? { detail: error.detail } : {}),
+      },
       { status, headers: { 'x-error-code': error.code } },
     );
   }

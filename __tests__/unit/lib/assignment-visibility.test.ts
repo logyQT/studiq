@@ -9,6 +9,7 @@ import { asSupabaseClient } from '#test/helpers/supabase-double';
 interface AssignmentRow {
   id: string;
   show_results: boolean;
+  status?: string;
 }
 
 interface DbError {
@@ -77,6 +78,19 @@ describe('hiddenResultAssignmentIds (#374)', () => {
 
     expect(result.success).toBe(true);
     if (result.success) expect([...result.data]).toEqual(['hidden']);
+  });
+
+  it('treats a cancelled run as hidden, also with results on (#1519)', async () => {
+    const builder = qb([
+      { id: 'published', show_results: true, status: 'published' },
+      { id: 'cancelled', show_results: true, status: 'cancelled' },
+    ]);
+
+    const result = await hiddenResultAssignmentIds(client(builder), ['published', 'cancelled']);
+
+    expect(builder.select).toHaveBeenCalledWith('id, show_results, status');
+    expect(result.success).toBe(true);
+    if (result.success) expect([...result.data]).toEqual(['cancelled']);
   });
 
   it('treats a missing assignment row as hidden', async () => {

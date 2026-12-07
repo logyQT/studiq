@@ -10,7 +10,7 @@ import { createServiceClient } from '#test/integration/helpers';
 // the DB may not contain keys the resolver ignores.
 //
 // One absence is deliberate: no organization plan carries
-// `max_ai_tokens_per_day` since #1493. AI is an organization licence built in
+// `max_ai_tokens_per_month` since #1493. AI is an organization licence built in
 // #1511, and a stale org quota would silently fund it, so the key is required
 // on every personal plan and forbidden on every organization plan.
 interface PlanRow {
@@ -71,7 +71,7 @@ describe('plan limit catalog (#233)', () => {
   function missingLimitKeys(plan: PlanRow, keys: Set<string>): string[] {
     if (isLicencePlan(plan)) return [];
     const required = USER_LIMIT_KEYS.filter(
-      (key) => !(plan.scope === 'organization' && key === 'max_ai_tokens_per_day'),
+      (key) => !(plan.scope === 'organization' && key === 'max_ai_tokens_per_month'),
     );
     return required.filter((key) => !keys.has(key)).map((key) => `${plan.key}.${key}`);
   }
@@ -88,7 +88,7 @@ describe('plan limit catalog (#233)', () => {
       scope: 'personal',
       sales_channels: ['individual', 'seat_pool'],
     };
-    const keys = new Set(['max_ai_tokens_per_day']);
+    const keys = new Set(['max_ai_tokens_per_month']);
 
     // Sold individually as well, so the missing keys are real gaps.
     expect(missingLimitKeys(bothChannels, keys)).toContain('both-channels.max_flashcards');
@@ -102,7 +102,7 @@ describe('plan limit catalog (#233)', () => {
     expect(licences.length).toBeGreaterThan(0);
     expect(
       licences
-        .filter((plan) => !keysFor(plan.key).has('max_ai_tokens_per_day'))
+        .filter((plan) => !keysFor(plan.key).has('max_ai_tokens_per_month'))
         .map((plan) => plan.key),
     ).toEqual([]);
   });
@@ -110,7 +110,7 @@ describe('plan limit catalog (#233)', () => {
   it('no active organization plan carries an AI quota (#1493 → #1511)', () => {
     const withQuota = activePlans
       .filter((plan) => plan.scope === 'organization')
-      .filter((plan) => keysFor(plan.key).has('max_ai_tokens_per_day'))
+      .filter((plan) => keysFor(plan.key).has('max_ai_tokens_per_month'))
       .map((plan) => plan.key);
 
     expect(withQuota).toEqual([]);

@@ -8,7 +8,7 @@ import { loadTenant, loginAs, tenantUser, type QaTenant } from '#test/qa/fixture
  *
  * Case: `POST /api/v1/ai/chat` with a correct body → **403 `FORBIDDEN`**; the AI
  * API requires the `ai.chat` entitlement (ADR-0015 §7), which this tenant's
- * `launch` org plan does not carry (`max_ai_tokens_per_day = 0` there, so the
+ * `launch` org plan does not carry (`max_ai_tokens_per_month = 0` there, so the
  * resolver never makes the key effective for an org-layer caller either).
  *
  * Tenant: the legacy prerequisite `manager@dev.local` is not used.
@@ -79,9 +79,10 @@ interface Envelope<T> {
 }
 
 interface AiUsage {
-  current: number;
-  limit: number;
   plan: string;
+  limitKey: string;
+  binding: { scope: string; window: string } | null;
+  member: Record<'session' | 'week' | 'month', { used: number; limit: number }>;
 }
 
 interface CallResult {
@@ -191,7 +192,7 @@ test.describe('@case:SEC-07 @area:SEC @prio:P2 manager has no AI chat API', () =
 
     // --- Precondition: the entitlement, not the persona, is the reason ------
     // The tenant org is on `launch`, which carries no `ai.chat` (and
-    // `max_ai_tokens_per_day = 0`), and a manager holds no personal plan
+    // `max_ai_tokens_per_month = 0`), and a manager holds no personal plan
     // (ADR-0007), so the resolver never makes the key effective:
     // `/me/entitlements` does not list it. This is what makes the 403 below the
     // entitlement gate and not an account-type rule.
@@ -256,7 +257,7 @@ test.describe('@case:SEC-07 @area:SEC @prio:P2 manager has no AI chat API', () =
     );
 
     // --- Positive control by plan, not persona: the student on Pro ----------
-    // `pro` carries `ai.chat` and `max_ai_tokens_per_day = 250000`, and
+    // `pro` carries `ai.chat` and `max_ai_tokens_per_month = 7500000`, and
     // `ai.chat` is `personalPortable`, so the paid personal plan carries inside
     // the `launch` org (D3) even though the org plan does not grant it. The
     // update goes through the service-role client the spec already builds and
@@ -295,12 +296,11 @@ test.describe('@case:SEC-07 @area:SEC @prio:P2 manager has no AI chat API', () =
       expect(studentUsage.status(), 'GET /api/v1/ai/usage as the student on Pro').toBe(200);
       const studentUsageBody = await json<Envelope<AiUsage>>(studentUsage);
       expect(studentUsageBody.success).toBe(true);
-      // The effective primary is the org plan (`launch`); the limit is the
-      // user-scope max(org `launch` 0, personal `pro` 250000) = 250000.
+      // The effective primary is the org plan (`launch`); the month limit is
+      // the user-scope max(org `launch` 0, personal `pro` 7 500 000).
       expect(studentUsageBody.data, 'the paid personal plan lifts the AI budget').toMatchObject({
-        current: expect.any(Number),
-        limit: 250_000,
         plan: 'launch',
+        member: { month: { used: expect.any(Number), limit: 7_500_000 } },
       });
 
       // The entitlement gate let the student through: the handler's own

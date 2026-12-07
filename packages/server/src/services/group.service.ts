@@ -361,7 +361,7 @@ export class GroupService {
     const prepared = await this.managedGroupScope(ctx, groupId, 'group.member.manage');
     if (isFailure(prepared)) return prepared;
 
-    // One transaction: a failed insert must not leave the group without its members.
+    // One transaction: a failed write must not leave a half-saved roster (#1716).
     const { error } = await supabase.rpc('replace_group_members', {
       p_group_id: groupId,
       p_members: data.members.map((m) => ({ user_id: m.userId, role: m.role })),

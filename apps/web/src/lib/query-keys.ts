@@ -97,6 +97,7 @@ export const groupKeys = {
   list: (orgId?: string) => ['groups', 'list', orgId] as const,
   detail: (id: string) => ['groups', id] as const,
   members: (groupId: string) => ['groups', groupId, 'members'] as const,
+  addable: (groupId: string) => ['groups', groupId, 'addable-members'] as const,
   my: ['groups', 'my'] as const,
 };
 
@@ -165,6 +166,14 @@ export const searchKeys = {
 
 export const paymentKeys = {
   all: ['me', 'payments'] as const,
+};
+
+/**
+ * The caller's own account name (`profiles.full_name`). One entry, shared by
+ * every surface that renders the name, so a rename refetches each of them once.
+ */
+export const accountKeys = {
+  profile: ['me', 'profile'] as const,
 };
 
 export const statusKeys = {

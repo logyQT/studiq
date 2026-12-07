@@ -16,7 +16,7 @@ interface BreadcrumbContextValue {
 }
 
 /**
- * No-op defaults: a page rendered outside `DashboardLayout` (or in a unit test)
+ * No-op defaults: a page rendered outside `AppShell` (or in a unit test)
  * must not crash on `useBreadcrumbLabel`.
  */
 const BreadcrumbContext = createContext<BreadcrumbContextValue>({

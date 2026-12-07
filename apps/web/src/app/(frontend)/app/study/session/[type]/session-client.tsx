@@ -23,6 +23,8 @@ import { FlashcardReview } from '@/components/flashcards/flashcard-review';
 import { SessionSummaryDialog } from '@/components/flashcards/session-summary-dialog';
 import { KeyboardShortcutsPanel } from '@/components/shared/keyboard-shortcuts-panel';
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
+import { withMissedCard } from '@/lib/missed-cards';
+import { serialRunner } from '@/lib/review-flush';
 import { ApiError, apiGet, apiPost, apiPut } from '@/lib/api';
 import { applyCramAction, cramActionForRating } from '@/lib/cram-queue';
 import { formatDate, formatDateTime } from '@/lib/datetime';
@@ -218,11 +220,14 @@ export default function SessionClient(props: SessionClientProps) {
   const config = isSessionType(props.type)
     ? SESSION_TYPE_CONFIG[props.type]
     : SESSION_TYPE_CONFIG.review;
-  const mode = config.mode;
-  const isCram = mode === 'cram';
+  const isCramRoute = config.mode === 'cram';
+  /** The student is cramming the cards this review session got wrong (#1350). */
+  const [crammingMissed, setCrammingMissed] = useState(false);
+  const isCram = isCramRoute || crammingMissed;
+  const mode = isCram ? 'cram' : 'review';
   const isNew = props.type === 'new';
   const studyMode = props.studyMode || config.studyMode;
-  const isLimited = studyMode === 'limited';
+  const isLimited = !crammingMissed && studyMode === 'limited';
   const targetCount = parseInt(props.target || '10', 10);
   const batchSize = 20;
   const deckIds = useMemo(
@@ -253,6 +258,7 @@ export default function SessionClient(props: SessionClientProps) {
    */
   const preReviewRef = useRef<Map<string, AnsweredCard>>(new Map());
   const [suspendedIds, setSuspendedIds] = useState<Set<string>>(new Set());
+  const [missedCards, setMissedCards] = useState<Flashcard[]>([]);
   const [cards, setCards] = useState<Flashcard[]>([]);
   /**
    * Cram's working queue, consumed from the front. `cards` stays the immutable
@@ -282,8 +288,8 @@ export default function SessionClient(props: SessionClientProps) {
   const [leechSaving, setLeechSaving] = useState(false);
 
   useEffect(() => {
-    if (isCram && !cramScopeReady) router.replace('/app/study/cram');
-  }, [isCram, cramScopeReady, router]);
+    if (isCramRoute && !cramScopeReady) router.replace('/app/study/cram');
+  }, [isCramRoute, cramScopeReady, router]);
 
   useEffect(() => {
     let cancelled = false;
@@ -291,11 +297,11 @@ export default function SessionClient(props: SessionClientProps) {
       // `/app/study/session/cram` without a scope has no queue to cram. The
       // redirect effect above sends the user to the deck picker; returning here
       // keeps the loader up (and avoids loading due cards in cram mode).
-      if (isCram && !cramScopeReady) return;
+      if (isCramRoute && !cramScopeReady) return;
       setLoading(true);
       setError(null);
       try {
-        if (isCram) {
+        if (isCramRoute) {
           const params = new URLSearchParams();
           if (props.deckId) params.set('deckIds', props.deckId);
           if (topicIds.length > 0) params.set('topicIds', topicIds.join(','));
@@ -332,7 +338,7 @@ export default function SessionClient(props: SessionClientProps) {
     return () => {
       cancelled = true;
     };
-  }, [isCram, cramScopeReady, props.deckId, deckIds, topicIds, isNew]);
+  }, [isCramRoute, cramScopeReady, props.deckId, deckIds, topicIds, isNew]);
 
   const visibleCards = useMemo(
     () => cards.filter((c) => !suspendedIds.has(c.id)),
@@ -358,8 +364,11 @@ export default function SessionClient(props: SessionClientProps) {
     }
   }, [deckIds, topicIds, isNew]);
 
-  const sendBatchUpdate = useCallback(async () => {
-    if (pendingUpdatesRef.current.length === 0) return;
+  const [runFlush] = useState(serialRunner);
+
+  /** Sends the unsent ratings; `false` when they are still unsent. */
+  const sendPending = useCallback(async () => {
+    if (pendingUpdatesRef.current.length === 0) return true;
     const batch = [...pendingUpdatesRef.current];
     pendingUpdatesRef.current = [];
     try {
@@ -376,6 +385,7 @@ export default function SessionClient(props: SessionClientProps) {
       if (transitions.length > 0) {
         setLeechQueue((prev) => [...prev, ...transitions]);
       }
+      return true;
     } catch (err) {
       // A non-2xx is the common failure here; log the status `fetch` used to expose.
       console.error(
@@ -383,8 +393,11 @@ export default function SessionClient(props: SessionClientProps) {
         err instanceof ApiError ? err.status : err,
       );
       pendingUpdatesRef.current.unshift(...batch);
+      return false;
     }
   }, [mode]);
+
+  const sendBatchUpdate = useCallback(() => runFlush(sendPending), [runFlush, sendPending]);
 
   const removeLeechTransition = useCallback((target: LeechTransition) => {
     setLeechQueue((prev) => prev.filter((transition) => transition !== target));
@@ -540,6 +553,7 @@ export default function SessionClient(props: SessionClientProps) {
             stage: typeof rawStage === 'number' ? rawStage : 0,
             front: card.front,
           });
+          setMissedCards((prev) => withMissedCard(prev, card, wasCorrect));
         }
 
         pendingUpdatesRef.current.push({ flashcardId: card.id, wasCorrect, confidenceLevel });
@@ -601,16 +615,11 @@ export default function SessionClient(props: SessionClientProps) {
     /* eslint-enable react-hooks/memo-dependencies */
   );
 
-  const backUrl = isCram ? '/app/study/cram' : '/app/study';
+  const backUrl = isCramRoute ? '/app/study/cram' : '/app/study';
 
-  const handlePracticeAgain = useCallback(() => {
-    if (!isCram) {
-      router.refresh();
-      return;
-    }
-
-    // Restart the same deck in place — no reload, no re-fetch. Each finished
-    // round is its own flashcard_study_sessions row, hence the fresh session id.
+  /** Starts a cram round of `queue` in place: no reload, no re-fetch. */
+  const startCramRound = useCallback((queue: Flashcard[]) => {
+    // Each finished round is its own flashcard_study_sessions row, hence the fresh session id.
     sessionIdRef.current = generateUUID();
     setStartedAt(Date.now());
     hasFinalisedRef.current = false;
@@ -618,7 +627,7 @@ export default function SessionClient(props: SessionClientProps) {
     pendingUpdatesRef.current = [];
     preReviewRef.current.clear();
     setLeechQueue([]);
-    setCramQueue(shuffleArray(cards));
+    setCramQueue(shuffleArray(queue));
     setCurrentIndex(0);
     setFlipped(false);
     setCorrectCount(0);
@@ -627,7 +636,32 @@ export default function SessionClient(props: SessionClientProps) {
     setSessionComplete(false);
     setAllCaughtUp(false);
     setSuspendedIds(new Set());
-  }, [isCram, cards, router]);
+  }, []);
+
+  const handlePracticeAgain = useCallback(() => {
+    if (!isCram) {
+      router.refresh();
+      return;
+    }
+    startCramRound(cards);
+  }, [isCram, cards, router, startCramRound]);
+
+  const missedToCram = useMemo(
+    () => missedCards.filter((card) => !suspendedIds.has(card.id)),
+    [missedCards, suspendedIds],
+  );
+
+  const handleCramMissed = useCallback(async () => {
+    // Ratings still unsent belong to the review. A cram request would write none of them.
+    if (!(await sendBatchUpdate())) {
+      toast.error(t('missed_save_failed'));
+      return;
+    }
+    setCards(missedToCram);
+    setHasMore(false);
+    setCrammingMissed(true);
+    startCramRound(missedToCram);
+  }, [sendBatchUpdate, missedToCram, startCramRound, t]);
 
   const handleBackToSetup = useCallback(async () => {
     await sendBatchUpdate();
@@ -788,7 +822,12 @@ export default function SessionClient(props: SessionClientProps) {
           <SessionSummaryDialog
             data={summaryData}
             queueExhausted={allCaughtUp}
+            missed={
+              isCram ? undefined : { cards: missedToCram, onCram: () => void handleCramMissed() }
+            }
             onPracticeAgain={sessionComplete && !allCaughtUp ? handlePracticeAgain : undefined}
+            // A cram of the missed cards still leads back to the study page.
+            backMode={crammingMissed && !isCramRoute ? 'review' : undefined}
             onBackToSetup={handleBackToSetup}
           />
         </div>

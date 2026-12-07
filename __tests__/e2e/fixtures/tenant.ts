@@ -21,7 +21,7 @@ export interface Tenant {
   project: string;
   profile: string;
   org: { id: string; name: string };
-  users: Record<'teacher' | 'student', TenantUser>;
+  users: Record<'teacher' | 'student' | 'spare', TenantUser>;
   ids: {
     group: string;
     topic: string;

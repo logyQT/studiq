@@ -384,7 +384,7 @@ test.describe('@case:SEC-08 @area:SEC @prio:P1 foreign flashcard and deck writes
     // --- Step 1: S1's own baseline ----------------------------------------
     await switchUser(page, tenant, 'student');
     await expectSignedInAs(page, tenant, 'student');
-    const victimMembership = (await getData<Membership[]>(page, ORGS_URL)).find(
+    const victimMembership = (await getData<{ orgs: Membership[] }>(page, ORGS_URL)).orgs.find(
       (row) => row.id === org.id,
     );
     expect(victimMembership, 'S1 holds the member role in the active organization').toMatchObject({
@@ -411,7 +411,7 @@ test.describe('@case:SEC-08 @area:SEC @prio:P1 foreign flashcard and deck writes
     // --- Step 2: S2 (same organization, same member role) attacks ---------
     await switchUser(page, tenant, 'invitee1');
     await expectSignedInAs(page, tenant, 'invitee1');
-    const attackerMembership = (await getData<Membership[]>(page, ORGS_URL)).find(
+    const attackerMembership = (await getData<{ orgs: Membership[] }>(page, ORGS_URL)).orgs.find(
       (row) => row.id === org.id,
     );
     expect(
@@ -445,7 +445,7 @@ test.describe('@case:SEC-08 @area:SEC @prio:P1 foreign flashcard and deck writes
     await switchUser(page, tenant, 'invitee2', { activeOrgId: null });
     await expectSignedInAs(page, tenant, 'invitee2');
     expect(
-      await getData<Membership[]>(page, ORGS_URL),
+      (await getData<{ orgs: Membership[] }>(page, ORGS_URL)).orgs,
       'the outsider belongs to no organization',
     ).toEqual([]);
 

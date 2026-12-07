@@ -34,22 +34,3 @@ export function toGroupMemberOptions(members: AddableOrgMember[]): GroupMemberOp
     orgRoleName: member.orgRoleName,
   }));
 }
-
-/**
- * Gives every newly selected person a role derived from their org role while
- * keeping already-known roles (hydrated group members, manager overrides).
- * Unknown ids (e.g. the person left the org) fall back to `'member'`.
- */
-export function ensureMemberRoles(
-  roles: Record<string, GroupMemberRole>,
-  selectedIds: string[],
-  options: readonly Pick<GroupMemberOption, 'value' | 'orgRoleName'>[],
-): Record<string, GroupMemberRole> {
-  const next = { ...roles };
-  for (const id of selectedIds) {
-    if (!next[id]) {
-      next[id] = defaultGroupRole(options.find((option) => option.value === id)?.orgRoleName);
-    }
-  }
-  return next;
-}

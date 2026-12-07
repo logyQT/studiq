@@ -2,8 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
-import { AreaGate } from '@/components/layout/area-gate';
-import { DashboardLayout } from '@/components/layout/DashboardLayout';
+import { AppShell } from '@/components/layout/AppShell';
 import { useOrgs } from '@/hooks/use-orgs';
 
 export default function ManageLayout({ children }: { children: React.ReactNode }) {
@@ -16,9 +15,5 @@ export default function ManageLayout({ children }: { children: React.ReactNode }
     }
   }, [needsOnboarding, router]);
 
-  return (
-    <DashboardLayout>
-      <AreaGate area="/manage">{children}</AreaGate>
-    </DashboardLayout>
-  );
+  return <AppShell area="/manage">{children}</AppShell>;
 }

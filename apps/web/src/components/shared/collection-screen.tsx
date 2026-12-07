@@ -413,8 +413,6 @@ interface CollectionScreenProps<T extends { id: string }> {
   screen: CollectionScreenState<T>;
   /** Toolbar buttons, e.g. create and import. */
   actions?: ReactNode;
-  /** List-specific toolbar control after the sort select. */
-  toolbarExtra?: ReactNode;
   /** List-specific row inside the filter list, e.g. the deck "show suspended" toggle. */
   filterExtra?: { label: string; checked: boolean; onToggle: () => void; onClear: () => void };
   /** Placeholder copy for the search input; defaults to `search_placeholder`. */
@@ -454,7 +452,6 @@ export function CollectionScreen<T extends { id: string }>({
   t,
   screen,
   actions,
-  toolbarExtra,
   filterExtra,
   searchPlaceholder,
   sortOptions,
@@ -528,9 +525,7 @@ export function CollectionScreen<T extends { id: string }>({
         sortOptions={sortOptions ?? contentSortOptions(t)}
         actions={actions}
         t={t}
-      >
-        {toolbarExtra}
-      </ContentListToolbar>
+      />
 
       {countLabel && !screen.isLoading && !screen.orgsPending && screen.total !== undefined && (
         <p className="text-sm text-muted-foreground">{countLabel(screen.total)}</p>

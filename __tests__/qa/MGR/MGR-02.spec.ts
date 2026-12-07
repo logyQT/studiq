@@ -167,10 +167,13 @@ test('the manager sidebar has two sections whose entries all open their pages', 
   // points at the `/manage/ai` route that does not exist. #134/#433 removed it
   // because no manager AI page exists; the API gate is the `ai.chat`
   // entitlement, not the account type.
+  //
+  // Scoped to the sections: the area switcher is a shell control in the
+  // sidebar header, not one of the two nav sections this case asserts.
   const hrefs = await sidebar
-    .locator('a')
+    .locator('[data-sidebar="group"] a')
     .evaluateAll((links) => links.map((link) => link.getAttribute('href')));
-  expect(hrefs, 'the manager sidebar is exactly the two sections').toEqual(
+  expect(hrefs, 'the manager nav sections are exactly the two sections').toEqual(
     ITEMS.map((item) => item.href),
   );
   await expect(sidebar.getByText('Asystent Q')).toHaveCount(0);

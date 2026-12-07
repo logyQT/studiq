@@ -4,6 +4,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@studiq/ui';
 import type { LucideIcon } from 'lucide-react';
 import { Plus } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useState } from 'react';
 
 export interface SpeedDialItem {
@@ -20,6 +21,7 @@ interface SpeedDialProps {
 const RADIUS = 80;
 
 export function SpeedDial({ items }: SpeedDialProps) {
+  const t = useTranslations('A11y');
   const [open, setOpen] = useState(false);
 
   const handleKeyDown = useCallback(
@@ -74,9 +76,10 @@ export function SpeedDial({ items }: SpeedDialProps) {
                       item.onClick();
                       setOpen(false);
                     }}
+                    aria-label={item.label}
                     className="absolute bottom-0 right-0 h-11 w-11 rounded-full bg-background border shadow-md flex items-center justify-center text-foreground hover:bg-accent transition-colors"
                   >
-                    <item.icon className="h-5 w-5" />
+                    <item.icon aria-hidden="true" className="h-5 w-5" />
                   </motion.button>
                 </TooltipTrigger>
                 <TooltipContent side="left" sideOffset={8}>
@@ -91,9 +94,12 @@ export function SpeedDial({ items }: SpeedDialProps) {
         animate={{ rotate: open ? 45 : 0 }}
         transition={{ type: 'spring', stiffness: 300, damping: 20 }}
         onClick={() => setOpen((prev) => !prev)}
+        // The name stays the same when the menu opens: `aria-expanded` carries the state.
+        aria-label={t('speed_dial')}
+        aria-expanded={open}
         className="relative h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-lg flex items-center justify-center hover:bg-primary/90 transition-colors"
       >
-        <Plus className="h-6 w-6" />
+        <Plus aria-hidden="true" className="h-6 w-6" />
       </motion.button>
     </div>
   );

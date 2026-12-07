@@ -1,9 +1,46 @@
 # Staging environment
 
-**Status:** proposed, not started  
+**Status:** live (thin slice, 2026-12-04)  
 **Target:** a persistent staging environment for release candidates, agent regression runs, final QA and manual testing.
 
 > See also: [`env-tool.md`](env-tool.md) for the local environment; [`deployment.md`](../deployment.md) for production.
+
+## 0. Current implementation (2026-12-04)
+
+- Web: `https://studiq-staging.vercel.app` (Vercel project `studiq-staging`, root `apps/web`).
+- Database: Supabase project `studiq-staging` (`eilebtevroqxpszxyuog`, West EU / Ireland).
+- Deploy on push: Vercel builds `main` when the push changes more than docs.
+  The build command is `bunx next build`; the default `bun run build` exits 6 on
+  Vercel because it hits the local build-admission guard.
+- Build skip: the project's Ignored Build Step runs
+  `bash scripts/vercel-ignored-build-step.sh`. It cancels every preview and
+  skips a production build whose diff since the last successful deployment is
+  only `docs/`, `.agents/`, `qa/cases/` or `*.md`. A same-commit redeploy always
+  builds, so env-var and build-setting changes apply. To force a skipped commit,
+  redeploy it from the dashboard and uncheck “Use project's Ignore Build Step”.
+  `vercel --prod --force` skips the build cache, not this step.
+- Migrations: the Supabase GitHub integration applies `supabase/migrations`
+  when `main` moves. It is the only migration writer; do not add a second
+  `db push` job.
+- Posture: `APP_ENV=staging` and `PAYMENT_DRIVER=stripe` in Stripe test mode.
+  Test-mode checkout, subscription and webhook events are live.
+- Telemetry: `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` point
+  at Grafana Cloud (EU). `APP_ENV=staging` sets
+  `deployment.environment.name=staging`, and the Vercel project sets
+  `OTEL_SERVICE_NAME=studiq-staging`. Traces and logs flush per request. The app
+  registers no meter provider on Vercel, so `studiq_*` metrics stay local. See
+  [ADR-0018](../decisions/0018-canonical-telemetry.md).
+- Registration: Supabase signups are disabled and `APP_ENV=staging` refuses
+  public signup at the controller. Invite links still work.
+  `DISABLE_REGISTRATION` closes signup in any posture.
+- Admin: still not deployed; ADR-0009 blocks it.
+- Discovery: `robots.txt` disallows every crawler and every response carries
+  `X-Robots-Tag: noindex` in staging; a dismissible top banner marks the UI
+  and returns after an hour.
+- Nightly: not added. Push-to-main already deploys; a nightly run is a backstop
+  only.
+- Build runtime: Vercel uses Bun 1.3.14. The repo pins a Bun 1.4.5 canary for
+  local tooling; Vercel does not offer the canary and the build does not need it.
 
 ## 1. Goals
 
@@ -50,7 +87,7 @@ GitHub Actions                staging environment
 | S2  | Admin protection       | **Not deployed yet.** When deployment is unblocked: Vercel Authentication (All Deployments) or Cloudflare Access plus generated-URL protection; true VPN only if admin is self-hosted. See ADR-0009 blockers. |
 | S3  | Supabase project       | New cloud project, separate from production                                                                                                                                                                   |
 | S4  | Stripe mode            | Test mode only; `PAYMENT_DRIVER=stripe` on staging after the real driver + signature-verified webhook land                                                                                                    |
-| S5  | Registration           | Supabase signups off + app-level `ALLOW_REGISTRATION=false`                                                                                                                                                   |
+| S5  | Registration           | Supabase signups off + `APP_ENV=staging` refuses public signup; `DISABLE_REGISTRATION` closes it in any posture                                                                                               |
 | S6  | Deploy gate            | GitHub `staging` environment with required reviewer                                                                                                                                                           |
 | S7  | Nightly                | Deploy `main` at 02:00 UTC if it moved; tag `staging-YYYYMMDD-HHMMSS-<short-sha>` so manual and nightly deploys on the same UTC date stay distinct                                                            |
 | S8  | Data reset             | Explicit operator action only; no automatic nightly reset                                                                                                                                                     |
@@ -99,7 +136,7 @@ PAYMENT_DRIVER=stripe
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 STRIPE_PORTAL_CONFIGURATION_ID=bpc_...
-ALLOW_REGISTRATION=false
+# DISABLE_REGISTRATION=1       # optional; APP_ENV=staging already closes it
 # MAIL_*, LLM_*, OTEL_* as needed for staging
 ```
 
@@ -122,7 +159,10 @@ Use Vercel environment scopes, not committed files. Never put the service-role k
 
 ### Deploy mode
 
-For manual + nightly gating, **disable Git auto-deploys for the staging project** and deploy through GitHub Actions with the Vercel CLI. Otherwise a push bypasses the approval gate.
+The current thin slice uses the Git integration: a push to `main` deploys, with
+the Ignored Build Step above. The reviewer-gated path below is future work; it
+would **disable Git auto-deploys for the staging project** and deploy through
+GitHub Actions with the Vercel CLI. Otherwise a push bypasses the approval gate.
 
 The admin deployment is **not part of this rollout**. Do not add an admin
 project, build or deploy step while the ADR-0009 blockers are unresolved.
@@ -196,31 +236,32 @@ supabase db push --remote --yes
 
 ## 7. Registration disabled
 
-Two layers:
-
-1. **Supabase Auth:** disable signups in the staging project.
-2. **App:** add/confirm an env flag, e.g. `ALLOW_REGISTRATION=false`, checked by the register route and UI. Do not rely on hidden UI only.
+`APP_ENV=staging` closes public self-registration at the controller: the API
+returns `403` and the register page shows a closed banner instead of the form.
+`DISABLE_REGISTRATION=1` does the same in any posture, including production, so
+a launch pause needs only an environment change. Supabase signups stay disabled
+as the second layer. Invite links keep working because they carry a token.
 
 Verify:
 
-- `/register` and `POST /api/v1/auth/register` reject.
-- Admin invitations still work with signups disabled.
+- `/register` shows the closed banner and no form.
+- `POST /api/v1/auth/register` without an invite token returns `403`.
+- An invited user can still register through `/join?token=…`.
 - Seeded test users can log in.
 - No public path creates a user.
 
 ## 8. Stripe test mode
 
-- **Prerequisite: real Stripe driver + signed webhook.** The app currently
-  wires `stripeController` to `MockStripeService`
-  (`packages/server/src/controllers/stripe.controller.ts`), and the webhook
-  route authenticates the caller via `withAuth` and accepts
-  `MockWebhookEventSchema`. Setting `PAYMENT_DRIVER=stripe` alone enables
-  neither real checkout nor a secure webhook.
-- Before staging exercises Stripe, implement the real driver and webhook: create
-  sessions/prices with Stripe test keys, verify the `Stripe-Signature` header
-  against the raw request body using `STRIPE_WEBHOOK_SECRET`, make the webhook
-  route public (no user session) while keeping signature verification, and
-  handle events idempotently.
+> Inventory changes (a new plan, a price change, a seat tier or a seat purchase)
+> follow the bootstrap order and checklist in
+> [`stripe-inventory-runbook.md`](stripe-inventory-runbook.md).
+
+- **Prerequisite: satisfied.** The real Stripe driver, signature-verified
+  webhook, preflight and checkout kill switch are on `main` and documented in
+  [`deployment.md`](../deployment.md). The thin slice still runs the mock driver.
+- Before staging exercises Stripe, create the test-mode prices, portal
+  configuration and Dashboard webhook endpoint for staging, then set the test
+  keys and `STRIPE_WEBHOOK_SECRET`.
 - Test-mode secret key only; never `sk_live_`.
 - Staging webhook endpoint:
   `https://staging.<domain>/api/v1/stripe/webhook`
@@ -246,7 +287,9 @@ Verify:
 - If protected, pass the bypass via Playwright `extraHTTPHeaders` / `httpCredentials`; never publish the token.
 - Agents use seeded test accounts and per-test tenants.
 - Agents never use admin.
-- Add a visible staging banner and `noindex`.
+- A dismissible top banner and `X-Robots-Tag: noindex` are implemented;
+  `robots.txt` disallows every crawler when `APP_ENV=staging`. The banner
+  pushes the page down, and its hour-long dismissal cookie brings it back.
 
 ## 10. CI/CD
 
@@ -271,7 +314,7 @@ Create `staging-nightly` (scheduled deploys) with:
 checks / lint / typecheck
   → unit
   → integration
-  → migrations (approval-gated)
+  → migrations (Supabase GitHub integration, on main)
   → build web
   → deploy web
   → smoke tests
@@ -308,12 +351,13 @@ ancestor of `origin/main`, and check out that SHA for the deploy. The
 
 ### Migrations
 
-- Separate approval-gated job before app deploy.
-- `supabase db push --remote --yes`.
-- Backup/snapshot first.
-- Never run a destructive reset as part of a normal nightly deploy.
-- The nightly workflow never auto-approves this job; pending migrations block
-  the nightly deploy until an operator approves them.
+- The Supabase GitHub integration applies `supabase/migrations` when `main`
+  moves. It is the only migration writer; a second `db push` job would race it.
+- A migration failure stops the schema change, but it does not roll back the
+  app deploy; inspect the integration run before the next push.
+- Never run a destructive reset as part of a normal deploy.
+- An approval gate returns only if staging needs protected migrations. Today it
+  applies automatically for a fast feedback loop.
 
 ### Rollback
 
@@ -398,7 +442,7 @@ PAYMENT_DRIVER=stripe
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
 STRIPE_PORTAL_CONFIGURATION_ID=bpc_...
-ALLOW_REGISTRATION=false
+# DISABLE_REGISTRATION=1       # optional; APP_ENV=staging already closes it
 
 # Admin — NOT DEPLOYED; no app-level auth; edge gate only when unblocked (S2/ADR-0009)
 NEXT_PUBLIC_SUPABASE_URL=https://<ref>.supabase.co

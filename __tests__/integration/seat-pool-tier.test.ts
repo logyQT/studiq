@@ -244,7 +244,7 @@ describe('seat pool tier move (#1511 PR5)', () => {
     // The seated member resolves the target tier's daily quota.
     const resolver = new EntitlementResolver(() => Promise.resolve(service));
     const resolved = await resolver.resolveEntitlements(ctxFor(member.id));
-    expect(resolved.limits.max_ai_tokens_per_day).toBe(300_000);
+    expect(resolved.limits.max_ai_tokens_per_month).toBe(9_000_000);
 
     // A replay is a no-op: the fence moved and the row is already the target.
     const replay = await mockStripeService.handleWebhook(

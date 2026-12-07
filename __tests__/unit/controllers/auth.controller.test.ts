@@ -1,12 +1,25 @@
+import { AccountType, type RequestContext } from '@studiq/authz';
 import { AuthController } from '@studiq/server/controllers/auth.controller';
 import type { ControllerResponse } from '@studiq/server/lib/controller-response';
 import { failure, success } from '@studiq/server/lib/service-result';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import type { AuthService } from '@studiq/server/services/auth.service';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asService } from '#test/helpers/service-double';
 
 type FailureResponse = Extract<ControllerResponse, { success: false }>;
+
+const ctx: RequestContext = {
+  traceId: 'test',
+  userId: 'user-1',
+  accountType: AccountType.STUDENT,
+  orgRoleId: null,
+  activeOrgId: null,
+  url: '',
+  method: 'PUT',
+  groupIds: [],
+  permissionScopes: {},
+};
 
 /**
  * The controller answers with a union. Tests assert the branch themselves first,
@@ -28,6 +41,7 @@ function createMockAuthService() {
     login: vi.fn(),
     logout: vi.fn(),
     requestPasswordReset: vi.fn(),
+    getProfile: vi.fn(),
     updateProfile: vi.fn(),
     updatePassword: vi.fn(),
   };
@@ -41,6 +55,10 @@ describe('AuthController', () => {
     vi.clearAllMocks();
     mockService = createMockAuthService();
     controller = new AuthController(asService<AuthService>(mockService));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   describe('register', () => {
@@ -134,13 +152,76 @@ describe('AuthController', () => {
         expect.objectContaining({ name: 'Jan Kowalski' }),
       );
     });
+
+    it('refuses public registration on staging', async () => {
+      vi.stubEnv('APP_ENV', 'staging');
+
+      const response = await controller.register({
+        name: 'John Doe',
+        email: 'john@example.com',
+        password: 'SecurePass1',
+        accountType: 'student',
+      });
+
+      expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(403);
+      expect(envelope(response).error).toBe('FORBIDDEN');
+      expect(mockService.register).not.toHaveBeenCalled();
+    });
+
+    it('keeps invite registration open on staging', async () => {
+      vi.stubEnv('APP_ENV', 'staging');
+      mockService.register.mockResolvedValueOnce(success(undefined));
+
+      const response = await controller.register({
+        name: 'John Doe',
+        email: 'john@example.com',
+        password: 'SecurePass1',
+        accountType: 'student',
+        inviteToken: 'live-token',
+      });
+
+      expect(response.success).toBe(true);
+      expect(mockService.register).toHaveBeenCalledOnce();
+    });
+
+    it('refuses public registration when DISABLE_REGISTRATION is set', async () => {
+      vi.stubEnv('APP_ENV', 'production');
+      vi.stubEnv('DISABLE_REGISTRATION', '1');
+
+      const response = await controller.register({
+        name: 'John Doe',
+        email: 'john@example.com',
+        password: 'SecurePass1',
+        accountType: 'student',
+      });
+
+      expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(403);
+      expect(mockService.register).not.toHaveBeenCalled();
+    });
+
+    it('allows public registration outside staging', async () => {
+      vi.stubEnv('APP_ENV', 'development');
+      mockService.register.mockResolvedValueOnce(success(undefined));
+
+      const response = await controller.register({
+        name: 'John Doe',
+        email: 'john@example.com',
+        password: 'SecurePass1',
+        accountType: 'student',
+      });
+
+      expect(response.success).toBe(true);
+      expect(mockService.register).toHaveBeenCalledOnce();
+    });
   });
 
   // `PUT /api/v1/auth/profile` reuses `NameSchema`, so it gets the same
   // guarantee as the register form (#303).
   describe('updateProfile', () => {
     it('returns UNPROCESSABLE_ENTITY for a whitespace-only name (#303)', async () => {
-      const response = await controller.updateProfile({ name: '   ' });
+      const response = await controller.updateProfile({ name: '   ' }, ctx);
 
       expect(response.success).toBe(false);
       if (!response.success) {
@@ -152,13 +233,53 @@ describe('AuthController', () => {
       expect(mockService.updateProfile).not.toHaveBeenCalled();
     });
 
-    it('forwards the trimmed name to the service (#303)', async () => {
+    it('forwards the trimmed name and the authenticated id to the service (#303)', async () => {
       mockService.updateProfile.mockResolvedValueOnce(success({ id: 'user-1' }));
 
-      const response = await controller.updateProfile({ name: '  Jan Kowalski  ' });
+      const response = await controller.updateProfile({ name: '  Jan Kowalski  ' }, ctx);
 
       expect(response.success).toBe(true);
-      expect(mockService.updateProfile).toHaveBeenCalledWith({ name: 'Jan Kowalski' });
+      // The id is the request context's, never a value from the body (#1751).
+      expect(mockService.updateProfile).toHaveBeenCalledWith('user-1', {
+        name: 'Jan Kowalski',
+      });
+    });
+
+    it('returns 403 when the profile write is refused by the database', async () => {
+      mockService.updateProfile.mockResolvedValueOnce(failure('FORBIDDEN'));
+
+      const response = await controller.updateProfile({ name: 'Jan Kowalski' }, ctx);
+
+      expect(response.success).toBe(false);
+      if (!response.success) {
+        expect(response.statusCode).toBe(403);
+        expect(response.error).toBe('FORBIDDEN');
+      }
+    });
+  });
+
+  describe('getProfile', () => {
+    it('returns the signed-in account profile', async () => {
+      mockService.getProfile.mockResolvedValueOnce(success({ fullName: 'Anna Nowak' }));
+
+      const response = await controller.getProfile(ctx);
+
+      expect(response.success).toBe(true);
+      expect(response.statusCode).toBe(200);
+      expect(envelope(response).data).toEqual({ fullName: 'Anna Nowak' });
+      expect(mockService.getProfile).toHaveBeenCalledWith('user-1');
+    });
+
+    it('returns error when the profile read fails', async () => {
+      mockService.getProfile.mockResolvedValueOnce(failure('INTERNAL_SERVER'));
+
+      const response = await controller.getProfile(ctx);
+
+      expect(response.success).toBe(false);
+      if (!response.success) {
+        expect(response.statusCode).toBe(500);
+        expect(response.error).toBe('INTERNAL_SERVER');
+      }
     });
   });
 

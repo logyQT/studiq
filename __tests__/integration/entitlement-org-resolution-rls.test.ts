@@ -75,9 +75,10 @@ describe(`org entitlement resolution under RLS`, () => {
       email,
       password: PASSWORD,
       email_confirm: true,
-      // handle_new_user() reads app_metadata.account_type first, then falls
-      // back to validated user_metadata.account_type — mirror what the
-      // register route stores for real signups.
+      // handle_new_user() types an account from server-controlled app metadata
+      // only; client-supplied user metadata cannot self-declare a persona
+      // (ADR-0016 §4.5).
+      app_metadata: { account_type: 'student' },
       user_metadata: { name: email.split('@')[0], account_type: 'student' },
     });
     if (error) throw new Error(`createUser failed: ${error.message}`);
@@ -179,7 +180,7 @@ describe(`org entitlement resolution under RLS`, () => {
 
   it('the resolver reads a seated member plan through the embed under RLS', async () => {
     // An AI Pro licence on the `launch` org: 300000 is the only
-    // max_ai_tokens_per_day above launch's 0, so the value proves the member's
+    // max_ai_tokens_per_month above launch's 0, so the value proves the member's
     // own session could read the assignment -> pool(plan_key) embed (and not
     // just the org plan).
     const { data: pool, error: poolError } = await service
@@ -209,7 +210,7 @@ describe(`org entitlement resolution under RLS`, () => {
     const { limits, sources } = await resolver.resolveEntitlements(ctx);
 
     expect(sources.seat).toEqual({ planKey: 'ai_pro', origin: 'seat' });
-    expect(limits.max_ai_tokens_per_day).toBe(300_000);
+    expect(limits.max_ai_tokens_per_month).toBe(9_000_000);
   });
 
   it('the resolver cannot read a foreign org plan through RLS', async () => {

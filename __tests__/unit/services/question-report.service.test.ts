@@ -837,6 +837,22 @@ describe('QuestionReportService', () => {
       });
     });
 
+    it('opens a non-participant report whose org id differs only in hex case', async () => {
+      mock.from
+        .mockReturnValueOnce(qb({ ...foreignReport, organization_id: 'ORG-1' }))
+        .mockReturnValueOnce(qb(foreignReport))
+        .mockReturnValueOnce(qb([{ id: 'm-1' }]));
+
+      const result = await service.getById('r-1', managerCtx);
+
+      expect(result.success).toBe(true);
+      const anyReport: unknown = expect.objectContaining({ id: 'r-1' });
+      expect(result.data).toEqual({
+        report: anyReport,
+        messages: [{ id: 'm-1' }],
+      });
+    });
+
     it('returns NOT_FOUND for a key holder reading another organization report', async () => {
       mock.from.mockReturnValueOnce(qb({ ...foreignReport, organization_id: 'org-2' }));
 

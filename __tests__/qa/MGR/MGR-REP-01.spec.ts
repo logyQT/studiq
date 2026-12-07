@@ -397,7 +397,7 @@ function content(page: Page) {
 }
 
 function orgSwitcher(page: Page) {
-  return page.locator('[data-slot="sidebar-header"] [data-sidebar="menu-button"]').first();
+  return page.locator('[data-slot="sidebar-header"] button[data-sidebar="menu-button"]').first();
 }
 
 /** Real login, then enter the panel the way a manager does. */

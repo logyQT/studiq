@@ -27,7 +27,10 @@ interface CreatedOrganizationBody {
 /** `GET /api/v1/me/orgs` body — the fields the assertions below read. */
 interface OrganizationListBody {
   success: boolean;
-  data: Array<{ id: string; isActive: boolean; orgRoleName: string }>;
+  data: {
+    activeScope: string;
+    orgs: Array<{ id: string; isActive: boolean; orgRoleName: string }>;
+  };
 }
 
 /** Error envelope (`{ success: false, error }`) of the routes under test. */
@@ -174,7 +177,7 @@ describe(`POST /api/v1/organization`, () => {
     const listBody = await json<OrganizationListBody>(listResponse);
 
     expect(listResponse.status).toBe(200);
-    const created = listBody.data.find((org) => org.id === body.data.id);
+    const created = listBody.data.orgs.find((org) => org.id === body.data.id);
     expect(created).toMatchObject({ isActive: true, orgRoleName: 'admin' });
   });
 

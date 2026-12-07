@@ -156,7 +156,7 @@ test('removes a member and the removed user loses access to the organization', a
   await page.context().clearCookies();
   await loginAs(page, tenant, 'student', { locale: 'pl', waitFor: /\/app(\/|$)/ });
 
-  const beforeOrgs = await readData<MyOrg[]>(page, '/api/v1/me/orgs');
+  const beforeOrgs = (await readData<{ orgs: MyOrg[] }>(page, '/api/v1/me/orgs')).orgs;
   expect(
     beforeOrgs.map((row) => row.id),
     'orgs before removal',
@@ -235,7 +235,7 @@ test('removes a member and the removed user loses access to the organization', a
     waitFor: /\/app(\/|$)/,
   });
 
-  const orgsAfter = await readData<MyOrg[]>(page, '/api/v1/me/orgs');
+  const orgsAfter = (await readData<{ orgs: MyOrg[] }>(page, '/api/v1/me/orgs')).orgs;
   expect(orgsAfter, 'the removed user belongs to no organization').toEqual([]);
 
   const groupsAfter = await readData<MyGroup[]>(page, '/api/v1/me/groups');

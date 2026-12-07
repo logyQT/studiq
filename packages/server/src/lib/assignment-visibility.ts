@@ -19,7 +19,8 @@ export function resultsHidden(
 }
 
 /**
- * The assignments among `assignmentIds` whose results are hidden from students.
+ * The assignments among `assignmentIds` whose results are hidden from students: the ones with no
+ * review at any time (`reviewState` answers `hidden`), so results off or a cancelled run (#1519).
  *
  * Fails closed both ways: a lookup error is returned as a `ServiceResult`
  * failure (so the caller cannot serve data), and an id missing from the result
@@ -34,14 +35,14 @@ export async function hiddenResultAssignmentIds(
 
   const { data, error } = await supabase
     .from('teacher_assignments')
-    .select('id, show_results')
+    .select('id, show_results, status')
     .in('id', ids);
 
   if (error) return toDbFailure(error);
 
   const visible = new Set(
     dbRows(data)
-      .filter((assignment) => !resultsHidden(assignment))
+      .filter((assignment) => reviewState(assignment) !== 'hidden')
       .map((assignment) => assignment.id),
   );
   return success(new Set(ids.filter((id) => !visible.has(id))));

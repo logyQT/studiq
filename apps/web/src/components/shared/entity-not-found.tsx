@@ -29,7 +29,7 @@ export function EntityNotFound({ titleKey, descriptionKey, fallback }: Props) {
       <CardContent className="flex flex-col items-center text-center py-12 gap-4">
         <FileX className="h-12 w-12 text-muted-foreground/50" />
         <div className="space-y-1">
-          <h3 className="text-lg font-semibold">{t(titleKey)}</h3>
+          <h1 className="text-lg font-semibold">{t(titleKey)}</h1>
           <p className="text-sm text-muted-foreground">{t(descriptionKey)}</p>
         </div>
         <Button asChild variant="outline" size="sm">

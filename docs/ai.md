@@ -14,7 +14,7 @@ POST /api/v1/ai/chat
   → requireEntitlement(ctx, 'ai.chat')        — 403 without the entitlement
   → rate limit: 20 requests / 60 s per user
   → parse and validate UI messages
-  → daily token budget (max_ai_tokens_per_day) — 429 USAGE_LIMIT_EXCEEDED when spent
+  → monthly, weekly and 5-hour AI windows (max_ai_tokens_per_month) — 429 USAGE_LIMIT_EXCEEDED (detail names the window) when spent
   → streamText(chatModel, systemPrompt, tools)
       stop when the model calls finish or ask_user, or after 30 steps
   → AI SDK UI message stream (reasoning is not sent)
@@ -60,6 +60,9 @@ The chat route registers these nine tools:
 | `generate_questions`  | Validates each question with `TransferQuestionSchema` and returns the valid ones.    | Trace row       |
 | `finish`              | Returns chat text or the final flashcard list. Stops the stream.                     | Trace row       |
 
+`fetch_material` caps its nested call at the request's remaining hold; a hold that cannot pay returns the
+`NESTED_SKIPPED_NOTE` note and calls no model, and a generation cut by its cap ends with the budget marker.
+
 ### Study notes (`generate_notes`)
 
 The model writes the notes in the tool call itself (`title`, ordered `sections[{heading, content}]`,
@@ -90,9 +93,10 @@ failed grading can never read as a pass.
 - An answer equal to `expectedAnswer` after normalisation (case, diacritics, punctuation) is `correct` without a model.
 - Anything else is one nested `generateText` call (`EVALUATE_ANSWER_PROMPT`; the answer is data, not instructions) that must
   answer with one JSON object. A model error or an answer that does not parse is `error`.
-- The nested call never reaches the route's `onFinish`, so its tokens are recorded here with
-  `limitsResolver.trackTokenUsage` against the same daily budget (a failed write does not turn the verdict into an error), and
-  are returned in `tokens`.
+- The nested call adds its usage to the request's settle instead of writing the ledger, so the same
+  reservation charges it once. A hold that cannot pay for it returns `graded: 'skipped'`,
+  `verdict: 'error'` and `passed: false`; the tokens are returned in `tokens`, and a `length` finish that
+  cuts the JSON is skipped the same way.
 
 It is stateless and callable by tutor mode (#1148) and the question flow without a second implementation.
 
@@ -132,9 +136,11 @@ no bucket, no table, nothing to sweep.
   (`materialPartText` in `lib/ai-material.ts`). The bubble shows the user's text and a file chip, not the material. An
   upload that fails throws before anything is sent: the composer puts the typed text back, the file stays attached,
   and a toast names the reason (`AiChatPage.material_*`).
-- A tool's own model call never reaches the route's `onFinish` total. `trackNestedUsage`
-  (`lib/ai/nested-usage.ts`) records those tokens against the caller's daily budget; `fetch_material` and
-  `evaluate_quality` use it. A failed write is traced and swallowed.
+- A tool's own model call never reaches the route's `onFinish` total. `admitNestedCall`
+  (`lib/ai/nested-usage.ts`) takes hold inside the request's budget, caps the nested output at what the
+  hold can pay, and `settleNestedCall` adds the usage to the request's one settle; `fetch_material` and
+  `evaluate_quality` use it. A refused hold returns a stated note and calls no model. The tool writes no
+  ledger row.
 
 ## Slash commands
 
@@ -192,7 +198,7 @@ starts from the greeting and drops the session with the rest of the transcript. 
   answer with `evaluate_quality` and put the next question following its next-difficulty hint, or grade the last answer and end
   with a summary. `ask_user` ends the turn, so the learner answers in the composer.
 - The material is what follows `/tutor`, including the text of an attached file (a second part of the message).
-- Rate limit and the daily token budget are the route's, for every mode. The grading's nested call is metered (#1149).
+- Rate limit and the AI usage windows are the route's, for every mode. The grading's nested call is metered (#1149).
 
 ## Adding a tool
 
@@ -242,7 +248,7 @@ The model's reasoning never reaches the browser. The route sets `sendReasoning: 
 1. calls `requireEntitlement(ctx, 'ai.chat')` first, so a caller without the entitlement gets 403 before any other check;
 2. applies a per-user rate limit of 20 requests per 60 seconds (`createRateLimiter`, in-memory, per server process);
 3. validates the request body and the UI messages;
-4. rejects the request with `USAGE_LIMIT_EXCEEDED` when the daily token budget is spent;
+4. rejects the request with `USAGE_LIMIT_EXCEEDED` when any usage window is spent, naming the window in `detail`;
 5. streams the answer and records the turn's token usage in `onFinish`.
 
 `GET /api/v1/ai/usage` has the same `ai.chat` gate and returns the caller's current usage.

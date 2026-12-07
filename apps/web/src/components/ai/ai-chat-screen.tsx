@@ -22,6 +22,7 @@ import { UsageBadge } from '@/components/ai/usage-badge';
 import { useAuth } from '@/components/providers/AuthProvider';
 
 import { ScrollBackToBar } from '@/components/shared/scroll-back-to-bar';
+import { useAccountName } from '@/hooks/use-account-name';
 import { useAiChat } from '@/hooks/use-ai-chat';
 import { useApiQuery } from '@/hooks/use-api';
 import { useEntitlement } from '@/hooks/use-entitlement';
@@ -66,12 +67,13 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
     sendLocalResponse,
     clearChat,
     abort,
-    errorCode,
+    error,
     hasError,
     clearError,
     retry,
   } = useAiChat({ enabled: canChat });
   const { user } = useAuth();
+  const accountName = useAccountName();
   const router = useRouter();
   const pathname = usePathname();
   const permission = usePermission();
@@ -96,7 +98,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
   const seatLimit =
     (plan?.sources.some((source) => source.origin === 'seat') ?? false) &&
     plan?.seatAiTokenLimit != null &&
-    usage?.limit === plan.seatAiTokenLimit;
+    usage?.member.month.limit === plan.seatAiTokenLimit;
   const canManageSeats = permission('org.seat.manage');
   const { data: deck } = useApiQuery<Deck>({
     queryKey: flashcardKeys.decks.detail(validDeckId ?? ''),
@@ -118,9 +120,8 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
     [deck, canSaveToDeck],
   );
 
-  // `user_metadata` is an untyped Supabase map; `name` must be narrowed.
-  const rawName: unknown = user?.user_metadata.name;
-  const userName = typeof rawName === 'string' ? greetingName(rawName) : user?.email?.split('@')[0];
+  // `profiles.full_name` is the account name (the greeting drops its last word).
+  const userName = greetingName(accountName);
 
   // The URL is the single source of truth for the target, so a same-route
   // replace keeps the chat state and restores correctly on back/forward.
@@ -168,10 +169,10 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
   const handleSend = async (text: string, f?: File) => {
     try {
       await sendMessage(text, f, activeContext ?? undefined);
-    } catch (error) {
+    } catch (thrown) {
       // The composer puts the text back; the attachment stays so it can be swapped or removed.
-      toast.error(t(materialErrorKey(error)));
-      throw error;
+      toast.error(t(materialErrorKey(thrown)));
+      throw thrown;
     }
     setActiveContext(null);
     setFile(null);
@@ -230,8 +231,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
                 {hasError && (
                   <div className="mb-2">
                     <ChatErrorAlert
-                      errorCode={errorCode}
-                      limitKey={usage?.limitKey ?? null}
+                      error={error}
                       seatLimit={seatLimit}
                       canManageSeats={canManageSeats}
                       onRetry={retry}
@@ -274,8 +274,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
             {hasError && (
               <div className="mb-2">
                 <ChatErrorAlert
-                  errorCode={errorCode}
-                  limitKey={usage?.limitKey ?? null}
+                  error={error}
                   seatLimit={seatLimit}
                   canManageSeats={canManageSeats}
                   onRetry={retry}

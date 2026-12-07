@@ -1,5 +1,6 @@
 import type { RequestContext } from '@studiq/authz';
 import { evaluate, resolveScope } from '@studiq/server/lib/authz';
+import { sameOrgId } from '@studiq/server/lib/org-id';
 import { openQuestionIds } from '@studiq/server/lib/question-status';
 import { insertAssessmentItemLinks } from '@studiq/server/lib/quiz-assignment';
 import { wrapService } from '@studiq/server/lib/observability';
@@ -34,7 +35,7 @@ function ownedQuiz<T extends { organization_id: string; created_by?: string | nu
 ): ServiceResult<T> {
   if (error) return toDbFailure(error);
   if (!quiz) return failure('NOT_FOUND');
-  if (quiz.organization_id !== ctx.activeOrgId) return failure('NOT_FOUND');
+  if (!sameOrgId(quiz.organization_id, ctx.activeOrgId)) return failure('NOT_FOUND');
   if (
     permission &&
     !evaluate({

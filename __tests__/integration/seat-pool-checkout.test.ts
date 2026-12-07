@@ -192,7 +192,7 @@ describe('seat pool checkout (#1511 PR3)', () => {
     const resolver = new EntitlementResolver(() => Promise.resolve(service));
     const resolved = await resolver.resolveEntitlements(ctxFor(member.id));
     expect(resolved.entitlements).toContain('ai.chat');
-    expect(resolved.limits.max_ai_tokens_per_day).toBe(100_000);
+    expect(resolved.limits.max_ai_tokens_per_month).toBe(3_000_000);
   });
 
   it('refuses a second checkout for the same tier with CONFLICT', async () => {
@@ -397,7 +397,7 @@ describe('seat pool checkout (#1511 PR3)', () => {
       Promise.resolve(service),
     ).resolveEntitlements(ctxFor(cancelMember!.id));
     expect(rereresolved.entitlements).toContain('ai.chat');
-    expect(rereresolved.limits.max_ai_tokens_per_day).toBe(1_000_000);
+    expect(rereresolved.limits.max_ai_tokens_per_month).toBe(30_000_000);
   });
 
   it('does not let the pool row satisfy the organization plan read', async () => {

@@ -122,6 +122,7 @@ describe('org-control permission RLS', () => {
       email,
       password: PASSWORD,
       email_confirm: true,
+      app_metadata: { account_type: role },
       user_metadata: { name: label, account_type: role },
     });
     if (error) throw new Error(`createUser ${label} failed: ${error.message}`);

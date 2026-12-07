@@ -43,11 +43,10 @@ import {
 } from '../lib/rebuild';
 import {
   acquireCheckoutLock,
-  buildInProgress,
-  buildInProgressFailure,
   pidAlive,
   withClaimsLock,
   withReleasedCheckoutLock,
+  withServeMutex,
   type CheckoutLock,
 } from '../lib/locks';
 import {
@@ -391,16 +390,18 @@ export async function startWebReplacement(input: {
   webPid: number | null;
   timeoutSeconds?: number;
 }): Promise<{ pid: number; http: number }> {
-  // A build in this worktree owns `.next` and holds the mutex for its whole run;
-  // `checkout.lock` is free for it, so this is the only fact that says the
-  // artifact is being written. Refuse before stopping or starting anything.
-  const build = buildInProgress();
-  if (build) throw buildInProgressFailure(build);
-  if (input.webPid !== null) stopWebServerForReplacement();
-  const pid = startWebServer({
-    appPort: input.appPort,
-    appUrl: input.appUrl,
-    env: input.env,
+  // The mutex is taken as a serve holder around the stop and the spawn: a build
+  // in this worktree owns `.next` and holds the mutex for its whole run
+  // (`checkout.lock` is free for it), so a live build is named and refused
+  // before anything is stopped. The pid is written before the release, so a
+  // build that starts in this window waits, then refuses before its own spawn.
+  const pid = await withServeMutex(() => {
+    if (input.webPid !== null) stopWebServerForReplacement();
+    return startWebServer({
+      appPort: input.appPort,
+      appUrl: input.appUrl,
+      env: input.env,
+    });
   });
   const waited = await waitForWeb(input.appUrl, pid, input.timeoutSeconds ?? 120, input.appPort);
   if (!waited.ok) {

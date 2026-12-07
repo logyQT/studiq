@@ -22,7 +22,7 @@ Konto S1 (plan Free – bez ai.chat).
 - Account: the tenant's `users.student` (org role `member`, personal plan `free`), logged in with
   the tenant org as the active org (`loginAs(page, tenant, 'student', { locale: 'pl' })`). Neither
   `launch` nor `free` carries `ai.chat`, so `GET /api/v1/me/entitlements` does not list it and
-  `max_ai_tokens_per_day` is `0`.
+  `max_ai_tokens_per_month` is `0`.
 - Organization: `qa-stu-45-<suffix>` with a manager, a teacher and a student, plus the default
   group `G1`. Nothing shared is read or written: no admin setting, feature flag, plan, platform
   stat or singleton row, and no other tenant.

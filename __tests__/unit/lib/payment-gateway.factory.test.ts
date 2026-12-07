@@ -83,6 +83,7 @@ describe('APP_ENV × PAYMENT_DRIVER matrix', () => {
     ['development + unset driver defaults to mock', { APP_ENV: 'development' }, 'mock'],
     ['test + unset driver defaults to mock', { APP_ENV: 'test' }, 'mock'],
     ['qa + unset driver defaults to mock', { APP_ENV: 'qa' }, 'mock'],
+    ['staging + unset driver defaults to mock', { APP_ENV: 'staging' }, 'mock'],
     ['development + mock is allowed', { APP_ENV: 'development', PAYMENT_DRIVER: 'mock' }, 'mock'],
     [
       'test + stripe + test key is allowed',
@@ -93,6 +94,16 @@ describe('APP_ENV × PAYMENT_DRIVER matrix', () => {
       'qa + stripe + test key is allowed',
       { APP_ENV: 'qa', PAYMENT_DRIVER: 'stripe', ...testStripeEnv },
       'stripe',
+    ],
+    [
+      'staging + stripe + test key is allowed',
+      { APP_ENV: 'staging', PAYMENT_DRIVER: 'stripe', ...testStripeEnv },
+      'stripe',
+    ],
+    [
+      'staging + live key is refused',
+      { APP_ENV: 'staging', PAYMENT_DRIVER: 'stripe', ...liveStripeEnv },
+      /live Stripe key refused outside production/,
     ],
     [
       'development + live key is refused',
@@ -110,7 +121,7 @@ describe('APP_ENV × PAYMENT_DRIVER matrix', () => {
       'stripe',
     ],
     ['driver values are case-insensitive', { APP_ENV: 'QA', PAYMENT_DRIVER: 'MOCK' }, 'mock'],
-    ['an unknown APP_ENV is a boot error', { APP_ENV: 'staging' }, /APP_ENV must be one of/],
+    ['an unknown APP_ENV is a boot error', { APP_ENV: 'preview' }, /APP_ENV must be one of/],
     [
       'an unknown driver is a boot error',
       { APP_ENV: 'test', PAYMENT_DRIVER: 'strpe' },
@@ -136,6 +147,7 @@ describe('resolvePaymentDriver', () => {
     expect(resolvePaymentDriver({}, 'development')).toBe('mock');
     expect(resolvePaymentDriver({}, 'test')).toBe('mock');
     expect(resolvePaymentDriver({}, 'qa')).toBe('mock');
+    expect(resolvePaymentDriver({}, 'staging')).toBe('mock');
   });
 
   it('treats an empty driver as unset', () => {

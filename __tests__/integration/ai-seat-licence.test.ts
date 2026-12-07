@@ -74,6 +74,7 @@ describe('AI seat licence resolution (#1511)', () => {
       email,
       password: PASSWORD,
       email_confirm: true,
+      app_metadata: { account_type: 'student' },
       user_metadata: { name: email.split('@')[0], account_type: 'student' },
     });
     if (error) throw new Error(`createUser failed: ${error.message}`);
@@ -159,7 +160,7 @@ describe('AI seat licence resolution (#1511)', () => {
     );
 
     expect(entitlements).toContain('ai.chat');
-    expect(limits.max_ai_tokens_per_day).toBe(100000);
+    expect(limits.max_ai_tokens_per_month).toBe(3_000_000);
     expect(sources.seat).toEqual({ planKey: 'ai_lite', origin: 'seat' });
   });
 
@@ -171,7 +172,7 @@ describe('AI seat licence resolution (#1511)', () => {
     );
 
     expect(entitlements).not.toContain('ai.chat');
-    expect(limits.max_ai_tokens_per_day).toBe(0);
+    expect(limits.max_ai_tokens_per_month).toBe(0);
     expect(sources.seat).toBeNull();
   });
 

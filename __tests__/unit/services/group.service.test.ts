@@ -24,6 +24,7 @@ type QueryResult = { data: unknown; error: unknown; count?: number };
 type QueryBuilder = {
   select: Mock;
   insert: Mock;
+  upsert: Mock;
   update: Mock;
   delete: Mock;
   eq: Mock;
@@ -43,6 +44,7 @@ function qb(data: unknown, error: unknown = null, count?: number): QueryBuilder 
   const b: QueryBuilder = {
     select: vi.fn(() => b),
     insert: vi.fn(() => b),
+    upsert: vi.fn(() => b),
     update: vi.fn(() => b),
     delete: vi.fn(() => b),
     eq: vi.fn(() => b),

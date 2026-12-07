@@ -207,9 +207,11 @@ describe(`Invite-link registration`, () => {
     // ONB-08 acceptance signal: /me/orgs lists the inviting organization.
     mockUser({ id: profile!.id, role: 'student' });
     const orgsRes = await orgsGet(createNextRequest('http://localhost/api/v1/me/orgs'));
-    const orgsBody = await json<{ data: { id: string; orgRoleName: string }[] }>(orgsRes);
+    const orgsBody = await json<{
+      data: { orgs: { id: string; orgRoleName: string }[] };
+    }>(orgsRes);
     expect(orgsRes.status).toBe(200);
-    const joined = orgsBody.data.find((org) => org.id === orgId);
+    const joined = orgsBody.data.orgs.find((org) => org.id === orgId);
     expect(joined?.orgRoleName).toBe('member');
   });
 

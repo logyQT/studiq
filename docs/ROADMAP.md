@@ -120,7 +120,7 @@ Implemented with a `visibility` column (`personal | group`) plus junction tables
 | ------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Agent Q (ReAct multi-agent)          | ✅     | Streaming chat at `/app/ai` and `/edu/ai`; tools: plan, ask user, fetch material, extract concepts, generate flashcards, evaluate quality, webfetch, finish |
 | Flashcard generation from text / PDF | ✅     | Via agent tool calling                                                                                                                                      |
-| Usage tracking                       | ✅     | Daily token limit enforced (`max_ai_tokens_per_day`), usage badge in the chat                                                                               |
+| Usage tracking                       | ✅     | Monthly, weekly and 5-hour AI token windows enforced (`max_ai_tokens_per_month`), usage badge in the chat                                                   |
 
 ### Subphase 4B: Extended 📋
 

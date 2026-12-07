@@ -25,7 +25,7 @@ async function login(page: Page, email: string, landing: RegExp) {
  */
 async function myOrgs(page: Page): Promise<MeOrg[]> {
   const res = await page.request.get('/api/v1/me/orgs');
-  return (await json<{ data: MeOrg[] }>(res)).data;
+  return (await json<{ data: { orgs: MeOrg[] } }>(res)).data.orgs;
 }
 
 function checkoutUrl(planId: string, orgId?: string) {
