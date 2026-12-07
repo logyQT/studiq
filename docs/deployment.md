@@ -11,6 +11,15 @@
 | Frontend + API  | Vercel           |
 | Database + Auth | Supabase (cloud) |
 
+### Which pushes create a deployment
+
+Only a push to `main` (the production branch) creates a deployment.
+`git.deploymentEnabled` in [`apps/web/vercel.json`](../apps/web/vercel.json) sets every other branch to `false`, so a feature branch push and a Dependabot push create no deployment. Vercel reads the option only while the Preview environment tracks branches; the current setting is `All unassigned git branches`, so it applies.
+
+The limit is the reason. The Hobby plan allows 100 deployments per account per day. A build that the Ignored Build Step cancels still counts as a deployment, so the ignored build step alone cannot hold the account under the limit: this repo reached more than 100 deployments in one day from agent branch pushes alone.
+
+To get a preview on demand, run `vercel deploy` from `apps/web`. The CLI does not read `git.deploymentEnabled`, and the deployment counts toward the same daily limit.
+
 ## Environment Variables
 
 The following variables must be configured in production:
