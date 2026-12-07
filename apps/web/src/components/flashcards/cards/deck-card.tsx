@@ -1,22 +1,20 @@
 'use client';
 
 import type { Deck } from '@studiq/server/models/flashcard-deck.model';
-import {
-  Badge,
-  Button,
-  Card,
-  Checkbox,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from '@studiq/ui';
-import { ArrowRight, Eye, MoreVertical } from 'lucide-react';
+import { Badge, Card } from '@studiq/ui';
+import { Eye, EyeOff, FileDown } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import type { useTranslations } from 'next-intl';
 import { memo } from 'react';
-import { DeckContextMenu } from '@/components/flashcards/context-menus/deck-context-menu';
-import { getGradientHex } from '@/lib/color-utils';
-import { SrLabel } from '@/components/shared/sr-label';
+import {
+  ActionMenuItem,
+  CardActionMenu,
+  type CardActionMenuProps,
+} from '@/components/shared/action-menu/action-menu';
+import { CardOpenButton } from '@/components/shared/card-open-button';
+import { CardPanel } from '@/components/shared/card-panel';
+import { CardRow } from '@/components/shared/card-row';
+import { GroupNameBadges } from '@/components/shared/group-name-badges';
 
 interface DeckCardProps {
   deck: Deck;
@@ -53,7 +51,26 @@ export const DeckCard = memo(
     groupNames,
   }: DeckCardProps) {
     const router = useRouter();
-    const gradientHex = getGradientHex(deck.id);
+    const menu: Omit<CardActionMenuProps, 'placement' | 'hidden'> = {
+      name: deck.name,
+      t,
+      onSelect,
+      onToggleSelect,
+      edit: canUpdate ? onEdit : undefined,
+      secondary: [
+        <ActionMenuItem
+          key="suspend"
+          icon={deck.suspended ? Eye : EyeOff}
+          onSelect={onToggleSuspend}
+        >
+          {deck.suspended ? t('unsuspend_deck') : t('suspend_deck')}
+        </ActionMenuItem>,
+        <ActionMenuItem key="export" icon={FileDown} onSelect={onExport}>
+          {t('common_export')}
+        </ActionMenuItem>,
+      ],
+      onDelete: canDelete ? onDelete : undefined,
+    };
 
     return (
       <Card
@@ -69,179 +86,45 @@ export const DeckCard = memo(
         }}
       >
         {/* Mobile: Compact row */}
-        <div className="relative flex items-center justify-between gap-3 p-3.5 sm:hidden max-w-[calc(100vw-2rem)]">
-          {isSelecting && (
-            <div className="absolute top-4 right-4 z-10">
-              <Checkbox
-                checked={isSelected}
-                onCheckedChange={onToggleSelect}
-                className="h-4 w-4 bg-background/90 border-muted-foreground/40 shadow-sm"
-              />
-            </div>
-          )}
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            <div className="relative shrink-0">
-              <div className="h-10 w-10 rounded-xl bg-muted/50 border border-border/40 shadow-sm flex items-center justify-center">
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none">
-                  <defs>
-                    <linearGradient id={`mob-grad-${deck.id}`} x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stopColor={gradientHex.from} />
-                      <stop offset="100%" stopColor={gradientHex.to} />
-                    </linearGradient>
-                  </defs>
-                  <path
-                    d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"
-                    stroke={`url(#mob-grad-${deck.id})`}
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </div>
-            </div>
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <h3 className="text-[15px] font-bold tracking-tight text-foreground truncate">
-                {deck.name}
-              </h3>
-              <div className="flex items-center gap-1.5 text-muted-foreground/80">
+        <CardRow
+          id={deck.id}
+          title={deck.name}
+          count={t('flashcards_count', { count: deck.flashcard_count })}
+          glyph="deck"
+          extras={
+            <>
+              {deck.suspended && (
                 <Badge
-                  variant="secondary"
-                  className="bg-secondary/40 text-secondary-foreground hover:bg-secondary/40 border-transparent text-[11px] font-medium leading-none px-1.5 py-0.5 shadow-none"
+                  variant="outline"
+                  className="text-[11px] font-medium leading-none px-1.5 py-0.5 border-dashed text-muted-foreground"
                 >
-                  {t('flashcards_count', { count: deck.flashcard_count })}
+                  {t('suspended')}
                 </Badge>
-                {deck.suspended && (
-                  <Badge
-                    variant="outline"
-                    className="text-[11px] font-medium leading-none px-1.5 py-0.5 border-dashed text-muted-foreground"
-                  >
-                    {t('suspended')}
-                  </Badge>
-                )}
-                {groupNames?.map((name) => (
-                  <Badge
-                    key={name}
-                    variant="outline"
-                    className="text-[11px] font-medium leading-none px-1.5 py-0.5 text-muted-foreground"
-                  >
-                    {name}
-                  </Badge>
-                ))}
-                {!canUpdate && (
-                  <span className="flex items-center text-[11px] text-muted-foreground/60 gap-0.5 font-medium ml-0.5">
-                    <Eye className="h-3 w-3" /> {t('common_view')}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {!isSelecting ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 text-muted-foreground/80 hover:text-foreground shrink-0 -mr-1"
-                >
-                  <MoreVertical className="h-4 w-4" />
-                  <SrLabel k="more_actions_for" values={{ name: deck.name }} />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DeckContextMenu
-                  t={t}
-                  canUpdate={canUpdate}
-                  canDelete={canDelete}
-                  suspended={deck.suspended ?? false}
-                  onSelect={() => {
-                    onSelect();
-                    onToggleSelect();
-                  }}
-                  onEdit={onEdit}
-                  onDelete={onDelete}
-                  onExport={onExport}
-                  onToggleSuspend={onToggleSuspend}
-                />
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : (
-            <div className="w-5 shrink-0" />
-          )}
-        </div>
+              )}
+              <GroupNameBadges names={groupNames} size="row" />
+              {!canUpdate && (
+                <span className="flex items-center text-[11px] text-muted-foreground/60 gap-0.5 font-medium ml-0.5">
+                  <Eye className="h-3 w-3" /> {t('common_view')}
+                </span>
+              )}
+            </>
+          }
+          isSelecting={isSelecting}
+          isSelected={isSelected}
+          onToggleSelect={onToggleSelect}
+          menu={<CardActionMenu {...menu} placement="row" hidden={isSelecting} />}
+        />
 
         {/* Desktop: Card grid item */}
-        <div className="hidden sm:flex flex-col flex-1 p-5 relative">
-          {isSelecting && (
-            <div className="absolute top-4 right-4 z-10">
-              <Checkbox
-                checked={isSelected}
-                onCheckedChange={onToggleSelect}
-                className="h-4 w-4 bg-background/80 shadow-sm"
-              />
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0 flex-1">
-              <div className="shrink-0">
-                <div className="h-10 w-10 rounded-xl bg-muted/40 border border-border/50 shadow-sm flex items-center justify-center">
-                  <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none">
-                    <defs>
-                      <linearGradient id={`deck-grad-${deck.id}`} x1="0" y1="0" x2="1" y2="1">
-                        <stop offset="0%" stopColor={gradientHex.from} />
-                        <stop offset="100%" stopColor={gradientHex.to} />
-                      </linearGradient>
-                    </defs>
-                    <path
-                      d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"
-                      stroke={`url(#deck-grad-${deck.id})`}
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </div>
-              </div>
-              <h3 className="text-lg font-bold tracking-tight text-foreground truncate min-w-0">
-                {deck.name}
-              </h3>
-            </div>
-
-            {!isSelecting && (
-              <div className="opacity-0 group-hover:opacity-100 transition-opacity shrink-0 -mr-2">
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                    >
-                      <MoreVertical className="h-4 w-4" />
-                      <SrLabel k="more_actions_for" values={{ name: deck.name }} />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DeckContextMenu
-                      t={t}
-                      canUpdate={canUpdate}
-                      canDelete={canDelete}
-                      suspended={deck.suspended ?? false}
-                      onSelect={() => {
-                        onSelect();
-                        onToggleSelect();
-                      }}
-                      onEdit={onEdit}
-                      onDelete={onDelete}
-                      onExport={onExport}
-                      onToggleSuspend={onToggleSuspend}
-                    />
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </div>
-            )}
-          </div>
-
+        <CardPanel
+          id={deck.id}
+          title={deck.name}
+          glyph="deck"
+          isSelecting={isSelecting}
+          isSelected={isSelected}
+          onToggleSelect={onToggleSelect}
+          menu={<CardActionMenu {...menu} placement="hover" hidden={isSelecting} />}
+        >
           <div className="mt-3 mb-4 flex-1">
             {deck.description && (
               <p className="text-sm text-muted-foreground/90 leading-relaxed line-clamp-2">
@@ -266,31 +149,17 @@ export const DeckCard = memo(
                   {t('suspended')}
                 </Badge>
               )}
-              {groupNames?.map((name) => (
-                <Badge
-                  key={name}
-                  variant="outline"
-                  className="max-w-full truncate font-medium px-2.5 py-0.5 text-muted-foreground"
-                >
-                  {name}
-                </Badge>
-              ))}
+              <GroupNameBadges names={groupNames} size="card" />
             </div>
 
-            <Button
-              variant="ghost"
-              size="sm"
-              className="ml-auto shrink-0 gap-1.5 text-primary hover:text-primary hover:bg-primary/10 font-semibold px-2 -mr-2 transition-colors"
-              onClick={(e) => {
-                e.stopPropagation();
-                router.push(`${basePath}/${deck.id}`);
-              }}
-            >
-              {canUpdate ? t('common_manage') : t('common_view')}
-              {canUpdate ? <ArrowRight className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </Button>
+            <CardOpenButton
+              canUpdate={canUpdate}
+              manageLabel={t('common_manage')}
+              readLabel={t('common_view')}
+              onOpen={() => router.push(`${basePath}/${deck.id}`)}
+            />
           </div>
-        </div>
+        </CardPanel>
       </Card>
     );
   },

@@ -413,7 +413,7 @@ null references groups(id)` + `target_group_role text null` (pair CHECK — an
 ### 5.1 Entitlement catalog
 
 ```
-ai.chat            personal-portable, quota max_ai_tokens_per_day
+ai.chat            personal-portable, quota max_ai_tokens_per_month
 quiz.templates     personal-portable
 stats.insights     personal-portable
 documents          absent in v1 (re-enters with its surface, D22)
@@ -634,10 +634,12 @@ personal)`; `-1` short-circuits). A seat is an upgrade, not a cap.
 >   can only carry a personal key. `catalog-invariants` now asserts
 >   `seatEligible ⇒ scope: 'personal'` across `ENTITLEMENTS`.
 > - **A partial licence is silent.** A licence plan carries one quota row
->   (`max_ai_tokens_per_day`), so `composeLimits` reads the seat's value without
->   the "plan is missing a limit" warning (F6). The warning keeps its meaning for
->   the org and personal layers, which claim to be full plans. Do not paper over
->   it with fourteen `0` rows: a missing `plan_limits` row is already `0`.
+>   (`max_ai_tokens_per_month`), so `composeLimits` reads the seat's value without
+>   the "plan is missing a limit" warning (F6). The warning fires for the org and
+>   personal layers when the plan claims the quota through an entitlement; a key
+>   no entitlement maps to, and a plan with no entitlement rows, still warn. Do
+>   not paper over it with fourteen `0` rows: a missing `plan_limits` row is
+>   already `0`.
 > - **The sales channel is the gate.** The three AI tiers are `public` plans
 >   with `sales_channels = {seat_pool}`; `listActive`/`getByKey` filter to
 >   `individual` and `listLicencePlans` filters to `seat_pool`. `public` is an
@@ -1793,7 +1795,7 @@ interpretation.
 > `personalPortable`: the personal layer does not carry them into an
 > organization, so removing them would strip flashcards and quizzes from every
 > org member and would need a resolver change. No organization plan carries
-> `max_ai_tokens_per_day`; a missing row is 0.
+> `max_ai_tokens_per_month`; a missing row is 0.
 >
 > The interim for features is the personal plan: a member on `plus`/`pro`/`max`
 > keeps `ai.chat`, `quiz.templates` and `stats.insights` inside an organization
@@ -1822,7 +1824,7 @@ interpretation.
 > the matrix in `20261127090000_org_team_tier.sql` owns all eight plans and pins each
 > tier's entitlement set and every limit (the four organization sets are cumulative).
 > No organization plan carries `ai.chat` or
-> `max_ai_tokens_per_day`: organization AI is still #1511. Seats stay frozen at
+> `max_ai_tokens_per_month`: organization AI is still #1511. Seats stay frozen at
 > the UI, and a seat pool still references a `scope='personal'` plan only — an
 > organization tier is never a pool.
 
