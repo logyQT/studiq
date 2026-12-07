@@ -3270,7 +3270,8 @@
     "label": "(copy)",
     "done": "Quiz duplicated",
     "skipped": "{count, plural, one {# question was} other {# questions were}} skipped: no longer open in the bank",
-    "failed": "Could not duplicate the quiz"
+    "failed": "Could not duplicate the quiz",
+    "unsaved": "Save your changes before you duplicate the quiz"
   },
   "EduQuizzesPage": {
     "title": "Quizzes",

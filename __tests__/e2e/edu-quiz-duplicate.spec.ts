@@ -48,7 +48,24 @@ test('duplicates a quiz from the list and edits only the copy', async ({ page, t
 
   // From the builder header: the editor must show the new quiz, not keep the previous one.
   await page.goto(`/edu/quizzes/${copyId}/edit`);
-  await page.getByRole('button', { name: /^(Duplicate quiz|Duplikuj quiz) / }).click();
+  const duplicate = page.getByRole('button', { name: /^(Duplicate quiz|Duplikuj quiz) / });
+  // An unsaved edit blocks the copy. The button keeps the focus and says why.
+  const name = await page.locator('#name').inputValue();
+  await page.locator('#name').fill(`${name} x`);
+  await expect(duplicate).toHaveAttribute('aria-disabled', 'true');
+  await duplicate.focus();
+  await expect(duplicate).toBeFocused();
+  await expect(page.getByRole('tooltip')).toHaveText(t('QuizDuplicate.unsaved'));
+  let copies = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/copy')) copies += 1;
+  });
+  await duplicate.press('Enter');
+  await page.locator('#name').fill(name);
+  await page.getByRole('button', { name: t('EduQuizEditPage.save'), exact: true }).click();
+  await expect(duplicate).not.toHaveAttribute('aria-disabled');
+  expect(copies).toBe(0);
+  await duplicate.click();
   await page.waitForURL((url) => !url.pathname.includes(copyId) && url.pathname.endsWith('/edit'));
   await expect(page.locator('#name')).toHaveValue(/\((copy|kopia)\) \((copy|kopia)\)$/);
 });

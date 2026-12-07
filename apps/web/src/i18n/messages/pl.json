@@ -3292,8 +3292,9 @@
     "action_named": "Duplikuj quiz {name}",
     "label": "(kopia)",
     "done": "Zduplikowano quiz",
-    "skipped": "Pominięte pytania, których bank już nie udostępnia: {count}",
-    "failed": "Nie udało się zduplikować quizu"
+    "skipped": "{count, plural, one {Pominięto # pytanie, którego} few {Pominięto # pytania, których} other {Pominięto # pytań, których}} bank już nie udostępnia",
+    "failed": "Nie udało się zduplikować quizu",
+    "unsaved": "Zapisz zmiany, zanim zduplikujesz quiz"
   },
   "EduQuizzesPage": {
     "title": "Quizy",

@@ -459,7 +459,7 @@ export function EditQuizClient() {
           <div className="mb-6 flex items-center justify-between gap-3">
             <h1 className="text-2xl font-bold tracking-tight">{t('title')}</h1>
             {/* An unsaved edit would be missing from the copy. */}
-            <DuplicateQuizButton quiz={{ id, name: quiz.name }} disabled={hasUnsavedChanges} />
+            <DuplicateQuizButton quiz={{ id, name: quiz.name }} unsaved={hasUnsavedChanges} />
           </div>
 
           <div className="flex flex-col gap-6 lg:flex-row">
