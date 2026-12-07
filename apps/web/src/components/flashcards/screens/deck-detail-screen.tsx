@@ -25,7 +25,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { FlashcardCard } from '@/components/flashcards/cards/flashcard-card';
 import { DeckDetailSkeleton } from '@/components/flashcards/shared/deck-detail-skeleton';
-import { BELOW_SM_QUERY, DeckAgentAction } from '@/components/flashcards/shared/deck-agent-action';
+import { BELOW_SM_QUERY, deckAgentAction } from '@/components/flashcards/shared/deck-agent-action';
 import { FlashcardToolbar } from '@/components/flashcards/shared/flashcard-toolbar';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { BulkActionBar } from '@/components/shared/bulk-action-bar';
@@ -647,13 +647,13 @@ export function DeckDetailScreen({
                     {t('common_import')}
                   </ActionMenuItem>
                 )}
-                <DeckAgentAction
-                  canGenerate={entitlement('ai.chat')}
-                  canUpdateDeck={canUpdateDeck}
-                  isPhone={isPhone}
-                  label={t('generate')}
-                  onSelect={() => router.push(aiHref)}
-                />
+                {deckAgentAction({
+                  canGenerate: entitlement('ai.chat'),
+                  canUpdateDeck,
+                  isPhone,
+                  label: t('generate'),
+                  onSelect: () => router.push(aiHref),
+                })}
               </>
             }
             secondary={[

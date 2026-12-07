@@ -47,9 +47,9 @@ describe('deck detail phone create', () => {
   it('puts "Create with Agent" in the header menu under the below-sm query', () => {
     const header = between(source, 'actions={', 'secondary={');
 
-    expect(header).toContain('<DeckAgentAction');
-    expect(header).toContain("label={t('generate')}");
-    expect(header).toContain('isPhone={isPhone}');
+    expect(header).toContain('deckAgentAction({');
+    expect(header).toContain("label: t('generate')");
+    expect(header).toContain('isPhone,');
     expect(source).toContain('useMediaQuery(BELOW_SM_QUERY)');
   });
 });

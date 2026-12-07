@@ -10,7 +10,7 @@
 
 import type * as Ui from '@studiq/ui';
 import type * as React from 'react';
-import { createElement } from 'react';
+import { createElement, Fragment } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 import { ArrowDownToLine, Eye } from 'lucide-react';
@@ -114,6 +114,21 @@ describe('action menu render', () => {
     expect(markup.indexOf('Select Cards')).toBeLessThan(markup.indexOf('Edit'));
     expect(markup.indexOf('Edit')).toBeLessThan(markup.indexOf('Suspend'));
     expect(markup.indexOf('Suspend')).toBeLessThan(markup.indexOf('Delete'));
+  });
+
+  it('renders no separator for a group its slot leaves empty', () => {
+    const markup = render('en', {
+      ...menuFor('en'),
+      select: undefined,
+      edit: undefined,
+      open: undefined,
+      actions: createElement(Fragment, null),
+    });
+
+    // Two groups remain (state actions, delete): one separator, and none above
+    // the first item where the empty group would sit.
+    expect(markup.match(/<hr/g) ?? []).toHaveLength(1);
+    expect(markup.indexOf('Suspend')).toBeLessThan(markup.indexOf('<hr'));
   });
 
   it('renders every icon at size-4 with no hand-tuned gap', () => {

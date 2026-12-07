@@ -1,6 +1,7 @@
 'use client';
 
 import { Sparkles } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { ActionMenuItem } from '@/components/shared/action-menu/action-menu';
 
 /**
@@ -25,14 +26,19 @@ interface DeckAgentActionProps {
  * "Create with Agent" in the deck header's actions group, below `sm` only
  * (#1802 correction). At `sm` and up the toolbar already shows the same action,
  * so the entry hides there instead of duplicating it.
+ *
+ * A function, not a component: the action-menu kit counts one item per child,
+ * so a component that returns `null` still leaves its group non-empty and the
+ * kit draws a separator above the next group. Returning the node or `null` here
+ * lets the kit see the real item count.
  */
-export function DeckAgentAction({
+export function deckAgentAction({
   canGenerate,
   canUpdateDeck,
   isPhone,
   label,
   onSelect,
-}: DeckAgentActionProps) {
+}: DeckAgentActionProps): ReactNode {
   if (isPhone !== true || !canGenerate || !canUpdateDeck) return null;
 
   return (

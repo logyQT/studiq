@@ -12,12 +12,13 @@
 
 import type * as Ui from '@studiq/ui';
 import type * as React from 'react';
-import { createElement, isValidElement } from 'react';
+import { createElement, Fragment, isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
+import { Eye, FileUp } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
-import { BELOW_SM_QUERY, DeckAgentAction } from '@/components/flashcards/shared/deck-agent-action';
-import { ActionMenu } from '@/components/shared/action-menu/action-menu';
+import { BELOW_SM_QUERY, deckAgentAction } from '@/components/flashcards/shared/deck-agent-action';
+import { ActionMenu, ActionMenuItem } from '@/components/shared/action-menu/action-menu';
 import en from '@/i18n/messages/en.json';
 
 vi.mock('@studiq/ui', async (importOriginal) => {
@@ -45,7 +46,11 @@ interface Gate {
   isPhone: boolean | null;
 }
 
-/** The header menu as the deck screen composes it: Import, then the agent entry. */
+/**
+ * The header menu as the deck screen composes it: Import and the agent entry in
+ * the `actions` slot, then Suspend in `secondary`. The fragment wrapper matters
+ * — it is what the kit has to count through.
+ */
 function renderHeaderMenu(gate: Gate): string {
   return renderToStaticMarkup(
     createElement(
@@ -54,15 +59,24 @@ function renderHeaderMenu(gate: Gate): string {
       createElement(ActionMenu, {
         t: createTranslator({ locale: 'en', messages: en, namespace: 'Common' }),
         srLabel: { k: 'more_actions_deck' },
-        actions: createElement(DeckAgentAction, {
-          ...gate,
-          label: 'Create with Agent',
-          onSelect: () => {},
-        }),
+        actions: createElement(
+          Fragment,
+          null,
+          gate.canUpdateDeck &&
+            createElement(ActionMenuItem, { icon: FileUp, onSelect: () => {} }, 'Import'),
+          deckAgentAction({
+            ...gate,
+            label: 'Create with Agent',
+            onSelect: () => {},
+          }),
+        ),
+        secondary: createElement(ActionMenuItem, { icon: Eye, onSelect: () => {} }, 'Suspend'),
       }),
     ),
   );
 }
+
+const separators = (markup: string) => markup.match(/<hr/g) ?? [];
 
 const entitled = { canGenerate: true, canUpdateDeck: true };
 
@@ -97,9 +111,28 @@ describe('deck header agent entry', () => {
     ).not.toContain('Create with Agent');
   });
 
+  it('renders no empty action group or separator for a viewer who cannot edit', () => {
+    const markup = renderHeaderMenu({ canGenerate: true, canUpdateDeck: false, isPhone: true });
+
+    // Nothing of the owner's group survives: no items, and no separator above
+    // Suspend where the empty group would sit.
+    expect(markup).not.toContain('Import');
+    expect(markup).not.toContain('Create with Agent');
+    expect(separators(markup)).toHaveLength(0);
+    expect(markup.indexOf('dropdown-menu-content')).toBeLessThan(markup.indexOf('Suspend'));
+  });
+
+  it('keeps one separator between the owner’s group and the state actions', () => {
+    const markup = renderHeaderMenu({ ...entitled, isPhone: true });
+
+    expect(separators(markup)).toHaveLength(1);
+    expect(markup.indexOf('<hr')).toBeGreaterThan(markup.indexOf('Create with Agent'));
+    expect(markup.indexOf('<hr')).toBeLessThan(markup.indexOf('Suspend'));
+  });
+
   it('routes to the generator through the same handler the toolbar passes', () => {
     const onSelect = vi.fn<() => void>();
-    const item = DeckAgentAction({ ...entitled, isPhone: true, label: 'x', onSelect });
+    const item = deckAgentAction({ ...entitled, isPhone: true, label: 'x', onSelect });
     if (!isValidElement<{ onSelect: () => void }>(item)) {
       throw new Error('the entry renders no item');
     }
