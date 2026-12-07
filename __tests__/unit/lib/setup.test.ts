@@ -1,0 +1,272 @@
+import { AccountType } from '@studiq/authz';
+import { describe, expect, it } from 'vitest';
+import {
+  resolveSetupProgress,
+  resolveSetupState,
+  SETUP_PROGRESS_TOTAL,
+  type SetupStateInput,
+} from '@/lib/setup';
+
+function input(overrides: Partial<SetupStateInput> = {}): SetupStateInput {
+  return {
+    accountType: AccountType.STUDENT,
+    orgsCount: 0,
+    isPending: false,
+    isFetching: false,
+    isError: false,
+    setupCompletedAt: null,
+    origin: 'first-run',
+    ...overrides,
+  };
+}
+
+/**
+ * The §4.1 table in one matrix: every persona and every org-list status resolves
+ * to exactly one step. The historical defects this pins are named in the titles:
+ * #305 (a refetch deciding on cached data) and a failed read collapsing into an
+ * empty list.
+ */
+describe('resolveSetupState', () => {
+  describe('org list', () => {
+    it('waits while the org list has no answer', () => {
+      expect(resolveSetupState(input({ isPending: true }))).toMatchObject({ step: 'loading' });
+    });
+
+    it('waits while a refetch is in flight, even with memberships cached', () => {
+      expect(resolveSetupState(input({ isFetching: true, orgsCount: 2 }))).toMatchObject({
+        step: 'loading',
+      });
+    });
+
+    it('answers an org-list error instead of an empty list', () => {
+      expect(resolveSetupState(input({ isError: true, orgsCount: 0 }))).toMatchObject({
+        step: 'error',
+        reason: 'orgs',
+      });
+    });
+
+    it('answers an org-list error even with memberships cached', () => {
+      expect(resolveSetupState(input({ isError: true, orgsCount: 3 }))).toMatchObject({
+        step: 'error',
+        reason: 'orgs',
+      });
+    });
+  });
+
+  describe('untyped', () => {
+    it('sends an untyped account to the type step', () => {
+      expect(resolveSetupState(input({ accountType: null }))).toMatchObject({ step: 'type' });
+    });
+
+    it('sends an untyped account with memberships to the type step', () => {
+      expect(resolveSetupState(input({ accountType: null, orgsCount: 2 }))).toMatchObject({
+        step: 'type',
+      });
+    });
+
+    it('sends an untyped invitation token to the join action without a persona', () => {
+      expect(
+        resolveSetupState(input({ accountType: null, intent: 'join', token: 'invite-token' })),
+      ).toMatchObject({
+        step: 'action',
+        persona: null,
+        actions: ['join'],
+        pendingAction: 'join',
+      });
+    });
+
+    it('sends an untyped join intent without a token to the type step first', () => {
+      expect(resolveSetupState(input({ accountType: null, intent: 'join' }))).toMatchObject({
+        step: 'type',
+      });
+    });
+
+    it('sends an untyped join intent with an empty token to the type step first', () => {
+      expect(
+        resolveSetupState(input({ accountType: null, intent: 'join', token: '' })),
+      ).toMatchObject({ step: 'type' });
+    });
+  });
+
+  describe('student', () => {
+    it('offers join and skip to a student without a space', () => {
+      expect(resolveSetupState(input({ accountType: AccountType.STUDENT }))).toMatchObject({
+        step: 'action',
+        persona: AccountType.STUDENT,
+        actions: ['join', 'skip'],
+      });
+    });
+
+    it('sends a student with a membership to /app', () => {
+      expect(
+        resolveSetupState(input({ accountType: AccountType.STUDENT, orgsCount: 1 })),
+      ).toMatchObject({ step: 'done', destination: '/app' });
+    });
+
+    it('offers the action again on a return visit after a skip', () => {
+      expect(
+        resolveSetupState(
+          input({ accountType: AccountType.STUDENT, orgsCount: 0, origin: 'returning' }),
+        ),
+      ).toMatchObject({ step: 'action', actions: ['join', 'skip'] });
+    });
+
+    it('sends a completed student without a space to /app', () => {
+      expect(
+        resolveSetupState(
+          input({ accountType: AccountType.STUDENT, setupCompletedAt: '2026-12-07T10:00:00Z' }),
+        ),
+      ).toMatchObject({ step: 'done', destination: '/app' });
+    });
+  });
+
+  describe('educator', () => {
+    it('offers create and join to an educator without a space', () => {
+      expect(resolveSetupState(input({ accountType: AccountType.EDUCATOR }))).toMatchObject({
+        step: 'action',
+        persona: AccountType.EDUCATOR,
+        actions: ['create', 'join'],
+      });
+    });
+
+    it('sends an educator with a membership to /edu', () => {
+      expect(
+        resolveSetupState(input({ accountType: AccountType.EDUCATOR, orgsCount: 1 })),
+      ).toMatchObject({ step: 'done', destination: '/edu' });
+    });
+
+    it('sends a completed educator without a space to /edu', () => {
+      expect(
+        resolveSetupState(
+          input({ accountType: AccountType.EDUCATOR, setupCompletedAt: '2026-12-07T10:00:00Z' }),
+        ),
+      ).toMatchObject({ step: 'done', destination: '/edu' });
+    });
+  });
+
+  describe('manager', () => {
+    it('offers create and join to a manager without a space', () => {
+      expect(resolveSetupState(input({ accountType: AccountType.MANAGER }))).toMatchObject({
+        step: 'action',
+        persona: AccountType.MANAGER,
+        actions: ['create', 'join'],
+      });
+    });
+
+    it('sends a manager with a membership to /manage', () => {
+      expect(
+        resolveSetupState(input({ accountType: AccountType.MANAGER, orgsCount: 2 })),
+      ).toMatchObject({ step: 'done', destination: '/manage' });
+    });
+
+    it('sends a completed manager without a space to /manage', () => {
+      expect(
+        resolveSetupState(
+          input({ accountType: AccountType.MANAGER, setupCompletedAt: '2026-12-07T10:00:00Z' }),
+        ),
+      ).toMatchObject({ step: 'done', destination: '/manage' });
+    });
+  });
+
+  describe('join intent', () => {
+    it('shows only the join action to a member who asked to join another space', () => {
+      expect(
+        resolveSetupState(
+          input({ accountType: AccountType.STUDENT, orgsCount: 1, intent: 'join' }),
+        ),
+      ).toMatchObject({
+        step: 'action',
+        persona: AccountType.STUDENT,
+        actions: ['join'],
+        pendingAction: 'join',
+      });
+    });
+
+    it('shows the join action to a completed account that carries the join intent', () => {
+      expect(
+        resolveSetupState(
+          input({
+            accountType: AccountType.EDUCATOR,
+            orgsCount: 1,
+            setupCompletedAt: '2026-12-07T10:00:00Z',
+            intent: 'join',
+          }),
+        ),
+      ).toMatchObject({ step: 'action', persona: AccountType.EDUCATOR, actions: ['join'] });
+    });
+
+    it('preselects the create action passed by the institution transition', () => {
+      expect(
+        resolveSetupState(input({ accountType: AccountType.MANAGER, pendingAction: 'create' })),
+      ).toMatchObject({
+        step: 'action',
+        actions: ['create', 'join'],
+        pendingAction: 'create',
+      });
+    });
+  });
+});
+
+describe('resolveSetupProgress', () => {
+  it('counts one completed step on the persona step of a first run', () => {
+    expect(resolveSetupProgress(resolveSetupState(input({ accountType: null })))).toEqual({
+      completed: 1,
+      total: SETUP_PROGRESS_TOTAL,
+    });
+  });
+
+  it('counts two completed steps on the action step of a first run', () => {
+    expect(
+      resolveSetupProgress(resolveSetupState(input({ accountType: AccountType.EDUCATOR }))),
+    ).toEqual({ completed: 2, total: SETUP_PROGRESS_TOTAL });
+  });
+
+  it('counts the last step when a first run already has a space', () => {
+    expect(
+      resolveSetupProgress(
+        resolveSetupState(input({ accountType: AccountType.STUDENT, orgsCount: 1 })),
+      ),
+    ).toEqual({ completed: 3, total: SETUP_PROGRESS_TOTAL });
+  });
+
+  it('returns no count outside a first run', () => {
+    expect(
+      resolveSetupProgress(
+        resolveSetupState(input({ accountType: AccountType.STUDENT, origin: 'returning' })),
+      ),
+    ).toBeNull();
+  });
+
+  it('returns no count once setup is complete', () => {
+    expect(
+      resolveSetupProgress(
+        resolveSetupState(
+          input({ accountType: AccountType.STUDENT, setupCompletedAt: '2026-12-07T10:00:00Z' }),
+        ),
+      ),
+    ).toBeNull();
+  });
+
+  it('returns no count once setup is complete during a join intent', () => {
+    expect(
+      resolveSetupProgress(
+        resolveSetupState(
+          input({
+            accountType: AccountType.STUDENT,
+            orgsCount: 1,
+            setupCompletedAt: '2026-12-07T10:00:00Z',
+            intent: 'join',
+          }),
+        ),
+      ),
+    ).toBeNull();
+  });
+
+  it('returns no count while the org list loads', () => {
+    expect(resolveSetupProgress(resolveSetupState(input({ isPending: true })))).toBeNull();
+  });
+
+  it('returns no count for an org-list error', () => {
+    expect(resolveSetupProgress(resolveSetupState(input({ isError: true })))).toBeNull();
+  });
+});
