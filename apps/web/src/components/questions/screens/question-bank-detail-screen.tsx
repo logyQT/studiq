@@ -292,14 +292,19 @@ export function QuestionBankDetailScreen({
             )}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:gap-4">
-          <QuestionBankTransfer bankId={bankId} canExport={canExport} canImport={canImport} />
-          {access.canCreateQuestion && (
-            <Button onClick={openCreate}>
-              <Plus className="mr-2 h-4 w-4" /> {t('create_question')}
-            </Button>
-          )}
-        </div>
+        {(canExport || canImport || access.canCreateQuestion) && (
+          <div
+            data-slot="bank-header-actions"
+            className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:gap-4"
+          >
+            <QuestionBankTransfer bankId={bankId} canExport={canExport} canImport={canImport} />
+            {access.canCreateQuestion && (
+              <Button onClick={openCreate}>
+                <Plus className="mr-2 h-4 w-4" /> {t('create_question')}
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       <HeldNotice heldCount={bank?.heldCount ?? 0} heldUntil={bank?.heldUntil ?? null} />
