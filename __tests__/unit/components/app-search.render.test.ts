@@ -57,21 +57,15 @@ vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof React>();
   return {
     ...actual,
-    useState<T>(initial: T | (() => T)) {
+    // The palette sets plain values only (no functional updates), so the store
+    // replays a close faithfully without a DOM.
+    useState(initial: unknown) {
       const slot = paletteState.index++;
-      if (!(slot in paletteState.slots)) {
-        paletteState.slots[slot] =
-          typeof initial === 'function' ? (initial as () => T)() : initial;
-      }
-      const setValue = (next: T | ((previous: T) => T)) => {
-        const previous = paletteState.slots[slot] as T;
-        paletteState.slots[slot] =
-          typeof next === 'function' ? (next as (value: T) => T)(previous) : next;
+      if (slot >= paletteState.slots.length) paletteState.slots[slot] = initial;
+      const setValue = (next: unknown) => {
+        paletteState.slots[slot] = next;
       };
-      return [paletteState.slots[slot] as T, setValue] as [
-        T,
-        (next: T | ((previous: T) => T)) => void,
-      ];
+      return [paletteState.slots[slot], setValue] as const;
     },
   };
 });
