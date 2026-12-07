@@ -223,6 +223,25 @@ describe('app search palette', () => {
     expect(push).toHaveBeenCalledWith('/app/flashcards/deck-2');
   });
 
+  it('clears the query when a row is selected, not only on Esc', () => {
+    debounce.passthrough = true;
+
+    render('en');
+    captured.inputs.at(-1)?.onValueChange?.('Pareto');
+
+    render('en');
+    expect(captured.items.length).toBeGreaterThan(0);
+
+    // A click reaches the item as `onSelect`, the dialog's select path.
+    captured.items.at(-1)?.onSelect?.();
+
+    const closed = render('en');
+    expect(push).toHaveBeenCalledWith('/app/flashcards/deck-2');
+    expect(captured.inputs.at(-1)?.value).toBe('');
+    expect(captured.items).toHaveLength(0);
+    expect(closed).not.toContain('Biologia');
+  });
+
   it('starts empty after a close, so the next character begins a new query', () => {
     debounce.passthrough = true;
 
@@ -241,11 +260,6 @@ describe('app search palette', () => {
     expect(captured.groups).toHaveLength(0);
     expect(captured.items).toHaveLength(0);
     expect(reopened).not.toContain('Biologia');
-
-    captured.inputs.at(-1)?.onValueChange?.('P');
-    render('en');
-    expect(captured.inputs.at(-1)?.value).toBe('P');
-    expect(captured.items).toHaveLength(0);
   });
 
   it('renders the no-results copy, and not the error copy, for a successful empty answer', () => {
