@@ -124,8 +124,8 @@ function FlashcardActionsMenu({
       <ActionMenuItem key="copy" icon={Copy} onSelect={() => onCopy(fc)}>
         {t('menu_copy')}
       </ActionMenuItem>,
-      fc.question_id && (
-        <ActionMenuItem key="report" icon={Flag} onSelect={() => onReport?.(fc)}>
+      fc.question_id && onReport && (
+        <ActionMenuItem key="report" icon={Flag} onSelect={() => onReport(fc)}>
           {t('menu_report')}
         </ActionMenuItem>
       ),
