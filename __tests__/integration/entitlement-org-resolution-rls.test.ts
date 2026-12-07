@@ -75,9 +75,10 @@ describe(`org entitlement resolution under RLS`, () => {
       email,
       password: PASSWORD,
       email_confirm: true,
-      // handle_new_user() reads app_metadata.account_type first, then falls
-      // back to validated user_metadata.account_type — mirror what the
-      // register route stores for real signups.
+      // handle_new_user() types an account from server-controlled app metadata
+      // only; client-supplied user metadata cannot self-declare a persona
+      // (ADR-0016 §4.5).
+      app_metadata: { account_type: 'student' },
       user_metadata: { name: email.split('@')[0], account_type: 'student' },
     });
     if (error) throw new Error(`createUser failed: ${error.message}`);

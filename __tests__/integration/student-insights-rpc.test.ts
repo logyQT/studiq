@@ -164,6 +164,7 @@ describe('get_student_insights rules (#657 review)', () => {
       email: EMAIL,
       password: PASSWORD,
       email_confirm: true,
+      app_metadata: { account_type: 'student' },
       user_metadata: { name: MARK, account_type: 'student' },
     });
     if (userError) throw new Error(`createUser failed: ${userError.message}`);

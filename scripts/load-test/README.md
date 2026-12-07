@@ -105,8 +105,9 @@ bun scripts/load-test/seed.ts --count 1000
 
 - Accounts are created with `email_confirm: true`, so they can log in
   immediately even though local GoTrue has `enable_confirmations = true`.
-- The `handle_new_user` DB trigger creates the matching `profiles` row and
-  stamps `app_metadata.account_type`, exactly like a real signup.
+- The seeder sends the persona as `app_metadata.account_type`; the
+  `handle_new_user` DB trigger creates the matching `profiles` row from that
+  claim, exactly like a real signup.
 - The pool is written to `.dev/load-test/accounts.json` for `bots.ts`.
 
 Reset the pool when you're done:

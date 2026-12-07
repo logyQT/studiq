@@ -64,7 +64,12 @@ describe('AuthService', () => {
   describe('register', () => {
     it('calls signUp with correct data', async () => {
       mock.auth.signUp.mockResolvedValueOnce({
-        data: { user: { id: '00000000-0000-0000-0000-000000000001' } },
+        data: {
+          user: {
+            id: '00000000-0000-0000-0000-000000000001',
+            app_metadata: {},
+          },
+        },
         error: null,
       });
 
@@ -102,6 +107,108 @@ describe('AuthService', () => {
       // #300: identical in every environment — the endpoint must not reveal
       // whether the address is taken.
       expect(result.success).toBe(true);
+    });
+
+    // ADR-0016 §4.5: the trigger no longer trusts the client-supplied type, so
+    // the route writes the persona it validated through the service role.
+    it('writes the validated persona through the service role for a new account', async () => {
+      const userId = '00000000-0000-0000-0000-0000000000aa';
+      mock.auth.signUp.mockResolvedValueOnce({
+        data: {
+          user: {
+            id: userId,
+            identities: [{ id: 'identity-1' }],
+            app_metadata: { provider: 'email' },
+          },
+        },
+        error: null,
+      });
+      const admin = mockSupabaseClient();
+      const updateUserById = vi.fn().mockResolvedValue({ data: { user: null }, error: null });
+      Object.assign(admin.auth, { admin: { updateUserById } });
+      const typedService = new AuthService(
+        () => Promise.resolve(mock),
+        undefined,
+        () => admin,
+      );
+
+      const result = await typedService.register({
+        name: 'John Doe',
+        email: 'john@example.com',
+        password: 'SecurePass1',
+        accountType: 'educator',
+      });
+
+      expect(result.success).toBe(true);
+      // The write merges the current claim object; the admin panel does the
+      // same, and a bare replacement would drop `provider`/`providers`.
+      expect(updateUserById).toHaveBeenCalledWith(userId, {
+        app_metadata: { provider: 'email', account_type: 'educator' },
+      });
+    });
+
+    it('does not retype an existing address (empty identities)', async () => {
+      mock.auth.signUp.mockResolvedValueOnce({
+        data: {
+          user: {
+            id: '00000000-0000-0000-0000-0000000000bb',
+            identities: [],
+            app_metadata: {},
+          },
+        },
+        error: null,
+      });
+      const admin = mockSupabaseClient();
+      const updateUserById = vi.fn().mockResolvedValue({ data: { user: null }, error: null });
+      Object.assign(admin.auth, { admin: { updateUserById } });
+      const typedService = new AuthService(
+        () => Promise.resolve(mock),
+        undefined,
+        () => admin,
+      );
+
+      const result = await typedService.register({
+        name: 'John Doe',
+        email: 'taken@example.com',
+        password: 'SecurePass1',
+        accountType: 'manager',
+      });
+
+      expect(result.success).toBe(true);
+      expect(updateUserById).not.toHaveBeenCalled();
+    });
+
+    // Real GoTrue resends to an unconfirmed address and returns the existing
+    // user *with* its identities, so the identities list alone does not guard.
+    it('does not retype an existing unconfirmed address (identities present)', async () => {
+      mock.auth.signUp.mockResolvedValueOnce({
+        data: {
+          user: {
+            id: '00000000-0000-0000-0000-0000000000cc',
+            identities: [{ id: 'identity-1' }],
+            app_metadata: { account_type: 'student', provider: 'email' },
+          },
+        },
+        error: null,
+      });
+      const admin = mockSupabaseClient();
+      const updateUserById = vi.fn().mockResolvedValue({ data: { user: null }, error: null });
+      Object.assign(admin.auth, { admin: { updateUserById } });
+      const typedService = new AuthService(
+        () => Promise.resolve(mock),
+        undefined,
+        () => admin,
+      );
+
+      const result = await typedService.register({
+        name: 'John Doe',
+        email: 'unconfirmed@example.com',
+        password: 'SecurePass1',
+        accountType: 'manager',
+      });
+
+      expect(result.success).toBe(true);
+      expect(updateUserById).not.toHaveBeenCalled();
     });
 
     it('returns neutral success when only the legacy message is present', async () => {

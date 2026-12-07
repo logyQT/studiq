@@ -23,8 +23,11 @@ describe('topic card hides the actions the API refuses (#1567)', () => {
   const screen = readFileSync(SCREEN, 'utf8');
 
   it('renders Edit and Delete only behind their permission, in both menus', () => {
-    expect(card.match(/\{canUpdate && \(/g) ?? []).toHaveLength(2);
-    expect(card.match(/\{canDelete && \(/g) ?? []).toHaveLength(2);
+    // The card hands the kit a callback only when the scoped permission allows it,
+    // and the kit renders no edit or delete item without one (#1771).
+    expect(card.match(/edit: canUpdate \? onEdit : undefined/g) ?? []).toHaveLength(1);
+    expect(card.match(/onDelete: canDelete \? onDelete : undefined/g) ?? []).toHaveLength(1);
+    expect(card.match(/<CardActionMenu \{\.\.\.menu\}/g) ?? []).toHaveLength(2);
   });
 
   it('binds each permission to the action it gates, against the topic row', () => {

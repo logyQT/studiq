@@ -178,15 +178,18 @@ INSERT INTO "auth"."identities" (
 ON CONFLICT DO NOTHING;
 
 -- Profiles
-INSERT INTO "public"."profiles" ("id", "email", "full_name", "personal_plan_key") VALUES
-  ('00000000-0000-4000-8001-000000000002', 'manager@dev.local',  'M1',        NULL),
-  ('00000000-0000-4000-8001-000000000008', 'manager2@dev.local', 'M2',        NULL),
-  ('00000000-0000-4000-8001-000000000003', 'teacher1@dev.local', 'T1',        'free'),
-  ('00000000-0000-4000-8001-000000000004', 'teacher2@dev.local', 'T2',        'free'),
-  ('00000000-0000-4000-8001-000000000005', 'student1@dev.local', 'S1',        'free'),
-  ('00000000-0000-4000-8001-000000000006', 'student2@dev.local', 'S2',        'free'),
-  ('00000000-0000-4000-8001-000000000007', 'student3@dev.local', 'S3',        'free'),
-  ('00000000-0000-4000-8001-000000000009', 'test-student@dev.local', 'TestStudent', 'free')
+-- `handle_new_user()` creates these rows on `db reset` from the
+-- `raw_app_meta_data` above, so this INSERT conflicts and does nothing; the
+-- `account_type` column mirrors the trigger's result for a reader of the fixture.
+INSERT INTO "public"."profiles" ("id", "email", "full_name", "personal_plan_key", "account_type") VALUES
+  ('00000000-0000-4000-8001-000000000002', 'manager@dev.local',  'M1',        NULL,    'manager'),
+  ('00000000-0000-4000-8001-000000000008', 'manager2@dev.local', 'M2',        NULL,    'manager'),
+  ('00000000-0000-4000-8001-000000000003', 'teacher1@dev.local', 'T1',        'free',  'educator'),
+  ('00000000-0000-4000-8001-000000000004', 'teacher2@dev.local', 'T2',        'free',  'educator'),
+  ('00000000-0000-4000-8001-000000000005', 'student1@dev.local', 'S1',        'free',  'student'),
+  ('00000000-0000-4000-8001-000000000006', 'student2@dev.local', 'S2',        'free',  'student'),
+  ('00000000-0000-4000-8001-000000000007', 'student3@dev.local', 'S3',        'free',  'student'),
+  ('00000000-0000-4000-8001-000000000009', 'test-student@dev.local', 'TestStudent', 'free', 'student')
 ON CONFLICT DO NOTHING;
 
 -- Org memberships
@@ -415,9 +418,9 @@ INSERT INTO "auth"."identities" (
 ON CONFLICT DO NOTHING;
 
 -- Profiles
-INSERT INTO "public"."profiles" ("id", "email", "full_name", "personal_plan_key") VALUES
-  ('00000000-0000-4000-8001-00000000000A', 'teacher-classroom@dev.local', 'Classroom Teacher', 'free'),
-  ('00000000-0000-4000-8001-00000000000B', 'student-classroom@dev.local', 'Classroom Student', 'free')
+INSERT INTO "public"."profiles" ("id", "email", "full_name", "personal_plan_key", "account_type") VALUES
+  ('00000000-0000-4000-8001-00000000000A', 'teacher-classroom@dev.local', 'Classroom Teacher', 'free', 'educator'),
+  ('00000000-0000-4000-8001-00000000000B', 'student-classroom@dev.local', 'Classroom Student', 'free', 'student')
 ON CONFLICT DO NOTHING;
 
 -- User feature overrides for the Classroom teacher: the shared demo/e2e tenant must

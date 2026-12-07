@@ -43,8 +43,8 @@ export async function withAuth(
       return toNextResponse({ success: false, statusCode: 401, error: 'UNAUTHORIZED' });
     }
 
-    // Every account is stamped with its type at signup; without a valid claim
-    // nothing can be authorized, so the request fails closed.
+    // An untyped session carries no valid claim, so the request fails closed
+    // until setup writes the persona.
     const rawAccountType: unknown = user.app_metadata.account_type;
     if (!isAccountType(rawAccountType)) {
       return toNextResponse({ success: false, statusCode: 401, error: 'UNAUTHORIZED' });

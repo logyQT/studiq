@@ -31,7 +31,8 @@ import type { Database } from '../types/database';
  * unlimited.
  */
 export interface UsageInfo {
-  plan: string;
+  /** The effective primary plan, or `null` when the caller holds none. */
+  plan: string | null;
   /**
    * The limit this reading is about. The client selects its copy by this key
    * (`usage_label_<window>`), so a second limit never reuses this one's wording.
@@ -171,7 +172,7 @@ export async function checkOrgLimit(
 
 /**
  * The caller's AI usage against `limitKey` (read-only). `plan` is the effective
- * primary plan of the resolution (org first, then personal, else `free`) —
+ * primary plan of the resolution (org first, then personal, else `null`) —
  * the union's `sources` ride on `resolveEntitlements` for debugging.
  *
  * One `read_ai_usage_windows` call answers every window for the member and,

@@ -440,6 +440,7 @@ describe('reserve_ai_tokens', () => {
       email,
       password: PASSWORD,
       email_confirm: true,
+      app_metadata: { account_type: 'student' },
       user_metadata: { name: 'reserve-tokens', account_type: 'student' },
     });
     if (userError) throw new Error(`createUser failed: ${userError.message}`);
@@ -886,6 +887,7 @@ describe('reserve_ai_tokens', () => {
         email: secondEmail,
         password: PASSWORD,
         email_confirm: true,
+        app_metadata: { account_type: 'student' },
         user_metadata: { name: 'reserve-pool-b', account_type: 'student' },
       });
       if (error) throw new Error(`createUser failed: ${error.message}`);
