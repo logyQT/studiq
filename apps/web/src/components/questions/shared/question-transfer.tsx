@@ -18,7 +18,6 @@ import {
   DropdownMenuContent,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
   Table,
   TableBody,
   TableCell,
@@ -30,7 +29,11 @@ import { AlertCircle, ArrowDownToLine, ArrowUpFromLine, FileUp, Loader2 } from '
 import { useTranslations } from 'next-intl';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ActionMenuItem } from '@/components/shared/action-menu/action-menu';
+import {
+  ActionMenuItem,
+  ActionMenuTrigger,
+  stopMenuPropagation,
+} from '@/components/shared/action-menu/action-menu';
 import { useApiMutation } from '@/hooks/use-api';
 import { ApiError, apiPost } from '@/lib/api';
 import { questionKeys } from '@/lib/query-keys';
@@ -380,13 +383,8 @@ export function QuestionBankTransfer({
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="outline">
-            <ArrowDownToLine className="mr-2 h-4 w-4" aria-hidden="true" />
-            {t('menu_label')}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="max-w-72">
+        <ActionMenuTrigger label={t('menu_label')} icon={ArrowDownToLine} />
+        <DropdownMenuContent align="end" className="max-w-72" onClick={stopMenuPropagation}>
           <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
             {t('export_note')}
           </DropdownMenuLabel>

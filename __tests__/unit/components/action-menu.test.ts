@@ -28,7 +28,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ActionMenu,
   ActionMenuItem,
+  ActionMenuTrigger,
   CardActionMenu,
+  stopMenuPropagation,
   type ActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
 import en from '@/i18n/messages/en.json';
@@ -140,18 +142,38 @@ describe('action menu click isolation', () => {
       deleteAction: { label: 'Delete', onSelect: noop },
     });
 
-    const trigger = required(tree, DropdownMenuTrigger);
+    // The row menu's own trigger is the kit's, so a cursor click starts at the
+    // same boundary as every other row menu.
+    const trigger = ActionMenuTrigger({
+      srLabel: { k: 'more_actions_for', values: { name: 'Deck' } },
+    });
+    const boundary = required(trigger, DropdownMenuTrigger);
     const content = required(tree, DropdownMenuContent);
 
     // The card is the next handler after the kit's boundary: the portal keeps the
     // React ancestry, so a click that is not stopped here reaches the card.
-    expect(clickThrough([onClickOf(trigger), cardClick])).toBe(true);
+    expect(clickThrough([onClickOf(boundary), cardClick])).toBe(true);
     expect(clickThrough([onClickOf(content), cardClick])).toBe(true);
     expect(cardClick).not.toHaveBeenCalled();
 
-    // The boundary is the kit's own helper, once per interaction — not per item, so
-    // an item added later is covered too.
-    expect(onClickOf(trigger)).toBe(onClickOf(content));
+    // Both boundaries are the kit's one helper, so an item added later is covered.
+    expect(onClickOf(boundary)).toBe(stopMenuPropagation);
+    expect(onClickOf(content)).toBe(stopMenuPropagation);
+  });
+
+  it('wires the row menu to the kit trigger', () => {
+    const tree = ActionMenu({
+      t,
+      srLabel: { k: 'more_actions_for', values: { name: 'Deck' } },
+      edit: editSlot,
+    });
+
+    const trigger = required(tree, ActionMenuTrigger);
+
+    expect(propsOf(trigger).srLabel).toEqual({
+      k: 'more_actions_for',
+      values: { name: 'Deck' },
+    });
   });
 
   it('still runs the item’s action', () => {
@@ -305,7 +327,16 @@ describe.each(KIT_ONLY_SURFACES)('%s', (file) => {
 });
 
 describe(TRANSFER_SURFACE, () => {
-  it('builds its items from the kit', () => {
-    expect(surfaceSource(TRANSFER_SURFACE)).not.toContain('DropdownMenuItem');
+  it('builds its items and its trigger from the kit', () => {
+    const text = surfaceSource(TRANSFER_SURFACE);
+
+    expect(text).toContain('ActionMenuTrigger');
+    expect(text).not.toContain('DropdownMenuTrigger');
+    expect(text).not.toContain('DropdownMenuItem');
+    expect(text).not.toContain('MoreVertical');
+  });
+
+  it('draws the kit boundary on the content its sections need', () => {
+    expect(surfaceSource(TRANSFER_SURFACE)).toContain('onClick={stopMenuPropagation}');
   });
 });

@@ -13,11 +13,12 @@ import type * as React from 'react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
-import { Eye } from 'lucide-react';
+import { ArrowDownToLine, Eye } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ActionMenu,
   ActionMenuItem,
+  ActionMenuTrigger,
   type ActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
 import en from '@/i18n/messages/en.json';
@@ -174,5 +175,24 @@ describe('action menu render', () => {
 
     expect(markup).toContain('>Open<');
     expect(markup).not.toContain(`>${en.Common.common_manage}<`);
+  });
+});
+
+describe('labelled action menu trigger', () => {
+  it('renders the kit chrome with the caller’s words as its name', () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        NextIntlClientProvider,
+        { locale: 'en', messages: en, timeZone: 'UTC' },
+        createElement(ActionMenuTrigger, { label: 'Transfer', icon: ArrowDownToLine }),
+      ),
+    );
+
+    expect(markup).toContain('>Transfer<');
+    expect(markup).toContain('lucide-arrow-down-to-line');
+    expect(markup).toContain('text-muted-foreground');
+    // The words name the trigger, so there is no second, screen-reader-only name.
+    expect(markup).not.toContain('sr-only');
+    expect(iconClasses(markup)).toEqual(['lucide lucide-arrow-down-to-line size-4']);
   });
 });
