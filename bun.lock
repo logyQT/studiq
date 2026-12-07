@@ -75,7 +75,7 @@
       "version": "0.0.1",
       "dependencies": {
         "@ai-sdk/react": "^4.0.185",
-        "@dicebear/core": "^10.7.0",
+        "@dicebear/core": "~11.0.0",
         "@dicebear/styles": "^11.0.0",
         "@dnd-kit/core": "^6.3.1",
         "@dnd-kit/sortable": "^10.0.0",
@@ -277,7 +277,7 @@
 
     "@date-fns/tz": ["@date-fns/tz@1.4.1", "", {}, "sha512-P5LUNhtbj6YfI3iJjw5EL9eUAG6OitD0W3fWQcpQjDRc/QIsL0tRNuO1PcDvPccWL1fSTXXdE1ds+l95DV/OFA=="],
 
-    "@dicebear/core": ["@dicebear/core@10.7.0", "", {}, "sha512-JUOzKOd8RUByJJo8ZL+C7YE/pvEsWewfpbWUmR8OIQZWv/PvUQHnohdevySC3icyyxe6EIU/8B/rQgA42us1QA=="],
+    "@dicebear/core": ["@dicebear/core@11.0.0", "", {}, "sha512-L0k5hMkpfyukn+Me5zF69+Gvo2Pvv/z1NXnQwNPrgN2gC2DQKp/yUNVmzs0dyOYquouHKvqzYPYtK4rulTg7yQ=="],
 
     "@dicebear/styles": ["@dicebear/styles@11.0.0", "", {}, "sha512-rVMdmfy0JTEFLZ8ad8/jqB6yFHQZiHogqHP1Ul68EZA9SEloJzlAMGGUxPrLiCvT98GA8Tu5LGAw9DZkJMJHrg=="],
 
