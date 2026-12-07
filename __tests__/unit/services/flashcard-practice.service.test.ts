@@ -228,6 +228,27 @@ function lbChain(rows: Array<{ next_review_at: string }>): LookupChain {
   return c;
 }
 
+/**
+ * A `flashcards` chain whose `maybeSingle()` answers only a card in
+ * `readableIds` — the readability predicate `loadVisible` applies (#1785).
+ */
+function readableCardsChain(readableIds: readonly string[]) {
+  const terminal: QueryResult = { data: null, error: null };
+  const c = chain(terminal);
+  let requested: string | null = null;
+  c.eq = vi.fn((column: unknown, value: unknown) => {
+    if (column === 'id' && typeof value === 'string') requested = value;
+    return c;
+  });
+  c.maybeSingle = vi.fn(() =>
+    Promise.resolve({
+      data: requested !== null && readableIds.includes(requested) ? { id: requested } : null,
+      error: null,
+    }),
+  );
+  return c;
+}
+
 describe('FlashcardPracticeService', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
   const service = new FlashcardPracticeService(() => Promise.resolve(mock));
@@ -281,9 +302,13 @@ describe('FlashcardPracticeService', () => {
     return { insertMock, upsertMock };
   }
 
+  /**
+   * `batch()` writes, plus the readable card set its per-item guard reads.
+   */
   function setupBatchMocks(
     insertResults: Array<{ error: unknown }>,
     upsertResults: Array<{ data: unknown; error: unknown }>,
+    readableIds: readonly string[],
   ) {
     let insertCall = 0;
     const practiceInsert = vi.fn().mockImplementation(() => {
@@ -309,6 +334,7 @@ describe('FlashcardPracticeService', () => {
     const reviewSelectMock = vi.fn().mockReturnValue({ eq: eq1Mock });
 
     mock.from.mockImplementation((table: string) => {
+      if (table === 'flashcards') return readableCardsChain(readableIds);
       if (table === 'flashcard_practice') return { insert: practiceInsert };
       if (table === 'flashcard_review_state')
         return { select: reviewSelectMock, upsert: upsertMock };
@@ -318,6 +344,7 @@ describe('FlashcardPracticeService', () => {
       }
       return chain();
     });
+    return { practiceInsert };
   }
 
   describe('log', () => {
@@ -661,6 +688,7 @@ describe('FlashcardPracticeService', () => {
             error: null,
           },
         ],
+        ['fc-1', 'fc-2'],
       );
 
       const result = await service.batch(
@@ -694,10 +722,71 @@ describe('FlashcardPracticeService', () => {
       });
     });
 
+    it('drops an unreadable card from the batch and writes nothing for it (#1785)', async () => {
+      const personalId = 'fc-personal';
+      const orgId = 'fc-org';
+      const setup = setupBatchMocks(
+        [{ error: null }],
+        [
+          {
+            data: {
+              is_leech: false,
+              user_id: ctx.userId,
+              flashcard_id: personalId,
+              leech_stage: 0,
+              leech_rest_until: null,
+            },
+            error: null,
+          },
+        ],
+        [personalId],
+      );
+
+      const result = await service.batch(
+        {
+          mode: 'review',
+          items: [
+            { flashcardId: personalId, wasCorrect: true, confidenceLevel: 3 },
+            { flashcardId: orgId, wasCorrect: true, confidenceLevel: 3 },
+          ],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(batchPayload(result).results.map((item) => item.flashcardId)).toEqual([personalId]);
+      expect(setup.practiceInsert).toHaveBeenCalledTimes(1);
+      expect(setup.practiceInsert).toHaveBeenCalledWith(
+        expect.objectContaining({ flashcard_id: personalId }),
+      );
+    });
+
+    it('answers an unreadable card exactly like a missing one (#1785)', async () => {
+      // Neither id is readable, so neither appears in the result and the batch
+      // still succeeds: the answer cannot separate "not yours" from "not there".
+      setupBatchMocks([], [], []);
+
+      const result = await service.batch(
+        {
+          mode: 'review',
+          items: [
+            { flashcardId: 'fc-org', wasCorrect: true },
+            { flashcardId: 'fc-missing', wasCorrect: true },
+          ],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(batchPayload(result).results).toEqual([]);
+      expect(mock.from).not.toHaveBeenCalledWith('flashcard_practice');
+    });
+
     it('returns error on failed insert', async () => {
       setupBatchMocks(
         [{ error: { message: 'DB error' } }, { error: null }],
         [{ data: { is_leech: false, user_id: ctx.userId, flashcard_id: 'fc-2' }, error: null }],
+        ['fc-1', 'fc-2'],
       );
 
       const result = await service.batch(
@@ -721,6 +810,7 @@ describe('FlashcardPracticeService', () => {
           { data: null, error: { message: 'DB error' } },
           { data: { is_leech: false, user_id: ctx.userId, flashcard_id: 'fc-2' }, error: null },
         ],
+        ['fc-1', 'fc-2'],
       );
 
       const result = await service.batch(

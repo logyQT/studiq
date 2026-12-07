@@ -3,12 +3,13 @@ import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { warn } from '@studiq/server/lib/log';
 import { accessibleFilter, buildQueryFilter, Permission } from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
-import { pickDefined, applyAccessFilter } from '@studiq/server/lib/query-list';
+import { pickDefined } from '@studiq/server/lib/query-list';
 import { idChunks } from '@studiq/server/lib/id-chunks';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
 import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
+import { flashcardService } from '@studiq/server/services/flashcard.service';
 import {
   type BatchPracticeInput,
   type BatchPracticeResultItem,
@@ -176,7 +177,7 @@ export class FlashcardPracticeService {
     // The practice row and the echoed payload name the card, so the card has to
     // be readable in the active scope: the personal scope accepts no org card
     // (#1785).
-    if (!(await this.cardIsReadable(flashcardId, ctx))) return failure('NOT_FOUND');
+    if (!(await flashcardService.loadVisible(flashcardId, ctx))) return failure('NOT_FOUND');
 
     const supabase = await this.clientFactory();
 
@@ -219,6 +220,12 @@ export class FlashcardPracticeService {
     const results: BatchPracticeResultItem[] = [];
 
     for (const item of data.items) {
+      // The session client re-queues the whole batch on a non-2xx, so an
+      // unreadable id must not fail it. The item is dropped instead: no row is
+      // written, and the answer names no card outside the active scope — a card
+      // from another scope answers exactly like a missing one (#1785).
+      if (!(await flashcardService.loadVisible(item.flashcardId, ctx))) continue;
+
       const { error: practiceError } = await supabase.from('flashcard_practice').insert({
         user_id: ctx.userId,
         flashcard_id: item.flashcardId,
@@ -247,23 +254,6 @@ export class FlashcardPracticeService {
     }
 
     return success({ success: true, results });
-  }
-
-  /**
-   * A per-card practice read or write answers only for a card the caller can
-   * read in the active scope. The personal scope has no org card, so an id from
-   * another scope answers `NOT_FOUND` rather than serving its state (#1785).
-   */
-  private async cardIsReadable(flashcardId: string, ctx: RequestContext): Promise<boolean> {
-    const supabase = await this.clientFactory();
-    const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
-    if (isImpossibleFilter(filter)) return false;
-
-    const { data } = await applyAccessFilter(
-      supabase.from('flashcards').select('id').eq('id', flashcardId),
-      filter,
-    ).maybeSingle();
-    return data !== null;
   }
 
   private async getReviewState(
@@ -769,7 +759,7 @@ export class FlashcardPracticeService {
   ): Promise<ServiceResult<unknown>> {
     // The answer names the card in `reviewState`, so it must be a card the caller
     // can read in the active scope (#1785).
-    if (!(await this.cardIsReadable(flashcardId, ctx))) return failure('NOT_FOUND');
+    if (!(await flashcardService.loadVisible(flashcardId, ctx))) return failure('NOT_FOUND');
 
     const supabase = await this.clientFactory();
 

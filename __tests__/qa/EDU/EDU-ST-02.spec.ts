@@ -16,7 +16,7 @@ const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
  *
  *   bun scripts/qa-tenant.ts EDU-ST-02 --fresh
  *
- * Tenant: the case's own `org-limit` tenant (`__tests__/qa/profiles/EDU-ST-02.json`) —
+ * Tenant: the case's own `content` tenant (`__tests__/qa/profiles/EDU-ST-02.json`) —
  * organization `qa-edu-st-02-<suffix>` with an admin, two educators (`teacher`,
  * `teacher2`) and one student, plus the default group `G1`. The shape is needed
  * for both branches of the case: `teacher` owns the content the spec creates,

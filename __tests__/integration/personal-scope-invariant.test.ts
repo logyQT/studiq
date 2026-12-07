@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import * as supabaseModule from '@studiq/server/lib/supabase/server';
@@ -60,6 +61,7 @@ import { GET as practiceSettings } from '@/app/(backend)/api/v1/flashcards/pract
 import { GET as practiceStats } from '@/app/(backend)/api/v1/flashcards/practice/stats/route';
 import { GET as cardPracticeStats } from '@/app/(backend)/api/v1/flashcards/[id]/practice/stats/route';
 import { POST as logCardPractice } from '@/app/(backend)/api/v1/flashcards/[id]/practice/route';
+import { POST as batchFlashcardAction } from '@/app/(backend)/api/v1/flashcards/batch/[action]/route';
 import { GET as getStudentStats } from '@/app/(backend)/api/v1/stats/student/route';
 
 /**
@@ -173,6 +175,23 @@ function detail(
   return (req) => handler(req, { params: Promise.resolve({ id }) });
 }
 
+/** `POST /api/v1/flashcards/batch/[action]`, bound to one action segment. */
+function batchAction(action: string): (req: Parameters<typeof getDeck>[0]) => Promise<Response> {
+  return (req) => batchFlashcardAction(req, { params: Promise.resolve({ action }) });
+}
+
+/** One single-item batch practice write: the shape the session client sends. */
+function sendBatchPractice(flashcardId: string): Promise<Observed> {
+  return call(batchAction('practice'), `${BASE_URL}/api/v1/flashcards/batch/practice`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      mode: 'review',
+      items: [{ flashcardId, wasCorrect: true, confidenceLevel: 3 }],
+    }),
+  });
+}
+
 /**
  * Both sides of the invariant for one response body. UUIDs do not collide, so a
  * substring search over the serialised answer is the exact question "does this
@@ -235,7 +254,8 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
     issue: '#1711',
   },
   'flashcards/batch/[action]': {
-    reason: 'batch write path; the single-row write cases cover the scope guard',
+    reason:
+      'batch write path; its `practice` action refuses each unreadable card per item (batch practice cases), the other actions are covered by the single-row write cases',
     issue: '#1711',
   },
   'flashcards/decks/batch/[action]': {
@@ -255,7 +275,7 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
     issue: '#1711',
   },
   'flashcards/practice': {
-    reason: 'batch practice write; names no content row',
+    reason: 'placeholder GET that answers an empty list; it reads and names no content row',
     issue: '#1711',
   },
   'flashcards/practice/sessions/complete': {
@@ -342,8 +362,11 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
     issue: '#1711',
   },
   'stats/weak-points': {
-    reason: 'attempt aggregates only; names no content row',
-    issue: '#1711',
+    // The aggregates are the caller's own practice rows, but the answer names the
+    // decks and topics they belong to. Same-org RLS lets a personal-scope call
+    // name an org deck and an org topic: that is the #1777 cross-scope link.
+    reason: 'own practice aggregates plus the deck and topic names owned by #1777',
+    issue: '#1777',
   },
   'topics/batch/[action]': {
     reason: 'batch write path; the single-row write cases cover the scope guard',
@@ -509,6 +532,16 @@ describe('personal scope invariant (#1711)', () => {
       practiced_at: new Date(Date.now() - 60_000).toISOString(),
     });
     if (error) throw new Error(`[setup] practice row failed: ${error.message}`);
+  }
+
+  /** The caller's practice rows for one card, read around a write case. */
+  async function practiceCount(flashcardId: string): Promise<number> {
+    const { count } = await service
+      .from('flashcard_practice')
+      .select('*', { count: 'exact', head: true })
+      .eq('user_id', memberUser.id)
+      .eq('flashcard_id', flashcardId);
+    return count ?? 0;
   }
 
   async function insertStudySession(deckIds: string[], completedAt: string): Promise<void> {
@@ -1013,11 +1046,7 @@ describe('personal scope invariant (#1711)', () => {
   });
 
   it('personal scope — card practice log — exclude+include', async () => {
-    const before = await service
-      .from('flashcard_practice')
-      .select('*', { count: 'exact', head: true })
-      .eq('user_id', memberUser.id)
-      .eq('flashcard_id', fixture.org.cardId);
+    const before = await practiceCount(fixture.org.cardId);
 
     const org = await call(
       detail(logCardPractice, fixture.org.cardId),
@@ -1028,17 +1057,13 @@ describe('personal scope invariant (#1711)', () => {
         body: JSON.stringify({ wasCorrect: true }),
       },
     );
-    const after = await service
-      .from('flashcard_practice')
-      .select('*', { count: 'exact', head: true })
-      .eq('user_id', memberUser.id)
-      .eq('flashcard_id', fixture.org.cardId);
+    const after = await practiceCount(fixture.org.cardId);
 
     expect([403, 404], 'card practice log must refuse the org card').toContain(org.status);
     expect(org.body.includes(fixture.org.cardId), 'card practice log leaked the org card id').toBe(
       false,
     );
-    expect(after.count, 'a refused log must write no practice row').toBe(before.count);
+    expect(after, 'a refused log must write no practice row').toBe(before);
 
     const personal = await call(
       detail(logCardPractice, fixture.personal.cardId),
@@ -1054,6 +1079,64 @@ describe('personal scope invariant (#1711)', () => {
       personal.body.includes(fixture.personal.cardId),
       'card practice log is missing the personal card',
     ).toBe(true);
+  });
+
+  it('personal scope — batch practice — per item refusal — exclude+include', async () => {
+    const personalBefore = await practiceCount(fixture.personal.cardId);
+    const orgBefore = await practiceCount(fixture.org.cardId);
+
+    const observed = await call(
+      batchAction('practice'),
+      `${BASE_URL}/api/v1/flashcards/batch/practice`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'review',
+          items: [
+            { flashcardId: fixture.personal.cardId, wasCorrect: true, confidenceLevel: 3 },
+            { flashcardId: fixture.org.cardId, wasCorrect: true, confidenceLevel: 3 },
+          ],
+        }),
+      },
+    );
+
+    // A non-2xx would make the session client re-queue the whole batch, so the
+    // refusal is per item and the batch still succeeds.
+    expect(observed.status, 'batch practice status').toBe(200);
+    expect(
+      observed.body.includes(fixture.personal.cardId),
+      'batch practice is missing the personal card',
+    ).toBe(true);
+    expect(
+      observed.body.includes(fixture.org.cardId),
+      'batch practice leaked the org card id',
+    ).toBe(false);
+    expect(await practiceCount(fixture.personal.cardId), 'the readable card must be written').toBe(
+      personalBefore + 1,
+    );
+    expect(
+      await practiceCount(fixture.org.cardId),
+      'the unreadable card must write no practice row',
+    ).toBe(orgBefore);
+  });
+
+  it('personal scope — batch practice — unreadable and missing ids answer alike', async () => {
+    const missingId = randomUUID();
+
+    const orgBefore = await practiceCount(fixture.org.cardId);
+    const unreadable = await sendBatchPractice(fixture.org.cardId);
+    const missing = await sendBatchPractice(missingId);
+
+    // Same status and same body: the answer cannot separate a card from another
+    // scope from a card that does not exist.
+    expect(unreadable.status, 'unreadable card status').toBe(200);
+    expect(missing.status, 'missing card status').toBe(200);
+    expect(unreadable.body, 'unreadable and missing ids must answer alike').toBe(missing.body);
+    expect(
+      await practiceCount(fixture.org.cardId),
+      'an unreadable id must write no practice row',
+    ).toBe(orgBefore);
   });
 
   // ── edit: create ────────────────────────────────────────────────────────
