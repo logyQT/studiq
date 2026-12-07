@@ -125,6 +125,7 @@ export class StudentOverviewService {
   private async findPersonalResumeDeck(
     supabase: SupabaseClient<Database>,
     sessionRows: StudySessionRow[],
+    userId: string,
   ): Promise<ResumeDeck | null> {
     const candidates = [
       ...new Set(
@@ -139,7 +140,9 @@ export class StudentOverviewService {
       .from('flashcard_decks')
       .select('id, name')
       .in('id', candidates)
-      .is('organization_id', null);
+      .is('organization_id', null)
+      // RLS already hides another author's deck; the scope is stated, not inferred.
+      .eq('created_by', userId);
     const byId = new Map((decks ?? []).map((d) => [d.id, d]));
 
     for (const session of sessionRows) {
@@ -213,7 +216,7 @@ export class StudentOverviewService {
     const sessionRows = (sessions.data ?? []).filter(hasCompletedAt);
     const deck =
       ctx.activeOrgId == null
-        ? await this.findPersonalResumeDeck(supabase, sessionRows)
+        ? await this.findPersonalResumeDeck(supabase, sessionRows, ctx.userId)
         : await this.findLatestResumeDeck(supabase, sessionRows);
 
     const completedRows = (completed.data ?? []).filter(hasCompletedAt);

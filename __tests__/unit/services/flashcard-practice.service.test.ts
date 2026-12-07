@@ -44,6 +44,7 @@ type QueryChain = {
   order: Mock<(...args: unknown[]) => QueryChain>;
   limit: Mock<(...args: unknown[]) => QueryChain>;
   gt: Mock<(...args: unknown[]) => QueryChain>;
+  range: Mock<(...args: unknown[]) => QueryChain>;
   filter: Mock<(...args: unknown[]) => QueryChain>;
   not: Mock<(...args: unknown[]) => QueryChain>;
   single: Mock<(...args: unknown[]) => Promise<QueryResult>>;
@@ -75,6 +76,7 @@ function chain(terminal: QueryResult = { data: null, error: null }) {
     order: vi.fn(() => c),
     limit: vi.fn(() => c),
     gt: vi.fn(() => c),
+    range: vi.fn(() => c),
     filter: vi.fn(() => c),
     not: vi.fn(() => c),
     single: vi.fn().mockResolvedValue(terminal),
@@ -1098,6 +1100,86 @@ describe('FlashcardPracticeService', () => {
       expect(states.in).not.toHaveBeenCalled();
       expect(result.success).toBe(true);
     });
+
+    it('answers the zero envelope for a personal caller with no cards, without an empty filter', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      await mockAccessibleFilter({ created_by: ctx.userId, organization_id_null: true });
+
+      const suspendedDecks = chain({ data: [], error: null });
+      const noCards = chain({ data: [], error: null });
+      const practice = chain({ count: 3, error: null });
+      const states = chain({ data: [], error: null });
+      mock.from
+        .mockReturnValueOnce(suspendedDecks)
+        .mockReturnValueOnce(noCards)
+        .mockReturnValueOnce(practice)
+        .mockReturnValueOnce(states);
+
+      const result = await service.getStatsAll(ctx);
+
+      // Two reads only: the suspended decks and the scoped card set. An empty
+      // card set must never reach `.in('flashcard_id', [])`, which PostgREST
+      // answers with a 400.
+      expect(mock.from).toHaveBeenCalledTimes(2);
+      expect(practice.in).not.toHaveBeenCalled();
+      expect(states.in).not.toHaveBeenCalled();
+      expect(result.success && result.data).toEqual({
+        totalPracticed: 0,
+        totalDue: 0,
+        totalCardsReviewed: 0,
+        averageEasinessFactor: 0,
+      });
+    });
+
+    it('pages the personal card ids and chunks both reads above the PostgREST cap (#1785)', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      await mockAccessibleFilter({ created_by: ctx.userId, organization_id_null: true });
+
+      const personalIds = Array.from({ length: 1001 }, (_, index) => `fc-${index}`);
+      const idPage = (ids: string[]) => chain({ data: ids.map((id) => ({ id })), error: null });
+      const firstPage = idPage(personalIds.slice(0, 1000));
+      const secondPage = idPage(personalIds.slice(1000));
+      const practiceChunks = Array.from({ length: 11 }, () => chain({ count: 1, error: null }));
+      const stateChunks = Array.from({ length: 11 }, () => chain({ data: [], error: null }));
+
+      const pending = [
+        chain({ data: [], error: null }),
+        firstPage,
+        secondPage,
+        ...practiceChunks,
+        ...stateChunks,
+      ];
+      mock.from.mockImplementation(() => {
+        const next = pending.shift();
+        if (!next) throw new Error('getStatsAll issued an unexpected query');
+        return next;
+      });
+
+      const result = await service.getStatsAll(ctx);
+
+      // A single read would stop at `max_rows = 1000` and lose the 1,001st card.
+      expect(firstPage.range).toHaveBeenCalledWith(0, 999);
+      expect(secondPage.range).toHaveBeenCalledWith(1000, 1999);
+
+      const chunkSizes = practiceChunks.map((chunk) => {
+        const [, ids] = firstCall(chunk.in);
+        if (!Array.isArray(ids))
+          throw new Error('expected the practice read to filter by card ids');
+        return ids.length;
+      });
+      expect(chunkSizes).toHaveLength(11);
+      expect(Math.max(...chunkSizes)).toBe(100);
+      expect(chunkSizes.reduce((sum, size) => sum + size, 0)).toBe(1001);
+      expect(result.success && result.data).toMatchObject({ totalPracticed: 11 });
+    });
   });
 
   describe('getAllCardStats (#343)', () => {
@@ -1431,6 +1513,41 @@ describe('FlashcardPracticeService', () => {
       expect(result.success).toBe(true);
       expect(matching.eq).toHaveBeenCalledWith('created_by', 'test-user-id');
       expect(matching.is).toHaveBeenCalledWith('organization_id', null);
+    });
+
+    it('reads the cards and their states in id chunks above the URL bound (#1780)', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({
+        created_by: 'test-user-id',
+        organization_id_null: true,
+      });
+
+      const personalIds = Array.from({ length: 101 }, (_, index) => `fc-${index}`);
+      const matching = chain({ data: personalIds.map((id) => ({ id })), error: null });
+      const stateChunks = Array.from({ length: 2 }, () => chain({ data: [], error: null }));
+      const cardChunks = [0, 1].map((page) =>
+        chain({
+          data: personalIds.slice(page * 100, page * 100 + 100).map((id) => ({ id })),
+          error: null,
+        }),
+      );
+
+      const pending = [matching, ...stateChunks, ...cardChunks];
+      mock.from.mockImplementation(() => {
+        const next = pending.shift();
+        if (!next) throw new Error('getCardsForPractice issued an unexpected query');
+        return next;
+      });
+
+      const result = await service.getCardsForPractice(ctx, {});
+
+      const cardChunkSizes = cardChunks.map((chunk) => {
+        const [, ids] = firstCall(chunk.in);
+        if (!Array.isArray(ids)) throw new Error('expected the card read to filter by id');
+        return ids.length;
+      });
+      expect(cardChunkSizes).toEqual([100, 1]);
+      expect(cardIdList(result)).toHaveLength(101);
     });
   });
 

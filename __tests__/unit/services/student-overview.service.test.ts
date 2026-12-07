@@ -238,10 +238,10 @@ describe('StudentOverviewService.getOverview', () => {
 
     await s.getOverview(ctx, NOW);
 
-    expect(requiredValue(builders.flashcard_decks, 'flashcard_decks').is).toHaveBeenCalledWith(
-      'organization_id',
-      null,
-    );
+    const deckQuery = requiredValue(builders.flashcard_decks, 'flashcard_decks');
+    expect(deckQuery.is).toHaveBeenCalledWith('organization_id', null);
+    // The scope is explicit, not inferred from RLS alone.
+    expect(deckQuery.eq).toHaveBeenCalledWith('created_by', 'student-1');
   });
 
   it('keeps the org-scope resume link unchanged', async () => {

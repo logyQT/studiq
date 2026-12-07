@@ -4,6 +4,7 @@ import { warn } from '@studiq/server/lib/log';
 import { accessibleFilter, buildQueryFilter, Permission } from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
 import { pickDefined } from '@studiq/server/lib/query-list';
+import { idChunks } from '@studiq/server/lib/id-chunks';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
 import { type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -135,6 +136,18 @@ type ReviewStateRow = {
 
 /** Leeches rest 7 days after the threshold lapse, then 30 days, then suspend. */
 const LEECH_REST_DAYS = [7, 30] as const;
+
+/**
+ * One `flashcard_review_state` row as the table returns it; `getStatsAll` reads
+ * every scoped row, not the narrowed columns the SRS boundary needs.
+ */
+type ReviewStateListRow = Database['public']['Tables']['flashcard_review_state']['Row'];
+
+/**
+ * PostgREST returns at most `max_rows` rows in one response (`supabase/config.toml`),
+ * so the scoped card set is read page by page; one read silently truncates at 1,000.
+ */
+const CARD_ID_PAGE = 1000;
 
 function addDays(date: Date, days: number): Date {
   const next = new Date(date);
@@ -638,48 +651,56 @@ export class FlashcardPracticeService {
     let scopedCardIds: string[] | null = null;
     if (filter.organization_id_null === true) {
       scopedCardIds = await this.getMatchingFlashcardIds(ctx, {});
-      if (scopedCardIds.length === 0) {
-        return success({
-          totalPracticed: 0,
-          totalDue: 0,
-          totalCardsReviewed: 0,
-          averageEasinessFactor: 0,
-        });
+    }
+
+    // `.in()` values travel in the request URL, which the gateway refuses past
+    // ~15 KB (#1780), so the scoped ids go to both reads in bounded chunks.
+    // `null` is the unscoped org read; an empty set has no chunk and therefore
+    // issues no query, so it answers the zero envelope below.
+    const idLists = scopedCardIds === null ? [null] : idChunks(scopedCardIds);
+
+    let totalPracticed = 0;
+    for (const cardIds of idLists) {
+      let practiceQuery = supabase
+        .from('flashcard_practice')
+        .select('*', { count: 'exact', head: true })
+        .eq('user_id', ctx.userId);
+
+      if (cardIds) {
+        practiceQuery = practiceQuery.in('flashcard_id', cardIds);
       }
+
+      if (suspendedCardIds.length > 0) {
+        practiceQuery = practiceQuery.filter(
+          'flashcard_id',
+          'not.in',
+          `(${suspendedCardIds.join(',')})`,
+        );
+      }
+
+      const { count, error: countError } = await practiceQuery;
+      if (countError) return toDbFailure(countError);
+      totalPracticed += count ?? 0;
     }
 
-    let practiceQuery = supabase
-      .from('flashcard_practice')
-      .select('*', { count: 'exact', head: true })
-      .eq('user_id', ctx.userId);
+    const filteredStates: ReviewStateListRow[] = [];
+    for (const cardIds of idLists) {
+      let stateQuery = supabase
+        .from('flashcard_review_state')
+        .select('*')
+        .eq('user_id', ctx.userId);
 
-    if (scopedCardIds) {
-      practiceQuery = practiceQuery.in('flashcard_id', scopedCardIds);
+      if (cardIds) {
+        stateQuery = stateQuery.in('flashcard_id', cardIds);
+      }
+
+      if (suspendedCardIds.length > 0) {
+        stateQuery = stateQuery.filter('flashcard_id', 'not.in', `(${suspendedCardIds.join(',')})`);
+      }
+
+      const { data: stateRows } = await stateQuery;
+      filteredStates.push(...(stateRows ?? []));
     }
-
-    if (suspendedCardIds.length > 0) {
-      practiceQuery = practiceQuery.filter(
-        'flashcard_id',
-        'not.in',
-        `(${suspendedCardIds.join(',')})`,
-      );
-    }
-
-    const { count: totalPracticed, error: countError } = await practiceQuery;
-    if (countError) return toDbFailure(countError);
-
-    let stateQuery = supabase.from('flashcard_review_state').select('*').eq('user_id', ctx.userId);
-
-    if (scopedCardIds) {
-      stateQuery = stateQuery.in('flashcard_id', scopedCardIds);
-    }
-
-    if (suspendedCardIds.length > 0) {
-      stateQuery = stateQuery.filter('flashcard_id', 'not.in', `(${suspendedCardIds.join(',')})`);
-    }
-
-    const { data: stateRows } = await stateQuery;
-    const filteredStates = stateRows ?? [];
 
     const now = new Date();
     const totalDue = filteredStates.filter((s) => new Date(s.next_review_at) <= now).length;
@@ -690,7 +711,7 @@ export class FlashcardPracticeService {
         : 0;
 
     return success({
-      totalPracticed: totalPracticed ?? 0,
+      totalPracticed,
       totalDue,
       totalCardsReviewed: filteredStates.length,
       averageEasinessFactor: Math.round(avgEF * 100) / 100,
@@ -928,40 +949,55 @@ export class FlashcardPracticeService {
     const supabase = await this.clientFactory();
 
     const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
-    let query = supabase.from('flashcards').select('id');
 
     if (isImpossibleFilter(filter)) return [];
-    if (filter.or) {
-      query = query.or(filter.or);
-    }
-    if (filter.organization_id) {
-      query = query.eq('organization_id', filter.organization_id);
-    }
-    if (filter.created_by) {
-      query = query.eq('created_by', filter.created_by);
-    }
-    if (filter.organization_id_null) {
-      query = query.is('organization_id', null);
-    }
 
+    let topicCardIds: string[] | null = null;
     if (filters.topicIds && filters.topicIds.length > 0) {
       const { data: assignments } = await supabase
         .from('flashcard_topic_assignments')
         .select('flashcard_id')
         .in('topic_id', filters.topicIds);
 
-      const topicCardIds = [...new Set(assignments?.map((a) => a.flashcard_id) ?? [])];
+      topicCardIds = [...new Set(assignments?.map((a) => a.flashcard_id) ?? [])];
       if (topicCardIds.length === 0) return [];
-      query = query.in('id', topicCardIds);
     }
 
-    if (filters.deckIds && filters.deckIds.length > 0) {
-      query = query.in('deck_id', filters.deckIds);
-    }
+    // A fresh builder per page: the filter chain is reused, and one read stops at
+    // `max_rows`, so the paged read is what makes the set whole.
+    const buildQuery = () => {
+      let query = supabase.from('flashcards').select('id');
+      if (filter.or) {
+        query = query.or(filter.or);
+      }
+      if (filter.organization_id) {
+        query = query.eq('organization_id', filter.organization_id);
+      }
+      if (filter.created_by) {
+        query = query.eq('created_by', filter.created_by);
+      }
+      if (filter.organization_id_null) {
+        query = query.is('organization_id', null);
+      }
+      if (topicCardIds) {
+        query = query.in('id', topicCardIds);
+      }
+      if (filters.deckIds && filters.deckIds.length > 0) {
+        query = query.in('deck_id', filters.deckIds);
+      }
+      return query;
+    };
 
-    const { data, error } = await query;
-    if (error) return [];
-    return dbRows(data).map((r) => r.id);
+    const ids: string[] = [];
+    for (let start = 0; ; start += CARD_ID_PAGE) {
+      const { data, error } = await buildQuery()
+        .order('id')
+        .range(start, start + CARD_ID_PAGE - 1);
+      if (error) return [];
+      const page = dbRows(data);
+      ids.push(...page.map((r) => r.id));
+      if (page.length < CARD_ID_PAGE) return ids;
+    }
   }
 
   /** Cards that belong to a deck the caller suspended (deck-level exclusion). */
@@ -1032,62 +1068,80 @@ export class FlashcardPracticeService {
 
     if (matchingIds.length === 0) return success([]);
 
-    const { data: reviewStates } = await supabase
-      .from('flashcard_review_state')
-      .select(
-        'flashcard_id, easiness_factor, interval_days, interval_unit, repetitions, next_review_at, last_reviewed_at, last_quality, learning_state, learning_step, sm2_lapse_count, is_leech, leech_stage, leech_rest_until',
-      )
-      .eq('user_id', ctx.userId)
-      .in('flashcard_id', matchingIds);
+    // Both reads take the id list through `.in()`, so they are chunked the same
+    // way the stats partition chunks it (#1780).
+    const idLists = idChunks(matchingIds);
 
-    const stateByCard = new Map((reviewStates ?? []).map((s) => [s.flashcard_id, s]));
+    const reviewStateChunks = await Promise.all(
+      idLists.map((cardIds) =>
+        supabase
+          .from('flashcard_review_state')
+          .select(
+            'flashcard_id, easiness_factor, interval_days, interval_unit, repetitions, next_review_at, last_reviewed_at, last_quality, learning_state, learning_step, sm2_lapse_count, is_leech, leech_stage, leech_rest_until',
+          )
+          .eq('user_id', ctx.userId)
+          .in('flashcard_id', cardIds),
+      ),
+    );
 
-    const { data: flashcards, error } = await supabase
-      .from('flashcards')
-      .select(
-        'id, front, back, created_at, deck_id, flashcard_topic_assignments(topic_id, topics(name))',
-      )
-      .in('id', matchingIds);
-    if (error) return toDbFailure(error);
+    const stateByCard = new Map(
+      reviewStateChunks.flatMap((chunk) => chunk.data ?? []).map((s) => [s.flashcard_id, s]),
+    );
+
+    const cardChunks = await Promise.all(
+      idLists.map((cardIds) =>
+        supabase
+          .from('flashcards')
+          .select(
+            'id, front, back, created_at, deck_id, flashcard_topic_assignments(topic_id, topics(name))',
+          )
+          .in('id', cardIds),
+      ),
+    );
+
+    const cardError = cardChunks.find((chunk) => chunk.error)?.error;
+    if (cardError) return toDbFailure(cardError);
 
     return success(
-      dbRows(flashcards).map((fc) => {
-        const state = stateByCard.get(fc.id);
-        return {
-          id: fc.id,
-          front: fc.front,
-          back: fc.back,
-          createdAt: fc.created_at ?? null,
-          // The query only joins topic assignments, so no deck name is available.
-          deckName: null,
-          topicNames: dbRows(fc.flashcard_topic_assignments).flatMap((a) => {
-            // The generated types model `topics(name)` as a to-one embed
-            // (object); tolerate the array shape too, as before.
-            const name = topicName(a.topics);
-            return name ? [name] : [];
-          }),
-          reviewState: state
-            ? {
-                easinessFactor: state.easiness_factor,
-                intervalValue: state.interval_days,
-                intervalUnit: isIntervalUnit(state.interval_unit) ? state.interval_unit : null,
-                repetitions: state.repetitions,
-                nextReviewAt: state.next_review_at,
-                lastReviewedAt: state.last_reviewed_at,
-                lastQuality: state.last_quality,
-                learningState: state.learning_state,
-                learningStep: state.learning_step,
-                sm2LapseCount: state.sm2_lapse_count,
-                isLeech: state.is_leech,
-                // The client compares these with the batch result to spot the
-                // transition that advances the ladder, so a resting leech does
-                // not reopen the dialog on every review.
-                leechStage: state.leech_stage,
-                leechRestUntil: state.leech_rest_until,
-              }
-            : null,
-        };
-      }),
+      cardChunks
+        .flatMap((chunk) => dbRows(chunk.data))
+        .map((fc) => {
+          const state = stateByCard.get(fc.id);
+          return {
+            id: fc.id,
+            front: fc.front,
+            back: fc.back,
+            createdAt: fc.created_at ?? null,
+            // The query only joins topic assignments, so no deck name is available.
+            deckName: null,
+            topicNames: dbRows(fc.flashcard_topic_assignments).flatMap((a) => {
+              // The generated types model `topics(name)` as a to-one embed
+              // (object); tolerate the array shape too, as before.
+              const name = topicName(a.topics);
+              return name ? [name] : [];
+            }),
+            reviewState: state
+              ? {
+                  easinessFactor: state.easiness_factor,
+                  intervalValue: state.interval_days,
+                  intervalUnit: isIntervalUnit(state.interval_unit) ? state.interval_unit : null,
+                  repetitions: state.repetitions,
+                  nextReviewAt: state.next_review_at,
+                  lastReviewedAt: state.last_reviewed_at,
+                  lastQuality: state.last_quality,
+                  learningState: state.learning_state,
+                  learningStep: state.learning_step,
+                  sm2LapseCount: state.sm2_lapse_count,
+                  isLeech: state.is_leech,
+                  // The client compares these with the batch result to spot the
+                  // transition that advances the ladder, so a resting leech does
+                  // not reopen the dialog on every review.
+                  leechStage: state.leech_stage,
+                  leechRestUntil: state.leech_rest_until,
+                }
+              : null,
+          };
+        }),
     );
   }
 }

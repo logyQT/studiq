@@ -56,6 +56,7 @@ import { GET as practiceDueCount } from '@/app/(backend)/api/v1/flashcards/pract
 import { GET as practiceNew } from '@/app/(backend)/api/v1/flashcards/practice/new/route';
 import { GET as practicePrepare } from '@/app/(backend)/api/v1/flashcards/practice/prepare/route';
 import { GET as practiceReview } from '@/app/(backend)/api/v1/flashcards/practice/review/route';
+import { GET as practiceSettings } from '@/app/(backend)/api/v1/flashcards/practice/settings/route';
 import { GET as practiceStats } from '@/app/(backend)/api/v1/flashcards/practice/stats/route';
 
 /**
@@ -129,11 +130,26 @@ function actAs(session: Session): void {
   vi.mocked(supabaseModule.createClient).mockImplementation(() => Promise.resolve(session.build()));
 }
 
+const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The inventory key a called URL names, with a dynamic segment read as `[id]`. */
+function inventoryRoute(url: string): string {
+  const path = new URL(url).pathname.replace(/^\/api\/v1\//, '');
+  return path
+    .split('/')
+    .map((segment) => (UUID_SEGMENT.test(segment) ? '[id]' : segment))
+    .join('/');
+}
+
+/** Routes this suite actually called; the inventory guard below reads it. */
+const EXERCISED_ROUTES = new Set<string>();
+
 async function call(
   handler: (req: Parameters<typeof getDeck>[0]) => Promise<Response>,
   url: string,
   init?: RequestInit,
 ): Promise<Observed> {
+  EXERCISED_ROUTES.add(inventoryRoute(url));
   const res = await handler(createNextRequest(url, init ?? { method: 'GET' }, PERSONAL_COOKIES));
   return { status: res.status, body: await res.text() };
 }
@@ -180,6 +196,7 @@ const INVENTORY_ROUTES = new Set([
   'flashcards/practice/new',
   'flashcards/practice/prepare',
   'flashcards/practice/review',
+  'flashcards/practice/settings',
   'flashcards/practice/stats',
   'questions',
   'questions/[id]',
@@ -236,10 +253,6 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
   },
   'flashcards/practice/sessions/complete': {
     reason: 'study-session write; the student stats case reads the link it creates',
-    issue: '#1711',
-  },
-  'flashcards/practice/settings': {
-    reason: 'per-user settings; names no content row',
     issue: '#1711',
   },
   'flashcards/practice/states': {
@@ -332,7 +345,7 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
   },
 };
 
-const EXPECTED_EXEMPTIONS = 33;
+const EXPECTED_EXEMPTIONS = 32;
 
 type ContentTable = 'flashcard_decks' | 'flashcards' | 'question_banks' | 'questions' | 'topics';
 
@@ -895,6 +908,22 @@ describe('personal scope invariant (#1711)', () => {
     expectBothSides('student stats', observed.body, fixture.personal.deckId, fixture.org.deckId);
   });
 
+  it('personal scope — practice settings — exclude+include', async () => {
+    const observed = await call(
+      practiceSettings,
+      `${BASE_URL}/api/v1/flashcards/practice/settings`,
+    );
+    const body = asJson<Envelope<{ totalNewCards: number }>>(JSON.parse(observed.body));
+    expect(observed.status, 'practice settings status').toBe(200);
+    // The personal new card counts; the org new card must not (#1785).
+    expect
+      .soft(
+        body.data.totalNewCards,
+        `practice settings: new cards must count only the personal row (1), got ${body.data.totalNewCards}`,
+      )
+      .toBe(1);
+  });
+
   // ── edit: create ────────────────────────────────────────────────────────
   it('personal scope — deck create — write', async () => {
     const observed = await call(createDeck, `${BASE_URL}/api/v1/flashcards/decks`, {
@@ -1304,6 +1333,11 @@ describe('personal scope route inventory guard (#1711)', () => {
       (route) => INVENTORY_ROUTES.has(route) && EXEMPT[route] !== undefined,
     );
     expect(both, 'routes cannot be both covered and exempt').toEqual([]);
+
+    // A listed route must be exercised by a case in this file: the inventory is
+    // a claim about coverage, and a row no case calls is a claim about the list.
+    const unexercised = [...INVENTORY_ROUTES].filter((route) => !EXERCISED_ROUTES.has(route));
+    expect(unexercised, 'inventory rows no case exercises').toEqual([]);
 
     for (const [route, exemption] of Object.entries(EXEMPT)) {
       expect(exemption.reason.length, `${route}: exemption needs a reason`).toBeGreaterThan(0);
