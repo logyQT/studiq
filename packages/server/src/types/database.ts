@@ -2865,6 +2865,10 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      _apply_account_type: {
+        Args: { p_mode: string; p_type: string; p_user_id: string };
+        Returns: string;
+      };
       accept_org_invitation: {
         Args: { p_token: string; p_user_id: string };
         Returns: {
@@ -3291,6 +3295,8 @@ export type Database = {
         }[];
       };
       seed_system_role_permissions: { Args: { p_org_id: string }; Returns: undefined };
+      set_account_type_for_user: { Args: { p_type: string; p_user_id: string }; Returns: string };
+      set_account_type_self: { Args: { p_mode: string; p_type: string }; Returns: string };
       set_seat_pool_pending_quantity: {
         Args: { p_at: string; p_pool_id: string; p_quantity: number; p_subscription_id: string };
         Returns: string;
