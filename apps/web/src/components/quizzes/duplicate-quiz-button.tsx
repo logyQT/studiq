@@ -1,7 +1,7 @@
 'use client';
 
 import { copiedQuizName } from '@studiq/server/lib/quiz-copy';
-import { Button } from '@studiq/ui';
+import { Button, Tooltip, TooltipContent, TooltipTrigger } from '@studiq/ui';
 import { Copy } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -15,13 +15,16 @@ interface CopyResult {
   skippedCount: number;
 }
 
-/** Copies a quiz and opens the copy in the builder (#1321). */
+/**
+ * Copies a quiz and opens the copy in the builder (#1321). With `unsaved` it does not copy: it
+ * stays focusable and says why.
+ */
 export function DuplicateQuizButton({
   quiz,
-  disabled = false,
+  unsaved = false,
 }: {
   quiz: { id: string; name: string };
-  disabled?: boolean;
+  unsaved?: boolean;
 }) {
   const t = useTranslations('QuizDuplicate');
   const router = useRouter();
@@ -44,15 +47,27 @@ export function DuplicateQuizButton({
     }
   };
 
-  return (
+  const button = (
     <Button
       variant="outline"
       size="sm"
-      disabled={disabled || copy.isPending}
+      className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+      disabled={copy.isPending}
+      aria-disabled={unsaved || undefined}
       aria-label={t('action_named', { name: quiz.name })}
-      onClick={() => void duplicate()}
+      onClick={() => {
+        if (!unsaved) void duplicate();
+      }}
     >
       <Copy aria-hidden="true" className="mr-1 h-4 w-4" /> {t('action')}
     </Button>
+  );
+
+  if (!unsaved) return button;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent>{t('unsaved')}</TooltipContent>
+    </Tooltip>
   );
 }
