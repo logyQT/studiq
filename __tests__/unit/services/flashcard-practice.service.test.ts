@@ -560,9 +560,17 @@ describe('FlashcardPracticeService', () => {
     });
 
     it('refuses a card outside the active scope without writing (#1785)', async () => {
-      mock.from.mockImplementation((table: string) =>
-        table === 'flashcards' ? chain({ data: null, error: null }) : chain(),
-      );
+      // Every table answers the unguarded path, so only the assertion — not a
+      // missing mock — can fail when the guard goes away.
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'flashcards') return chain({ data: null, error: null });
+        if (table === 'flashcard_practice')
+          return chain({ data: { id: 'p-1', flashcard_id: 'fc-org' }, error: null });
+        if (table === 'flashcard_review_state')
+          return chain({ data: { flashcard_id: 'fc-org', repetitions: 1 }, error: null });
+        if (table === 'user_study_settings') return chain({ data: defaultSettings, error: null });
+        return chain({ data: null, error: null });
+      });
 
       const result = await service.log('fc-org', true, ctx);
 
