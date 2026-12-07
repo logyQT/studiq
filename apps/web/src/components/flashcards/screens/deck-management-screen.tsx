@@ -18,7 +18,6 @@ import dynamic from 'next/dynamic';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { useAuth } from '@/components/providers/AuthProvider';
 import { DeckCard } from '@/components/flashcards/cards/deck-card';
 import {
   CollectionScreen,
@@ -58,12 +57,6 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
   const permission = usePermission();
   const tErr = useTranslations('Errors');
   const queryClient = useQueryClient();
-  const { user } = useAuth();
-  // Students get the suspend filter inside the filter list; teachers keep the
-  // toolbar toggle, because suspending is their action rather than a view option.
-  // `app_metadata` is an untyped Supabase map; `account_type` must be narrowed.
-  const rawAccountType: unknown = user?.app_metadata.account_type;
-  const isStudent = rawAccountType === 'student';
   const [includeSuspended, setIncludeSuspended] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
 
@@ -74,8 +67,8 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
     queryKey: (filters, orgId) => flashcardKeys.decks.paginated(filters, orgId),
     invalidateKeys: [flashcardKeys.decks.all],
     extraFilters: { includeSuspended: includeSuspended ? 'true' : undefined },
-    // The student's „Zawieszone” row is a filter like any other, so an empty list
-    // under it is a no-results state, not an empty collection.
+    // „Zawieszone” is a filter like any other, so an empty list under it is a
+    // no-results state, not an empty collection.
     extraActiveFilters: includeSuspended ? 1 : 0,
   });
   const { create, update, batchDelete, selection } = screen;
@@ -170,31 +163,12 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
           </Button>
         </>
       }
-      filterExtra={
-        isStudent
-          ? {
-              label: t('show_suspended'),
-              checked: includeSuspended,
-              onToggle: () => setIncludeSuspended((previous) => !previous),
-              onClear: () => setIncludeSuspended(false),
-            }
-          : undefined
-      }
-      toolbarExtra={
-        isStudent ? undefined : (
-          <Button
-            variant={includeSuspended ? 'default' : 'outline'}
-            size="sm"
-            aria-label={t('show_suspended')}
-            aria-pressed={includeSuspended}
-            onClick={() => setIncludeSuspended(!includeSuspended)}
-            className="gap-1.5"
-          >
-            <EyeOff className="h-4 w-4" />
-            {includeSuspended && <span>{t('show_suspended')}</span>}
-          </Button>
-        )
-      }
+      filterExtra={{
+        label: t('show_suspended'),
+        checked: includeSuspended,
+        onToggle: () => setIncludeSuspended((previous) => !previous),
+        onClear: () => setIncludeSuspended(false),
+      }}
       countLabel={(total) => t('decks_count', { count: total })}
       hint={<FirstVisitHint id="decks" />}
       skeleton={<CollectionCardSkeleton />}

@@ -18,6 +18,7 @@ import { useEntitlement } from '@/hooks/use-entitlement';
 import { useEntitlements } from '@/hooks/use-entitlements';
 import { useOrgs } from '@/hooks/use-orgs';
 import { teacherStatsKeys } from '@/lib/query-keys';
+import { TEACHER_FEED_LIMIT, TEACHER_RESULT_DAYS } from '@/lib/stats';
 
 interface TeacherStats {
   totalQuestions: number;
@@ -25,8 +26,6 @@ interface TeacherStats {
   subject?: { problematicQuestions?: ProblematicQuestionStats[] };
 }
 
-/** Window of the per-group results and of the attempts counted in the stat cards. */
-const RESULT_DAYS = 30;
 /** A dashboard is looked at again and again: refetch after a minute, not never. */
 const STALE_MS = 60_000;
 
@@ -62,8 +61,8 @@ export default function EduOverviewPage() {
     isError: groupsError,
     refetch: refetchGroups,
   } = useApiQuery<TeacherGroupPerformance>({
-    queryKey: teacherStatsKeys.groups(orgId, RESULT_DAYS),
-    url: `/api/v1/stats/teacher/groups?days=${RESULT_DAYS}`,
+    queryKey: teacherStatsKeys.groups(orgId, TEACHER_RESULT_DAYS),
+    url: `/api/v1/stats/teacher/groups?days=${TEACHER_RESULT_DAYS}`,
     staleTime: STALE_MS,
     enabled: !orgsPending && canInsights,
   });
@@ -74,7 +73,7 @@ export default function EduOverviewPage() {
     refetch: refetchFeed,
   } = useApiQuery<TeacherFeedItem[]>({
     queryKey: teacherStatsKeys.feed(orgId),
-    url: '/api/v1/stats/teacher/feed?limit=10',
+    url: `/api/v1/stats/teacher/feed?limit=${TEACHER_FEED_LIMIT}`,
     staleTime: STALE_MS,
     enabled: !orgsPending && canInsights,
   });
@@ -116,7 +115,7 @@ export default function EduOverviewPage() {
           variant="emerald"
         />
         <StatCard
-          title={t('completed_stat', { days: RESULT_DAYS })}
+          title={t('completed_stat', { days: TEACHER_RESULT_DAYS })}
           value={groupsPending ? '...' : groupsError || !canInsights ? '—' : (completed ?? 0)}
           icon={ClipboardCheck}
           variant="amber"
@@ -130,7 +129,7 @@ export default function EduOverviewPage() {
             isLoading={groupsPending}
             isError={groupsError}
             onRetry={() => refetchGroups()}
-            days={RESULT_DAYS}
+            days={TEACHER_RESULT_DAYS}
             locked={!canInsights}
           />
         </div>

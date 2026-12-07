@@ -10,6 +10,9 @@ export function isGroupRole(value: unknown): value is GroupRole {
   return value === 'teacher' || value === 'member';
 }
 
+/** Which workspace the caller's last request named. `unset` is first-run. */
+export type ActiveScope = 'org' | 'personal' | 'unset';
+
 export interface RequestContext {
   traceId: string;
   userId: string;

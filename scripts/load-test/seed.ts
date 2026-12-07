@@ -2,9 +2,10 @@
  * StudiQ load-test account seeder.
  *
  * Creates a pool of confirmed auth users directly through the Supabase Admin
- * API. The `handle_new_user` DB trigger then creates the matching `profiles`
- * row and stamps `app_metadata.account_type`, so seeded users behave exactly
- * like real signups (they can log in immediately, RLS applies, etc.).
+ * API. The seeder sends the persona as `app_metadata.account_type`, and the
+ * `handle_new_user` DB trigger creates the matching `profiles` row from it, so
+ * seeded users behave exactly like real signups (they can log in immediately,
+ * RLS applies, etc.).
  *
  * Usage:
  *   bun scripts/load-test/seed.ts --count 1000
@@ -157,9 +158,10 @@ async function createUser(
         password: account.password,
         // Local GoTrue has enable_confirmations=true — confirm so bots can log in.
         email_confirm: true,
-        // The DB trigger reads account_type from user_metadata (or app_metadata)
-        // and creates the profiles row + stamps app_metadata.account_type.
-        user_metadata: { name: account.name, account_type: account.accountType },
+        // The DB trigger reads account_type from server-controlled app metadata
+        // (ADR-0016 §4.4) and creates the profiles row from that claim.
+        app_metadata: { account_type: account.accountType },
+        user_metadata: { name: account.name },
       }),
     });
 

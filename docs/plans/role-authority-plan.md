@@ -4602,7 +4602,7 @@ the JWT persona; one 403/404 derivation; a clean null-org refusal:**
   | `teacher-assignment.service.ts:1586,1616,1650,1719,1736,1927`                     | student list/detail/start/upload                               | user                                         | own                     | own clause                                                                                                                                                                                              |
   | `lib/assessment-close.ts:65`                                                      | `expireInProgressAttempts`                                     | service                                      | all rows of the run     | service_role bypasses RLS                                                                                                                                                                               |
   | `lib/attempt-sample.ts:74`                                                        | `attemptHistory`                                               | service                                      | the student's rows      | service_role bypasses RLS                                                                                                                                                                               |
-  | RPC `get_teacher_problematic_questions` (SECURITY INVOKER, joins `quiz_attempts`) | called from `stats.service.ts:171`                             | user                                         | learners' answers       | Teacher passes via `stats.read`@group — must stay green (it empties silently if the branch vanishes)                                                                                                    |
+  | RPC `get_teacher_problematic_questions` (SECURITY DEFINER, joins `quiz_attempts`) | called from `stats.service.ts:171`                             | user                                         | learners' answers       | Does not read through the policy (definer); its own predicates plus the `stats.read`@group capability guard (service role exempt) define the set — a Teacher passes, a Member's own-scope key does not  |
   | RPCs `get_teacher_group_performance`, `get_teacher_activity_feed`                 | `stats.service.ts:651,676`                                     | user                                         | class rows              | 5e-2 (persona gate inside stays; the Teacher role still passes RLS via `stats.read`@group)                                                                                                              |
 
   No reader needs the staff branch at a scope the predicate does not cover —
@@ -4681,14 +4681,19 @@ the JWT persona; one 403/404 derivation; a clean null-org refusal:**
   cases red, restored → green; and in a rolled-back transaction replaced arm
   1's `student_id = auth.uid()` conjunct, which made the migration's own
   closing guard raise — so the guard, not a reviewer, is what detects it.
-- **Product consequence (not debt):** `getTeacherQuizStats` and the INVOKER RPC
-  `get_teacher_problematic_questions` read `quiz_attempts` through the user
-  client, so they see exactly what the policy admits: org-attributed attempts
-  of same-org members through the staff branch, and **unattributed (NULL-org)
-  practice attempts of a shared-org member through the unattributed arm**
-  (shared org + a staff-scope capability there). Nothing crosses orgs and a
-  Member's own-scope rows do not qualify — removing the persona gate in row 4
-  did not narrow what a legitimate teacher sees.
+- **Product consequence (not debt):** `getTeacherQuizStats` reads
+  `quiz_attempts` through the user client, so it sees exactly what the policy
+  admits: org-attributed attempts of same-org members through the staff branch,
+  and **unattributed (NULL-org) practice attempts of a shared-org member through
+  the unattributed arm** (shared org + a staff-scope capability there). Nothing
+  crosses orgs and a Member's own-scope rows do not qualify — removing the
+  persona gate in row 4 did not narrow what a legitimate teacher sees. The RPC
+  `get_teacher_problematic_questions` was `SECURITY INVOKER` at 5e-2 and saw the
+  same set; since #1782 it is `SECURITY DEFINER`, so the row policy does not run
+  and its own predicates plus the `stats.read`@group capability guard (service
+  role exempt) define the row set: the caller's own questions, and completed
+  attempts of `member`-role learners in an organisation where the caller covers
+  `stats.read` at `group` or stronger.
 - **Recorded debt (not fixed here):** (a) `quiz_attempts` is `FOR ALL`, so the
   staff branch also lets a staff caller INSERT/UPDATE other users' attempt
   rows, and RLS cannot restrict _which columns_ — a teacher can still write
@@ -4770,7 +4775,8 @@ c.organization_id FROM rls_caller_org_ids() c)` (membership-wide);
     `organization_id IN (SELECT c.organization_id FROM rls_caller_org_ids())`
     (org-wide). Functions whose `prosrc` names `org_members`:
     `accept_org_invitation`, `covers_permission`, `get_teacher_problematic_questions`
-    (SECURITY INVOKER — subject to the new policy), `has_group_permission`,
+    (SECURITY DEFINER — bypasses the new policy; own predicates plus the
+    `stats.read`@group guard), `has_group_permission`,
     `has_org_feature`, `has_permission`, `rls_caller_is_sealed_item`,
     `rls_caller_may_set_role_permission`, `rls_caller_org_ids`,
     `rls_caller_org_user_ids`. Functions naming `teacher_assignments`:
@@ -4819,13 +4825,14 @@ what the reader needs / the key that authorises it`). The grep command
 
   Definer readers bypass RLS and do not constrain the policy (R18): the
   `rls_caller_*`/`has_*`/`covers_permission`/`accept_org_invitation`/
-  `admin_platform_stats` set above. `get_teacher_problematic_questions` is
-  SECURITY **INVOKER** and reads `org_members` (the member-role roster): its
-  only caller is `stats.service.ts:171` (`getTeacherStats`, gated
-  `stats.read`), so a Teacher passes via `stats.read`@group and a Member's
-  own-scope `stats.read` no longer admits the roster — the class-wide
-  aggregate empties for a learner, which is row 10's direction (the old
-  membership-wide policy let a Member read it through PostgREST).
+  `admin_platform_stats` set above. `get_teacher_problematic_questions` is also
+  `SECURITY DEFINER` (since #1782) and reads `org_members` (the member-role
+  roster) directly; it does not read through the policy and does not constrain
+  it. Its own guard requires `stats.read` at `group` or stronger in the
+  organisation, or the service role, so a Teacher passes and a Member's
+  own-scope `stats.read` does not admit the roster — the class-wide aggregate
+  empties for a learner, which is row 10's direction (the old membership-wide
+  policy let a Member read it through PostgREST).
 
 - **`teacher_assignments` — every user-client SELECT** (31 sites; the service
   client sites — `lib/question-seal.ts:136,151`, `lib/assessment-close.ts:93`,
@@ -5066,8 +5073,9 @@ Rule: R43.
 #### 2026-11-23 — a NULL-org narrowing was invisible to the unit suite because every stats test bypasses RLS
 
 What: the 5e-1 `quiz_attempts` staff branch required
-`organization_id IS NOT NULL`, so `getTeacherQuizStats` and the INVOKER RPC
-`get_teacher_problematic_questions` silently dropped same-org members'
+`organization_id IS NOT NULL`, so `getTeacherQuizStats` and the RPC
+`get_teacher_problematic_questions` (SECURITY INVOKER at the time; SECURITY
+DEFINER since #1782) silently dropped same-org members'
 unattributed (`organization_id IS NULL`) practice attempts — a real product
 narrowing the tests could not see: `stats.test.ts` drives the service with
 `mockUser`, i.e. through the service-role client, which bypasses RLS entirely,

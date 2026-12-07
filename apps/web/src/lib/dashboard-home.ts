@@ -1,4 +1,5 @@
 import {
+  type ActiveScope,
   isPermissionCatalogKey,
   PERMISSIONS,
   Permission,
@@ -63,7 +64,7 @@ function holdsAny(permissions: PermissionMap | undefined, keys: readonly Permiss
  *
  * Presence is enough: the caller's *role in the active org* is what the map
  * describes, and an area entry has no resource row to evaluate a scope against
- * (same rule as `SidebarGates.permission`). No org, an empty map and a map that
+ * (same rule as `NavGates.permission`). No org, an empty map and a map that
  * has not resolved yet all reach the last branch: `/app` is the personal shell,
  * and since 6c it is correct for a caller without an org.
  */
@@ -87,7 +88,7 @@ export function resolveDashboardArea(permissions?: PermissionMap): DashboardArea
  * holder (`org.billing.manage` + `org.seat.manage`) holds no content read, so
  * `/edu` is closed to them while `/manage` is open.
  *
- * Presence only, like `resolveDashboardArea` and `SidebarGates.permission`: an
+ * Presence only, like `resolveDashboardArea` and `NavGates.permission`: an
  * area entry has no resource row to evaluate a scope against.
  */
 export function hasAreaAccess(
@@ -97,6 +98,41 @@ export function hasAreaAccess(
   return holdsAny(permissions, area === '/manage' ? MANAGER_AREA_KEYS : EDU_AREA_KEYS);
 }
 
+/** The fixed order the area switcher offers destinations in. */
+const AREA_LINK_ORDER: readonly DashboardArea[] = ['/manage', '/edu', '/app'];
+
+/**
+ * The areas the sidebar offers as a way out of `currentArea`, in fixed order.
+ *
+ * `resolveDashboardArea` answers one home, and a caller holding both an `org.*`
+ * key and a class key lands on `/manage` with no link to `/edu` (the staging
+ * gap). The switcher lists the *other* shells the caller calls home; it never
+ * changes the landing. `/app` is always offered, `/manage` only for the nine
+ * `org.*` keys and `/edu` only for the three class-management keys — the same
+ * identity sets `resolveDashboardArea` uses, so the offer cannot drift from the
+ * landing.
+ *
+ * This is deliberately narrower than `hasAreaAccess`: that gate answers "may
+ * this caller open any page of the area", so a Member's content reads admit
+ * `/edu`. A member's home is `/app`, which carries the same content surfaces;
+ * content access is not shell identity, and the switcher must not offer a shell
+ * the landing would never choose (QA finding, #1762).
+ *
+ * An unresolved or empty map offers nothing beyond the current area: absence
+ * means deny, exactly as it does in `usePermission`.
+ */
+export function areaLinks(
+  permissions: PermissionMap | undefined,
+  currentArea: DashboardArea,
+): DashboardArea[] {
+  return AREA_LINK_ORDER.filter((area) => {
+    if (area === currentArea) return false;
+    if (area === '/app') return true;
+    if (area === '/manage') return holdsAny(permissions, MANAGER_AREA_KEYS);
+    return holdsAny(permissions, EDUCATOR_AREA_KEYS);
+  });
+}
+
 export interface AreaGateInput {
   /** `['orgs']` has not resolved yet. */
   orgsLoading: boolean;
@@ -104,8 +140,10 @@ export interface AreaGateInput {
   orgsError: boolean;
   /** Memberships `/me/orgs` reported. */
   orgsCount: number;
-  /** The org `/me/orgs` reports as active; `null` is the personal layer. */
+  /** The org `/me/orgs` reports as active; `null` is no active org. */
   activeOrgId: string | null;
+  /** The layer `/me/orgs` reports: `personal` is a chosen destination. */
+  activeScope: ActiveScope;
   /**
    * The first-org auto-selection ran and failed. Distinct from "has not run":
    * only the former is a retryable failure, and nothing retries it on its own.
@@ -153,7 +191,7 @@ export function areaGateState(input: AreaGateInput, area: '/manage' | '/edu'): A
   if (input.orgsLoading) return { state: 'pending' };
   if (input.orgsError) return { state: 'error', source: 'orgs' };
 
-  if (input.orgsCount > 0 && input.activeOrgId === null) {
+  if (input.activeScope === 'unset' && input.orgsCount > 0 && input.activeOrgId === null) {
     return input.autoSelectError ? { state: 'error', source: 'auto-select' } : { state: 'pending' };
   }
 
@@ -166,6 +204,29 @@ export function areaGateState(input: AreaGateInput, area: '/manage' | '/edu'): A
   return { state: hasAreaAccess(permissions.data.permissions, area) ? 'allowed' : 'denied' };
 }
 
+/**
+ * Whether the first-org auto-selection may run. It runs only while the scope is
+ * `unset`: a chosen personal scope is a destination, and auto-selecting the
+ * first membership over it would override the caller's choice.
+ */
+export function shouldAutoSelectFirstOrg(input: {
+  activeScope: ActiveScope;
+  orgsCount: number;
+  activeOrgId: string | null;
+  orgsLoading: boolean;
+  autoSelectError: boolean;
+  attempted: boolean;
+}): boolean {
+  return (
+    input.activeScope === 'unset' &&
+    !input.orgsLoading &&
+    !input.autoSelectError &&
+    !input.attempted &&
+    input.orgsCount > 0 &&
+    input.activeOrgId === null
+  );
+}
+
 export interface LandingInput {
   /** Memberships `/me/orgs` reported. */
   orgsCount: number;
@@ -175,8 +236,10 @@ export interface LandingInput {
   orgsFetching: boolean;
   /** The first-org auto-selection is in flight. */
   isSwitching: boolean;
-  /** The org `/me/orgs` reports as active; `null` is the personal layer. */
+  /** The org `/me/orgs` reports as active; `null` is no active org. */
   activeOrgId: string | null;
+  /** The layer `/me/orgs` reports: `personal` is a chosen destination. */
+  activeScope: ActiveScope;
   /** `app_metadata.account_type`, read by the onboarding branch alone. */
   accountType?: string | null;
   /** The `/me/permissions` answer, absent until it resolves. */
@@ -224,8 +287,11 @@ export function resolveLandingArea(input: LandingInput): LandingArea | null {
   if (input.orgsPending || input.isSwitching || !permissions) return null;
   // A settled membership list whose active org is still `null` is between the
   // list and the auto-select: the map under `null` describes the personal layer,
-  // not the org this caller is about to enter.
-  if (input.orgsCount > 0 && input.activeOrgId === null) return null;
+  // not the org this caller is about to enter. A chosen personal scope is the
+  // exception — the caller is already where they asked to be.
+  if (input.activeScope !== 'personal' && input.orgsCount > 0 && input.activeOrgId === null) {
+    return null;
+  }
   if (permissions.orgId !== input.activeOrgId) return null;
   return resolveDashboardArea(permissions.permissions);
 }

@@ -276,7 +276,7 @@ async function ensureOrgMember(inviter: Page, invitee: Page, org: TenantOrg): Pr
 /** The third org the teacher must not reach: owned by the manager, no membership for them. */
 async function ensureForeignOrg(manager: Page): Promise<Entity> {
   const name = `ONB07 ${RUN} foreign`;
-  const foreignOrgs = await apiData<Entity[]>(manager, '/api/v1/me/orgs');
+  const foreignOrgs = (await apiData<{ orgs: Entity[] }>(manager, '/api/v1/me/orgs')).orgs;
   const existing = foreignOrgs.find((row) => row.name === name);
   if (existing) return existing;
 
@@ -359,7 +359,7 @@ test.beforeEach(async ({ browser }) => {
 });
 
 async function memberships(page: Page): Promise<OrgMembership[]> {
-  return apiData<OrgMembership[]>(page, '/api/v1/me/orgs');
+  return (await apiData<{ orgs: OrgMembership[] }>(page, '/api/v1/me/orgs')).orgs;
 }
 
 async function bankIds(page: Page): Promise<string[]> {

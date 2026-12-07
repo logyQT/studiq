@@ -30,6 +30,7 @@ interface QueryBuilder {
   update: ChainMock;
   delete: ChainMock;
   eq: ChainMock;
+  is: ChainMock;
   in: ChainMock;
   order: ChainMock;
   limit: ChainMock;
@@ -52,6 +53,7 @@ const CHAIN_METHODS = [
   'update',
   'delete',
   'eq',
+  'is',
   'in',
   'order',
   'limit',
@@ -73,6 +75,7 @@ function qb(data: unknown, error: unknown = null, count?: number): QueryBuilder 
     update: vi.fn(),
     delete: vi.fn(),
     eq: vi.fn(),
+    is: vi.fn(),
     in: vi.fn(),
     order: vi.fn(),
     limit: vi.fn(),

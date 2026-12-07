@@ -1,4 +1,10 @@
 import type { RequestContext } from '@studiq/authz';
+import {
+  type ExportedMember,
+  MEMBER_EXPORT_MAX_ROWS,
+  memberExportFilename,
+  membersToCsv,
+} from '@studiq/server/lib/member-export';
 import { wrapService } from '@studiq/server/lib/observability';
 import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -7,20 +13,32 @@ import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
-/** One `org_members` row as `listMembers` selects it (with its joins). */
+/** One `org_members` row as the roster reads select it (with its joins). */
 interface MemberRow {
   user_id: string;
   org_role_id: string;
+  joined_at: string | null;
   org_roles: { name: string; display_name: string | null; entitlement_profile: string };
   profiles: {
     email: string;
     full_name: string | null;
     created_at: string | null;
-    account_type: string;
+    account_type: Database['public']['Enums']['account_type'] | null;
   };
 }
 
 type GroupMembership = { id: string; name: string; role: string };
+
+/** PostgREST answers at most 1000 rows, so both roster reads page by page. */
+const ROW_PAGE = 1000;
+/** Ids in one `in()` filter; more would make the request URL too long. */
+const ID_CHUNK = 200;
+
+export interface MemberExportOptions {
+  role?: string;
+  search?: string;
+  includeSeats: boolean;
+}
 
 /** One response shape for the member list, so its fields cannot drift. */
 export function toMemberRows(
@@ -36,7 +54,7 @@ export function toMemberRows(
       id: row.user_id,
       email: profile.email,
       full_name: profile.full_name,
-      /** The persona seat assignment validates against (D33); NOT NULL. */
+      /** The persona seat assignment validates against (D33); null for an untyped member (ADR-0016 §4.4). */
       accountType: profile.account_type,
       orgRoleName: roleName,
       orgRoleDisplayName: orgRole.display_name ?? roleName,
@@ -79,50 +97,161 @@ export class OrganizationMemberService {
       return failure('FORBIDDEN');
     }
 
-    let query = supabase
-      .from('org_members')
-      .select(
-        'user_id, org_role_id, org_roles!inner(name, display_name, entitlement_profile), profiles!inner(id, email, full_name, created_at, account_type)',
-      )
-      .eq('organization_id', ctx.activeOrgId);
-
-    if (roleFilter) {
-      query = query.eq('org_roles.name', roleFilter);
+    // PostgREST answers at most ROW_PAGE rows and drops the rest, so the roster
+    // reads every page (#1715).
+    const rows: MemberRow[] = [];
+    for (let from = 0; ; from += ROW_PAGE) {
+      const page = await this.memberPage(supabase, ctx.activeOrgId, roleFilter, from);
+      if (!page.success) return page;
+      rows.push(...page.data);
+      if (page.data.length < ROW_PAGE) break;
     }
-
-    const { data, error } = await query.order('joined_at', { ascending: false });
-    if (error) return toDbFailure(error);
 
     const groups = await this.groupMemberships(
       supabase,
-      data.map((m) => m.user_id),
+      rows.map((member) => member.user_id),
       ctx.activeOrgId,
     );
     if (!groups.success) return groups;
 
-    return success(toMemberRows(data, ctx.activeOrgId, groups.data));
+    return success(toMemberRows(rows, ctx.activeOrgId, groups.data));
   }
 
-  /** Group chips for a member list: one read covers every member on the page. */
+  /**
+   * The member list as a CSV file (#1348), filtered as the members page filters it: the role name,
+   * and a case-insensitive part of the full name or the e-mail.
+   */
+  async exportMembers(
+    ctx: RequestContext,
+    options: MemberExportOptions,
+    now: Date = new Date(),
+  ): Promise<ServiceResult<{ body: string; filename: string }>> {
+    const organizationId = ctx.activeOrgId;
+    if (!organizationId) return failure('FORBIDDEN');
+    const supabase = await this.clientFactory();
+
+    const { data: organization, error: organizationError } = await supabase
+      .from('organizations')
+      .select('name')
+      .eq('id', organizationId)
+      .maybeSingle();
+    if (organizationError) return toDbFailure(organizationError);
+    if (!organization) return failure('NOT_FOUND');
+
+    const needle = options.search?.toLowerCase() ?? '';
+    const matched: MemberRow[] = [];
+    for (let from = 0; ; from += ROW_PAGE) {
+      const page = await this.memberPage(supabase, organizationId, options.role, from);
+      if (!page.success) return page;
+      matched.push(
+        ...page.data.filter(({ profiles }) =>
+          [profiles.email, profiles.full_name ?? ''].some((text) =>
+            text.toLowerCase().includes(needle),
+          ),
+        ),
+      );
+      if (matched.length > MEMBER_EXPORT_MAX_ROWS) return failure('UNPROCESSABLE_ENTITY');
+      if (page.data.length < ROW_PAGE) break;
+    }
+
+    const userIds = matched.map((member) => member.user_id);
+    const groups: Record<string, GroupMembership[]> = {};
+    const seatPlans = new Map<string, string>();
+    for (let from = 0; from < userIds.length; from += ID_CHUNK) {
+      const chunk = userIds.slice(from, from + ID_CHUNK);
+      const memberships = await this.groupMemberships(supabase, chunk, organizationId);
+      if (!memberships.success) return memberships;
+      Object.assign(groups, memberships.data);
+
+      if (!options.includeSeats) continue;
+      const { data, error } = await supabase
+        .from('org_seat_assignments')
+        .select('user_id, pool:org_seat_pools!inner(plan_key)')
+        .eq('organization_id', organizationId)
+        .in('user_id', chunk);
+      if (error) return toDbFailure(error);
+      for (const seat of dbRows(data)) seatPlans.set(seat.user_id, seat.pool.plan_key);
+    }
+
+    const members: ExportedMember[] = matched.map((member) => ({
+      fullName: member.profiles.full_name,
+      email: member.profiles.email,
+      role: member.org_roles.display_name || member.org_roles.name,
+      groups: (groups[member.user_id] ?? []).map((group) => group.name),
+      seatPlan: seatPlans.get(member.user_id) ?? null,
+      joinedAt: member.joined_at,
+    }));
+
+    return success({
+      body: membersToCsv(members, options.includeSeats),
+      filename: memberExportFilename(organization.name, now),
+    });
+  }
+
+  /**
+   * One page of the roster. `joined_at` is not unique, so `user_id` makes the
+   * order total and a page boundary cannot repeat or skip a member (#1715).
+   */
+  private async memberPage(
+    supabase: SupabaseClient<Database>,
+    organizationId: string,
+    roleFilter: string | undefined,
+    from: number,
+  ): Promise<ServiceResult<MemberRow[]>> {
+    let query = supabase
+      .from('org_members')
+      .select(
+        'user_id, org_role_id, joined_at, org_roles!inner(name, display_name, entitlement_profile), profiles!inner(id, email, full_name, created_at, account_type)',
+      )
+      .eq('organization_id', organizationId);
+
+    if (roleFilter) query = query.eq('org_roles.name', roleFilter);
+
+    const { data, error } = await query
+      .order('joined_at', { ascending: false })
+      .order('user_id')
+      .range(from, from + ROW_PAGE - 1);
+    if (error) return toDbFailure(error);
+
+    return success(dbRows(data));
+  }
+
+  /**
+   * Group chips for a member list, which can hold every member of a large
+   * organisation. The ids go in filters of ID_CHUNK, and each filter still
+   * reads pages of ROW_PAGE: 200 members in six groups is more rows than
+   * PostgREST answers at once, and a chip loop must not lose the rest.
+   */
   private async groupMemberships(
     supabase: SupabaseClient<Database>,
     userIds: string[],
     organizationId: string,
   ): Promise<ServiceResult<Record<string, GroupMembership[]>>> {
-    const { data, error } = await supabase
-      .from('group_members')
-      .select('user_id, role, groups!inner(id, name)')
-      .in('user_id', userIds)
-      .eq('groups.organization_id', organizationId);
-
-    if (error) return toDbFailure(error);
-
     const groupsByUserId: Record<string, GroupMembership[]> = {};
-    for (const gm of dbRows(data)) {
-      const group = gm.groups;
-      const memberships = (groupsByUserId[gm.user_id] ??= []);
-      memberships.push({ id: group.id, name: group.name, role: gm.role });
+
+    for (let start = 0; start < userIds.length; start += ID_CHUNK) {
+      const chunk = userIds.slice(start, start + ID_CHUNK);
+      for (let from = 0; ; from += ROW_PAGE) {
+        const { data, error } = await supabase
+          .from('group_members')
+          .select('user_id, role, groups!inner(id, name)')
+          .in('user_id', chunk)
+          .eq('groups.organization_id', organizationId)
+          .order('id')
+          .range(from, from + ROW_PAGE - 1);
+
+        if (error) return toDbFailure(error);
+
+        const page = dbRows(data);
+        for (const gm of page) {
+          const group = gm.groups;
+          const memberships = (groupsByUserId[gm.user_id] ??= []);
+          memberships.push({ id: group.id, name: group.name, role: gm.role });
+        }
+        if (page.length < ROW_PAGE) break;
+      }
     }
+
     return success(groupsByUserId);
   }
 

@@ -16,6 +16,36 @@ function stubInvitationService() {
 
 const now = () => Math.floor(Date.now() / 1000);
 
+type WriteError = { code: string; message: string };
+
+/**
+ * The `update({…}).eq(…)` builder of the service-role client. Awaiting the
+ * chain destructures its result, so the builder carries the `error` it resolves.
+ */
+function updateBuilder(error: WriteError | null = null) {
+  const update = vi.fn();
+  const eq = vi.fn();
+  const builder = { update, eq, error };
+  update.mockReturnValue(builder);
+  eq.mockReturnValue(builder);
+  return { builder, update, eq };
+}
+
+/** The `select(…).eq(…).maybeSingle()` builder of the user-scoped client. */
+function profileReader(
+  row: { full_name: string | null } | null,
+  error: { code: string; message: string } | null = null,
+) {
+  const select = vi.fn();
+  const eq = vi.fn();
+  const maybeSingle = vi.fn().mockResolvedValue({ data: row, error });
+  const builder: Record<string, unknown> = {};
+  builder.select = select.mockReturnValue(builder);
+  builder.eq = eq.mockReturnValue(builder);
+  builder.maybeSingle = maybeSingle;
+  return { builder, select, eq, maybeSingle };
+}
+
 describe('AuthService', () => {
   // `signUp` carries its argument type so the metadata assertions stay typed.
   let mock: ReturnType<typeof mockSupabaseClient> & {
@@ -34,7 +64,12 @@ describe('AuthService', () => {
   describe('register', () => {
     it('calls signUp with correct data', async () => {
       mock.auth.signUp.mockResolvedValueOnce({
-        data: { user: { id: '00000000-0000-0000-0000-000000000001' } },
+        data: {
+          user: {
+            id: '00000000-0000-0000-0000-000000000001',
+            app_metadata: {},
+          },
+        },
         error: null,
       });
 
@@ -72,6 +107,108 @@ describe('AuthService', () => {
       // #300: identical in every environment — the endpoint must not reveal
       // whether the address is taken.
       expect(result.success).toBe(true);
+    });
+
+    // ADR-0016 §4.5: the trigger no longer trusts the client-supplied type, so
+    // the route writes the persona it validated through the service role.
+    it('writes the validated persona through the service role for a new account', async () => {
+      const userId = '00000000-0000-0000-0000-0000000000aa';
+      mock.auth.signUp.mockResolvedValueOnce({
+        data: {
+          user: {
+            id: userId,
+            identities: [{ id: 'identity-1' }],
+            app_metadata: { provider: 'email' },
+          },
+        },
+        error: null,
+      });
+      const admin = mockSupabaseClient();
+      const updateUserById = vi.fn().mockResolvedValue({ data: { user: null }, error: null });
+      Object.assign(admin.auth, { admin: { updateUserById } });
+      const typedService = new AuthService(
+        () => Promise.resolve(mock),
+        undefined,
+        () => admin,
+      );
+
+      const result = await typedService.register({
+        name: 'John Doe',
+        email: 'john@example.com',
+        password: 'SecurePass1',
+        accountType: 'educator',
+      });
+
+      expect(result.success).toBe(true);
+      // The write merges the current claim object; the admin panel does the
+      // same, and a bare replacement would drop `provider`/`providers`.
+      expect(updateUserById).toHaveBeenCalledWith(userId, {
+        app_metadata: { provider: 'email', account_type: 'educator' },
+      });
+    });
+
+    it('does not retype an existing address (empty identities)', async () => {
+      mock.auth.signUp.mockResolvedValueOnce({
+        data: {
+          user: {
+            id: '00000000-0000-0000-0000-0000000000bb',
+            identities: [],
+            app_metadata: {},
+          },
+        },
+        error: null,
+      });
+      const admin = mockSupabaseClient();
+      const updateUserById = vi.fn().mockResolvedValue({ data: { user: null }, error: null });
+      Object.assign(admin.auth, { admin: { updateUserById } });
+      const typedService = new AuthService(
+        () => Promise.resolve(mock),
+        undefined,
+        () => admin,
+      );
+
+      const result = await typedService.register({
+        name: 'John Doe',
+        email: 'taken@example.com',
+        password: 'SecurePass1',
+        accountType: 'manager',
+      });
+
+      expect(result.success).toBe(true);
+      expect(updateUserById).not.toHaveBeenCalled();
+    });
+
+    // Real GoTrue resends to an unconfirmed address and returns the existing
+    // user *with* its identities, so the identities list alone does not guard.
+    it('does not retype an existing unconfirmed address (identities present)', async () => {
+      mock.auth.signUp.mockResolvedValueOnce({
+        data: {
+          user: {
+            id: '00000000-0000-0000-0000-0000000000cc',
+            identities: [{ id: 'identity-1' }],
+            app_metadata: { account_type: 'student', provider: 'email' },
+          },
+        },
+        error: null,
+      });
+      const admin = mockSupabaseClient();
+      const updateUserById = vi.fn().mockResolvedValue({ data: { user: null }, error: null });
+      Object.assign(admin.auth, { admin: { updateUserById } });
+      const typedService = new AuthService(
+        () => Promise.resolve(mock),
+        undefined,
+        () => admin,
+      );
+
+      const result = await typedService.register({
+        name: 'John Doe',
+        email: 'unconfirmed@example.com',
+        password: 'SecurePass1',
+        accountType: 'manager',
+      });
+
+      expect(result.success).toBe(true);
+      expect(updateUserById).not.toHaveBeenCalled();
     });
 
     it('returns neutral success when only the legacy message is present', async () => {
@@ -529,6 +666,125 @@ describe('AuthService', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('BAD_REQUEST');
+    });
+  });
+
+  // #1751: profiles.full_name is the account name every roster reads, so the save
+  // must write it for the authenticated id — never the metadata write alone.
+  describe('updateProfile', () => {
+    let admin: ReturnType<typeof mockSupabaseClient>;
+
+    beforeEach(() => {
+      admin = mockSupabaseClient();
+      service = new AuthService(
+        () => Promise.resolve(mock),
+        undefined,
+        () => admin,
+      );
+    });
+
+    it('writes the profile row for the caller and keeps the metadata in step', async () => {
+      const profile = updateBuilder();
+      admin.from.mockReturnValueOnce(profile.builder);
+      mock.auth.updateUser.mockResolvedValueOnce({
+        data: { user: { id: 'user-1' } },
+        error: null,
+      });
+
+      const result = await service.updateProfile('user-1', { name: 'Anna Nowak' });
+
+      expect(result).toEqual(success({ id: 'user-1' }));
+      expect(admin.from).toHaveBeenCalledWith('profiles');
+      expect(profile.update).toHaveBeenCalledWith({ full_name: 'Anna Nowak' });
+      expect(profile.eq).toHaveBeenCalledWith('id', 'user-1');
+      expect(mock.auth.updateUser).toHaveBeenCalledWith({ data: { name: 'Anna Nowak' } });
+      // The user-scoped client cannot write profiles; the row goes through the admin client.
+      expect(mock.from).not.toHaveBeenCalledWith('profiles');
+    });
+
+    it('scopes a repeated save to the same caller and reports success (AC6)', async () => {
+      const first = updateBuilder();
+      const second = updateBuilder();
+      admin.from.mockReturnValueOnce(first.builder).mockReturnValueOnce(second.builder);
+      mock.auth.updateUser.mockResolvedValue({
+        data: { user: { id: 'user-1' } },
+        error: null,
+      });
+
+      const firstSave = await service.updateProfile('user-1', { name: 'Anna Nowak' });
+      const secondSave = await service.updateProfile('user-1', { name: 'Anna Nowak' });
+
+      expect(firstSave.success).toBe(true);
+      expect(secondSave.success).toBe(true);
+      expect(first.eq).toHaveBeenCalledWith('id', 'user-1');
+      expect(second.eq).toHaveBeenCalledWith('id', 'user-1');
+    });
+
+    it('fails the save and skips the metadata write when the profile row cannot be written', async () => {
+      const profile = updateBuilder({ code: '42501', message: 'permission denied' });
+      admin.from.mockReturnValueOnce(profile.builder);
+
+      const result = await service.updateProfile('user-1', { name: 'Anna Nowak' });
+
+      expect(result).toEqual({ success: false, error: 'FORBIDDEN' });
+      expect(mock.auth.updateUser).not.toHaveBeenCalled();
+    });
+
+    it('reports success when the profile row is written but the metadata write fails', async () => {
+      const profile = updateBuilder();
+      admin.from.mockReturnValueOnce(profile.builder);
+      mock.auth.updateUser.mockResolvedValueOnce({
+        data: { user: null },
+        error: { code: 'unexpected_failure', message: 'GoTrue is down' },
+      });
+      mock.auth.getUser.mockResolvedValueOnce({
+        data: { user: { id: 'user-1', email: 'john@example.com' } },
+        error: null,
+      });
+
+      const result = await service.updateProfile('user-1', { name: 'Anna Nowak' });
+
+      // The profile row is the source of truth, so the save is not reported failed.
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data?.id).toBe('user-1');
+      }
+    });
+  });
+
+  describe('getProfile', () => {
+    it('reads the signed-in row by id', async () => {
+      const reader = profileReader({ full_name: 'Anna Nowak' });
+      mock.from.mockReturnValueOnce(reader.builder);
+
+      const result = await service.getProfile('user-1');
+
+      expect(result).toEqual(success({ fullName: 'Anna Nowak' }));
+      expect(mock.from).toHaveBeenCalledWith('profiles');
+      expect(reader.select).toHaveBeenCalledWith('full_name');
+      expect(reader.eq).toHaveBeenCalledWith('id', 'user-1');
+      expect(reader.maybeSingle).toHaveBeenCalledOnce();
+    });
+
+    it('answers null when the row carries no name', async () => {
+      const reader = profileReader({ full_name: null });
+      mock.from.mockReturnValueOnce(reader.builder);
+
+      expect(await service.getProfile('user-1')).toEqual(success({ fullName: null }));
+    });
+
+    it('answers null when no row is visible', async () => {
+      const reader = profileReader(null);
+      mock.from.mockReturnValueOnce(reader.builder);
+
+      expect(await service.getProfile('user-1')).toEqual(success({ fullName: null }));
+    });
+
+    it('maps a read failure', async () => {
+      const reader = profileReader(null, { code: '42501', message: 'permission denied' });
+      mock.from.mockReturnValueOnce(reader.builder);
+
+      expect(await service.getProfile('user-1')).toEqual({ success: false, error: 'FORBIDDEN' });
     });
   });
 });

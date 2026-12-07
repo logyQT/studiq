@@ -19,10 +19,11 @@ for the spec, so this case drives the assignment through them.
 ## Amendment (2026-11-28, #1511)
 
 A seat pool is a licence: `ai_lite` / `ai_pro` / `ai_max`, each carrying `ai.chat` only and one
-daily AI quota row (100 000 / 300 000 / 1 000 000), sold on the `seat_pool` channel. A licence seat
+monthly AI quota row (3 000 000 / 9 000 000 / 30 000 000), split into 5-hour, weekly and
+monthly windows. A licence seat
 grants its own keys, and the organization ceiling no longer intersects it (**D38**): a seat adds AI
 and its tier quota, and **no** content limit and **no** non-AI feature. The member's quota is
-`max(org, seat, personal)`, so a Plus member on an `ai_pro` seat resolves 300 000/day while
+`max(org, seat, personal)`, so a Plus member on an `ai_pro` seat resolves 9 000 000/month while
 `max_flashcards` stays the Hub floor (5 000). The portable `ai.chat` still comes from the member's
 personal Plus plan (`personalPlan: "plus"`); a manager holds no personal plan (ADR-0007), so the
 seeder applies Plus to every non-manager member only.
@@ -93,12 +94,12 @@ seeded tenant instead:
   carries — so `/api/v1/me/entitlements` holds the same four keys with and without the seat:
   `ai.chat, flashcards, quiz, quiz.templates`. **No `stats.insights`**: a licence carries no
   insight and no content key, and a seat no longer inherits the ceiling's.
-  `/api/v1/me/plan` → `key: 'ai_pro'`, `limits.max_ai_tokens_per_day === 300000` (the tier
-  quota over Plus 100 000 and Hub's absent AI row, D28/D30) and
+  `/api/v1/me/plan` → `key: 'ai_pro'`, `limits.max_ai_tokens_per_month === 9000000` (the tier
+  quota over Plus 3 000 000 and Hub's absent AI row, D28/D30) and
   `limits.max_flashcards === 5000` (Hub; the licence has no content limit).
-  `/api/v1/ai/usage` → `limit: 300000`, `plan: 'hub'` (the effective primary stays the org
-  plan, D30). The seat's observable effect is the quota: 300 000/day against the member's
-  100 000. `student2` (no seat) stays on Plus: `max_ai_tokens_per_day === 100000`,
+  `/api/v1/ai/usage` → `member.month.limit: 9000000`, `plan: 'hub'` (the effective primary stays
+  the org plan, D30). The seat's observable effect is the quota: 9 000 000/month against the
+  member's 3 000 000. `student2` (no seat) stays on Plus: `max_ai_tokens_per_month === 3000000`,
   `max_flashcards === 5000` — the seat is per-member, not org-wide.
 - Po wyborze członka w oknie „Przydziel miejsce” dostępne są **wszystkie** pule organizacji:
   plan osobisty nie ma `audience` od #1193, więc persona nie filtruje już wyboru puli.
@@ -132,10 +133,11 @@ seeded tenant instead:
   2 / 0 / 2 to **2 / 1 / 1** (assigned +1, available −1). The other pools keep their
   counters. The seated member disappears from the member picker.
 - On the member's next login under hub: `GET /api/v1/me/plan` returned the seat plan with
-  its quota and `GET /api/v1/ai/usage` reported `limit: 500000, plan: 'hub'`. The walk saw
-  `stats.insights` appear and the Max seat's 500 000 — both superseded by #1511/D38: a
-  licence seat carries `ai.chat` and the tier quota only. The unseated `student2` keeps
-  `limit: 100000` and no `stats.insights`. Org-scoped entitlements are never _added_
+  its quota and `GET /api/v1/ai/usage` reported the monthly window limit. The walk saw
+  `stats.insights` appear and the Max seat's budget — both superseded by #1511/D38: a
+  licence seat carries `ai.chat` and the tier quota only, and #1721 replaced the day with the
+  monthly, weekly and 5-hour windows. The unseated `student2` keeps the Plus monthly limit and
+  no `stats.insights`. Org-scoped entitlements are never _added_
   through a seat: since #1511 that is structural, because every seat key is
   `scope: 'personal'` and `branding` (Campus) is never `seatEligible`.
 - The guards behind the pickers hold server-side too: a second seat for the

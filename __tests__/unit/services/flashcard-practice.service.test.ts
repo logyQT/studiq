@@ -33,16 +33,18 @@ const defaultSettings = {
 
 const defaultSettingsRow = { data: defaultSettings, error: null };
 
-type QueryResult = { data: unknown; error: unknown };
+type QueryResult = { data?: unknown; error: unknown; count?: number };
 
 type QueryChain = {
   select: Mock<(...args: unknown[]) => QueryChain>;
   eq: Mock<(...args: unknown[]) => QueryChain>;
   in: Mock<(...args: unknown[]) => QueryChain>;
+  is: Mock<(...args: unknown[]) => QueryChain>;
   or: Mock<(...args: unknown[]) => QueryChain>;
   order: Mock<(...args: unknown[]) => QueryChain>;
   limit: Mock<(...args: unknown[]) => QueryChain>;
   gt: Mock<(...args: unknown[]) => QueryChain>;
+  range: Mock<(...args: unknown[]) => QueryChain>;
   filter: Mock<(...args: unknown[]) => QueryChain>;
   not: Mock<(...args: unknown[]) => QueryChain>;
   single: Mock<(...args: unknown[]) => Promise<QueryResult>>;
@@ -69,10 +71,12 @@ function chain(terminal: QueryResult = { data: null, error: null }) {
     select: vi.fn(() => c),
     eq: vi.fn(() => c),
     in: vi.fn(() => c),
+    is: vi.fn(() => c),
     or: vi.fn(() => c),
     order: vi.fn(() => c),
     limit: vi.fn(() => c),
     gt: vi.fn(() => c),
+    range: vi.fn(() => c),
     filter: vi.fn(() => c),
     not: vi.fn(() => c),
     single: vi.fn().mockResolvedValue(terminal),
@@ -109,6 +113,7 @@ type BatchPayload = {
 
 /** What `log`/`batch` write into `flashcard_review_state`. */
 type PracticeUpsertPayload = {
+  flashcard_id?: string;
   learning_state?: string;
   learning_step?: number;
   interval_days?: number;
@@ -224,6 +229,27 @@ function lbChain(rows: Array<{ next_review_at: string }>): LookupChain {
   return c;
 }
 
+/**
+ * A `flashcards` chain whose `maybeSingle()` answers only a card in
+ * `readableIds` — the readability predicate `loadVisible` applies (#1785).
+ */
+function readableCardsChain(readableIds: readonly string[]) {
+  const terminal: QueryResult = { data: null, error: null };
+  const c = chain(terminal);
+  let requested: string | null = null;
+  c.eq = vi.fn((column: unknown, value: unknown) => {
+    if (column === 'id' && typeof value === 'string') requested = value;
+    return c;
+  });
+  c.maybeSingle = vi.fn(() =>
+    Promise.resolve({
+      data: requested !== null && readableIds.includes(requested) ? { id: requested } : null,
+      error: null,
+    }),
+  );
+  return c;
+}
+
 describe('FlashcardPracticeService', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
   const service = new FlashcardPracticeService(() => Promise.resolve(mock));
@@ -257,6 +283,7 @@ describe('FlashcardPracticeService', () => {
     const insertMock = vi.fn().mockReturnValue({ select: practiceSelectMock });
 
     mock.from.mockImplementation((table: string) => {
+      if (table === 'flashcards') return chain({ data: { id: 'fc-1' }, error: null });
       if (table === 'flashcard_practice') return { insert: insertMock };
       if (table === 'flashcard_review_state')
         return { select: getStateSelectMock, upsert: upsertMock };
@@ -276,9 +303,13 @@ describe('FlashcardPracticeService', () => {
     return { insertMock, upsertMock };
   }
 
+  /**
+   * `batch()` writes, plus the readable card set its per-item guard reads.
+   */
   function setupBatchMocks(
     insertResults: Array<{ error: unknown }>,
     upsertResults: Array<{ data: unknown; error: unknown }>,
+    readableIds: readonly string[],
   ) {
     let insertCall = 0;
     const practiceInsert = vi.fn().mockImplementation(() => {
@@ -303,16 +334,26 @@ describe('FlashcardPracticeService', () => {
     const eq1Mock = vi.fn().mockReturnValue({ eq: eq2Mock });
     const reviewSelectMock = vi.fn().mockReturnValue({ eq: eq1Mock });
 
+    // The new-card bump writes `new_cards_introduced`; a dropped item must not
+    // reach it, so the update payloads are recorded (#1785).
+    const settings = settingsChain();
+    const settingsUpdates: Array<Record<string, unknown>> = [];
+    settings.update = vi.fn((payload: Record<string, unknown>) => {
+      settingsUpdates.push(payload);
+      return settings;
+    });
+
     mock.from.mockImplementation((table: string) => {
+      if (table === 'flashcards') return readableCardsChain(readableIds);
       if (table === 'flashcard_practice') return { insert: practiceInsert };
       if (table === 'flashcard_review_state')
         return { select: reviewSelectMock, upsert: upsertMock };
       if (table === 'user_study_settings') {
-        const c = settingsChain();
-        return { select: vi.fn(() => c), update: vi.fn(() => c) };
+        return { select: vi.fn(() => settings), update: settings.update };
       }
       return chain();
     });
+    return { practiceInsert, upsertMock, settingsUpdates };
   }
 
   describe('log', () => {
@@ -388,7 +429,10 @@ describe('FlashcardPracticeService', () => {
       const practiceSelectMock = vi.fn().mockReturnValue({ single: practiceSingleMock });
       const insertMock = vi.fn().mockReturnValue({ select: practiceSelectMock });
 
-      mock.from.mockReturnValue({ insert: insertMock });
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'flashcards') return chain({ data: { id: 'fc-1' }, error: null });
+        return { insert: insertMock };
+      });
 
       const result = await service.log('fc-1', true, ctx);
 
@@ -515,6 +559,7 @@ describe('FlashcardPracticeService', () => {
       const lookupChain = chain({ data: existingState, error: null });
 
       mock.from.mockImplementation((table: string) => {
+        if (table === 'flashcards') return chain({ data: { id: 'fc-1' }, error: null });
         if (table === 'flashcard_practice')
           return {
             insert: vi.fn().mockReturnValue({
@@ -550,6 +595,27 @@ describe('FlashcardPracticeService', () => {
       expect(payload.interval_days).toBeGreaterThanOrEqual(6);
     });
 
+    it('refuses a card outside the active scope without writing (#1785)', async () => {
+      // Every table answers the unguarded path, so only the assertion — not a
+      // missing mock — can fail when the guard goes away.
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'flashcards') return chain({ data: null, error: null });
+        if (table === 'flashcard_practice')
+          return chain({ data: { id: 'p-1', flashcard_id: 'fc-org' }, error: null });
+        if (table === 'flashcard_review_state')
+          return chain({ data: { flashcard_id: 'fc-org', repetitions: 1 }, error: null });
+        if (table === 'user_study_settings') return chain({ data: defaultSettings, error: null });
+        return chain({ data: null, error: null });
+      });
+
+      const result = await service.log('fc-org', true, ctx);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('NOT_FOUND');
+      expect(mock.from).toHaveBeenCalledTimes(1);
+      expect(mock.from).toHaveBeenCalledWith('flashcards');
+    });
+
     it('writes nothing in cram mode (#617)', async () => {
       const result = await service.log(
         'fc-1',
@@ -564,6 +630,44 @@ describe('FlashcardPracticeService', () => {
       expect(result.success).toBe(true);
       expect(result.data).toEqual({ practice: null, reviewState: null });
       expect(mock.from).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getStatsForFlashcard (#1785)', () => {
+    it('refuses a card outside the active scope', async () => {
+      mock.from.mockImplementation((table: string) =>
+        table === 'flashcards' ? chain({ data: null, error: null }) : chain(),
+      );
+
+      const result = await service.getStatsForFlashcard('fc-org', ctx);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('NOT_FOUND');
+      expect(mock.from).not.toHaveBeenCalledWith('flashcard_practice');
+    });
+
+    it('answers the per-card state for a card the caller can read', async () => {
+      const practiceRows = [
+        { was_correct: true, response_time_ms: 1000, practiced_at: '2024-01-01' },
+        { was_correct: false, response_time_ms: 2000, practiced_at: '2024-01-02' },
+      ];
+      const state = { user_id: ctx.userId, flashcard_id: 'fc-1', repetitions: 1 };
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'flashcards') return chain({ data: { id: 'fc-1' }, error: null });
+        if (table === 'flashcard_practice') return chain({ data: practiceRows, error: null });
+        if (table === 'flashcard_review_state') return chain({ data: state, error: null });
+        return chain();
+      });
+
+      const result = await service.getStatsForFlashcard('fc-1', ctx);
+
+      expect(expectSuccess(result)).toEqual({
+        totalAttempts: 2,
+        correctRate: 50,
+        averageResponseTimeMs: 1500,
+        mistakeCount: 1,
+        reviewState: state,
+      });
     });
   });
 
@@ -593,6 +697,7 @@ describe('FlashcardPracticeService', () => {
             error: null,
           },
         ],
+        ['fc-1', 'fc-2'],
       );
 
       const result = await service.batch(
@@ -626,10 +731,160 @@ describe('FlashcardPracticeService', () => {
       });
     });
 
+    it('drops an unreadable card from the batch and writes nothing for it (#1785)', async () => {
+      const personalId = 'fc-personal';
+      const orgId = 'fc-org';
+      // Both writes would succeed, so only the guard can keep the org row out.
+      const setup = setupBatchMocks(
+        [{ error: null }, { error: null }],
+        [
+          {
+            data: {
+              is_leech: false,
+              user_id: ctx.userId,
+              flashcard_id: personalId,
+              leech_stage: 0,
+              leech_rest_until: null,
+            },
+            error: null,
+          },
+          {
+            data: {
+              is_leech: false,
+              user_id: ctx.userId,
+              flashcard_id: orgId,
+              leech_stage: 0,
+              leech_rest_until: null,
+            },
+            error: null,
+          },
+        ],
+        [personalId],
+      );
+
+      const result = await service.batch(
+        {
+          mode: 'review',
+          items: [
+            { flashcardId: personalId, wasCorrect: true, confidenceLevel: 3 },
+            { flashcardId: orgId, wasCorrect: true, confidenceLevel: 3 },
+          ],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(batchPayload(result).results.map((item) => item.flashcardId)).toEqual([personalId]);
+      expect(setup.practiceInsert).toHaveBeenCalledTimes(1);
+      expect(setup.practiceInsert).toHaveBeenCalledWith(
+        expect.objectContaining({ flashcard_id: personalId }),
+      );
+      // The dropped item writes no review state and bumps no new-card counter;
+      // an upsert hoisted above the guard would do both (#1785).
+      expect(setup.upsertMock.mock.calls.map(([payload]) => payload.flashcard_id)).toEqual([
+        personalId,
+      ]);
+      expect(
+        setup.settingsUpdates.filter((payload) => 'new_cards_introduced' in payload),
+      ).toHaveLength(1);
+    });
+
+    it('writes the readable card that follows an unreadable one (#1785)', async () => {
+      // The unreadable item comes first, so a `break` in place of `continue`
+      // would drop every later item of the batch.
+      const orgId = 'fc-org';
+      const personalId = 'fc-personal';
+      const setup = setupBatchMocks(
+        [{ error: null }],
+        [
+          {
+            data: {
+              is_leech: false,
+              user_id: ctx.userId,
+              flashcard_id: personalId,
+              leech_stage: 0,
+              leech_rest_until: null,
+            },
+            error: null,
+          },
+        ],
+        [personalId],
+      );
+
+      const result = await service.batch(
+        {
+          mode: 'review',
+          items: [
+            { flashcardId: orgId, wasCorrect: true, confidenceLevel: 3 },
+            { flashcardId: personalId, wasCorrect: true, confidenceLevel: 3 },
+          ],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(batchPayload(result).results.map((item) => item.flashcardId)).toEqual([personalId]);
+      expect(setup.practiceInsert).toHaveBeenCalledTimes(1);
+      expect(setup.practiceInsert).toHaveBeenCalledWith(
+        expect.objectContaining({ flashcard_id: personalId }),
+      );
+      expect(setup.upsertMock.mock.calls.map(([payload]) => payload.flashcard_id)).toEqual([
+        personalId,
+      ]);
+    });
+
+    it('answers an unreadable card exactly like a missing one (#1785)', async () => {
+      // Neither id is readable, so neither appears in the result and the batch
+      // still succeeds: the answer cannot separate "not yours" from "not there".
+      // Both writes would succeed, so only the guard keeps them out.
+      setupBatchMocks(
+        [{ error: null }, { error: null }],
+        [
+          {
+            data: {
+              is_leech: false,
+              user_id: ctx.userId,
+              flashcard_id: 'fc-org',
+              leech_stage: 0,
+              leech_rest_until: null,
+            },
+            error: null,
+          },
+          {
+            data: {
+              is_leech: false,
+              user_id: ctx.userId,
+              flashcard_id: 'fc-missing',
+              leech_stage: 0,
+              leech_rest_until: null,
+            },
+            error: null,
+          },
+        ],
+        [],
+      );
+
+      const result = await service.batch(
+        {
+          mode: 'review',
+          items: [
+            { flashcardId: 'fc-org', wasCorrect: true },
+            { flashcardId: 'fc-missing', wasCorrect: true },
+          ],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(batchPayload(result).results).toEqual([]);
+      expect(mock.from).not.toHaveBeenCalledWith('flashcard_practice');
+    });
+
     it('returns error on failed insert', async () => {
       setupBatchMocks(
         [{ error: { message: 'DB error' } }, { error: null }],
         [{ data: { is_leech: false, user_id: ctx.userId, flashcard_id: 'fc-2' }, error: null }],
+        ['fc-1', 'fc-2'],
       );
 
       const result = await service.batch(
@@ -653,6 +908,7 @@ describe('FlashcardPracticeService', () => {
           { data: null, error: { message: 'DB error' } },
           { data: { is_leech: false, user_id: ctx.userId, flashcard_id: 'fc-2' }, error: null },
         ],
+        ['fc-1', 'fc-2'],
       );
 
       const result = await service.batch(
@@ -797,6 +1053,24 @@ describe('FlashcardPracticeService', () => {
         expect.objectContaining({ new_cards_introduced: 0 }),
       );
     });
+
+    it('passes the personal flag so a NULL org does not mean any org (#1785)', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      const c = settingsChain();
+      mock.from.mockReturnValue({ select: vi.fn(() => c), update: vi.fn(() => c) });
+      mock.rpc.mockResolvedValue({ data: [], error: null });
+
+      await service.getDueCards(ctx, {});
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_due_flashcards',
+        expect.objectContaining({ p_organization_id: undefined, p_personal_only: true }),
+      );
+    });
   });
 
   describe('getDueCount', () => {
@@ -828,6 +1102,23 @@ describe('FlashcardPracticeService', () => {
       expect(result.success).toBe(true);
       expect(dueCount(result)).toBe(0);
     });
+
+    it('passes the personal flag to the due count (#1785)', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      mock.rpc.mockResolvedValue({ data: { total: 1 }, error: null });
+
+      const result = await service.getDueCount(ctx, {});
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_due_breakdown',
+        expect.objectContaining({ p_organization_id: undefined, p_personal_only: true }),
+      );
+      expect(dueCount(result)).toBe(1);
+    });
   });
 
   describe('getSettings', () => {
@@ -849,9 +1140,29 @@ describe('FlashcardPracticeService', () => {
         p_user_id: ctx.userId,
         p_filter_type: 'university',
         p_organization_id: 'org-1',
+        p_personal_only: false,
       });
       expect(result.success).toBe(true);
       expect(result).toHaveProperty('data.totalNewCards', 3);
+    });
+
+    it('passes the personal flag to the new-card count (#1785)', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+
+      const c = settingsChain();
+      mock.from.mockReturnValue({ select: vi.fn(() => c), update: vi.fn(() => c) });
+      mock.rpc.mockResolvedValue({ data: 1, error: null });
+
+      await service.getSettings(ctx);
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'count_new_cards',
+        expect.objectContaining({ p_organization_id: undefined, p_personal_only: true }),
+      );
     });
   });
 
@@ -882,6 +1193,25 @@ describe('FlashcardPracticeService', () => {
       expect(data.total).toBe(2);
       expect(data.byTopic).toEqual({ 'topic-1': 1, 'topic-2': 1 });
       expect(data.byDeck).toEqual({ 'deck-1': 1, 'deck-2': 1 });
+    });
+
+    it('passes the personal flag to the due breakdown (#1785)', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      mock.rpc.mockResolvedValue({
+        data: { total: 1, nextReviewAt: null, byTopic: [], byDeck: [] },
+        error: null,
+      });
+
+      await service.getDueBreakdown(ctx);
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_due_breakdown',
+        expect.objectContaining({ p_organization_id: undefined, p_personal_only: true }),
+      );
     });
   });
 
@@ -914,9 +1244,26 @@ describe('FlashcardPracticeService', () => {
         p_user_id: ctx.userId,
         p_created_by: 'test-user-id',
         p_organization_id: 'org-1',
+        p_personal_only: false,
       });
       expect(result.success).toBe(true);
       expect(result).toHaveProperty('data', breakdown);
+    });
+
+    it('passes the personal flag when the filter is NULL-org (#1785)', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      mock.rpc.mockResolvedValue({ data: null, error: null });
+
+      await service.getStateBreakdown(ctx);
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_practice_state_breakdown',
+        expect.objectContaining({ p_organization_id: undefined, p_personal_only: true }),
+      );
     });
 
     it('returns the full zero envelope when the RPC fails', async () => {
@@ -955,6 +1302,135 @@ describe('FlashcardPracticeService', () => {
           averageEasinessFactor: 0,
         },
       });
+    });
+  });
+
+  describe('getStatsAll (#1785)', () => {
+    it('partitions the practice counts by the personal cards', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      await mockAccessibleFilter({ created_by: ctx.userId, organization_id_null: true });
+
+      const suspendedDecks = chain({ data: [], error: null });
+      const cardQuery = chain({ data: [{ id: 'fc-personal' }], error: null });
+      const practice = chain({ count: 1, error: null });
+      const states = chain({ data: [], error: null });
+      mock.from
+        .mockReturnValueOnce(suspendedDecks)
+        .mockReturnValueOnce(cardQuery)
+        .mockReturnValueOnce(practice)
+        .mockReturnValueOnce(states);
+
+      const result = await service.getStatsAll(ctx);
+
+      expect(practice.in).toHaveBeenCalledWith('flashcard_id', ['fc-personal']);
+      expect(states.in).toHaveBeenCalledWith('flashcard_id', ['fc-personal']);
+      expect(result.success).toBe(true);
+    });
+
+    it('keeps the org-scope count unpartitioned', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id: 'org-1',
+      });
+
+      const suspendedDecks = chain({ data: [], error: null });
+      const practice = chain({ count: 5, error: null });
+      const states = chain({ data: [], error: null });
+      mock.from
+        .mockReturnValueOnce(suspendedDecks)
+        .mockReturnValueOnce(practice)
+        .mockReturnValueOnce(states);
+
+      const result = await service.getStatsAll({ ...ctx, activeOrgId: 'org-1' });
+
+      expect(practice.in).not.toHaveBeenCalled();
+      expect(states.in).not.toHaveBeenCalled();
+      expect(result.success).toBe(true);
+    });
+
+    it('answers the zero envelope for a personal caller with no cards, without an empty filter', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      await mockAccessibleFilter({ created_by: ctx.userId, organization_id_null: true });
+
+      const suspendedDecks = chain({ data: [], error: null });
+      const noCards = chain({ data: [], error: null });
+      const practice = chain({ count: 3, error: null });
+      const states = chain({ data: [], error: null });
+      mock.from
+        .mockReturnValueOnce(suspendedDecks)
+        .mockReturnValueOnce(noCards)
+        .mockReturnValueOnce(practice)
+        .mockReturnValueOnce(states);
+
+      const result = await service.getStatsAll(ctx);
+
+      // Two reads only: the suspended decks and the scoped card set. An empty
+      // card set must never reach `.in('flashcard_id', [])`, which PostgREST
+      // answers with a 400.
+      expect(mock.from).toHaveBeenCalledTimes(2);
+      expect(practice.in).not.toHaveBeenCalled();
+      expect(states.in).not.toHaveBeenCalled();
+      expect(result.success && result.data).toEqual({
+        totalPracticed: 0,
+        totalDue: 0,
+        totalCardsReviewed: 0,
+        averageEasinessFactor: 0,
+      });
+    });
+
+    it('pages the personal card ids and chunks both reads above the PostgREST cap (#1785)', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      await mockAccessibleFilter({ created_by: ctx.userId, organization_id_null: true });
+
+      const personalIds = Array.from({ length: 1001 }, (_, index) => `fc-${index}`);
+      const idPage = (ids: string[]) => chain({ data: ids.map((id) => ({ id })), error: null });
+      const firstPage = idPage(personalIds.slice(0, 1000));
+      const secondPage = idPage(personalIds.slice(1000));
+      const practiceChunks = Array.from({ length: 11 }, () => chain({ count: 1, error: null }));
+      const stateChunks = Array.from({ length: 11 }, () => chain({ data: [], error: null }));
+
+      const pending = [
+        chain({ data: [], error: null }),
+        firstPage,
+        secondPage,
+        ...practiceChunks,
+        ...stateChunks,
+      ];
+      mock.from.mockImplementation(() => {
+        const next = pending.shift();
+        if (!next) throw new Error('getStatsAll issued an unexpected query');
+        return next;
+      });
+
+      const result = await service.getStatsAll(ctx);
+
+      // A single read would stop at `max_rows = 1000` and lose the 1,001st card.
+      expect(firstPage.range).toHaveBeenCalledWith(0, 999);
+      expect(secondPage.range).toHaveBeenCalledWith(1000, 1999);
+
+      const chunkSizes = practiceChunks.map((chunk) => {
+        const [, ids] = firstCall(chunk.in);
+        if (!Array.isArray(ids))
+          throw new Error('expected the practice read to filter by card ids');
+        return ids.length;
+      });
+      expect(chunkSizes).toHaveLength(11);
+      expect(Math.max(...chunkSizes)).toBe(100);
+      expect(chunkSizes.reduce((sum, size) => sum + size, 0)).toBe(1001);
+      expect(result.success && result.data).toMatchObject({ totalPracticed: 11 });
     });
   });
 
@@ -1089,6 +1565,20 @@ describe('FlashcardPracticeService', () => {
       expect(result.success).toBe(true);
       expect(cardQuery.eq).toHaveBeenCalledWith('created_by', 'test-user-id');
       expect(cardQuery.or).not.toHaveBeenCalled();
+    });
+
+    it('adds the NULL-org conjunct in the personal scope so an org card is excluded (#1710)', async () => {
+      await mockAccessibleFilter({ created_by: 'test-user-id', organization_id_null: true });
+
+      const suspended = chain({ data: [], error: null });
+      const cardQuery = chain({ data: [], error: null });
+      mock.from.mockReturnValueOnce(suspended).mockReturnValueOnce(cardQuery);
+
+      const result = await service.getAllCardStats(ctx);
+
+      expect(result.success).toBe(true);
+      expect(cardQuery.eq).toHaveBeenCalledWith('created_by', 'test-user-id');
+      expect(cardQuery.is).toHaveBeenCalledWith('organization_id', null);
     });
 
     it('reports the interval magnitude with its unit so 1 min and 1 day differ (#341)', async () => {
@@ -1258,6 +1748,58 @@ describe('FlashcardPracticeService', () => {
       const ids = cardIdList(result);
       expect(ids).toEqual(['fc-1']);
       expect(ids).not.toContain('fc-2');
+    });
+
+    it('adds the NULL-org conjunct when matching cards in the personal scope (#1710)', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({
+        created_by: 'test-user-id',
+        organization_id_null: true,
+      });
+
+      const matching = chain({ data: [], error: null });
+      mock.from.mockReturnValueOnce(matching);
+
+      const result = await service.getCardsForPractice(ctx, { deckIds: ['deck-1'] });
+
+      expect(result.success).toBe(true);
+      expect(matching.eq).toHaveBeenCalledWith('created_by', 'test-user-id');
+      expect(matching.is).toHaveBeenCalledWith('organization_id', null);
+    });
+
+    it('reads the cards and their states in id chunks above the URL bound (#1780)', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({
+        created_by: 'test-user-id',
+        organization_id_null: true,
+      });
+
+      const personalIds = Array.from({ length: 101 }, (_, index) => `fc-${index}`);
+      const matching = chain({ data: personalIds.map((id) => ({ id })), error: null });
+      const stateChunks = Array.from({ length: 2 }, () => chain({ data: [], error: null }));
+      const cardChunks = [0, 1].map((page) =>
+        chain({
+          data: personalIds.slice(page * 100, page * 100 + 100).map((id) => ({ id })),
+          error: null,
+        }),
+      );
+
+      const pending = [matching, ...stateChunks, ...cardChunks];
+      mock.from.mockImplementation(() => {
+        const next = pending.shift();
+        if (!next) throw new Error('getCardsForPractice issued an unexpected query');
+        return next;
+      });
+
+      const result = await service.getCardsForPractice(ctx, {});
+
+      const cardChunkSizes = cardChunks.map((chunk) => {
+        const [, ids] = firstCall(chunk.in);
+        if (!Array.isArray(ids)) throw new Error('expected the card read to filter by id');
+        return ids.length;
+      });
+      expect(cardChunkSizes).toEqual([100, 1]);
+      expect(cardIdList(result)).toHaveLength(101);
     });
   });
 

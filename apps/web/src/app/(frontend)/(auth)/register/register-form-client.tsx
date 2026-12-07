@@ -46,7 +46,7 @@ import { ApiError, apiPost } from '@/lib/api';
 import { translateErrorCode } from '@/lib/error-messages';
 import { cn } from '@/lib/utils';
 
-export function RegisterForm() {
+export function RegisterForm({ registrationDisabled = false }: { registrationDisabled?: boolean }) {
   const t = useTranslations('RegisterPage');
   const tErr = useTranslations('Errors');
   const [isSuccess, setIsSuccess] = useState(false);
@@ -70,6 +70,23 @@ export function RegisterForm() {
         ),
       );
     }
+  }
+
+  if (registrationDisabled) {
+    return (
+      <>
+        <h2 className="text-h3 font-semibold text-balance">{t('registration_disabled_title')}</h2>
+        <div className="mt-6 flex items-start gap-3 rounded-panel border border-border bg-muted/40 p-4">
+          <Lock aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">{t('registration_disabled_description')}</p>
+        </div>
+        <div className="mt-8">
+          <CtaButton href="/login" tone="primary" fullWidth>
+            {t('back_to_login')}
+          </CtaButton>
+        </div>
+      </>
+    );
   }
 
   return (

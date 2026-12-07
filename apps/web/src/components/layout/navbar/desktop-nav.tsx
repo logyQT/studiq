@@ -110,12 +110,13 @@ export function DesktopNav({ links, isActive, isCurrent }: DesktopNavProps) {
   return (
     <nav className="flex h-16 w-full min-w-0 items-center">
       <ul ref={listRef} className="flex h-full min-w-0 items-center gap-1">
-        {visible.map(({ labelKey, href, namespace }) => {
+        {visible.map(({ id, labelKey, href, namespace }) => {
           const active = isActive(href);
           return (
-            <li key={labelKey} data-nav-href={href} className="relative flex h-full items-center">
+            <li key={id ?? href} data-nav-href={href} className="relative flex h-full items-center">
               <Link
                 href={href}
+                data-nav-id={id}
                 aria-current={isCurrent(href) ? 'page' : undefined}
                 className={cn(
                   // 44px of hit area around 20px of text, centred in the band.
@@ -155,12 +156,13 @@ export function DesktopNav({ links, isActive, isCurrent }: DesktopNavProps) {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="min-w-40">
-            {overflow.map(({ labelKey, href, namespace }) => {
+            {overflow.map(({ id, labelKey, href, namespace }) => {
               const active = isActive(href);
               return (
-                <DropdownMenuItem key={labelKey} asChild>
+                <DropdownMenuItem key={id ?? href} asChild>
                   <Link
                     href={href}
+                    data-nav-id={id}
                     aria-current={isCurrent(href) ? 'page' : undefined}
                     className={cn('flex items-center gap-2', active && 'font-semibold')}
                   >

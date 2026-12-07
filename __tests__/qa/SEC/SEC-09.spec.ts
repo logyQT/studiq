@@ -294,7 +294,7 @@ async function expectSignedInAs(page: Page, tenant: QaTenant, role: QaRole): Pro
  * the cookie, the explicit switch covers the reuse path on a retry.
  */
 async function ensureClassroomOrg(page: Page, name: string, tenantOrgId: string): Promise<string> {
-  const orgs = await getData<Organization[]>(page, ORGS_URL);
+  const orgs = (await getData<{ orgs: Organization[] }>(page, ORGS_URL)).orgs;
   const existing = orgs.find((org) => org.name === name);
   let orgId: string;
 
@@ -314,7 +314,7 @@ async function ensureClassroomOrg(page: Page, name: string, tenantOrgId: string)
   const switched = await call(page, 'POST', ORGS_SWITCH_URL, { orgId });
   expect(switched.status, `POST ${ORGS_SWITCH_URL} → ${switched.body}`).toBe(200);
 
-  const refreshed = await getData<Organization[]>(page, ORGS_URL);
+  const refreshed = (await getData<{ orgs: Organization[] }>(page, ORGS_URL)).orgs;
   expect(
     refreshed.find((org) => org.id === orgId),
     'the classroom organization is the active organization',
@@ -361,7 +361,7 @@ async function ensureClassroomStudent(
       accept.status(),
       `classroom student accepts the invitation → ${await accept.text()}`,
     ).toBe(200);
-    const orgs = await getData<Organization[]>(invitee.page, ORGS_URL);
+    const orgs = (await getData<{ orgs: Organization[] }>(invitee.page, ORGS_URL)).orgs;
     expect(
       orgs.find((org) => org.id === classroomOrgId),
       'the classroom student is a member of the classroom organization',
@@ -578,7 +578,9 @@ test.describe('@case:SEC-09 @area:SEC @prio:P1 foreign quiz, attempt and results
     });
     await expectSignedInAs(page, tenant, 'teacher2');
     expect(
-      (await getData<Organization[]>(page, ORGS_URL)).find((org) => org.id === classroomOrgId),
+      (await getData<{ orgs: Organization[] }>(page, ORGS_URL)).orgs.find(
+        (org) => org.id === classroomOrgId,
+      ),
       'the classroom teacher is active in the classroom organization',
     ).toMatchObject({ id: classroomOrgId, orgRoleName: 'admin' });
 
@@ -623,7 +625,7 @@ test.describe('@case:SEC-09 @area:SEC @prio:P1 foreign quiz, attempt and results
       'the foreign student is a different account than the classroom student',
     ).not.toBe(classroomStudent.id);
     expect(
-      await getData<Organization[]>(page, ORGS_URL),
+      (await getData<{ orgs: Organization[] }>(page, ORGS_URL)).orgs,
       'the foreign student belongs to no organization',
     ).toEqual([]);
 
@@ -667,7 +669,7 @@ test.describe('@case:SEC-09 @area:SEC @prio:P1 foreign quiz, attempt and results
     expect(assignment.created_by, 'the quiz was not authored by the foreign teacher').not.toBe(
       foreignTeacher.id,
     );
-    const foreignOrgs = await getData<Organization[]>(page, ORGS_URL);
+    const foreignOrgs = (await getData<{ orgs: Organization[] }>(page, ORGS_URL)).orgs;
     expect(
       foreignOrgs.find((org) => org.id === seededOrg.id),
       'the foreign teacher is active in their own organization',
@@ -716,7 +718,9 @@ test.describe('@case:SEC-09 @area:SEC @prio:P1 foreign quiz, attempt and results
     });
     await expectSignedInAs(page, tenant, 'invitee1');
     expect(
-      (await getData<Organization[]>(page, ORGS_URL)).find((org) => org.id === classroomOrgId),
+      (await getData<{ orgs: Organization[] }>(page, ORGS_URL)).orgs.find(
+        (org) => org.id === classroomOrgId,
+      ),
       'the classroom student is a member of the classroom organization',
     ).toMatchObject({ id: classroomOrgId, orgRoleName: 'member' });
 

@@ -60,6 +60,53 @@ an explicit value in `.env.local` wins. Make sure `OTEL_SDK_DISABLED` is **not**
 `true` when you want telemetry. See the
 [plan doc](./plans/archive/prometheus-metrics-monitoring.md).
 
+## Staging and production
+
+Staging and production send the same OTLP to Grafana Cloud (EU region). No
+local stack takes part: the two application variables point at the Grafana Cloud
+OTLP gateway, and `APP_ENV` sets the environment label.
+
+| Signal                        | Staging label                                                    |
+| ----------------------------- | ---------------------------------------------------------------- |
+| `service.name`                | `studiq-staging` (set `OTEL_SERVICE_NAME` in the Vercel project) |
+| `deployment.environment.name` | `staging` (from `APP_ENV=staging`)                               |
+
+The trace resource carries `cloud.provider=vercel` on every runtime, including
+the local server. `@vercel/otel` sets it; it is a known cosmetic attribute from
+the wrapper, not a statement that the local run is on Vercel.
+
+The Vercel project needs `OTEL_EXPORTER_OTLP_ENDPOINT`,
+`OTEL_EXPORTER_OTLP_HEADERS` (the instance token, base64-encoded) and
+`OTEL_SERVICE_NAME`. Keep the token in the host secret store. Never paste it into
+a document or a shell log.
+
+Query a deployed request that runs through `withAuth`. An unauthenticated
+`GET /api/v1/flashcards` is a good probe: it returns `401`, carries the header
+and emits a WARN log.
+
+1. Read the `x-trace-id` response header. `withAuth` and `withPublicTracing`
+   attach it; a route that uses neither, such as `/api/v1/health`, returns no
+   header and emits no log.
+2. In Grafana Cloud, open **Explore → Tempo** and run
+   `{ resource.service.name = "studiq-staging" && resource."deployment.environment.name" = "staging" }`.
+   Open the trace that matches the request.
+3. Open **Explore → Loki** and run `{ service_name = "studiq-staging" } | trace_id = "<trace id>"`.
+   The OTLP receiver stores `trace_id` as structured metadata, so the filter
+   finds the matching log line without a full scan.
+
+A serverless instance flushes the trace and the log batch inside each request.
+If a request is missing, check these in order:
+
+- The response header is present. Without it, the request failed before
+  `withAuth` started a span (for example at the proxy or the platform).
+- Grafana Cloud answers `401` on ingest. The authorisation header is wrong or
+  missing.
+- Traces arrive with no log line. The log batch did not flush: check that the
+  runtime sets `VERCEL_ENV` and that the instance did not time out.
+- No `studiq_*` app metric arrives. This is expected: a serverless runtime
+  registers no meter provider, because per-instance counters reset on a cold
+  start. Platform metrics and synthetic checks follow in a later slice.
+
 ## The Grafana MCP is ready to use
 
 The MCP server is declared in [`opencode.jsonc`](../opencode.jsonc). Its
@@ -164,11 +211,12 @@ bun run env:observability   # MCP auth state and token path
 - **You do not own it** (a worktree/agent session): stop, report `BLOCKED/env`
   with both outputs, and ask the coordinator/operator to start it. Never start
   or stop a stack you do not own.
-- A response with no `x-trace-id`, or empty Tempo/Loki while the app answers, is
-  an environment fault, not a product bug. Do not invent an id to fill the gap.
+- An authenticated response with no `x-trace-id`, or empty Tempo/Loki while the
+  app answers, is an environment fault, not a product bug. Do not invent an id
+  to fill the gap.
 - **Traces in Tempo but Loki empty:** check that the app posts `/v1/logs` to the
   collector, and that `packages/server/src/lib/log.ts` imports `logs` from
-  `@opentelemetry/api` (the registry `NodeSDK` registers), not `@opentelemetry/api-logs`.
+  `@opentelemetry/api` (the registry `telemetry.ts` registers), not `@opentelemetry/api-logs`.
 
 ## The loop
 
@@ -179,7 +227,7 @@ network log.
 
 ### 2. Read `x-trace-id` from the failed response
 
-Every API response carries the header:
+Every response from `withAuth` or `withPublicTracing` carries the header:
 
 ```
 x-trace-id: 4f1c9c2a9f7d4a0e8b3c1d2e3f4a5b6c

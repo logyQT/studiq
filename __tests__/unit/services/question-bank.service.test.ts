@@ -39,6 +39,7 @@ interface FakeQueryBuilder<T> {
   update: Mock;
   delete: Mock;
   eq: Mock;
+  is: Mock;
   in: Mock;
   order: Mock;
   limit: Mock;
@@ -61,6 +62,7 @@ function qb<T>(data: T, error: DbError | null = null, count?: number): FakeQuery
     update: vi.fn(),
     delete: vi.fn(),
     eq: vi.fn(),
+    is: vi.fn(),
     in: vi.fn(),
     order: vi.fn(),
     limit: vi.fn(),
@@ -78,6 +80,7 @@ function qb<T>(data: T, error: DbError | null = null, count?: number): FakeQuery
     b.update,
     b.delete,
     b.eq,
+    b.is,
     b.in,
     b.order,
     b.limit,
@@ -264,6 +267,7 @@ describe('QuestionBankService', () => {
         id: 'b-1',
         name: 'Bank',
         created_by: ctx.userId,
+        organization_id: 'org-1',
         visibility: 'group',
       };
       mock.from.mockReturnValueOnce(qb(existing));
@@ -285,7 +289,7 @@ describe('QuestionBankService', () => {
       expect(mock.from).not.toHaveBeenCalledWith('bank_groups');
     });
 
-    it('rejects a group from another org than the bank, even when the caller teaches it there', async () => {
+    it('refuses a bank from another org before the share guard', async () => {
       const existing = {
         id: 'b-1',
         name: 'Bank',
@@ -299,24 +303,15 @@ describe('QuestionBankService', () => {
         data: false,
       });
 
-      const result = await service.update(
-        'b-1',
-        { groupIds: ['g-in-B'] },
-        { ...ctx, activeOrgId: 'org-B' },
-      );
-
-      expect(result.success).toBe(false);
-      expect(result.error).toBe('FORBIDDEN');
-      expect(groupService.canShareContentToGroups).toHaveBeenCalledWith(
-        { ...ctx, activeOrgId: 'org-B' },
-        ['g-in-B'],
-        'org-A',
-      );
+      await expect(
+        service.update('b-1', { groupIds: ['g-in-B'] }, { ...ctx, activeOrgId: 'org-B' }),
+      ).rejects.toMatchObject({ name: 'AppError', code: 'FORBIDDEN' });
+      expect(groupService.canShareContentToGroups).not.toHaveBeenCalled();
       expect(mock.from).toHaveBeenCalledTimes(1);
       expect(mock.from).not.toHaveBeenCalledWith('bank_groups');
     });
 
-    it('falls back to the active org when the bank has no organization', async () => {
+    it('refuses a NULL-org bank when an org is active', async () => {
       const existing = {
         id: 'b-1',
         name: 'Bank',
@@ -324,24 +319,14 @@ describe('QuestionBankService', () => {
         organization_id: null,
         visibility: 'group',
       };
-      const linked = { id: 'b-1', name: 'Bank', created_by: ctx.userId, groupIds: ['g-1'] };
       mock.from.mockReturnValueOnce(qb(existing));
-      mock.from.mockReturnValueOnce(qb(undefined));
-      mock.from.mockReturnValueOnce(qb(undefined));
-      mock.from.mockReturnValueOnce(qb(linked));
 
-      const result = await service.update(
-        'b-1',
-        { groupIds: ['g-1'] },
-        { ...ctx, activeOrgId: 'org-B' },
-      );
-
-      expect(result.success).toBe(true);
-      expect(groupService.canShareContentToGroups).toHaveBeenCalledWith(
-        { ...ctx, activeOrgId: 'org-B' },
-        ['g-1'],
-        'org-B',
-      );
+      await expect(service.update('b-1', { groupIds: ['g-1'] }, ctx)).rejects.toMatchObject({
+        name: 'AppError',
+        code: 'FORBIDDEN',
+      });
+      expect(groupService.canShareContentToGroups).not.toHaveBeenCalled();
+      expect(mock.from).toHaveBeenCalledTimes(1);
     });
 
     it('replaces group links when every requested group is taught', async () => {
@@ -387,7 +372,13 @@ describe('QuestionBankService', () => {
     // #1566: the bank follows the same shape rule as a deck and a topic. A group-visible
     // bank cannot drop its last link in place; the unshare is the visibility flip below.
     it('rejects an empty groupIds list on a group bank and keeps the link', async () => {
-      const existing = { id: 'b-1', name: 'Bank', created_by: ctx.userId, visibility: 'group' };
+      const existing = {
+        id: 'b-1',
+        name: 'Bank',
+        created_by: ctx.userId,
+        organization_id: 'org-1',
+        visibility: 'group',
+      };
       mock.from.mockReturnValueOnce(qb(existing)); // existence read
 
       const result = await service.update('b-1', { groupIds: [] }, ctx);
@@ -434,7 +425,13 @@ describe('QuestionBankService', () => {
     });
 
     it('rejects switching a personal bank to group without a list', async () => {
-      const existing = { id: 'b-1', name: 'Bank', created_by: ctx.userId, visibility: 'personal' };
+      const existing = {
+        id: 'b-1',
+        name: 'Bank',
+        created_by: ctx.userId,
+        organization_id: 'org-1',
+        visibility: 'personal',
+      };
       mock.from.mockReturnValueOnce(qb(existing)); // existence read
 
       const result = await service.update('b-1', { visibility: 'group' }, ctx);
@@ -476,6 +473,7 @@ describe('QuestionBankService', () => {
         id: 'b-1',
         name: 'Bank',
         created_by: ctx.userId,
+        organization_id: 'org-1',
         visibility: 'group',
         bank_groups: [{ group_id: 'g-1' }],
       };
@@ -499,6 +497,7 @@ describe('QuestionBankService', () => {
         id: 'b-1',
         name: 'Bank',
         created_by: ctx.userId,
+        organization_id: 'org-1',
         visibility: 'group',
         bank_groups: [{ group_id: 'g-1' }],
       };
@@ -518,6 +517,7 @@ describe('QuestionBankService', () => {
         id: 'b-1',
         name: 'Bank',
         created_by: ctx.userId,
+        organization_id: 'org-1',
         visibility: 'group',
         bank_groups: [{ group_id: 'g-1' }],
       };

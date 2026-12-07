@@ -79,8 +79,8 @@ i przydziela miejsca, ale nie zmienia liczby płatnych miejsc.
   Checkout, a liczba płatnych miejsc zmienia się **dopiero po płatności** — po powrocie
   `GET /api/v1/organization/seats/pools` zwraca `total` = 2.
 - Krok 9: przydzielony członek nadal ma `ai.chat`, a `/me/plan` zwraca `ai_pro` z
-  `max_ai_tokens_per_day` = 300 000 — zmiana liczby płatnych miejsc nie odbiera przydzielonego
-  miejsca.
+  `max_ai_tokens_per_month` = 9 000 000 — zmiana liczby płatnych miejsc nie odbiera
+  przydzielonego miejsca.
 
 ## Out of scope
 

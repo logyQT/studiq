@@ -1,5 +1,6 @@
 import { Permission, scopeCovers, type RequestContext } from '@studiq/authz';
 import { wrapService } from '@studiq/server/lib/observability';
+import { sameOrgId } from '@studiq/server/lib/org-id';
 import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
@@ -299,7 +300,7 @@ export class OrganizationService {
     // itself bypasses RLS, authorization happens here: the caller must hold
     // `org.admin` at organization scope in their active org (the cookie is
     // client-controlled), and the active org must be the one being deleted.
-    if (ctx.activeOrgId !== id) return failure('FORBIDDEN');
+    if (!sameOrgId(ctx.activeOrgId, id)) return failure('FORBIDDEN');
     if (!scopeCovers(ctx.permissionScopes[Permission.ORG_ADMIN], 'organization')) {
       return failure('FORBIDDEN');
     }

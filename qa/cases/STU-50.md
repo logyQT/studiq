@@ -36,7 +36,10 @@ Konto TS.
   The dashboard (`/app`) greeting is „Cześć, Anna.” — the greeting uses all words of the name
   but the last (`hello_greeting`, „Cześć, {name}.”; this walk is older than #1617, when it
   used the first word, which is the same for a two-word name), while the sidebar shows the
-  full name; both show the new name, i.e. it is persisted in `user_metadata.name` rather than cached client-side.
+  full name; both show the new name, i.e. it is persisted in `profiles.full_name` — the name
+  every roster reads, served by `GET /api/v1/me/profile` as `data.fullName` — rather than
+  cached client-side. `PUT /api/v1/auth/profile` writes that column and keeps
+  `user_metadata.name` in step, but the profile row decides the account name.
 - „A” → toast „Imię i nazwisko jest za krótkie.”; the profile `PUT` answers 422 with
   `VALIDATION_NAME_TOO_SHORT` on the `name` field.
 - „Anna123” → toast „Imię i nazwisko zawiera niedozwolone znaki.”; the `PUT` answers 422 with
@@ -64,4 +67,4 @@ The case was written against the legacy manual seed (`test-student@dev.local` / 
   a CI retry on the same tenant starts from the same first-run state as the first attempt.
 - The rename, both rejected values, the sidebar/greeting checks and the reload all go through
   the UI, exactly as the case describes; the API is read afterwards only to confirm
-  `user_metadata.name` and the validation code behind each toast.
+  `profiles.full_name` (`GET /api/v1/me/profile`) and the validation code behind each toast.

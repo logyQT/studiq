@@ -97,7 +97,7 @@ test.describe('@case:MGR-GRP-01 @area:MGR @prio:P1 organization groups CRUD', ()
     // The case's own entry point is the „Grupy” sidebar item; the dashboard
     // settles the active organization first.
     await expect(
-      page.locator('[data-slot="sidebar-header"] [data-sidebar="menu-button"]'),
+      page.locator('[data-slot="sidebar-header"] button[data-sidebar="menu-button"]'),
     ).toContainText(org.name);
     await page.locator('a[href="/manage/groups"]').first().click();
     await expect(page).toHaveURL(/\/manage\/groups$/);

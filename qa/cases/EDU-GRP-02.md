@@ -27,14 +27,17 @@ Expected:
 
 ## Steps
 
-1. Kliknij „Zarządzaj członkami”.
-2. Wybierz osoby w polu „Wybierz osoby…”, zapisz.
+1. Kliknij „Otwórz grupę” w wierszu grupy.
+2. W sekcji „Członkowie” kliknij „Dodaj członków”, zaznacz osoby na liście i kliknij
+   „Dodaj 2 osoby”, a potem zapisz.
 
 ## Expected result
 
 - Dostępni są wyłącznie członkowie tej organizacji.
 - Toast „Skład grupy zaktualizowany”; liczniki w tabeli aktualizują się.
 - Dodany student widzi treści udostępnione tej grupie.
+- Nowa osoba dostaje domyślnie rolę wynikającą z roli organizacyjnej (nauczyciel →
+  Nauczyciel, pozostali → Członek); rolę można zmienić w wierszu przed zapisem.
 
 ## Seed (QA-suite tenant)
 
@@ -56,14 +59,14 @@ bun scripts/qa-tenant.ts EDU-GRP-02 --fresh
 - Mapowanie starych skrótów: T1 → `users.teacher` (rola org `teacher`, tworzy grupę),
   S1 → `users.student` (rola org `member`), T2 → `users.teacher2` (rola org `teacher`),
   M1 → `users.manager`. Invitee 1/2 to kontrola dla „wyłącznie członkowie tej organizacji”:
-  ich e-maile nie mogą pojawić się w polu „Wybierz osoby…”.
+  ich e-maile nie mogą pojawić się na liście dodawania.
 - Klucz tenanta: `tenantKey('qa/cases/EDU-GRP-02.md', 'EDU-GRP-02#<run>', 'qa-shared')` +
   `tenantId`, ten sam schemat co fixture'y e2e. `--fresh` nadaje nowy sufiks przebiegu, więc
   każdy niezależny przebieg dostaje świeżą organizację; identyfikatory są deterministyczne w
   obrębie przebiegu (bez losowych UUID).
 - Grupa „Grupa testowa” jest warunkiem wstępnym z EDU-GRP-01, więc spec tworzy ją jako
   nauczyciel przez `POST /api/v1/organization/groups` i resetuje jej skład do pustego
-  (`PUT .../members`, `members: []`) — krok 2 startuje od stanu „Wybierz osoby…”.
+  (`PUT .../members`, `members: []`) — krok 2 startuje od pustego składu.
 - Treść udostępniona grupie (oczekiwanie 3) to talia utworzona przez nauczyciela z
   `visibility: group` i `groupIds: [<grupa>]`. Udostępniać może tylko nauczyciel grupy, więc
   spec na czas tego zapisu dodaje nauczyciela do składu, a potem znów czyści skład: uczeń

@@ -94,6 +94,13 @@ interface OrgRole {
   isSystem: boolean;
 }
 
+/** The fields the groups list uses to decide which controls a row offers. */
+interface GroupRow {
+  id: string;
+  name: string;
+  manageVia: 'group.manage' | 'group.member.manage' | null;
+}
+
 interface ApiBody<T> {
   success: boolean;
   data?: T;
@@ -342,6 +349,87 @@ test.describe('@case:SEC-04 @area:SEC @prio:P1 cross-organization isolation', ()
       await attemptRoleChange(page, managerA.id, roleB.admin),
       'reverse direction: foreign user + own org role',
     );
+
+    expect(pageErrors, 'uncaught page errors during the walk').toEqual([]);
+  });
+
+  /**
+   * #1759: `canGroup` compared the group's lowercase `organization_id` with
+   * `ctx.activeOrgId` — the `active_org_id` cookie, stored verbatim — as plain
+   * strings. A cookie carrying the uuid in another hex case made every write
+   * answer 403 while the list still offered the controls.
+   *
+   * The cookie is replaced AFTER the app boots on purpose. A page load would let
+   * `useOrgs` see the mismatched `isActive` and auto-switch with the canonical
+   * id, which repairs the state and would make a UI-only walk pass before the
+   * fix. The API calls below keep the defect in view.
+   */
+  test('the list and the group write agree when the active-org cookie carries another hex case', async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+
+    const pageErrors: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+
+    const [orgA, orgB] = TENANT.orgs;
+    const cases = [
+      { org: orgA, other: orgB, role: 'managerA' as const },
+      { org: orgB, other: orgA, role: 'managerB' as const },
+    ];
+
+    for (const { org, other, role } of cases) {
+      await switchUser(page, role, org.id);
+      const { hostname } = new URL(page.url());
+      const upperOrgId = org.id.toUpperCase();
+      expect(upperOrgId, `${org.name}: the seeded uuid carries hex letters`).not.toBe(org.id);
+
+      await page
+        .context()
+        .addCookies([
+          { name: 'active_org_id', value: upperOrgId, domain: hostname, path: '/', httpOnly: true },
+        ]);
+
+      // The default seeded group has no teacher member, so the list omits it.
+      // The creator of a probe group becomes its teacher (the create's own
+      // enrolment), which puts the row on the list.
+      const name = `SEC-04 probe ${role} ${Date.now()}`;
+      const created = await page.request.post('/api/v1/organization/groups', { data: { name } });
+      expect(created.status(), `${org.name}: the create is admitted`).toBe(201);
+      const createdBody = await json<ApiBody<{ id: string; name: string }>>(created);
+      const groupId = asJson<{ id: string }>(createdBody.data).id;
+
+      const list = await page.request.get('/api/v1/organization/groups');
+      expect(list.status(), `${org.name}: the list answers`).toBe(200);
+      const groups = asJson<GroupRow[]>(asJson<ApiBody<GroupRow[]>>(await json(list)).data);
+      const row = groups.find((group) => group.id === groupId);
+      expect(row, `${org.name}: the probe group is listed`).toBeTruthy();
+      expect(row!.manageVia, `${org.name}: the list offers the action the write admits`).toBe(
+        'group.manage',
+      );
+
+      const renamed = await page.request.put(`/api/v1/organization/groups/${groupId}`, {
+        data: { name: `${name} renamed` },
+      });
+      expect(renamed.status(), `${org.name}: the advertised rename is admitted`).toBe(200);
+
+      const ownOrg = await page.request.get(`/api/v1/organization/${upperOrgId}`);
+      expect(
+        ownOrg.status(),
+        `${org.name}: the own org stays readable through a differently spelled URL`,
+      ).toBe(200);
+      const ownBody = await json<ApiBody<{ id: string; name: string }>>(ownOrg);
+      expect(ownBody.data).toMatchObject({ id: org.id, name: org.name });
+
+      const deleted = await page.request.delete(`/api/v1/organization/groups/${groupId}`);
+      expect(deleted.status(), `${org.name}: the advertised delete is admitted`).toBe(200);
+
+      // Changing the case is not an invitation to another organization.
+      const foreignOrg = await page.request.get(`/api/v1/organization/${other.id.toUpperCase()}`);
+      expect([403, 404], `${org.name}: another org is still refused`).toContain(
+        foreignOrg.status(),
+      );
+    }
 
     expect(pageErrors, 'uncaught page errors during the walk').toEqual([]);
   });

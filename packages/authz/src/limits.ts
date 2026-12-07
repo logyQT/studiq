@@ -27,7 +27,7 @@ export const LIMITS = {
   max_questions: { scope: 'user' },
   max_question_banks: { scope: 'user' },
   max_quiz_attempts_per_day: { scope: 'user' },
-  max_ai_tokens_per_day: { scope: 'user' },
+  max_ai_tokens_per_month: { scope: 'user' },
   max_students: { scope: 'org' },
   max_groups: { scope: 'org' },
 } as const satisfies Record<string, { scope: LimitScope }>;

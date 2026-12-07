@@ -1,4 +1,5 @@
 import { safeFetchText } from '@studiq/server/agents/tools/generic/safe-fetch';
+import { capToolOutput } from '@studiq/server/ai/token-budget';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { z } from '@studiq/server/lib/zod';
@@ -36,11 +37,12 @@ export const webfetchTool = tool({
           length: 0,
         };
       }
+      const capped = capToolOutput(res.content);
       return {
-        content: res.content,
+        content: capped.text,
         url: shownUrl,
-        length: res.content.length,
-        truncated: res.truncated,
+        length: capped.text.length,
+        truncated: res.truncated || capped.truncated,
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

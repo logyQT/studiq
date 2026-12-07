@@ -214,7 +214,7 @@ async function prepareOrgContent(
 
   await loginAs(page, tenant, 'manager', { locale: 'pl', waitFor: /\/manage(\/|$)/ });
 
-  const activeOrg = (await getData<MyOrg[]>(page, '/api/v1/me/orgs')).find(
+  const activeOrg = (await getData<{ orgs: MyOrg[] }>(page, '/api/v1/me/orgs')).orgs.find(
     (row) => row.id === org.id,
   );
   expect(activeOrg, 'the manager administers the tenant organization').toBeTruthy();
@@ -268,7 +268,7 @@ test.describe('@case:SEC-03 @area:SEC @prio:P2 no-organization student isolation
       waitFor: /\/app(\/|$)/,
     });
 
-    const orgs = await getData<MyOrg[]>(page, '/api/v1/me/orgs');
+    const orgs = (await getData<{ orgs: MyOrg[] }>(page, '/api/v1/me/orgs')).orgs;
     expect(orgs, 'the case subject belongs to no organization').toEqual([]);
 
     // The prerequisite deck „S3” — created through the student's own session.

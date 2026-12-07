@@ -1,5 +1,7 @@
 # StudiQ
 
+[![Vercel](https://img.shields.io/badge/Vercel-staging-000000?logo=vercel&logoColor=white)](https://studiq-staging.vercel.app) [![Supabase](https://img.shields.io/badge/Supabase-staging-3ECF8E?logo=supabase&logoColor=white)](https://status.supabase.com) [![nightly CI](https://img.shields.io/github/actions/workflow/status/logyQT/studiq/verify.yml?branch=main&event=schedule&label=nightly%20CI)](https://github.com/logyQT/studiq/actions/workflows/verify.yml)
+
 Quiz, flashcard and course-management platform for students, teachers and universities — Next.js 16 + Supabase.
 
 ## Features

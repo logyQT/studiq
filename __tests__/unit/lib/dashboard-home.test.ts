@@ -10,11 +10,13 @@ import {
 import { describe, expect, it } from 'vitest';
 import {
   areaGateState,
+  areaLinks,
   hasAreaAccess,
   MANAGER_AREA_KEYS,
   type PermissionMap,
   resolveDashboardArea,
   resolveLandingArea,
+  shouldAutoSelectFirstOrg,
 } from '@/lib/dashboard-home';
 
 /**
@@ -89,7 +91,7 @@ describe('resolveDashboardArea', () => {
 
   it('never treats a higher scope as a different area', () => {
     // Presence only: an area entry has no resource row, so `own` and
-    // `organization` answer the same question (`SidebarGates.permission`).
+    // `organization` answer the same question (`NavGates.permission`).
     const scopes: PermissionScope[] = ['own', 'group', 'organization'];
     for (const scope of scopes) {
       expect(resolveDashboardArea({ [Permission.ORG_SEAT_MANAGE]: scope })).toBe('/manage');
@@ -191,6 +193,72 @@ describe('hasAreaAccess', () => {
 });
 
 /**
+ * The switcher is the way out of an area the landing did not choose. It must
+ * never offer the area the caller is already in, must offer only a shell whose
+ * identity set the caller holds, and must always leave `/app` reachable.
+ */
+describe('areaLinks', () => {
+  const dual: PermissionMap = {
+    [Permission.ORG_MEMBER_MANAGE]: 'organization',
+    [Permission.GROUP_MANAGE]: 'group',
+  };
+  const managerOnly: PermissionMap = { [Permission.ORG_MEMBER_MANAGE]: 'organization' };
+  const teacherOnly: PermissionMap = { [Permission.GROUP_MANAGE]: 'group' };
+
+  it('offers /edu and /app to a dual-access caller in /manage', () => {
+    expect(areaLinks(dual, '/manage')).toEqual(['/edu', '/app']);
+  });
+
+  it('offers /manage and /app to a dual-access caller in /edu', () => {
+    expect(areaLinks(dual, '/edu')).toEqual(['/manage', '/app']);
+  });
+
+  it('never offers the current area', () => {
+    for (const area of ['/manage', '/edu', '/app'] as const) {
+      expect(areaLinks(dual, area), area).not.toContain(area);
+    }
+  });
+
+  it('offers only /app to a single-area caller inside that area', () => {
+    // No dead links: a manager without a class key gets no `/edu` entry, and a
+    // teacher without an `org.*` key gets no `/manage` entry.
+    expect(areaLinks(managerOnly, '/manage')).toEqual(['/app']);
+    expect(areaLinks(teacherOnly, '/edu')).toEqual(['/app']);
+  });
+
+  it('does not offer /edu to a learner who holds only content reads', () => {
+    // The gate admits a member to `/edu` (the content surfaces live there), but
+    // `/app` is the member's shell and carries the same surfaces: content access
+    // is not shell identity. `hasAreaAccess` would offer `/edu` here.
+    const studentOnly = personalPermissions();
+    expect(hasAreaAccess(studentOnly, '/edu'), 'the gate still admits the area').toBe(true);
+    expect(areaLinks(studentOnly, '/app')).toEqual([]);
+    expect(areaLinks(studentOnly, '/manage')).toEqual(['/app']);
+    for (const area of ['/manage', '/edu', '/app'] as const) {
+      expect(areaLinks(studentOnly, area), area).not.toContain('/edu');
+    }
+  });
+
+  it('offers the one other area from /app to a single-area caller', () => {
+    expect(areaLinks(managerOnly, '/app')).toEqual(['/manage']);
+    expect(areaLinks(teacherOnly, '/app')).toEqual(['/edu']);
+  });
+
+  it('offers nothing beyond /app when there is no permission answer', () => {
+    // No org and an unresolved map: `/app` is home and there is no other area
+    // to offer, so the switcher renders no row at all.
+    expect(areaLinks(undefined, '/app')).toEqual([]);
+    expect(areaLinks({}, '/app')).toEqual([]);
+    expect(areaLinks(undefined, '/manage')).toEqual(['/app']);
+    expect(areaLinks(undefined, '/edu')).toEqual(['/app']);
+  });
+
+  it('keeps the fixed order /manage, /edu, /app', () => {
+    expect(areaLinks(dual, '/app')).toEqual(['/manage', '/edu']);
+  });
+});
+
+/**
  * The gate may render either answer only once all three facts agree: the
  * membership list, an active org pinning the map, and a map that names that org.
  * Each unresolved case is a state the gate must pass through silently — the
@@ -209,6 +277,7 @@ describe('areaGateState', () => {
     orgsError: false,
     orgsCount: 1,
     activeOrgId: orgId,
+    activeScope: 'org' as const,
     autoSelectError: false,
     permissions: {
       isPending: false,
@@ -236,6 +305,7 @@ describe('areaGateState', () => {
         {
           ...base,
           activeOrgId: null,
+          activeScope: 'unset',
           permissions: {
             isPending: false,
             isError: false,
@@ -255,6 +325,7 @@ describe('areaGateState', () => {
         {
           ...base,
           activeOrgId: null,
+          activeScope: 'unset',
           autoSelectError: true,
           permissions: {
             isPending: false,
@@ -339,6 +410,7 @@ describe('areaGateState', () => {
       ...base,
       orgsCount: 0,
       activeOrgId: null,
+      activeScope: 'unset' as const,
       permissions: {
         isPending: false,
         isError: false,
@@ -348,6 +420,24 @@ describe('areaGateState', () => {
     // The personal set holds the content reads, not the `org.*` keys.
     expect(areaGateState(personal, '/manage')).toEqual({ state: 'denied' });
     expect(areaGateState(personal, '/edu')).toEqual({ state: 'allowed' });
+  });
+
+  it('resolves a chosen personal scope instead of pausing the gate', () => {
+    // The caller has memberships but chose personal: this is a destination, not
+    // the wait before the auto-selection.
+    const chosen = {
+      ...base,
+      activeOrgId: null,
+      activeScope: 'personal' as const,
+      permissions: {
+        isPending: false,
+        isError: false,
+        data: { orgId: null, permissions: personalPermissions() },
+      },
+    };
+
+    expect(areaGateState(chosen, '/manage')).toEqual({ state: 'denied' });
+    expect(areaGateState(chosen, '/edu')).toEqual({ state: 'allowed' });
   });
 });
 
@@ -368,6 +458,7 @@ describe('resolveLandingArea', () => {
     orgsFetching: false,
     isSwitching: false,
     activeOrgId: orgId,
+    activeScope: 'org' as const,
     accountType: 'manager',
   };
 
@@ -396,6 +487,7 @@ describe('resolveLandingArea', () => {
       resolveLandingArea({
         ...base,
         activeOrgId: null,
+        activeScope: 'unset',
         permissions: { orgId: null, permissions: personalPermissions() },
       }),
     ).toBeNull();
@@ -438,7 +530,19 @@ describe('resolveLandingArea', () => {
         orgsFetching: false,
         isSwitching: false,
         activeOrgId: null,
+        activeScope: 'unset',
         accountType: 'student',
+        permissions: { orgId: null, permissions: personalPermissions() },
+      }),
+    ).toBe('/app');
+  });
+
+  it('lands a personal-scope member on /app instead of waiting', () => {
+    expect(
+      resolveLandingArea({
+        ...base,
+        activeOrgId: null,
+        activeScope: 'personal',
         permissions: { orgId: null, permissions: personalPermissions() },
       }),
     ).toBe('/app');
@@ -451,6 +555,7 @@ describe('resolveLandingArea', () => {
       orgsFetching: false,
       isSwitching: false,
       activeOrgId: null,
+      activeScope: 'unset' as const,
     };
 
     it('sends a manager to /setup/org before the permission answer exists', () => {
@@ -487,5 +592,33 @@ describe('resolveLandingArea', () => {
         resolveLandingArea({ ...firstRun, accountType: 'manager', orgsFetching: true }),
       ).toBeNull();
     });
+  });
+});
+
+/**
+ * The auto-selection is a first-run behaviour, not a scope override. A chosen
+ * personal scope must survive every render, and the latch/error/loading guards
+ * keep the hook from retrying on its own.
+ */
+describe('shouldAutoSelectFirstOrg', () => {
+  const input = {
+    activeScope: 'unset' as const,
+    orgsCount: 1,
+    activeOrgId: null,
+    orgsLoading: false,
+    autoSelectError: false,
+    attempted: false,
+  };
+
+  it('selects the first org only while the scope is unset', () => {
+    expect(shouldAutoSelectFirstOrg(input)).toBe(true);
+
+    expect(shouldAutoSelectFirstOrg({ ...input, activeScope: 'personal' })).toBe(false);
+    expect(shouldAutoSelectFirstOrg({ ...input, activeScope: 'org' })).toBe(false);
+    expect(shouldAutoSelectFirstOrg({ ...input, orgsLoading: true })).toBe(false);
+    expect(shouldAutoSelectFirstOrg({ ...input, autoSelectError: true })).toBe(false);
+    expect(shouldAutoSelectFirstOrg({ ...input, attempted: true })).toBe(false);
+    expect(shouldAutoSelectFirstOrg({ ...input, orgsCount: 0 })).toBe(false);
+    expect(shouldAutoSelectFirstOrg({ ...input, activeOrgId: 'org-1' })).toBe(false);
   });
 });

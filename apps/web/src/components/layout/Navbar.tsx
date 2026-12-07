@@ -26,36 +26,29 @@ import {
   handleUserMenuTab,
 } from '@/components/layout/user-menu-content';
 import { useAuth } from '@/components/providers/AuthProvider';
+import { useAccountName } from '@/hooks/use-account-name';
 import { useBranding } from '@/hooks/use-branding';
+import { HEADER_IDS, type NavId, pickNav } from '@/lib/nav-manifest';
 import { cn } from '@/lib/utils';
 
 /*
- * Keys and paths mirror `app-sidebar.tsx`, which is the source of truth for the
- * dashboard. This list had drifted: `nav_my_questions` pointed at
- * `/app/my-questions`, a route that does not exist, and the labels disagreed with
- * the sidebar for the same destination ("Moje talie" vs "Fiszki").
+ * The header reads the one nav manifest, so its dashboard links cannot drift
+ * from the sidebar's routes or labels. The persona switch below is kept for C1a
+ * (ADR-0015 §7.1 leaves it to D1).
  */
-const studentLinks: NavLink[] = [
-  { labelKey: 'app_overview', href: '/app', namespace: 'DashboardLayout' },
-  { labelKey: 'app_flashcard_decks', href: '/app/flashcards', namespace: 'DashboardLayout' },
-  { labelKey: 'question_banks', href: '/app/questions', namespace: 'DashboardLayout' },
-  { labelKey: 'stats_data', href: '/app/stats/content', namespace: 'DashboardLayout' },
-];
+const headerLinks = (ids: readonly NavId[]): NavLink[] =>
+  pickNav(ids).map((entry) => ({
+    id: entry.id,
+    labelKey: entry.titleKey,
+    href: entry.route,
+    namespace: 'DashboardLayout',
+  }));
 
-const teacherLinks: NavLink[] = [
-  { labelKey: 'edu_overview', href: '/edu', namespace: 'DashboardLayout' },
-  { labelKey: 'flashcard_decks', href: '/edu/flashcards', namespace: 'DashboardLayout' },
-  { labelKey: 'question_banks', href: '/edu/questions', namespace: 'DashboardLayout' },
-  // UI_HIDDEN: classroom section — stale for org-managed flow
-  // { labelKey: 'nav_classroom', href: '/edu/classroom/members' },
-  { labelKey: 'stats_data', href: '/edu/stats/data', namespace: 'DashboardLayout' },
-];
+const studentLinks: NavLink[] = headerLinks(HEADER_IDS.student);
 
-const adminLinks: NavLink[] = [
-  { labelKey: 'manage_overview', href: '/manage', namespace: 'DashboardLayout' },
-  { labelKey: 'manage_members', href: '/manage/members', namespace: 'DashboardLayout' },
-  { labelKey: 'manage_settings', href: '/manage/settings', namespace: 'DashboardLayout' },
-];
+const teacherLinks: NavLink[] = headerLinks(HEADER_IDS.teacher);
+
+const adminLinks: NavLink[] = headerLinks(HEADER_IDS.admin);
 
 const publicLinks: NavLink[] = [
   { labelKey: 'features', href: '/features' },
@@ -91,6 +84,7 @@ export function Navbar() {
   const tFooter = useTranslations('Footer');
   const tDash = useTranslations('DashboardLayout');
   const { user, isLoading } = useAuth();
+  const accountName = useAccountName();
   const pathname = usePathname();
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -146,11 +140,10 @@ export function Navbar() {
     };
   }, []);
 
-  // `user_metadata` / `app_metadata` are untyped Supabase maps; narrow before use.
+  // `app_metadata` is an untyped Supabase map; narrow before use.
   const rawAccountType: unknown = user?.app_metadata.account_type;
   const accountType = typeof rawAccountType === 'string' ? rawAccountType : undefined;
-  const rawName: unknown = user?.user_metadata.name;
-  const userName = typeof rawName === 'string' ? rawName : undefined;
+  const userName = accountName || undefined;
 
   const navLinks: NavLink[] = (() => {
     switch (accountType) {
@@ -195,7 +188,8 @@ export function Navbar() {
    */
   const pricingHref = pathname.startsWith('/pricing') ? '/pricing' : sectionHref('pricing');
   const mobileItems = user
-    ? allLinks.map(({ labelKey, href, namespace }) => ({
+    ? allLinks.map(({ id, labelKey, href, namespace }) => ({
+        id,
         label: namespace === 'DashboardLayout' ? tDash(labelKey) : t(labelKey),
         href,
       }))

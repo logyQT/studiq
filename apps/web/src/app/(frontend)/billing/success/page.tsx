@@ -8,10 +8,10 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Suspense, useEffect, useState } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
-import type { OrgMembership } from '@/hooks/use-orgs';
 import { apiGet, apiPost } from '@/lib/api';
 import { pollBillingActivation } from '@/lib/billing-success';
 import { activatedPlanLabel } from '@/lib/billing-subscription';
+import { type OrgsPayload, withActiveOrg } from '@/lib/orgs';
 import { invalidateAuthority } from '@/lib/query-cache';
 
 type SuccessState =
@@ -88,8 +88,8 @@ function BillingSuccessContent() {
           await apiPost('/api/v1/me/orgs/switch', { orgId });
           // Match `useOrgs`: flip the cached active flag before the refetch so
           // org-scoped keys re-resolve on this tick, then refresh the list.
-          queryClient.setQueryData<OrgMembership[]>(['orgs'], (previous) =>
-            previous?.map((org) => ({ ...org, isActive: org.id === orgId })),
+          queryClient.setQueryData<OrgsPayload>(['orgs'], (previous) =>
+            withActiveOrg(previous, orgId),
           );
           void queryClient.invalidateQueries({ queryKey: ['orgs'] });
         } catch {

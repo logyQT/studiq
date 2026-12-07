@@ -228,7 +228,7 @@ test.describe('@case:EDU-02 @area:EDU @prio:P2 teacher sidebar', () => {
       // „Grupy” is a real list for this tenant, not an empty shell.
       if (entry.href === '/edu/groups') {
         await expect(
-          page.locator('main').getByText(tenant.group!.name, { exact: true }),
+          page.locator('table tbody tr').getByText(tenant.group!.name, { exact: true }),
           'the tenant’s own group is listed',
         ).toBeVisible();
       }

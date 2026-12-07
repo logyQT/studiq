@@ -40,6 +40,14 @@ import {
 } from '@studiq/server/models/seat.model';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ZodIssue } from 'zod';
+import {
+  AI_WINDOW_ORDER,
+  aiBindingWindow,
+  aiWindowLimit,
+  type AiWindowKind,
+  type AiWindowReading,
+  type AiWindowReadings,
+} from '@studiq/server/lib/limit-windows';
 import { AI_TOKENS_LIMIT_KEY } from '@studiq/server/services/limits';
 import type { Database } from '../types/database';
 
@@ -82,18 +90,17 @@ export interface SeatPoolView {
 }
 
 /**
- * The licence's AI usage for today (#1650), read with the pool list. The pool
- * aggregate is the cost bound: `tokensToday` is what every member's streams
- * charged the pool, whatever the membership churn.
+ * The licence's AI usage for the current billing period (#1721), read with the
+ * pool list. The pool aggregate is the cost bound: each window counts every
+ * member's streams charged to the pool, plus the holds of streams still in
+ * flight, whatever the membership churn. It carries the same meaning as the
+ * chat gate's windows.
  */
-export interface SeatPoolTodayUsage {
-  /** Tokens charged to this pool today (UTC), from the ledger. */
-  tokensToday: number;
-  /**
-   * `paid seats × tier quota`, in tokens per day. A missing quota is 0; `-1`
-   * means the tier is unlimited.
-   */
-  dailyAllowance: number;
+export interface SeatPoolUsage {
+  /** Charged plus open holds, per window. */
+  windows: AiWindowReadings;
+  /** The window with the least remaining; `null` when every window is unlimited. */
+  binding: AiWindowKind | null;
 }
 
 /**
@@ -102,21 +109,44 @@ export interface SeatPoolTodayUsage {
  * tier is held even though no live pool appears for it.
  */
 export interface SeatPoolList {
-  pools: (SeatPoolView & SeatPoolTodayUsage)[];
+  pools: (SeatPoolView & SeatPoolUsage)[];
   heldPlanKeys: string[];
 }
 
 /**
- * The licence's daily token allowance. The paid count is the provider's
- * quantity when it bills fewer seats than the product's `total`; a pending
- * reduction keeps the higher count until its boundary, which is what the org
- * pays. A missing quota is 0, and an unlimited quota stays `-1` rather than
- * becoming a negative product.
+ * The licence's monthly token allowance (#1721). The paid count is the
+ * provider's quantity when it bills fewer seats than the product's `total`; a
+ * pending reduction keeps the higher count until its boundary, which is what
+ * the org pays. A missing quota is 0, and an unlimited quota stays `-1` rather
+ * than becoming a negative product.
  */
-function poolDailyAllowance(total: number, quantity: number, quota: number | undefined): number {
+function poolMonthAllowance(total: number, quantity: number, quota: number | undefined): number {
   if (quota === undefined) return 0;
   if (quota < 0) return -1;
   return Math.min(total, quantity) * quota;
+}
+
+const AI_WINDOW_KIND_SET: ReadonlySet<string> = new Set(AI_WINDOW_ORDER);
+
+function isAiWindowKind(value: string): value is AiWindowKind {
+  return AI_WINDOW_KIND_SET.has(value);
+}
+
+/** One scope's three windows from the used totals the read returned. */
+function windowReadings(
+  monthLimit: number,
+  used: ReadonlyMap<AiWindowKind, number>,
+): AiWindowReadings {
+  const reading = (kind: AiWindowKind): AiWindowReading => ({
+    kind,
+    used: used.get(kind) ?? 0,
+    limit: aiWindowLimit(monthLimit, kind),
+  });
+  return {
+    session: reading('session'),
+    week: reading('week'),
+    month: reading('month'),
+  };
 }
 
 /**
@@ -250,20 +280,30 @@ export class SeatService {
 
     const quotas = await this.readPoolQuotas(live.map((pool) => pool.plan_key));
     if (isFailure(quotas)) return quotas;
-    const charged = await this.readPoolTokensToday(live.map((pool) => pool.id));
-    if (isFailure(charged)) return charged;
+    const used = await this.readActiveWindows(
+      'pool_id',
+      live.map((pool) => pool.id),
+    );
+    if (isFailure(used)) return used;
+    const usedByPool = new Map<string, Map<AiWindowKind, number>>();
+    for (const row of used.data) {
+      const byKind = usedByPool.get(row.scopeId) ?? new Map<AiWindowKind, number>();
+      byKind.set(row.kind, row.used);
+      usedByPool.set(row.scopeId, byKind);
+    }
 
     return success({
       pools: live.map((pool) => {
         const view = poolView(pool, mirrors.data.get(pool.id));
+        const windows = windowReadings(
+          poolMonthAllowance(pool.total, view.quantity, quotas.data.get(pool.plan_key)),
+          usedByPool.get(pool.id) ?? new Map(),
+        );
+        const binding = aiBindingWindow({ member: windows, pool: null });
         return {
           ...view,
-          tokensToday: charged.data.get(pool.id) ?? 0,
-          dailyAllowance: poolDailyAllowance(
-            pool.total,
-            view.quantity,
-            quotas.data.get(pool.plan_key),
-          ),
+          windows,
+          binding: binding?.window ?? null,
         };
       }),
       heldPlanKeys: dbRows(held).map((row) => row.plan_key),
@@ -294,26 +334,75 @@ export class SeatService {
   }
 
   /**
-   * Today's charged tokens per pool, read on the service client: the ledger has
-   * no client grant, and the seats page still needs the aggregate.
+   * Charged and held tokens per active window of one scope column, read on the
+   * service client: the windows and the holds have no client grant, and the
+   * seats page still needs the aggregate. Two reads — the active windows, then
+   * the open holds of those windows — so the card and the chat gate agree while
+   * a stream is in flight (#1712, #1721).
    */
-  private async readPoolTokensToday(
-    poolIds: readonly string[],
-  ): Promise<ServiceResult<Map<string, number>>> {
-    const byPool = new Map<string, number>();
-    if (poolIds.length === 0) return success(byPool);
+  private async readActiveWindows(
+    column: 'pool_id' | 'user_id',
+    ids: readonly string[],
+    kind?: AiWindowKind,
+  ): Promise<ServiceResult<{ scopeId: string; kind: AiWindowKind; used: number }[]>> {
+    if (ids.length === 0) return success([]);
 
-    const today = new Date().toISOString().slice(0, 10);
     const supabase = this.serviceClient();
-    const { data, error } = await supabase
-      .from('seat_pool_daily_activity')
-      .select('pool_id, tokens')
-      .in('pool_id', poolIds)
-      .eq('date', today);
+    const now = new Date().toISOString();
+    let query = supabase
+      .from('ai_usage_windows')
+      .select('id, pool_id, user_id, kind, used')
+      .in(column, [...ids]);
+    if (kind) query = query.eq('kind', kind);
+    const { data, error } = await query.lte('anchor_start', now).gt('anchor_end', now);
 
     if (error) return toDbFailure(error);
-    for (const row of dbRows(data)) byPool.set(row.pool_id, row.tokens);
-    return success(byPool);
+
+    const windows: {
+      id: string;
+      scopeId: string | null;
+      kind: AiWindowKind;
+      used: number;
+    }[] = [];
+    for (const row of dbRows(data)) {
+      if (!isAiWindowKind(row.kind)) continue;
+      windows.push({
+        id: row.id,
+        scopeId: row.pool_id ?? row.user_id,
+        kind: row.kind,
+        used: row.used,
+      });
+    }
+
+    const usedByWindow = new Map<string, number>();
+    for (const window of windows) usedByWindow.set(window.id, window.used);
+
+    if (windows.length > 0) {
+      const { data: holds, error: holdsError } = await supabase
+        .from('ai_token_reservation_windows')
+        .select('window_id, reserved')
+        .in(
+          'window_id',
+          windows.map((window) => window.id),
+        )
+        .gt('expires_at', now);
+
+      if (holdsError) return toDbFailure(holdsError);
+      for (const hold of dbRows(holds)) {
+        usedByWindow.set(hold.window_id, (usedByWindow.get(hold.window_id) ?? 0) + hold.reserved);
+      }
+    }
+
+    const result: { scopeId: string; kind: AiWindowKind; used: number }[] = [];
+    for (const window of windows) {
+      if (!window.scopeId) continue;
+      result.push({
+        scopeId: window.scopeId,
+        kind: window.kind,
+        used: usedByWindow.get(window.id) ?? 0,
+      });
+    }
+    return success(result);
   }
 
   async addPool(ctx: RequestContext, input: CreatePoolInput): Promise<ServiceResult<SeatPoolView>> {
@@ -1117,11 +1206,9 @@ export class SeatService {
         userFullName: string | null;
         /** Nullable column (`DEFAULT now()`): an assignment can lack it. */
         assignedAt: string | null;
-        /** The member's AI tokens today, from `user_daily_activity`. */
-        tokensToday: number;
-        /** The member's AI tokens this calendar month (UTC). */
-        tokensThisMonth: number;
-        /** The seat plan's own daily token quota; `null` when it defines none. */
+        /** The member's AI tokens this billing period, charged plus open holds. */
+        tokensThisPeriod: number;
+        /** The seat plan's own monthly token quota; `null` when it defines none. */
         quota: number | null;
       }[]
     >
@@ -1144,10 +1231,15 @@ export class SeatService {
     if (error) return toDbFailure(error);
 
     const rows = dbRows(data);
-    // The roster is one authenticated read: `user_daily_activity` already
-    // allows the same-org read, so the columns need no RPC and no policy.
-    const usage = await this.aiTokenUsage(rows.map((row) => row.user_id));
+    // The windows and the holds have no client grant, so the roster's usage read
+    // runs on the service client, scoped to the members of this organization.
+    const usage = await this.readActiveWindows(
+      'user_id',
+      rows.map((row) => row.user_id),
+      'month',
+    );
     if (isFailure(usage)) return usage;
+    const usedByMember = new Map(usage.data.map((row) => [row.scopeId, row.used]));
 
     return success(
       rows.map((a) => {
@@ -1168,45 +1260,11 @@ export class SeatService {
           userEmail: profile?.email ?? '',
           userFullName: profile?.full_name ?? null,
           assignedAt: a.assigned_at,
-          tokensToday: usage.data.get(a.user_id)?.today ?? 0,
-          tokensThisMonth: usage.data.get(a.user_id)?.month ?? 0,
+          tokensThisPeriod: usedByMember.get(a.user_id) ?? 0,
           quota: quota?.limit_value ?? null,
         };
       }),
     );
-  }
-
-  /**
-   * AI tokens per assigned member for today and for the current month, summed
-   * from the daily rows. A member with no row has spent nothing.
-   */
-  private async aiTokenUsage(
-    userIds: readonly string[],
-  ): Promise<ServiceResult<Map<string, { today: number; month: number }>>> {
-    const byUser = new Map<string, { today: number; month: number }>();
-    if (userIds.length === 0) return success(byUser);
-
-    const today = new Date().toISOString().slice(0, 10);
-    const monthStart = `${today.slice(0, 7)}-01`;
-
-    const supabase = await this.clientFactory();
-    const { data, error } = await supabase
-      .from('user_daily_activity')
-      .select('user_id, date, ai_input_tokens, ai_output_tokens')
-      .in('user_id', userIds)
-      .gte('date', monthStart);
-
-    if (error) return toDbFailure(error);
-
-    for (const row of dbRows(data)) {
-      const total = row.ai_input_tokens + row.ai_output_tokens;
-      const entry = byUser.get(row.user_id) ?? { today: 0, month: 0 };
-      entry.month += total;
-      if (row.date === today) entry.today = total;
-      byUser.set(row.user_id, entry);
-    }
-
-    return success(byUser);
   }
 
   async assignSeat(

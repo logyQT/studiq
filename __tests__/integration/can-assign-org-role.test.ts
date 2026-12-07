@@ -179,6 +179,7 @@ describe('can_assign_org_role — §4.4 grant-only-what-you-hold (phase 5b)', ()
       email,
       password: PASSWORD,
       email_confirm: true,
+      app_metadata: { account_type: accountType },
       user_metadata: { name: label, account_type: accountType },
     });
     if (error) throw new Error(`createUser ${label} failed: ${error.message}`);

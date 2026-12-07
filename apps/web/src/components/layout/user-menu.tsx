@@ -27,6 +27,7 @@ import {
 } from '@/components/layout/user-menu-content';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { LanguageSwitcherPanel } from '@/components/shared/language-switcher/language-switcher-panel';
+import { useAccountName } from '@/hooks/use-account-name';
 import { OPEN_NOTIFICATIONS_EVENT } from '@/lib/notifications';
 import { OPEN_SHORTCUTS_EVENT } from '@/lib/shortcuts';
 import { cn } from '@/lib/utils';
@@ -40,6 +41,7 @@ export function UserMenu({ className }: UserMenuProps) {
   const { isMobile } = useSidebar();
   const t = useTranslations('DashboardLayout');
   const tl = useTranslations('LanguageSwitcher');
+  const userName = useAccountName('User');
   const [drawerView, setDrawerView] = useState<'menu' | 'language'>('menu');
   const [open, setOpen] = useState(false);
   // Selecting the notifications or shortcuts entry opens a layer (the header bell
@@ -76,11 +78,6 @@ export function UserMenu({ className }: UserMenuProps) {
       </SidebarMenu>
     );
   }
-
-  // `user_metadata` is an untyped Supabase map; `name` must be narrowed.
-  const rawName: unknown = user.user_metadata.name;
-  const storedName = typeof rawName === 'string' ? rawName : '';
-  const userName = storedName || user.email?.split('@')[0] || 'User';
 
   const triggerContent = (
     <>

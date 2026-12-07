@@ -118,10 +118,10 @@ test.describe('ONB-02 — teacher creates a class without invitations', () => {
     const orgsResponse = await page.request.get('/api/v1/me/orgs');
     expect(orgsResponse.ok(), 'GET /api/v1/me/orgs').toBe(true);
     const orgsBody = await json<{
-      data?: Array<{ id: string; name: string; orgRoleName: string; isActive: boolean }>;
+      data?: { orgs?: Array<{ id: string; name: string; orgRoleName: string; isActive: boolean }> };
     }>(orgsResponse);
-    expect(orgsBody.data).toHaveLength(1);
-    expect(orgsBody.data?.[0]).toMatchObject({
+    expect(orgsBody.data?.orgs).toHaveLength(1);
+    expect(orgsBody.data?.orgs?.[0]).toMatchObject({
       id: orgId,
       name: ORG_NAME,
       orgRoleName: 'admin',

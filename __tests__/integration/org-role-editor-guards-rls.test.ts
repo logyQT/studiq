@@ -156,6 +156,7 @@ describe('role-editor guards at RLS (2b-8)', () => {
       email,
       password: PASSWORD,
       email_confirm: true,
+      app_metadata: { account_type: 'manager' },
       user_metadata: { name: email.split('@')[0], account_type: 'manager' },
     });
     if (error) throw new Error(`createUser ${email} failed: ${error.message}`);

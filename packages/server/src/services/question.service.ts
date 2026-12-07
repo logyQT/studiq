@@ -2,6 +2,7 @@ import type { RequestContext } from '@studiq/authz';
 import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
 import { recordExposure } from '@studiq/server/lib/exposure-ledger';
 import { wrapService } from '@studiq/server/lib/observability';
+import { sameOrgId } from '@studiq/server/lib/org-id';
 import { applyAccessFilter } from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
 import {
@@ -402,7 +403,7 @@ export class QuestionService {
     if (!question) return failure('NOT_FOUND');
     // A question of another org is indistinguishable from a missing one (ADR-0015 §7.1);
     // a personal question (organization_id NULL) stays reachable for its author.
-    if (question.organization_id && question.organization_id !== ctx.activeOrgId) {
+    if (question.organization_id && !sameOrgId(question.organization_id, ctx.activeOrgId)) {
       return failure('NOT_FOUND');
     }
     if (!canReadQuestionKey(ctx, question)) return failure('FORBIDDEN');
@@ -523,9 +524,11 @@ export class QuestionService {
       .neq('status', 'deleted');
 
     // questions.organization_id is nullable (personal questions). Mirror `accessibleFilter`'s
-    // `own` scope: apply the tenant filter only while an org is active. A bare
-    // .eq('organization_id', null) serialises to `eq.null` → 22P02 → 500 (#148).
+    // `own` scope: apply the tenant filter only while an org is active, otherwise stay in the
+    // caller's NULL-org rows. A bare .eq('organization_id', null) serialises to `eq.null` →
+    // 22P02 → 500 (#148).
     if (ctx.activeOrgId) updateQuery = updateQuery.eq('organization_id', ctx.activeOrgId);
+    else updateQuery = updateQuery.is('organization_id', null);
 
     // `select('id')` for the same reason as `create`: a bare `select()` is `*` (#1173).
     const { data: question, error: qError } = await updateQuery.select('id').single();
@@ -602,7 +605,10 @@ export class QuestionService {
       .maybeSingle();
     if (error) return toDbFailure(error);
     // A question of another organisation is indistinguishable from a missing one (ADR-0015 §7.1).
-    if (!source || (source.organization_id && source.organization_id !== ctx.activeOrgId)) {
+    if (
+      !source ||
+      (source.organization_id && !sameOrgId(source.organization_id, ctx.activeOrgId))
+    ) {
       return failure('NOT_FOUND');
     }
     if (!canReadQuestionKey(ctx, source)) return failure('FORBIDDEN');
@@ -667,14 +673,19 @@ export class QuestionService {
   async delete(id: string, ctx: RequestContext): Promise<ServiceResult<void>> {
     const supabase = await this.clientFactory();
 
-    const { data, error } = await supabase
+    let deleteQuery = supabase
       .from('questions')
       .update({ status: 'deleted' })
       .eq('id', id)
       .eq('created_by', ctx.userId)
-      .neq('status', 'deleted')
-      .select('id')
-      .single();
+      .neq('status', 'deleted');
+
+    // Mirror `accessibleFilter`'s `own` scope like the update sibling: a personal delete
+    // stays in the caller's NULL-org rows, so an org question is refused there (#1711).
+    if (ctx.activeOrgId) deleteQuery = deleteQuery.eq('organization_id', ctx.activeOrgId);
+    else deleteQuery = deleteQuery.is('organization_id', null);
+
+    const { data, error } = await deleteQuery.select('id').single();
 
     if (error && error.code !== 'PGRST116') return toDbFailure(error);
     if (!data || (Array.isArray(data) && data.length === 0)) return failure('FORBIDDEN');
@@ -710,6 +721,7 @@ export class QuestionService {
       .eq('created_by', ctx.userId)
       .neq('status', 'deleted');
     if (ctx.activeOrgId) query = query.eq('organization_id', ctx.activeOrgId);
+    else query = query.is('organization_id', null);
 
     const { data, error } = await query.maybeSingle();
     if (error) return toDbFailure(error);

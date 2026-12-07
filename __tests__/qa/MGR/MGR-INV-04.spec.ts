@@ -187,7 +187,7 @@ async function getData<T>(page: Page, path: string): Promise<T> {
 }
 
 function memberships(page: Page) {
-  return getData<OrgMembership[]>(page, '/api/v1/me/orgs');
+  return getData<{ orgs: OrgMembership[] }>(page, '/api/v1/me/orgs').then((body) => body.orgs);
 }
 
 /** Wait for `useOrgs` to settle the server-side `active_org_id` cookie on this org. */

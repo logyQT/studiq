@@ -23,6 +23,8 @@ export const APP_ERRORS = {
   EXPOSURE_ACK_REQUIRED: { code: 'ERROR_EXPOSURE_ACK_REQUIRED', status: 409 },
   PAYLOAD_TOO_LARGE: { code: 'ERROR_PAYLOAD_TOO_LARGE', status: 413 },
   UNPROCESSABLE_ENTITY: { code: 'ERROR_UNPROCESSABLE_ENTITY', status: 422 },
+  /** The prompt is larger than the 32 768 cap or than the remaining daily budget (#1712). */
+  AI_REQUEST_TOO_LARGE: { code: 'ERROR_AI_REQUEST_TOO_LARGE', status: 422 },
   /** A retired or deleted question was offered to a new assessment binding (#1171, #1185). */
   QUESTION_NOT_OPEN: { code: 'ERROR_QUESTION_NOT_OPEN', status: 422 },
   RATE_LIMITED: { code: 'ERROR_RATE_LIMITED', status: 429 },
@@ -44,11 +46,18 @@ export function isAppError(error: unknown): error is AppError {
 
 export class AppError extends Error {
   readonly code: AppErrorCode;
+  /**
+   * A machine-readable reason the client renders instead of the generic copy.
+   * `USAGE_LIMIT_EXCEEDED` carries `{ scope, window }` (#1721); it is a response
+   * field, never an input, so a client cannot forge it.
+   */
+  readonly detail: Record<string, unknown> | undefined;
 
-  constructor(code: AppErrorCode) {
+  constructor(code: AppErrorCode, detail?: Record<string, unknown>) {
     super(APP_ERRORS[code].code);
     this.name = 'AppError';
     this.code = code;
+    this.detail = detail;
   }
 
   get statusCode(): number {

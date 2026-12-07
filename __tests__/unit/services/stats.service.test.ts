@@ -344,7 +344,7 @@ describe('StatsService', () => {
         // Closed-only practice: the denominator is unchanged (#619).
         .mockReturnValueOnce(qb([...gradableRows('a-1', 10), ...gradableRows('a-2', 10)]))
         .mockReturnValueOnce(qb(practice)) // flashcard_practice
-        .mockReturnValueOnce(qb([{ id: 'q-1' }])) // questions
+        .mockReturnValueOnce(qb([], null, 1)) // questions
         .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
         .mockReturnValueOnce(qb([], null, 0)) // flashcards
         .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
@@ -793,7 +793,7 @@ describe('StatsService', () => {
       const orgCtx: RequestContext = { ...ctx, activeOrgId: 'org-1' };
       const attemptsBuilder = qb([]);
       const practiceBuilder = qb([]);
-      const questionsBuilder = qb([{ id: 'q-1' }]);
+      const questionsBuilder = qb([], null, 1);
       const decksBuilder = qb([], null, 0);
       const flashcardsBuilder = qb([], null, 0);
       const reviewStateBuilder = qb([], null, 0);
@@ -813,6 +813,35 @@ describe('StatsService', () => {
       expect(attemptsBuilder.eq).not.toHaveBeenCalledWith('organization_id', 'org-1');
       expect(practiceBuilder.eq).not.toHaveBeenCalledWith('organization_id', 'org-1');
       expect(reviewStateBuilder.eq).not.toHaveBeenCalledWith('organization_id', 'org-1');
+      expect(reviewStateBuilder.is).not.toHaveBeenCalled();
+    });
+
+    it('counts only the personal content when no org is active (#1785)', async () => {
+      const attemptsBuilder = qb([]);
+      const practiceBuilder = qb([]);
+      const questionsBuilder = qb([], null, 1);
+      const decksBuilder = qb([], null, 1);
+      const flashcardsBuilder = qb([], null, 2);
+      const reviewStateBuilder = qb([], null, 1);
+      mock.from.mockReturnValueOnce(attemptsBuilder);
+      mock.from.mockReturnValueOnce(practiceBuilder);
+      mock.from.mockReturnValueOnce(questionsBuilder);
+      mock.from.mockReturnValueOnce(decksBuilder);
+      mock.from.mockReturnValueOnce(flashcardsBuilder);
+      mock.from.mockReturnValueOnce(reviewStateBuilder);
+
+      const result = await service.getStudentStats(ctx);
+
+      expect(result.success).toBe(true);
+      expect(questionsBuilder.is).toHaveBeenCalledWith('organization_id', null);
+      expect(decksBuilder.is).toHaveBeenCalledWith('organization_id', null);
+      expect(flashcardsBuilder.is).toHaveBeenCalledWith('organization_id', null);
+      expect(reviewStateBuilder.is).toHaveBeenCalledWith('flashcards.organization_id', null);
+      expect(reviewStateBuilder.eq).toHaveBeenCalledWith('flashcards.created_by', ctx.userId);
+      expect(expectSuccess(result).totalQuestionsCreated).toBe(1);
+      expect(expectSuccess(result).totalDecks).toBe(1);
+      expect(expectSuccess(result).totalFlashcards).toBe(2);
+      expect(expectSuccess(result).dueToday).toBe(1);
     });
   });
 
@@ -1213,6 +1242,159 @@ describe('StatsService', () => {
       const result = await service.getTeacherQuizStats(orgCtx);
 
       expect(result.success).toBe(false);
+    });
+
+    it('reads the attempts in bounded id chunks on a large organization (#1780)', async () => {
+      // 1,155 learners is about 52 KB of UUIDs: one `.in()` filter exceeded the
+      // request URL limit and the endpoint answered 431/500.
+      const studentIds = Array.from({ length: 1_155 }, (_, i) => `s-${i}`);
+      const builders = Array.from({ length: 12 }, () => qb([]));
+      const chunkSizes: number[] = [];
+      for (const builder of builders) {
+        builder.in.mockImplementation((_column: string, ids: string[]) => {
+          chunkSizes.push(ids.length);
+          return builder;
+        });
+      }
+      const members = studentIds.map((user_id) => ({ user_id }));
+      // The roster is paged too: a second page is what reaches the last 155 (#1786).
+      mock.from.mockReturnValueOnce(qb(members.slice(0, 1_000)));
+      mock.from.mockReturnValueOnce(qb(members.slice(1_000)));
+      for (const builder of builders) mock.from.mockReturnValueOnce(builder);
+
+      const result = await service.getTeacherQuizStats(orgCtx);
+
+      expect(result.success).toBe(true);
+      expect(chunkSizes).toHaveLength(12);
+      expect(Math.max(...chunkSizes)).toBeLessThanOrEqual(100);
+      expect(chunkSizes.reduce((sum, size) => sum + size, 0)).toBe(1_155);
+    });
+
+    it('reads every attempts page, not just the first (#1780)', async () => {
+      const attempt = {
+        score: 1,
+        total_questions: 2,
+        total_points: null,
+        started_at: '2024-01-01',
+        completed_at: '2024-01-01T10:00:00Z',
+        config: { title: 'Quiz A' },
+        assignment_id: null,
+      };
+      const pageOne = Array.from({ length: 1_000 }, (_, index) => ({
+        ...attempt,
+        id: `a-${index}`,
+      }));
+      const pageTwo = [{ ...attempt, id: 'a-1000' }];
+      const firstPageBuilder = qb(pageOne);
+      const secondPageBuilder = qb(pageTwo);
+
+      mock.from.mockReturnValueOnce(qb([{ user_id: 's-1' }]));
+      mock.from.mockReturnValueOnce(firstPageBuilder);
+      mock.from.mockReturnValueOnce(secondPageBuilder);
+
+      const result = await service.getTeacherQuizStats(orgCtx);
+
+      expect(result.success).toBe(true);
+      expect(firstPageBuilder.range).toHaveBeenCalledWith(0, 999);
+      // The second page starts after the first: an offset of 0 would re-read it.
+      expect(secondPageBuilder.range).toHaveBeenCalledWith(1_000, 1_999);
+      // 1,000 attempts on page one + 1 on page two.
+      expect(expectSuccess(result)).toEqual([
+        {
+          id: 'Quiz A',
+          title: 'Quiz A',
+          totalAttempts: 1_001,
+          avgScore: 50,
+          avgCompletionRate: 100,
+        },
+      ]);
+    });
+
+    it('reaches the learners on the second roster page, not just the first 1,000 (#1786)', async () => {
+      // PostgREST answers at most 1,000 `org_members` rows, so a class of 1,155
+      // answered only 1,000 of them and every total under-reported.
+      const studentIds = Array.from({ length: 1_155 }, (_, i) => `s-${i}`);
+      const members = studentIds.map((user_id) => ({ user_id }));
+      const memberPageOne = qb(members.slice(0, 1_000));
+      const memberPageTwo = qb(members.slice(1_000));
+      const attempt = {
+        score: 1,
+        total_questions: 2,
+        total_points: null,
+        started_at: '2024-01-01',
+        completed_at: '2024-01-01T10:00:00Z',
+        config: { title: 'Page two quiz' },
+        assignment_id: null,
+      };
+      // The last chunk holds s-1100…s-1154: learners that only arrive on page two.
+      const attemptBuilders = Array.from({ length: 12 }, (_, index) =>
+        qb(index === 11 ? [{ ...attempt, id: 'a-page-two' }] : []),
+      );
+      const askedIds: string[] = [];
+      for (const builder of attemptBuilders) {
+        builder.in.mockImplementation((column: string, ids: string[]) => {
+          if (column === 'user_id') askedIds.push(...ids);
+          return builder;
+        });
+      }
+
+      mock.from.mockReturnValueOnce(memberPageOne);
+      mock.from.mockReturnValueOnce(memberPageTwo);
+      for (const builder of attemptBuilders) mock.from.mockReturnValueOnce(builder);
+
+      const result = await service.getTeacherQuizStats(orgCtx);
+
+      expect(memberPageOne.range).toHaveBeenCalledWith(0, 999);
+      expect(memberPageTwo.range).toHaveBeenCalledWith(1_000, 1_999);
+      // `joined_at` is not unique, so `user_id` makes the order total: a page
+      // boundary can neither repeat nor skip a learner.
+      expect(memberPageOne.order.mock.calls).toEqual([
+        ['joined_at', { ascending: false }],
+        ['user_id', { ascending: true }],
+      ]);
+      // Every learner reaches the attempts read, not the first page alone.
+      expect(askedIds.toSorted()).toEqual(studentIds.toSorted());
+      expect(result.success).toBe(true);
+      // A learner that only exists on page two still lands in the aggregate.
+      expect(expectSuccess(result)).toEqual([
+        {
+          id: 'Page two quiz',
+          title: 'Page two quiz',
+          totalAttempts: 1,
+          avgScore: 50,
+          avgCompletionRate: 100,
+        },
+      ]);
+    });
+
+    it('ends the roster read on a short page instead of asking for another (#1786)', async () => {
+      const studentIds = Array.from({ length: 1_155 }, (_, i) => `s-${i}`);
+      const members = studentIds.map((user_id) => ({ user_id }));
+      mock.from.mockReturnValueOnce(qb(members.slice(0, 1_000)));
+      mock.from.mockReturnValueOnce(qb(members.slice(1_000)));
+      mock.from.mockReturnValue(qb([])); // the attempts chunks
+
+      const result = await service.getTeacherQuizStats(orgCtx);
+
+      expect(result.success).toBe(true);
+      // A full page continues the read; the short page after it ends it.
+      expect(mock.from.mock.calls.filter(([table]) => table === 'org_members')).toHaveLength(2);
+    });
+
+    it('fails the request when the second roster page answers an error (#1786)', async () => {
+      const studentIds = Array.from({ length: 1_155 }, (_, i) => `s-${i}`);
+      const members = studentIds.map((user_id) => ({ user_id }));
+      mock.from.mockReturnValueOnce(qb(members.slice(0, 1_000)));
+      mock.from.mockReturnValueOnce(qb(null, { message: 'boom', code: 'XX000' }));
+      // Reached only if the failed page is mistaken for the end of the roster.
+      mock.from.mockReturnValue(qb([]));
+
+      const result = await service.getTeacherQuizStats(orgCtx);
+
+      // Page one alone would under-report the class, so the failure stands.
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('INTERNAL_SERVER');
+      expect(mock.from).not.toHaveBeenCalledWith('quiz_attempts');
     });
   });
 });

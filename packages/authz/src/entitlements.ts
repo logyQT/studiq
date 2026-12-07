@@ -35,7 +35,7 @@ export const ENTITLEMENTS = {
     scope: 'personal',
     seatEligible: true,
     personalPortable: true,
-    quota: 'max_ai_tokens_per_day',
+    quota: 'max_ai_tokens_per_month',
   },
   flashcards: {
     category: 'baseline',
@@ -146,6 +146,10 @@ export interface ResolvedEntitlements {
     /** Surface keys removed by a kill-switched or missing flag row (fails closed). */
     flagsOff: EntitlementKey[];
   };
-  /** Union descriptor, not a single key (ADR-0015 §6.1). */
-  plan: { primary: string; sources: PlanSource[] };
+  /**
+   * Union descriptor, not a single key (ADR-0015 §6.1). `primary` is null when
+   * no layer supplies a plan: an untyped account holds no personal plan
+   * (ADR-0016 §4.4), and it is not coerced to a plan key it never bought.
+   */
+  plan: { primary: string | null; sources: PlanSource[] };
 }

@@ -265,6 +265,9 @@ describe('Teacher stats roster (#460)', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ wasCorrect: true }),
       },
+      // The deck lives in the teacher's org, so the log runs in the org scope;
+      // the personal scope accepts only the caller's NULL-org cards (#1785).
+      { active_org_id: teacher.orgId! },
     );
     const response = await logPractice(request, { params });
     expect(response.status).toBe(201);
