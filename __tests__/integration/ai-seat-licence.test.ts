@@ -74,6 +74,7 @@ describe('AI seat licence resolution (#1511)', () => {
       email,
       password: PASSWORD,
       email_confirm: true,
+      app_metadata: { account_type: 'student' },
       user_metadata: { name: email.split('@')[0], account_type: 'student' },
     });
     if (error) throw new Error(`createUser failed: ${error.message}`);

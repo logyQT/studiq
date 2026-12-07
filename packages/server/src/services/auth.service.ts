@@ -81,7 +81,7 @@ export class AuthService {
     // Only present on the invite flow, so a plain registration stays identical.
     if (inviteToken) metadata.invite_token = inviteToken;
 
-    const { error } = await supabase.auth.signUp({
+    const { data: signUpData, error } = await supabase.auth.signUp({
       email: data.email,
       password: data.password,
       options: {
@@ -97,6 +97,27 @@ export class AuthService {
       if (isExistingEmail(error)) return success(undefined);
 
       return failure('INTERNAL_SERVER');
+    }
+
+    // The trigger no longer trusts the client-supplied user metadata
+    // (ADR-0016 §4.5), so the persona this route validated is written through
+    // the service role and the trigger types the row from the claim. Only a
+    // genuinely new account is written: GoTrue answers an existing address with
+    // an empty identities list to prevent account enumeration.
+    const created = signUpData.user;
+    if (created && (created.identities?.length ?? 0) > 0) {
+      const { error: typeError } = await this.createAdminClient().auth.admin.updateUserById(
+        created.id,
+        { app_metadata: { account_type: data.accountType } },
+      );
+
+      if (typeError) {
+        warn('auth.register: account-type write failed', {
+          'user.id': created.id,
+          'error.code': typeError.code ?? 'unknown',
+        });
+        return failure('INTERNAL_SERVER');
+      }
     }
 
     return success(undefined);

@@ -1677,7 +1677,7 @@ export type Database = {
       };
       profiles: {
         Row: {
-          account_type: Database['public']['Enums']['account_type'];
+          account_type: Database['public']['Enums']['account_type'] | null;
           created_at: string | null;
           deleted_at: string | null;
           email: string;
@@ -1685,10 +1685,11 @@ export type Database = {
           id: string;
           personal_plan_key: string | null;
           purge_at: string | null;
+          setup_completed_at: string | null;
         };
         ComputedFields: never;
         Insert: {
-          account_type?: Database['public']['Enums']['account_type'];
+          account_type?: Database['public']['Enums']['account_type'] | null;
           created_at?: string | null;
           deleted_at?: string | null;
           email: string;
@@ -1696,9 +1697,10 @@ export type Database = {
           id: string;
           personal_plan_key?: string | null;
           purge_at?: string | null;
+          setup_completed_at?: string | null;
         };
         Update: {
-          account_type?: Database['public']['Enums']['account_type'];
+          account_type?: Database['public']['Enums']['account_type'] | null;
           created_at?: string | null;
           deleted_at?: string | null;
           email?: string;
@@ -1706,6 +1708,7 @@ export type Database = {
           id?: string;
           personal_plan_key?: string | null;
           purge_at?: string | null;
+          setup_completed_at?: string | null;
         };
         Relationships: [
           {

@@ -60,6 +60,7 @@ async function createUser(
     email,
     password: PASSWORD,
     email_confirm: true,
+    app_metadata: { account_type: 'student' },
     user_metadata: { name, account_type: 'student' },
   });
   if (error) throw new Error(`createUser failed: ${error.message}`);

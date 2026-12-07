@@ -131,7 +131,8 @@ export interface ChatMessage {
 }
 
 export interface UsageInfo {
-  plan: string;
+  /** The effective primary plan, or `null` when the caller holds none. */
+  plan: string | null;
   /** The limit this reading is about; the copy is selected by this key. */
   limitKey: string;
   /** The window that bounds this caller first, or `null` when all are unlimited. */
