@@ -14,7 +14,7 @@ import {
   Progress,
 } from '@studiq/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Brain, Loader2 } from 'lucide-react';
+import { ArrowLeft, Brain, Loader2, Undo2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -25,6 +25,7 @@ import { KeyboardShortcutsPanel } from '@/components/shared/keyboard-shortcuts-p
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
 import { withMissedCard } from '@/lib/missed-cards';
 import { serialRunner } from '@/lib/review-flush';
+import { canUndoRating, type PendingRating, splitPending } from '@/lib/review-undo';
 import { ApiError, apiGet, apiPost, apiPut } from '@/lib/api';
 import { applyCramAction, cramActionForRating } from '@/lib/cram-queue';
 import { formatDate, formatDateTime } from '@/lib/datetime';
@@ -101,6 +102,18 @@ function getCardStateInfo(
 
   return { label: t('card_state_new'), labelKey: 'card_state_new', isLeech: false };
 }
+
+/** What an undo puts back. `seq` is null in cram, which sends nothing. */
+interface UndoStep {
+  seq: number | null;
+  card: Flashcard;
+  wasCorrect: boolean;
+  cramQueue: Flashcard[];
+  missedCards: Flashcard[];
+}
+
+const UNDO_TOAST_ID = 'undo-rating';
+const PRACTICE_BATCH_URL = '/api/v1/flashcards/batch/practice';
 
 const BATCH_SIZE = 20;
 const REFILL_THRESHOLD = 5;
@@ -224,7 +237,6 @@ export default function SessionClient(props: SessionClientProps) {
   /** The student is cramming the cards this review session got wrong (#1350). */
   const [crammingMissed, setCrammingMissed] = useState(false);
   const isCram = isCramRoute || crammingMissed;
-  const mode = isCram ? 'cram' : 'review';
   const isNew = props.type === 'new';
   const studyMode = props.studyMode || config.studyMode;
   const isLimited = !crammingMissed && studyMode === 'limited';
@@ -245,10 +257,10 @@ export default function SessionClient(props: SessionClientProps) {
   const sessionIdRef = useRef<string>(generateUUID());
   const [startedAt, setStartedAt] = useState(() => Date.now());
   const processingRef = useRef(false);
-  const answeredCountRef = useRef(0);
-  const pendingUpdatesRef = useRef<
-    Array<{ flashcardId: string; wasCorrect: boolean; confidenceLevel: number }>
-  >([]);
+  const pendingUpdatesRef = useRef<PendingRating[]>([]);
+  const lastSeqRef = useRef(0);
+  const highestSentRef = useRef(0);
+  const [undoStep, setUndoStep] = useState<UndoStep | null>(null);
   const hasFinalisedRef = useRef(false);
   /**
    * What each card looked like when it was answered: its stage, so a batch
@@ -366,38 +378,77 @@ export default function SessionClient(props: SessionClientProps) {
 
   const [runFlush] = useState(serialRunner);
 
-  /** Sends the unsent ratings; `false` when they are still unsent. */
-  const sendPending = useCallback(async () => {
-    if (pendingUpdatesRef.current.length === 0) return true;
-    const batch = [...pendingUpdatesRef.current];
-    pendingUpdatesRef.current = [];
-    try {
-      const body = await apiPost<unknown>('/api/v1/flashcards/batch/practice', {
-        // Request-level mode (#617): cram is side-effect-free server-side, so
-        // the request stays (defence in depth) but writes nothing.
-        mode,
-        items: batch.map((b) => ({ ...b, sessionId: sessionIdRef.current })),
-      });
-      const results = practiceResults(body);
-      const transitions = findLeechTransitions(results, preReviewRef.current);
-      for (const r of results) preReviewRef.current.delete(r.flashcardId);
-      // Cram records no stage, so it can never report a transition.
-      if (transitions.length > 0) {
-        setLeechQueue((prev) => [...prev, ...transitions]);
-      }
-      return true;
-    } catch (err) {
-      // A non-2xx is the common failure here; log the status `fetch` used to expose.
-      console.error(
-        '[sendBatchUpdate] server returned',
-        err instanceof ApiError ? err.status : err,
-      );
-      pendingUpdatesRef.current.unshift(...batch);
-      return false;
-    }
-  }, [mode]);
+  /** The request of a batch. Only review ratings are buffered: cram writes nothing (#617). */
+  const batchBody = useCallback(
+    (batch: PendingRating[]) => ({
+      mode: 'review',
+      items: batch.map(({ seq, ...rating }) => {
+        highestSentRef.current = Math.max(highestSentRef.current, seq);
+        return { ...rating, sessionId: sessionIdRef.current };
+      }),
+    }),
+    [],
+  );
 
-  const sendBatchUpdate = useCallback(() => runFlush(sendPending), [runFlush, sendPending]);
+  /** Sends all but the newest `keep` ratings; `false` when they are still unsent. */
+  const sendPending = useCallback(
+    async (keep: number) => {
+      const { send, held } = splitPending(pendingUpdatesRef.current, keep);
+      if (send.length === 0) return true;
+      pendingUpdatesRef.current = held;
+      try {
+        const body = await apiPost<unknown>(PRACTICE_BATCH_URL, batchBody(send));
+        const results = practiceResults(body);
+        const transitions = findLeechTransitions(results, preReviewRef.current);
+        for (const r of results) preReviewRef.current.delete(r.flashcardId);
+        // Cram records no stage, so it can never report a transition.
+        if (transitions.length > 0) {
+          setLeechQueue((prev) => [...prev, ...transitions]);
+        }
+        return true;
+      } catch (err) {
+        // A non-2xx is the common failure here; log the status `fetch` used to expose.
+        console.error(
+          '[sendBatchUpdate] server returned',
+          err instanceof ApiError ? err.status : err,
+        );
+        pendingUpdatesRef.current.unshift(...send);
+        return false;
+      }
+    },
+    [batchBody],
+  );
+
+  const sendBatchUpdate = useCallback(
+    (keep = 0) => runFlush(() => sendPending(keep)),
+    [runFlush, sendPending],
+  );
+
+  const dropUndo = useCallback(() => {
+    setUndoStep(null);
+    toast.dismiss(UNDO_TOAST_ID);
+  }, []);
+
+  // The held rating must not be lost on a reload, a closed tab or a link out of the session.
+  useEffect(() => {
+    const flushOnLeave = () => {
+      const batch = pendingUpdatesRef.current;
+      if (batch.length === 0) return;
+      pendingUpdatesRef.current = [];
+      void fetch(PRACTICE_BATCH_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(batchBody(batch)),
+        keepalive: true,
+      }).catch(() => {});
+    };
+    window.addEventListener('pagehide', flushOnLeave);
+    return () => {
+      window.removeEventListener('pagehide', flushOnLeave);
+      flushOnLeave();
+      toast.dismiss(UNDO_TOAST_ID);
+    };
+  }, [batchBody]);
 
   const removeLeechTransition = useCallback((target: LeechTransition) => {
     setLeechQueue((prev) => prev.filter((transition) => transition !== target));
@@ -438,7 +489,7 @@ export default function SessionClient(props: SessionClientProps) {
 
   useEffect(() => {
     const interval = setInterval(() => {
-      void sendBatchUpdate();
+      void sendBatchUpdate(1);
     }, 30_000);
     return () => clearInterval(interval);
   }, [sendBatchUpdate]);
@@ -447,6 +498,7 @@ export default function SessionClient(props: SessionClientProps) {
     if (!sessionComplete && !allCaughtUp) return;
     if (hasFinalisedRef.current) return;
     hasFinalisedRef.current = true;
+    dropUndo();
 
     // A tab left open overnight is not a 20-hour session; the API refuses more than two hours.
     const durationMs = Math.min(Date.now() - startedAt, MAX_SESSION_MS);
@@ -496,10 +548,18 @@ export default function SessionClient(props: SessionClientProps) {
     deckIds,
     sendBatchUpdate,
     queryClient,
+    dropUndo,
   ]);
+
+  /** A held rating is not on the server yet, so its card still looks due or new there. */
+  const withoutPending = useCallback((fetched: Flashcard[]) => {
+    const pending = new Set(pendingUpdatesRef.current.map((rating) => rating.flashcardId));
+    return fetched.filter((card) => !pending.has(card.id));
+  }, []);
 
   const refillQueue = useCallback(async () => {
     if (!hasMore || isCram) return;
+    await sendBatchUpdate(1);
     const moreCards = await fetchDueCards();
     if (moreCards.length === 0) {
       setHasMore(false);
@@ -507,13 +567,13 @@ export default function SessionClient(props: SessionClientProps) {
     }
     setCards((prev) => {
       const existingIds = new Set(prev.map((c) => c.id));
-      const unique = moreCards.filter((c) => !existingIds.has(c.id));
+      const unique = withoutPending(moreCards).filter((c) => !existingIds.has(c.id));
       return [...prev, ...unique];
     });
     if (moreCards.length < BATCH_SIZE) {
       setHasMore(false);
     }
-  }, [fetchDueCards, hasMore, isCram]);
+  }, [fetchDueCards, hasMore, isCram, sendBatchUpdate, withoutPending]);
 
   const advanceCard = useCallback(async () => {
     const nextRaw = visibleCards.findIndex((c, i) => i > currentIndex && !suspendedIds.has(c.id));
@@ -524,20 +584,72 @@ export default function SessionClient(props: SessionClientProps) {
     }
 
     if (hasMore) {
-      const moreCards = await fetchDueCards();
+      await sendBatchUpdate(1);
+      const fetched = await fetchDueCards();
+      const moreCards = withoutPending(fetched);
       if (moreCards.length === 0) {
         setHasMore(false);
         setAllCaughtUp(true);
         return;
       }
       setCards(moreCards);
-      setHasMore(moreCards.length >= BATCH_SIZE);
+      setHasMore(fetched.length >= BATCH_SIZE);
       setCurrentIndex(0);
       setFlipped(false);
     } else {
       setAllCaughtUp(true);
     }
-  }, [visibleCards, currentIndex, hasMore, fetchDueCards, suspendedIds]);
+  }, [
+    visibleCards,
+    currentIndex,
+    hasMore,
+    fetchDueCards,
+    suspendedIds,
+    sendBatchUpdate,
+    withoutPending,
+  ]);
+
+  /** In review, the card must still be in the queue: a new batch replaces it. */
+  const undoAvailable =
+    undoStep !== null &&
+    !sessionComplete &&
+    !allCaughtUp &&
+    (isCram || visibleCards.some((card) => card.id === undoStep.card.id));
+
+  const handleUndo = useCallback(() => {
+    if (!undoStep || !undoAvailable || processingRef.current) return;
+    const { seq, card } = undoStep;
+    if (seq !== null) {
+      dropUndo();
+      if (!canUndoRating(pendingUpdatesRef.current, seq, highestSentRef.current)) return;
+      pendingUpdatesRef.current.pop();
+      preReviewRef.current.delete(card.id);
+      setMissedCards(undoStep.missedCards);
+      setCurrentIndex(visibleCards.findIndex((c) => c.id === card.id));
+    } else {
+      dropUndo();
+      setCramQueue(undoStep.cramQueue);
+    }
+    setTotalAnswered((prev) => prev - 1);
+    if (undoStep.wasCorrect) setCorrectCount((prev) => prev - 1);
+    setFlipped(false);
+  }, [undoStep, undoAvailable, visibleCards, dropUndo]);
+
+  const undoRef = useRef(handleUndo);
+  useEffect(() => {
+    undoRef.current = handleUndo;
+  }, [handleUndo]);
+
+  const offerUndo = useCallback(
+    (step: UndoStep) => {
+      setUndoStep(step);
+      toast(t('rating_saved'), {
+        id: UNDO_TOAST_ID,
+        action: { label: t('undo'), onClick: () => undoRef.current() },
+      });
+    },
+    [t],
+  );
 
   const handleAnswer = useCallback(
     async (wasCorrect: boolean, confidenceLevel: number) => {
@@ -547,6 +659,9 @@ export default function SessionClient(props: SessionClientProps) {
         const card = currentCard;
         if (!card) return;
 
+        dropUndo();
+        const step: UndoStep = { seq: null, card, wasCorrect, cramQueue, missedCards };
+
         if (!isCram) {
           const rawStage = card.reviewState?.leechStage;
           preReviewRef.current.set(card.id, {
@@ -554,13 +669,14 @@ export default function SessionClient(props: SessionClientProps) {
             front: card.front,
           });
           setMissedCards((prev) => withMissedCard(prev, card, wasCorrect));
-        }
-
-        pendingUpdatesRef.current.push({ flashcardId: card.id, wasCorrect, confidenceLevel });
-        answeredCountRef.current++;
-        if (answeredCountRef.current >= 10) {
-          answeredCountRef.current = 0;
-          await sendBatchUpdate();
+          step.seq = ++lastSeqRef.current;
+          pendingUpdatesRef.current.push({
+            seq: step.seq,
+            flashcardId: card.id,
+            wasCorrect,
+            confidenceLevel,
+          });
+          void sendBatchUpdate(1);
         }
 
         setTotalAnswered((prev) => prev + 1);
@@ -584,10 +700,12 @@ export default function SessionClient(props: SessionClientProps) {
           }
           setCramQueue(nextQueue);
           setFlipped(false);
+          offerUndo(step);
           return;
         }
 
         await advanceCard();
+        offerUndo(step);
 
         const remaining = visibleCards.filter((c) => !suspendedIds.has(c.id)).length;
         if (remaining <= REFILL_THRESHOLD) {
@@ -607,6 +725,9 @@ export default function SessionClient(props: SessionClientProps) {
       isCram,
       cramQueue,
       sendBatchUpdate,
+      dropUndo,
+      offerUndo,
+      missedCards,
       advanceCard,
       refillQueue,
       visibleCards,
@@ -618,25 +739,28 @@ export default function SessionClient(props: SessionClientProps) {
   const backUrl = isCramRoute ? '/app/study/cram' : '/app/study';
 
   /** Starts a cram round of `queue` in place: no reload, no re-fetch. */
-  const startCramRound = useCallback((queue: Flashcard[]) => {
-    // Each finished round is its own flashcard_study_sessions row, hence the fresh session id.
-    sessionIdRef.current = generateUUID();
-    setStartedAt(Date.now());
-    hasFinalisedRef.current = false;
-    answeredCountRef.current = 0;
-    pendingUpdatesRef.current = [];
-    preReviewRef.current.clear();
-    setLeechQueue([]);
-    setCramQueue(shuffleArray(queue));
-    setCurrentIndex(0);
-    setFlipped(false);
-    setCorrectCount(0);
-    setTotalAnswered(0);
-    setSummaryData(null);
-    setSessionComplete(false);
-    setAllCaughtUp(false);
-    setSuspendedIds(new Set());
-  }, []);
+  const startCramRound = useCallback(
+    (queue: Flashcard[]) => {
+      // Each finished round is its own flashcard_study_sessions row, hence the fresh session id.
+      sessionIdRef.current = generateUUID();
+      setStartedAt(Date.now());
+      hasFinalisedRef.current = false;
+      pendingUpdatesRef.current = [];
+      dropUndo();
+      preReviewRef.current.clear();
+      setLeechQueue([]);
+      setCramQueue(shuffleArray(queue));
+      setCurrentIndex(0);
+      setFlipped(false);
+      setCorrectCount(0);
+      setTotalAnswered(0);
+      setSummaryData(null);
+      setSessionComplete(false);
+      setAllCaughtUp(false);
+      setSuspendedIds(new Set());
+    },
+    [dropUndo],
+  );
 
   const handlePracticeAgain = useCallback(() => {
     if (!isCram) {
@@ -719,6 +843,12 @@ export default function SessionClient(props: SessionClientProps) {
             audio.pause();
           }
         }
+        return;
+      }
+
+      if (e.key.toLowerCase() === 'z' && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        undoRef.current();
         return;
       }
 
@@ -922,10 +1052,16 @@ export default function SessionClient(props: SessionClientProps) {
                   {t('remembered_badge', { correct: correctCount, target: targetCount })}
                 </Badge>
               )}
+              {undoAvailable && (
+                <Button variant="ghost" size="sm" onClick={handleUndo} aria-keyshortcuts="Z">
+                  <Undo2 data-icon="inline-start" /> {t('undo')}
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"
                 onClick={async () => {
+                  dropUndo();
                   await sendBatchUpdate();
                   router.push(backUrl);
                 }}
@@ -996,6 +1132,7 @@ export default function SessionClient(props: SessionClientProps) {
             { key: '2', label: ratingLabels.hard },
             { key: '3', label: ratingLabels.good },
             { key: '4', label: ratingLabels.easy },
+            { key: 'z', label: t('undo') },
           ]}
         />
       </div>

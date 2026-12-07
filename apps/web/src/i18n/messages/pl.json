@@ -2492,6 +2492,8 @@
     "no_problematic": "Nie wykryto problemowych pytań. Świetna robota!"
   },
   "AppFlashcardSessionPage": {
+    "undo": "Cofnij",
+    "rating_saved": "Karta oceniona",
     "no_flashcards_found": "Nie znaleziono fiszek dla wybranych tematów",
     "load_failed": "Nie udało się załadować fiszek",
     "no_flashcards_available": "Brak dostępnych fiszek",
