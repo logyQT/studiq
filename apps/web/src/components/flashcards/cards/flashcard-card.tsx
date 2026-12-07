@@ -2,21 +2,18 @@
 
 import type { Flashcard } from '@studiq/server/models/flashcard.model';
 import type { Topic } from '@studiq/server/models/topic.model';
-import {
-  Button,
-  Card,
-  Checkbox,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from '@studiq/ui';
-import { MoreVertical } from 'lucide-react';
+import { Card, Checkbox } from '@studiq/ui';
+import { ArrowRight, Copy, ExternalLink, Flag, Plus, Settings, Tags } from 'lucide-react';
 import type { useTranslations } from 'next-intl';
 import { memo } from 'react';
-import { FlashcardContextMenu } from '@/components/flashcards/context-menus/flashcard-context-menu';
+import {
+  ActionMenu,
+  ActionMenuItem,
+  ActionMenuSub,
+  type ActionMenuProps,
+} from '@/components/shared/action-menu/action-menu';
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
 import { getTopicColorHex } from '@/lib/color-utils';
-import { SrLabel } from '@/components/shared/sr-label';
 
 interface FlashcardCardProps {
   fc: Flashcard;
@@ -49,8 +46,8 @@ const stopLinkClick = (e: React.MouseEvent) => {
 
 /** Trigger styling differs between the mobile row and the desktop hover affordance. */
 const TRIGGER_CLASS = {
-  compact: 'h-7 w-7 shrink-0 text-muted-foreground/80 hover:text-foreground',
-  hover: 'text-muted-foreground hover:text-foreground transition-colors',
+  compact: 'h-7 w-7',
+  hover: 'size-7',
 } as const;
 
 type FlashcardActionsMenuProps = Pick<
@@ -88,45 +85,57 @@ function FlashcardActionsMenu({
   onManageTopics,
   onViewByTopic,
 }: FlashcardActionsMenuProps) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size={variant === 'compact' ? 'icon' : 'icon-xs'}
-          className={TRIGGER_CLASS[variant]}
-          onClick={(e) => e.stopPropagation()}
+  const menu: ActionMenuProps = {
+    t,
+    srLabel: { k: 'more_actions_flashcard' },
+    className: TRIGGER_CLASS[variant],
+    select: {
+      label: t('select_cards'),
+      onSelect: () => onEnterSelectionMode?.(fc.id),
+    },
+    edit: canUpdate ? { label: t('menu_edit'), onSelect: () => onEdit(fc) } : undefined,
+    actions: canUpdate && (
+      <ActionMenuSub icon={Tags} label={t('menu_topics')}>
+        <ActionMenuItem icon={Plus} onSelect={() => onAddTopic(fc)}>
+          {t('menu_add_topic')}
+        </ActionMenuItem>
+        <ActionMenuItem icon={Settings} onSelect={() => onManageTopics(fc)}>
+          {t('menu_manage_topics')}
+        </ActionMenuItem>
+        <ActionMenuItem
+          icon={ExternalLink}
+          onSelect={() => {
+            const firstAssigned = topics.find((topic) =>
+              fc.flashcard_topic_assignments?.some((a) => a.topic_id === topic.id),
+            );
+            if (firstAssigned) onViewByTopic(fc, firstAssigned.id);
+          }}
         >
-          <MoreVertical className="h-3 w-3" />
-          <SrLabel k="more_actions_flashcard" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <FlashcardContextMenu
-          t={t}
-          mode={canUpdate ? 'owned' : 'view-only'}
-          onSelect={() => onEnterSelectionMode?.(fc.id)}
-          onEdit={canUpdate ? () => onEdit(fc) : undefined}
-          onAddTopic={canUpdate ? () => onAddTopic(fc) : undefined}
-          onManageTopics={canUpdate ? () => onManageTopics(fc) : undefined}
-          onViewByTopic={
-            canUpdate
-              ? () => {
-                  const firstAssigned = topics.find((topic) =>
-                    fc.flashcard_topic_assignments?.some((a) => a.topic_id === topic.id),
-                  );
-                  if (firstAssigned) onViewByTopic(fc, firstAssigned.id);
-                }
-              : undefined
-          }
-          onMove={canUpdate ? () => onMove(fc) : undefined}
-          onReport={fc.question_id ? () => onReport?.(fc) : undefined}
-          onCopy={() => onCopy(fc)}
-          onDelete={canDelete ? () => onDelete(fc.id) : null}
-        />
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+          {t('menu_view_by_topic')}
+        </ActionMenuItem>
+      </ActionMenuSub>
+    ),
+    secondary: [
+      canUpdate && (
+        <ActionMenuItem key="move" icon={ArrowRight} onSelect={() => onMove(fc)}>
+          {t('menu_move')}
+        </ActionMenuItem>
+      ),
+      <ActionMenuItem key="copy" icon={Copy} onSelect={() => onCopy(fc)}>
+        {t('menu_copy')}
+      </ActionMenuItem>,
+      fc.question_id && onReport && (
+        <ActionMenuItem key="report" icon={Flag} onSelect={() => onReport(fc)}>
+          {t('menu_report')}
+        </ActionMenuItem>
+      ),
+    ],
+    deleteAction: canDelete
+      ? { label: t('menu_delete'), onSelect: () => onDelete(fc.id) }
+      : undefined,
+  };
+
+  return <ActionMenu {...menu} />;
 }
 
 export const FlashcardCard = memo(function FlashcardCardContent({
