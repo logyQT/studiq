@@ -16,7 +16,11 @@ export interface GroupRowMenuProps {
   onOpen: () => void;
   onEdit: () => void;
   onDelete: () => void;
-  /** Present when the screen offers the report dialog; without it the item is absent. */
+  /**
+   * Present when the screen offers the report dialog. The dialog belongs to the
+   * screen, so a caller that cannot open one passes nothing: a noop would ship
+   * an item that does nothing, and the type makes the omission deliberate.
+   */
   onReport?: () => void;
 }
 
@@ -59,11 +63,12 @@ export function GroupRowMenu({
         t={t}
         srLabel={{ k: 'more_actions_for', values: { name: group.name } }}
         className={touch ? 'size-11' : undefined}
+        touch={touch}
         open={{ mode: 'view', label: t('open_group'), onSelect: onOpen }}
         edit={canManage ? { label: t('edit'), onSelect: onEdit } : undefined}
         secondary={
           onReport ? (
-            <ActionMenuItem icon={Flag} onSelect={onReport}>
+            <ActionMenuItem icon={Flag} touch={touch} onSelect={onReport}>
               {t('report')}
             </ActionMenuItem>
           ) : undefined

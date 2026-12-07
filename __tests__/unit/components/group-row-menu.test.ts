@@ -197,6 +197,18 @@ describe('group row menu', () => {
     ]);
   });
 
+  it('sizes the stacked row to touch targets and leaves the table compact', () => {
+    const stacked = menuProps('group.manage', true);
+    const table = menuProps('group.manage');
+
+    expect(stacked.touch).toBe(true);
+    expect(table.touch).toBeFalsy();
+    // The kit builds the fixed items; the report item is the row's own node, so
+    // the row must pass the touch mode to it as well.
+    expect(propsOf(stacked.secondary).touch).toBe(true);
+    expect(propsOf(table.secondary).touch).toBeFalsy();
+  });
+
   it('hides edit and delete without group.manage, and keeps open and report', () => {
     for (const manageVia of ['group.member.manage', null] as const) {
       const rows = itemRows(menuProps(manageVia));

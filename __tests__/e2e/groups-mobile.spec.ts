@@ -41,7 +41,11 @@ test('below lg the list stacks and the whole row opens the group', async ({
 
   const menu = await openGroupRowMenu(row);
   for (const item of ['Edit', 'Open group', 'Report group', 'Delete']) {
-    await expect(menu.getByRole('menuitem', { name: item })).toBeVisible();
+    const entry = menu.getByRole('menuitem', { name: item });
+    await expect(entry).toBeVisible();
+    const box = await entry.boundingBox();
+    expect(box, `the ${item} item is rendered`).not.toBeNull();
+    expect(box!.height, `the ${item} item is a touch target`).toBeGreaterThanOrEqual(44);
   }
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
@@ -77,6 +81,19 @@ test('at lg the list returns to the table', async ({ page, loginAs }) => {
   await expect(page.locator('table')).toBeVisible();
   await expect(page.getByTestId('group-mobile-list')).toBeHidden();
   await expect(page.getByRole('columnheader', { name: 'Members' })).toBeVisible();
+});
+
+test('at lg the table menu items keep the compact height', async ({ page, loginAs }) => {
+  await loginAs('teacher');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/edu/groups');
+
+  const row = page.getByRole('row').filter({ hasText: 'G1' });
+  const menu = await openGroupRowMenu(row);
+  const item = menu.getByRole('menuitem', { name: 'Edit' });
+  const box = await item.boundingBox();
+  expect(box, 'the table item is rendered').not.toBeNull();
+  expect(box!.height, 'the touch floor stays on the stacked row').toBeLessThan(44);
 });
 
 test('the delete confirmation is one dialog at 390 and at 1440', async ({ page, loginAs }) => {
