@@ -23,15 +23,16 @@ import {
   TableHeader,
   TableRow,
 } from '@studiq/ui';
-import { Layers, Loader2, Lock, Pencil, Plus, Trash2, Users } from 'lucide-react';
+import { Layers, Loader2, Plus, Users } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import type { useTranslations } from 'next-intl';
 import { useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { GroupRowMenu } from '@/components/groups/group-row-menu';
 import { ReportQuestionDialog } from '@/components/question-reports/report-question-dialog';
 import { usePermission } from '@/hooks/use-permission';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
-import { cn } from '@/lib/utils';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
 import { isArrayOf } from '@/lib/unknown-value';
 import { groupDetailHref, type GroupArea, type GroupSummary } from '@/lib/group-detail';
@@ -62,12 +63,14 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
   // uses the API's own `manageVia`, because a Teacher holds the keys at group
   // scope and an org-wide checker would hide the controls on classes they teach.
   const canCreate = usePermission()('group.manage');
+  const router = useRouter();
   const [data, setData] = useState<GroupSummary[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [editing, setEditing] = useState<GroupSummary | null>(null);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<GroupSummary | null>(null);
+  const [reporting, setReporting] = useState<GroupSummary | null>(null);
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<GroupSortKey>('name');
   const [sortOrder, setSortOrder] = useState<GroupSortOrder>('asc');
@@ -122,6 +125,10 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
     visibleCount: visible.length,
     query: search,
   });
+
+  function openGroup(group: GroupSummary) {
+    router.push(groupDetailHref(area, group.id));
+  }
 
   if (loading) return <Spinner t={t} />;
 
@@ -204,10 +211,10 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
             area={area}
             loadError={loadError}
             emptyView={emptyView}
-            editing={editing}
-            setEditing={setEditing}
-            setDeleting={setDeleting}
-            onSave={handleSave}
+            onOpen={openGroup}
+            onEdit={setEditing}
+            onDelete={setDeleting}
+            onReport={setReporting}
             onRetry={load}
             onClear={() => setSearch('')}
             t={t}
@@ -248,14 +255,13 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
                   </TableCell>
                   <TableCell className="text-center">{group.teacherCount}</TableCell>
                   <TableCell className="text-right">
-                    <GroupRowActions
+                    <GroupRowMenu
                       group={group}
-                      area={area}
-                      editing={editing}
-                      setEditing={setEditing}
-                      setDeleting={setDeleting}
-                      onSave={handleSave}
                       t={t}
+                      onOpen={() => openGroup(group)}
+                      onEdit={() => setEditing(group)}
+                      onDelete={() => setDeleting(group)}
+                      onReport={() => setReporting(group)}
                     />
                   </TableCell>
                 </TableRow>
@@ -278,9 +284,25 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
         </CardContent>
       </Card>
 
-      {/* One confirmation for both row surfaces: a dialog per row would mount
-          twice (table and stacked list stay in the DOM), and Radix `hideOthers`
-          would then hide each copy from the other. */}
+      {/* The row surfaces stay mounted together, and a dialog per row would mount
+          twice: Radix `hideOthers` would then hide each copy from the other. So
+          every row action opens one dialog the screen owns. */}
+      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
+        <DialogContent aria-describedby={undefined}>
+          <DialogHeader>
+            <DialogTitle>{t('edit_title')}</DialogTitle>
+          </DialogHeader>
+          {editing !== null && (
+            <GroupForm
+              key={editing.id}
+              initial={editing}
+              onSave={(g) => handleSave(g, editing.id)}
+              onCancel={() => setEditing(null)}
+              t={t}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
       <Dialog open={deleting !== null} onOpenChange={(o) => !o && setDeleting(null)}>
         <DialogContent>
           <DialogHeader>
@@ -301,6 +323,14 @@ export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {reporting !== null && (
+        <ReportQuestionDialog
+          key={reporting.id}
+          groupId={reporting.id}
+          open
+          onOpenChange={(open) => !open && setReporting(null)}
+        />
+      )}
     </div>
   );
 }
@@ -316,118 +346,20 @@ function Spinner({ t }: { t: (key: string) => string }) {
 
 type Translator = ReturnType<typeof useTranslations>;
 
-/** The group and edit state both row surfaces hand to the actions. */
-interface GroupRowActionTarget {
-  group: GroupSummary;
-  area: GroupArea;
-  editing: GroupSummary | null;
-  setEditing: (group: GroupSummary | null) => void;
-  /** The delete confirmation is the screen's, so a row only names its group. */
-  setDeleting: (group: GroupSummary | null) => void;
-  onSave: (group: { name: string; description?: string | null }, id?: string) => Promise<void>;
-}
-
-interface GroupRowActionsProps extends GroupRowActionTarget {
-  /** A stacked row sizes every action to a 44 px touch target. */
-  touch?: boolean;
-  /** The stacked row itself opens the group, so its actions do not repeat it. */
-  showOpen?: boolean;
-  t: Translator;
-}
-
-function GroupRowActions({
-  group,
-  area,
-  editing,
-  setEditing,
-  setDeleting,
-  onSave,
-  touch = false,
-  showOpen = true,
-  t,
-}: GroupRowActionsProps) {
-  const iconClass = touch ? 'size-11' : undefined;
-  return (
-    // The API's answer, not the caller's `/me/permissions` scope: a Teacher
-    // holds these keys at group scope, so an org-wide checker would hide the
-    // roster on the classes they teach (ADR-0015 §4.3).
-    <div className="flex items-center justify-end gap-1">
-      {/* Opening the detail page is a read: it is never gated, because a
-          read-only caller must be able to open the group and see the roster. */}
-      {showOpen && (
-        <Button asChild variant="ghost" size="icon" title={t('open_group')} className={iconClass}>
-          <Link href={groupDetailHref(area, group.id)}>
-            <Users className="w-4 h-4" aria-hidden="true" />
-            <SrLabel k="open_group" values={{ name: group.name }} />
-          </Link>
-        </Button>
-      )}
-      {group.manageVia === null ? (
-        <span
-          title={t('not_owned')}
-          className={cn(
-            'inline-flex items-center justify-center text-muted-foreground/50',
-            touch ? 'size-11' : 'h-9 w-9',
-          )}
-        >
-          <Lock className="w-4 h-4" />
-        </span>
-      ) : (
-        group.manageVia === 'group.manage' && (
-          <>
-            <Dialog>
-              <DialogTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={iconClass}
-                  onClick={() => setEditing(group)}
-                >
-                  <Pencil className="w-4 h-4" />
-                  <SrLabel k="edit_group" values={{ name: group.name }} />
-                </Button>
-              </DialogTrigger>
-              <DialogContent aria-describedby={undefined}>
-                <DialogHeader>
-                  <DialogTitle>{t('edit_title')}</DialogTitle>
-                </DialogHeader>
-                {editing?.id === group.id && (
-                  <GroupForm
-                    initial={group}
-                    onSave={(g) => onSave(g, group.id)}
-                    onCancel={() => setEditing(null)}
-                    t={t}
-                  />
-                )}
-              </DialogContent>
-            </Dialog>
-            <Button
-              variant="ghost"
-              size="icon"
-              className={iconClass}
-              onClick={() => setDeleting(group)}
-            >
-              <Trash2 className="w-4 h-4 text-destructive" />
-              <SrLabel k="delete_group" values={{ name: group.name }} />
-            </Button>
-          </>
-        )
-      )}
-      {/* The report trigger belongs to the shared dialog, so the row sizes it
-          through a child selector instead of a prop the dialog does not take. */}
-      <div className={cn('flex', touch && '[&>button]:size-11')}>
-        <ReportQuestionDialog groupId={group.id} />
-      </div>
-    </div>
-  );
+/** What a row asks the screen for: every dialog opens from screen state. */
+interface GroupRowHandlers {
+  onOpen: (group: GroupSummary) => void;
+  onEdit: (group: GroupSummary) => void;
+  onDelete: (group: GroupSummary) => void;
+  onReport: (group: GroupSummary) => void;
 }
 
 interface GroupMobileListProps
   extends
-    Omit<GroupRowActionTarget, 'group' | 'onSave'>,
+    GroupRowHandlers,
     Pick<GroupListStatusProps, 'loadError' | 'emptyView' | 'onRetry' | 'onClear'> {
   groups: GroupSummary[];
-  onSave: (group: { name: string; description?: string | null }, id?: string) => Promise<void>;
+  area: GroupArea;
   t: Translator;
 }
 
@@ -436,10 +368,10 @@ function GroupMobileList({
   area,
   loadError,
   emptyView,
-  editing,
-  setEditing,
-  setDeleting,
-  onSave,
+  onOpen,
+  onEdit,
+  onDelete,
+  onReport,
   onRetry,
   onClear,
   t,
@@ -485,16 +417,14 @@ function GroupMobileList({
                   {t('teacher_count', { count: group.teacherCount })}
                 </p>
                 <div className="relative z-10 ml-auto">
-                  <GroupRowActions
+                  <GroupRowMenu
                     group={group}
-                    area={area}
-                    editing={editing}
-                    setEditing={setEditing}
-                    setDeleting={setDeleting}
-                    onSave={onSave}
-                    touch
-                    showOpen={false}
                     t={t}
+                    touch
+                    onOpen={() => onOpen(group)}
+                    onEdit={() => onEdit(group)}
+                    onDelete={() => onDelete(group)}
+                    onReport={() => onReport(group)}
                   />
                 </div>
               </div>

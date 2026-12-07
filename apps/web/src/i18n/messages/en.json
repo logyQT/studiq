@@ -1475,6 +1475,7 @@
     "delete_failed": "Failed to delete group",
     "not_owned": "Created by someone else — you can't edit this group",
     "open_group": "Open group",
+    "report": "Report group",
     "member_count": "{count, plural, one {# member} other {# members}}",
     "teacher_count": "{count, plural, one {# teacher} other {# teachers}}",
     "add_members": "Add members",
