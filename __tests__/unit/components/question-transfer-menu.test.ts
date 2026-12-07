@@ -56,12 +56,15 @@ vi.mock('@/hooks/use-api', () => ({
   useApiMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
-function render(locale: 'en' | 'pl', canTransfer = true): string {
+function render(
+  locale: 'en' | 'pl',
+  access: { canExport: boolean; canImport: boolean } = { canExport: true, canImport: true },
+): string {
   return renderToStaticMarkup(
     createElement(
       NextIntlClientProvider,
       { locale, messages: messages[locale], timeZone: 'UTC' },
-      createElement(QuestionBankTransfer, { bankId: 'bank-1', canTransfer }),
+      createElement(QuestionBankTransfer, { bankId: 'bank-1', ...access }),
     ),
   );
 }
@@ -119,17 +122,44 @@ describe('question transfer trigger', () => {
 });
 
 describe('question transfer permission', () => {
-  it('renders the trigger and its three items for a caller who may update the bank', () => {
-    const markup = render('en', true);
+  it('renders the trigger and its three items for a caller who may export and import', () => {
+    const markup = render('en', { canExport: true, canImport: true });
 
     expect(markup).toContain('data-slot="dropdown-menu-trigger"');
-    expect(recorded.items).toHaveLength(3);
+    expect(recorded.items).toEqual([
+      en.QuestionTransfer.export_csv,
+      en.QuestionTransfer.export_json,
+      en.QuestionTransfer.import_action,
+    ]);
   });
 
-  it('renders no trigger at all for a caller who may not update the bank', () => {
-    const markup = render('en', false);
+  it('offers only the export items to a caller without question.create', () => {
+    const markup = render('en', { canExport: true, canImport: false });
 
-    // Export and import both need `question_bank.update`, so every item would be a 403.
+    expect(markup).toContain('data-slot="dropdown-menu-trigger"');
+    expect(recorded.items).toEqual([
+      en.QuestionTransfer.export_csv,
+      en.QuestionTransfer.export_json,
+    ]);
+    expect(markup).not.toContain(en.QuestionTransfer.import_action);
+    // One group is empty, so there is nothing for a separator to divide.
+    expect(markup).not.toContain('data-slot="dropdown-menu-separator"');
+  });
+
+  it('offers only the import item to a caller without question_bank.read', () => {
+    const markup = render('en', { canExport: false, canImport: true });
+
+    expect(markup).toContain('data-slot="dropdown-menu-trigger"');
+    expect(recorded.items).toEqual([en.QuestionTransfer.import_action]);
+    expect(markup).not.toContain(en.QuestionTransfer.export_csv);
+    expect(markup).not.toContain(en.QuestionTransfer.export_json);
+    expect(markup).not.toContain('data-slot="dropdown-menu-separator"');
+  });
+
+  it('renders no trigger at all for a caller who may neither export nor import', () => {
+    const markup = render('en', { canExport: false, canImport: false });
+
+    // Neither pair holds, so every item would be a 403 or a 404.
     expect(markup).toBe('');
     expect(recorded.trigger).toBeUndefined();
     expect(recorded.content).toBeUndefined();

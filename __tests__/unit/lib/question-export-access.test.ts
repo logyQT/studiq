@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs';
 import { asJson } from '#test/helpers/json';
 import { describe, expect, it } from 'vitest';
 
-// #652 operator decision: the export is never cached or sniffed. #1803: export and import both
-// need `question_bank.update` on the bank, so the screen offers no transfer menu without it —
-// the file carries the answer key, so the API refuses the export at read level.
+// #652 operator decision: the export is never cached or sniffed. #1803: the export and the
+// import each check their own permission pair, so the screen computes both on the bank row and
+// offers only the items whose pair holds — the file carries the answer key, so the API refuses
+// the export at read level.
 
 describe('question bank export access (#652, #1803)', () => {
   const screen = readFileSync(
@@ -21,18 +22,23 @@ describe('question bank export access (#652, #1803)', () => {
     'utf8',
   );
 
-  it('gates the menu on the permission the API checks for both the export and the import', () => {
+  it('gates each item on the permission pair the API checks for it', () => {
     expect(screen).toContain(
-      '<QuestionBankTransfer bankId={bankId} canTransfer={canManageBank} />',
+      "const canExport = canUpdateBank && permission('question_bank.read', bankResource);",
     );
-    expect(transfer).toContain('if (!canTransfer) return null;');
-    // Both service methods check the same bank row with the same permission.
+    expect(screen).toContain("const canImport = canUpdateBank && permission('question.create');");
+    expect(screen).toContain(
+      '<QuestionBankTransfer bankId={bankId} canExport={canExport} canImport={canImport} />',
+    );
+    expect(transfer).toContain('if (!canExport && !canImport) return null;');
+    // Export lists the bank and then checks the staff key; import checks the key and creates.
     expect(service.match(/QUESTION_BANK_UPDATE/g) ?? []).toHaveLength(2);
+    expect(service.match(/QUESTION_CREATE/g) ?? []).toHaveLength(1);
   });
 
   it('does not claim the export follows read', () => {
     expect(transfer).not.toContain('anyone who can read it may export it');
-    expect(transfer).toContain('the export carries the');
+    expect(transfer).toContain('the export reads the bank');
   });
 
   it('sends the export with no-store and nosniff', () => {

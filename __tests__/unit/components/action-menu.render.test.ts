@@ -191,6 +191,9 @@ describe('labelled action menu trigger', () => {
     expect(markup).toContain('>Transfer<');
     expect(markup).toContain('lucide-arrow-down-to-line');
     expect(markup).toContain('text-muted-foreground');
+    // The kit's 32 px form, not the default Button's 36 px box with its own `py-2` (#1803).
+    expect(markup).toContain('gap-1.5');
+    expect(markup).not.toContain('py-2');
     // The words name the trigger, so there is no second, screen-reader-only name.
     expect(markup).not.toContain('sr-only');
     expect(iconClasses(markup)).toEqual(['lucide lucide-arrow-down-to-line size-4']);

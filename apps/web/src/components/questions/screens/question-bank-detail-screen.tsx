@@ -88,18 +88,19 @@ export function QuestionBankDetailScreen({
     hasData: bank !== undefined,
   });
 
-  const access = bankAccess(
-    !!bank,
-    !!bank &&
-      permission('question_bank.update', {
-        createdBy: bank.created_by,
-        orgId: bank.organization_id ?? undefined,
-      }),
-  );
+  const bankResource = {
+    createdBy: bank?.created_by,
+    orgId: bank?.organization_id ?? undefined,
+  };
+  const canUpdateBank = !!bank && permission('question_bank.update', bankResource);
+  const access = bankAccess(!!bank, canUpdateBank);
 
-  // Export and import both need the right to update the bank: the file carries the answer key,
-  // so the API refuses an export from a caller without `question_bank.update` on it.
-  const canManageBank = access.canCreateQuestion;
+  // Each transfer item needs the pair its API route checks: the export reads the bank
+  // (`question_bank.read`) and then needs `question_bank.update` for the answer key; the import
+  // needs `question_bank.update` and creates questions (`question.create`). A custom role can
+  // hold one pair and not the other, so the trigger appears when either item would work.
+  const canExport = canUpdateBank && permission('question_bank.read', bankResource);
+  const canImport = canUpdateBank && permission('question.create');
 
   // The bank name is the breadcrumb leaf; the raw bank UUID must never render.
   useBreadcrumbLabel(bankId, bank?.name);
@@ -288,7 +289,7 @@ export function QuestionBankDetailScreen({
             <p className="text-sm text-muted-foreground mt-1">{bank.description}</p>
           )}
         </div>
-        <QuestionBankTransfer bankId={bankId} canTransfer={canManageBank} />
+        <QuestionBankTransfer bankId={bankId} canExport={canExport} canImport={canImport} />
         {access.canCreateQuestion && (
           <Button onClick={openCreate}>
             <Plus className="mr-2 h-4 w-4" /> {t('create_question')}

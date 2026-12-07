@@ -211,10 +211,8 @@ export function ActionMenuTrigger(props: ActionMenuTriggerProps) {
       <DropdownMenuTrigger asChild onClick={stopMenuPropagation}>
         <Button
           variant="ghost"
-          className={cn(
-            'h-8 shrink-0 text-muted-foreground hover:text-foreground',
-            props.className,
-          )}
+          size="sm"
+          className={cn('shrink-0 text-muted-foreground hover:text-foreground', props.className)}
         >
           {Icon && <Icon className="size-4" aria-hidden="true" />}
           {props.label}
