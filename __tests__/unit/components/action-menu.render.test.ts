@@ -41,13 +41,15 @@ vi.mock('@studiq/ui', async (importOriginal) => {
     DropdownMenuItem: function MockItem({
       children,
       variant,
+      className,
     }: {
       children?: React.ReactNode;
       variant?: string;
+      className?: string;
     }) {
       return react.createElement(
         'div',
-        { 'data-slot': 'dropdown-menu-item', 'data-variant': variant },
+        { 'data-slot': 'dropdown-menu-item', 'data-variant': variant, className },
         children,
       );
     },
@@ -89,6 +91,10 @@ const itemBefore = (markup: string, label: string) =>
     markup.indexOf(label),
   );
 
+/** Every item's opening tag, so an item's own classes can be read. */
+const itemTags = (markup: string) =>
+  markup.match(/<div[^>]*data-slot="dropdown-menu-item"[^>]*>/g) ?? [];
+
 describe('action menu render', () => {
   it('renders one destructive Trash2 delete, last and behind a separator', () => {
     const markup = render('en', menuFor('en'));
@@ -120,6 +126,19 @@ describe('action menu render', () => {
   it('names the trigger in the page language', () => {
     expect(render('en', menuFor('en'))).toContain('More actions: Deck');
     expect(render('pl', menuFor('pl'))).toContain('Więcej akcji: Deck');
+  });
+
+  it('gives every item a 44 px floor in touch mode and leaves the desktop menu compact', () => {
+    // `min-h-11` is 2.75rem: the 44 px touch target the stacked row promises.
+    // A caller-provided slot is its own node, so it stays out of this check.
+    const touchTags = itemTags(
+      render('en', { ...menuFor('en'), touch: true, secondary: undefined }),
+    );
+    const desktopTags = itemTags(render('en', { ...menuFor('en'), secondary: undefined }));
+
+    expect(touchTags.length).toBeGreaterThan(0);
+    for (const tag of touchTags) expect(tag).toContain('min-h-11');
+    for (const tag of desktopTags) expect(tag).not.toContain('min-h-');
   });
 
   it('renders the manage word and the arrow for the manage variant', () => {

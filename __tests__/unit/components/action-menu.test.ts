@@ -284,6 +284,7 @@ const KIT_ONLY_SURFACES = [
   'apps/web/src/components/flashcards/cards/topic-card.tsx',
   'apps/web/src/components/questions/cards/question-bank-card.tsx',
   'apps/web/src/components/flashcards/screens/deck-detail-screen.tsx',
+  'apps/web/src/components/groups/group-row-menu.tsx',
 ];
 
 const TRANSFER_SURFACE = 'apps/web/src/components/questions/shared/question-transfer.tsx';

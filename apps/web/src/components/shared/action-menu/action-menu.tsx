@@ -63,6 +63,9 @@ function stopMenuPropagation(event: MenuEvent): void {
   event.stopPropagation();
 }
 
+/** The touch mode's item floor: 2.75rem is 44 px, the size of every touch target. */
+const TOUCH_ITEM_CLASS = 'min-h-11';
+
 interface ActionMenuItemProps {
   /**
    * The left-hand icon. A caller that renders no icon passes `null` and states
@@ -72,6 +75,11 @@ interface ActionMenuItemProps {
   onSelect: () => void;
   disabled?: boolean;
   variant?: 'default' | 'destructive';
+  /**
+   * The stacked mobile row's item floor. A caller-provided item sets it itself,
+   * because the kit cannot add a class to a node it did not build.
+   */
+  touch?: boolean;
   children: ReactNode;
 }
 
@@ -80,10 +88,16 @@ export function ActionMenuItem({
   onSelect,
   disabled,
   variant = 'default',
+  touch = false,
   children,
 }: ActionMenuItemProps) {
   return (
-    <DropdownMenuItem variant={variant} disabled={disabled} onSelect={onSelect}>
+    <DropdownMenuItem
+      variant={variant}
+      disabled={disabled}
+      onSelect={onSelect}
+      className={touch ? TOUCH_ITEM_CLASS : undefined}
+    >
       {Icon && <Icon className="size-4" aria-hidden="true" />}
       {children}
     </DropdownMenuItem>
@@ -139,6 +153,11 @@ export interface ActionMenuProps {
   srLabel: ActionMenuLabel;
   /** Extra trigger classes; the box size stays with the screen that owns the row. */
   className?: string;
+  /**
+   * The stacked mobile row's item floor: every item the kit builds is at least
+   * 44 px. Desktop menus omit it, so their items keep the kit's compact height.
+   */
+  touch?: boolean;
   align?: 'start' | 'end';
   /** Selection mode: `CheckSquare`, first. */
   select?: ActionMenuAction;
@@ -158,6 +177,7 @@ export function ActionMenu({
   t,
   srLabel,
   className,
+  touch = false,
   align = 'end',
   select,
   edit,
@@ -171,7 +191,12 @@ export function ActionMenu({
       key: 'select',
       items: select
         ? [
-            <ActionMenuItem key="select" icon={CheckSquare} onSelect={select.onSelect}>
+            <ActionMenuItem
+              key="select"
+              icon={CheckSquare}
+              touch={touch}
+              onSelect={select.onSelect}
+            >
               {select.label}
             </ActionMenuItem>,
           ]
@@ -181,7 +206,7 @@ export function ActionMenu({
       key: 'actions',
       items: [
         edit ? (
-          <ActionMenuItem key="edit" icon={Pencil} onSelect={edit.onSelect}>
+          <ActionMenuItem key="edit" icon={Pencil} touch={touch} onSelect={edit.onSelect}>
             {edit.label}
           </ActionMenuItem>
         ) : null,
@@ -189,6 +214,7 @@ export function ActionMenu({
           <ActionMenuItem
             key="open"
             icon={open.mode === 'manage' ? ArrowRight : Eye}
+            touch={touch}
             onSelect={open.onSelect}
           >
             {open.mode === 'manage' ? t('common_manage') : open.label}
@@ -206,6 +232,7 @@ export function ActionMenu({
               key="delete"
               icon={Trash2}
               variant="destructive"
+              touch={touch}
               onSelect={deleteAction.onSelect}
               disabled={deleteAction.disabled}
             >

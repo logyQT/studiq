@@ -1457,6 +1457,7 @@
     "delete_failed": "Nie udało się usunąć grupy",
     "not_owned": "Grupa utworzona przez kogoś innego — nie możesz jej edytować",
     "open_group": "Otwórz grupę",
+    "report": "Zgłoś grupę",
     "member_count": "{count, plural, one {# członek} few {# członkowie} many {# członków} other {# członka}}",
     "teacher_count": "{count, plural, one {# nauczyciel} few {# nauczycieli} many {# nauczycieli} other {# nauczyciela}}",
     "add_members": "Dodaj członków",

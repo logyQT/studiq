@@ -48,7 +48,6 @@ const COPY = {
   membersColumn: 'Członkowie',
   teachersColumn: 'Nauczyciele',
   actionsColumn: 'Akcje',
-  openGroup: 'Otwórz grupę',
   addMembers: 'Dodaj członków',
   addMembersTitle: 'Dodaj członków',
   addMembersDesc: 'Wybierz osoby z organizacji.',
@@ -320,7 +319,7 @@ test.describe('@case:EDU-GRP-02 @area:EDU @prio:P2 group member management', () 
     ).toHaveText(String(g1Before!.memberCount));
 
     // --- Step 1: the row opens the group's own page -------------------------
-    await row.getByRole('link', { name: `${COPY.openGroup} ${GROUP_NAME}` }).click();
+    await row.getByRole('link', { name: GROUP_NAME, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/edu/groups/${group.id}$`));
     await expect(page.getByRole('heading', { name: GROUP_NAME, level: 1 })).toBeVisible();
     await expect(page.getByText(COPY.membersEmptyTitle, { exact: true })).toBeVisible();
