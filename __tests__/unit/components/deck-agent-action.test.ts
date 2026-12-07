@@ -17,7 +17,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
 import { Eye, FileUp } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
-import { BELOW_SM_QUERY, deckAgentAction } from '@/components/flashcards/shared/deck-agent-action';
+import { deckAgentAction } from '@/components/flashcards/shared/deck-agent-action';
 import { ActionMenu, ActionMenuItem } from '@/components/shared/action-menu/action-menu';
 import en from '@/i18n/messages/en.json';
 
@@ -43,6 +43,7 @@ vi.mock('@studiq/ui', async (importOriginal) => {
 interface Gate {
   canGenerate: boolean;
   canUpdateDeck: boolean;
+  canCreateCard: boolean;
   isPhone: boolean | null;
 }
 
@@ -78,7 +79,7 @@ function renderHeaderMenu(gate: Gate): string {
 
 const separators = (markup: string) => markup.match(/<hr/g) ?? [];
 
-const entitled = { canGenerate: true, canUpdateDeck: true };
+const entitled = { canGenerate: true, canUpdateDeck: true, canCreateCard: true };
 
 describe('deck header agent entry', () => {
   it('sits in the menu on the phone', () => {
@@ -100,19 +101,25 @@ describe('deck header agent entry', () => {
   });
 
   it('is hidden without the ai.chat entitlement', () => {
-    expect(
-      renderHeaderMenu({ canGenerate: false, canUpdateDeck: true, isPhone: true }),
-    ).not.toContain('Create with Agent');
+    expect(renderHeaderMenu({ ...entitled, canGenerate: false, isPhone: true })).not.toContain(
+      'Create with Agent',
+    );
   });
 
   it('is hidden without the deck update permission', () => {
-    expect(
-      renderHeaderMenu({ canGenerate: true, canUpdateDeck: false, isPhone: true }),
-    ).not.toContain('Create with Agent');
+    expect(renderHeaderMenu({ ...entitled, canUpdateDeck: false, isPhone: true })).not.toContain(
+      'Create with Agent',
+    );
+  });
+
+  it('is hidden without the flashcard create permission, as on the toolbar', () => {
+    expect(renderHeaderMenu({ ...entitled, canCreateCard: false, isPhone: true })).not.toContain(
+      'Create with Agent',
+    );
   });
 
   it('renders no empty action group or separator for a viewer who cannot edit', () => {
-    const markup = renderHeaderMenu({ canGenerate: true, canUpdateDeck: false, isPhone: true });
+    const markup = renderHeaderMenu({ ...entitled, canUpdateDeck: false, isPhone: true });
 
     // Nothing of the owner's group survives: no items, and no separator above
     // Suspend where the empty group would sit.
@@ -140,11 +147,5 @@ describe('deck header agent entry', () => {
     item.props.onSelect();
 
     expect(onSelect).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('below-sm query', () => {
-  it('is the width Tailwind sm: stops applying below', () => {
-    expect(BELOW_SM_QUERY).toBe('(max-width: 639px)');
   });
 });

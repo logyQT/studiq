@@ -650,6 +650,7 @@ export function DeckDetailScreen({
                 {deckAgentAction({
                   canGenerate: entitlement('ai.chat'),
                   canUpdateDeck,
+                  canCreateCard: permission('flashcard.create', { createdBy: user?.id }),
                   isPhone,
                   label: t('generate'),
                   onSelect: () => router.push(aiHref),

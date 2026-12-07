@@ -131,6 +131,20 @@ describe('action menu render', () => {
     expect(markup.indexOf('Suspend')).toBeLessThan(markup.indexOf('<hr'));
   });
 
+  it('renders no group for an empty fragment in the state slot', () => {
+    const markup = render('en', {
+      ...menuFor('en'),
+      select: undefined,
+      secondary: createElement(Fragment, null),
+    });
+
+    // Two groups remain — the actions and delete — so one separator; the empty
+    // fragment is not a group of its own.
+    expect(markup.match(/<hr/g) ?? []).toHaveLength(1);
+    expect(markup.indexOf('<hr')).toBeGreaterThan(markup.indexOf('Edit'));
+    expect(markup.indexOf('<hr')).toBeLessThan(markup.indexOf('Delete'));
+  });
+
   it('renders every icon at size-4 with no hand-tuned gap', () => {
     const classes = iconClasses(render('en', menuFor('en')));
 

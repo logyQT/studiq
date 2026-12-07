@@ -20,7 +20,7 @@ const TOUCH_ITEM = 'min-h-11';
 type Focusable = { focus: () => void };
 
 /** The #1718 close step: the menu hands the focus back to the button that opened it. */
-export function focusTrigger(trigger: Focusable | null) {
+function focusTrigger(trigger: Focusable | null) {
   trigger?.focus();
 }
 

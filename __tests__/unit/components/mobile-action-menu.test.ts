@@ -8,6 +8,7 @@
  * walk itself is pinned in `__tests__/e2e/mobile-action-menu.spec.ts`.
  */
 
+import type * as Ui from '@studiq/ui';
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
@@ -15,7 +16,6 @@ import { Plus, Sparkles } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ActionMenuItemProps } from '@/components/shared/action-menu/action-menu';
 import {
-  focusTrigger,
   type MobileAction,
   MobileActionItems,
   MobileActionMenu,
@@ -29,6 +29,59 @@ const actions: MobileAction[] = [
   { icon: Plus, label: 'New flashcard', onClick: () => {} },
   { icon: Sparkles, label: 'Generate', onClick: () => {} },
 ];
+
+/**
+ * What the component hands the dropdown primitive, recorded as it renders.
+ *
+ * The content is portaled and mounts only while open, and the primitive is what
+ * attaches the trigger's ref, so a static render exposes neither. The stand-ins
+ * below keep the ref the component passes to its trigger and the
+ * `onCloseAutoFocus` it passes to the content, so a test can run the component's
+ * own close wiring without a DOM.
+ */
+const handed = vi.hoisted(() => ({
+  trigger: null as { current: { focus: () => void } | null } | null,
+  onCloseAutoFocus: null as ((event: { preventDefault: () => void }) => void) | null,
+}));
+
+function MockMenu({ children }: { children?: ReactNode }) {
+  return createElement('div', { 'data-slot': 'dropdown-menu' }, children);
+}
+
+/** Renders the button it wraps, and records the ref the menu needs on close. */
+function MockTrigger({ children }: { children?: ReactNode }) {
+  handed.trigger = triggerRefOf(children);
+  return createElement('span', { 'data-slot': 'dropdown-menu-trigger' }, children);
+}
+
+/** The ref the component put on its trigger button, if it put one there. */
+function triggerRefOf(node: ReactNode): typeof handed.trigger {
+  if (!isValidElement<{ ref?: typeof handed.trigger }>(node)) return null;
+  return node.props.ref ?? null;
+}
+
+// Closed, like the primitive before the trigger is pressed: it keeps the props
+// and renders no item.
+function MockContent({
+  onCloseAutoFocus,
+}: {
+  onCloseAutoFocus?: (event: { preventDefault: () => void }) => void;
+}) {
+  handed.onCloseAutoFocus = onCloseAutoFocus ?? null;
+  return null;
+}
+
+function MockItem({ children }: { children?: ReactNode }) {
+  return createElement('span', { 'data-slot': 'dropdown-menu-item' }, children);
+}
+
+vi.mock('@studiq/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof Ui>()),
+  DropdownMenu: MockMenu,
+  DropdownMenuTrigger: MockTrigger,
+  DropdownMenuContent: MockContent,
+  DropdownMenuItem: MockItem,
+}));
 
 function render(locale: 'en' | 'pl', items: MobileAction[]): string {
   return renderToStaticMarkup(
@@ -103,16 +156,33 @@ describe('mobile action menu trigger', () => {
   });
 });
 
+/** Mounts the menu and returns the props the component handed the primitive. */
+function mountMenu() {
+  render('en', actions);
+  const { trigger, onCloseAutoFocus } = handed;
+  if (!trigger) throw new Error('the trigger received no ref');
+  if (!onCloseAutoFocus) throw new Error('the content received no close handler');
+  return { trigger, onCloseAutoFocus };
+}
+
 describe('mobile action menu focus return', () => {
-  it('returns the focus to the trigger on close', () => {
-    const focus = vi.fn();
+  it('returns the focus to the trigger the menu opened from', () => {
+    const { trigger, onCloseAutoFocus } = mountMenu();
+    const focus = vi.fn<() => void>();
+    const preventDefault = vi.fn<() => void>();
+    // The primitive attaches the trigger node; this stands in for that commit.
+    trigger.current = { focus };
 
-    focusTrigger({ focus });
+    onCloseAutoFocus({ preventDefault });
 
+    expect(preventDefault).toHaveBeenCalledTimes(1);
     expect(focus).toHaveBeenCalledTimes(1);
   });
 
-  it('survives a close before the trigger is mounted', () => {
-    expect(() => focusTrigger(null)).not.toThrow();
+  it('closes without a focus target while the trigger is unmounted', () => {
+    const { trigger, onCloseAutoFocus } = mountMenu();
+    trigger.current = null;
+
+    expect(() => onCloseAutoFocus({ preventDefault: () => {} })).not.toThrow();
   });
 });
