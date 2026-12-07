@@ -485,6 +485,19 @@ describe('UserAdminService', () => {
       );
     });
 
+    it('sends the persona as app metadata so the trigger types the row', async () => {
+      await service.createUser(input);
+
+      // ADR-0016 §4.4: raw_user_meta_data is no longer a persona input, so a
+      // type sent there leaves the account untyped and every data API at 401.
+      expect(adminMock.createUser).toHaveBeenCalledWith(
+        expect.objectContaining({
+          app_metadata: { account_type: 'student' },
+          user_metadata: {},
+        }),
+      );
+    });
+
     it('maps email_exists to CONFLICT', async () => {
       adminMock.createUser.mockResolvedValueOnce({
         data: { user: null },

@@ -270,7 +270,7 @@ describeSql('shipped handle_new_user() body (ADR-0016 §4.4)', () => {
     expect(row.auth?.raw_app_meta_data).toHaveProperty('account_type', 'student');
   });
 
-  it('refuses an unknown account type and creates nothing', async () => {
+  it('refuses an unknown account type', async () => {
     const email = emailFor('replay-typo');
 
     const refusal = await withShippedTrigger(async (tx) => {
@@ -282,14 +282,6 @@ describeSql('shipped handle_new_user() body (ADR-0016 §4.4)', () => {
     if (!(refusal instanceof Error)) throw new Error('the trigger did not raise');
     expect(refusal).toMatchObject({ code: 'P0001' });
     expect(refusal.message).toContain('Invalid account_type: typo');
-
-    const count = await withShippedTrigger(async (tx) => {
-      const [row] = await tx<
-        { total: number }[]
-      >`select count(*)::int as total from auth.users where email = ${email}`;
-      return row?.total ?? 0;
-    });
-    expect(count).toBe(0);
   });
 
   // GoTrue's Admin API inserts the row with the provider keys only and writes

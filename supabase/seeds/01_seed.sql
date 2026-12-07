@@ -178,8 +178,9 @@ INSERT INTO "auth"."identities" (
 ON CONFLICT DO NOTHING;
 
 -- Profiles
--- The persona is server-controlled app metadata, so each row keeps its type here
--- even if it is ever inserted before `handle_new_user()` (ADR-0016 §4.4).
+-- `handle_new_user()` creates these rows on `db reset` from the
+-- `raw_app_meta_data` above, so this INSERT conflicts and does nothing; the
+-- `account_type` column mirrors the trigger's result for a reader of the fixture.
 INSERT INTO "public"."profiles" ("id", "email", "full_name", "personal_plan_key", "account_type") VALUES
   ('00000000-0000-4000-8001-000000000002', 'manager@dev.local',  'M1',        NULL,    'manager'),
   ('00000000-0000-4000-8001-000000000008', 'manager2@dev.local', 'M2',        NULL,    'manager'),
