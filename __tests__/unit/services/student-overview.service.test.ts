@@ -80,6 +80,7 @@ interface Tables {
   completed?: unknown[];
   daily?: unknown;
   deck?: unknown;
+  decks?: unknown[];
   /** attempt id -> number of closed (gradable) questions in its snapshot. */
   gradable?: Record<string, number>;
   errorOn?: string;
@@ -99,7 +100,14 @@ function service(tables: Tables) {
     const tableBuilders: Record<string, () => QueryBuilder> = {
       flashcard_study_sessions: () => builder({ data: tables.sessions ?? [] }),
       user_daily_activity: () => builder({ data: tables.daily ?? null }),
-      flashcard_decks: () => builder({ data: tables.deck ?? null }),
+      flashcard_decks: () => {
+        const rows = tables.decks ?? (tables.deck ? [tables.deck] : []);
+        const b = builder({ data: rows });
+        // The org resume link reads one deck by id; the personal one reads the
+        // candidate list in a single scoped query.
+        b.maybeSingle = vi.fn().mockResolvedValue({ data: rows[0] ?? null, error: null });
+        return b;
+      },
       quiz_attempt_questions: () =>
         builder({
           data: Object.entries(tables.gradable ?? {}).flatMap(([attempt_id, n]) =>
@@ -202,6 +210,56 @@ describe('StudentOverviewService.getOverview', () => {
     const result = await s.getOverview(ctx, NOW);
 
     expect(result.success && result.data.resume.deck).toBeNull();
+  });
+
+  it('offers the newest personal deck in the personal scope, never a newer org deck (#1785)', async () => {
+    const { service: s } = service({
+      sessions: [
+        { completed_at: '2026-10-27T10:00:00Z', cards_studied: 4, deck_ids: ['deck-org'] },
+        { completed_at: '2026-10-26T09:00:00Z', cards_studied: 8, deck_ids: ['deck-personal'] },
+      ],
+      decks: [{ id: 'deck-personal', name: 'Moje fiszki' }],
+    });
+
+    const result = await s.getOverview(ctx, NOW);
+
+    expect(result.success && result.data.resume.deck).toEqual({
+      deckId: 'deck-personal',
+      name: 'Moje fiszki',
+      lastStudiedAt: '2026-10-26T09:00:00Z',
+    });
+  });
+
+  it('reads only NULL-org decks for the personal resume link (#1785)', async () => {
+    const { service: s, builders } = service({
+      sessions: [{ completed_at: '2026-10-26T09:00:00Z', cards_studied: 8, deck_ids: ['deck-1'] }],
+      decks: [{ id: 'deck-1', name: 'Moje fiszki' }],
+    });
+
+    await s.getOverview(ctx, NOW);
+
+    expect(requiredValue(builders.flashcard_decks, 'flashcard_decks').is).toHaveBeenCalledWith(
+      'organization_id',
+      null,
+    );
+  });
+
+  it('keeps the org-scope resume link unchanged', async () => {
+    const orgCtx: RequestContext = { ...ctx, activeOrgId: 'org-1' };
+    const { service: s } = service({
+      sessions: [
+        { completed_at: '2026-10-26T09:00:00Z', cards_studied: 8, deck_ids: ['deck-org'] },
+      ],
+      deck: { id: 'deck-org', name: 'Biologia' },
+    });
+
+    const result = await s.getOverview(orgCtx, NOW);
+
+    expect(result.success && result.data.resume.deck).toEqual({
+      deckId: 'deck-org',
+      name: 'Biologia',
+      lastStudiedAt: '2026-10-26T09:00:00Z',
+    });
   });
 
   it('reports the reviews done today', async () => {

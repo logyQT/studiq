@@ -2966,7 +2966,12 @@ export type Database = {
       can_assign_org_role: { Args: { p_actor: string; p_role_id: string }; Returns: boolean };
       change_org_plan: { Args: { p_org_id: string; p_plan: string }; Returns: undefined };
       count_new_cards: {
-        Args: { p_filter_type?: string; p_organization_id?: string; p_user_id: string };
+        Args: {
+          p_filter_type?: string;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_user_id: string;
+        };
         Returns: number;
       };
       covers_permission: {
@@ -3078,6 +3083,7 @@ export type Database = {
           p_created_by?: string;
           p_deck_ids?: string[];
           p_organization_id?: string;
+          p_personal_only?: boolean;
           p_topic_ids?: string[];
           p_user_id: string;
         };
@@ -3091,13 +3097,19 @@ export type Database = {
           p_new_card_limit?: number;
           p_new_only?: boolean;
           p_organization_id?: string;
+          p_personal_only?: boolean;
           p_topic_ids?: string[];
           p_user_id: string;
         };
         Returns: Json;
       };
       get_practice_state_breakdown: {
-        Args: { p_created_by?: string; p_organization_id?: string; p_user_id: string };
+        Args: {
+          p_created_by?: string;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_user_id: string;
+        };
         Returns: Json;
       };
       get_student_insights: { Args: { p_days?: number; p_user_id: string }; Returns: Json };

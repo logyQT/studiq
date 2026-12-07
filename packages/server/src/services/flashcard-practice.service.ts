@@ -357,6 +357,9 @@ export class FlashcardPracticeService {
       p_filter_type: filterType,
       // The SQL parameter defaults to NULL; omitting it is equivalent.
       p_organization_id: organizationId ?? undefined,
+      // A NULL org means "any org" in the RPC, so the personal scope travels as
+      // its own flag (#1785).
+      p_personal_only: filter.organization_id_null === true,
     });
 
     if (error) return 0;
@@ -555,6 +558,9 @@ export class FlashcardPracticeService {
       p_topic_ids: filters.topicIds?.length ? filters.topicIds : undefined,
       p_new_card_limit: newCardLimit,
       p_new_only: newOnly,
+      // A NULL org means "any org" in the RPC, so the personal scope travels as
+      // its own flag (#1785).
+      p_personal_only: filter.organization_id_null === true,
     });
 
     if (rpcError) return toDbFailure(rpcError);
@@ -576,6 +582,7 @@ export class FlashcardPracticeService {
       p_organization_id: ctx.activeOrgId ?? undefined,
       p_topic_ids: undefined,
       p_deck_ids: undefined,
+      p_personal_only: filter.organization_id_null === true,
     });
 
     if (error) return toDbFailure(error);
@@ -611,6 +618,7 @@ export class FlashcardPracticeService {
       p_organization_id: ctx.activeOrgId ?? undefined,
       p_topic_ids: filters.topicIds?.length ? filters.topicIds : undefined,
       p_deck_ids: filters.deckIds?.length ? filters.deckIds : undefined,
+      p_personal_only: rbac.organization_id_null === true,
     });
 
     if (error) return toDbFailure(error);
@@ -621,10 +629,33 @@ export class FlashcardPracticeService {
     const supabase = await this.clientFactory();
     const suspendedCardIds = await this.getSuspendedCardIds(ctx);
 
+    // `flashcard_practice` and `flashcard_review_state` carry no scope of their
+    // own, so counting by `user_id` alone counts every org row the caller ever
+    // practised. The personal scope resolves its accessible cards first and
+    // partitions both reads by them (#1785). Every other scope keeps the old
+    // count.
+    const filter = buildQueryFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
+    let scopedCardIds: string[] | null = null;
+    if (filter.organization_id_null === true) {
+      scopedCardIds = await this.getMatchingFlashcardIds(ctx, {});
+      if (scopedCardIds.length === 0) {
+        return success({
+          totalPracticed: 0,
+          totalDue: 0,
+          totalCardsReviewed: 0,
+          averageEasinessFactor: 0,
+        });
+      }
+    }
+
     let practiceQuery = supabase
       .from('flashcard_practice')
       .select('*', { count: 'exact', head: true })
       .eq('user_id', ctx.userId);
+
+    if (scopedCardIds) {
+      practiceQuery = practiceQuery.in('flashcard_id', scopedCardIds);
+    }
 
     if (suspendedCardIds.length > 0) {
       practiceQuery = practiceQuery.filter(
@@ -638,6 +669,10 @@ export class FlashcardPracticeService {
     if (countError) return toDbFailure(countError);
 
     let stateQuery = supabase.from('flashcard_review_state').select('*').eq('user_id', ctx.userId);
+
+    if (scopedCardIds) {
+      stateQuery = stateQuery.in('flashcard_id', scopedCardIds);
+    }
 
     if (suspendedCardIds.length > 0) {
       stateQuery = stateQuery.filter('flashcard_id', 'not.in', `(${suspendedCardIds.join(',')})`);
@@ -675,6 +710,7 @@ export class FlashcardPracticeService {
       p_user_id: ctx.userId,
       p_created_by: filter.created_by ?? undefined,
       p_organization_id: ctx.activeOrgId ?? undefined,
+      p_personal_only: filter.organization_id_null === true,
     });
 
     if (error) {

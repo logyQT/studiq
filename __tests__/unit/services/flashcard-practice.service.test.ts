@@ -33,7 +33,7 @@ const defaultSettings = {
 
 const defaultSettingsRow = { data: defaultSettings, error: null };
 
-type QueryResult = { data: unknown; error: unknown };
+type QueryResult = { data?: unknown; error: unknown; count?: number };
 
 type QueryChain = {
   select: Mock<(...args: unknown[]) => QueryChain>;
@@ -799,6 +799,24 @@ describe('FlashcardPracticeService', () => {
         expect.objectContaining({ new_cards_introduced: 0 }),
       );
     });
+
+    it('passes the personal flag so a NULL org does not mean any org (#1785)', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      const c = settingsChain();
+      mock.from.mockReturnValue({ select: vi.fn(() => c), update: vi.fn(() => c) });
+      mock.rpc.mockResolvedValue({ data: [], error: null });
+
+      await service.getDueCards(ctx, {});
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_due_flashcards',
+        expect.objectContaining({ p_organization_id: undefined, p_personal_only: true }),
+      );
+    });
   });
 
   describe('getDueCount', () => {
@@ -830,6 +848,23 @@ describe('FlashcardPracticeService', () => {
       expect(result.success).toBe(true);
       expect(dueCount(result)).toBe(0);
     });
+
+    it('passes the personal flag to the due count (#1785)', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      mock.rpc.mockResolvedValue({ data: { total: 1 }, error: null });
+
+      const result = await service.getDueCount(ctx, {});
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_due_breakdown',
+        expect.objectContaining({ p_organization_id: undefined, p_personal_only: true }),
+      );
+      expect(dueCount(result)).toBe(1);
+    });
   });
 
   describe('getSettings', () => {
@@ -851,9 +886,29 @@ describe('FlashcardPracticeService', () => {
         p_user_id: ctx.userId,
         p_filter_type: 'university',
         p_organization_id: 'org-1',
+        p_personal_only: false,
       });
       expect(result.success).toBe(true);
       expect(result).toHaveProperty('data.totalNewCards', 3);
+    });
+
+    it('passes the personal flag to the new-card count (#1785)', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+
+      const c = settingsChain();
+      mock.from.mockReturnValue({ select: vi.fn(() => c), update: vi.fn(() => c) });
+      mock.rpc.mockResolvedValue({ data: 1, error: null });
+
+      await service.getSettings(ctx);
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'count_new_cards',
+        expect.objectContaining({ p_organization_id: undefined, p_personal_only: true }),
+      );
     });
   });
 
@@ -884,6 +939,25 @@ describe('FlashcardPracticeService', () => {
       expect(data.total).toBe(2);
       expect(data.byTopic).toEqual({ 'topic-1': 1, 'topic-2': 1 });
       expect(data.byDeck).toEqual({ 'deck-1': 1, 'deck-2': 1 });
+    });
+
+    it('passes the personal flag to the due breakdown (#1785)', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      mock.rpc.mockResolvedValue({
+        data: { total: 1, nextReviewAt: null, byTopic: [], byDeck: [] },
+        error: null,
+      });
+
+      await service.getDueBreakdown(ctx);
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_due_breakdown',
+        expect.objectContaining({ p_organization_id: undefined, p_personal_only: true }),
+      );
     });
   });
 
@@ -916,9 +990,26 @@ describe('FlashcardPracticeService', () => {
         p_user_id: ctx.userId,
         p_created_by: 'test-user-id',
         p_organization_id: 'org-1',
+        p_personal_only: false,
       });
       expect(result.success).toBe(true);
       expect(result).toHaveProperty('data', breakdown);
+    });
+
+    it('passes the personal flag when the filter is NULL-org (#1785)', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      mock.rpc.mockResolvedValue({ data: null, error: null });
+
+      await service.getStateBreakdown(ctx);
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_practice_state_breakdown',
+        expect.objectContaining({ p_organization_id: undefined, p_personal_only: true }),
+      );
     });
 
     it('returns the full zero envelope when the RPC fails', async () => {
@@ -957,6 +1048,55 @@ describe('FlashcardPracticeService', () => {
           averageEasinessFactor: 0,
         },
       });
+    });
+  });
+
+  describe('getStatsAll (#1785)', () => {
+    it('partitions the practice counts by the personal cards', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      await mockAccessibleFilter({ created_by: ctx.userId, organization_id_null: true });
+
+      const suspendedDecks = chain({ data: [], error: null });
+      const cardQuery = chain({ data: [{ id: 'fc-personal' }], error: null });
+      const practice = chain({ count: 1, error: null });
+      const states = chain({ data: [], error: null });
+      mock.from
+        .mockReturnValueOnce(suspendedDecks)
+        .mockReturnValueOnce(cardQuery)
+        .mockReturnValueOnce(practice)
+        .mockReturnValueOnce(states);
+
+      const result = await service.getStatsAll(ctx);
+
+      expect(practice.in).toHaveBeenCalledWith('flashcard_id', ['fc-personal']);
+      expect(states.in).toHaveBeenCalledWith('flashcard_id', ['fc-personal']);
+      expect(result.success).toBe(true);
+    });
+
+    it('keeps the org-scope count unpartitioned', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: ctx.userId,
+        organization_id: 'org-1',
+      });
+
+      const suspendedDecks = chain({ data: [], error: null });
+      const practice = chain({ count: 5, error: null });
+      const states = chain({ data: [], error: null });
+      mock.from
+        .mockReturnValueOnce(suspendedDecks)
+        .mockReturnValueOnce(practice)
+        .mockReturnValueOnce(states);
+
+      const result = await service.getStatsAll({ ...ctx, activeOrgId: 'org-1' });
+
+      expect(practice.in).not.toHaveBeenCalled();
+      expect(states.in).not.toHaveBeenCalled();
+      expect(result.success).toBe(true);
     });
   });
 
