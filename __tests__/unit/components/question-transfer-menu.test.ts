@@ -56,12 +56,12 @@ vi.mock('@/hooks/use-api', () => ({
   useApiMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
-function render(locale: 'en' | 'pl', canImport = true): string {
+function render(locale: 'en' | 'pl', canTransfer = true): string {
   return renderToStaticMarkup(
     createElement(
       NextIntlClientProvider,
       { locale, messages: messages[locale], timeZone: 'UTC' },
-      createElement(QuestionBankTransfer, { bankId: 'bank-1', canImport }),
+      createElement(QuestionBankTransfer, { bankId: 'bank-1', canTransfer }),
     ),
   );
 }
@@ -118,6 +118,25 @@ describe('question transfer trigger', () => {
   });
 });
 
+describe('question transfer permission', () => {
+  it('renders the trigger and its three items for a caller who may update the bank', () => {
+    const markup = render('en', true);
+
+    expect(markup).toContain('data-slot="dropdown-menu-trigger"');
+    expect(recorded.items).toHaveLength(3);
+  });
+
+  it('renders no trigger at all for a caller who may not update the bank', () => {
+    const markup = render('en', false);
+
+    // Export and import both need `question_bank.update`, so every item would be a 403.
+    expect(markup).toBe('');
+    expect(recorded.trigger).toBeUndefined();
+    expect(recorded.content).toBeUndefined();
+    expect(recorded.items).toEqual([]);
+  });
+});
+
 describe('question transfer items', () => {
   it('keeps export CSV, export JSON, then import, with a separator before import', () => {
     const markup = render('en');
@@ -134,13 +153,11 @@ describe('question transfer items', () => {
     expect(separator).toBeLessThan(markup.indexOf(en.QuestionTransfer.import_action));
   });
 
-  it('offers export to every reader and import only to a caller who may update', () => {
-    render('en', false);
+  it('renders no explanatory note above the items', () => {
+    const markup = render('en');
 
-    expect(recorded.items).toEqual([
-      en.QuestionTransfer.export_csv,
-      en.QuestionTransfer.export_json,
-    ]);
+    expect(markup).not.toContain('data-slot="dropdown-menu-label"');
+    expect(markup).not.toContain('available to teaching staff');
   });
 });
 

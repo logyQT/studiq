@@ -16,7 +16,6 @@ import {
   DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   Table,
   TableBody,
@@ -345,20 +344,23 @@ function ImportDialog({ bankId, open, onOpenChange }: ImportDialogProps) {
 
 /**
  * Export (CSV / JSON) and import actions of a question bank (#652). Rules, as the API applies
- * them: reading a bank means having all of it, so anyone who can read it may export it (the
- * file contains the answer key and explanations); importing adds to the bank, so it needs the
- * right to update it.
+ * them: export and import both need `question_bank.update` on this bank — the export carries the
+ * answer key, so it is not a read-level action — and the import adds questions to the bank. A
+ * caller who cannot update the bank gets no menu at all: every item would be refused with 403.
  */
 export function QuestionBankTransfer({
   bankId,
-  canImport,
+  canTransfer,
 }: {
   bankId: string;
-  canImport: boolean;
+  /** `question_bank.update` on this bank, scoped as the export and import guards scope it. */
+  canTransfer: boolean;
 }) {
   const t = useTranslations('QuestionTransfer');
   const [importOpen, setImportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+
+  if (!canTransfer) return null;
 
   // A fetch instead of a plain link: a refusal (bank too large, no access) has to be a message,
   // not a JSON document in a new tab, and the not-re-importable warning arrives in a header.
@@ -385,9 +387,6 @@ export function QuestionBankTransfer({
       <DropdownMenu>
         <ActionMenuTrigger label={t('menu_label')} icon={ArrowDownToLine} />
         <DropdownMenuContent align="end" className="max-w-72" onClick={stopMenuPropagation}>
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-            {t('export_note')}
-          </DropdownMenuLabel>
           <ActionMenuItem
             icon={ArrowDownToLine}
             disabled={exporting}
@@ -402,18 +401,14 @@ export function QuestionBankTransfer({
           >
             {t('export_json')}
           </ActionMenuItem>
-          {canImport && (
-            <>
-              <DropdownMenuSeparator />
-              <ActionMenuItem icon={ArrowUpFromLine} onSelect={() => setImportOpen(true)}>
-                {t('import_action')}
-              </ActionMenuItem>
-            </>
-          )}
+          <DropdownMenuSeparator />
+          <ActionMenuItem icon={ArrowUpFromLine} onSelect={() => setImportOpen(true)}>
+            {t('import_action')}
+          </ActionMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {canImport && <ImportDialog bankId={bankId} open={importOpen} onOpenChange={setImportOpen} />}
+      <ImportDialog bankId={bankId} open={importOpen} onOpenChange={setImportOpen} />
     </>
   );
 }

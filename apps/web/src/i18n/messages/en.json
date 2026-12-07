@@ -2922,7 +2922,6 @@
     "bank_save_failed": "Failed to save question bank"
   },
   "QuestionTransfer": {
-    "export_note": "Exporting saves the whole bank, answer key and explanations included, and is available to teaching staff only.",
     "export_failed": "The export could not be downloaded.",
     "export_too_large": "This bank is too large to export (1000 questions at most). Split it into smaller banks.",
     "export_not_reimportable": "{count, plural, one {# question} other {# questions}} in the export would be rejected by an import until fixed (for example too many answers).",

@@ -97,8 +97,8 @@ export function QuestionBankDetailScreen({
       }),
   );
 
-  // Export follows read (reading a bank means having all of it, answer key included); importing
-  // overwrites the bank, so it needs the right to update it.
+  // Export and import both need the right to update the bank: the file carries the answer key,
+  // so the API refuses an export from a caller without `question_bank.update` on it.
   const canManageBank = access.canCreateQuestion;
 
   // The bank name is the breadcrumb leaf; the raw bank UUID must never render.
@@ -288,7 +288,7 @@ export function QuestionBankDetailScreen({
             <p className="text-sm text-muted-foreground mt-1">{bank.description}</p>
           )}
         </div>
-        <QuestionBankTransfer bankId={bankId} canImport={canManageBank} />
+        <QuestionBankTransfer bankId={bankId} canTransfer={canManageBank} />
         {access.canCreateQuestion && (
           <Button onClick={openCreate}>
             <Plus className="mr-2 h-4 w-4" /> {t('create_question')}
