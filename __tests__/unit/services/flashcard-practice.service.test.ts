@@ -250,6 +250,11 @@ function readableCardsChain(readableIds: readonly string[]) {
   return c;
 }
 
+/** A `flashcards` read the database refuses: a fault, not an unreadable card (#1805). */
+function failingCardsChain() {
+  return chain({ data: null, error: { code: '08006', message: 'connection failure' } });
+}
+
 describe('FlashcardPracticeService', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
   const service = new FlashcardPracticeService(() => Promise.resolve(mock));
@@ -616,6 +621,21 @@ describe('FlashcardPracticeService', () => {
       expect(mock.from).toHaveBeenCalledWith('flashcards');
     });
 
+    it('answers a card read fault with a server error and writes nothing (#1805)', async () => {
+      // The practice insert and the schedule write would both succeed, so only
+      // the fault check can keep them out.
+      mock.from.mockImplementation((table: string) =>
+        table === 'flashcards' ? failingCardsChain() : chain({ data: { id: 'p-1' }, error: null }),
+      );
+
+      const result = await service.log('fc-1', true, ctx);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('INTERNAL_SERVER');
+      expect(mock.from).toHaveBeenCalledTimes(1);
+      expect(mock.from).not.toHaveBeenCalledWith('flashcard_practice');
+    });
+
     it('writes nothing in cram mode (#617)', async () => {
       const result = await service.log(
         'fc-1',
@@ -668,6 +688,18 @@ describe('FlashcardPracticeService', () => {
         mistakeCount: 1,
         reviewState: state,
       });
+    });
+
+    it('answers a card read fault with a server error (#1805)', async () => {
+      mock.from.mockImplementation((table: string) =>
+        table === 'flashcards' ? failingCardsChain() : chain(),
+      );
+
+      const result = await service.getStatsForFlashcard('fc-1', ctx);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('INTERNAL_SERVER');
+      expect(mock.from).not.toHaveBeenCalledWith('flashcard_practice');
     });
   });
 
@@ -878,6 +910,34 @@ describe('FlashcardPracticeService', () => {
       expect(result.success).toBe(true);
       expect(batchPayload(result).results).toEqual([]);
       expect(mock.from).not.toHaveBeenCalledWith('flashcard_practice');
+    });
+
+    it('answers a card read fault with a server error so the client retries (#1805)', async () => {
+      // A drop would answer 200 with the item missing, and the session client
+      // would never re-queue the rating. The practice write would succeed, so
+      // only the fault check can keep it out.
+      const practiceInsert = vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          single: vi.fn().mockResolvedValue({ data: { id: 'p-1' }, error: null }),
+        }),
+      });
+      mock.from.mockImplementation((table: string) => {
+        if (table === 'flashcards') return failingCardsChain();
+        if (table === 'flashcard_practice') return { insert: practiceInsert };
+        return chain();
+      });
+
+      const result = await service.batch(
+        {
+          mode: 'review',
+          items: [{ flashcardId: 'fc-1', wasCorrect: true, confidenceLevel: 3 }],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('INTERNAL_SERVER');
+      expect(practiceInsert).not.toHaveBeenCalled();
     });
 
     it('returns error on failed insert', async () => {
