@@ -218,8 +218,11 @@ describe('roles page dialogs', () => {
   it('lets a row name its role and nothing else', () => {
     expect(SOURCE).toContain('onEdit={() => setEditing(role)}');
     expect(SOURCE).toContain('onDelete={() => setDeleting(role)}');
-    // The app's row-menu rule: one trigger at the trailing edge, on the row's
-    // first line, not centred on a two-line name or pushed into a footer.
-    expect(SOURCE).toContain('text-right align-top');
+  });
+
+  it('keeps the row trigger centred on the row, at the trailing edge', () => {
+    expect(SOURCE).toContain('<TableCell className="text-right">');
+    // Rows centre the trigger; only cards align it to a title's first line.
+    expect(SOURCE, 'the actions cell does not top-align the trigger').not.toContain('align-top');
   });
 });

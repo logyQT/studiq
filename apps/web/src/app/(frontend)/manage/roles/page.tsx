@@ -287,7 +287,7 @@ export default function RolesPage() {
                     {t('permissions_count', { count: role.permissionCount })}
                   </TableCell>
                   {canBuild && (
-                    <TableCell className="text-right align-top">
+                    <TableCell className="text-right">
                       <RoleRowActions
                         roleName={role.name}
                         isSystem={role.isSystem}
