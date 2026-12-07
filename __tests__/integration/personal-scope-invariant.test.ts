@@ -365,7 +365,7 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
     // The aggregates are the caller's own practice rows, but the answer names the
     // decks and topics they belong to. Same-org RLS lets a personal-scope call
     // name an org deck and an org topic: that is the #1777 cross-scope link.
-    reason: 'own practice aggregates plus the deck and topic names owned by #1777',
+    reason: 'own practice aggregates that name same-org deck and topic names',
     issue: '#1777',
   },
   'topics/batch/[action]': {

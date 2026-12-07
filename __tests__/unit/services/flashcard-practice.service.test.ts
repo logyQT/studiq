@@ -113,6 +113,7 @@ type BatchPayload = {
 
 /** What `log`/`batch` write into `flashcard_review_state`. */
 type PracticeUpsertPayload = {
+  flashcard_id?: string;
   learning_state?: string;
   learning_step?: number;
   interval_days?: number;
@@ -333,18 +334,26 @@ describe('FlashcardPracticeService', () => {
     const eq1Mock = vi.fn().mockReturnValue({ eq: eq2Mock });
     const reviewSelectMock = vi.fn().mockReturnValue({ eq: eq1Mock });
 
+    // The new-card bump writes `new_cards_introduced`; a dropped item must not
+    // reach it, so the update payloads are recorded (#1785).
+    const settings = settingsChain();
+    const settingsUpdates: Array<Record<string, unknown>> = [];
+    settings.update = vi.fn((payload: Record<string, unknown>) => {
+      settingsUpdates.push(payload);
+      return settings;
+    });
+
     mock.from.mockImplementation((table: string) => {
       if (table === 'flashcards') return readableCardsChain(readableIds);
       if (table === 'flashcard_practice') return { insert: practiceInsert };
       if (table === 'flashcard_review_state')
         return { select: reviewSelectMock, upsert: upsertMock };
       if (table === 'user_study_settings') {
-        const c = settingsChain();
-        return { select: vi.fn(() => c), update: vi.fn(() => c) };
+        return { select: vi.fn(() => settings), update: settings.update };
       }
       return chain();
     });
-    return { practiceInsert };
+    return { practiceInsert, upsertMock, settingsUpdates };
   }
 
   describe('log', () => {
@@ -770,6 +779,58 @@ describe('FlashcardPracticeService', () => {
       expect(setup.practiceInsert).toHaveBeenCalledWith(
         expect.objectContaining({ flashcard_id: personalId }),
       );
+      // The dropped item writes no review state and bumps no new-card counter;
+      // an upsert hoisted above the guard would do both (#1785).
+      expect(setup.upsertMock.mock.calls.map(([payload]) => payload.flashcard_id)).toEqual([
+        personalId,
+      ]);
+      expect(
+        setup.settingsUpdates.filter((payload) => 'new_cards_introduced' in payload),
+      ).toHaveLength(1);
+    });
+
+    it('writes the readable card that follows an unreadable one (#1785)', async () => {
+      // The unreadable item comes first, so a `break` in place of `continue`
+      // would drop every later item of the batch.
+      const orgId = 'fc-org';
+      const personalId = 'fc-personal';
+      const setup = setupBatchMocks(
+        [{ error: null }],
+        [
+          {
+            data: {
+              is_leech: false,
+              user_id: ctx.userId,
+              flashcard_id: personalId,
+              leech_stage: 0,
+              leech_rest_until: null,
+            },
+            error: null,
+          },
+        ],
+        [personalId],
+      );
+
+      const result = await service.batch(
+        {
+          mode: 'review',
+          items: [
+            { flashcardId: orgId, wasCorrect: true, confidenceLevel: 3 },
+            { flashcardId: personalId, wasCorrect: true, confidenceLevel: 3 },
+          ],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(batchPayload(result).results.map((item) => item.flashcardId)).toEqual([personalId]);
+      expect(setup.practiceInsert).toHaveBeenCalledTimes(1);
+      expect(setup.practiceInsert).toHaveBeenCalledWith(
+        expect.objectContaining({ flashcard_id: personalId }),
+      );
+      expect(setup.upsertMock.mock.calls.map(([payload]) => payload.flashcard_id)).toEqual([
+        personalId,
+      ]);
     });
 
     it('answers an unreadable card exactly like a missing one (#1785)', async () => {

@@ -62,6 +62,15 @@ join) and 3 (prompt at join) are out.
    and the switch API refuses the personal branch with `FORBIDDEN`. A manager
    stays org-only; no manager personal plan is invented.
 
+> **2026-12-07 (#1785).** The personal scope is **strict personal** in practice
+> too. In it, practice reads and writes describe only the caller's NULL-org rows:
+> no org card is counted, served or written. Per-card and batch practice refuse
+> or drop a card the caller cannot read, through one predicate
+> (`flashcardService.loadVisible`). The practice RPCs take an explicit personal
+> flag (`p_personal_only`); a NULL org is not "any org" for these callers. Still
+> tracked elsewhere: `stats/weak-points` (#1777), the practice read-fault path
+> (#1805), and personal `dueToday` and suspension.
+
 ## 3. Where the ADR-0015 amendment belongs, and what it says
 
 The personal-layer statement belongs in two places. A third gets one clarifying
