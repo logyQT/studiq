@@ -179,25 +179,39 @@ describe('app search palette', () => {
     expect(push).toHaveBeenCalledWith('/app/flashcards/deck-2');
   });
 
-  it('renders the no-results copy in both locales', () => {
+  it('renders the no-results copy, and not the error copy, for a successful empty answer', () => {
     query.data = [];
 
-    expect(render('en')).toContain(en.DashboardLayout.search_no_results);
-    expect(render('pl')).toContain(pl.DashboardLayout.search_no_results);
+    const emptyEn = render('en');
+    expect(emptyEn).toContain(en.DashboardLayout.search_no_results);
+    expect(emptyEn).not.toContain(en.DashboardLayout.search_error);
+
+    const emptyPl = render('pl');
+    expect(emptyPl).toContain(pl.DashboardLayout.search_no_results);
+    expect(emptyPl).not.toContain(pl.DashboardLayout.search_error);
   });
 
-  it('renders the loading and error copies instead of the no-results copy', () => {
+  it('renders the loading copy while no answer exists yet', () => {
+    query.data = undefined;
     query.isLoading = true;
+
     const loading = render('en');
     expect(loading).toContain(en.DashboardLayout.search_loading);
+    expect(loading).not.toContain(en.DashboardLayout.search_error);
     expect(loading).not.toContain(en.DashboardLayout.search_no_results);
+  });
 
-    query.isLoading = false;
+  it('renders the error copy for a failed request, which carries no data', () => {
+    query.data = undefined;
     query.isError = true;
-    const failed = render('en');
-    expect(failed).toContain(en.DashboardLayout.search_error);
-    expect(failed).not.toContain(en.DashboardLayout.search_no_results);
 
-    expect(render('pl')).toContain(pl.DashboardLayout.search_error);
+    const failedEn = render('en');
+    expect(failedEn).toContain(en.DashboardLayout.search_error);
+    expect(failedEn).not.toContain(en.DashboardLayout.search_no_results);
+    expect(failedEn).not.toContain(en.DashboardLayout.search_loading);
+
+    const failedPl = render('pl');
+    expect(failedPl).toContain(pl.DashboardLayout.search_error);
+    expect(failedPl).not.toContain(pl.DashboardLayout.search_no_results);
   });
 });
