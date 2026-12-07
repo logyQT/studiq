@@ -725,14 +725,25 @@ describe('FlashcardPracticeService', () => {
     it('drops an unreadable card from the batch and writes nothing for it (#1785)', async () => {
       const personalId = 'fc-personal';
       const orgId = 'fc-org';
+      // Both writes would succeed, so only the guard can keep the org row out.
       const setup = setupBatchMocks(
-        [{ error: null }],
+        [{ error: null }, { error: null }],
         [
           {
             data: {
               is_leech: false,
               user_id: ctx.userId,
               flashcard_id: personalId,
+              leech_stage: 0,
+              leech_rest_until: null,
+            },
+            error: null,
+          },
+          {
+            data: {
+              is_leech: false,
+              user_id: ctx.userId,
+              flashcard_id: orgId,
               leech_stage: 0,
               leech_rest_until: null,
             },
@@ -764,7 +775,33 @@ describe('FlashcardPracticeService', () => {
     it('answers an unreadable card exactly like a missing one (#1785)', async () => {
       // Neither id is readable, so neither appears in the result and the batch
       // still succeeds: the answer cannot separate "not yours" from "not there".
-      setupBatchMocks([], [], []);
+      // Both writes would succeed, so only the guard keeps them out.
+      setupBatchMocks(
+        [{ error: null }, { error: null }],
+        [
+          {
+            data: {
+              is_leech: false,
+              user_id: ctx.userId,
+              flashcard_id: 'fc-org',
+              leech_stage: 0,
+              leech_rest_until: null,
+            },
+            error: null,
+          },
+          {
+            data: {
+              is_leech: false,
+              user_id: ctx.userId,
+              flashcard_id: 'fc-missing',
+              leech_stage: 0,
+              leech_rest_until: null,
+            },
+            error: null,
+          },
+        ],
+        [],
+      );
 
       const result = await service.batch(
         {
