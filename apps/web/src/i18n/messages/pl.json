@@ -1587,6 +1587,10 @@
     "branding_locked_cta": "Zobacz plany"
   },
   "AppOnboarding": {
+    "open_class_deck": "Otwórz talię swojej klasy",
+    "first_review": "Zrób pierwszą powtórkę",
+    "check_assignments": "Sprawdź swoje zadania",
+    "optional": "Opcjonalne",
     "title": "Pierwsze kroki",
     "description": "Wykonaj te kroki, aby rozpocząć naukę",
     "all_done_title": "Gotowe!",

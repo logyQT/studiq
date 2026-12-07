@@ -33,6 +33,7 @@ import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { PageGrid } from '@/components/shared/page-grid';
 import { SelectAllRow } from '@/components/shared/select-all-row';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
+import { useMarkSharedDeck } from '@/hooks/use-class-steps';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useOrgs } from '@/hooks/use-orgs';
@@ -163,6 +164,7 @@ export function DeckDetailScreen({
 
   // The deck name is the breadcrumb leaf; the raw deck UUID must never render.
   useBreadcrumbLabel(deckId, currentDeck?.name);
+  useMarkSharedDeck(currentDeck?.groupIds);
 
   const { data: allDecksData } = useApiQuery<{
     items: Deck[];
