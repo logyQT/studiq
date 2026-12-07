@@ -220,9 +220,12 @@ describe('roles page dialogs', () => {
     expect(SOURCE).toContain('onDelete={() => setDeleting(role)}');
   });
 
-  it('keeps the row trigger centred on the row, at the trailing edge', () => {
+  it('keeps the actions cell at the trailing edge and adds no alignment of its own', () => {
     expect(SOURCE).toContain('<TableCell className="text-right">');
-    // Rows centre the trigger; only cards align it to a title's first line.
-    expect(SOURCE, 'the actions cell does not top-align the trigger').not.toContain('align-top');
+    // The cell centres the trigger from the primitive's default; a vertical
+    // alignment here would take the trigger off the row's centre line.
+    expect(SOURCE, 'the actions cell does not override the cell alignment').not.toMatch(
+      /align-(top|bottom|baseline)|self-(start|end)/,
+    );
   });
 });
