@@ -99,6 +99,24 @@ describe('resolveSetupState', () => {
       });
     });
 
+    it('keeps the join action when an untyped invitation passed another action', () => {
+      expect(
+        resolveSetupState(
+          input({
+            accountType: null,
+            intent: 'join',
+            token: 'invite-token',
+            pendingAction: 'create',
+          }),
+        ),
+      ).toMatchObject({
+        step: 'action',
+        persona: null,
+        actions: ['join'],
+        pendingAction: 'join',
+      });
+    });
+
     it('sends an untyped join intent without a token to the type step first', () => {
       expect(resolveSetupState(input({ accountType: null, intent: 'join' }))).toMatchObject({
         step: 'type',
