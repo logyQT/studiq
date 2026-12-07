@@ -201,8 +201,14 @@ function expectedCards(stats: StatsSnapshot): Record<string, string> {
  */
 async function createContent(page: Page, tenant: QaTenant, tag: string): Promise<CaseContent> {
   const deckName = `${CASE} deck ${tag}`;
+  const groupId = tenant.group?.id;
+  if (!groupId) throw new Error(`${CASE}: tenant ${tenant.key} has no group`);
+  // The student practises these cards below, and a student reads a teacher's
+  // card only through a group share in the org scope (#1785).
   const deck = await api<{ id: string }>(page, 'POST', '/api/v1/flashcards/decks', {
     name: deckName,
+    visibility: 'group',
+    groupIds: [groupId],
   });
 
   const cardIds: string[] = [];
