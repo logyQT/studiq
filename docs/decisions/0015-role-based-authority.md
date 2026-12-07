@@ -635,9 +635,11 @@ personal)`; `-1` short-circuits). A seat is an upgrade, not a cap.
 >   `seatEligible ⇒ scope: 'personal'` across `ENTITLEMENTS`.
 > - **A partial licence is silent.** A licence plan carries one quota row
 >   (`max_ai_tokens_per_day`), so `composeLimits` reads the seat's value without
->   the "plan is missing a limit" warning (F6). The warning keeps its meaning for
->   the org and personal layers, which claim to be full plans. Do not paper over
->   it with fourteen `0` rows: a missing `plan_limits` row is already `0`.
+>   the "plan is missing a limit" warning (F6). The warning fires for the org and
+>   personal layers when the plan claims the quota through an entitlement; a key
+>   no entitlement maps to, and a plan with no entitlement rows, still warn. Do
+>   not paper over it with fourteen `0` rows: a missing `plan_limits` row is
+>   already `0`.
 > - **The sales channel is the gate.** The three AI tiers are `public` plans
 >   with `sales_channels = {seat_pool}`; `listActive`/`getByKey` filter to
 >   `individual` and `listLicencePlans` filters to `seat_pool`. `public` is an

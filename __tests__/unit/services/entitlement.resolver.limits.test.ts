@@ -456,6 +456,50 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
     });
   });
 
+  it('still warns for a missing key no entitlement maps to (deck count)', async () => {
+    mockResolverTables(mock, {
+      personalPlanKey: 'pro',
+      planEntitlements: { pro: ['flashcards', 'quiz', 'ai.chat'] },
+      planLimits: {
+        pro: {
+          max_flashcards: 100,
+          max_questions: 50,
+          max_question_banks: 5,
+          max_quiz_attempts_per_day: 10,
+          max_ai_tokens_per_month: 100000,
+        },
+      },
+    });
+
+    const { limits } = await resolver.resolveEntitlements(baseCtx);
+
+    // No entitlement sells `max_decks`, so a missing row is a real provisioning
+    // fault and must keep the warning.
+    expect(limits.max_decks).toBe(0);
+    expect(warn).toHaveBeenCalledWith('entitlement.resolver: plan is missing a limit', {
+      planKey: 'pro',
+      limitKey: 'max_decks',
+    });
+  });
+
+  it('warns when a plan has no entitlement rows at all', async () => {
+    mockResolverTables(mock, {
+      personalPlanKey: 'ghost',
+      planEntitlements: {},
+      planLimits: { ghost: {} },
+    });
+
+    const { limits } = await resolver.resolveEntitlements(baseCtx);
+
+    // With no entitlement rows the resolver cannot know what the plan claims,
+    // so every missing row stays a fault worth a warning.
+    expect(limits.max_ai_tokens_per_month).toBe(0);
+    expect(warn).toHaveBeenCalledWith('entitlement.resolver: plan is missing a limit', {
+      planKey: 'ghost',
+      limitKey: 'max_ai_tokens_per_month',
+    });
+  });
+
   it('flags still apply on top of the composed limits (a kill-switched surface key is off)', async () => {
     const flags: FlagRow[] = allFlagsOn().map((f) =>
       f.key === 'ai.chat' ? { ...f, is_enabled: false } : f,
