@@ -24,11 +24,18 @@ export function AppSearch() {
 
   const debouncedQuery = useDebounce(query, 300);
 
-  const { data: results, isLoading } = useApiQuery<SearchResult[]>({
+  const {
+    data: results,
+    isLoading,
+    isError,
+  } = useApiQuery<SearchResult[]>({
     queryKey: ['search', debouncedQuery],
     url: `/api/v1/search?q=${encodeURIComponent(debouncedQuery)}&limit=10`,
     enabled: debouncedQuery.length >= 2,
   });
+
+  /** A result with no deck has no page to open: `/app/flashcards/[deckId]` needs a deck. */
+  const rows = (results ?? []).filter((result) => result.decks.length > 0);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -56,17 +63,22 @@ export function AppSearch() {
   }
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen}>
+    <CommandDialog open={open} onOpenChange={setOpen} shouldFilter={false}>
       <CommandInput placeholder={t('search_placeholder')} value={query} onValueChange={setQuery} />
       <CommandList>
         {isLoading && <CommandEmpty>{t('search_loading')}</CommandEmpty>}
-        {!isLoading && (!results || results.length === 0) && debouncedQuery.length >= 2 && (
+        {!isLoading && isError && <CommandEmpty>{t('search_error')}</CommandEmpty>}
+        {!isLoading && !isError && debouncedQuery.length >= 2 && rows.length === 0 && (
           <CommandEmpty>{t('search_no_results')}</CommandEmpty>
         )}
-        {results?.map((result) => (
+        {rows.map((result) => (
           <CommandGroup key={result.id} heading={result.title}>
             {result.decks.map((deck) => (
-              <CommandItem key={deck.id} onSelect={() => handleSelect(deck.href)}>
+              <CommandItem
+                key={deck.id}
+                value={`${result.id}:${deck.id}`}
+                onSelect={() => handleSelect(deck.href)}
+              >
                 <BookOpen className="h-4 w-4" />
                 <span>{deck.name}</span>
               </CommandItem>
