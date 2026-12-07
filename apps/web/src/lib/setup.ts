@@ -101,6 +101,11 @@ function actionsFor(persona: AccountType): SetupAction[] {
  * a member who asked to join another space must see the join action. A set
  * `setupCompletedAt` answers `done` even with no membership: completion is a
  * first-run fact, not a count of organizations.
+ *
+ * A student who skips is not `done` and a repeat visit offers the action again.
+ * That behaviour holds only while slice 4 does not write `setup_completed_at` on
+ * a skip: ADR-0016 §4.1 says a skip persists no completion, while §4.4/§4.6 say
+ * a deliberate skip counts as completion. Slice 4 must settle which wins.
  */
 export function resolveSetupState(input: SetupStateInput): SetupState {
   const meta: SetupStateMeta = {
@@ -115,7 +120,7 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
         step: 'action',
         persona: null,
         actions: ['join'],
-        pendingAction: input.pendingAction ?? 'join',
+        pendingAction: 'join',
       };
     }
     return { ...meta, step: 'type' };
@@ -130,7 +135,7 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
       step: 'action',
       persona: input.accountType,
       actions: ['join'],
-      pendingAction: input.pendingAction ?? 'join',
+      pendingAction: 'join',
     };
   }
 

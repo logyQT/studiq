@@ -51,6 +51,12 @@ describe('resolveSetupState', () => {
         reason: 'orgs',
       });
     });
+
+    it('answers the org-list error before the completion marker', () => {
+      expect(
+        resolveSetupState(input({ isError: true, setupCompletedAt: '2026-12-07T10:00:00Z' })),
+      ).toMatchObject({ step: 'error', reason: 'orgs' });
+    });
   });
 
   describe('untyped', () => {
@@ -60,6 +66,24 @@ describe('resolveSetupState', () => {
 
     it('sends an untyped account with memberships to the type step', () => {
       expect(resolveSetupState(input({ accountType: null, orgsCount: 2 }))).toMatchObject({
+        step: 'type',
+      });
+    });
+
+    it('sends an untyped account to the type step while the org list has no answer', () => {
+      expect(resolveSetupState(input({ accountType: null, isPending: true }))).toMatchObject({
+        step: 'type',
+      });
+    });
+
+    it('sends an untyped account to the type step while a refetch is in flight', () => {
+      expect(resolveSetupState(input({ accountType: null, isFetching: true }))).toMatchObject({
+        step: 'type',
+      });
+    });
+
+    it('sends an untyped account to the type step when the org list errored', () => {
+      expect(resolveSetupState(input({ accountType: null, isError: true }))).toMatchObject({
         step: 'type',
       });
     });
@@ -204,6 +228,14 @@ describe('resolveSetupState', () => {
         pendingAction: 'create',
       });
     });
+
+    it('keeps the join intent preselected when the caller passed another action', () => {
+      expect(
+        resolveSetupState(
+          input({ accountType: AccountType.STUDENT, intent: 'join', pendingAction: 'create' }),
+        ),
+      ).toMatchObject({ step: 'action', actions: ['join'], pendingAction: 'join' });
+    });
   });
 });
 
@@ -211,7 +243,7 @@ describe('resolveSetupProgress', () => {
   it('counts one completed step on the persona step of a first run', () => {
     expect(resolveSetupProgress(resolveSetupState(input({ accountType: null })))).toEqual({
       completed: 1,
-      total: SETUP_PROGRESS_TOTAL,
+      total: 3,
     });
   });
 
