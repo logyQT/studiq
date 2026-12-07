@@ -99,16 +99,15 @@ interface PracticeStatsBody {
 }
 
 describe(`Flashcard Practice Integration`, () => {
-  let teacher!: BeforeResult;
   let student!: BeforeResult;
-  let teacherFlashcardId: string;
+  let studentFlashcardId: string;
 
   beforeAll(async () => {
-    // Fresh educator with a deck + flashcard (created via the real API).
-    teacher = await before({ role: 'educator', decks: 1, flashcards: 1 });
-    teacherFlashcardId = requiredAt(teacher.created.flashcards, 0, 'seeded flashcard');
-    // Fresh student who practices the teacher's card.
-    student = await before({ role: 'student' });
+    // Every call below acts as this student, so the card it logs must be one the
+    // student can read: a NULL-org card the student owns (#1785). A foreign
+    // personal card is not practiceable.
+    student = await before({ role: 'student', decks: 1, flashcards: 1 });
+    studentFlashcardId = requiredAt(student.created.flashcards, 0, 'seeded flashcard');
   });
 
   beforeEach(async () => {
@@ -116,14 +115,13 @@ describe(`Flashcard Practice Integration`, () => {
     useRealSupabase();
     await cleanupFlashcardPractice(student.user.id);
     await cleanupFlashcardReviewState(student.user.id);
-    await cleanupFlashcardPractice(teacher.user.id);
-    await cleanupFlashcardReviewState(teacher.user.id);
   });
 
   afterAll(async () => {
     await cleanupFlashcardPractice(student.user.id);
     await cleanupFlashcardReviewState(student.user.id);
-    await cleanupFlashcards(teacher.user.id);
+    await cleanupFlashcards(student.user.id);
+    await cleanupFlashcardDecks(student.user.id);
   });
 
   describe('POST /api/v1/flashcards/{id}/practice', () => {
@@ -131,8 +129,8 @@ describe(`Flashcard Practice Integration`, () => {
       mockUser(student.user);
 
       const { request, params } = createNextRequestWithParams(
-        `http://localhost/api/v1/flashcards/${teacherFlashcardId}/practice`,
-        { id: teacherFlashcardId },
+        `http://localhost/api/v1/flashcards/${studentFlashcardId}/practice`,
+        { id: studentFlashcardId },
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -155,8 +153,8 @@ describe(`Flashcard Practice Integration`, () => {
       mockUser(student.user);
 
       const { request, params } = createNextRequestWithParams(
-        `http://localhost/api/v1/flashcards/${teacherFlashcardId}/practice`,
-        { id: teacherFlashcardId },
+        `http://localhost/api/v1/flashcards/${studentFlashcardId}/practice`,
+        { id: studentFlashcardId },
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -178,8 +176,8 @@ describe(`Flashcard Practice Integration`, () => {
       mockUser(student.user);
 
       const { request, params } = createNextRequestWithParams(
-        `http://localhost/api/v1/flashcards/${teacherFlashcardId}/practice`,
-        { id: teacherFlashcardId },
+        `http://localhost/api/v1/flashcards/${studentFlashcardId}/practice`,
+        { id: studentFlashcardId },
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -203,8 +201,8 @@ describe(`Flashcard Practice Integration`, () => {
       const sessionId = '00000000-0000-4000-8000-000000000001';
 
       const { request, params } = createNextRequestWithParams(
-        `http://localhost/api/v1/flashcards/${teacherFlashcardId}/practice`,
-        { id: teacherFlashcardId },
+        `http://localhost/api/v1/flashcards/${studentFlashcardId}/practice`,
+        { id: studentFlashcardId },
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -232,8 +230,8 @@ describe(`Flashcard Practice Integration`, () => {
       mockUser(student.user);
 
       const { request, params } = createNextRequestWithParams(
-        `http://localhost/api/v1/flashcards/${teacherFlashcardId}/practice`,
-        { id: teacherFlashcardId },
+        `http://localhost/api/v1/flashcards/${studentFlashcardId}/practice`,
+        { id: studentFlashcardId },
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -252,8 +250,8 @@ describe(`Flashcard Practice Integration`, () => {
       mockUser(null);
 
       const { request, params } = createNextRequestWithParams(
-        `http://localhost/api/v1/flashcards/${teacherFlashcardId}/practice`,
-        { id: teacherFlashcardId },
+        `http://localhost/api/v1/flashcards/${studentFlashcardId}/practice`,
+        { id: studentFlashcardId },
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -358,8 +356,8 @@ describe(`Flashcard Practice Integration`, () => {
       mockUser(student.user);
 
       const { request, params } = createNextRequestWithParams(
-        `http://localhost/api/v1/flashcards/${teacherFlashcardId}/practice/stats`,
-        { id: teacherFlashcardId },
+        `http://localhost/api/v1/flashcards/${studentFlashcardId}/practice/stats`,
+        { id: studentFlashcardId },
       );
 
       const response = await getStatsForCard(request, { params });
@@ -376,8 +374,8 @@ describe(`Flashcard Practice Integration`, () => {
       mockUser(null);
 
       const { request, params } = createNextRequestWithParams(
-        `http://localhost/api/v1/flashcards/${teacherFlashcardId}/practice/stats`,
-        { id: teacherFlashcardId },
+        `http://localhost/api/v1/flashcards/${studentFlashcardId}/practice/stats`,
+        { id: studentFlashcardId },
       );
 
       const response = await getStatsForCard(request, { params });
@@ -839,7 +837,7 @@ describe(`Flashcard Practice Integration`, () => {
 
   describe('GET /api/v1/flashcards/practice/stats', () => {
     it('returns aggregate stats', async () => {
-      mockUser(teacher.user);
+      mockUser(student.user);
 
       const req = createNextRequest('http://localhost/api/v1/flashcards/practice/stats');
       const response = await getStatsAll(req);

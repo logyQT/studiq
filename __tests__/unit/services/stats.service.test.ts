@@ -344,7 +344,7 @@ describe('StatsService', () => {
         // Closed-only practice: the denominator is unchanged (#619).
         .mockReturnValueOnce(qb([...gradableRows('a-1', 10), ...gradableRows('a-2', 10)]))
         .mockReturnValueOnce(qb(practice)) // flashcard_practice
-        .mockReturnValueOnce(qb([{ id: 'q-1' }])) // questions
+        .mockReturnValueOnce(qb([], null, 1)) // questions
         .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
         .mockReturnValueOnce(qb([], null, 0)) // flashcards
         .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
@@ -793,7 +793,7 @@ describe('StatsService', () => {
       const orgCtx: RequestContext = { ...ctx, activeOrgId: 'org-1' };
       const attemptsBuilder = qb([]);
       const practiceBuilder = qb([]);
-      const questionsBuilder = qb([{ id: 'q-1' }]);
+      const questionsBuilder = qb([], null, 1);
       const decksBuilder = qb([], null, 0);
       const flashcardsBuilder = qb([], null, 0);
       const reviewStateBuilder = qb([], null, 0);
@@ -813,6 +813,35 @@ describe('StatsService', () => {
       expect(attemptsBuilder.eq).not.toHaveBeenCalledWith('organization_id', 'org-1');
       expect(practiceBuilder.eq).not.toHaveBeenCalledWith('organization_id', 'org-1');
       expect(reviewStateBuilder.eq).not.toHaveBeenCalledWith('organization_id', 'org-1');
+      expect(reviewStateBuilder.is).not.toHaveBeenCalled();
+    });
+
+    it('counts only the personal content when no org is active (#1785)', async () => {
+      const attemptsBuilder = qb([]);
+      const practiceBuilder = qb([]);
+      const questionsBuilder = qb([], null, 1);
+      const decksBuilder = qb([], null, 1);
+      const flashcardsBuilder = qb([], null, 2);
+      const reviewStateBuilder = qb([], null, 1);
+      mock.from.mockReturnValueOnce(attemptsBuilder);
+      mock.from.mockReturnValueOnce(practiceBuilder);
+      mock.from.mockReturnValueOnce(questionsBuilder);
+      mock.from.mockReturnValueOnce(decksBuilder);
+      mock.from.mockReturnValueOnce(flashcardsBuilder);
+      mock.from.mockReturnValueOnce(reviewStateBuilder);
+
+      const result = await service.getStudentStats(ctx);
+
+      expect(result.success).toBe(true);
+      expect(questionsBuilder.is).toHaveBeenCalledWith('organization_id', null);
+      expect(decksBuilder.is).toHaveBeenCalledWith('organization_id', null);
+      expect(flashcardsBuilder.is).toHaveBeenCalledWith('organization_id', null);
+      expect(reviewStateBuilder.is).toHaveBeenCalledWith('flashcards.organization_id', null);
+      expect(reviewStateBuilder.eq).toHaveBeenCalledWith('flashcards.created_by', ctx.userId);
+      expect(expectSuccess(result).totalQuestionsCreated).toBe(1);
+      expect(expectSuccess(result).totalDecks).toBe(1);
+      expect(expectSuccess(result).totalFlashcards).toBe(2);
+      expect(expectSuccess(result).dueToday).toBe(1);
     });
   });
 
