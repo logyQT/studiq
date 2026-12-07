@@ -125,7 +125,7 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
       noResultsSubject={t('no_results_subject')}
       deleteLabels={{ title: t('delete_dialog_title'), description: t('delete_dialog_desc') }}
       deletedMessage={t('topic_deleted')}
-      speedDialItems={[
+      mobileActions={[
         { icon: SquarePen, label: t('new_topic'), onClick: screen.openCreate },
         {
           icon: CheckSquare,

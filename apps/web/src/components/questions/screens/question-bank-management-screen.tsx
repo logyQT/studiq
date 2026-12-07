@@ -98,7 +98,7 @@ export function QuestionBankManagementScreen({ basePath, t }: QuestionBankManage
       deleteLabels={{ title: t('delete_title'), description: t('delete_desc') }}
       deletedMessage={t('bank_deleted')}
       deleteError={deleteFailureMessage}
-      speedDialItems={[
+      mobileActions={[
         { icon: SquarePen, label: t('new_bank'), onClick: screen.openCreate },
         {
           icon: CheckSquare,

@@ -199,7 +199,7 @@ export function DeckManagementScreen({ basePath, t }: DeckManagementScreenProps)
           </Button>
         </>
       }
-      speedDialItems={[
+      mobileActions={[
         { icon: SquarePen, label: t('new_deck'), onClick: screen.openCreate },
         { icon: Upload, label: t('common_import'), onClick: () => setImportOpen(true) },
         {

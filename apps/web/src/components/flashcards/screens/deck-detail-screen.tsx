@@ -71,8 +71,8 @@ import {
 } from '@studiq/ui';
 import { ImportDialog } from '@/components/flashcards/shared/import-dialog';
 import { ActionMenu, ActionMenuItem } from '@/components/shared/action-menu/action-menu';
+import { MobileActionMenu } from '@/components/shared/action-menu/mobile-action-menu';
 import { ScrollBackToBar } from '@/components/shared/scroll-back-to-bar';
-import { SpeedDial } from '@/components/shared/speed-dial';
 import { useCursorPagination } from '@/hooks/use-cursor-pagination';
 import { useDebounce } from '@/hooks/use-debounce';
 import { useInfiniteScroll } from '@/hooks/use-infinite-scroll';
@@ -779,7 +779,36 @@ export function DeckDetailScreen({
         t={t}
       />
 
-      <h3 className="text-lg font-semibold max-sm:block hidden">{t('flashcards_section')}</h3>
+      <div className="flex items-center justify-between gap-3 sm:hidden">
+        <h3 className="text-lg font-semibold">{t('flashcards_section')}</h3>
+        {!selection.isSelecting && (
+          <MobileActionMenu
+            actions={[
+              ...(permission('deck.update', {
+                createdBy: currentDeck?.created_by,
+                orgId: currentDeck?.organization_id,
+              }) && permission('flashcard.create', { createdBy: user?.id })
+                ? [
+                    {
+                      icon: Plus,
+                      label: t('new_flashcard'),
+                      onClick: () => setD((prev) => ({ ...prev, createCardOpen: true })),
+                    },
+                  ]
+                : []),
+              ...(entitlement('ai.chat')
+                ? [
+                    {
+                      icon: Sparkles,
+                      label: t('generate'),
+                      onClick: () => router.push(aiHref),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        )}
+      </div>
 
       {selection.isSelecting && flashcards.length > 0 && (
         <SelectAllRow
@@ -1010,36 +1039,6 @@ export function DeckDetailScreen({
       </Suspense>
 
       <ImportDialog open={importOpen} onOpenChange={setImportOpen} deckId={deckId} t={t} />
-
-      {!selection.isSelecting && (
-        <div className="sm:hidden">
-          <SpeedDial
-            items={[
-              ...(permission('deck.update', {
-                createdBy: currentDeck?.created_by,
-                orgId: currentDeck?.organization_id,
-              }) && permission('flashcard.create', { createdBy: user?.id })
-                ? [
-                    {
-                      icon: Plus,
-                      label: t('new_flashcard'),
-                      onClick: () => setD((prev) => ({ ...prev, createCardOpen: true })),
-                    },
-                  ]
-                : []),
-              ...(entitlement('ai.chat')
-                ? [
-                    {
-                      icon: Sparkles,
-                      label: t('generate'),
-                      onClick: () => router.push(aiHref),
-                    },
-                  ]
-                : []),
-            ]}
-          />
-        </div>
-      )}
 
       <ScrollBackToBar
         chevronDirection="up"

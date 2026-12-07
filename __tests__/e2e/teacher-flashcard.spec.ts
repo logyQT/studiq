@@ -168,13 +168,9 @@ test.describe('Teacher Flashcards', () => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/edu/flashcards');
 
-    const dial = page.locator('[data-speed-dial]');
-    await dial.locator('button').last().click();
+    await page.getByRole('button', { name: t('A11y.mobile_actions') }).click();
 
-    // The items are icon-only; their labels live in the tooltips.
-    const items = dial
-      .locator('button:visible')
-      .filter({ hasNot: page.locator('svg.lucide-plus') });
+    const items = page.getByRole('menuitem');
     await expect(items).toHaveCount(3);
 
     const labels = [
@@ -182,9 +178,6 @@ test.describe('Teacher Flashcards', () => {
       t('Common.common_import'),
       t('EduFlashcardDecksPage.select_cards'),
     ];
-    for (const [i, label] of labels.entries()) {
-      await items.nth(i).hover();
-      await expect(page.getByRole('tooltip', { name: label })).toBeVisible();
-    }
+    for (const [i, label] of labels.entries()) await expect(items.nth(i)).toHaveText(label);
   });
 });
