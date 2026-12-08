@@ -44,16 +44,24 @@ export function notificationHref(
     }
     case 'invitation_accepted':
       return area === 'manage' ? '/manage/members' : null;
+    case 'bank_items_reserved': {
+      const bankId = id(item.payload.bankId);
+      return bankId ? `/edu/questions/${bankId}` : null;
+    }
     default:
       // Unreachable for the closed `NotificationItem['type']` union.
       return null;
   }
 }
 
+function list(value: unknown): string {
+  return Array.isArray(value) ? value.flatMap((entry) => text(entry) ?? []).join(', ') : '';
+}
+
 /** Values for the ICU message of a notification; a missing one is `null` (the message copes). */
 export function notificationParams(
   item: Pick<NotificationItem, 'type' | 'payload'>,
-): Record<string, string | null> {
+): Record<string, string | number | null> {
   switch (item.type) {
     case 'assignment_published':
     case 'assignment_graded':
@@ -62,6 +70,17 @@ export function notificationParams(
       return { name: text(item.payload.senderName) };
     case 'invitation_accepted':
       return { name: text(item.payload.memberName) };
+    case 'bank_items_reserved':
+      return {
+        title: text(item.payload.title),
+        name: text(item.payload.publisherName),
+        count: typeof item.payload.count === 'number' ? item.payload.count : 0,
+        banks: list(item.payload.bankNames),
+        groups: list(item.payload.groupNames),
+        opensAt: text(item.payload.opensAt),
+        closesAt: text(item.payload.closesAt),
+        seal: item.payload.sealOrgWide === true ? 'org' : 'groups',
+      };
     default:
       // Unreachable for the closed `NotificationItem['type']` union.
       return {};

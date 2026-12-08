@@ -7,6 +7,7 @@ export const NOTIFICATION_TYPES = [
   'assignment_graded',
   'report_message',
   'invitation_accepted',
+  'bank_items_reserved',
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];

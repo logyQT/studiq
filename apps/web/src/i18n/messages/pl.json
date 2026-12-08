@@ -412,7 +412,8 @@
     "type_assignment_published": "Nowa kartkówka: {title}",
     "type_assignment_graded": "Oceniono Twoją pracę: {title}",
     "type_report_message": "Nowa wiadomość w zgłoszeniu od: {name}",
-    "type_invitation_accepted": "Zaproszenie przyjęte: {name}"
+    "type_invitation_accepted": "Zaproszenie przyjęte: {name}",
+    "type_bank_items_reserved": "{name} rezerwuje {count, plural, one {# Twoje pytanie} few {# Twoje pytania} other {# Twoich pytań}} (bank: {banks}) na: {title}. Grupy: {groups}. Otwarcie {opensAt}, zamknięcie {closesAt}.{seal, select, org { Zablokowane dla całej organizacji.} other {}}"
   },
   "Breadcrumbs": {
     "difficulty": "Poziom trudności",

@@ -560,12 +560,13 @@ describe('noopNotifier', () => {
 });
 
 describe('notification schemas', () => {
-  it('knows the four kinds the database allows', () => {
+  it('knows the five kinds the database allows', () => {
     expect([...NOTIFICATION_TYPES]).toEqual([
       'assignment_published',
       'assignment_graded',
       'report_message',
       'invitation_accepted',
+      'bank_items_reserved',
     ]);
   });
 

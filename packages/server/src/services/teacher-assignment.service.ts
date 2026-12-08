@@ -1125,6 +1125,7 @@ export class TeacherAssignmentService {
     if (error) return toDbFailure(error);
 
     await this.notifier.assignmentPublished({ assignmentId: id, teacherId: ctx.userId });
+    await this.notifier.bankItemsReserved({ assignmentId: id, publisherId: ctx.userId });
     return success(updated);
   }
 

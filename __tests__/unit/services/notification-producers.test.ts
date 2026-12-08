@@ -64,6 +64,7 @@ function fakeNotifier(): FakeNotifier {
     assignmentGraded: vi.fn().mockResolvedValue(undefined),
     reportMessage: vi.fn().mockResolvedValue(undefined),
     invitationAccepted: vi.fn().mockResolvedValue(undefined),
+    bankItemsReserved: vi.fn().mockResolvedValue(undefined),
   };
 }
 
