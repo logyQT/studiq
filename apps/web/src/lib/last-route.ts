@@ -20,7 +20,11 @@ function storage(): Storage | null {
 }
 
 export function readLastRoute(userId: string): StoredRoute | null {
-  return parseStoredRoute(storage()?.getItem(lastRouteStorageKey(userId)) ?? null);
+  try {
+    return parseStoredRoute(storage()?.getItem(lastRouteStorageKey(userId)) ?? null);
+  } catch {
+    return null;
+  }
 }
 
 /**

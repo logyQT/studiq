@@ -53,6 +53,8 @@ test.describe('resume on launch (#1867)', () => {
 
     await page.goto('/dashboard');
     await expect(page).toHaveURL(new RegExp(`/app/flashcards/${tenant.ids.deck}$`), ARRIVAL);
+    // A URL alone cannot tell the deck from a not-found render at the same path.
+    await expect(page.getByRole('heading', { name: '404' })).toHaveCount(0);
   });
 
   test('a browser launch keeps the resolved area root', async ({ page, tenant, loginAs }) => {
@@ -84,4 +86,31 @@ test.describe('resume on launch (#1867)', () => {
     await page.goto('/');
     await expect(page).toHaveURL(new RegExp(`/app/flashcards/${tenant.ids.deck}$`), ARRIVAL);
   });
+});
+
+test('a route that renders not-found is never stored', async ({ page, tenant, loginAs }) => {
+  await loginAs('student');
+  await page.addInitScript(
+    ({ key }: { key: string }) => {
+      try {
+        window.localStorage.removeItem(key);
+      } catch {
+        // An opaque frame has no storage; the real document does.
+      }
+      Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
+    },
+    { key: lastRouteStorageKey(tenant.users.student.id) },
+  );
+
+  await page.goto('/app/does-not-exist');
+  await expect(page.getByRole('heading', { name: '404' })).toBeVisible(ARRIVAL);
+
+  // Past the recorder's 300 ms settle, so a write would have happened.
+  await page.waitForTimeout(600);
+
+  const stored = await page.evaluate(
+    (key: string) => window.localStorage.getItem(key),
+    lastRouteStorageKey(tenant.users.student.id),
+  );
+  expect(stored, 'a catch-all route must never become the resumed route').toBeNull();
 });

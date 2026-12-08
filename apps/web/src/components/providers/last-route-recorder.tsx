@@ -1,9 +1,10 @@
 'use client';
 
-import { usePathname } from 'next/navigation';
-import { useEffect } from 'react';
+import { useParams, usePathname } from 'next/navigation';
+import { useEffect, useState } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useOrgs } from '@/hooks/use-orgs';
+import { isInstalledApp } from '@/lib/installed-app';
 import { isRecordablePath } from '@/lib/launch-target';
 import { writeLastRoute } from '@/lib/last-route';
 
@@ -17,20 +18,35 @@ const WRITE_DELAY_MS = 300;
 /**
  * Remembers the last stable route for resume-on-launch. It renders nothing.
  *
- * `window.location.search` is read inside the effect rather than through
- * `useSearchParams()`, so the provider does not add a Suspense boundary to every
- * page. A path that is not a stable area resource is never written, and neither
- * is `/dashboard` itself.
+ * `useOrgs` is a query *and* mutation hook, so mounting it everywhere would add
+ * `/me/orgs` to every marketing page and could switch an org from `/`. The
+ * feature only ever runs in the installed app, so the inner recorder mounts
+ * only there.
  */
 export function LastRouteRecorder() {
+  const [installed, setInstalled] = useState(false);
+
+  useEffect(() => {
+    setInstalled(isInstalledApp());
+  }, []);
+
+  return installed ? <RouteRecorder /> : null;
+}
+
+function RouteRecorder() {
   const pathname = usePathname();
+  const params = useParams();
   const { user } = useAuth();
   const { activeOrg } = useOrgs();
   const userId = user?.id ?? null;
   const orgId = activeOrg?.id ?? null;
 
+  // A catch-all param is an array, and every catch-all route here calls
+  // `notFound()`. Storing one would reopen the 404 page on every launch.
+  const matchedCatchAll = Object.values(params).some(Array.isArray);
+
   useEffect(() => {
-    if (!userId) return undefined;
+    if (!userId || matchedCatchAll) return undefined;
 
     const path = `${pathname}${window.location.search}`;
     if (!isRecordablePath(path)) return undefined;
@@ -40,7 +56,7 @@ export function LastRouteRecorder() {
     }, WRITE_DELAY_MS);
 
     return () => window.clearTimeout(timer);
-  }, [pathname, userId, orgId]);
+  }, [pathname, userId, orgId, matchedCatchAll]);
 
   return null;
 }
