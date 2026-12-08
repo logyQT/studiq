@@ -1399,7 +1399,7 @@
     "action": "Renew",
     "selected": "Renew selected ({count})",
     "select": "Select the invitation for {email}",
-    "pending_until": "Pending, expires on {date}",
+    "expires_on": "Expires on {date}",
     "done": "{count, plural, one {Invitation renewed and sent again} other {# invitations renewed and sent again}}",
     "skipped": "{count, plural, one {# invitation was not renewed.} other {# invitations were not renewed.}} It was sent less than 10 minutes ago or can no longer be accepted.",
     "failed": "Could not renew. The invitation was sent less than 10 minutes ago or can no longer be accepted."

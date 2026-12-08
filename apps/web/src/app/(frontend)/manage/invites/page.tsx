@@ -234,10 +234,7 @@ export default function InvitationsPage() {
     if (inv.isAccepted) return { label: t('status_accepted'), variant: 'default' };
     if (new Date(inv.expiresAt) < new Date())
       return { label: t('status_expired'), variant: 'destructive' };
-    return {
-      label: tRenew('pending_until', { date: formatDate(inv.expiresAt, locale) }),
-      variant: 'secondary',
-    };
+    return { label: t('status_pending'), variant: 'secondary' };
   }
 
   const filteredInvitations = invitations.filter((inv) =>
@@ -515,6 +512,11 @@ export default function InvitationsPage() {
                       </TableCell>
                       <TableCell>
                         <Badge variant={status.variant}>{status.label}</Badge>
+                        {!inv.isAccepted && new Date(inv.expiresAt) >= new Date() && (
+                          <p className="text-xs text-muted-foreground">
+                            {tRenew('expires_on', { date: formatDate(inv.expiresAt, locale) })}
+                          </p>
+                        )}
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
                         {formatDate(inv.createdAt, locale)}
