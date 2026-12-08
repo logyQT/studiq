@@ -44,6 +44,8 @@ const COPY = {
   roleCreated: 'Rola utworzona',
   roleUpdated: 'Rola zaktualizowana',
   templateLabel: 'Szablon startowy',
+  menuTrigger: 'Więcej akcji',
+  editItem: 'Edytuj',
 } as const;
 
 const ROLE_NAME = 'Asystent';
@@ -185,12 +187,13 @@ test('creates „Asystent”, renames it with a description and keeps the custom
   expect(createdRole.memberCount, 'a brand-new role has no members').toBe(0);
 
   // --- Step 2: edit its name and description ------------------------------
-  const editButton = createdRow.getByRole('button', {
-    name: `Edytuj rolę ${ROLE_NAME}`,
-    exact: true,
-  });
-  await expect(editButton).toBeVisible();
-  await editButton.click();
+  // One trigger per row; the edit dialog belongs to the screen (#1804).
+  await createdRow
+    .getByRole('button', { name: `${COPY.menuTrigger}: ${ROLE_NAME}`, exact: true })
+    .click();
+  const editItem = page.getByRole('menuitem', { name: COPY.editItem, exact: true });
+  await expect(editItem).toHaveCount(1);
+  await editItem.click();
 
   const editDialog = roleDialog(page);
   await expect(editDialog).toBeVisible();

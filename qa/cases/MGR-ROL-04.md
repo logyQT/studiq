@@ -66,7 +66,8 @@ bun scripts/qa-tenant.ts MGR-ROL-04 --fresh
   w i18n i jest mapowany na `FORBIDDEN`, ale przez UI jest nieosiągalny — to zamierzone
   zabezpieczenie (analogicznie do braku akcji usunięcia własnego członkostwa w
   MGR-MEM-04), nie usterka.
-- Krok 2: „Asystent QA” z jednym członkiem ma akcję usuwania. Dialog „Usunąć rolę?” z
+- Krok 2: „Asystent QA” z jednym członkiem ma akcję usuwania. Dialog o tytule „Usunąć rolę”
+  i nazwie „Asystent QA” z
   opisem „Tej operacji nie można cofnąć…” → „Usuń” zwraca `409 CONFLICT`, zamyka dialog i
   pokazuje toast „Usuń wszystkich członków z tej roli przed usunięciem”; po `reload` rola
   nadal istnieje z licznikiem 1, a T1 zachowuje przypisanie.

@@ -1,13 +1,10 @@
 'use client';
 
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@studiq/ui';
-import { Check, ChevronRight, Rocket, X } from 'lucide-react';
-import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { useApiQuery } from '@/hooks/use-api';
 import { studentStatsKeys } from '@/lib/query-keys';
-import { SrLabel } from '@/components/shared/sr-label';
+import { ChecklistCard } from '@/components/shared/checklist-card';
 
 const DISMISS_KEY = 'app_onboarding_dismissed';
 
@@ -70,46 +67,11 @@ export function OnboardingChecklist() {
   }
 
   return (
-    <Card className="border-primary/20 bg-primary/5">
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Rocket className="size-5 text-primary" />
-            <CardTitle className="text-lg">{allDone ? t('all_done_title') : t('title')}</CardTitle>
-          </div>
-          <Button variant="ghost" size="icon-xs" onClick={handleDismiss}>
-            <X className="size-4" />
-            <SrLabel k="dismiss_checklist" />
-          </Button>
-        </div>
-        <CardDescription>{allDone ? t('all_done_desc') : t('description')}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <ul className="space-y-2">
-          {items.map((item) => (
-            <li key={item.key}>
-              <Link
-                href={item.href}
-                className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors hover:bg-accent ${
-                  item.done ? 'text-muted-foreground' : 'text-foreground'
-                }`}
-              >
-                <div
-                  className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${
-                    item.done
-                      ? 'border-green-500 bg-green-50 dark:bg-green-950'
-                      : 'border-muted-foreground/30'
-                  }`}
-                >
-                  {item.done && <Check className="size-3 text-green-600" />}
-                </div>
-                <span className={item.done ? 'line-through' : ''}>{t(item.key)}</span>
-                <ChevronRight className="ml-auto size-4 text-muted-foreground" />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </CardContent>
-    </Card>
+    <ChecklistCard
+      t={t}
+      allDone={allDone}
+      onDismiss={handleDismiss}
+      items={items.map((item) => ({ ...item, label: t(item.key) }))}
+    />
   );
 }
