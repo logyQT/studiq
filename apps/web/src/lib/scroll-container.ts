@@ -21,10 +21,33 @@ export const BACK_TO_TOP_THRESHOLD = 400;
  */
 export interface ScrollContainer {
   scrollTop: number;
-  getBoundingClientRect(): { left: number; width: number };
+  getBoundingClientRect(): BarGeometry;
   scrollTo(options: { top: number; behavior: 'smooth' }): void;
   addEventListener(type: 'scroll', listener: () => void, options?: AddEventListenerOptions): void;
   removeEventListener(type: 'scroll', listener: () => void): void;
+}
+
+/** The box the fixed bar must cover: the scrollport's offset and width. */
+export interface BarGeometry {
+  left: number;
+  width: number;
+}
+
+interface BoxObserver {
+  observe(target: ScrollContainer): void;
+  disconnect(): void;
+}
+
+type BoxObserverFactory = (notify: () => void) => BoxObserver | null;
+
+const createResizeObserver: BoxObserverFactory = (notify) =>
+  typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(notify);
+
+export interface BarGeometryObserver {
+  /** Re-reads the box and reports it. Wire it to `window.resize` as the fallback. */
+  measure: () => void;
+  /** Disconnects the observer. The caller still owns the window listener. */
+  stop: () => void;
 }
 
 export function resolveScrollContainer(
@@ -51,5 +74,34 @@ export function observeBackToTop(
   onScroll();
   return () => {
     el.removeEventListener('scroll', onScroll);
+  };
+}
+
+/**
+ * Re-measures the bar's box on every change of the scrollport's own size.
+ *
+ * The bar is `fixed`, so it must carry the scrollport's offset and width. That
+ * box changes with no scroll and no window event when the layout moves it: a
+ * resize across `md` swaps the sidebar for a drawer (window width changed, but
+ * the scrollport's box moved on its own), and collapsing the sidebar moves it
+ * too. A `ResizeObserver` on the element catches both.
+ */
+export function observeBarGeometry(
+  el: ScrollContainer,
+  onChange: (geometry: BarGeometry) => void,
+  createObserver: BoxObserverFactory = createResizeObserver,
+): BarGeometryObserver {
+  const measure = () => {
+    const { left, width } = el.getBoundingClientRect();
+    onChange({ left, width });
+  };
+
+  measure();
+  const observer = createObserver(measure);
+  observer?.observe(el);
+
+  return {
+    measure,
+    stop: () => observer?.disconnect(),
   };
 }

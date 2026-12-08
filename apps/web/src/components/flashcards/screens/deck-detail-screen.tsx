@@ -41,7 +41,11 @@ import { apiDelete, apiPost, apiPut } from '@/lib/api';
 import { saveFailureMessage } from '@/lib/error-messages';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { flashcardKeys, groupKeys, topicKeys } from '@/lib/query-keys';
-import { observeBackToTop, resolveScrollContainer } from '@/lib/scroll-container';
+import {
+  observeBackToTop,
+  observeBarGeometry,
+  resolveScrollContainer,
+} from '@/lib/scroll-container';
 import type { ScrollContainer } from '@/lib/scroll-container';
 import {
   DECK_NEW_CARD_KEY,
@@ -560,15 +564,16 @@ export function DeckDetailScreen({
   }, []);
 
   useEffect(() => {
-    const el = resolveScrollContainer();
+    const el = scrollContainerRef.current;
     if (!el) return undefined;
-    const update = () => {
-      const rect = el.getBoundingClientRect();
-      setBarStyle({ left: rect.left, width: rect.width });
+    const geometry = observeBarGeometry(el, setBarStyle);
+    // The window event is the fallback for a box change the observer cannot
+    // see; it costs one measure per resize and keeps the old behaviour.
+    window.addEventListener('resize', geometry.measure);
+    return () => {
+      window.removeEventListener('resize', geometry.measure);
+      geometry.stop();
     };
-    update();
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
   }, []);
 
   useEffect(() => {

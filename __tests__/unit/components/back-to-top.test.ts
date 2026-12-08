@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   BACK_TO_TOP_THRESHOLD,
   observeBackToTop,
+  observeBarGeometry,
   resolveScrollContainer,
+  type BarGeometry,
   type ScrollContainer,
 } from '@/lib/scroll-container';
 
@@ -16,6 +18,7 @@ import {
 interface FakeNode extends ScrollContainer {
   tagName: string;
   attributes: Record<string, string>;
+  rect: BarGeometry;
   emitScroll(): void;
   listenerCount(): number;
 }
@@ -29,11 +32,12 @@ function matches(node: FakeNode, selector: string): boolean {
 
 function fakeNode(tagName: string, attributes: Record<string, string> = {}): FakeNode {
   const listeners = new Set<() => void>();
-  return {
+  const node: FakeNode = {
     tagName,
     attributes,
+    rect: { left: 0, width: 0 },
     scrollTop: 0,
-    getBoundingClientRect: () => ({ left: 0, width: 0 }),
+    getBoundingClientRect: () => node.rect,
     scrollTo: vi.fn(),
     addEventListener: (_type, listener) => {
       listeners.add(listener);
@@ -46,6 +50,7 @@ function fakeNode(tagName: string, attributes: Record<string, string> = {}): Fak
     },
     listenerCount: () => listeners.size,
   };
+  return node;
 }
 
 /** Tree-order selection, like a real document: the first match wins. */
@@ -102,6 +107,69 @@ describe('observeBackToTop', () => {
   });
 });
 
+describe('observeBarGeometry', () => {
+  it('re-measures the bar when the scrollport changes size', () => {
+    const el = fakeNode('MAIN');
+    // Mobile: the drawer is closed, so the scrollport is the whole window.
+    el.rect = { left: 0, width: 390 };
+    const seen: BarGeometry[] = [];
+    const notifications: Array<() => void> = [];
+    const observed: ScrollContainer[] = [];
+    let disconnected = false;
+
+    const { stop } = observeBarGeometry(
+      el,
+      (geometry) => seen.push(geometry),
+      (callback) => {
+        notifications.push(callback);
+        return {
+          observe: (target) => observed.push(target),
+          disconnect: () => {
+            disconnected = true;
+          },
+        };
+      },
+    );
+
+    expect(seen).toEqual([{ left: 0, width: 390 }]);
+    expect(observed).toEqual([el]);
+
+    // The `md` jump: the sidebar appears, and only the box changed.
+    el.rect = { left: 256, width: 1184 };
+    for (const notify of notifications) notify();
+    expect(seen.at(-1)).toEqual({ left: 256, width: 1184 });
+
+    // Collapsing the sidebar moves the same box again.
+    el.rect = { left: 0, width: 1440 };
+    for (const notify of notifications) notify();
+    expect(seen.at(-1)).toEqual({ left: 0, width: 1440 });
+    expect(seen).toHaveLength(3);
+
+    stop();
+    expect(disconnected).toBe(true);
+  });
+
+  it('exposes a measure the caller can wire to window.resize', () => {
+    const el = fakeNode('MAIN');
+    el.rect = { left: 0, width: 390 };
+    const seen: BarGeometry[] = [];
+    const { measure, stop } = observeBarGeometry(
+      el,
+      (geometry) => seen.push(geometry),
+      () => null,
+    );
+
+    el.rect = { left: 256, width: 1184 };
+    measure();
+
+    expect(seen).toEqual([
+      { left: 0, width: 390 },
+      { left: 256, width: 1184 },
+    ]);
+    stop();
+  });
+});
+
 describe('deck detail wiring', () => {
   const screen = readFileSync(
     'apps/web/src/components/flashcards/screens/deck-detail-screen.tsx',
@@ -110,7 +178,15 @@ describe('deck detail wiring', () => {
 
   it('does not bind the bar to the first <main>', () => {
     expect(screen).not.toContain("querySelector('main')");
-    expect(screen).toContain('resolveScrollContainer()');
+  });
+
+  it('resolves the scrollport once and re-measures that element', () => {
+    const resolutions = screen.match(/resolveScrollContainer\(\)/g) ?? [];
+    expect(resolutions).toHaveLength(1);
+    // The geometry effect reads the element the observing effect stored;
+    // a second resolution would be a second answer.
+    expect(screen).toContain('const el = scrollContainerRef.current;');
+    expect(screen).toContain('observeBarGeometry(el, setBarStyle)');
   });
 
   it('scrolls the element the listener observed', () => {
