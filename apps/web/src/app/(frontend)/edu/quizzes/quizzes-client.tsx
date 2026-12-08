@@ -86,12 +86,15 @@ export function QuizzesClient() {
         <EmptyState icon={ScrollText} title={t('empty')} description={t('empty_desc')} />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {/* The link carries the card's vertical padding, so the anchor covers
+              the whole padding box: padding on the card itself sat outside the
+              anchor and left a dead strip at the bottom (#1843 QA). */}
           {quizzes.map((quiz) => (
             <Card
               key={quiz.id}
-              className="relative flex-1 hover:bg-accent/50 transition-colors cursor-pointer"
+              className="relative flex-1 hover:bg-accent/50 transition-colors cursor-pointer py-0"
             >
-              <Link href={`/edu/quizzes/${quiz.id}`} className="flex flex-1 flex-col">
+              <Link href={`/edu/quizzes/${quiz.id}`} className="flex flex-1 flex-col py-6">
                 <CardHeader>
                   {/* The trigger takes the card's top-right corner, so the title
                       keeps that corner clear at every width. */}
@@ -114,7 +117,7 @@ export function QuizzesClient() {
               {/* Outside the anchor on purpose: a button inside a link is not
                   conforming HTML, and the anchor's default action would take the
                   click (#1690). `top-4` centres the 32px trigger on the title
-                  line, which starts at the card's `py-6`, and `right-3` matches
+                  line, which starts at the link's `py-6`, and `right-3` matches
                   the deck, topic and bank card triggers: their `p-5` panel with
                   the hover wrapper's `-mr-2` puts the trigger 12px from the
                   card's right edge. */}

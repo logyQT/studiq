@@ -412,6 +412,25 @@ describe('quiz list card trigger placement', () => {
   it('keeps a right inset on the title so the title line stays clear', () => {
     expect(title.some((token) => /^pr-/.test(token))).toBe(true);
   });
+
+  /**
+   * The anchor is the card's only click target, so it must own the card's
+   * vertical padding. `py-6` on the card itself stays outside the anchor (an
+   * anchor does not cover its parent's padding), and a click in that strip hits
+   * the card `<div>` with no `a` ancestor: nothing happened (#1843 QA measured a
+   * 25px dead strip at the card's bottom).
+   */
+  it('lets the anchor cover the card’s whole padding box', () => {
+    const cardClass = tokens(card.match(/<Card\b[^>]*className="([^"]*)"/)?.[1]);
+    const linkClass = tokens(link.match(/<Link\b[^>]*className="([^"]*)"/)?.[1]);
+
+    expect(spacing(cardClass, 'py-')).toBe(0);
+    expect(spacing(cardClass, 'pt-')).toBeUndefined();
+    expect(spacing(cardClass, 'pb-')).toBeUndefined();
+    expect(spacing(linkClass, 'py-')).toBeGreaterThan(0);
+    // The card stretches to its grid row, so the anchor has to grow with it.
+    expect(linkClass).toContain('flex-1');
+  });
 });
 
 describe('quiz action menu controller', () => {
