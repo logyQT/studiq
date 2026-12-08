@@ -10,6 +10,9 @@ import {
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from '@studiq/ui';
 import {
   ArrowRight,
@@ -71,6 +74,12 @@ interface ActionMenuItemProps {
   icon: LucideIcon | null;
   onSelect: () => void;
   disabled?: boolean;
+  /**
+   * Why the action cannot run right now. The item stays in the menu and keeps
+   * keyboard focus (`aria-disabled`), ignores the action and shows this reason,
+   * so a blocked action explains itself instead of vanishing or going dead.
+   */
+  unavailableReason?: ReactNode;
   variant?: 'default' | 'destructive';
   children: ReactNode;
 }
@@ -79,14 +88,35 @@ export function ActionMenuItem({
   icon: Icon,
   onSelect,
   disabled,
+  unavailableReason,
   variant = 'default',
   children,
 }: ActionMenuItemProps) {
-  return (
-    <DropdownMenuItem variant={variant} disabled={disabled} onSelect={onSelect}>
+  const item = (
+    <DropdownMenuItem
+      variant={variant}
+      disabled={disabled}
+      aria-disabled={unavailableReason !== undefined ? true : undefined}
+      onSelect={(event) => {
+        if (unavailableReason !== undefined) {
+          // Keep the open menu, and the focused reason, in place.
+          event.preventDefault();
+          return;
+        }
+        onSelect();
+      }}
+    >
       {Icon && <Icon className="size-4" aria-hidden="true" />}
       {children}
     </DropdownMenuItem>
+  );
+
+  if (unavailableReason === undefined) return item;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{item}</TooltipTrigger>
+      <TooltipContent>{unavailableReason}</TooltipContent>
+    </Tooltip>
   );
 }
 

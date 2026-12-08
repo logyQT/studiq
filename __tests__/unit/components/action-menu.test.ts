@@ -21,7 +21,13 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { DropdownMenuContent, DropdownMenuSeparator, DropdownMenuTrigger } from '@studiq/ui';
+import {
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  TooltipContent,
+} from '@studiq/ui';
 import { CheckSquare, Eye, Pencil, Trash2 } from 'lucide-react';
 import { createTranslator } from 'next-intl';
 import { describe, expect, it, vi } from 'vitest';
@@ -109,6 +115,27 @@ function onSelectOf(node: ReactNode): () => void {
   const handler = node.props.onSelect;
   if (!handler) throw new Error('the item has no action');
   return handler;
+}
+
+interface SelectEvent {
+  defaultPrevented: boolean;
+  preventDefault: () => void;
+}
+
+function selectItem(node: ReactNode): SelectEvent {
+  if (!isValidElement<{ onSelect?: (event: SelectEvent) => void }>(node)) {
+    throw new Error('not an item');
+  }
+  const handler = node.props.onSelect;
+  if (!handler) throw new Error('the item has no action');
+  const event: SelectEvent = {
+    defaultPrevented: false,
+    preventDefault() {
+      event.defaultPrevented = true;
+    },
+  };
+  handler(event);
+  return event;
 }
 
 /** Delivers one click to `handlers` in React's order, stopping where one stops. */
@@ -242,6 +269,42 @@ describe('action menu item', () => {
   it('renders no icon for the explicit iconless form', () => {
     const iconless = ActionMenuItem({ icon: null, onSelect: noop, children: 'Report' });
     expect(Children.toArray(childrenOf(iconless))).toEqual(['Report']);
+  });
+});
+
+describe('action menu unavailable item', () => {
+  it('keeps a blocked action in the menu, focusable, and states the reason', () => {
+    const action = vi.fn();
+    const tree = ActionMenuItem({
+      icon: Pencil,
+      onSelect: action,
+      unavailableReason: 'Save your changes first',
+      children: 'Duplicate',
+    });
+
+    const item = required(tree, DropdownMenuItem);
+
+    // `aria-disabled`, not `disabled`: the item keeps keyboard focus.
+    expect(propsOf(item)['aria-disabled']).toBe(true);
+    expect(propsOf(item).disabled).toBeUndefined();
+
+    const event = selectItem(item);
+    expect(event.defaultPrevented).toBe(true);
+    expect(action).not.toHaveBeenCalled();
+
+    expect(childrenOf(required(tree, TooltipContent))).toBe('Save your changes first');
+  });
+
+  it('runs the action when nothing blocks it', () => {
+    const action = vi.fn();
+    const tree = ActionMenuItem({ icon: Pencil, onSelect: action, children: 'Duplicate' });
+
+    const item = required(tree, DropdownMenuItem);
+    expect(propsOf(item)['aria-disabled']).toBeUndefined();
+
+    const event = selectItem(item);
+    expect(event.defaultPrevented).toBe(false);
+    expect(action).toHaveBeenCalledTimes(1);
   });
 });
 

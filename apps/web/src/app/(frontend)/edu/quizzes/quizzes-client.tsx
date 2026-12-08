@@ -4,7 +4,7 @@ import { Button, Card, CardContent, CardHeader, CardTitle } from '@studiq/ui';
 import { Plus, ScrollText } from 'lucide-react';
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
-import { DuplicateQuizButton } from '@/components/quizzes/duplicate-quiz-button';
+import { QuizActionMenu } from '@/components/quizzes/quiz-action-menu';
 import { PlanLockedCard } from '@/components/shared/plan-locked-card';
 import { ListPageHeader } from '@/components/edu/list-page-header';
 import { useApiQuery } from '@/hooks/use-api';
@@ -109,7 +109,7 @@ export function QuizzesClient() {
                 </Card>
               </Link>
               <div className="flex justify-end">
-                <DuplicateQuizButton quiz={quiz} />
+                <QuizActionMenu quiz={quiz} />
               </div>
             </div>
           ))}

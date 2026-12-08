@@ -33,7 +33,7 @@ import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { QuestionBrowser } from '@/app/(frontend)/edu/quizzes/[id]/edit/question-browser';
-import { DuplicateQuizButton } from '@/components/quizzes/duplicate-quiz-button';
+import { QuizActionMenu } from '@/components/quizzes/quiz-action-menu';
 import { PlanLockedCard } from '@/components/shared/plan-locked-card';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
@@ -458,8 +458,14 @@ export function EditQuizClient() {
         <div className="px-6 pb-20 max-w-7xl mx-auto scrollbar-gutter-stable">
           <div className="mb-6 flex items-center justify-between gap-3">
             <h1 className="text-2xl font-bold tracking-tight">{t('title')}</h1>
-            {/* An unsaved edit would be missing from the copy. */}
-            <DuplicateQuizButton quiz={{ id, name: quiz.name }} unsaved={hasUnsavedChanges} />
+            <QuizActionMenu
+              quiz={{ id, name, description }}
+              unsaved={hasUnsavedChanges}
+              onUpdated={(change) => {
+                if (change.name !== undefined) setName(change.name);
+                if (change.description !== undefined) setDescription(change.description);
+              }}
+            />
           </div>
 
           <div className="flex flex-col gap-6 lg:flex-row">

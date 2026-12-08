@@ -4,12 +4,19 @@ import { t } from '#test/e2e/utils';
 import { json } from '#test/helpers/json';
 import { createTypedServiceClient } from '#test/integration/test-utils';
 
-/** A teacher copies a quiz and edits the copy; the original stays (#1321). */
+/** A teacher copies a quiz from the shared action menu and edits only the copy (#1321, #1843). */
 
 async function readQuiz(page: Page, id: string) {
   const response = await page.request.get(`/api/v1/teacher/quizzes/${id}`);
   expect(response.ok(), await response.text()).toBe(true);
   return (await json<{ data: { name: string; quiz_questions: unknown[] } }>(response)).data;
+}
+
+/** Opens the row or header menu by its accessible name, "More actions: {name}". */
+async function openQuizMenu(page: Page, name: string) {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const label = t('A11y.more_actions_for').source.replaceAll('\\{name\\}', escaped);
+  await page.getByRole('button', { name: new RegExp(`^${label}$`, 'i') }).click();
 }
 
 test('duplicates a quiz from the list and edits only the copy', async ({ page, tenant }) => {
@@ -25,8 +32,14 @@ test('duplicates a quiz from the list and edits only the copy', async ({ page, t
   expect(count).toBe(5);
 
   await page.goto('/edu/quizzes');
-  const label = t('QuizDuplicate.action_named').source.replaceAll('\\{name\\}', original.name);
-  await page.getByRole('button', { name: new RegExp(label) }).click();
+  await openQuizMenu(page, original.name);
+  await page.getByRole('menuitem', { name: t('QuizDuplicate.action') }).click();
+
+  // The copy asks first; the dialog names the quiz and the action.
+  const confirm = page.getByRole('dialog');
+  await expect(confirm).toContainText(t('QuizDuplicate.confirm_title'));
+  await expect(confirm).toContainText(original.name);
+  await confirm.getByRole('button', { name: t('QuizDuplicate.confirm_action') }).click();
 
   await page.waitForURL(/\/edu\/quizzes\/[^/]+\/edit$/);
   const copyId = new URL(page.url()).pathname.split('/')[3] ?? '';
@@ -48,10 +61,11 @@ test('duplicates a quiz from the list and edits only the copy', async ({ page, t
 
   // From the builder header: the editor must show the new quiz, not keep the previous one.
   await page.goto(`/edu/quizzes/${copyId}/edit`);
-  const duplicate = page.getByRole('button', { name: /^(Duplicate quiz|Duplikuj quiz) / });
-  // An unsaved edit blocks the copy. The button keeps the focus and says why.
+  // An unsaved edit blocks the copy. The item keeps focus and says why (#1843).
   const name = await page.locator('#name').inputValue();
   await page.locator('#name').fill(`${name} x`);
+  await openQuizMenu(page, `${name} x`);
+  const duplicate = page.getByRole('menuitem', { name: t('QuizDuplicate.action') });
   await expect(duplicate).toHaveAttribute('aria-disabled', 'true');
   await duplicate.focus();
   await expect(duplicate).toBeFocused();
@@ -61,11 +75,21 @@ test('duplicates a quiz from the list and edits only the copy', async ({ page, t
     if (request.url().endsWith('/copy')) copies += 1;
   });
   await duplicate.press('Enter');
+  expect(copies).toBe(0);
+  // The blocked item ignores the action and leaves the menu, and the reason, open.
+  await expect(duplicate).toBeVisible();
+  await page.keyboard.press('Escape');
+
   await page.locator('#name').fill(name);
   await page.getByRole('button', { name: t('EduQuizEditPage.save'), exact: true }).click();
-  await expect(duplicate).not.toHaveAttribute('aria-disabled');
-  expect(copies).toBe(0);
-  await duplicate.click();
+  await expect(page.getByText(t('EduQuizEditPage.unsaved'))).toBeHidden();
+
+  await openQuizMenu(page, name);
+  const available = page.getByRole('menuitem', { name: t('QuizDuplicate.action') });
+  await expect(available).not.toHaveAttribute('aria-disabled');
+  await available.click();
+  const secondConfirm = page.getByRole('dialog');
+  await secondConfirm.getByRole('button', { name: t('QuizDuplicate.confirm_action') }).click();
   await page.waitForURL((url) => !url.pathname.includes(copyId) && url.pathname.endsWith('/edit'));
   await expect(page.locator('#name')).toHaveValue(/\((copy|kopia)\) \((copy|kopia)\)$/);
 });
