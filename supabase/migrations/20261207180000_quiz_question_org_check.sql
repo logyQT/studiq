@@ -6,7 +6,7 @@
 -- hides sealed assessment items. Writes without a user (service role, seeds) are not checked.
 -- Existing rows are not checked.
 
-CREATE FUNCTION public.check_quiz_question_organization()
+CREATE OR REPLACE FUNCTION public.check_quiz_question_organization()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -32,13 +32,14 @@ $$;
 
 REVOKE ALL ON FUNCTION public.check_quiz_question_organization() FROM public, anon, authenticated;
 
+DROP TRIGGER IF EXISTS check_quiz_question_organization ON public.quiz_questions;
 CREATE TRIGGER check_quiz_question_organization
   BEFORE INSERT OR UPDATE OF quiz_id, question_id ON public.quiz_questions
   FOR EACH ROW EXECUTE FUNCTION public.check_quiz_question_organization();
 
 -- The bulk save deleted the items and then inserted the new set in a second request, so a
 -- refused item left the quiz empty. One transaction, under the RLS of the caller.
-CREATE FUNCTION public.replace_quiz_questions(p_quiz_id uuid, p_questions jsonb)
+CREATE OR REPLACE FUNCTION public.replace_quiz_questions(p_quiz_id uuid, p_questions jsonb)
 RETURNS void
 LANGUAGE plpgsql
 SECURITY INVOKER

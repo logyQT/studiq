@@ -7,6 +7,7 @@ import {
 } from '#test/integration/helpers';
 import { createTypedServiceClient } from '#test/integration/test-utils';
 import { createClient } from '@supabase/supabase-js';
+import postgres from 'postgres';
 import type { Database } from '@studiq/server/types/database';
 
 /** #1819: a quiz item cannot link a question of another organisation, on any client write. */
@@ -86,10 +87,13 @@ describe('quiz item organisation check (#1819)', () => {
   });
 
   afterAll(async () => {
+    await service.from('quizzes').delete().eq('id', quizId);
     await service.from('questions').delete().eq('content', tag);
     await service.from('question_banks').delete().eq('name', tag);
     await cleanupOrganizationDeep(orgId);
     await cleanupOrganizationDeep(foreignOrgId);
+    const { error } = await service.auth.admin.deleteUser(teacher.id);
+    if (error) throw new Error(error.message);
   });
 
   const replace = (...ids: string[]) =>
@@ -127,5 +131,42 @@ describe('quiz item organisation check (#1819)', () => {
       .eq('question_id', own);
     expect(update.error?.code).toBe('42501');
     expect(await linked()).toEqual([own, personal]);
+  });
+
+  it('does not check a write of the service role', async () => {
+    const { error } = await service
+      .from('quiz_questions')
+      .insert({ quiz_id: quizId, ...item(foreign, 2) });
+
+    expect(error).toBeNull();
+    expect(await linked()).toEqual([own, personal, foreign]);
+  });
+
+  it('keeps the trigger function a definer with an empty search_path', async () => {
+    const databaseUrl = process.env.SUPABASE_DB_URL;
+    if (!databaseUrl) throw new Error('SUPABASE_DB_URL is required; run through `env:run`.');
+    const sql = postgres(databaseUrl, { max: 1, onnotice: () => {} });
+    try {
+      const functions = await sql<
+        Array<{ definer: boolean; config: string[] | null; grantees: string[] }>
+      >`
+        select p.prosecdef as definer,
+               p.proconfig as config,
+               array(
+                 select case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end
+                 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                 where a.grantee <> p.proowner
+                 order by 1
+               ) as grantees
+        from pg_proc p
+        where p.pronamespace = 'public'::regnamespace
+          and p.proname = 'check_quiz_question_organization'`;
+
+      expect(functions).toEqual([
+        { definer: true, config: ['search_path=""'], grantees: ['service_role'] },
+      ]);
+    } finally {
+      await sql.end();
+    }
   });
 });

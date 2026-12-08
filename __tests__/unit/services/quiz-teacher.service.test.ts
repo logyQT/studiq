@@ -490,6 +490,24 @@ describe('QuizTeacherService', () => {
       }
     });
 
+    it('sends the id, the order and the points of each item to the replace', async () => {
+      mock.from
+        .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
+        .mockReturnValue(chain(null));
+      mock.rpc.mockResolvedValue({ error: null });
+      const questions = [
+        { question_id: 'q-2', order_index: 0, points: 3 },
+        { question_id: 'q-1', order_index: 1, points: 5 },
+      ];
+
+      await service.bulkSave(quizId, { ...bulkData, questions }, ctx);
+
+      expect(mock.rpc).toHaveBeenCalledWith('replace_quiz_questions', {
+        p_quiz_id: quizId,
+        p_questions: questions,
+      });
+    });
+
     it('saves quiz with empty questions array', async () => {
       const updated = { id: quizId, name: 'Updated Quiz', quiz_questions: [] };
       const updateChain = chain(null);
