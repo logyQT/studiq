@@ -146,10 +146,11 @@ jobs:
           import json, subprocess, sys
 
           # Balanced on measured per-area test time, sampled from the per-spec
-          # durations of run 41569902675 (all four shards, no retries):
-          # STU 762 s, EDU 711, MGR 499, AUT 171, SEC 152, NFR 100, ONB 99,
-          # BIL 87, LIM 63, PUB 48 — 2692 s of tests, so the ideal shard is
-          # 673 s (~168 s of wall clock at QA_WORKERS=4).
+          # durations of run 41569902675 (all four shards, no retries). Every
+          # figure below predates the APP area, which the fourth shard now also
+          # runs and which holds one spec: STU 762 s, EDU 711, MGR 499, AUT 171,
+          # SEC 152, NFR 100, ONB 99, BIL 87, LIM 63, PUB 48 — 2692 s of tests,
+          # so the ideal shard is 673 s (~168 s of wall clock at QA_WORKERS=4).
           #
           # The old grouping (stu-lim-nfr / edu / aut-sec-pub-bil / mgr-onb)
           # measured 244 / 185 / 165 / 136 s — a 108 s spread.
@@ -157,8 +158,8 @@ jobs:
           # STU (762) and EDU (711) are above the ideal on their own, and an
           # area is not split across shards (`scope` narrows a PR to the shards
           # whose areas it touches), so `stu` and `edu` stay single-area and the
-          # other eight divide as MGR+SEC+BIL / AUT+NFR+ONB+PUB+LIM. Measured in
-          # run 41569902675: 199 / 195 / 195 / 131 s.
+          # other nine divide as MGR+SEC+BIL / AUT+NFR+ONB+PUB+LIM+APP. Measured
+          # in run 41569902675 (before APP): 199 / 195 / 195 / 131 s.
           #
           # Equalising the sums instead (MGR+PUB+LIM 610 vs AUT+SEC+NFR+ONB+BIL
           # 609) was tried in run 41570914752 and measured worse at the only
@@ -182,9 +183,9 @@ jobs:
                   "name": "aut-nfr-onb-pub-lim",
                   "paths": (
                       "__tests__/qa/AUT __tests__/qa/NFR __tests__/qa/ONB "
-                      "__tests__/qa/PUB __tests__/qa/LIM"
+                      "__tests__/qa/PUB __tests__/qa/LIM __tests__/qa/APP"
                   ),
-                  "areas": ["AUT", "NFR", "ONB", "PUB", "LIM"],
+                  "areas": ["AUT", "NFR", "ONB", "PUB", "LIM", "APP"],
               },
           ]
 

@@ -14,10 +14,11 @@ describe('question picker search', () => {
     'utf8',
   );
 
-  it('puts the bank and the search term in the shared list key', () => {
-    expect(source).toContain('queryKey: questionKeys.list({');
+  it('puts the bank, the search term and the active scope in the shared list key', () => {
+    expect(source).toContain('queryKey: questionKeys.list(');
     expect(source).toContain('bankId: selectedBankId');
     expect(source).toContain('search: debouncedSearch || undefined');
+    expect(source).toContain('activeOrg?.id');
     // No hand-written key: it would not be covered by the bank screen's invalidation.
     expect(source).not.toMatch(/queryKey: \['questions'/);
   });
