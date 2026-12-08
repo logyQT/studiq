@@ -197,10 +197,10 @@ panel shows no date either (`pl.json:2394-2395`).
 | Rating conversion and EF update  | `flashcard-practice.service.ts:37-42`; `flashcard-spaced-repetition.service.ts:48-63`               |
 | Learning, relearning, graduation | `flashcard-spaced-repetition.service.ts:71-134`, `:185-206`                                         |
 | Review intervals and cap         | `flashcard-spaced-repetition.service.ts:136-183`                                                    |
-| Fuzz range, load balancing       | `flashcard-spaced-repetition.service.ts:24-27`; `flashcard-practice.service.ts:405-411`, `:476-520` |
-| Leech stage, rest, restore       | `flashcard-practice.service.ts:136`, `:391-403`, `:442-454`; `flashcard.service.ts:304-325`         |
-| Schedule write, new-card budget  | `flashcard-practice.service.ts:413-438`, `:456-462`, `:270-290`                                     |
-| Cram early return, session row   | `flashcard-practice.service.ts:156-160`, `:194-197`, `:948-969`                                     |
+| Fuzz range, load balancing       | `flashcard-spaced-repetition.service.ts:24-27`; `flashcard-practice.service.ts:441-447`, `:512-556` |
+| Leech stage, rest, restore       | `flashcard-practice.service.ts:136`, `:427-439`, `:478-490`; `flashcard.service.ts:304-325`         |
+| Schedule write, new-card budget  | `flashcard-practice.service.ts:449-474`, `:492-498`, `:306-326`                                     |
+| Cram early return, session row   | `flashcard-practice.service.ts:156-160`, `:194-197`, `:984-1005`                                    |
 | Cram queue                       | `apps/web/src/lib/cram-queue.ts:21-51`                                                              |
 | Next-review line                 | `session-client.tsx:842-853`, `:928-935`; `flashcards-tab.tsx:164-171`                              |
 
