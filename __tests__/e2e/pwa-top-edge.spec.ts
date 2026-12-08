@@ -9,7 +9,8 @@ import { expect, test } from '#test/e2e/fixtures/tenant';
  * to be an opaque, positioned layer there, because an in-flow header makes the
  * material sample the paper grain behind it. A browser in CI reports no inset at
  * all, so both sides are measured: the design value with no inset, then the inset
- * once it is substituted.
+ * once it is substituted. CI runs Chromium and Firefox; the defect lives in
+ * WebKit, which is opt-in (`E2E_INCLUDE_WEBKIT=1`).
  */
 const SAFE_TOP = 59;
 const CONTROL_ROW_HEIGHT = 56;
@@ -45,12 +46,23 @@ test('the shell header paints the status band and keeps its controls below it', 
 
   await substituteSafeTop(page);
 
-  const background = await header.evaluate((element) => getComputedStyle(element).backgroundColor);
-  expect(background, 'the band needs a surface that covers what it sits on').not.toBe(
-    'rgba(0, 0, 0, 0)',
-  );
-  expect(background, 'the band needs a surface that covers what it sits on').not.toBe(
-    'transparent',
+  const band = await header.evaluate((element) => {
+    const styles = getComputedStyle(element);
+    return {
+      position: styles.position,
+      zIndex: styles.zIndex,
+      background: styles.backgroundColor,
+    };
+  });
+  // The blur clears only when the band is its own stacked layer: an in-flow
+  // header makes the material sample the grain behind it instead. Both parts are
+  // asserted, because either one alone leaves the mechanism unpinned.
+  expect(band.position, 'the band must be a layer, not flow paint').not.toBe('static');
+  expect(band.zIndex, 'the band must stack above the page content').not.toBe('auto');
+  // Opaque, not a tint: a translucent band would pass a "not transparent" check
+  // and still let the grain through to the material.
+  expect(band.background, 'the band must be opaque, not a tint').not.toMatch(
+    /rgba\(|transparent|\//,
   );
 
   // The header is the surface at y=0 and spans the inset plus the row; the row
