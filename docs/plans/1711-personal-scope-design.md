@@ -615,8 +615,7 @@ rows. No org card is counted, served or written. The migration
   read, and `batch` drops it, through one predicate
   (`flashcardService.loadVisible`). The student overview answers a personal
   resume deck or none. The org scope keeps its answer. Still tracked elsewhere:
-  `stats/weak-points` (#1777), the practice read-fault path (#1805), and
-  personal `dueToday` and suspension.
+  `stats/weak-points` (#1777) and personal `dueToday` and suspension (#1815).
 
 ## 6. Risks and the check for each
 
