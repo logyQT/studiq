@@ -6,6 +6,7 @@ import {
   resolveScope,
 } from '@studiq/server/lib/authz';
 import { groupInOrg, type GroupInOrgRow } from '@studiq/server/lib/group-in-org';
+import { readAllPages } from '@studiq/server/lib/read-all-pages';
 import { wrapService } from '@studiq/server/lib/observability';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -288,14 +289,18 @@ export class GroupService {
 
     if (!group) return failure('NOT_FOUND');
 
-    const { data, error } = await supabase
-      .from('group_members')
-      .select('user_id, role')
-      .eq('group_id', groupId);
+    // The whole roster: the save replaces it, so a row left out here would be removed there.
+    const members = await readAllPages((from, to) =>
+      supabase
+        .from('group_members')
+        .select('user_id, role')
+        .eq('group_id', groupId)
+        .order('user_id')
+        .range(from, to),
+    );
+    if (isFailure(members)) return members;
 
-    if (error) return toDbFailure(error);
-
-    return success(data.map((m) => ({ userId: m.user_id, role: m.role })));
+    return success(members.data.map((m) => ({ userId: m.user_id, role: m.role })));
   }
 
   /**
@@ -356,59 +361,12 @@ export class GroupService {
     const prepared = await this.managedGroupScope(ctx, groupId, 'group.member.manage');
     if (isFailure(prepared)) return prepared;
 
-    // Replace the roster as a diff, never as delete-all-then-insert: the INSERT
-    // policy asks `group.member.manage`, and a group-scoped manager's only
-    // authority for that key is their own `teacher` row. Deleting the roster
-    // first removes it, so the insert that would restore it is refused with
-    // 42501 (#1767). Additions and role changes go first, so a refused write
-    // leaves the previous roster intact; removals go second, while the caller's
-    // row still authorizes them.
-    const { data: current, error: readError } = await supabase
-      .from('group_members')
-      .select('user_id, role')
-      .eq('group_id', groupId);
-
-    if (readError) return toDbFailure(readError);
-
-    const currentRoles = new Map(dbRows(current).map((m) => [m.user_id, m.role]));
-    const desiredRoles = new Map(data.members.map((m) => [m.userId, m.role]));
-
-    // Duplicate ids collapse to the last role, so one UPSERT never names the
-    // same conflict key twice.
-    const changed = [...desiredRoles]
-      .filter(([userId, role]) => currentRoles.get(userId) !== role)
-      .map(([userId, role]) => ({ userId, role }));
-    // The caller's own row is written last: demoting it to `member` drops the
-    // `teacher` row that authorizes the removals.
-    const othersChanged = changed.filter((m) => m.userId !== ctx.userId);
-    const callerChanged = changed.filter((m) => m.userId === ctx.userId);
-    const removed = [...currentRoles.keys()].filter((userId) => !desiredRoles.has(userId));
-
-    const upsertRows = (members: SetGroupMembersInput['members']) =>
-      supabase.from('group_members').upsert(
-        members.map((m) => ({ group_id: groupId, user_id: m.userId, role: m.role })),
-        { onConflict: 'group_id,user_id' },
-      );
-
-    if (othersChanged.length > 0) {
-      const { error } = await upsertRows(othersChanged);
-      if (error) return toDbFailure(error);
-    }
-
-    if (removed.length > 0) {
-      const { error } = await supabase
-        .from('group_members')
-        .delete()
-        .eq('group_id', groupId)
-        .in('user_id', removed);
-
-      if (error) return toDbFailure(error);
-    }
-
-    if (callerChanged.length > 0) {
-      const { error } = await upsertRows(callerChanged);
-      if (error) return toDbFailure(error);
-    }
+    // One transaction: a failed write must not leave a half-saved roster (#1716).
+    const { error } = await supabase.rpc('replace_group_members', {
+      p_group_id: groupId,
+      p_members: data.members.map((m) => ({ user_id: m.userId, role: m.role })),
+    });
+    if (error) return toDbFailure(error);
 
     return success(undefined);
   }
