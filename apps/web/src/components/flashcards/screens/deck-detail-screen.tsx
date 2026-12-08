@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { FlashcardCard } from '@/components/flashcards/cards/flashcard-card';
 import { DeckDetailSkeleton } from '@/components/flashcards/shared/deck-detail-skeleton';
@@ -44,6 +44,12 @@ import { apiDelete, apiPost, apiPut } from '@/lib/api';
 import { saveFailureMessage } from '@/lib/error-messages';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { flashcardKeys, groupKeys, topicKeys } from '@/lib/query-keys';
+import {
+  observeBackToTop,
+  observeBarGeometry,
+  resolveScrollContainer,
+} from '@/lib/scroll-container';
+import type { ScrollContainer } from '@/lib/scroll-container';
 import {
   DECK_NEW_CARD_KEY,
   isIgnorableKeyEvent,
@@ -291,6 +297,7 @@ export function DeckDetailScreen({
   const [importOpen, setImportOpen] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [barStyle, setBarStyle] = useState<React.CSSProperties>({});
+  const scrollContainerRef = useRef<ScrollContainer | null>(null);
 
   const [d, setD] = useState<DialogsState>({
     createCardOpen: false,
@@ -559,23 +566,23 @@ export function DeckDetailScreen({
   };
 
   useEffect(() => {
-    const el = document.querySelector('main');
+    const el = resolveScrollContainer();
+    scrollContainerRef.current = el;
     if (!el) return undefined;
-    const onScroll = () => setShowBackToTop(el.scrollTop > 400);
-    el.addEventListener('scroll', onScroll, { passive: true });
-    return () => el.removeEventListener('scroll', onScroll);
+    return observeBackToTop(el, setShowBackToTop);
   }, []);
 
   useEffect(() => {
-    const main = document.querySelector('main');
-    if (!main) return undefined;
-    const update = () => {
-      const rect = main.getBoundingClientRect();
-      setBarStyle({ left: rect.left, width: rect.width });
+    const el = scrollContainerRef.current;
+    if (!el) return undefined;
+    const geometry = observeBarGeometry(el, setBarStyle);
+    // The window event is the fallback for a box change the observer cannot
+    // see; it costs one measure per resize and keeps the old behaviour.
+    window.addEventListener('resize', geometry.measure);
+    return () => {
+      window.removeEventListener('resize', geometry.measure);
+      geometry.stop();
     };
-    update();
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
   }, []);
 
   useEffect(() => {
@@ -1051,7 +1058,7 @@ export function DeckDetailScreen({
         chevronDirection="up"
         barPosition="bottom"
         visible={showBackToTop}
-        onClick={() => document.querySelector('main')?.scrollTo({ top: 0, behavior: 'smooth' })}
+        onClick={() => scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
         style={barStyle}
         className="fixed bottom-0 z-50"
       />
