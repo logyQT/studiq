@@ -861,6 +861,22 @@ describe('StatsService', () => {
       expect(expectSuccess(result).totalFlashcards).toBe(2);
       expect(expectSuccess(result).dueToday).toBe(1);
     });
+
+    it('answers a due-count failure instead of reporting zero due (#1815)', async () => {
+      // A database fault in the shared practice rule must not become "nothing
+      // due": the caller sees the failure, not a fabricated 0.
+      mock.rpc.mockResolvedValue({ data: null, error: { message: 'boom', code: 'XX000' } });
+      mock.from
+        .mockReturnValueOnce(qb([])) // quiz_attempts
+        .mockReturnValueOnce(qb([])) // flashcard_practice
+        .mockReturnValueOnce(qb([], null, 0)) // questions
+        .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
+        .mockReturnValueOnce(qb([], null, 0)); // flashcards
+
+      const result = await service.getStudentStats(ctx);
+
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+    });
   });
 
   describe('getTeacherQuizStats', () => {
