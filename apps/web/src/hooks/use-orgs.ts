@@ -10,12 +10,14 @@ import {
   type DashboardArea,
   resolveDashboardArea,
   shouldAutoSelectFirstOrg,
+  shouldRearmSettledAutoSelect,
 } from '@/lib/dashboard-home';
 import { resolveNeedsOnboarding } from '@/lib/onboarding';
 import {
   claimAutoSelect,
   failAutoSelect,
   readAutoSelectStatus,
+  rearmSettledAutoSelect,
   resetAutoSelect,
   retryAutoSelect as rearmAutoSelect,
   settleAutoSelect,
@@ -78,10 +80,12 @@ export function useOrgs() {
       const postedOrgId = 'orgId' in variables ? variables.orgId : null;
       const scope = answer.scope;
       const orgId = scope === 'personal' ? null : (answer.orgId ?? postedOrgId);
-      // A chosen personal scope is a destination, not an attempt: re-arm the
-      // record so a later `unset` scope selects an org again. Any other success
-      // is the selection made — the guard must not post it a second time. A
-      // logout during the request leaves no user to record against.
+      // A chosen personal scope is a destination, not an attempt: it reopens
+      // the record so a later `unset` scope selects an org again, and it wins
+      // over an auto-selection still in flight — that attempt's late answer is
+      // discarded by the record's `in-flight` guard (#1849, L1). Any other
+      // success is the selection made, so the guard must not post it a second
+      // time. A logout during the request leaves no user to record against.
       if (userId) {
         if (scope === 'personal') resetAutoSelect(userId);
         else settleAutoSelect(userId);
@@ -181,6 +185,28 @@ export function useOrgs() {
   useEffect(() => {
     syncAutoSelectUser(userId);
   }, [userId]);
+
+  // A settled record claims the choice succeeded. A success sets the scope to
+  // `org` synchronously, so a live `unset` scope with a membership left means
+  // the server no longer honours that choice (the caller was removed from the
+  // active org while the tab was open). Reopen the record once; the effect
+  // below posts again, and a failure then reaches the gate's retry instead of a
+  // skeleton with no way out (#1849, M1).
+  useEffect(() => {
+    if (!userId) return;
+    if (
+      !shouldRearmSettledAutoSelect({
+        activeScope,
+        orgsCount: orgs.length,
+        activeOrgId: activeOrg?.id ?? null,
+        orgsLoading: isLoading,
+        record: autoSelectStatus,
+      })
+    ) {
+      return;
+    }
+    rearmSettledAutoSelect(userId);
+  }, [userId, activeScope, orgs.length, activeOrg?.id, isLoading, autoSelectStatus]);
 
   useEffect(() => {
     if (needsOnboarding || !firstOrg || !userId) return;

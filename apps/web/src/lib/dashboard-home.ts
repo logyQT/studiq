@@ -7,6 +7,7 @@ import {
   type PermissionScope,
 } from '@studiq/authz';
 import { resolveNeedsOnboarding } from '@/lib/onboarding';
+import type { AutoSelectStatus } from '@/lib/org-auto-select';
 
 export type DashboardArea = '/edu' | '/manage' | '/app';
 
@@ -279,6 +280,35 @@ export function shouldAutoSelectFirstOrg(input: {
     !input.orgsLoading &&
     !input.autoSelectError &&
     !input.attempted &&
+    input.orgsCount > 0 &&
+    input.activeOrgId === null
+  );
+}
+
+/**
+ * Whether a settled record must reopen because the server fell back to `unset`
+ * (#1849, M1).
+ *
+ * A successful switch sets the scope to `org` synchronously, so a settled record
+ * over a live `unset` scope with a membership left means the server no longer
+ * honours the earlier choice: the caller was removed from the active org while
+ * the tab was open, and the remaining membership must be selected again or the
+ * gate waits on a flight nothing will start.
+ *
+ * `unset` with no memberships is the onboarding/personal state, not a lost
+ * choice, and `org`/`personal` are answers the record still describes.
+ */
+export function shouldRearmSettledAutoSelect(input: {
+  activeScope: ActiveScope;
+  orgsCount: number;
+  activeOrgId: string | null;
+  orgsLoading: boolean;
+  record: AutoSelectStatus;
+}): boolean {
+  return (
+    input.record === 'settled' &&
+    input.activeScope === 'unset' &&
+    !input.orgsLoading &&
     input.orgsCount > 0 &&
     input.activeOrgId === null
   );

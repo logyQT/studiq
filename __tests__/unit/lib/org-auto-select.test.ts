@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { shouldRearmSettledAutoSelect } from '@/lib/dashboard-home';
 import {
   claimAutoSelect,
   failAutoSelect,
   readAutoSelectStatus,
+  rearmSettledAutoSelect,
   resetAutoSelect,
   retryAutoSelect,
   settleAutoSelect,
@@ -102,6 +104,59 @@ describe('the shared record resets where a new attempt is due', () => {
     expect(claimAutoSelect(USER)).toBe(true);
   });
 
+  it('lets an explicit choice win over an attempt still in flight (#1849, L1)', () => {
+    claimAutoSelect(USER);
+
+    resetAutoSelect(USER);
+    expect(readAutoSelectStatus(USER)).toBe('idle');
+
+    // The attempt's answer arrives after the choice: it has no flight to
+    // record, so neither a success nor a failure may overwrite the choice.
+    settleAutoSelect(USER);
+    expect(readAutoSelectStatus(USER)).toBe('idle');
+
+    claimAutoSelect(USER);
+    resetAutoSelect(USER);
+    failAutoSelect(USER);
+    expect(readAutoSelectStatus(USER)).toBe('idle');
+  });
+
+  it('re-arms a settled record when the server drops the scope to unset (#1849, M1)', () => {
+    claimAutoSelect(USER);
+    settleAutoSelect(USER);
+
+    // The caller was removed from the active org: `/me/orgs` now reports the
+    // remaining membership with the scope `unset`.
+    const live = {
+      activeScope: 'unset' as const,
+      orgsCount: 1,
+      activeOrgId: null,
+      orgsLoading: false,
+      record: readAutoSelectStatus(USER),
+    };
+    expect(shouldRearmSettledAutoSelect(live)).toBe(true);
+
+    rearmSettledAutoSelect(USER);
+    expect(claimAutoSelect(USER)).toBe(true);
+    expect(claimAutoSelect(USER)).toBe(false);
+
+    // No membership is the onboarding state, not a lost choice.
+    expect(shouldRearmSettledAutoSelect({ ...live, orgsCount: 0 })).toBe(false);
+  });
+
+  it('does not re-arm a record that is not settled', () => {
+    claimAutoSelect(USER);
+    rearmSettledAutoSelect(USER);
+    expect(readAutoSelectStatus(USER)).toBe('in-flight');
+
+    resetAutoSelect(USER);
+    claimAutoSelect(USER);
+    failAutoSelect(USER);
+    rearmSettledAutoSelect(USER);
+    expect(readAutoSelectStatus(USER)).toBe('failed');
+    expect(claimAutoSelect(USER)).toBe(false);
+  });
+
   it('ignores a settle or a failure that belongs to another user', () => {
     claimAutoSelect(USER);
 
@@ -138,5 +193,11 @@ describe('the hook runs the selection through the shared record (#1850)', () => 
   it('reads the status from the record, so a failure reaches every instance', () => {
     expect(hook).toContain('readAutoSelectStatus(userId)');
     expect(hook).toContain("autoSelectError: autoSelectStatus === 'failed'");
+  });
+
+  it('reopens a settled record when the live scope falls back to unset (#1849, M1)', () => {
+    expect(hook).toContain('shouldRearmSettledAutoSelect({');
+    expect(hook).toContain('record: autoSelectStatus,');
+    expect(hook).toContain('rearmSettledAutoSelect(userId);');
   });
 });

@@ -41,6 +41,11 @@ export function readAutoSelectStatus(userId: string | null): AutoSelectStatus {
  * Point the record at the signed-in user. Logout (`null`) and a user change both
  * reset it, while the same user keeps what its attempt reached: an instance that
  * mounts later must not re-arm a switch that is already in flight or done.
+ *
+ * The same-user early return is safe only because the app's logout is a hard
+ * reload (`user-menu-content.tsx`), which destroys this module state. A
+ * same-user re-login inside one document would inherit the earlier `settled`
+ * record (#1849).
  */
 export function syncAutoSelectUser(userId: string | null): void {
   if (state.userId === userId) return;
@@ -62,13 +67,16 @@ export function claimAutoSelect(userId: string): boolean {
 }
 
 export function settleAutoSelect(userId: string): void {
-  if (state.userId !== userId || state.status === 'settled') return;
+  // Only a flight can settle. A record reset by an explicit choice (or moved to
+  // another user) has no attempt to record, so the late answer is dropped and
+  // the caller's choice stands (#1849, L1).
+  if (state.userId !== userId || state.status !== 'in-flight') return;
   state = { userId, status: 'settled' };
   emit();
 }
 
 export function failAutoSelect(userId: string): void {
-  if (state.userId !== userId) return;
+  if (state.userId !== userId || state.status !== 'in-flight') return;
   state = { userId, status: 'failed' };
   emit();
 }
@@ -81,12 +89,31 @@ export function retryAutoSelect(userId: string): void {
 }
 
 /**
- * Re-arm after the caller chose the personal scope. A chosen destination is not
- * an attempt, while the `unset` rule still keeps an auto-selection from
- * overriding it.
+ * Re-arm a settled record when the server no longer honours its choice (#1849,
+ * M1). A settled record claims the switch succeeded, and a success sets the
+ * scope to `org` synchronously, so a live `unset` scope with a membership left
+ * means the caller lost the active org — the selection must run again or the
+ * gate waits on a flight nothing will start.
+ *
+ * Only `settled` re-arms: `in-flight` already owns a request, and `failed` has
+ * its own retry. The caller checks the scope shape; this refuses any other
+ * status.
+ */
+export function rearmSettledAutoSelect(userId: string): void {
+  if (state.userId !== userId || state.status !== 'settled') return;
+  state = { userId, status: 'idle' };
+  emit();
+}
+
+/**
+ * Re-arm for an explicit user choice: a chosen personal scope, or any chosen
+ * destination that proves the record no longer describes the server. The choice
+ * wins even over an attempt in flight (#1849, L1) — the attempt's late answer
+ * is then discarded by the `in-flight` guard in `settleAutoSelect` and
+ * `failAutoSelect`.
  */
 export function resetAutoSelect(userId: string): void {
-  if (state.userId !== userId || state.status === 'in-flight') return;
+  if (state.userId !== userId || state.status === 'idle') return;
   state = { userId, status: 'idle' };
   emit();
 }

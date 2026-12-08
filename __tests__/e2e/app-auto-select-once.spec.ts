@@ -13,7 +13,7 @@ import { expect, test } from '#test/e2e/fixtures/tenant';
  *
  * `useOrgs` has 43 call sites, so the assertion is about the number of observers,
  * not about the switch working: a per-instance latch made every mounted instance
- * post the same switch, and this run counted about 20.
+ * post the same switch, and the unguarded run printed 19.
  */
 
 interface OrgsAnswer {
@@ -50,9 +50,21 @@ test('a cold /app load posts the first-org switch once', async ({ page, tenant }
   // Settle on server state: the cookie the switch writes is what `/me/orgs`
   // reads back, so one active membership means the selection landed.
   await expect.poll(() => activeOrgIds(page)).toEqual([tenant.org.id]);
-  // A trailing request would still be in flight after the cookie lands; wait for
-  // the page's own traffic to go quiet before counting.
-  await page.waitForLoadState('networkidle');
+  // A trailing request would still be in flight after the cookie lands. Poll the
+  // count for a quiet interval instead of `networkidle`, which can hang on a
+  // page that keeps a request open (NFR-05): the poll retries until two reads
+  // 200 ms apart agree, so a burst that is still arriving keeps it retrying
+  // instead of reaching the assertion mid-flight.
+  await expect
+    .poll(
+      async () => {
+        const seen = switches.length;
+        await page.waitForTimeout(200);
+        return switches.length === seen ? seen : -1;
+      },
+      { timeout: 10_000, message: 'POST /api/v1/me/orgs/switch stops arriving' },
+    )
+    .toBeGreaterThanOrEqual(0);
 
   console.log(`${switches.length} POST /api/v1/me/orgs/switch on a cold /app load`);
   expect(switches, 'POST /api/v1/me/orgs/switch on a cold /app load').toHaveLength(1);

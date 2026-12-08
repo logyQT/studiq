@@ -18,6 +18,7 @@ import {
   resolveLandingArea,
   scopeSettleState,
   shouldAutoSelectFirstOrg,
+  shouldRearmSettledAutoSelect,
 } from '@/lib/dashboard-home';
 
 /**
@@ -699,5 +700,34 @@ describe('shouldAutoSelectFirstOrg', () => {
     expect(shouldAutoSelectFirstOrg({ ...input, attempted: true })).toBe(false);
     expect(shouldAutoSelectFirstOrg({ ...input, orgsCount: 0 })).toBe(false);
     expect(shouldAutoSelectFirstOrg({ ...input, activeOrgId: 'org-1' })).toBe(false);
+  });
+});
+
+/**
+ * A settled record only describes a scope the server still reports. When the
+ * caller loses the active org while the tab is open, the answer falls back to
+ * `unset` with the remaining membership, and the record must reopen (#1849).
+ */
+describe('shouldRearmSettledAutoSelect', () => {
+  const input = {
+    activeScope: 'unset' as const,
+    orgsCount: 1,
+    activeOrgId: null,
+    orgsLoading: false,
+    record: 'settled' as const,
+  };
+
+  it('reopens only a settled record over an unset scope with a membership', () => {
+    expect(shouldRearmSettledAutoSelect(input)).toBe(true);
+
+    expect(shouldRearmSettledAutoSelect({ ...input, record: 'idle' })).toBe(false);
+    expect(shouldRearmSettledAutoSelect({ ...input, record: 'in-flight' })).toBe(false);
+    expect(shouldRearmSettledAutoSelect({ ...input, record: 'failed' })).toBe(false);
+    expect(shouldRearmSettledAutoSelect({ ...input, activeScope: 'org' })).toBe(false);
+    expect(shouldRearmSettledAutoSelect({ ...input, activeScope: 'personal' })).toBe(false);
+    // No membership is the onboarding/personal state, not a lost choice.
+    expect(shouldRearmSettledAutoSelect({ ...input, orgsCount: 0 })).toBe(false);
+    expect(shouldRearmSettledAutoSelect({ ...input, orgsLoading: true })).toBe(false);
+    expect(shouldRearmSettledAutoSelect({ ...input, activeOrgId: 'org-1' })).toBe(false);
   });
 });
