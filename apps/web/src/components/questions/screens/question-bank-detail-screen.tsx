@@ -154,6 +154,10 @@ export function QuestionBankDetailScreen({
   const lastPage = Math.max(1, Math.ceil(total / QUESTIONS_PAGE_SIZE));
   if (questionsPage && page > lastPage) setPage(lastPage);
 
+  // The confirm dialog names the row it deletes: an id alone cannot tell two questions
+  // apart when the menu opens on the wrong row (#1839).
+  const deletingQuestion = deleteId ? questions.find((q) => q.id === deleteId) : undefined;
+
   const { data: topicsData } = useApiQuery<{ items: Topic[] }>({
     queryKey: topicKeys.options(activeOrg?.id),
     url: '/api/v1/topics?limit=200',
@@ -422,6 +426,7 @@ export function QuestionBankDetailScreen({
         onOpenChange={() => setDeleteId(null)}
         onConfirm={handleDelete}
         title={t('delete_title')}
+        subject={deletingQuestion?.content}
         description={t('delete_desc')}
         cancelText={t('common_cancel')}
         confirmText={t('common_delete')}

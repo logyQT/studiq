@@ -4,7 +4,7 @@ Every case in `qa/cases/` mapped to the technique that should own it. This is th
 classification, not the scoreboard — what has actually shipped is tracked in `#926`
 (which owns the counts, so this file does not restate a snapshot that goes stale).
 
-- **203 cases**: 185 end-to-end, 10 API-level,
+- **204 cases**: 186 end-to-end, 10 API-level,
   8 manual-owned — four of them carry a partial spec, and all eight are listed
   with the reason automation cannot cover the whole case at the bottom.
 - First pass, generated from each case's front-matter and steps; a case that mixes UI and
@@ -21,6 +21,7 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 
 | area      |     e2e |    api | manual |   total |
 | --------- | ------: | -----: | -----: | ------: |
+| APP       |       1 |      0 |      0 |       1 |
 | AUT       |      20 |      0 |      0 |      20 |
 | BIL       |      10 |      0 |      0 |      10 |
 | EDU       |      43 |      0 |      2 |      45 |
@@ -31,12 +32,13 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | PUB       |       8 |      0 |      0 |       8 |
 | SEC       |       5 |      8 |      0 |      13 |
 | STU       |      53 |      1 |      0 |      54 |
-| **total** | **185** | **10** |  **8** | **203** |
+| **total** | **186** | **10** |  **8** | **204** |
 
 ## Cases
 
 | case        | area | prio | owner  | note                                                                 |
 | ----------- | ---- | ---- | ------ | -------------------------------------------------------------------- |
+| APP-SRCH-01 | APP  | P2   | e2e    |                                                                      |
 | AUT-01      | AUT  | P1   | e2e    |                                                                      |
 | AUT-02      | AUT  | P2   | e2e    |                                                                      |
 | AUT-03      | AUT  | P2   | e2e    |                                                                      |
@@ -232,7 +234,7 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | STU-45      | STU  | P2   | e2e    |                                                                      |
 | STU-47      | STU  | P2   | e2e    | ai-suite: fake inference server                                      |
 | STU-48      | STU  | P2   | e2e    | ai-suite: fake inference server                                      |
-| STU-49      | STU  | P2   | e2e    | chat text attachment: e2e + integration; ai-suite spec pending       |
+| STU-49      | STU  | P2   | e2e    | ai-suite: fake inference server (text attachment; e2e + integration) |
 | STU-50      | STU  | P2   | e2e    |                                                                      |
 | STU-51      | STU  | P2   | e2e    |                                                                      |
 | STU-52      | STU  | P3   | e2e    |                                                                      |
