@@ -197,20 +197,22 @@ jobs:
           AI_OWN = (
               "__tests__/qa/AI/", "scripts/fake-llm/",
               "__tests__/qa/profiles/STU-47.json", "__tests__/qa/profiles/STU-48.json",
+              "__tests__/qa/profiles/STU-49.json",
               "__tests__/qa/profiles/EDU-DECK-05.json",
-              "qa/cases/STU-47.md", "qa/cases/STU-48.md",
+              "qa/cases/STU-47.md", "qa/cases/STU-48.md", "qa/cases/STU-49.md",
               "qa/cases/EDU-DECK-05.md",
           )
-          # The surface includes the two pages the specs drive, the error/reset
-          # helpers the chat is made of and the usage controller behind the counter
-          # STU-47 and STU-48 assert — without them a regression there runs four
-          # shards that hold no AI case and skips `ai-suite`.
+          # The surface includes the two pages the specs drive, the client and server
+          # helpers the chat is made of (error/reset, the material and command seams)
+          # and the usage controller behind the counter STU-47 and STU-48 assert —
+          # without them a regression there runs four shards that hold no AI case
+          # and skips `ai-suite`.
           AI_SURFACE = AI_OWN + (
               "apps/web/src/app/(frontend)/app/ai/", "apps/web/src/app/(frontend)/edu/ai/",
               "apps/web/src/components/ai/", "apps/web/src/hooks/use-ai-chat.ts",
-              "apps/web/src/lib/ai-chat-", "apps/web/src/app/(backend)/api/v1/ai/",
+              "apps/web/src/lib/ai-", "apps/web/src/app/(backend)/api/v1/ai/",
               "apps/web/src/i18n/",
-              "packages/server/src/agents/", "packages/server/src/ai/",
+              "packages/server/src/agents/", "packages/server/src/ai/", "packages/server/src/lib/ai/",
               "packages/server/src/controllers/ai-",
               "packages/server/src/lib/conversation-context.ts",
               "packages/server/src/services/ai-", "packages/server/src/services/limits",

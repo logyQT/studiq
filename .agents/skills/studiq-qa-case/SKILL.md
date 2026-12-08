@@ -378,7 +378,7 @@ machinery we deliberately do not own in the merge gate:
 | CDP network emulation                 | `EDU-QZ-04`, `NFR-06`                 |
 | visual judgement across a theme sweep | `NFR-03`                              |
 | a relation **between** browsers       | `NFR-08` (the suite is chromium-only) |
-| an input only a human can supply      | `STU-49` (a text PDF)                 |
+| an input only a human can supply      | a scanned PDF (needs an extraction dependency) |
 
 Four of the eight manual-owned cases now carry a partial spec (`EDU-ASG-10`,
 `LIM-02`, `NFR-05`, `NFR-07`). That does not un-park them: the spec pins the part

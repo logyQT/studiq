@@ -6,12 +6,16 @@ import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } fr
 import { toast } from 'sonner';
 import { Button } from '@studiq/ui';
 import { Trash2 } from 'lucide-react';
+import {
+  MobileActionMenu,
+  type MobileAction,
+} from '@/components/shared/action-menu/mobile-action-menu';
 import { BulkActionBar } from '@/components/shared/bulk-action-bar';
 import { ContentListToolbar } from '@/components/shared/content-list-toolbar';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
+import { MobileCreateFab } from '@/components/shared/mobile-create-fab';
 import { PageGrid } from '@/components/shared/page-grid';
 import { SelectAllRow } from '@/components/shared/select-all-row';
-import { SpeedDial, type SpeedDialItem } from '@/components/shared/speed-dial';
 import { isRecord, readString } from '@studiq/server/lib/record';
 import { useApiMutation } from '@/hooks/use-api';
 import { useCursorPagination } from '@/hooks/use-cursor-pagination';
@@ -441,8 +445,10 @@ interface CollectionScreenProps<T extends { id: string }> {
    * bulk operations (the deck suspend/export bar) supply their own.
    */
   bulkActions?: ReactNode;
-  /** Mobile speed-dial entries, shown while not selecting. */
-  speedDialItems?: SpeedDialItem[];
+  /** Mobile action entries for the top-right menu, shown while not selecting. */
+  mobileActions?: MobileAction[];
+  /** The phone create action: a floating button that runs it in one tap. */
+  createAction?: { label: string; onClick: () => void };
   /** The screen's own dialogs (form, view, import). */
   children?: ReactNode;
 }
@@ -468,7 +474,8 @@ export function CollectionScreen<T extends { id: string }>({
   deletedMessage,
   deleteError,
   bulkActions,
-  speedDialItems,
+  mobileActions,
+  createAction,
   children,
 }: CollectionScreenProps<T>) {
   const { remove, batchDelete, selection } = screen;
@@ -527,8 +534,17 @@ export function CollectionScreen<T extends { id: string }>({
         t={t}
       />
 
-      {countLabel && !screen.isLoading && !screen.orgsPending && screen.total !== undefined && (
-        <p className="text-sm text-muted-foreground">{countLabel(screen.total)}</p>
+      {(countLabel || mobileActions) && (
+        <div className="flex items-center gap-3">
+          {countLabel && !screen.isLoading && !screen.orgsPending && screen.total !== undefined && (
+            <p className="text-sm text-muted-foreground">{countLabel(screen.total)}</p>
+          )}
+          {mobileActions && !screen.selection.isSelecting && (
+            <div className="ml-auto sm:hidden">
+              <MobileActionMenu actions={mobileActions} />
+            </div>
+          )}
+        </div>
       )}
 
       {hint}
@@ -575,6 +591,10 @@ export function CollectionScreen<T extends { id: string }>({
         confirmText={t('common_delete')}
       />
 
+      {createAction && !selection.isSelecting && (
+        <MobileCreateFab label={createAction.label} onCreate={createAction.onClick} />
+      )}
+
       <BulkActionBar
         selectedCount={selection.selectedIds.size}
         onClearSelection={selection.handleClearSelection}
@@ -585,12 +605,6 @@ export function CollectionScreen<T extends { id: string }>({
           </Button>
         )}
       </BulkActionBar>
-
-      {speedDialItems && !screen.selection.isSelecting && (
-        <div className="sm:hidden">
-          <SpeedDial items={speedDialItems} />
-        </div>
-      )}
     </div>
   );
 }

@@ -8,6 +8,7 @@
     "common_create": "Utwórz",
     "common_update": "Aktualizuj",
     "common_delete": "Usuń",
+    "delete_named_title": "{title} „{subject}”",
     "common_export": "Eksportuj",
     "common_import": "Importuj",
     "common_edit": "Edytuj",
@@ -83,7 +84,7 @@
     "back": "Wróć",
     "remove_answer": "Usuń odpowiedź {number}",
     "clear_selection": "Wyczyść zaznaczenie",
-    "speed_dial": "Szybkie akcje"
+    "mobile_actions": "Szybkie akcje"
   },
   "Shortcuts": {
     "title": "Skróty klawiszowe",
@@ -1503,7 +1504,7 @@
     "no_roles": "Brak ról",
     "create_title": "Utwórz rolę",
     "edit_title": "Edytuj rolę",
-    "delete_title": "Usunąć rolę?",
+    "delete_title": "Usunąć rolę",
     "delete_desc": "Tej operacji nie można cofnąć. Członkowie przypisani do tej roli będą potrzebować nowej roli.",
     "name_label": "Nazwa roli",
     "description_label": "Opis (opcjonalny)",
@@ -2959,7 +2960,7 @@
     "back_to_banks": "Powrót do banków",
     "read_only_notice": "Podgląd banku. Pytania może dodawać i zmieniać tylko jego autor lub nauczyciel.",
     "no_questions_read_only": "Brak pytań w tym banku.",
-    "delete_title": "Usunąć pytanie?",
+    "delete_title": "Usunąć pytanie",
     "delete_desc": "Pytanie zniknie z banku, wyszukiwania i ćwiczeń. Kartkówki, w których już je wykorzystano, zachowają jego opublikowaną wersję.",
     "mcq": "Wielokrotnego wyboru",
     "true_false_label": "Prawda / Fałsz",
