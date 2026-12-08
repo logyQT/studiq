@@ -39,6 +39,8 @@ import {
   PUT as updateQuestion,
   DELETE as deleteQuestion,
 } from '@/app/(backend)/api/v1/questions/[id]/route';
+import { GET as questionUsage } from '@/app/(backend)/api/v1/questions/[id]/usage/route';
+import { POST as questionUsageBatch } from '@/app/(backend)/api/v1/questions/usage/route';
 import {
   GET as listQuestions,
   POST as createQuestion,
@@ -233,9 +235,11 @@ const INVENTORY_ROUTES = new Set([
   'flashcards/practice/stats',
   'questions',
   'questions/[id]',
+  'questions/[id]/usage',
   'questions/banks',
   'questions/banks/[id]',
   'questions/banks/[id]/export',
+  'questions/usage',
   'search',
   'quiz/new',
   'stats/student',
@@ -750,6 +754,26 @@ describe('personal scope invariant (#1711)', () => {
     expectBothSides(
       'questions list',
       observed.body,
+      fixture.personal.questionId,
+      fixture.org.questionId,
+    );
+  });
+
+  it('personal scope — question usage — only personal items — read', async () => {
+    const single = (id: string) =>
+      call(detail(questionUsage, id), `${BASE_URL}/api/v1/questions/${id}/usage`);
+    expect((await single(fixture.personal.questionId)).status, 'personal usage').toBe(200);
+    expect((await single(fixture.org.questionId)).status, 'org usage').toBe(403);
+
+    const batch = await call(questionUsageBatch, `${BASE_URL}/api/v1/questions/usage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [fixture.personal.questionId, fixture.org.questionId] }),
+    });
+    expect(batch.status, 'batch usage status').toBe(200);
+    expectBothSides(
+      'question usage',
+      batch.body,
       fixture.personal.questionId,
       fixture.org.questionId,
     );
