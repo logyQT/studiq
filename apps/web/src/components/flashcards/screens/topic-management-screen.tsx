@@ -4,7 +4,7 @@ import type { Flashcard } from '@studiq/server/models/flashcard.model';
 import type { Topic } from '@studiq/server/models/topic.model';
 import { Button } from '@studiq/ui';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { CheckSquare, Plus, SquarePen, Tags } from 'lucide-react';
+import { CheckSquare, Plus, Tags } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
@@ -125,14 +125,14 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
       noResultsSubject={t('no_results_subject')}
       deleteLabels={{ title: t('delete_dialog_title'), description: t('delete_dialog_desc') }}
       deletedMessage={t('topic_deleted')}
-      speedDialItems={[
-        { icon: SquarePen, label: t('new_topic'), onClick: screen.openCreate },
+      mobileActions={[
         {
           icon: CheckSquare,
           label: t('select_topics'),
           onClick: () => selection.setIsSelecting(true),
         },
       ]}
+      createAction={{ label: t('new_topic'), onClick: screen.openCreate }}
       renderCard={(topic) => (
         <TopicCard
           topic={topic}

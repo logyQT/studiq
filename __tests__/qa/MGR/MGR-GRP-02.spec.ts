@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
+import { openGroupRowMenu } from '#test/helpers/group-row-menu';
 
 /**
  * MGR-GRP-02 — member assignment in the manager's group table (`/manage/groups`).
@@ -215,7 +216,7 @@ test('assigns a student and a teacher to Grupa C and shows the group’s own cou
   );
 
   // --- Step 1: open the group page, add S1 and T2, save --------------------
-  await row.getByRole('link', { name: `${COPY.openGroup} ${GROUP_NAME}` }).click();
+  await (await openGroupRowMenu(row)).getByRole('menuitem', { name: COPY.openGroup }).click();
   await expect(page).toHaveURL(new RegExp(`/manage/groups/${group.id}$`));
   await expect(page.getByRole('heading', { name: GROUP_NAME, level: 1 })).toBeVisible();
 

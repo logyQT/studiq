@@ -27,9 +27,9 @@ Case text settled on the model's guarantee (ADR-0015 §4.3, §7.1):
   `group.read` nie widzi pozycji ani nie otwiera listy.
 - Lista grup się renderuje: nagłówek „Grupy”, kolumny Nazwa / Członkowie / Nauczyciele /
   Akcje i zasiana grupa z jej liczbami.
-- Brakuje **każdej** kontrolki zarządzania: „Nowa grupa”, „Edytuj grupę”, „Usuń grupę”
-  i „Zarządzaj członkami” (wiersz pokazuje zamek „Grupa utworzona przez kogoś innego —
-  nie możesz jej edytować”).
+- Brakuje **każdej** kontrolki zarządzania: „Nowa grupa” oraz „Edytuj” i „Usuń” w menu
+  wiersza (menu pod „Więcej akcji: <nazwa>” oferuje tylko „Otwórz grupę” i „Zgłoś grupę”;
+  wiersz pokazuje zamek „Grupa utworzona przez kogoś innego — nie możesz jej edytować”).
 - Każdy zapis na grupach odpowiada `403 FORBIDDEN` — brak niezabezpieczonych akcji.
 
 The landing is **not** part of the expectation (ADR-0015 §7.1): it is permission-based, and
@@ -56,8 +56,9 @@ the disappearing link.
   built for — never saw the link. Fixed in 2b-2: the nav asks `/me/permissions` whether the
   key is present (`apps/web/src/lib/sidebar-nav.ts`), the same key the API enforces.
 - `/edu/groups` renders the **read-only** list: heading „Grupy”, the seeded group with its
-  real counts, the lock badge and the report button. There is no „Nowa grupa”, no
-  „Edytuj grupę”, no „Usuń grupę” and no member-management control.
+  real counts, the lock badge, and a row menu („Więcej akcji: <nazwa>”) that offers only
+  „Otwórz grupę” and „Zgłoś grupę”. There is no „Nowa grupa”, and the row menu has no
+  „Edytuj” or „Usuń”.
 - `POST /api/v1/organization/groups`, `PUT`/`DELETE /api/v1/organization/groups/:id` and
   `PUT /api/v1/organization/groups/:id/members` all answer `403` with
   `x-error-code: FORBIDDEN` and `{ "success": false, "error": "FORBIDDEN" }`; the group and

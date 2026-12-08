@@ -1,4 +1,4 @@
-import { type RequestContext } from '@studiq/authz';
+import { type RequestContext, type SessionContext } from '@studiq/authz';
 import { groupInOrg, type GroupInOrgRow } from '@studiq/server/lib/group-in-org';
 import { normalizeInviteToken } from '@studiq/server/lib/invite-token';
 import { error as logError, log, warn } from '@studiq/server/lib/log';
@@ -718,7 +718,7 @@ export class InvitationService {
   }
 
   async acceptInvitation(
-    ctx: RequestContext,
+    ctx: SessionContext,
     token: string,
   ): Promise<ServiceResult<{ id: string; name: string; orgRoleId: string }>> {
     return this.acceptInvitationForUser(ctx.userId, token);

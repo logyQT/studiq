@@ -3,6 +3,7 @@ import type { Database } from '@studiq/server/types/database';
 import { createServerClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { json } from '#test/helpers/json';
 import { createTestUser, type TestUserFixture } from '#test/helpers/test-user';
 import {
   cleanupOrganizationDeep,
@@ -11,6 +12,7 @@ import {
   setOrgPlan,
 } from '#test/integration/helpers';
 import { createNextRequest, createTypedServiceClient } from '#test/integration/test-utils';
+import { POST as copyQuiz } from '@/app/(backend)/api/v1/teacher/quizzes/[id]/copy/route';
 import { PUT as putQuiz } from '@/app/(backend)/api/v1/teacher/quizzes/[id]/route';
 
 /**
@@ -73,6 +75,18 @@ async function putQuizAs(
   );
   const response = await putQuiz(request, { params: Promise.resolve({ id: quizId }) });
   return { status: response.status, body: await response.json() };
+}
+
+async function copyQuizAs(session: Session, orgId: string, quizId: string) {
+  vi.mocked(supabaseModule.createClient).mockImplementation(() => Promise.resolve(session.build()));
+  const request = createNextRequest(
+    `http://localhost/api/v1/teacher/quizzes/${quizId}/copy`,
+    { method: 'POST' },
+    { active_org_id: orgId },
+  );
+  const response = await copyQuiz(request, { params: Promise.resolve({ id: quizId }) });
+  const body = await json<{ data?: { quiz: { id: string }; skippedCount: number } }>(response);
+  return { status: response.status, data: body.data };
 }
 
 async function insertQuiz(
@@ -175,5 +189,74 @@ describe('quiz-teacher 403/404 matrix (ADR-0015 §7.1, D-5e2)', () => {
   it('answers 2xx for the caller’s own quiz', async () => {
     const { status } = await putQuizAs(callerSession, orgId, ownQuizId);
     expect(status).toBe(200);
+  });
+
+  it('answers 404 for a copy of a quiz in a foreign org', async () => {
+    const { status } = await copyQuizAs(callerSession, orgId, foreignQuizId);
+    expect(status).toBe(404);
+  });
+
+  it('copies the open items and counts the retired one', async () => {
+    const { data: bank, error: bankError } = await service
+      .from('question_banks')
+      .insert({ name: `copy-bank-${tag}`, created_by: caller.id, organization_id: orgId })
+      .select('id')
+      .single();
+    if (bankError) throw new Error(`[setup] bank: ${bankError.message}`);
+    const { data: questions, error } = await service
+      .from('questions')
+      .insert(
+        (['open', 'retired'] as const).map((status) => ({
+          type: 'open' as const,
+          bank_id: bank.id,
+          content: `copy-${status}-${tag}`,
+          created_by: caller.id,
+          organization_id: orgId,
+          status,
+        })),
+      )
+      .select('id, status');
+    if (error) throw new Error(`[setup] questions: ${error.message}`);
+    const { error: linkError } = await service.from('quiz_questions').insert(
+      questions.map((question, index) => ({
+        quiz_id: ownQuizId,
+        question_id: question.id,
+        order_index: index,
+        points: 4,
+      })),
+    );
+    if (linkError) throw new Error(`[setup] links: ${linkError.message}`);
+
+    const { status, data } = await copyQuizAs(callerSession, orgId, ownQuizId);
+
+    expect(status).toBe(201);
+    expect(data?.skippedCount).toBe(1);
+    const { data: copy } = await service
+      .from('quizzes')
+      .select('created_by, description, quiz_questions(question_id, points)')
+      .eq('id', data?.quiz.id ?? '')
+      .single();
+    const open = questions.find((question) => question.status === 'open');
+    expect(copy).toEqual({
+      created_by: caller.id,
+      description: null,
+      quiz_questions: [{ question_id: open?.id, points: 4 }],
+    });
+  });
+
+  it('leaves no quiz behind when an item insert fails', async () => {
+    const name = `copy-atomic-${tag}`;
+    const { error } = await callerSession.build().rpc('create_quiz_with_questions', {
+      p_organization_id: orgId,
+      p_name: name,
+      p_description: '',
+      p_questions: [
+        { question_id: '00000000-0000-4000-8000-0000000000d2', order_index: 0, points: 1 },
+      ],
+    });
+
+    expect(error).not.toBeNull();
+    const { data } = await service.from('quizzes').select('id').eq('name', name);
+    expect(data).toEqual([]);
   });
 });

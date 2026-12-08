@@ -54,7 +54,6 @@ const COPY = {
     'Ta talia jest zawieszona. Fiszki z tej talii nie będą wyświetlane w sesjach nauki ani statystykach.',
   export: 'Eksportuj',
   newFlashcard: 'Nowa Fiszka',
-  roleEditor: (name: string) => `Uprawnienia roli ${name}`,
   scopeGroup: 'Grupa',
 } as const;
 
@@ -368,7 +367,8 @@ test.describe('@case:EDU-DECK-07 @area:EDU @prio:P1 a group share is a view shar
     // ── Step 4: no edit share is grantable ─────────────────────────────────────
     await signInAs(page, tenant, 'manager', /\/manage(\/|$)/);
     await page.goto('/manage/roles');
-    await page.getByRole('button', { name: COPY.roleEditor(ROLE_NAME), exact: true }).click();
+    await page.getByRole('button', { name: `Więcej akcji: ${ROLE_NAME}`, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Uprawnienia', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText(`Edytuj uprawnienia: ${ROLE_NAME}`)).toBeVisible();
 
