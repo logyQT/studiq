@@ -244,6 +244,8 @@ describe('QuestionService', () => {
 
       expect(countChain.eq).toHaveBeenCalledWith('created_by', ctx.userId);
       expect(countChain.eq).not.toHaveBeenCalledWith('organization_id', expect.anything());
+      // The personal scope is the NULL branch, not an omitted filter (#1710).
+      expect(countChain.is).toHaveBeenCalledWith('organization_id', null);
     });
 
     it('creates an open question without inserting any options', async () => {

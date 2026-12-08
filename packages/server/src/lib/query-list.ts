@@ -29,6 +29,27 @@ export interface AccessFilter {
 }
 
 /**
+ * The organization conjunct for the caller's active scope: the active org, or the
+ * personal `organization_id IS NULL` rows. A NULL active org is a real scope, never
+ * "every org" (#1710), so the rule lives here instead of being retyped per query.
+ */
+function activeOrgFilter(ctx: { activeOrgId: string | null }): AccessFilter {
+  return ctx.activeOrgId ? { organization_id: ctx.activeOrgId } : { organization_id_null: true };
+}
+
+/**
+ * The caller's own rows in the active scope: `created_by` plus the org conjunct.
+ * A plan limit counts exactly this set, so every content table reads it through
+ * the same rule (#233, #1710).
+ */
+export function ownScopedQuery<T extends FilterableBuilder<T>>(
+  query: T,
+  ctx: { userId: string; activeOrgId: string | null },
+): T {
+  return applyAccessFilter(query.eq('created_by', ctx.userId), activeOrgFilter(ctx));
+}
+
+/**
  * ANDs the caller's RBAC scope onto a read query. Row visibility must be applied
  * identically wherever a row is read, so the mapping lives here instead of being
  * retyped per projection (and differing by accident).

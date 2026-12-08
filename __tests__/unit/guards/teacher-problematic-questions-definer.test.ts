@@ -200,7 +200,7 @@ function violations(sql: string): string[] {
     found.push('the attempt organization predicate is not the three-branch OR');
   }
   if (
-    !/GRANT EXECUTE ON FUNCTION public\.get_teacher_problematic_questions\(uuid, uuid, uuid\) TO authenticated, service_role;/i.test(
+    !/GRANT EXECUTE ON FUNCTION public\.get_teacher_problematic_questions\(uuid, uuid, uuid, boolean\) TO authenticated, service_role;/i.test(
       flat,
     )
   ) {
@@ -219,7 +219,8 @@ function violations(sql: string): string[] {
  */
 const VALID = `
   CREATE OR REPLACE FUNCTION public.get_teacher_problematic_questions(
-    p_user_id uuid, p_organization_id uuid DEFAULT NULL, p_bank_id uuid DEFAULT NULL
+    p_user_id uuid, p_organization_id uuid DEFAULT NULL, p_bank_id uuid DEFAULT NULL,
+    p_personal_only boolean DEFAULT false
   ) RETURNS jsonb LANGUAGE plpgsql STABLE
   SECURITY DEFINER
   SET search_path = ''
@@ -248,9 +249,9 @@ const VALID = `
          OR public.rls_caller_covers_permission(om.organization_id, 'stats.read', 'group')
     );
   END; $$;
-  REVOKE ALL ON FUNCTION public.get_teacher_problematic_questions(uuid, uuid, uuid)
+  REVOKE ALL ON FUNCTION public.get_teacher_problematic_questions(uuid, uuid, uuid, boolean)
     FROM PUBLIC, anon, authenticated;
-  GRANT EXECUTE ON FUNCTION public.get_teacher_problematic_questions(uuid, uuid, uuid)
+  GRANT EXECUTE ON FUNCTION public.get_teacher_problematic_questions(uuid, uuid, uuid, boolean)
     TO authenticated, service_role;
 `;
 

@@ -3,7 +3,13 @@ import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
 import { error as logError } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
-import { applyAccessFilter, pageParams, pageQuery, readPage } from '@studiq/server/lib/query-list';
+import {
+  applyAccessFilter,
+  ownScopedQuery,
+  pageParams,
+  pageQuery,
+  readPage,
+} from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
@@ -688,17 +694,17 @@ export class FlashcardService {
    * Count the caller's cards for the limit check (#233): inside an org the count
    * is scoped to content owned by the caller **in that org**, so personal-space
    * cards (and cards from other orgs) never consume the org plan's capacity.
+   * Outside an org the count is the caller's personal (`organization_id IS NULL`)
+   * cards, so org cards never consume the personal plan's capacity (#1710).
    */
   private async countOwned(
     supabase: SupabaseClient<Database>,
     ctx: RequestContext,
   ): Promise<number> {
-    let query = supabase
-      .from('flashcards')
-      .select('*', { count: 'exact', head: true })
-      .eq('created_by', ctx.userId);
-
-    if (ctx.activeOrgId) query = query.eq('organization_id', ctx.activeOrgId);
+    const query = ownScopedQuery(
+      supabase.from('flashcards').select('*', { count: 'exact', head: true }),
+      ctx,
+    );
 
     const { count } = await query;
     return count ?? 0;

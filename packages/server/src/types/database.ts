@@ -3135,7 +3135,12 @@ export type Database = {
         Returns: Json;
       };
       get_teacher_problematic_questions: {
-        Args: { p_bank_id?: string; p_organization_id?: string; p_user_id: string };
+        Args: {
+          p_bank_id?: string;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_user_id: string;
+        };
         Returns: Json;
       };
       get_teacher_stats: {

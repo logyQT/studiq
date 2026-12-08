@@ -1217,12 +1217,13 @@ export class TeacherAssignmentService {
 
     // Pool = the active org's questions ∪ my own. Without an active org there is no tenant half,
     // and interpolating null yields `organization_id.eq.null` → 22P02 → 500 (#148). Personal
-    // teacher assignments (organization_id NULL) are a supported scope, so the caller's own
-    // questions remain a valid source.
+    // teacher assignments (organization_id NULL) are a supported scope, and a personal draft
+    // draws from the caller's personal questions only — an org question is another scope
+    // (#1710).
     if (ctx.activeOrgId) {
       query = query.or(`organization_id.eq.${ctx.activeOrgId},created_by.eq.${ctx.userId}`);
     } else {
-      query = query.eq('created_by', ctx.userId);
+      query = query.eq('created_by', ctx.userId).is('organization_id', null);
     }
 
     if (data.source === 'bank' && data.sourceId) {

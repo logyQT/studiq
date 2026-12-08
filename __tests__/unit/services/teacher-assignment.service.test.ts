@@ -1391,6 +1391,8 @@ describe('TeacherAssignmentService', () => {
       expect(result.success).toBe(true);
       if (result.success) expect(result.data).toEqual({ added: 1 });
       expect(questionsChain.eq).toHaveBeenCalledWith('created_by', userId);
+      // Strict personal: an org question of the same caller is another scope (#1710).
+      expect(questionsChain.is).toHaveBeenCalledWith('organization_id', null);
       // `.or('organization_id.eq.null,…')` would be rejected by Postgres (22P02 → 500).
       expect(questionsChain.or).not.toHaveBeenCalled();
     });

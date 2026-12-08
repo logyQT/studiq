@@ -56,6 +56,9 @@ describe(`No active org guards`, () => {
   let noOrgManager!: TestUserFixture;
   let orgEducator!: BeforeResult;
   let otherUser!: TestUserFixture;
+  /** The org educator's personal question and personal draft (#1710). */
+  let personalQuestionId!: string;
+  let personalAssignmentId!: string;
 
   beforeAll(async () => {
     // No `org: true` → no organization, so no `active_org_id` cookie on any request below.
@@ -87,6 +90,53 @@ describe(`No active org guards`, () => {
       questions: 1,
     });
     otherUser = await createTestUser({ role: 'student' });
+
+    // #1710: the same caller owns an org question (seeded above) and a personal
+    // question, so the randomize pool can be told apart. A NULL-org draft is a
+    // supported personal scope; the org question is a different one.
+    const { data: personalBank, error: personalBankError } = await service
+      .from('question_banks')
+      .insert({
+        name: `seed-bank-no-org-personal-${suiteId}`,
+        created_by: orgEducator.user.id,
+        organization_id: null,
+      })
+      .select('id')
+      .single();
+    if (personalBankError) {
+      throw new Error(`Failed to seed the personal bank: ${personalBankError.message}`);
+    }
+
+    const { data: personalQuestion, error: personalQuestionError } = await service
+      .from('questions')
+      .insert({
+        bank_id: personalBank.id,
+        created_by: orgEducator.user.id,
+        organization_id: null,
+        type: 'open',
+        content: `seed-question-no-org-personal-${suiteId}`,
+      })
+      .select('id')
+      .single();
+    if (personalQuestionError) {
+      throw new Error(`Failed to seed the personal question: ${personalQuestionError.message}`);
+    }
+    personalQuestionId = personalQuestion.id;
+
+    const { data: personalAssignment, error: personalAssignmentError } = await service
+      .from('teacher_assignments')
+      .insert({
+        organization_id: null,
+        created_by: orgEducator.user.id,
+        title: `no-org-personal-assignment-${suiteId}`,
+        status: 'draft',
+      })
+      .select('id')
+      .single();
+    if (personalAssignmentError) {
+      throw new Error(`Failed to seed the personal draft: ${personalAssignmentError.message}`);
+    }
+    personalAssignmentId = personalAssignment.id;
   });
 
   afterAll(async () => {
@@ -95,6 +145,7 @@ describe(`No active org guards`, () => {
     await cleanupQuestions(orgEducator.user.id);
     await cleanupFlashcardDecks(noOrgManager.id);
     await cleanupTeacherAssignments(noOrgEducator.user.id);
+    await cleanupTeacherAssignments(orgEducator.user.id);
     if (orgEducator.orgId) await cleanupOrganizationDeep(orgEducator.orgId);
 
     for (const user of [
@@ -313,5 +364,32 @@ describe(`No active org guards`, () => {
 
     expect(res.status).toBe(200);
     expect(body.data).toEqual({ added: 1 });
+  });
+
+  // #1710: a personal draft draws from the caller's personal questions only. The
+  // caller also owns an org question, which the read must not reach.
+  it('POST /api/v1/teacher/assignments/{id}/randomize keeps org questions out of a personal pool', async () => {
+    mockUser(orgEducator.user);
+
+    const { request, params } = createNextRequestWithParams(
+      `http://localhost/api/v1/teacher/assignments/${personalAssignmentId}/randomize`,
+      { id: personalAssignmentId },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: 'all', count: 5 }),
+      },
+    );
+    const res = await randomizePost(request, { params });
+    const body = await json<RandomizeBody>(res);
+
+    expect(res.status).toBe(200);
+    expect(body.data).toEqual({ added: 1 });
+
+    const { data: links } = await service
+      .from('assignment_questions')
+      .select('question_id')
+      .eq('assignment_id', personalAssignmentId);
+    expect(links?.map((row) => row.question_id)).toEqual([personalQuestionId]);
   });
 });
