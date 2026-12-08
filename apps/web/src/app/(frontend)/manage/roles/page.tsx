@@ -346,6 +346,7 @@ export default function RolesPage() {
           if (deleting) void handleDelete(deleting.id);
         }}
         title={t('delete_title')}
+        subject={deleting?.name}
         description={t('delete_desc')}
         cancelText={t('common_cancel')}
         confirmText={t('common_delete')}
