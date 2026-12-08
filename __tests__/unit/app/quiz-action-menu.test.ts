@@ -23,7 +23,10 @@ import {
   QuizEditFieldDialog,
   quizMenuSlots,
 } from '@/components/quizzes/quiz-action-menu';
-import { ActionMenuItem } from '@/components/shared/action-menu/action-menu';
+import {
+  ActionMenuItem,
+  ActionMenuUnavailableItem,
+} from '@/components/shared/action-menu/action-menu';
 
 // The dialog parts render through a portal, which a static render skips, so they
 // become plain wrappers and each dialog's own markup is what the assertions read.
@@ -134,11 +137,9 @@ describe('quiz menu items', () => {
       onDuplicate: noop,
     });
 
-    const duplicate = itemLabeled(findAll(slots.actions, ActionMenuItem), 'Duplicate');
+    const duplicate = itemLabeled(findAll(slots.actions, ActionMenuUnavailableItem), 'Duplicate');
 
-    expect(propsOf(duplicate).unavailableReason).toBe(
-      'Save your changes before you duplicate the quiz',
-    );
+    expect(propsOf(duplicate).reason).toBe('Save your changes before you duplicate the quiz');
   });
 
   it('leaves Duplicate available when the quiz has no unsaved edits', () => {
@@ -150,9 +151,9 @@ describe('quiz menu items', () => {
       onDuplicate: noop,
     });
 
-    const duplicate = itemLabeled(findAll(slots.actions, ActionMenuItem), 'Duplicate');
-
-    expect(propsOf(duplicate).unavailableReason).toBeUndefined();
+    const available = itemLabeled(findAll(slots.actions, ActionMenuItem), 'Duplicate');
+    expect(propsOf(available).onSelect).toEqual(expect.any(Function));
+    expect(findAll(slots.actions, ActionMenuUnavailableItem)).toEqual([]);
   });
 });
 

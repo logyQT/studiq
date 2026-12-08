@@ -21,6 +21,7 @@ import { toast } from 'sonner';
 import {
   ActionMenu,
   ActionMenuItem,
+  ActionMenuUnavailableItem,
   type ActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
 import { useApiMutation } from '@/hooks/use-api';
@@ -91,14 +92,15 @@ export function quizMenuSlots({
       <ActionMenuItem key="description" icon={FileText} onSelect={onDescription}>
         {descriptionLabel}
       </ActionMenuItem>,
-      <ActionMenuItem
-        key="duplicate"
-        icon={Copy}
-        onSelect={onDuplicate}
-        unavailableReason={unsavedReason}
-      >
-        {duplicateLabel}
-      </ActionMenuItem>,
+      unsavedReason === undefined ? (
+        <ActionMenuItem key="duplicate" icon={Copy} onSelect={onDuplicate}>
+          {duplicateLabel}
+        </ActionMenuItem>
+      ) : (
+        <ActionMenuUnavailableItem key="duplicate" icon={Copy} reason={unsavedReason}>
+          {duplicateLabel}
+        </ActionMenuUnavailableItem>
+      ),
     ],
   };
 }

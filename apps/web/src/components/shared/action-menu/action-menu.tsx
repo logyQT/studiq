@@ -74,12 +74,6 @@ interface ActionMenuItemProps {
   icon: LucideIcon | null;
   onSelect: () => void;
   disabled?: boolean;
-  /**
-   * Why the action cannot run right now. The item stays in the menu and keeps
-   * keyboard focus (`aria-disabled`), ignores the action and shows this reason,
-   * so a blocked action explains itself instead of vanishing or going dead.
-   */
-  unavailableReason?: ReactNode;
   variant?: 'default' | 'destructive';
   children: ReactNode;
 }
@@ -88,34 +82,47 @@ export function ActionMenuItem({
   icon: Icon,
   onSelect,
   disabled,
-  unavailableReason,
   variant = 'default',
   children,
 }: ActionMenuItemProps) {
-  const item = (
-    <DropdownMenuItem
-      variant={variant}
-      disabled={disabled}
-      aria-disabled={unavailableReason !== undefined ? true : undefined}
-      onSelect={(event) => {
-        if (unavailableReason !== undefined) {
-          // Keep the open menu, and the focused reason, in place.
-          event.preventDefault();
-          return;
-        }
-        onSelect();
-      }}
-    >
+  return (
+    <DropdownMenuItem variant={variant} disabled={disabled} onSelect={onSelect}>
       {Icon && <Icon className="size-4" aria-hidden="true" />}
       {children}
     </DropdownMenuItem>
   );
+}
 
-  if (unavailableReason === undefined) return item;
+/**
+ * An item whose action cannot run yet. It stays in the menu and keeps keyboard
+ * focus, announces `aria-disabled`, ignores the action and shows the reason:
+ * a hidden item does not explain itself, and a `disabled` one leaves the
+ * keyboard order.
+ */
+export function ActionMenuUnavailableItem({
+  icon: Icon,
+  reason,
+  children,
+}: {
+  icon: LucideIcon | null;
+  reason: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{item}</TooltipTrigger>
-      <TooltipContent>{unavailableReason}</TooltipContent>
+      <TooltipTrigger asChild>
+        <DropdownMenuItem
+          aria-disabled
+          onSelect={(event) => {
+            // Keep the open menu, and the focused reason, in place.
+            event.preventDefault();
+          }}
+        >
+          {Icon && <Icon className="size-4" aria-hidden="true" />}
+          {children}
+        </DropdownMenuItem>
+      </TooltipTrigger>
+      <TooltipContent>{reason}</TooltipContent>
     </Tooltip>
   );
 }

@@ -34,6 +34,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ActionMenu,
   ActionMenuItem,
+  ActionMenuUnavailableItem,
   CardActionMenu,
   type ActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
@@ -274,11 +275,9 @@ describe('action menu item', () => {
 
 describe('action menu unavailable item', () => {
   it('keeps a blocked action in the menu, focusable, and states the reason', () => {
-    const action = vi.fn();
-    const tree = ActionMenuItem({
+    const tree = ActionMenuUnavailableItem({
       icon: Pencil,
-      onSelect: action,
-      unavailableReason: 'Save your changes first',
+      reason: 'Save your changes first',
       children: 'Duplicate',
     });
 
@@ -290,7 +289,6 @@ describe('action menu unavailable item', () => {
 
     const event = selectItem(item);
     expect(event.defaultPrevented).toBe(true);
-    expect(action).not.toHaveBeenCalled();
 
     expect(childrenOf(required(tree, TooltipContent))).toBe('Save your changes first');
   });
