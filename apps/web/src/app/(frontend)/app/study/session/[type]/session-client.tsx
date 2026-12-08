@@ -25,7 +25,7 @@ import { KeyboardShortcutsPanel } from '@/components/shared/keyboard-shortcuts-p
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
 import { withMissedCard } from '@/lib/missed-cards';
 import { serialRunner } from '@/lib/review-flush';
-import { canUndoRating, type PendingRating, splitPending } from '@/lib/review-undo';
+import { canUndoRating, type PendingRating, splitPending, withoutRated } from '@/lib/review-undo';
 import { ApiError, apiGet, apiPost, apiPut } from '@/lib/api';
 import { applyCramAction, cramActionForRating } from '@/lib/cram-queue';
 import { formatDate, formatDateTime } from '@/lib/datetime';
@@ -112,7 +112,6 @@ interface UndoStep {
   missedCards: Flashcard[];
 }
 
-const UNDO_TOAST_ID = 'undo-rating';
 const PRACTICE_BATCH_URL = '/api/v1/flashcards/batch/practice';
 
 const BATCH_SIZE = 20;
@@ -424,10 +423,7 @@ export default function SessionClient(props: SessionClientProps) {
     [runFlush, sendPending],
   );
 
-  const dropUndo = useCallback(() => {
-    setUndoStep(null);
-    toast.dismiss(UNDO_TOAST_ID);
-  }, []);
+  const dropUndo = useCallback(() => setUndoStep(null), []);
 
   // The held rating must not be lost on a reload, a closed tab or a link out of the session.
   useEffect(() => {
@@ -446,7 +442,6 @@ export default function SessionClient(props: SessionClientProps) {
     return () => {
       window.removeEventListener('pagehide', flushOnLeave);
       flushOnLeave();
-      toast.dismiss(UNDO_TOAST_ID);
     };
   }, [batchBody]);
 
@@ -551,10 +546,8 @@ export default function SessionClient(props: SessionClientProps) {
     dropUndo,
   ]);
 
-  /** A held rating is not on the server yet, so its card still looks due or new there. */
   const withoutPending = useCallback((fetched: Flashcard[]) => {
-    const pending = new Set(pendingUpdatesRef.current.map((rating) => rating.flashcardId));
-    return fetched.filter((card) => !pending.has(card.id));
+    return withoutRated(fetched, pendingUpdatesRef.current);
   }, []);
 
   const refillQueue = useCallback(async () => {
@@ -617,11 +610,11 @@ export default function SessionClient(props: SessionClientProps) {
     (isCram || visibleCards.some((card) => card.id === undoStep.card.id));
 
   const handleUndo = useCallback(() => {
-    if (!undoStep || !undoAvailable || processingRef.current) return;
+    if (!undoStep || !undoAvailable || processingRef.current) return false;
     const { seq, card } = undoStep;
     if (seq !== null) {
       dropUndo();
-      if (!canUndoRating(pendingUpdatesRef.current, seq, highestSentRef.current)) return;
+      if (!canUndoRating(pendingUpdatesRef.current, seq, highestSentRef.current)) return false;
       pendingUpdatesRef.current.pop();
       preReviewRef.current.delete(card.id);
       setMissedCards(undoStep.missedCards);
@@ -633,6 +626,7 @@ export default function SessionClient(props: SessionClientProps) {
     setTotalAnswered((prev) => prev - 1);
     if (undoStep.wasCorrect) setCorrectCount((prev) => prev - 1);
     setFlipped(false);
+    return true;
   }, [undoStep, undoAvailable, visibleCards, dropUndo]);
 
   const undoRef = useRef(handleUndo);
@@ -640,16 +634,16 @@ export default function SessionClient(props: SessionClientProps) {
     undoRef.current = handleUndo;
   }, [handleUndo]);
 
-  const offerUndo = useCallback(
-    (step: UndoStep) => {
-      setUndoStep(step);
-      toast(t('rating_saved'), {
-        id: UNDO_TOAST_ID,
-        action: { label: t('undo'), onClick: () => undoRef.current() },
-      });
-    },
-    [t],
-  );
+  // The toast lives only while its action can still restore the card.
+  useEffect(() => {
+    if (!undoStep || !undoAvailable) return undefined;
+    const id = toast(t('rating_saved'), {
+      action: { label: t('undo'), onClick: () => undoRef.current() },
+    });
+    return () => {
+      toast.dismiss(id);
+    };
+  }, [undoStep, undoAvailable, t]);
 
   const handleAnswer = useCallback(
     async (wasCorrect: boolean, confidenceLevel: number) => {
@@ -700,12 +694,12 @@ export default function SessionClient(props: SessionClientProps) {
           }
           setCramQueue(nextQueue);
           setFlipped(false);
-          offerUndo(step);
+          setUndoStep(step);
           return;
         }
 
         await advanceCard();
-        offerUndo(step);
+        setUndoStep(step);
 
         const remaining = visibleCards.filter((c) => !suspendedIds.has(c.id)).length;
         if (remaining <= REFILL_THRESHOLD) {
@@ -726,7 +720,6 @@ export default function SessionClient(props: SessionClientProps) {
       cramQueue,
       sendBatchUpdate,
       dropUndo,
-      offerUndo,
       missedCards,
       advanceCard,
       refillQueue,
@@ -847,8 +840,7 @@ export default function SessionClient(props: SessionClientProps) {
       }
 
       if (e.key.toLowerCase() === 'z' && !e.altKey && !e.shiftKey) {
-        e.preventDefault();
-        undoRef.current();
+        if (undoRef.current()) e.preventDefault();
         return;
       }
 
@@ -1054,7 +1046,8 @@ export default function SessionClient(props: SessionClientProps) {
               )}
               {undoAvailable && (
                 <Button variant="ghost" size="sm" onClick={handleUndo} aria-keyshortcuts="Z">
-                  <Undo2 data-icon="inline-start" /> {t('undo')}
+                  <Undo2 data-icon="inline-start" />
+                  <span className="max-sm:sr-only">{t('undo')}</span>
                 </Button>
               )}
               <Button

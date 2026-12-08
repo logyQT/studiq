@@ -22,3 +22,9 @@ export function splitPending(pending: PendingRating[], keep: number) {
 export function canUndoRating(pending: PendingRating[], seq: number, highestSent: number): boolean {
   return seq > highestSent && pending.at(-1)?.seq === seq;
 }
+
+/** A held rating is not on the server yet, so its card still looks due or new there. */
+export function withoutRated<T extends { id: string }>(cards: T[], pending: PendingRating[]): T[] {
+  const rated = new Set(pending.map((rating) => rating.flashcardId));
+  return cards.filter((card) => !rated.has(card.id));
+}

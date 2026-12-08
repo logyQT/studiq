@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canUndoRating, splitPending } from '@/lib/review-undo';
+import { canUndoRating, splitPending, withoutRated } from '@/lib/review-undo';
 
 const rating = (seq: number) => ({
   seq,
@@ -31,5 +31,11 @@ describe('undo of the last rating (#1319)', () => {
     // A failed send puts the rating back in the buffer: it may be written already.
     expect(canUndoRating([rating(2)], 2, 2)).toBe(false);
     expect(canUndoRating([], 2, 1)).toBe(false);
+  });
+
+  it('leaves a card with a held rating out of a fetched batch', () => {
+    const cards = [{ id: 'card-1' }, { id: 'card-2' }];
+
+    expect(withoutRated(cards, [rating(2)])).toEqual([{ id: 'card-1' }]);
   });
 });
