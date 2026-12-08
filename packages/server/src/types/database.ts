@@ -3215,6 +3215,10 @@ export type Database = {
         Args: { p_question_ids: string[]; p_topic_ids: string[] };
         Returns: undefined;
       };
+      replace_quiz_questions: {
+        Args: { p_questions: Json; p_quiz_id: string };
+        Returns: undefined;
+      };
       reserve_ai_budget: {
         Args: {
           p_actor: string;
