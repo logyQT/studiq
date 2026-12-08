@@ -28,11 +28,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ActionMenu,
   ActionMenuItem,
-  ActionMenuTrigger,
+  actionMenuTrigger,
   CardActionMenu,
   stopMenuPropagation,
   type ActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
+import { SrLabel } from '@/components/shared/sr-label';
 import en from '@/i18n/messages/en.json';
 
 const noop = () => {};
@@ -144,7 +145,7 @@ describe('action menu click isolation', () => {
 
     // The row menu's own trigger is the kit's, so a cursor click starts at the
     // same boundary as every other row menu.
-    const trigger = ActionMenuTrigger({
+    const trigger = actionMenuTrigger({
       srLabel: { k: 'more_actions_for', values: { name: 'Deck' } },
     });
     const boundary = required(trigger, DropdownMenuTrigger);
@@ -168,12 +169,11 @@ describe('action menu click isolation', () => {
       edit: editSlot,
     });
 
-    const trigger = required(tree, ActionMenuTrigger);
+    const trigger = required(tree, DropdownMenuTrigger);
+    const label = required(trigger, SrLabel);
 
-    expect(propsOf(trigger).srLabel).toEqual({
-      k: 'more_actions_for',
-      values: { name: 'Deck' },
-    });
+    expect(propsOf(trigger).onClick).toBe(stopMenuPropagation);
+    expect(propsOf(label)).toEqual({ k: 'more_actions_for', values: { name: 'Deck' } });
   });
 
   it('still runs the item’s action', () => {
@@ -330,7 +330,7 @@ describe(TRANSFER_SURFACE, () => {
   it('builds its items and its trigger from the kit', () => {
     const text = surfaceSource(TRANSFER_SURFACE);
 
-    expect(text).toContain('ActionMenuTrigger');
+    expect(text).toContain('actionMenuTrigger');
     expect(text).not.toContain('DropdownMenuTrigger');
     expect(text).not.toContain('DropdownMenuItem');
     expect(text).not.toContain('MoreVertical');

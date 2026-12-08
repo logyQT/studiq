@@ -38,7 +38,7 @@ import { cn } from '@/lib/utils';
  * every item icon is `size-4` with the item's own `gap-2`, and delete is always
  * `variant="destructive"` with `Trash2` behind a separator.
  *
- * `ActionMenuTrigger` also covers the screen-level menu whose trigger carries
+ * `actionMenuTrigger` also covers the screen-level menu whose trigger carries
  * words (#1803): the same ghost chrome, the same boundary, named by its own
  * text. A menu whose sections do not fit the slots composes `stopMenuPropagation`
  * on its content, so its clicks stay off the surface underneath.
@@ -203,8 +203,12 @@ export type ActionMenuTriggerProps = ActionMenuIconTrigger | ActionMenuLabelledT
  * The kit trigger, in its two forms: the row's three-dot button and the
  * screen-level button that carries words. Both draw the same boundary — a click
  * on the trigger never reaches the surface underneath.
+ *
+ * A builder, not a component: callers render `{actionMenuTrigger(props)}` so the
+ * returned element tree holds the `DropdownMenuTrigger` primitive itself. A
+ * wrapper component would hide that primitive from a caller that walks the tree.
  */
-export function ActionMenuTrigger(props: ActionMenuTriggerProps) {
+export function actionMenuTrigger(props: ActionMenuTriggerProps) {
   if ('label' in props) {
     const Icon = props.icon;
     return (
@@ -310,7 +314,7 @@ export function ActionMenu({
 
   return (
     <DropdownMenu>
-      <ActionMenuTrigger srLabel={srLabel} className={className} />
+      {actionMenuTrigger({ srLabel, className })}
       <DropdownMenuContent align={align} onClick={stopMenuPropagation}>
         {sections.map((section, index) => (
           <Fragment key={section.key}>

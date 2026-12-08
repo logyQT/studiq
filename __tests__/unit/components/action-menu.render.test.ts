@@ -18,7 +18,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ActionMenu,
   ActionMenuItem,
-  ActionMenuTrigger,
+  actionMenuTrigger,
   type ActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
 import en from '@/i18n/messages/en.json';
@@ -184,7 +184,7 @@ describe('labelled action menu trigger', () => {
       createElement(
         NextIntlClientProvider,
         { locale: 'en', messages: en, timeZone: 'UTC' },
-        createElement(ActionMenuTrigger, { label: 'Transfer', icon: ArrowDownToLine }),
+        actionMenuTrigger({ label: 'Transfer', icon: ArrowDownToLine }),
       ),
     );
 

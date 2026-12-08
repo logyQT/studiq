@@ -30,7 +30,7 @@ import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
   ActionMenuItem,
-  ActionMenuTrigger,
+  actionMenuTrigger,
   stopMenuPropagation,
 } from '@/components/shared/action-menu/action-menu';
 import { useApiMutation } from '@/hooks/use-api';
@@ -389,7 +389,7 @@ export function QuestionBankTransfer({
   return (
     <>
       <DropdownMenu>
-        <ActionMenuTrigger label={t('menu_label')} icon={ArrowDownToLine} />
+        {actionMenuTrigger({ label: t('menu_label'), icon: ArrowDownToLine })}
         <DropdownMenuContent align="end" className="max-w-72" onClick={stopMenuPropagation}>
           {canExport && (
             <>
