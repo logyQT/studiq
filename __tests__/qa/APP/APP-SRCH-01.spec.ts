@@ -7,11 +7,12 @@ import { expect, loadTenant, loginAs, test } from '#test/qa/fixtures/tenant';
  *
  * Case: `qa/cases/APP-SRCH-01.md`. `Ctrl+K` opens the palette; a query that
  * matches a card's text but not its deck name renders one row (card front as the
- * group heading, deck as the item); `Enter` opens that deck's page; `Esc` then a
- * reopen shows an empty input and no row; a nonsense query shows the empty copy.
+ * group heading, deck as the item); `Esc` then a reopen shows an empty input and
+ * no row; the query again and `Enter` open that deck's page; a nonsense query
+ * shows the empty copy.
  *
- * Tenant: `content` (`__tests__/qa/profiles/APP-SRCH-01.json`), seeded through
- * `env:run`: `bun run env:run -- bun scripts/qa-tenant.ts APP-SRCH-01 --fresh`.
+ * Tenant: `content` (no profile file), seeded through `env:run`:
+ * `bun run env:run -- bun scripts/qa-tenant.ts APP-SRCH-01 --fresh`.
  * The spec builds its own two decks and one card each through the product API and
  * deletes every deck carrying the case prefix (either locale) before it seeds, so
  * the tenant holds one content set per test.
