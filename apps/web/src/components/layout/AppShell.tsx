@@ -31,18 +31,26 @@ export function AppShell({
       <SidebarProvider style={{ maxHeight: '100dvh' }}>
         <AppSidebar area={area} />
         <SidebarInset className="bg-paper-grain">
+          {/*
+            Sticky and stacked for the status bar, not for scrolling: WebKit blurs the
+            layer behind the status bar, and an in-flow header makes it sample
+            `bg-paper-grain` through the flat paint. A positioned, stacked header is
+            its own layer, which is why the marketing navbar never showed this.
+          */}
           <header
             data-top-bar="app"
-            className="print:hidden flex h-14 shrink-0 items-center gap-2 border-b transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12"
+            className="print:hidden sticky top-0 z-10 shrink-0 border-b bg-background pt-[var(--safe-top)] transition-[width,height] ease-linear"
           >
-            <div className="flex items-center gap-2 px-4">
-              <SidebarTrigger className="-ml-1" />
-              <Separator orientation="vertical" className="mr-2 h-4" />
-              <DashboardBreadcrumbs />
-            </div>
-            <div className="ml-auto flex items-center gap-1 px-4">
-              <ShortcutsButton />
-              <NotificationBell />
+            <div className="flex h-14 items-center gap-2 group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
+              <div className="flex items-center gap-2 px-4">
+                <SidebarTrigger className="-ml-1" />
+                <Separator orientation="vertical" className="mr-2 h-4" />
+                <DashboardBreadcrumbs />
+              </div>
+              <div className="ml-auto flex items-center gap-1 px-4">
+                <ShortcutsButton />
+                <NotificationBell />
+              </div>
             </div>
           </header>
           <div className="flex flex-1 flex-col min-h-0">
@@ -54,6 +62,7 @@ export function AppShell({
               surface ends on a seam.
             */}
             <main
+              data-scroll-container
               className={cn(
                 'relative flex-1 min-h-0 overflow-y-auto scrollbar-gutter-stable',
                 fullWidth ? 'flex flex-col' : 'p-content',
