@@ -3203,6 +3203,10 @@ export type Database = {
         Args: { p_flashcard_ids: string[]; p_topic_ids: string[] };
         Returns: undefined;
       };
+      replace_group_members: {
+        Args: { p_group_id: string; p_members: Json };
+        Returns: undefined;
+      };
       replace_question_options: {
         Args: { p_options: Json; p_question_id: string };
         Returns: undefined;

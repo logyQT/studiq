@@ -93,9 +93,11 @@ bun scripts/qa-tenant.ts PUB-08 --fresh
   uprawnienia obszaru po stronie klienta. Nieznana podstrona w tych panelach jest więc
   wysyłana z **HTTP 200**, a nie 404: adres zostaje, powłoka panelu się renderuje, a po
   hydratacji (gdy mapa uprawnień jest znana) pojawia się panel 404 z opisem i linkami
-  odzyskiwania. `/app` nie ma bramki obszaru, więc jego catch-all nadal odpowiada
-  prawdziwym **404**. Wcześniejsza obserwacja o 404 we wszystkich trzech panelach
-  opisuje stan sprzed bramki i zostaje jako historia przebiegu.
+  odzyskiwania. `/app` nie ma bramki obszaru, więc jego catch-all odpowiada wtedy
+  prawdziwym **404** — **to zdanie jest nieaktualne od 2026-12-08: `/app` odpowiada
+  teraz 200 z panelem 404 po hydratacji (patrz notatka #1710 niżej)**. Wcześniejsza
+  obserwacja o 404 we wszystkich trzech panelach opisuje stan sprzed bramki i zostaje
+  jako historia przebiegu.
 - To trade-off architektury, nie defekt przypadku: prawdziwy 404 w bramkowanych obszarach
   wymaga statycznego inwentarza tras w proxy (ADR-0015 faza 7). Spec pinuje więc treść
   panelu (nagłówek „404”, tytuł, opis, linki odzyskiwania, sidebar) i czeka na zejście
@@ -103,3 +105,14 @@ bun scripts/qa-tenant.ts PUB-08 --fresh
   zapisana w danych przypadku, nie ukryta w asercji.
 - Gdyby panel przestał się renderować, przypadek nadal czerwienieje: asercje nagłówków i
   linków idą po statusie, nie zamiast niego.
+
+## Notatka 2026-12-08 — status HTTP panelu studenta (#1710)
+
+- Od #1710 layout `/app` renderuje `ScopeGate`, który czeka na rozstrzygnięcie aktywnego
+  zakresu po stronie klienta (ta sama zasada co `AreaGate` w `/edu` i `/manage`). Nieznana
+  podstrona w panelu studenta jest więc wysyłana z **HTTP 200**, a nie 404: powłoka i jej
+  status są wysyłane, zanim bramka zna zakres, a panel 404 pojawia się po hydratacji.
+  Wszystkie trzy panele zachowują się teraz tak samo.
+- Pozostałe asercje przypadku się nie zmieniają: treść panelu 404, linki odzyskiwania i
+  sidebar są nadal sprawdzane po zejściu placeholdera bramki. Prawdziwy 404 w bramkowanych
+  obszarach nadal wymaga statycznego inwentarza tras w proxy (ADR-0015 faza 7).
