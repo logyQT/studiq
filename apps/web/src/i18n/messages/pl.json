@@ -1379,7 +1379,7 @@
   },
   "ReviewForecast": {
     "title": "Nadchodzące",
-    "range": "{days} dni",
+    "range": "Następne {days} dni",
     "empty": "Nic nie zaplanowano. Dodaj lub przerób nowe fiszki, aby zbudować kolejkę.",
     "tomorrow": "Jutro: {count}",
     "next_week": "Następne 7 dni: {count}",

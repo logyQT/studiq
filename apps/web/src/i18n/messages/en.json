@@ -1397,7 +1397,7 @@
   },
   "ReviewForecast": {
     "title": "Coming up",
-    "range": "{days} days",
+    "range": "Next {days} days",
     "empty": "Nothing scheduled. Add or study new cards to build your queue.",
     "tomorrow": "Tomorrow: {count}",
     "next_week": "Next 7 days: {count}",
