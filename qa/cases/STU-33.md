@@ -41,14 +41,16 @@ The case was written against the legacy manual seed (`student1@dev.local`, passw
 - Lista `/app/questions`: karta banku pokazuje nazwę, licznik „2 pytania” i akcję
   „Zarządzaj”. Menu „Więcej akcji: <nazwa banku>” zawiera „Edytuj”, „Zarządzaj”, „Usuń”.
 - Szczegóły banku `/app/questions/<id>`: nagłówek z nazwą banku, „Utwórz pytanie” oraz tabela
-  Pytanie / Typ / Tematy / Odpowiedzi / Akcje. Wiersz pytania ma ikony „Edytuj” i „Usuń”
-  (oraz akcję zgłoszenia); typ MCQ renderuje się jako „Wielokrotnego wyboru”, liczba
+  Pytanie / Typ / Tematy / Odpowiedzi / Akcje. Wiersz pytania ma jedno menu
+  „Więcej akcji pytania” z „Edytuj” i „Usuń” (oraz akcją zgłoszenia, gdy wiersz może
+  zgłosić); typ MCQ renderuje się jako „Wielokrotnego wyboru”, liczba
   odpowiedzi jako `2`.
 - Krok 1: „Edytuj” otwiera dialog **„Edytuj pytanie”** („Zaktualizuj szczegóły pytania”) z
   wypełnioną treścią i odpowiedziami; zapis „Aktualizuj” daje toast **„Pytanie
   zaktualizowane”**, a tabela i `GET /api/v1/questions/<id>` pokazują nową treść
   (`STU-33: Ile wynosi 3+3?`) i odpowiedzi `6` (poprawna) / `7`.
-- Krok 2: kosz w wierszu otwiera okno **„Usunąć pytanie?”** z opisem „To trwale usunie to
+- Krok 2: menu wiersza → „Usuń” otwiera okno, którego tytuł nazywa pytanie (**„Usunąć pytanie”**
+  i jego treść), z opisem „To trwale usunie to
   pytanie i wszystkie jego odpowiedzi. Tej akcji nie można cofnąć.” i przyciskami
   „Anuluj” / „Usuń”. Po potwierdzeniu pojawia się **„Pytanie usunięte”**, wiersz znika,
   a `GET /api/v1/questions/<id>` zwraca **404 NOT_FOUND**; drugie pytanie zostaje w banku.
@@ -65,7 +67,7 @@ The case was written against the legacy manual seed (`student1@dev.local`, passw
 ## Steps
 
 1. Edytuj pytanie (treść, odpowiedzi), zapisz.
-2. Usuń pytanie – okno „Usunąć pytanie?”.
+2. Usuń pytanie – okno nazywa usuwane pytanie („Usunąć pytanie” i jego treść).
 3. Edytuj i usuń bank – okno „Usunąć bank pytań?”.
 
 ## Expected result

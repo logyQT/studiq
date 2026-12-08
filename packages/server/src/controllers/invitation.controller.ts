@@ -1,4 +1,4 @@
-import { Permission, type RequestContext } from '@studiq/authz';
+import { Permission, type RequestContext, type SessionContext } from '@studiq/authz';
 import { requireGroupPermission, requirePermission } from '@studiq/server/lib/authz';
 import {
   type ControllerResponse,
@@ -69,7 +69,7 @@ export class InvitationController {
     return controllerResponse.success(result.data);
   }
 
-  async accept(ctx: RequestContext, body: unknown): Promise<ControllerResponse> {
+  async accept(ctx: SessionContext, body: unknown): Promise<ControllerResponse> {
     const parsed = AcceptInviteSchema.safeParse(body);
 
     if (!parsed.success) {

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
 
@@ -180,6 +180,15 @@ function questionRow(page: Page) {
   return page.locator('table tbody tr').filter({ hasText: QUESTION_CONTENT });
 }
 
+/** The row menu's item, chosen by its visible label. */
+async function chooseRowAction(page: Page, row: Locator, label: string): Promise<void> {
+  await row.getByRole('button', { name: ROW_MENU, exact: true }).click();
+  await page.getByRole('menuitem', { name: label, exact: true }).click();
+}
+
+/** One row's actions live behind its single menu (#1800). */
+const ROW_MENU = 'Więcej akcji pytania';
+
 /**
  * Pick one value in the type filter. Radix keeps the listbox in the DOM while it
  * closes, so the next open must wait for it to be gone before clicking again.
@@ -335,7 +344,7 @@ test.describe('@case:EDU-Q-03 @area:EDU @prio:P2 true/false question', () => {
     ).toHaveLength(1);
 
     // 4a. Reopening the question restores the type and the marked option.
-    await row.getByRole('button', { name: COPY.edit }).click();
+    await chooseRowAction(page, row, COPY.edit);
     const editDialog = page.locator('[data-slot="dialog-content"]');
     await expect(editDialog.getByRole('heading', { name: COPY.editTitle })).toBeVisible();
     await expect(editDialog.locator('[data-slot="select-trigger"]')).toContainText(COPY.trueFalse);

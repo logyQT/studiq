@@ -1,3 +1,4 @@
+import { QUIZ_NAME_MAX_LENGTH } from '@studiq/server/lib/quiz-copy';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
 
@@ -5,7 +6,7 @@ const QuizNameSchema = z
   .string({ error: ValidationErrorCode.REQUIRED })
   .trim()
   .nonempty({ error: ValidationErrorCode.REQUIRED })
-  .max(200, { error: ValidationErrorCode.TOO_LONG });
+  .max(QUIZ_NAME_MAX_LENGTH, { error: ValidationErrorCode.TOO_LONG });
 
 export const CreateQuizSchema = registry.register(
   'CreateQuizRequest',
@@ -18,6 +19,12 @@ export type CreateQuizInput = z.infer<typeof CreateQuizSchema>;
 
 export const UpdateQuizSchema = registry.register('UpdateQuizRequest', CreateQuizSchema.partial());
 export type UpdateQuizInput = z.infer<typeof UpdateQuizSchema>;
+
+export const CopyQuizSchema = registry.register(
+  'CopyQuizRequest',
+  z.object({ name: QuizNameSchema.optional() }),
+);
+export type CopyQuizInput = z.infer<typeof CopyQuizSchema>;
 
 export const AddQuizQuestionsSchema = registry.register(
   'AddQuizQuestionsRequest',

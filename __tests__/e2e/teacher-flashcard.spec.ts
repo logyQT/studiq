@@ -164,27 +164,19 @@ test.describe('Teacher Flashcards', () => {
     await expect(page.getByText('Teacher Updated Deck')).toHaveCount(0);
   });
 
-  test('FAB has new deck, import, and select cards items', async ({ page }) => {
+  test('the phone offers a create FAB and the remaining actions in the menu', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/edu/flashcards');
 
-    const dial = page.locator('[data-speed-dial]');
-    await dial.locator('button').last().click();
+    const fab = page.getByRole('button', { name: t('EduFlashcardDecksPage.new_deck') });
+    await expect(fab).toBeVisible();
 
-    // The items are icon-only; their labels live in the tooltips.
-    const items = dial
-      .locator('button:visible')
-      .filter({ hasNot: page.locator('svg.lucide-plus') });
-    await expect(items).toHaveCount(3);
+    await page.getByRole('button', { name: t('A11y.mobile_actions') }).click();
 
-    const labels = [
-      t('EduFlashcardDecksPage.new_deck'),
-      t('Common.common_import'),
-      t('EduFlashcardDecksPage.select_cards'),
-    ];
-    for (const [i, label] of labels.entries()) {
-      await items.nth(i).hover();
-      await expect(page.getByRole('tooltip', { name: label })).toBeVisible();
-    }
+    const items = page.getByRole('menuitem');
+    await expect(items).toHaveCount(2);
+
+    const labels = [t('Common.common_import'), t('EduFlashcardDecksPage.select_cards')];
+    for (const [i, label] of labels.entries()) await expect(items.nth(i)).toHaveText(label);
   });
 });

@@ -245,6 +245,25 @@ async function expectRingInsideScroller(field: Locator) {
   expect(ring.field.bottom + 2).toBeLessThanOrEqual(ring.clip.bottom + 0.5);
 }
 
+/** Each editor field ends above the next label, also on a short screen (#1703). */
+async function expectLabelsClear(page: Page, surface: Locator) {
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error('no viewport');
+  for (const height of [viewport.height, 560]) {
+    await page.setViewportSize({ width: viewport.width, height });
+    await settle(surface);
+    const gap = await surface.locator(EDITOR).evaluate((el) => {
+      const [front, back] = el.querySelectorAll('textarea');
+      const label = back?.previousElementSibling;
+      if (!front || !label) throw new Error('no answer label');
+      return label.getBoundingClientRect().top - front.getBoundingClientRect().bottom;
+    });
+    expect(gap).toBeGreaterThanOrEqual(0);
+  }
+  await page.setViewportSize(viewport);
+  await settle(surface);
+}
+
 async function expectNoPageOverflow(page: Page) {
   expect(
     await page.evaluate(
@@ -287,6 +306,7 @@ for (const locale of ['en', 'pl']) {
 
     const tops = await expectButtonsInside(surface, 3);
     expect(new Set(tops).size).toBe(3);
+    await expectLabelsClear(page, surface);
     await expectOneColumn(surface);
     await expectRingInsideScroller(surface.locator('textarea').nth(0));
     await expectRingInsideScroller(surface.locator('textarea').nth(1));
@@ -307,6 +327,7 @@ for (const locale of ['en', 'pl']) {
 
     const editTops = await expectButtonsInside(surface, 2);
     expect(new Set(editTops).size).toBe(2);
+    await expectLabelsClear(page, surface);
     await expectOneColumn(surface);
     await expectNoPageOverflow(page);
   });
