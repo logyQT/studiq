@@ -64,6 +64,8 @@ test('undo brings the card back and only the second rating is stored', async ({ 
 });
 
 test('offers no undo after the last card of a batch', async ({ page }) => {
+  // A whole batch of 20 ratings does not fit in the default budget on a CI runner.
+  test.slow();
   await signIn(page, 'student');
   // The default daily limit of new cards is one batch; the session must have a second one.
   const settings = await page.request.put('/api/v1/flashcards/practice/settings', {
