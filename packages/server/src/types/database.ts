@@ -2986,6 +2986,15 @@ export type Database = {
         Args: { p_options: Json; p_question: Json; p_topic_ids: string[] };
         Returns: string;
       };
+      create_quiz_with_questions: {
+        Args: {
+          p_description: string;
+          p_name: string;
+          p_organization_id: string;
+          p_questions: Json;
+        };
+        Returns: string;
+      };
       get_accessible_flashcard_decks: {
         Args: { p_deck_id?: string; p_org_id?: string; p_user_id: string };
         Returns: {
