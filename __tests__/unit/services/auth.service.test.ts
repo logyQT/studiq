@@ -92,6 +92,22 @@ describe('AuthService', () => {
       });
     });
 
+    it.each([
+      ['https://evil.example', undefined],
+      ['start-quiz', 'start-quiz'],
+    ])('stores the intent %s in the sign-up metadata as %s', async (intent, stored) => {
+      mock.auth.signUp.mockResolvedValueOnce({ data: {}, error: null });
+
+      await service.register({
+        name: 'John Doe',
+        email: 'john@example.com',
+        password: 'SecurePass1',
+        intent,
+      });
+
+      expect(firstCall(mock.auth.signUp)[0].options.data.signup_intent).toBe(stored);
+    });
+
     it('returns neutral success for an already-registered e-mail', async () => {
       mock.auth.signUp.mockResolvedValueOnce({
         data: {},

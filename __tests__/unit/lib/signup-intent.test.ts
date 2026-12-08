@@ -1,4 +1,9 @@
-import { isSignupIntent, registerHref, signupDestination } from '@studiq/server/lib/signup-intent';
+import {
+  isSignupIntent,
+  planIntent,
+  registerHref,
+  signupDestination,
+} from '@studiq/server/lib/signup-intent';
 import { describe, expect, it } from 'vitest';
 
 describe('sign-up intent (#1192)', () => {
@@ -25,5 +30,10 @@ describe('sign-up intent (#1192)', () => {
     expect(isSignupIntent('plan:ace')).toBe(true);
     expect(signupDestination('plan:ace')).toBeNull();
     expect(registerHref('plan:ace')).toBe('/register?intent=plan%3Aace');
+  });
+
+  it('sends an organisation plan to the organisation setup and keeps a personal plan key', () => {
+    expect(planIntent({ key: 'launch', scope: 'organization' })).toBe('university-plan');
+    expect(planIntent({ key: 'ace', scope: 'user' })).toBe('plan:ace');
   });
 });

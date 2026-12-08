@@ -23,6 +23,11 @@ export function signupDestination(intent: unknown): string | null {
   return typeof intent === 'string' ? (DESTINATIONS.get(intent) ?? null) : null;
 }
 
+/** An organisation plan is bought by a manager, who has an organisation to set up first. */
+export function planIntent(plan: { key: string; scope: string }): string {
+  return plan.scope === 'organization' ? 'university-plan' : `plan:${plan.key}`;
+}
+
 export function registerHref(intent: string): string {
   return `/register?intent=${encodeURIComponent(intent)}`;
 }
