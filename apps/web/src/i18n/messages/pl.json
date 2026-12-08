@@ -1377,6 +1377,12 @@
     "group_membership_failed": "Nie udało się zaktualizować przynależności do grup",
     "no_results_subject": "członków"
   },
+  "Search": {
+    "decks": "Talie",
+    "cards": "{count, plural, one {# fiszka} few {# fiszki} other {# fiszek}}",
+    "shared": "udostępniona grupom",
+    "personal": "prywatna"
+  },
   "ManageInvitationsPage": {
     "title": "Zaproszenia",
     "card_title": "Zaproś członków",

@@ -3286,6 +3286,21 @@ export type Database = {
           user_id: string;
         }[];
       };
+      search_decks: {
+        Args: {
+          p_organization_id?: string;
+          p_user_id?: string;
+          result_limit?: number;
+          search_query: string;
+        };
+        Returns: {
+          card_count: number;
+          id: string;
+          name: string;
+          rank: number;
+          shared: boolean;
+        }[];
+      };
       search_flashcards: {
         Args: {
           p_organization_id?: string;

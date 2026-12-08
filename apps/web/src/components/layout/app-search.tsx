@@ -13,6 +13,7 @@ import { BookOpen } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
+import { DeckSearchResults } from '@/components/search/deck-search-results';
 import { useApiQuery } from '@/hooks/use-api';
 import { useDebounce } from '@/hooks/use-debounce';
 
@@ -35,7 +36,10 @@ export function AppSearch() {
   });
 
   /** A result with no deck has no page to open: `/app/flashcards/[deckId]` needs a deck. */
-  const rows = (results ?? []).filter((result) => result.decks.length > 0);
+  const rows = (results ?? []).flatMap((result) =>
+    result.type === 'flashcard' && result.decks.length > 0 ? [result] : [],
+  );
+  const decks = (results ?? []).flatMap((result) => (result.type === 'deck' ? [result] : []));
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -77,9 +81,11 @@ export function AppSearch() {
       <CommandList>
         {isLoading && <CommandEmpty>{t('search_loading')}</CommandEmpty>}
         {!isLoading && isError && <CommandEmpty>{t('search_error')}</CommandEmpty>}
-        {!isLoading && !isError && debouncedQuery.length >= 2 && rows.length === 0 && (
-          <CommandEmpty>{t('search_no_results')}</CommandEmpty>
-        )}
+        {!isLoading &&
+          !isError &&
+          debouncedQuery.length >= 2 &&
+          rows.length + decks.length === 0 && <CommandEmpty>{t('search_no_results')}</CommandEmpty>}
+        <DeckSearchResults decks={decks} onSelect={handleSelect} />
         {rows.map((result) => (
           <CommandGroup key={result.id} heading={result.title}>
             {result.decks.map((deck) => (

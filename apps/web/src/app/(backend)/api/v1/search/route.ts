@@ -9,7 +9,9 @@ export async function GET(req: NextRequest) {
     const q = searchParams.get('q') ?? '';
     const limit = parseInt(searchParams.get('limit') ?? '10', 10);
 
-    const response = await searchController.search({ q, limit }, ctx);
+    const types = searchParams.get('types')?.split(',');
+
+    const response = await searchController.search({ q, limit, types }, ctx);
     return toNextResponse(response);
   });
 }

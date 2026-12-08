@@ -1395,6 +1395,12 @@
     "group_membership_failed": "Failed to update group memberships",
     "no_results_subject": "members"
   },
+  "Search": {
+    "decks": "Decks",
+    "cards": "{count, plural, one {# card} other {# cards}}",
+    "shared": "shared with groups",
+    "personal": "personal"
+  },
   "ManageInvitationsPage": {
     "title": "Invitations",
     "card_title": "Invite members",

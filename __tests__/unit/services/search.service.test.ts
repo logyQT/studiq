@@ -52,6 +52,7 @@ describe('SearchService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
+    mock.rpc.mockImplementation(() => qb([]));
     service = new SearchService(() => Promise.resolve(mock));
   });
 
@@ -154,8 +155,40 @@ describe('SearchService', () => {
 
       expect(result.success).toBe(true);
       expect(expectSuccess(result)).toHaveLength(1);
-      expect(expectSuccess(result)[0]?.decks).toHaveLength(2);
-      expect(expectSuccess(result)[0]?.rank).toBe(0.9); // max rank
+      expect(expectSuccess(result)[0]).toMatchObject({
+        decks: [{ id: 'd-1' }, { id: 'd-2' }],
+        rank: 0.9, // max rank
+      });
+    });
+
+    it('puts decks before cards, each with its own limit', async () => {
+      mock.rpc.mockReturnValueOnce(
+        qb([
+          { id: 'fc-1', front: 'Bone', back: 'Kość', rank: 0.9, deck_id: 'd-1', deck_name: 'A' },
+        ]),
+      );
+      mock.rpc.mockReturnValueOnce(
+        qb([{ id: 'd-2', name: 'Bones', shared: true, card_count: 4, rank: 0.1 }]),
+      );
+
+      const result = await service.search('bone', { ...ctx, activeOrgId: 'org-1' }, 10);
+
+      expect(expectSuccess(result).map((row) => row.type)).toEqual(['deck', 'flashcard']);
+      expect(mock.rpc).toHaveBeenCalledWith('search_decks', {
+        search_query: 'bone',
+        result_limit: 3,
+        p_user_id: 'user-1',
+        p_organization_id: 'org-1',
+      });
+    });
+
+    it('asks only for the requested type', async () => {
+      mock.rpc.mockReturnValueOnce(qb([]));
+
+      await service.search('bone', ctx, 10, ['deck']);
+
+      expect(mock.rpc).toHaveBeenCalledTimes(1);
+      expect(mock.rpc).toHaveBeenCalledWith('search_decks', expect.anything());
     });
 
     it('returns empty when no results', async () => {
@@ -194,7 +227,9 @@ describe('SearchService', () => {
       const result = await service.search('hello', educatorCtx);
 
       expect(result.success).toBe(true);
-      expect(expectSuccess(result)[0]?.decks[0]?.href).toBe('/edu/flashcards/d-1');
+      expect(expectSuccess(result)[0]).toMatchObject({
+        decks: [{ href: '/edu/flashcards/d-1' }],
+      });
     });
   });
 });
