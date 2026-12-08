@@ -481,6 +481,7 @@
     "search_no_results": "No results",
     "search_shortcut": "Search",
     "search_loading": "Searching...",
+    "search_error": "Search failed",
     "flashcard_decks": "Decks",
     "app_flashcard_decks": "Flashcards",
     "flashcard_study": "Study",
