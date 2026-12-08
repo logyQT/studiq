@@ -108,7 +108,13 @@ describe('teacher dashboard awaiting grade (#1303)', () => {
 
   afterAll(async () => {
     await service.from('questions').delete().in('id', [openId, mcqId]);
+    // The organisation delete only detaches a bank, so the bank goes first.
+    await service.from('question_banks').delete().eq('id', bankId);
     await cleanupOrganizationDeep(orgId);
+    for (const id of [teacherId, learner.id]) {
+      const { error } = await service.auth.admin.deleteUser(id);
+      if (error) throw new Error(error.message);
+    }
   });
 
   const open = (): ServedItem => ({ questionId: openId, type: 'open' });
