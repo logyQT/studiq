@@ -138,7 +138,8 @@ describe('assignment results grading invalidation (#168)', () => {
  * #1710: the per-bank question reads resolve rows from the `active_org_id`
  * cookie, so their keys carry the scope. A response fetched in the personal
  * layer must never be served after the first-org switch, and `personal` is a
- * real segment so the cold-start key cannot collide with a real org.
+ * real segment so the cold-start key cannot collide with a real org. The scope
+ * argument is required, so a caller that forgets it fails the typecheck (N6).
  */
 describe('question scope keys (#1710)', () => {
   const filters = { bankId: 'bank-1', page: '1' };
@@ -149,7 +150,6 @@ describe('question scope keys (#1710)', () => {
   it('keys the per-bank question list by the active scope', () => {
     expect(questionKeys.list(filters, orgA)).not.toEqual(questionKeys.list(filters, orgB));
     expect(questionKeys.list(filters, orgA)).not.toEqual(questionKeys.list(filters, null));
-    expect(questionKeys.list(filters)).toEqual(questionKeys.list(filters, null));
     expect(questionKeys.list(filters, null)).toEqual(['questions', 'list', 'personal', filters]);
   });
 
@@ -160,7 +160,6 @@ describe('question scope keys (#1710)', () => {
     expect(questionKeys.banks.detail(bankId, orgA)).not.toEqual(
       questionKeys.banks.detail(bankId, null),
     );
-    expect(questionKeys.banks.detail(bankId)).toEqual(questionKeys.banks.detail(bankId, null));
     expect(questionKeys.banks.detail(bankId, null)).toEqual([
       'questions',
       'banks',

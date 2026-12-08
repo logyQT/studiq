@@ -19,7 +19,9 @@ import { scopeSettleState } from '@/lib/dashboard-home';
  * The settled answer is deliberately not "an org is active": a chosen personal
  * scope and a caller with no membership are real scopes, and `scopeSettleState`
  * owns that rule. The retry re-runs the read that failed — a membership refetch,
- * or the first-org switch itself, whose one-shot latch is already spent.
+ * or the first-org switch itself, whose one-shot latch is already spent. Only a
+ * read that arrived with nothing is an error: a failed background refetch keeps
+ * the cached answer, and the page stays settled (#1710, M1).
  */
 export function ScopeGate({ children }: { children: React.ReactNode }) {
   const {
@@ -32,6 +34,7 @@ export function ScopeGate({ children }: { children: React.ReactNode }) {
     // pre-switch read (#1710).
     isPending: orgsPending,
     isError: orgsError,
+    hasOrgsData,
     refetch: refetchOrgs,
     autoSelectError,
     retryAutoSelect,
@@ -40,6 +43,7 @@ export function ScopeGate({ children }: { children: React.ReactNode }) {
   const decision = scopeSettleState({
     orgsLoading: orgsPending,
     orgsError,
+    hasOrgsData,
     orgsCount: orgs.length,
     activeOrgId: activeOrg?.id ?? null,
     activeScope,

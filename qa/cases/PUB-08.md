@@ -93,9 +93,11 @@ bun scripts/qa-tenant.ts PUB-08 --fresh
   uprawnienia obszaru po stronie klienta. Nieznana podstrona w tych panelach jest więc
   wysyłana z **HTTP 200**, a nie 404: adres zostaje, powłoka panelu się renderuje, a po
   hydratacji (gdy mapa uprawnień jest znana) pojawia się panel 404 z opisem i linkami
-  odzyskiwania. `/app` nie ma bramki obszaru, więc jego catch-all nadal odpowiada
-  prawdziwym **404**. Wcześniejsza obserwacja o 404 we wszystkich trzech panelach
-  opisuje stan sprzed bramki i zostaje jako historia przebiegu.
+  odzyskiwania. `/app` nie ma bramki obszaru, więc jego catch-all odpowiada wtedy
+  prawdziwym **404** — **to zdanie jest nieaktualne od 2026-12-08: `/app` odpowiada
+  teraz 200 z panelem 404 po hydratacji (patrz notatka #1710 niżej)**. Wcześniejsza
+  obserwacja o 404 we wszystkich trzech panelach opisuje stan sprzed bramki i zostaje
+  jako historia przebiegu.
 - To trade-off architektury, nie defekt przypadku: prawdziwy 404 w bramkowanych obszarach
   wymaga statycznego inwentarza tras w proxy (ADR-0015 faza 7). Spec pinuje więc treść
   panelu (nagłówek „404”, tytuł, opis, linki odzyskiwania, sidebar) i czeka na zejście

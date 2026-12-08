@@ -265,12 +265,18 @@ describe('areaLinks', () => {
  * answers, so the gate must not key on `activeOrgId === null` alone — that would
  * block personal content forever. Only the `unset` window with memberships waits,
  * and a failed auto-selection turns it into a retry instead of a strand (#1710).
+ *
+ * A failed *refetch* is not a failed page: `['orgs']` is stale after five minutes
+ * and refetches on focus, and React Query keeps the cached payload when that
+ * refetch fails. The cached memberships still name the scope, so the page stays
+ * settled; only a read that arrived with nothing is an error (M1).
  */
 describe('scopeSettleState', () => {
   const orgId = '11111111-1111-4111-8111-111111111111';
   const base = {
     orgsLoading: false,
     orgsError: false,
+    hasOrgsData: true,
     orgsCount: 1,
     activeOrgId: orgId,
     activeScope: 'org' as const,
@@ -281,11 +287,17 @@ describe('scopeSettleState', () => {
     expect(scopeSettleState({ ...base, orgsLoading: true })).toEqual({ state: 'pending' });
   });
 
-  it('offers the membership retry when the membership list failed', () => {
-    expect(scopeSettleState({ ...base, orgsError: true })).toEqual({
+  it('offers the membership retry when the first read failed with nothing cached', () => {
+    expect(scopeSettleState({ ...base, orgsError: true, hasOrgsData: false })).toEqual({
       state: 'error',
       source: 'orgs',
     });
+  });
+
+  it('keeps the page settled when only a background refetch failed', () => {
+    // React Query keeps `data` through a failed refetch and sets `status: 'error'`.
+    // Hiding `/app` then would unmount a page whose scope answer is still valid.
+    expect(scopeSettleState({ ...base, orgsError: true })).toEqual({ state: 'settled' });
   });
 
   it('waits in the unset window with memberships and no active org yet', () => {
@@ -341,6 +353,7 @@ describe('areaGateState', () => {
   const base = {
     orgsLoading: false,
     orgsError: false,
+    hasOrgsData: true,
     orgsCount: 1,
     activeOrgId: orgId,
     activeScope: 'org' as const,
@@ -356,8 +369,8 @@ describe('areaGateState', () => {
     expect(areaGateState({ ...base, orgsLoading: true }, '/manage')).toEqual({ state: 'pending' });
   });
 
-  it('offers the membership retry when the membership list failed', () => {
-    expect(areaGateState({ ...base, orgsError: true }, '/manage')).toEqual({
+  it('offers the membership retry when the first read failed with nothing cached', () => {
+    expect(areaGateState({ ...base, orgsError: true, hasOrgsData: false }, '/manage')).toEqual({
       state: 'error',
       source: 'orgs',
     });

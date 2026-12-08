@@ -138,6 +138,8 @@ export interface AreaGateInput {
   orgsLoading: boolean;
   /** `/me/orgs` failed. */
   orgsError: boolean;
+  /** `['orgs']` has an answer on screen, cached data included. */
+  hasOrgsData: boolean;
   /** Memberships `/me/orgs` reported. */
   orgsCount: number;
   /** The org `/me/orgs` reports as active; `null` is no active org. */
@@ -162,6 +164,12 @@ export interface ScopeSettleInput {
   orgsLoading: boolean;
   /** `/me/orgs` failed. */
   orgsError: boolean;
+  /**
+   * `['orgs']` has an answer on screen. React Query keeps the cached payload
+   * through a failed background refetch (`status: 'error'`, data present), so
+   * this tells that apart from a first read that never arrived.
+   */
+  hasOrgsData: boolean;
   /** Memberships `/me/orgs` reported. */
   orgsCount: number;
   /** The org `/me/orgs` reports as active; `null` is no active org. */
@@ -194,10 +202,16 @@ export type ScopeSettleDecision =
  * An `unset` window never hangs. The switch either succeeds, or
  * `autoSelectError` turns it into a retry card; the hook's one-shot latch has
  * already fired, so only re-running the switch can leave that state.
+ *
+ * An error is only an error when nothing is on screen. `['orgs']` is stale after
+ * five minutes and refetches on focus, and a failed refetch keeps the cached
+ * payload while `status` turns `error`. That payload still names the scope, so
+ * the page stays settled — a transient refetch must not unmount a page whose
+ * data is valid (#1710, M1).
  */
 export function scopeSettleState(input: ScopeSettleInput): ScopeSettleDecision {
   if (input.orgsLoading) return { state: 'pending' };
-  if (input.orgsError) return { state: 'error', source: 'orgs' };
+  if (input.orgsError && !input.hasOrgsData) return { state: 'error', source: 'orgs' };
   if (input.activeScope === 'unset' && input.orgsCount > 0 && input.activeOrgId === null) {
     return input.autoSelectError ? { state: 'error', source: 'auto-select' } : { state: 'pending' };
   }

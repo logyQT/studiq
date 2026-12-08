@@ -621,7 +621,7 @@
   },
   "ScopeGate": {
     "load_error": "Could not load your workspace",
-    "load_error_desc": "Your organization list could not be read, so this page cannot load yet.",
+    "load_error_desc": "Your organization list could not be read, or the switch to your first workspace failed. This page cannot load yet.",
     "retry": "Try again"
   },
   "AppJoinPage": {

@@ -102,7 +102,7 @@ export function QuestionBrowser({ existingIds, onAdd, draggable = false }: Quest
         bankId: selectedBankId,
         search: debouncedSearch || undefined,
       },
-      activeOrg?.id,
+      activeOrg?.id ?? null,
     ),
     url: `/api/v1/questions${queryString ? `?${queryString}` : ''}`,
   });

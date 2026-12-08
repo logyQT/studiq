@@ -603,7 +603,7 @@
   },
   "ScopeGate": {
     "load_error": "Nie udało się wczytać Twojej przestrzeni",
-    "load_error_desc": "Nie udało się odczytać listy organizacji, więc ta strona nie może się jeszcze wczytać.",
+    "load_error_desc": "Nie udało się odczytać listy organizacji lub przełączyć do pierwszej przestrzeni. Ta strona nie może się jeszcze wczytać.",
     "retry": "Spróbuj ponownie"
   },
   "AppJoinPage": {

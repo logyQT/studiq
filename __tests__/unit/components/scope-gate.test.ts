@@ -11,6 +11,7 @@ const state = vi.hoisted(() => {
     activeScope: ActiveScope;
     isPending: boolean;
     isError: boolean;
+    hasOrgsData: boolean;
     autoSelectError: boolean;
     refetch: () => void;
     retryAutoSelect: () => void;
@@ -20,6 +21,7 @@ const state = vi.hoisted(() => {
     activeScope: 'unset',
     isPending: false,
     isError: false,
+    hasOrgsData: true,
     autoSelectError: false,
     refetch: () => {},
     retryAutoSelect: () => {},
@@ -48,6 +50,7 @@ describe('ScopeGate', () => {
     state.activeScope = 'org';
     state.isPending = false;
     state.isError = false;
+    state.hasOrgsData = true;
     state.autoSelectError = false;
   });
 
@@ -79,12 +82,23 @@ describe('ScopeGate', () => {
 
   it('renders a retry card when the membership list failed', () => {
     state.isError = true;
+    state.hasOrgsData = false;
     const html = render();
 
     expect(html).toContain('data-slot="scope-gate-error"');
     expect(html).toContain('load_error');
     expect(html).toContain('retry');
     expect(html).not.toContain('page body');
+  });
+
+  it('keeps the page when a background refetch of the membership list failed', () => {
+    // Cached memberships answer the scope question; a transient refetch failure
+    // must not take the whole page down (M1).
+    state.isError = true;
+    const html = render();
+
+    expect(html).toContain('page body');
+    expect(html).not.toContain('data-slot="scope-gate');
   });
 
   it('renders a retry card when the first-org selection failed', () => {

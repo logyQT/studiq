@@ -51,6 +51,7 @@ export function AreaGate({ area, children }: { area: GatedArea; children: React.
     isSwitching,
     isLoading,
     isError: orgsError,
+    hasOrgsData,
     refetch: refetchOrgs,
     autoSelectError,
     retryAutoSelect,
@@ -61,6 +62,7 @@ export function AreaGate({ area, children }: { area: GatedArea; children: React.
     {
       orgsLoading: isLoading,
       orgsError,
+      hasOrgsData,
       orgsCount: orgs.length,
       activeOrgId: activeOrg?.id ?? null,
       activeScope,

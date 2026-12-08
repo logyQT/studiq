@@ -189,6 +189,12 @@ export function useOrgs() {
     activeScope,
     isLoading,
     isError,
+    /**
+     * `['orgs']` has an answer on screen. A failed background refetch keeps the
+     * cached payload (`status: 'error'`, data present), so a gate must not treat
+     * `isError` alone as "nothing to read" (#1710, M1).
+     */
+    hasOrgsData: data !== undefined,
     refetch,
     // The JWT claim is the caller's declared persona. Only the onboarding
     // exception reads it (the landing's `/setup*` split); authorization never
