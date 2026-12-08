@@ -5,32 +5,14 @@ import { expect, test } from '#test/e2e/fixtures/tenant';
  * The installed-app status bar (#1259).
  *
  * iOS draws the status bar as a translucent system material over the page, and
- * `viewport-fit: cover` lets the page paint underneath it. Two things keep the
- * band legible: the surface at y=0 is opaque and flat, and no copy sits inside
- * the band. A browser in CI reports no inset at all, so both sides are measured —
- * the design value with no inset, then the inset once it is substituted. These
- * tests pin what the app does with the value, not what the device reports.
+ * `viewport-fit: cover` lets the page paint underneath it. The shell header has
+ * to be an opaque, positioned layer there, because an in-flow header makes the
+ * material sample the paper grain behind it. A browser in CI reports no inset at
+ * all, so both sides are measured: the design value with no inset, then the inset
+ * once it is substituted.
  */
 const SAFE_TOP = 59;
 const CONTROL_ROW_HEIGHT = 56;
-
-/**
- * Each breakpoint of the auth pages' padding ladder and the top edge it gives
- * with no inset (`p-content-safe-top`, plus `lg:p-12` on `/register`).
- */
-const LOGIN_WIDTHS = [
-  { width: 375, designTop: 16 },
-  { width: 700, designTop: 24 },
-  { width: 900, designTop: 32 },
-  { width: 1280, designTop: 32 },
-] as const;
-
-const REGISTER_WIDTHS = [
-  { width: 375, designTop: 16 },
-  { width: 700, designTop: 24 },
-  { width: 900, designTop: 32 },
-  { width: 1280, designTop: 48 },
-] as const;
 
 async function substituteSafeTop(page: Page): Promise<void> {
   await page.addStyleTag({ content: `:root{--safe-top:${SAFE_TOP}px}` });
@@ -41,10 +23,6 @@ async function boxTop(locator: Locator, subject: string): Promise<number> {
   const box = await locator.boundingBox();
   expect(box, `${subject} is rendered`).not.toBeNull();
   return box!.y;
-}
-
-async function paddingTop(locator: Locator): Promise<string> {
-  return locator.evaluate((element) => getComputedStyle(element).paddingTop);
 }
 
 test('the shell header paints the status band and keeps its controls below it', async ({
@@ -125,59 +103,4 @@ test.describe('on a phone', () => {
       'the sheet header is out of the band',
     ).toBeGreaterThanOrEqual(SAFE_TOP);
   });
-});
-
-test('the login page keeps its first line below the status band', async ({ page }) => {
-  await page.goto('/login');
-  const wordmark = page.getByRole('link', { name: 'StudiQ' }).first();
-  await expect(wordmark).toBeVisible();
-
-  for (const { width, designTop } of LOGIN_WIDTHS) {
-    await page.setViewportSize({ width, height: 812 });
-    expect(
-      await boxTop(wordmark, 'the login wordmark'),
-      `the login wordmark keeps the design padding at ${width}px`,
-    ).toBe(designTop);
-  }
-
-  await substituteSafeTop(page);
-
-  for (const { width } of LOGIN_WIDTHS) {
-    await page.setViewportSize({ width, height: 812 });
-    expect(
-      await boxTop(wordmark, 'the login wordmark'),
-      `the login wordmark at ${width}px sits in the band`,
-    ).toBeGreaterThanOrEqual(SAFE_TOP);
-  }
-});
-
-test('the register page keeps its first line below the status band', async ({ page }) => {
-  await page.goto('/register');
-  const wordmark = page.getByRole('link', { name: 'StudiQ' }).first();
-  const paperColumn = page.locator('main > *').nth(1);
-  await expect(wordmark).toBeVisible();
-
-  for (const { width, designTop } of REGISTER_WIDTHS) {
-    await page.setViewportSize({ width, height: 812 });
-    expect(
-      await boxTop(wordmark, 'the register wordmark'),
-      `the register wordmark keeps the design padding at ${width}px`,
-    ).toBe(designTop);
-  }
-
-  await substituteSafeTop(page);
-
-  for (const { width } of REGISTER_WIDTHS) {
-    await page.setViewportSize({ width, height: 812 });
-    expect(
-      await boxTop(wordmark, 'the register wordmark'),
-      `the register wordmark at ${width}px sits in the band`,
-    ).toBeGreaterThanOrEqual(SAFE_TOP);
-  }
-
-  // The form column's own copy is centred, so its top edge cannot be measured
-  // through its content: the reserved padding is the evidence that it clears the
-  // band too.
-  await page.setViewportSize({ width: 1280, height: 812 });
-  expect(await paddingTop(paperColumn), 'the form column reserves the inset').toBe(`${SAFE_TOP}px`);
 });

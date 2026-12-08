@@ -36,7 +36,7 @@ export default function RegisterPage() {
        * The shell's paper surface in both themes: `bg-paper-grain` carries its own
        * `.dark &` block, so one class paints the correct stack for each.
        */}
-      <div className="flex flex-col p-content-safe-top lg:p-12 lg:pt-[max(3rem,var(--safe-top))] bg-paper-grain">
+      <div className="flex flex-col p-content lg:p-12 bg-paper-grain">
         <div className="mx-auto my-auto w-full max-w-md">
           <RegisterForm registrationDisabled={!isRegistrationEnabled()} />
         </div>

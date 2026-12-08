@@ -85,7 +85,7 @@ export default function LoginPage() {
      * Its `mb-8` is that block's floor on a short viewport, where the auto margins
      * resolve to zero.
      */
-    <main className="flex min-h-svh flex-col bg-paper-grain p-content-safe-top">
+    <main className="flex min-h-svh flex-col bg-paper-grain p-content">
       {/* No `useBranding`: this page has no active org, so the wordmark is the product's. */}
       <Link
         href="/"
