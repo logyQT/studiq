@@ -6,7 +6,7 @@ import { wrapService } from '@studiq/server/lib/observability';
 import { pickDefined } from '@studiq/server/lib/query-list';
 import { idChunks } from '@studiq/server/lib/id-chunks';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
-import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
+import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { flashcardService } from '@studiq/server/services/flashcard.service';
@@ -176,8 +176,9 @@ export class FlashcardPracticeService {
 
     // The practice row and the echoed payload name the card, so the card has to
     // be readable in the active scope: the personal scope accepts no org card
-    // (#1785).
-    if (!(await flashcardService.loadVisible(flashcardId, ctx))) return failure('NOT_FOUND');
+    // (#1785). A failed read is not a hidden card: it fails the write (#1805).
+    const refused = await this.assertCardVisible(flashcardId, ctx);
+    if (refused) return refused;
 
     const supabase = await this.clientFactory();
 
@@ -223,8 +224,12 @@ export class FlashcardPracticeService {
       // The session client re-queues the whole batch on a non-2xx, so an
       // unreadable id must not fail it. The item is dropped instead: no row is
       // written, and the answer names no card outside the active scope — a card
-      // from another scope answers exactly like a missing one (#1785).
-      if (!(await flashcardService.loadVisible(item.flashcardId, ctx))) continue;
+      // from another scope answers exactly like a missing one (#1785). A read
+      // fault is different: it fails the batch, so the client retries instead of
+      // losing the rating (#1805).
+      const card = await flashcardService.loadVisible(item.flashcardId, ctx);
+      if (isFailure(card)) return card;
+      if (!card.data) continue;
 
       const { error: practiceError } = await supabase.from('flashcard_practice').insert({
         user_id: ctx.userId,
@@ -254,6 +259,21 @@ export class FlashcardPracticeService {
     }
 
     return success({ success: true, results });
+  }
+
+  /**
+   * Stops a per-card practice read or write unless the caller can read the card
+   * in the active scope (#1785). A card outside the scope answers `NOT_FOUND`,
+   * exactly like a missing one; a failed read is a server error, so the caller's
+   * write fails and its batch is retried instead of dropped (#1805).
+   */
+  private async assertCardVisible(
+    flashcardId: string,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<never> | null> {
+    const card = await flashcardService.loadVisible(flashcardId, ctx);
+    if (isFailure(card)) return card;
+    return card.data ? null : failure('NOT_FOUND');
   }
 
   private async getReviewState(
@@ -631,7 +651,7 @@ export class FlashcardPracticeService {
   async getDueCount(
     ctx: RequestContext,
     filters: { topicIds?: string[]; deckIds?: string[] },
-  ): Promise<ServiceResult<unknown>> {
+  ): Promise<ServiceResult<{ count: number }>> {
     const supabase = await this.clientFactory();
 
     const rbac = buildQueryFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
@@ -758,8 +778,10 @@ export class FlashcardPracticeService {
     ctx: RequestContext,
   ): Promise<ServiceResult<unknown>> {
     // The answer names the card in `reviewState`, so it must be a card the caller
-    // can read in the active scope (#1785).
-    if (!(await flashcardService.loadVisible(flashcardId, ctx))) return failure('NOT_FOUND');
+    // can read in the active scope (#1785). A failed read is a server error, not
+    // a card that does not exist (#1805).
+    const denied = await this.assertCardVisible(flashcardId, ctx);
+    if (denied) return denied;
 
     const supabase = await this.clientFactory();
 

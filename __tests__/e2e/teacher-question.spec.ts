@@ -112,7 +112,11 @@ test.describe('Teacher Question Flow', () => {
         : route.continue(),
     );
 
-    await page.getByTitle(t('Common.common_delete')).first().click();
+    await page
+      .getByRole('button', { name: t('A11y.more_actions_question') })
+      .first()
+      .click();
+    await page.getByRole('menuitem', { name: t('Common.common_delete') }).click();
     const failureDialog = page.getByRole('dialog');
     await expect(failureDialog.getByText(t('QuestionBankDetail.delete_title'))).toBeVisible();
     await failureDialog.getByRole('button', { name: t('Common.common_delete') }).click();
@@ -125,7 +129,11 @@ test.describe('Teacher Question Flow', () => {
 
     // The confirm dialog must use the question-specific copy, not the generic
     // "Delete" / "Confirm" strings (regression guard for EDU-Q-05).
-    await page.getByTitle(t('Common.common_delete')).first().click();
+    await page
+      .getByRole('button', { name: t('A11y.more_actions_question') })
+      .first()
+      .click();
+    await page.getByRole('menuitem', { name: t('Common.common_delete') }).click();
     const deleteDialog = page.getByRole('dialog');
     await expect(deleteDialog.getByText(t('QuestionBankDetail.delete_title'))).toBeVisible();
     await expect(deleteDialog.getByText(t('QuestionBankDetail.delete_desc'))).toBeVisible();

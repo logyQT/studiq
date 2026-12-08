@@ -21,7 +21,6 @@ const GROUP_DESCRIPTION = 'Grupa z EDU-GRP-06';
 
 /** Polish copy from `ManageGroupsPage` (`apps/web/src/i18n/messages/pl.json`). */
 const COPY = {
-  openGroup: 'Otwórz grupę',
   addMembers: 'Dodaj członków',
   addMembersTitle: 'Dodaj członków',
   addMembersSearch: 'Szukaj po nazwie lub e-mailu',
@@ -158,9 +157,7 @@ test.describe('@case:EDU-GRP-06 @area:EDU @prio:P2 group detail page', () => {
     // --- Step 1: the list row opens the group page --------------------------
     await page.goto('/edu/groups');
     await expect(page).toHaveURL(/\/edu\/groups$/);
-    await groupRow(page, GROUP_NAME)
-      .getByRole('link', { name: `${COPY.openGroup} ${GROUP_NAME}` })
-      .click();
+    await groupRow(page, GROUP_NAME).getByRole('link', { name: GROUP_NAME, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/edu/groups/${group.id}$`));
     await expect(page.getByRole('heading', { name: GROUP_NAME, level: 1 })).toBeVisible();
     await expect(page.getByText(GROUP_DESCRIPTION)).toBeVisible();

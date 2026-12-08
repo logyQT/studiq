@@ -117,13 +117,8 @@ test.describe('Flashcard Selection Mode', () => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/edu/topics');
 
-    const dial = page.locator('[data-speed-dial]');
-    await dial.locator('button').last().click();
-    // Items are icon-only and ordered: new topic, select topics.
-    const items = dial
-      .locator('button:visible')
-      .filter({ hasNot: page.locator('svg.lucide-plus') });
-    await items.nth(1).click();
+    await page.getByRole('button', { name: t('A11y.mobile_actions') }).click();
+    await page.getByRole('menuitem', { name: t('EduFlashcardTopicsPage.select_topics') }).click();
 
     await expect(page.getByText(t('EduFlashcardTopicsPage.select_all')).first()).toBeVisible();
 

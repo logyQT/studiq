@@ -26,7 +26,7 @@ function messages(locale: string, namespace: string): Record<string, unknown> {
 
 describe('the copy button of a question row', () => {
   it('is offered only where the screen allows a copy', () => {
-    expect(table).toContain('onDuplicate && canDuplicate?.(q)');
+    expect(table).toContain('onDuplicate && canDuplicate &&');
   });
 
   it('waits while a copy is in flight, so one click makes one copy', () => {
@@ -36,7 +36,7 @@ describe('the copy button of a question row', () => {
   });
 
   it('has a name for a screen reader', () => {
-    expect(table).toContain("aria-label={t('duplicate_title')}");
+    expect(table).toContain("t('menu_duplicate')");
   });
 });
 
@@ -64,7 +64,7 @@ describe('the copy of a question', () => {
 describe('the texts of the copy', () => {
   for (const locale of ['pl', 'en']) {
     it(`${locale} has every key`, () => {
-      expect(messages(locale, 'QuestionBankDetail').duplicate_title).toBeTruthy();
+      expect(messages(locale, 'QuestionBankDetail').menu_duplicate).toBeTruthy();
       const form = messages(locale, 'QuestionForm');
       for (const key of ['copy_label', 'duplicated', 'duplicate_failed']) {
         expect(form[key], key).toBeTruthy();

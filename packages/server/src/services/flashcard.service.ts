@@ -1,6 +1,7 @@
 import type { RequestContext } from '@studiq/authz';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
+import { error as logError } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
 import { applyAccessFilter, pageParams, pageQuery, readPage } from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
@@ -225,7 +226,8 @@ export class FlashcardService {
 
   async getById(id: string, ctx: RequestContext): Promise<ServiceResult<unknown>> {
     const card = await this.loadVisible(id, ctx);
-    return card ? success(card) : failure('NOT_FOUND');
+    if (isFailure(card)) return card;
+    return card.data ? success(card.data) : failure('NOT_FOUND');
   }
 
   async update(
@@ -562,19 +564,35 @@ export class FlashcardService {
    * missing one. This is the readability predicate every per-card practice read
    * and write shares (#1785): the practice service asks this instead of
    * repeating the query.
+   *
+   * A failed read is not visibility: it answers `INTERNAL_SERVER`, because the
+   * batch client re-queues a 5xx and drops a 404, and a dropped rating is lost
+   * (#1805).
    */
-  async loadVisible(id: string, ctx: RequestContext): Promise<FlashcardListRow | null> {
+  async loadVisible(
+    id: string,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<FlashcardListRow | null>> {
     const supabase = await this.clientFactory();
 
     const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
-    if (isImpossibleFilter(filter)) return null;
+    if (isImpossibleFilter(filter)) return success(null);
 
-    const { data } = await applyAccessFilter(
+    const { data, error: readError } = await applyAccessFilter(
       supabase.from('flashcards').select(FLASHCARD_SELECT).eq('id', id),
       filter,
     ).maybeSingle();
 
-    return data;
+    if (readError) {
+      logError('flashcard visibility read failed', {
+        flashcardId: id,
+        dbErrorCode: readError.code,
+        dbErrorMessage: readError.message,
+      });
+      return failure('INTERNAL_SERVER');
+    }
+
+    return success(data);
   }
 
   /**

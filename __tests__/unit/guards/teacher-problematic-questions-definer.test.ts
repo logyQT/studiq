@@ -16,7 +16,10 @@
  * stamped with that organization or an unstamped practice attempt; with no
  * organization the stamp check does not run.
  *
- * This is a source scan rather than a behavioural test: it needs no database,
+ * The security boundary itself is asserted against a real database (#1788) in
+ * `__tests__/integration/teacher-problematic-questions-access.test.ts`.
+ *
+ * This file is the fast early warning, a source scan: it needs no database,
  * and it fails in both directions — a later definition that returns to
  * `INVOKER`, drops a guard or widens the grants is reported, and a scan that
  * finds no definition at all is reported too (a scan that matches nothing must
