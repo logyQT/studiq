@@ -141,6 +141,13 @@
   --radius: 0.75rem;
 
   /*
+   * The status bar is a translucent system material, and `viewport-fit: cover` lets
+   * the page paint underneath it. One named inset lets a test or a devtools session
+   * substitute a value on a device that reports none.
+   */
+  --safe-top: env(safe-area-inset-top, 0px);
+
+  /*
    * The sticky navbar's box, declared once. The bar takes its height from this and
    * every in-page anchor offsets by it (see `scroll-mt-header`), so raising the bar
    * cannot leave a `#section` link parked under it.
@@ -561,6 +568,26 @@
   }
   @media (width >= 768px) {
     padding: 2rem;
+  }
+}
+
+/*
+ * `p-content`'s band for a surface that starts at the top of the page. The auth
+ * pages have no shell header painting the status band for them, so their first
+ * line has to clear the inset as well. The shell's scrollport keeps `p-content`:
+ * its own top is already below the header, and the inset there would only add a
+ * gap under a band another element has covered.
+ */
+@utility p-content-safe-top {
+  padding: 1rem;
+  padding-top: max(1rem, var(--safe-top));
+  @media (width >= 640px) {
+    padding: 1.5rem;
+    padding-top: max(1.5rem, var(--safe-top));
+  }
+  @media (width >= 768px) {
+    padding: 2rem;
+    padding-top: max(2rem, var(--safe-top));
   }
 }
 

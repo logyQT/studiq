@@ -43,7 +43,7 @@ export function FreeIncluded() {
   const tLanding = useTranslations('LandingPage');
 
   return (
-    <div className="flex flex-col bg-primary p-content text-primary-foreground lg:p-12">
+    <div className="flex flex-col bg-primary p-content-safe-top text-primary-foreground lg:p-12 lg:pt-[max(3rem,var(--safe-top))]">
       {/* No `useBranding` here: this page has no active org, so the wordmark is the product's. */}
       <Link
         href="/"
