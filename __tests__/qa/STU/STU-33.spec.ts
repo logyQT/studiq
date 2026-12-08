@@ -31,7 +31,8 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  * 1. Editing a question (content + both answers) in the „Edytuj pytanie” dialog and
  *    saving answers the toast „Pytanie zaktualizowane”; the table row and the API
  *    show the new content and answers, and the old content is gone.
- * 2. Deleting the question opens the „Usunąć pytanie?” dialog with the description
+ * 2. Deleting the question opens a dialog titled „Usunąć pytanie” plus the question's
+ *    own text, with the description
  *    „Pytanie zniknie z banku, wyszukiwania i ćwiczeń. Kartkówki, w których już je
  *    wykorzystano, zachowają jego opublikowaną wersję.”; confirming answers „Pytanie usunięte”, removes the row and the API
  *    returns 404 for that question.
@@ -65,7 +66,7 @@ const COPY = {
   editQuestionDesc: 'Zaktualizuj szczegóły pytania',
   questionUpdated: 'Pytanie zaktualizowane',
   questionDeleted: 'Pytanie usunięte',
-  deleteQuestionTitle: 'Usunąć pytanie?',
+  deleteQuestionTitle: 'Usunąć pytanie',
   deleteQuestionDesc:
     'Pytanie zniknie z banku, wyszukiwania i ćwiczeń. Kartkówki, w których już je wykorzystano, zachowają jego opublikowaną wersję.',
   editBankTitle: 'Edytuj bank',
@@ -349,7 +350,10 @@ test.describe('@case:STU-33 @area:STU @prio:P2 edit and delete a question and it
     await chooseRowAction(page, editedRow, COPY.delete);
     const questionDelete = dialog(page);
     await expect(
-      questionDelete.getByRole('heading', { name: COPY.deleteQuestionTitle }),
+      questionDelete.getByRole('heading', {
+        name: `${COPY.deleteQuestionTitle} „${SEED.edited.editedContent}”`,
+      }),
+      'the confirmation names the question it deletes',
     ).toBeVisible();
     await expect(questionDelete.getByText(COPY.deleteQuestionDesc, { exact: true })).toBeVisible();
 

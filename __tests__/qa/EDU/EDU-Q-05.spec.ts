@@ -6,7 +6,8 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * EDU-Q-05 — editing and deleting a question (`/edu/questions/<bankId>`).
  *
  * Case steps: edit a multiple-choice question and change the correct answer, save; then
- * delete the question and confirm „Usunąć pytanie?”. Expected: the toasts „Pytanie
+ * delete the question and confirm in the dialog titled „Usunąć pytanie” plus the question's
+ * own text. Expected: the toasts „Pytanie
  * zaktualizowane” / „Pytanie usunięte”, the edited row reflecting the saved values, and the
  * deleted question gone from the list.
  *
@@ -34,7 +35,8 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  *    radio checked, the explanation and the topic. Saving a new content, a new explanation
  *    and a different correct answer shows „Pytanie zaktualizowane”, re-renders the row and
  *    stores exactly one correct answer — the new one.
- * 3. „Usunąć pytanie?” carries the warning „Pytanie zniknie z banku, wyszukiwania i ćwiczeń. Kartkówki, w których już je
+ * 3. The dialog title names the question („Usunąć pytanie” + its text) and carries the warning
+ *    „Pytanie zniknie z banku, wyszukiwania i ćwiczeń. Kartkówki, w których już je
  *    wykorzystano, zachowają jego opublikowaną wersję.”; „Anuluj” keeps the question, „Usuń” shows
  *    „Pytanie usunięte”, removes the row, shows the empty state and makes
  *    `GET /api/v1/questions/:id` answer 404.
@@ -64,7 +66,7 @@ const COPY = {
     'Wyjaśnij tok rozumowania: dlaczego ta odpowiedź jest poprawna i jaki dystraktor studenci mylą najczęściej...',
   update: 'Aktualizuj',
   updated: 'Pytanie zaktualizowane',
-  deleteTitle: 'Usunąć pytanie?',
+  deleteTitle: 'Usunąć pytanie',
   deleteDescription:
     'Pytanie zniknie z banku, wyszukiwania i ćwiczeń. Kartkówki, w których już je wykorzystano, zachowają jego opublikowaną wersję.',
   cancel: 'Anuluj',
@@ -375,12 +377,12 @@ test.describe('@case:EDU-Q-05 @area:EDU @prio:P2 edit and delete a question', ()
       'the topic survives the edit',
     ).toEqual([TOPIC]);
 
-    // --- Step 2a: „Usunąć pytanie?” carries the warning, „Anuluj” keeps it ----
+    // --- Step 2a: the title names the question and carries the warning; „Anuluj” keeps it ----
     await chooseRowAction(page, editedRow, COPY.delete);
     const deleteDialog = page.locator('[data-slot="dialog-content"]');
     await expect(
-      deleteDialog.getByRole('heading', { name: COPY.deleteTitle }),
-      'the confirmation window title from the case',
+      deleteDialog.getByRole('heading', { name: `${COPY.deleteTitle} „${EDITED.content}”` }),
+      'the confirmation names the question it deletes',
     ).toBeVisible();
     await expect(
       deleteDialog.getByText(COPY.deleteDescription, { exact: true }),
