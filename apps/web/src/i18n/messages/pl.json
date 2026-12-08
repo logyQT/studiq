@@ -1377,6 +1377,17 @@
     "group_membership_failed": "Nie udało się zaktualizować przynależności do grup",
     "no_results_subject": "członków"
   },
+  "ReviewForecast": {
+    "title": "Nadchodzące",
+    "range": "{days} dni",
+    "empty": "Nic nie zaplanowano. Dodaj lub przerób nowe fiszki, aby zbudować kolejkę.",
+    "tomorrow": "Jutro: {count}",
+    "next_week": "Następne 7 dni: {count}",
+    "average": "Średnio dziennie: {count}",
+    "overdue": "Zaległe",
+    "due": "Do powtórki",
+    "new_cards": "Oraz maksymalnie {count, plural, one {# nowa fiszka} few {# nowe fiszki} other {# nowych fiszek}} dziennie."
+  },
   "ManageInvitationsPage": {
     "title": "Zaproszenia",
     "card_title": "Zaproś członków",

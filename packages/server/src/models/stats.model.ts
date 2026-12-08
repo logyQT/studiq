@@ -218,3 +218,16 @@ export interface WeakPointsResponse {
   weakDecks: WeakDeckItem[];
   weakTopics: WeakTopicItem[];
 }
+
+export const ReviewForecastQuerySchema = registry.register(
+  'ReviewForecastQuery',
+  z.object({
+    days: z.enum(['7', '30'], { error: ValidationErrorCode.INVALID_INPUT }).default('7'),
+  }),
+);
+
+export interface ReviewForecast {
+  days: Array<{ date: string; due: number; overdue: number }>;
+  total: number;
+  average: number;
+}

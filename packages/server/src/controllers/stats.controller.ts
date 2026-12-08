@@ -8,6 +8,7 @@ import { requireEntitlement } from '@studiq/server/lib/entitlements';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isFailure } from '@studiq/server/lib/service-result';
 import {
+  ReviewForecastQuerySchema,
   TeacherDashboardQuerySchema,
   TeacherStatsQuerySchema,
 } from '@studiq/server/models/stats.model';
@@ -46,6 +47,18 @@ export class StatsController {
     if (isFailure(result)) return controllerResponse.error(result.error);
 
     return controllerResponse.success(result.data);
+  }
+
+  async getReviewForecast(query: unknown, ctx: RequestContext): Promise<ControllerResponse> {
+    const parsed = ReviewForecastQuerySchema.safeParse(query);
+    if (!parsed.success) {
+      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
+    }
+
+    const result = await this.service.getReviewForecast(ctx, Number(parsed.data.days));
+    return isFailure(result)
+      ? controllerResponse.error(result.error)
+      : controllerResponse.success(result.data);
   }
 
   async getActivity(

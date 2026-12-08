@@ -1,3 +1,7 @@
+import { buildQueryFilter, Permission } from '@studiq/server/lib/authz';
+import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
+import { buildReviewForecast } from '@studiq/server/lib/review-forecast';
+import type { ReviewForecast } from '@studiq/server/models/stats.model';
 import type { RequestContext } from '@studiq/authz';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { warn } from '@studiq/server/lib/log';
@@ -563,6 +567,26 @@ export class StatsService {
         avgCompletionRate: Math.round((stats.completedAttempts / stats.startedAttempts) * 100),
       })),
     );
+  }
+
+  async getReviewForecast(
+    ctx: RequestContext,
+    days: number,
+  ): Promise<ServiceResult<ReviewForecast>> {
+    const filter = buildQueryFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
+    if (isImpossibleFilter(filter)) return success(buildReviewForecast([], days));
+
+    const supabase = await this.clientFactory();
+    const { data, error } = await supabase.rpc('get_review_forecast', {
+      p_user_id: ctx.userId,
+      p_days: days,
+      p_created_by: filter.created_by ?? undefined,
+      p_organization_id: ctx.activeOrgId ?? undefined,
+      p_personal_only: filter.organization_id_null === true,
+    });
+    if (error) return toDbFailure(error);
+
+    return success(buildReviewForecast(data, days));
   }
 
   async getActivity(

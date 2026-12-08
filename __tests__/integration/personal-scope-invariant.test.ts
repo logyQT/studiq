@@ -334,6 +334,10 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
     reason: 'attempt and session counts only; names no content row',
     issue: '#1711',
   },
+  'stats/forecast': {
+    reason: 'due counts per day only; review-forecast.test.ts pins the access filter',
+    issue: '#1325',
+  },
   'stats/student/insights': {
     // The counts are the caller's own answers and reviews, but the mastery block
     // names a topic and counts its cross-scope reviews. The topic link is #1777;
@@ -374,7 +378,7 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
   },
 };
 
-const EXPECTED_EXEMPTIONS = 29;
+const EXPECTED_EXEMPTIONS = 30;
 
 type ContentTable = 'flashcard_decks' | 'flashcards' | 'question_banks' | 'questions' | 'topics';
 
