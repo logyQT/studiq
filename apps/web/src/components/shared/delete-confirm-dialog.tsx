@@ -51,8 +51,10 @@ export function DeleteConfirmDialog({
   confirmText = 'Delete',
 }: DeleteConfirmDialogProps) {
   const t = useTranslations('Common');
-  const heading = subject
-    ? t('delete_named_title', { title, subject: truncateSubject(subject) })
+  // A name that is empty once trimmed names nothing: quote it and the heading reads `Delete role “”`.
+  const named = subject?.trim();
+  const heading = named
+    ? t('delete_named_title', { title, subject: truncateSubject(named) })
     : title;
 
   return (

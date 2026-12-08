@@ -30,9 +30,17 @@ vi.mock('@studiq/ui', async (importOriginal) => {
     DialogDescription: wrapper,
     DialogFooter: wrapper,
     DialogHeader: wrapper,
-    DialogTitle: wrapper,
+    DialogTitle: ({ children }: { children?: React.ReactNode }) =>
+      react.createElement('h2', null, children),
   };
 });
+
+/** The heading text alone, so a fallback is pinned exactly rather than by substring. */
+function heading(markup: string): string {
+  const match = markup.match(/<h2>(.*?)<\/h2>/);
+  if (!match) throw new Error('the dialog renders no heading');
+  return match[1];
+}
 
 const noop = () => {};
 const messages = { en: { Common: en.Common }, pl: { Common: pl.Common } } as const;
@@ -80,8 +88,20 @@ describe('delete confirmation subject', () => {
     expect(markup).not.toContain('“');
   });
 
-  it('falls back to the caller’s heading for an empty name', () => {
-    expect(render({ title: 'Delete Role?', subject: '  ' })).toContain('Delete Role?');
+  it('falls back to the caller’s heading for a name that names nothing', () => {
+    const cases: Array<[string, string | undefined]> = [
+      ['an empty name', ''],
+      ['a whitespace-only name', '   '],
+      ['no name at all', undefined],
+    ];
+
+    for (const [label, subject] of cases) {
+      expect(heading(render({ title: 'Delete Role?', subject })), label).toBe('Delete Role?');
+    }
+  });
+
+  it('trims the name before quoting it', () => {
+    expect(heading(render({ subject: '  Name  ' }))).toBe('Delete role “Name”');
   });
 
   it('cuts a long name on a word boundary and drops its tail', () => {
