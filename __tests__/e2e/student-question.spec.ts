@@ -85,7 +85,11 @@ test.describe('Student Question Flow', () => {
       .click();
     await page.getByRole('menuitem', { name: t('Common.common_delete') }).click();
     const deleteDialog = page.getByRole('dialog');
-    await expect(deleteDialog.getByText(t('QuestionBankDetail.delete_title'))).toBeVisible();
+    await expect(
+      deleteDialog.getByRole('heading', { name: t('QuestionBankDetail.delete_title') }),
+    ).toBeVisible();
+    // #1839: the confirmation names the row it deletes, not a bare question.
+    await expect(deleteDialog.getByRole('heading')).toContainText(updatedContent);
     await deleteDialog.getByRole('button', { name: t('Common.common_delete') }).click();
     await expect(page.getByText(t('QuestionForm.deleted'))).toBeVisible();
     await expect(page.locator('tbody').getByText(updatedContent)).not.toBeVisible();
