@@ -1,0 +1,45 @@
+{
+  "key": "STU-49:material-flashcards",
+  "case": "STU-49",
+  "match": { "lastUserContains": "Stwórz fiszki z tego pliku", "hasTools": true },
+  "turns": [
+    {
+      "toolCalls": [
+        {
+          "id": "call_cards",
+          "name": "generate_flashcards",
+          "arguments": {
+            "task": "Stwórz fiszki z tego pliku",
+            "deck_name": "Organelle komórki",
+            "count": 3,
+            "flashcards": [
+              { "front": "Które organellum wytwarza większość ATP?", "back": "Mitochondrium" },
+              { "front": "Gdzie w komórce jest przechowywane DNA?", "back": "W jądrze komórkowym" },
+              { "front": "Co syntetyzują rybosomy?", "back": "Białka" }
+            ]
+          }
+        }
+      ],
+      "usage": { "input": 300, "output": 120 }
+    },
+    {
+      "match": { "hasToolResult": true },
+      "toolCalls": [
+        {
+          "id": "call_finish",
+          "name": "finish",
+          "arguments": {
+            "type": "flashcards",
+            "deckName": "Organelle komórki",
+            "flashcards": [
+              { "front": "Które organellum wytwarza większość ATP?", "back": "Mitochondrium" },
+              { "front": "Gdzie w komórce jest przechowywane DNA?", "back": "W jądrze komórkowym" },
+              { "front": "Co syntetyzują rybosomy?", "back": "Białka" }
+            ]
+          }
+        }
+      ],
+      "usage": { "input": 500, "output": 60 }
+    }
+  ]
+}

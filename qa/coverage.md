@@ -232,7 +232,7 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | STU-45      | STU  | P2   | e2e    |                                                                      |
 | STU-47      | STU  | P2   | e2e    | ai-suite: fake inference server                                      |
 | STU-48      | STU  | P2   | e2e    | ai-suite: fake inference server                                      |
-| STU-49      | STU  | P2   | e2e    | chat text attachment: e2e + integration; ai-suite spec pending       |
+| STU-49      | STU  | P2   | e2e    | ai-suite: fake inference server (text attachment; e2e + integration) |
 | STU-50      | STU  | P2   | e2e    |                                                                      |
 | STU-51      | STU  | P2   | e2e    |                                                                      |
 | STU-52      | STU  | P3   | e2e    |                                                                      |
