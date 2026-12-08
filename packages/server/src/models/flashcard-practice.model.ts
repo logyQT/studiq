@@ -11,6 +11,11 @@ const PracticeModeSchema = z
   .enum(['review', 'cram'], { error: ValidationErrorCode.INVALID_INPUT })
   .default('review');
 
+export const ResetProgressSchema = registry.register(
+  'ResetFlashcardProgressRequest',
+  z.object({ deckId: z.uuid({ error: ValidationErrorCode.UUID_INVALID }) }),
+);
+
 export const LogPracticeSchema = registry.register(
   'LogFlashcardPracticeRequest',
   z.object({

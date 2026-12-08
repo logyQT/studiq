@@ -1609,6 +1609,16 @@
     "branding_locked_desc": "Custom branding is available on the Campus plan.",
     "branding_locked_cta": "View plans"
   },
+  "DeckProgressReset": {
+    "action": "Reset progress…",
+    "title": "Reset your progress on “{deck}”?",
+    "description": "{count, plural, one {The card in this deck will be new again for you.} other {All # cards in this deck will be new again for you.}} Your past answers stay in your statistics.",
+    "confirm": "Reset",
+    "cancel": "Cancel",
+    "done": "Progress reset",
+    "nothing": "There was no progress to reset",
+    "failed": "Could not reset the progress"
+  },
   "AppOnboarding": {
     "title": "Getting Started",
     "description": "Complete these steps to start learning",
