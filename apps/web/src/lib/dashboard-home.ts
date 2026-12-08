@@ -157,6 +157,53 @@ export interface AreaGateInput {
   };
 }
 
+export interface ScopeSettleInput {
+  /** `['orgs']` has not resolved yet. */
+  orgsLoading: boolean;
+  /** `/me/orgs` failed. */
+  orgsError: boolean;
+  /** Memberships `/me/orgs` reported. */
+  orgsCount: number;
+  /** The org `/me/orgs` reports as active; `null` is no active org. */
+  activeOrgId: string | null;
+  /** The layer `/me/orgs` reports: `personal` is a chosen destination. */
+  activeScope: ActiveScope;
+  /** The first-org auto-selection ran and failed. */
+  autoSelectError: boolean;
+}
+
+/** Whether `/app` content may read: the active scope is known, or there is a retry. */
+export type ScopeSettleDecision =
+  { state: 'pending' } | { state: 'error'; source: 'orgs' | 'auto-select' } | { state: 'settled' };
+
+/**
+ * The one answer `/app` content waits for before it reads: is the active scope
+ * known?
+ *
+ * A read in the personal scope is legitimate — the server scopes `own` by the
+ * active org, so the personal layer is a real answer. Only the `unset` window
+ * with memberships waits: the auto-selection is about to change the server
+ * scope without navigating, and a read taken in that window keeps the personal
+ * rows under the org (#1710).
+ *
+ * Settled means one of: an org is active, the caller chose personal, or the
+ * caller has no memberships. `orgsCount === 0` settles as personal because the
+ * server keeps that caller `unset` forever by contract, and the same rule gates
+ * `shouldAutoSelectFirstOrg` below.
+ *
+ * An `unset` window never hangs. The switch either succeeds, or
+ * `autoSelectError` turns it into a retry card; the hook's one-shot latch has
+ * already fired, so only re-running the switch can leave that state.
+ */
+export function scopeSettleState(input: ScopeSettleInput): ScopeSettleDecision {
+  if (input.orgsLoading) return { state: 'pending' };
+  if (input.orgsError) return { state: 'error', source: 'orgs' };
+  if (input.activeScope === 'unset' && input.orgsCount > 0 && input.activeOrgId === null) {
+    return input.autoSelectError ? { state: 'error', source: 'auto-select' } : { state: 'pending' };
+  }
+  return { state: 'settled' };
+}
+
 /** Which failed read the gate's retry card offers to run again. */
 export type AreaGateErrorSource = 'orgs' | 'permissions' | 'auto-select';
 
@@ -188,12 +235,8 @@ export type AreaGateDecision =
  * fired, so a plain refetch would never try again.
  */
 export function areaGateState(input: AreaGateInput, area: '/manage' | '/edu'): AreaGateDecision {
-  if (input.orgsLoading) return { state: 'pending' };
-  if (input.orgsError) return { state: 'error', source: 'orgs' };
-
-  if (input.activeScope === 'unset' && input.orgsCount > 0 && input.activeOrgId === null) {
-    return input.autoSelectError ? { state: 'error', source: 'auto-select' } : { state: 'pending' };
-  }
+  const settle = scopeSettleState(input);
+  if (settle.state !== 'settled') return settle;
 
   const permissions = input.permissions;
   if (permissions.isError) return { state: 'error', source: 'permissions' };

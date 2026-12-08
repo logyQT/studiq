@@ -16,6 +16,7 @@ import {
   type PermissionMap,
   resolveDashboardArea,
   resolveLandingArea,
+  scopeSettleState,
   shouldAutoSelectFirstOrg,
 } from '@/lib/dashboard-home';
 
@@ -255,6 +256,71 @@ describe('areaLinks', () => {
 
   it('keeps the fixed order /manage, /edu, /app', () => {
     expect(areaLinks(dual, '/app')).toEqual(['/manage', '/edu']);
+  });
+});
+
+/**
+ * The scope gate answers one question before `/app` content reads: is the active
+ * scope known? A chosen personal scope and a membership-less caller are real
+ * answers, so the gate must not key on `activeOrgId === null` alone — that would
+ * block personal content forever. Only the `unset` window with memberships waits,
+ * and a failed auto-selection turns it into a retry instead of a strand (#1710).
+ */
+describe('scopeSettleState', () => {
+  const orgId = '11111111-1111-4111-8111-111111111111';
+  const base = {
+    orgsLoading: false,
+    orgsError: false,
+    orgsCount: 1,
+    activeOrgId: orgId,
+    activeScope: 'org' as const,
+    autoSelectError: false,
+  };
+
+  it('waits while the membership list loads', () => {
+    expect(scopeSettleState({ ...base, orgsLoading: true })).toEqual({ state: 'pending' });
+  });
+
+  it('offers the membership retry when the membership list failed', () => {
+    expect(scopeSettleState({ ...base, orgsError: true })).toEqual({
+      state: 'error',
+      source: 'orgs',
+    });
+  });
+
+  it('waits in the unset window with memberships and no active org yet', () => {
+    expect(scopeSettleState({ ...base, activeOrgId: null, activeScope: 'unset' })).toEqual({
+      state: 'pending',
+    });
+  });
+
+  it('offers the auto-selection retry when that switch failed', () => {
+    expect(
+      scopeSettleState({
+        ...base,
+        activeOrgId: null,
+        activeScope: 'unset',
+        autoSelectError: true,
+      }),
+    ).toEqual({ state: 'error', source: 'auto-select' });
+  });
+
+  it('settles a chosen personal scope instead of waiting', () => {
+    expect(scopeSettleState({ ...base, activeOrgId: null, activeScope: 'personal' })).toEqual({
+      state: 'settled',
+    });
+  });
+
+  it('settles an active org', () => {
+    expect(scopeSettleState(base)).toEqual({ state: 'settled' });
+  });
+
+  it('settles a caller with no memberships, so nothing waits forever', () => {
+    // The server keeps a membership-less caller `unset` by contract; gating on
+    // that literal would hide `/app` from them permanently.
+    expect(
+      scopeSettleState({ ...base, orgsCount: 0, activeOrgId: null, activeScope: 'unset' }),
+    ).toEqual({ state: 'settled' });
   });
 });
 

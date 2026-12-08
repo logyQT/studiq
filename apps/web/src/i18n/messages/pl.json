@@ -601,6 +601,11 @@
     "load_error_desc": "Nie udało się odczytać Twojego członkostwa lub uprawnień w tym obszarze.",
     "retry": "Spróbuj ponownie"
   },
+  "ScopeGate": {
+    "load_error": "Nie udało się wczytać Twojej przestrzeni",
+    "load_error_desc": "Nie udało się odczytać listy organizacji, więc ta strona nie może się jeszcze wczytać.",
+    "retry": "Spróbuj ponownie"
+  },
   "AppJoinPage": {
     "title": "Dołącz do klasy",
     "description": "Wpisz kod zaproszenia lub wklej link zaproszenia, aby dołączyć do klasy",

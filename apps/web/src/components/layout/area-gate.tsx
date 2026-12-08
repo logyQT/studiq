@@ -1,10 +1,11 @@
 'use client';
 
 import { Button, Card, CardContent, Skeleton } from '@studiq/ui';
-import { AlertCircle, ShieldAlert } from 'lucide-react';
+import { ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { EmptyState } from '@/components/shared/empty-state';
+import { GateError } from '@/components/layout/gate-error';
 import { useOrgs } from '@/hooks/use-orgs';
 import { usePermissions } from '@/hooks/use-permissions';
 import { type DashboardArea, areaGateState } from '@/lib/dashboard-home';
@@ -81,19 +82,7 @@ export function AreaGate({ area, children }: { area: GatedArea; children: React.
             }
           : retryAutoSelect;
 
-    return (
-      <Card data-slot="area-gate-error">
-        <CardContent className="p-0">
-          <EmptyState
-            icon={AlertCircle}
-            role="alert"
-            title={t('load_error')}
-            description={t('load_error_desc')}
-            action={<Button onClick={retry}>{t('retry')}</Button>}
-          />
-        </CardContent>
-      </Card>
-    );
+    return <GateError slot="area-gate-error" namespace="AreaGate" onRetry={retry} />;
   }
 
   if (decision.state === 'pending') {

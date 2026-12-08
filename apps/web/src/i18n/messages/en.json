@@ -619,6 +619,11 @@
     "load_error_desc": "Your membership or permissions for this area could not be read.",
     "retry": "Try again"
   },
+  "ScopeGate": {
+    "load_error": "Could not load your workspace",
+    "load_error_desc": "Your organization list could not be read, so this page cannot load yet.",
+    "retry": "Try again"
+  },
   "AppJoinPage": {
     "title": "Join a Classroom",
     "description": "Enter your invite code or paste the invitation link to join a classroom",
