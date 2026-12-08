@@ -1,8 +1,8 @@
 # Fake inference server for the AI suite
 
-**Status:** implemented — phases 0 and 1 (engine, 17 fixtures, STU-47, STU-48 and STU-49, the `ai-suite`
-job). Phase 2 and the open items at the end remain. Where the build differs from the first draft
-of this brief, the text below says what shipped.
+**Status:** implemented — phases 0 and 1 (engine, 20 fixtures, STU-47, STU-48, STU-49 and
+EDU-DECK-05, the `ai-suite` job). Phase 2 and the open items at the end remain. Where the build
+differs from the first draft of this brief, the text below says what shipped.
 
 **Why:** the AI QA cases are parked (#926) because the suite must never call a real model in
 the merge gate. A replay server that speaks the OpenAI chat-completions wire format lets the
@@ -267,7 +267,7 @@ client as `#test/qa/AI/fake-llm`.
 |                  |                                                                                                                                                                                                                                               |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Fixtures         | `scripts/fake-llm/cases/<CASE>.<slug>.json`, loaded at boot (`--fixtures <dir>` overrides)                                                                                                                                                    |
-| Specs            | `__tests__/qa/AI/{STU-47,STU-48,STU-49}.spec.ts` and the client `__tests__/qa/AI/fake-llm.ts` (`#test/qa/AI/fake-llm`)                                                                                                                        |
+| Specs            | `__tests__/qa/AI/{STU-47,STU-48,STU-49,EDU-DECK-05}.spec.ts` and the client `__tests__/qa/AI/fake-llm.ts` (`#test/qa/AI/fake-llm`)                                                                                                            |
 | Reset            | `POST /__admin/reset` in `beforeEach` — fixtures must be stateless across retries                                                                                                                                                             |
 | CI               | dedicated **`ai-suite`** job, not a QA shard: its app process needs `LLM_BASE_URL`                                                                                                                                                            |
 | Job env          | exported to `$GITHUB_ENV` like the other legs — there is no `apps/web/.env` any more; root `.env.local` is local-only                                                                                                                         |
@@ -277,7 +277,7 @@ client as `#test/qa/AI/fake-llm`.
 | Order            | `/healthz` check **before** the app starts — otherwise the app retries 3× per call and fails with a generic message                                                                                                                           |
 | Workers          | **one** — `reset` and the journal are global to the server (the first draft said `QA_WORKERS=2`)                                                                                                                                              |
 | Seeding          | `bun scripts/qa-tenant.ts --all --areas AI --run ci<run id>`: the area is the directory, each spec gets its tenant and one per retry                                                                                                          |
-| Tenant           | `content` profile on the `hub` plan (`__tests__/qa/profiles/STU-47.json`, `STU-48.json`, `STU-49.json`): a finite 200 000-token daily budget, so the counter can be asserted                                                                  |
+| Tenant           | `content` profile on the `hub` plan (`__tests__/qa/profiles/STU-47.json`, `STU-48.json`, `STU-49.json`, `EDU-DECK-05.json`): a finite 200 000-token daily budget, so the counter can be asserted                                              |
 | Router           | `scope.ai_suite` is true for the AI files, the code the chat is made of, `package.json`/lockfile/workflow, and every nightly or dispatch run. The AI files alone never start a `qa-suite` shard (an unknown area used to mean "run all four") |
 | Outside the gate | **not built:** nightly, `continue-on-error`, key-gated real-provider smoke asserting the happy path only                                                                                                                                      |
 
@@ -324,20 +324,22 @@ Delivered:
 ```
 scripts/fake-llm/     server, engine, stream, journal,         ≈ 980 LOC
                       fixtures (loader + validator), types
-                      cases/*.json                             17 fixtures
-__tests__/qa/AI/      STU-47.spec.ts (2 tests),                360 LOC, 11 tests
-                      STU-48.spec.ts (9 tests), fake-llm.ts
+                      cases/*.json                             20 fixtures
+__tests__/qa/AI/      STU-47.spec.ts (2 tests),                4 specs, 22 tests
+                      STU-48.spec.ts (13 tests),
+                      STU-49.spec.ts (5 tests),
+                      EDU-DECK-05.spec.ts (2 tests), fake-llm.ts
 __tests__/unit/qa/    purity, engine, fixture validation,      ≈ 890 LOC, 66 tests
                       app model client on ai@7
 package.json          "mock:llm": "bun scripts/fake-llm/server.ts"
 .github/workflows/    ai-suite job + the `scope.ai_suite` router output
 ```
 
-**Phase 0 and 1: done.** Engine, matcher, ordered turns, `maxTurns`, seven faults, journal, 12
-fixtures, two specs, CI job, router.
+**Phase 0 and 1: done.** Engine, matcher, ordered turns, `maxTurns`, seven faults, journal, 20
+fixtures, four specs, CI job, router.
 
 **Phase 2 (open):** `hangAfter`, the `PUT /__admin/scenarios/:key` control API, a nested-failure
-fixture, `EDU-DECK-05`, the nightly real-provider smoke, and turning the findings in §4 into
+fixture, the nightly real-provider smoke, and turning the findings in §4 into
 issues.
 
 ## 10. Open items
@@ -351,7 +353,7 @@ issues.
    still answers; the route warns once per step and meters 0.
 3. **Where the engine lives long-term** — it shipped in `scripts/fake-llm/`, with its client in
    `__tests__/qa/AI/`; the first draft said `qa/`, which is the markdown case corpus.
-4. **Parallelism** — one worker is enough for 11 tests. If the suite grows, scope `reset` and the
+4. **Parallelism** — one worker is enough for 22 tests. If the suite grows, scope `reset` and the
    journal by case (`?case=STU-48`) instead of raising the worker count.
 5. **The new AI epics** (#658-#661 and their parts #1147-#1157) each add a fixture and a spec;
    none needs an engine change unless it needs a fault this list does not have.

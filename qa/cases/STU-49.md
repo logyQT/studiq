@@ -11,6 +11,17 @@
 
 AI włączone; plik PDF z tekstem.
 
+## Seed (QA-suite)
+
+- Runs in the `ai-suite` job (`__tests__/qa/AI/STU-49.spec.ts`) against the fake
+  inference server (`bun run mock:llm`); the upload route is the real one.
+- Tenant: `bun scripts/qa-tenant.ts STU-49 --fresh` (`content` on the `hub` plan with
+  `personalPlan: "plus"`, so the student's personal Plus plan carries `ai.chat`). The
+  spec signs in as the tenant's `users.student`.
+- The model's answers are the fixture
+  `scripts/fake-llm/cases/STU-49.material-flashcards.json`. The spec writes the
+  attached file itself, so the tenant seeds no document.
+
 ## Reconciliation (QA-suite, 2026-11-30)
 
 The case describes a dedicated generator page („Generuj z AI”, „Przetwarzanie części X z Y”, „Zapisz Talię”)
@@ -42,8 +53,8 @@ inference server and the **real** upload route), profile `__tests__/qa/profiles/
 
 The cases below keep the original wording. Alongside, `__tests__/e2e/ai-chat-material.spec.ts` (picker,
 wire, refusals with a stubbed route) and `__tests__/integration/ai-material-upload.test.ts` (the route: 413,
-422 per reason, a spoofed `Content-Type`, the entitlement) cover the pieces. The spec could not be run on the
-author's machine (the AI suite needs the built app); CI is its first run.
+422 per reason, a spoofed `Content-Type`, the entitlement) cover the pieces. The walk and mutation record
+lives in the spec docblock, not here.
 
 ## Steps
 
