@@ -103,3 +103,14 @@ bun scripts/qa-tenant.ts PUB-08 --fresh
   zapisana w danych przypadku, nie ukryta w asercji.
 - Gdyby panel przestał się renderować, przypadek nadal czerwienieje: asercje nagłówków i
   linków idą po statusie, nie zamiast niego.
+
+## Notatka 2026-12-08 — status HTTP panelu studenta (#1710)
+
+- Od #1710 layout `/app` renderuje `ScopeGate`, który czeka na rozstrzygnięcie aktywnego
+  zakresu po stronie klienta (ta sama zasada co `AreaGate` w `/edu` i `/manage`). Nieznana
+  podstrona w panelu studenta jest więc wysyłana z **HTTP 200**, a nie 404: powłoka i jej
+  status są wysyłane, zanim bramka zna zakres, a panel 404 pojawia się po hydratacji.
+  Wszystkie trzy panele zachowują się teraz tak samo.
+- Pozostałe asercje przypadku się nie zmieniają: treść panelu 404, linki odzyskiwania i
+  sidebar są nadal sprawdzane po zejściu placeholdera bramki. Prawdziwy 404 w bramkowanych
+  obszarach nadal wymaga statycznego inwentarza tras w proxy (ADR-0015 faza 7).
