@@ -79,6 +79,7 @@
     "more_actions_for": "Więcej akcji: {name}",
     "more_actions_flashcard": "Więcej akcji fiszki",
     "more_actions_deck": "Więcej akcji talii",
+    "more_actions_question": "Więcej akcji pytania",
     "edit_group": "Edytuj grupę {name}",
     "delete_group": "Usuń grupę {name}",
     "open_group": "Otwórz grupę {name}",
@@ -2971,9 +2972,10 @@
     "previous_page": "Poprzednia strona",
     "next_page": "Następna strona",
     "no_results_subject": "pytań",
-    "create_flashcard_title": "Utwórz fiszkę z tego pytania",
-    "duplicate_title": "Duplikuj",
-    "study_title": "Ucz się z tego pytania"
+    "menu_study": "Ucz się",
+    "menu_create_flashcard": "Utwórz fiszkę",
+    "menu_duplicate": "Duplikuj",
+    "menu_report": "Zgłoś nieprawidłowość"
   },
   "HeldNotice": {
     "held_notice_until": "{count, plural, one {# pytanie jest zarezerwowane} few {# pytania są zarezerwowane} other {# pytań jest zarezerwowanych}} na Twoją kartkówkę do {date}.",

@@ -155,6 +155,15 @@ function submitButton(page: Page): Locator {
   return dialog(page).locator('[data-slot="dialog-footer"] button:last-child');
 }
 
+/** One row's actions live behind its single menu (#1800). */
+const ROW_MENU = 'Więcej akcji pytania';
+
+/** The row menu's item, chosen by its visible label. */
+async function chooseRowAction(page: Page, row: Locator, label: string): Promise<void> {
+  await row.getByRole('button', { name: ROW_MENU, exact: true }).click();
+  await page.getByRole('menuitem', { name: label, exact: true }).click();
+}
+
 /** The question's row in the table, matched by its exact content cell. */
 function questionRow(page: Page, content: string): Locator {
   return page
@@ -289,7 +298,7 @@ test.describe('@case:STU-33 @area:STU @prio:P2 edit and delete a question and it
     const row = questionRow(page, SEED.edited.content);
     await expect(row, 'the question to edit is in the table').toBeVisible();
     await expect(row.locator('td').nth(3), 'it starts with two answers').toHaveText('2');
-    await row.getByRole('button', { name: COPY.edit, exact: true }).click();
+    await chooseRowAction(page, row, COPY.edit);
 
     const editForm = dialog(page);
     await expect(editForm.getByRole('heading', { name: COPY.editQuestionTitle })).toBeVisible();
@@ -337,7 +346,7 @@ test.describe('@case:STU-33 @area:STU @prio:P2 edit and delete a question and it
     );
 
     // --- Step 2: delete the question ---------------------------------------
-    await editedRow.getByRole('button', { name: COPY.delete, exact: true }).click();
+    await chooseRowAction(page, editedRow, COPY.delete);
     const questionDelete = dialog(page);
     await expect(
       questionDelete.getByRole('heading', { name: COPY.deleteQuestionTitle }),

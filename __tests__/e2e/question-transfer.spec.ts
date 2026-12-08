@@ -306,7 +306,10 @@ function questionRow(page: Page, content: string) {
 }
 
 async function openQuestionEditor(page: Page, content: string) {
-  await questionRow(page, content).getByRole('button', { name: editItem }).click();
+  await questionRow(page, content)
+    .getByRole('button', { name: t('A11y.more_actions_question') })
+    .click();
+  await page.getByRole('menuitem', { name: editItem }).click();
 
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: t('QuestionForm.edit_title') })).toBeVisible();

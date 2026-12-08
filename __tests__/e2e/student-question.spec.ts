@@ -48,19 +48,27 @@ test.describe('Student Question Flow', () => {
     await expect(page.getByText(t('QuestionForm.created'))).toBeVisible();
     await expect(page.locator('tbody').getByText(questionContent).first()).toBeVisible();
 
-    // Own questions expose authoring actions *in addition* to the report action
-    await expect(page.getByTitle(t('Common.common_edit')).first()).toBeVisible();
-    await expect(page.getByTitle(t('Common.common_delete')).first()).toBeVisible();
-    await expect(page.getByTitle(t('QuestionReports.report_button_title')).first()).toBeVisible();
+    // Own questions expose the authoring items *in addition* to the report item, all
+    // in the row's one action menu.
+    await page
+      .getByRole('button', { name: t('A11y.more_actions_question') })
+      .first()
+      .click();
+    await expect(page.getByRole('menuitem', { name: t('Common.common_edit') })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: t('Common.common_delete') })).toBeVisible();
+    await expect(
+      page.getByRole('menuitem', { name: t('QuestionBankDetail.menu_report') }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
 
     // Edit. The row is re-rendered by the refetch that follows creation, and a
     // click issued in that window can be swallowed; retry until the dialog opens.
+    // The retry stays on the row that holds `questionContent`, so a reorder cannot
+    // make it edit another question.
+    const questionRow = page.locator('tbody tr').filter({ hasText: questionContent });
     await expect(async () => {
-      await page
-        .locator('tbody tr', { hasText: questionContent })
-        .first()
-        .getByTitle(t('Common.common_edit'))
-        .click();
+      await questionRow.getByRole('button', { name: t('A11y.more_actions_question') }).click();
+      await page.getByRole('menuitem', { name: t('Common.common_edit') }).click();
       await expect(
         formDialog.getByRole('heading', { name: t('QuestionForm.edit_title') }),
       ).toBeVisible({ timeout: 1_000 });
@@ -71,7 +79,11 @@ test.describe('Student Question Flow', () => {
     await expect(page.locator('tbody').getByText(updatedContent).first()).toBeVisible();
 
     // Delete
-    await page.getByTitle(t('Common.common_delete')).first().click();
+    await page
+      .getByRole('button', { name: t('A11y.more_actions_question') })
+      .first()
+      .click();
+    await page.getByRole('menuitem', { name: t('Common.common_delete') }).click();
     const deleteDialog = page.getByRole('dialog');
     await expect(deleteDialog.getByText(t('QuestionBankDetail.delete_title'))).toBeVisible();
     await deleteDialog.getByRole('button', { name: t('Common.common_delete') }).click();

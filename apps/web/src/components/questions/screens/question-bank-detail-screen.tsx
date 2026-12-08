@@ -11,6 +11,7 @@ import { type useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { CreateFromQuestionDialog } from '@/components/flashcards/dialogs/create-from-question-dialog';
+import { ReportQuestionDialog } from '@/components/question-reports/report-question-dialog';
 import { QuestionFormDialog } from '@/components/questions/shared/question-form-dialog';
 import { QuestionTable } from '@/components/questions/shared/question-table';
 import { QuestionBankTransfer } from '@/components/questions/shared/question-transfer';
@@ -66,6 +67,7 @@ export function QuestionBankDetailScreen({
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [flashcardSourceQuestion, setFlashcardSourceQuestion] = useState<Question | null>(null);
   const [studyQuestion, setStudyQuestion] = useState<Question | null>(null);
+  const [reportQuestionId, setReportQuestionId] = useState<string | null>(null);
   const [duplicating, setDuplicating] = useState(false);
 
   const {
@@ -367,9 +369,19 @@ export function QuestionBankDetailScreen({
         emptyText={access.readOnly ? t('no_questions_read_only') : undefined}
         isError={questionsError}
         onRetry={() => refetchQuestions()}
-        showReportButton={basePath.startsWith('/app')}
+        onReport={basePath.startsWith('/app') ? (q) => setReportQuestionId(q.id) : undefined}
         t={t}
       />
+
+      {reportQuestionId && (
+        <ReportQuestionDialog
+          questionId={reportQuestionId}
+          open
+          onOpenChange={(open) => {
+            if (!open) setReportQuestionId(null);
+          }}
+        />
+      )}
 
       <CreateFromQuestionDialog
         question={flashcardSourceQuestion}
