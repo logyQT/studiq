@@ -3,7 +3,7 @@
 import type { ActiveScope } from '@studiq/authz';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { apiPost } from '@/lib/api';
 import {
@@ -12,6 +12,16 @@ import {
   shouldAutoSelectFirstOrg,
 } from '@/lib/dashboard-home';
 import { resolveNeedsOnboarding } from '@/lib/onboarding';
+import {
+  claimAutoSelect,
+  failAutoSelect,
+  readAutoSelectStatus,
+  resetAutoSelect,
+  retryAutoSelect as rearmAutoSelect,
+  settleAutoSelect,
+  subscribeAutoSelect,
+  syncAutoSelectUser,
+} from '@/lib/org-auto-select';
 import { fetchOrgs, type OrgsPayload, withActiveOrg } from '@/lib/orgs';
 import { fetchPermissions } from '@/lib/permissions';
 import { invalidateAuthority, invalidateScopeContent } from '@/lib/query-cache';
@@ -27,12 +37,26 @@ interface SwitchOrgAnswer {
   orgId: string | null;
 }
 
+/**
+ * The server render has no attempt: the effect that starts one never runs there.
+ */
+function serverAutoSelectStatus() {
+  return 'idle' as const;
+}
+
 export function useOrgs() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const router = useRouter();
-  const hasAutoSelected = useRef(false);
-  const [autoSelectError, setAutoSelectError] = useState(false);
+  const userId = user?.id ?? null;
+  // The first-org selection is one action per user, not per observer: every
+  // mounted instance reads the same record, and only one of them may post the
+  // switch (#1850).
+  const autoSelectStatus = useSyncExternalStore(
+    subscribeAutoSelect,
+    () => readAutoSelectStatus(userId),
+    serverAutoSelectStatus,
+  );
 
   const { data, isLoading, isPending, isFetching, isError, refetch } = useQuery<OrgsPayload>({
     queryKey: ['orgs'],
@@ -54,7 +78,14 @@ export function useOrgs() {
       const postedOrgId = 'orgId' in variables ? variables.orgId : null;
       const scope = answer.scope;
       const orgId = scope === 'personal' ? null : (answer.orgId ?? postedOrgId);
-      setAutoSelectError(false);
+      // A chosen personal scope is a destination, not an attempt: re-arm the
+      // record so a later `unset` scope selects an org again. Any other success
+      // is the selection made — the guard must not post it a second time. A
+      // logout during the request leaves no user to record against.
+      if (userId) {
+        if (scope === 'personal') resetAutoSelect(userId);
+        else settleAutoSelect(userId);
+      }
       // The active scope is server state (the `active_org_id` / `active_scope`
       // cookies) that has just changed. Flip the cached flag and scope immediately
       // so scope-keyed queries re-resolve on this tick instead of waiting for the
@@ -126,11 +157,10 @@ export function useOrgs() {
       // A user-initiated switch reports its own failure at the call site; only
       // the implicit first-org selection is otherwise silent, and it must not
       // stay latched: the switch already ran, so a refetch can never retry it.
-      // Clearing the latch lets the gate's retry run the same effect again,
-      // while `autoSelectError` keeps that effect from looping on its own.
+      // Recording the failure here reaches every instance, so the gate that
+      // offers the retry renders it wherever the caller lands.
       if (variables.navigate) return;
-      hasAutoSelected.current = false;
-      setAutoSelectError(true);
+      if (userId) failAutoSelect(userId);
     },
   });
 
@@ -146,21 +176,30 @@ export function useOrgs() {
 
   const firstOrg = orgs[0];
 
+  // A shared record cannot follow a user change by itself: logout and a new
+  // identity have to reset it, or the next session inherits this one's answer.
   useEffect(() => {
-    if (needsOnboarding || !firstOrg) return;
+    syncAutoSelectUser(userId);
+  }, [userId]);
+
+  useEffect(() => {
+    if (needsOnboarding || !firstOrg || !userId) return;
     if (
       !shouldAutoSelectFirstOrg({
         activeScope,
         orgsCount: orgs.length,
         activeOrgId: activeOrg?.id ?? null,
         orgsLoading: isLoading,
-        autoSelectError,
-        attempted: hasAutoSelected.current,
+        autoSelectError: autoSelectStatus === 'failed',
+        attempted: autoSelectStatus !== 'idle',
       })
     ) {
       return;
     }
-    hasAutoSelected.current = true;
+    // The render snapshot cannot see a sibling instance's claim in the same
+    // commit; the claim is the single flight. A loser returns without posting
+    // and reads the shared status on its next render.
+    if (!claimAutoSelect(userId)) return;
     // No `navigate`: right after login this runs while the user is being
     // routed to the `?next=` deep link, and a dashboard push would win (#458).
     switchOrgMutation.mutate({ orgId: firstOrg.id });
@@ -171,16 +210,16 @@ export function useOrgs() {
     orgs.length,
     activeOrg?.id,
     isLoading,
-    autoSelectError,
+    autoSelectStatus,
+    userId,
     switchOrgMutation,
   ]);
 
   // Re-arm the one-shot selection for an explicit retry. The effect above owns
-  // the request, so this only clears the two guards and lets it run; a second
+  // the request, so this only reopens the record and lets it run; a second
   // failure lands back in `onError`, never in a loop.
   const retryAutoSelect = () => {
-    hasAutoSelected.current = false;
-    setAutoSelectError(false);
+    if (userId) rearmAutoSelect(userId);
   };
 
   return {
@@ -211,7 +250,7 @@ export function useOrgs() {
      * `null`, so the permission map describes the personal layer; a surface that
      * decides from it must retry the switch, not treat the absence as a denial.
      */
-    autoSelectError,
+    autoSelectError: autoSelectStatus === 'failed',
     retryAutoSelect,
   };
 }

@@ -1,0 +1,142 @@
+import { readFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  claimAutoSelect,
+  failAutoSelect,
+  readAutoSelectStatus,
+  resetAutoSelect,
+  retryAutoSelect,
+  settleAutoSelect,
+  subscribeAutoSelect,
+  syncAutoSelectUser,
+} from '@/lib/org-auto-select';
+
+// #1850: every mounted `useOrgs` instance kept its own `hasAutoSelected` latch,
+// so all 43 call sites posted the same first-org switch on a cold load. The
+// single flight now lives in the module, keyed by the user. These tests play the
+// part of several mounted instances: each `claimAutoSelect` call is one instance
+// whose effect just ran.
+
+const USER = 'user-1';
+
+beforeEach(() => {
+  syncAutoSelectUser(null);
+});
+
+describe('one auto-selection for every mounted instance (#1850)', () => {
+  it('lets one instance post the switch and refuses the others', () => {
+    const claims = ['first', 'second', 'third'].map(() => claimAutoSelect(USER));
+
+    expect(claims).toEqual([true, false, false]);
+  });
+
+  it('keeps a late instance from re-arming an attempt that is in flight', () => {
+    expect(claimAutoSelect(USER)).toBe(true);
+
+    // Instance 20 mounts after the first one claimed the attempt: its mount
+    // effect re-points the record at the same user, which must be a no-op.
+    syncAutoSelectUser(USER);
+
+    expect(claimAutoSelect(USER)).toBe(false);
+  });
+
+  it('does not re-arm when the auto-select effect runs again', () => {
+    claimAutoSelect(USER);
+    settleAutoSelect(USER);
+
+    // A dependency change re-runs the effect in every instance.
+    expect(claimAutoSelect(USER)).toBe(false);
+    expect(claimAutoSelect(USER)).toBe(false);
+  });
+
+  it('reports the settled attempt until the record is reset', () => {
+    claimAutoSelect(USER);
+    expect(readAutoSelectStatus(USER)).toBe('in-flight');
+
+    settleAutoSelect(USER);
+    expect(readAutoSelectStatus(USER)).toBe('settled');
+  });
+});
+
+describe('the shared record resets where a new attempt is due', () => {
+  it('re-arms a failed attempt for the retry, and the retry posts once', () => {
+    claimAutoSelect(USER);
+    failAutoSelect(USER);
+
+    expect(readAutoSelectStatus(USER)).toBe('failed');
+    // The failed attempt stays closed: the gate reads the retry, not a refetch.
+    expect(claimAutoSelect(USER)).toBe(false);
+
+    retryAutoSelect(USER);
+    expect(claimAutoSelect(USER)).toBe(true);
+    expect(claimAutoSelect(USER)).toBe(false);
+  });
+
+  it('resets on logout, so the next session selects an org again', () => {
+    claimAutoSelect(USER);
+    settleAutoSelect(USER);
+
+    syncAutoSelectUser(null);
+
+    expect(readAutoSelectStatus(USER)).toBe('idle');
+    syncAutoSelectUser(USER);
+    expect(claimAutoSelect(USER)).toBe(true);
+  });
+
+  it('keys the record on the user, so a second account selects its own org', () => {
+    claimAutoSelect(USER);
+    settleAutoSelect(USER);
+
+    syncAutoSelectUser('user-2');
+
+    expect(readAutoSelectStatus(USER)).toBe('idle');
+    expect(claimAutoSelect('user-2')).toBe(true);
+  });
+
+  it('re-arms after the caller chooses the personal scope', () => {
+    claimAutoSelect(USER);
+    settleAutoSelect(USER);
+
+    resetAutoSelect(USER);
+
+    expect(claimAutoSelect(USER)).toBe(true);
+  });
+
+  it('ignores a settle or a failure that belongs to another user', () => {
+    claimAutoSelect(USER);
+
+    failAutoSelect('user-2');
+    settleAutoSelect('user-2');
+
+    expect(readAutoSelectStatus(USER)).toBe('in-flight');
+  });
+});
+
+describe('the store drives the render', () => {
+  it('notifies a subscriber on every transition and stops after unsubscribe', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeAutoSelect(listener);
+
+    claimAutoSelect(USER);
+    settleAutoSelect(USER);
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    unsubscribe();
+    syncAutoSelectUser(null);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the hook runs the selection through the shared record (#1850)', () => {
+  const hook = readFileSync('apps/web/src/hooks/use-orgs.ts', 'utf8');
+
+  it('claims the attempt instead of keeping a latch per instance', () => {
+    expect(hook).toContain('claimAutoSelect(userId)');
+    expect(hook).not.toContain('hasAutoSelected');
+  });
+
+  it('reads the status from the record, so a failure reaches every instance', () => {
+    expect(hook).toContain('readAutoSelectStatus(userId)');
+    expect(hook).toContain("autoSelectError: autoSelectStatus === 'failed'");
+  });
+});
