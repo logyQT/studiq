@@ -11,6 +11,8 @@ import {
   BulkInviteSchema,
   CreateInviteSchema,
   InvitationListQuerySchema,
+  RenewInviteSchema,
+  RenewInvitesSchema,
   UpdateInviteSchema,
 } from '@studiq/server/models/invitation.model';
 import {
@@ -131,6 +133,38 @@ export class InvitationController {
     }
 
     return controllerResponse.success({ success: true });
+  }
+
+  /** One invitation: the reason of a skip is the error of the request. */
+  async renew(ctx: RequestContext, id: string, body: unknown): Promise<ControllerResponse> {
+    await requirePermission(ctx, Permission.ORG_INVITATION_MANAGE);
+
+    const parsed = RenewInviteSchema.safeParse(body);
+    if (!parsed.success) {
+      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
+    }
+
+    const result = await this.service.renewInvitations(ctx, [id], parsed.data.locale);
+    if (isFailure(result)) return controllerResponse.error(result.error);
+
+    const [skipped] = result.data.skipped;
+    if (skipped) return controllerResponse.error(skipped.reason);
+
+    return controllerResponse.success(result.data);
+  }
+
+  async renewBulk(ctx: RequestContext, body: unknown): Promise<ControllerResponse> {
+    await requirePermission(ctx, Permission.ORG_INVITATION_MANAGE);
+
+    const parsed = RenewInvitesSchema.safeParse(body);
+    if (!parsed.success) {
+      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
+    }
+
+    const result = await this.service.renewInvitations(ctx, parsed.data.ids, parsed.data.locale);
+    if (isFailure(result)) return controllerResponse.error(result.error);
+
+    return controllerResponse.success(result.data);
   }
 
   async createBulk(ctx: RequestContext, body: unknown): Promise<ControllerResponse> {

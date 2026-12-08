@@ -279,3 +279,98 @@ describe('InvitationService e-mail delivery', () => {
     );
   });
 });
+
+const pendingRow = (id: string, accepted = false) => ({
+  id,
+  email: `${id}@studiq.test`,
+  token: TOKEN,
+  is_accepted: accepted,
+  inviter_id: 'manager-1',
+  group_id: null,
+  target_org_role_id: 'role-1',
+});
+
+const expiresAtOf = (send: Mock<Mailer['sendInvitation']>) =>
+  firstCall(send)[0].expiresAt.toISOString();
+
+/** `renewable` is what the conditional update of each authorized row returns, in order. */
+function renewalSetup(rows: ReturnType<typeof pendingRow>[], renewable: string[][]) {
+  vi.clearAllMocks();
+  vi.stubEnv('NEXT_PUBLIC_SITE_URL', SITE);
+  const writes = renewable.map((ids) => {
+    const write = qb(ids.map((id) => ({ id })));
+    return Object.assign(write, { update: vi.fn(() => write), lt: vi.fn(() => write) });
+  });
+  const from = vi.fn().mockReturnValueOnce(qb(rows));
+  for (const write of writes) from.mockReturnValueOnce(write);
+  const admin = {
+    rpc: vi.fn().mockResolvedValue({ data: true, error: null }),
+    from: vi.fn(() => qb(null)),
+  };
+  const sendInvitation = vi.fn<Mailer['sendInvitation']>().mockResolvedValue(undefined);
+  const service = new InvitationService(
+    () => Promise.resolve(asSupabaseClient({ from })),
+    () => asSupabaseClient(admin),
+    () => ({ sendInvitation }),
+  );
+  const ctx = { ...ctxFor('org-renew'), orgRoleId: 'role-admin' };
+  return { service, ctx, writes, sendInvitation, admin };
+}
+
+describe('InvitationService.renewInvitations (#1322)', () => {
+  it('extends only the expiry and mails the link of the same token', async () => {
+    const { service, ctx, writes, sendInvitation } = renewalSetup([pendingRow('a')], [['a']]);
+
+    const result = await service.renewInvitations(ctx, ['a'], 'en');
+
+    expect(writes[0]!.update.mock.calls).toEqual([[{ expires_at: expiresAtOf(sendInvitation) }]]);
+    const mail = firstCall(sendInvitation)[0];
+    expect(mail.joinUrl).toBe(`${SITE}/join?token=${TOKEN}`);
+    const days = (mail.expiresAt.getTime() - Date.now()) / 86_400_000;
+    expect(days).toBeCloseTo(7, 2);
+    expect(result).toEqual({
+      success: true,
+      data: { renewed: [{ id: 'a', expiresAt: mail.expiresAt.toISOString() }], skipped: [] },
+    });
+  });
+
+  it('splits a batch into renewed and skipped rows with their reasons', async () => {
+    const { service, ctx, sendInvitation } = renewalSetup(
+      [pendingRow('fresh'), pendingRow('used', true), pendingRow('old')],
+      [[], ['old']],
+    );
+
+    const result = await service.renewInvitations(ctx, ['fresh', 'used', 'foreign', 'old']);
+
+    expect(result).toMatchObject({
+      success: true,
+      data: {
+        renewed: [{ id: 'old' }],
+        skipped: [
+          { id: 'fresh', reason: 'CONFLICT' },
+          { id: 'used', reason: 'FORBIDDEN' },
+          { id: 'foreign', reason: 'NOT_FOUND' },
+        ],
+      },
+    });
+    expect(sendInvitation).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not renew an invitation whose inviter lost the authority', async () => {
+    const { service, ctx, admin } = renewalSetup([pendingRow('a')], []);
+    admin.rpc.mockResolvedValue({ data: false, error: null });
+
+    const result = await service.renewInvitations(ctx, ['a']);
+
+    expect(result).toMatchObject({ data: { skipped: [{ id: 'a', reason: 'FORBIDDEN' }] } });
+  });
+
+  it('keeps the renewal when the mail fails', async () => {
+    const { service, ctx, sendInvitation } = renewalSetup([pendingRow('a')], [['a']]);
+    sendInvitation.mockRejectedValueOnce(new Error('down'));
+
+    const result = await service.renewInvitations(ctx, ['a']);
+
+    expect(result).toMatchObject({ data: { renewed: [{ id: 'a' }], skipped: [] } });
+  });
+});

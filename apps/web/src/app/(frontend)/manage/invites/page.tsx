@@ -35,6 +35,7 @@ import { Copy, Mail, Plus, X } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
+import { useRenewInvitations } from '@/hooks/use-renew-invitations';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
 import { formatDate } from '@/lib/datetime';
@@ -93,6 +94,7 @@ interface Invitation {
 
 export default function InvitationsPage() {
   const t = useTranslations('ManageInvitationsPage');
+  const tRenew = useTranslations('InvitationRenewal');
   const locale = useLocale();
   const [orgRoles, setOrgRoles] = useState<OrgRole[]>([]);
   const [invites, setInvites] = useState<InviteRow[]>([{ email: '', orgRoleId: '' }]);
@@ -232,11 +234,18 @@ export default function InvitationsPage() {
     if (inv.isAccepted) return { label: t('status_accepted'), variant: 'default' };
     if (new Date(inv.expiresAt) < new Date())
       return { label: t('status_expired'), variant: 'destructive' };
-    return { label: t('status_pending'), variant: 'secondary' };
+    return {
+      label: tRenew('pending_until', { date: formatDate(inv.expiresAt, locale) }),
+      variant: 'secondary',
+    };
   }
 
   const filteredInvitations = invitations.filter((inv) =>
     inv.email.toLowerCase().includes(searchQuery.toLowerCase()),
+  );
+  const renewal = useRenewInvitations(
+    filteredInvitations.filter((inv) => !inv.isAccepted).map((inv) => inv.id),
+    fetchInvitations,
   );
   const emptyView = resolveListEmptyView({
     visibleCount: filteredInvitations.length,
@@ -411,6 +420,11 @@ export default function InvitationsPage() {
             <CardTitle>{t('table_title')}</CardTitle>
           </div>
           <div className="flex items-center gap-4">
+            {renewal.selected.length > 0 && (
+              <Button size="sm" onClick={renewal.renewSelected} disabled={renewal.renewing}>
+                {tRenew('selected', { count: renewal.selected.length })}
+              </Button>
+            )}
             <Input
               placeholder={t('email_label')}
               value={searchQuery}
@@ -450,6 +464,7 @@ export default function InvitationsPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-8" />
                   <TableHead>{t('col_email')}</TableHead>
                   <TableHead>{t('col_role')}</TableHead>
                   <TableHead>{t('col_status')}</TableHead>
@@ -462,6 +477,17 @@ export default function InvitationsPage() {
                   const status = getStatus(inv);
                   return (
                     <TableRow key={inv.id}>
+                      <TableCell>
+                        {!inv.isAccepted && (
+                          <input
+                            type="checkbox"
+                            className="rounded"
+                            aria-label={tRenew('select', { email: inv.email })}
+                            checked={renewal.selected.includes(inv.id)}
+                            onChange={() => renewal.toggle(inv.id)}
+                          />
+                        )}
+                      </TableCell>
                       <TableCell className="font-medium">{inv.email}</TableCell>
                       <TableCell>
                         {inv.isAccepted ? (
@@ -494,6 +520,16 @@ export default function InvitationsPage() {
                         {formatDate(inv.createdAt, locale)}
                       </TableCell>
                       <TableCell className="text-right">
+                        {!inv.isAccepted && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => renewal.renewOne(inv.id)}
+                            disabled={renewal.renewing}
+                          >
+                            {tRenew('action')}
+                          </Button>
+                        )}
                         {!inv.isAccepted && (
                           <AlertDialog>
                             <AlertDialogTrigger asChild>

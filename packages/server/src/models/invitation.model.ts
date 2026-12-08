@@ -71,6 +71,24 @@ export const UpdateInviteSchema = registry.register(
   }),
 );
 
+export const RenewInviteSchema = registry.register(
+  'RenewInviteRequest',
+  z.object({ locale: OptionalLocaleSchema }),
+);
+
+export const MAX_RENEW_BATCH = 100;
+
+export const RenewInvitesSchema = registry.register(
+  'RenewInvitesRequest',
+  z.object({
+    ids: z
+      .array(z.uuid({ error: ValidationErrorCode.UUID_INVALID }))
+      .min(1, { error: ValidationErrorCode.TOO_FEW })
+      .max(MAX_RENEW_BATCH, { error: ValidationErrorCode.TOO_LONG }),
+    locale: OptionalLocaleSchema,
+  }),
+);
+
 export const AcceptInviteSchema = registry.register(
   'AcceptInviteRequest',
   z.object({

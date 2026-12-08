@@ -1377,6 +1377,15 @@
     "group_membership_failed": "Nie udało się zaktualizować przynależności do grup",
     "no_results_subject": "członków"
   },
+  "InvitationRenewal": {
+    "action": "Odnów",
+    "selected": "Odnów zaznaczone ({count})",
+    "select": "Zaznacz zaproszenie dla {email}",
+    "pending_until": "Oczekuje, wygasa {date}",
+    "done": "{count, plural, one {Zaproszenie odnowione i wysłane ponownie} few {# zaproszenia odnowione i wysłane ponownie} other {Odnowione i wysłane ponownie zaproszenia: #}}",
+    "skipped": "{count, plural, one {Nie odnowiono # zaproszenia.} other {Nie odnowiono zaproszeń: #.}} Powód: wysyłka mniej niż 10 minut temu albo zaproszenia nie da się już przyjąć.",
+    "failed": "Nie udało się odnowić. Zaproszenie wysłano mniej niż 10 minut temu albo nie da się go już przyjąć."
+  },
   "ManageInvitationsPage": {
     "title": "Zaproszenia",
     "card_title": "Zaproś członków",
