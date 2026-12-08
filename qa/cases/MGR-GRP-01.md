@@ -51,8 +51,8 @@ seeded tenant instead:
   Nauczyciele / Akcje**. The member count is a secondary badge, the teacher count is
   plain text; both come from `group_members` (G1 with the manager as teacher and two
   members renders 3 / 1, an empty group renders 0 / 0 while still being listed).
-- Row actions are ghost icon buttons whose accessible name is the sr-only label:
-  „Zarządzaj członkami”, „Edytuj grupę <nazwa>”, „Usuń grupę <nazwa>”.
+- Each row has one three-dot trigger whose accessible name is „Więcej akcji: <nazwa>”; its
+  menu offers „Edytuj”, „Otwórz grupę”, „Zgłoś grupę” and „Usuń”.
 - „Nowa grupa” opens the Radix dialog „Utwórz grupę” with two unlabelled textboxes
   („Nazwa”, „Opis” — the labels are not associated with the inputs) and the buttons
   „Anuluj” / „Utwórz”. Submitting shows the toast „Grupa utworzona”, closes the dialog and
@@ -60,10 +60,10 @@ seeded tenant instead:
   creator is on the roster as its `teacher` from the create itself, and `memberCount`
   counts the whole roster — and the description is stored by the API
   (`GET /api/v1/organization/groups`).
-- „Edytuj grupę <nazwa>” opens „Edytuj grupę” with the name and description pre-filled;
+- „Edytuj” in the row menu opens „Edytuj grupę” with the name and description pre-filled;
   „Zapisz” shows „Grupa zaktualizowana” and renames the row in place, keeping the
   description and the group id.
-- „Usuń grupę <nazwa>” opens the dialog „Usunąć grupę?” with the warning „Spowoduje to
+- „Usuń” in the row menu opens the dialog „Usunąć grupę?” with the warning „Spowoduje to
   usunięcie wszystkich członków z tej grupy. Tej operacji nie można cofnąć.” and the
   buttons „Anuluj” / „Usuń”. „Anuluj” closes it and leaves the group untouched; „Usuń”
   shows „Grupa usunięta”, removes the row and the row is gone from the API, while the two

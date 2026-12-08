@@ -16,9 +16,7 @@ import {
   DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuTrigger,
   Table,
   TableBody,
   TableCell,
@@ -30,7 +28,11 @@ import { AlertCircle, ArrowDownToLine, ArrowUpFromLine, FileUp, Loader2 } from '
 import { useTranslations } from 'next-intl';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ActionMenuItem } from '@/components/shared/action-menu/action-menu';
+import {
+  ActionMenuItem,
+  actionMenuTrigger,
+  stopMenuPropagation,
+} from '@/components/shared/action-menu/action-menu';
 import { useApiMutation } from '@/hooks/use-api';
 import { ApiError, apiPost } from '@/lib/api';
 import { questionKeys } from '@/lib/query-keys';
@@ -341,21 +343,28 @@ function ImportDialog({ bankId, open, onOpenChange }: ImportDialogProps) {
 }
 
 /**
- * Export (CSV / JSON) and import actions of a question bank (#652). Rules, as the API applies
- * them: reading a bank means having all of it, so anyone who can read it may export it (the
- * file contains the answer key and explanations); importing adds to the bank, so it needs the
- * right to update it.
+ * Export (CSV / JSON) and import actions of a question bank (#652, #1803). The API gates each
+ * item on its own pair: the export reads the bank (`question_bank.read`) and then needs
+ * `question_bank.update` for the answer key; the import needs `question_bank.update` and
+ * `question.create`. A custom role can hold one pair and not the other, so the caller computes
+ * both on the bank row and each item appears only when its own pair holds.
  */
 export function QuestionBankTransfer({
   bankId,
+  canExport,
   canImport,
 }: {
   bankId: string;
+  /** `question_bank.update` on this bank; the loaded bank already proves the export's read. */
+  canExport: boolean;
+  /** `question_bank.update` and `question.create` on this bank, as the import checks them. */
   canImport: boolean;
 }) {
   const t = useTranslations('QuestionTransfer');
   const [importOpen, setImportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+
+  if (!canExport && !canImport) return null;
 
   // A fetch instead of a plain link: a refusal (bank too large, no access) has to be a message,
   // not a JSON document in a new tab, and the not-re-importable warning arrives in a header.
@@ -380,37 +389,31 @@ export function QuestionBankTransfer({
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="outline">
-            <ArrowDownToLine className="mr-2 h-4 w-4" aria-hidden="true" />
-            {t('menu_label')}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="max-w-72">
-          <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-            {t('export_note')}
-          </DropdownMenuLabel>
-          <ActionMenuItem
-            icon={ArrowDownToLine}
-            disabled={exporting}
-            onSelect={() => void handleExport('csv')}
-          >
-            {t('export_csv')}
-          </ActionMenuItem>
-          <ActionMenuItem
-            icon={ArrowDownToLine}
-            disabled={exporting}
-            onSelect={() => void handleExport('json')}
-          >
-            {t('export_json')}
-          </ActionMenuItem>
-          {canImport && (
+        {actionMenuTrigger({ label: t('menu_label'), icon: ArrowDownToLine })}
+        <DropdownMenuContent align="end" className="max-w-72" onClick={stopMenuPropagation}>
+          {canExport && (
             <>
-              <DropdownMenuSeparator />
-              <ActionMenuItem icon={ArrowUpFromLine} onSelect={() => setImportOpen(true)}>
-                {t('import_action')}
+              <ActionMenuItem
+                icon={ArrowDownToLine}
+                disabled={exporting}
+                onSelect={() => void handleExport('csv')}
+              >
+                {t('export_csv')}
+              </ActionMenuItem>
+              <ActionMenuItem
+                icon={ArrowDownToLine}
+                disabled={exporting}
+                onSelect={() => void handleExport('json')}
+              >
+                {t('export_json')}
               </ActionMenuItem>
             </>
+          )}
+          {canExport && canImport && <DropdownMenuSeparator />}
+          {canImport && (
+            <ActionMenuItem icon={ArrowUpFromLine} onSelect={() => setImportOpen(true)}>
+              {t('import_action')}
+            </ActionMenuItem>
           )}
         </DropdownMenuContent>
       </DropdownMenu>

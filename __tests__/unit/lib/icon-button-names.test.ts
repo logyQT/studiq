@@ -78,9 +78,6 @@ describe('A11y messages', () => {
     'remove_row',
     'copy_invite_link',
     'remove_member',
-    'role_permissions',
-    'edit_role',
-    'delete_role',
     'stop_generating',
     'send_message',
     'dismiss_checklist',
@@ -112,8 +109,6 @@ describe('A11y messages', () => {
 
     expect(a11y.remove_row).toContain('{number}');
     expect(a11y.remove_answer).toContain('{number}');
-    for (const key of ['remove_member', 'role_permissions', 'edit_role', 'delete_role']) {
-      expect(a11y[key]).toContain('{name}');
-    }
+    expect(a11y.remove_member).toContain('{name}');
   });
 });

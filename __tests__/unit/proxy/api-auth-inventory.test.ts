@@ -8,9 +8,9 @@
  *
  * These tests replace that prose with something the pre-push hook enforces:
  * a route file outside `PUBLIC_API` must wrap **every** exported HTTP handler in
- * `withAuth()` (a file-wide search passes as soon as one handler is gated),
- * every declaration must still describe a real route, and no route rule may
- * claim an API path (which would be dead code again).
+ * `withAuth()` or `withSession()` (a file-wide search passes as soon as one
+ * handler is gated), every declaration must still describe a real route, and no
+ * route rule may claim an API path (which would be dead code again).
  */
 
 import fs from 'node:fs';
@@ -91,11 +91,88 @@ const GATED_FACTORIES: Record<string, string> = {
   itemFlagRoute: 'packages/server/src/lib/item-flag-route.ts',
 };
 
+/**
+ * Session-only routes (ADR-0016 §4.2): a proven user with no persona claim.
+ * `withSession` is a gate, so these routes are never `PUBLIC_API`, but a
+ * substring alone would let a new one appear without a decision. The list is
+ * exact in both directions: a route that uses `withSession` must be declared
+ * here, and a declaration must still name a route that uses it.
+ */
+const SESSION_ONLY_API: readonly string[] = [
+  '/api/v1/organization/invites/accept',
+  '/api/v1/setup/account-type',
+];
+
+/**
+ * Public branches of an otherwise gated handler, declared per method. Accepting
+ * an invitation previews by one-time token before the caller is a member, so
+ * the file serves that one branch without a session. A handler that reads a
+ * credential before its gate and is not declared here is reported.
+ */
+const PUBLIC_BRANCHES: readonly { urlPath: string; method: string; param: string }[] = [
+  { urlPath: '/api/v1/organization/invites', method: 'GET', param: 'token' },
+];
+
+/** Query parameters that carry a one-time credential (the same list `http.url` redacts). */
+const CREDENTIAL_PARAMS = ['token', 'token_hash', 'invite_token', 'code'] as const;
+
+function gateIndex(body: string): number {
+  const indexes = [
+    body.indexOf('withAuth('),
+    body.indexOf('withSession('),
+    ...Object.keys(GATED_FACTORIES).flatMap((factory) => {
+      const match = new RegExp(`\\b${factory}\\s*[<(]`).exec(body);
+      return match ? [match.index] : [];
+    }),
+  ].filter((index) => index !== -1);
+
+  return indexes.length > 0 ? Math.min(...indexes) : -1;
+}
+
 function isGated(body: string): boolean {
-  return (
-    body.includes('withAuth(') ||
-    Object.keys(GATED_FACTORIES).some((factory) => new RegExp(`\\b${factory}\\s*[<(]`).test(body))
-  );
+  return gateIndex(body) !== -1;
+}
+
+/**
+ * The index at which `body` reads the one-time credential `param`, or -1.
+ *
+ * Both quote styles are matched: a double-quoted `searchParams.get("token")`
+ * is the same open branch as a single-quoted one. A read that never calls
+ * `.get()` (for example `Object.fromEntries(searchParams)`) stays invisible,
+ * so a session route that consumes a query credential is better declared than
+ * left to this detector.
+ */
+function credentialReadIndex(body: string, param: string): number {
+  return body.search(new RegExp(`searchParams\\.get\\(\\s*(['"\`])${param}\\1\\s*\\)`));
+}
+
+/**
+ * Whether a handler returns on a one-time credential before its gate runs: the
+ * branch is open, and only a declaration can say so.
+ */
+function isCredentialBranch(body: string): boolean {
+  const gate = gateIndex(body);
+  return CREDENTIAL_PARAMS.some((param) => {
+    const read = credentialReadIndex(body, param);
+    return read !== -1 && (gate === -1 || read < gate);
+  });
+}
+
+/** Every undeclared credential branch, as `file (url) HANDLER`. */
+function undeclaredPublicBranches(candidates: ApiRoute[]): string[] {
+  return candidates
+    .filter((route) => !isDeclaredPublic(route.urlPath))
+    .flatMap((route) =>
+      exportedHandlers(route.source)
+        .filter((handler) => isCredentialBranch(handler.body))
+        .filter(
+          (handler) =>
+            !PUBLIC_BRANCHES.some(
+              (branch) => branch.urlPath === route.urlPath && branch.method === handler.name,
+            ),
+        )
+        .map((handler) => `${route.file} (${route.urlPath}) ${handler.name}`),
+    );
 }
 
 /**
@@ -139,10 +216,56 @@ describe('API auth inventory', () => {
     );
   });
 
-  it('every handler calls withAuth(), or its group is declared in PUBLIC_API', () => {
+  it('every handler calls withAuth(), withSession(), or its group is declared in PUBLIC_API', () => {
     expect(
       unlistedHandlers(routes),
-      'Every exported HTTP handler must be wrapped in withAuth() — or its group declared in PUBLIC_API (packages/server/src/config/routes.config.ts).',
+      'Every exported HTTP handler must be wrapped in withAuth() or withSession() — or its group declared in PUBLIC_API (packages/server/src/config/routes.config.ts).',
+    ).toEqual([]);
+  });
+
+  it('classifies every withSession route as session-only, and only those', () => {
+    const found = routes
+      .filter((route) => route.source.includes('withSession('))
+      .map((route) => route.urlPath)
+      .toSorted();
+
+    expect(
+      found,
+      'Add the route to SESSION_ONLY_API with its reason: a session-only handler is gated, never public.',
+    ).toEqual([...SESSION_ONLY_API].toSorted());
+  });
+
+  it('keeps every session-only route out of PUBLIC_API', () => {
+    expect(SESSION_ONLY_API.filter(isDeclaredPublic)).toEqual([]);
+  });
+
+  it('every declared public branch names a real route, method and credential read', () => {
+    const problems = PUBLIC_BRANCHES.flatMap((branch) => {
+      const route = routes.find((candidate) => candidate.urlPath === branch.urlPath);
+      if (!route) return [`${branch.urlPath} is declared but no route file serves it`];
+      const handler = exportedHandlers(route.source).find(
+        (candidate) => candidate.name === branch.method,
+      );
+      if (!handler) {
+        return [
+          `${branch.urlPath} ${branch.method} is declared but the file exports no ${branch.method}`,
+        ];
+      }
+      if (credentialReadIndex(handler.body, branch.param) === -1) {
+        return [
+          `${branch.urlPath} ${branch.method} is declared public on ?${branch.param}= but never reads it`,
+        ];
+      }
+      return [];
+    });
+
+    expect(problems).toEqual([]);
+  });
+
+  it('reports a credential branch that returns before its gate and is not declared', () => {
+    expect(
+      undeclaredPublicBranches(routes),
+      'Add the branch to PUBLIC_BRANCHES: a one-time credential read before the gate serves an unauthenticated caller.',
     ).toEqual([]);
   });
 
@@ -234,6 +357,40 @@ import { publicRoute } from '@studiq/server/lib/somewhere';
 export const GET = publicRoute({ list: () => [] });
 `;
 
+const SESSION_ONLY_ROUTE = `
+import { withSession } from '@studiq/server/lib/with-auth';
+
+export async function POST(req: NextRequest) {
+  return withSession(req, async (ctx) => toNextResponse(await setup.setType(ctx)));
+}
+`;
+
+const CREDENTIAL_BRANCH_ROUTE = `
+import { authedRoute } from '@studiq/server/lib/route-handler';
+
+export async function GET(req: NextRequest) {
+  const { searchParams } = new URL(req.url);
+  const token = searchParams.get('token');
+
+  if (token) return toNextResponse(await invites.preview(token));
+
+  return authedRoute(() => [], (ctx) => invites.list(ctx))(req);
+}
+`;
+
+const DOUBLE_QUOTED_CREDENTIAL_BRANCH_ROUTE = `
+import { authedRoute } from '@studiq/server/lib/route-handler';
+
+export async function GET(req: NextRequest) {
+  const { searchParams } = new URL(req.url);
+  const token = searchParams.get("token");
+
+  if (token) return toNextResponse(await invites.preview(token));
+
+  return authedRoute(() => [], (ctx) => invites.list(ctx))(req);
+}
+`;
+
 describe('ungatedHandlers()', () => {
   it('passes a file whose two handlers are both gated', () => {
     expect(ungatedHandlers(GATED_PAIR)).toEqual([]);
@@ -251,8 +408,40 @@ describe('ungatedHandlers()', () => {
     expect(ungatedHandlers(FACTORY_GATED_ROUTE)).toEqual([]);
   });
 
-  it('reports a handler built from a factory that is not known to gate', () => {
+  it('treats a handler built from a factory that is not known to gate as ungated', () => {
     expect(ungatedHandlers(UNKNOWN_FACTORY_ROUTE)).toEqual(['GET']);
+  });
+
+  it('treats a withSession handler as gated, not public', () => {
+    expect(ungatedHandlers(SESSION_ONLY_ROUTE)).toEqual([]);
+  });
+
+  it('reports a one-time credential branch that returns before the gate', () => {
+    const findings = undeclaredPublicBranches([
+      {
+        file: 'apps/web/src/app/(backend)/api/v1/organization/invites/preview/route.ts',
+        urlPath: '/api/v1/organization/invites/preview',
+        source: CREDENTIAL_BRANCH_ROUTE,
+      },
+    ]);
+
+    expect(findings).toEqual([
+      'apps/web/src/app/(backend)/api/v1/organization/invites/preview/route.ts (/api/v1/organization/invites/preview) GET',
+    ]);
+  });
+
+  it('reads a double-quoted credential the same as a single-quoted one', () => {
+    const findings = undeclaredPublicBranches([
+      {
+        file: 'apps/web/src/app/(backend)/api/v1/organization/invites/preview/route.ts',
+        urlPath: '/api/v1/organization/invites/preview',
+        source: DOUBLE_QUOTED_CREDENTIAL_BRANCH_ROUTE,
+      },
+    ]);
+
+    expect(findings).toEqual([
+      'apps/web/src/app/(backend)/api/v1/organization/invites/preview/route.ts (/api/v1/organization/invites/preview) GET',
+    ]);
   });
 
   it('leaves a declared-public route alone', () => {

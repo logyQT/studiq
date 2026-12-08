@@ -194,7 +194,7 @@ describe('SearchService', () => {
       const result = await service.search('hello', educatorCtx);
 
       expect(result.success).toBe(true);
-      expect(expectSuccess(result)[0]?.decks[0]?.href).toContain('/edu/');
+      expect(expectSuccess(result)[0]?.decks[0]?.href).toBe('/edu/flashcards/d-1');
     });
   });
 });

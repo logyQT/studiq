@@ -2,6 +2,7 @@ import { isPermissionCatalogKey, PERMISSIONS, type PermissionScope } from '@stud
 import { expect, test, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
+import { openGroupRowMenu } from '#test/helpers/group-row-menu';
 
 /**
  * EDU-GRP-05 — an educator without `group.manage` („Brak funkcji group.manage”).
@@ -49,8 +50,6 @@ const COPY = {
   title: 'Grupy',
   newGroup: 'Nowa grupa',
   notOwned: 'Grupa utworzona przez kogoś innego — nie możesz jej edytować',
-  edit: 'Edytuj grupę',
-  remove: 'Usuń grupę',
   openGroup: 'Otwórz grupę',
   namesHidden: 'Widzisz liczbę członków i nauczycieli, ale nie ich nazwiska.',
 } as const;
@@ -156,11 +155,11 @@ test.describe('@case:EDU-GRP-05 @area:EDU @prio:P2 educator without group.manage
     await expect(page).toHaveURL(/\/edu\/groups$/);
     await expect(page.getByRole('heading', { name: COPY.title, exact: true })).toBeVisible();
     // The table offers the class and nothing to do with it: no row-level manage
-    // control renders for a caller whose `manageVia` is `null`.
+    // item renders for a caller whose `manageVia` is `null`.
     await expect(
-      page.getByRole('button', { name: /^(Zarządzaj członkami|Edytuj grupę|Usuń grupę)/ }),
-      'no manage control on any row',
-    ).toHaveCount(0);
+      page.getByRole('button', { name: /^(Więcej akcji|More actions): / }),
+      'the row still shows its menu trigger',
+    ).toHaveCount(1);
 
     const seeded = groupRow(page, tenant.group!.name);
     await expect(seeded, 'the tenant’s own group is listed').toBeVisible();
@@ -172,14 +171,22 @@ test.describe('@case:EDU-GRP-05 @area:EDU @prio:P2 educator without group.manage
     );
     await expect(seeded.getByTitle(COPY.notOwned), 'the read-only lock badge').toBeVisible();
     await expect(
-      page.getByRole('button', { name: /^(Nowa grupa|Edytuj grupę|Usuń grupę)/ }),
-      'no create/edit/delete control on the whole page',
+      page.getByRole('button', { name: COPY.newGroup }),
+      'no create control on the whole page',
     ).toHaveCount(0);
+
+    const readOnlyMenu = await openGroupRowMenu(seeded);
+    await expect(
+      readOnlyMenu.getByRole('menuitem', { name: /^(Edytuj|Usuń)$/ }),
+      'no edit or delete item behind the row menu',
+    ).toHaveCount(0);
+    await expect(readOnlyMenu.getByRole('menuitem', { name: COPY.openGroup })).toBeVisible();
+    await page.keyboard.press('Escape');
 
     // The row link opens the group page for a caller who may only read it: the
     // counts render, every write control is absent, and the names (which need a
     // roster read this role lacks) degrade to the note.
-    await seeded.getByRole('link', { name: `${COPY.openGroup} ${tenant.group!.name}` }).click();
+    await seeded.getByRole('link', { name: tenant.group!.name, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/edu/groups/${tenant.group!.id}$`));
     await expect(page.getByRole('heading', { name: tenant.group!.name, level: 1 })).toBeVisible();
     await expect(
@@ -365,8 +372,10 @@ test.describe('@case:EDU-GRP-05 @area:EDU @prio:P2 educator without group.manage
     await page.goto('/manage/groups');
     await expect(page).toHaveURL(/\/manage\/groups$/);
     await expect(
-      page.getByRole('button', { name: `Edytuj grupę ${tenant.group!.name}` }),
-      'an entitled manager still gets the per-row manage actions',
+      (await openGroupRowMenu(groupRow(page, tenant.group!.name))).getByRole('menuitem', {
+        name: 'Edytuj',
+      }),
+      'an entitled manager still gets the per-row manage action',
     ).toBeVisible();
   });
 });

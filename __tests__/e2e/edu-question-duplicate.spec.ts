@@ -10,9 +10,17 @@ import { fixtureExplanation } from '#test/helpers/question-text';
  * student who only reads the bank is not offered the copy.
  */
 
-const duplicateButton = t('QuestionBankDetail.duplicate_title');
+const duplicateAction = t('QuestionBankDetail.menu_duplicate');
 const ORIGINAL = 'What is 2 + 2?';
 const VARIANT = '(copy) What is 3 + 4?';
+
+/** Open one row's action menu; every row's trigger has the same accessible name. */
+async function openRowMenu(page: Page) {
+  await page
+    .getByRole('button', { name: t('A11y.more_actions_question') })
+    .first()
+    .click();
+}
 
 interface Item {
   id: string;
@@ -61,7 +69,8 @@ test.describe('duplicate a question', () => {
     const bankId = await seedBank(page, null);
     await page.goto(`/edu/questions/${bankId}`);
 
-    await page.getByRole('button', { name: duplicateButton }).click();
+    await openRowMenu(page);
+    await page.getByRole('menuitem', { name: duplicateAction }).click();
 
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: t('QuestionForm.edit_title') })).toBeVisible();
@@ -101,7 +110,8 @@ test.describe('duplicate a question', () => {
     const bankId = await seedBank(page, null);
     await page.goto(`/edu/questions/${bankId}`);
 
-    await page.getByRole('button', { name: duplicateButton }).click();
+    await openRowMenu(page);
+    await page.getByRole('menuitem', { name: duplicateAction }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: t('QuestionForm.edit_title') })).toBeVisible();
     await dialog.getByRole('button', { name: t('QuestionForm.cancel') }).click();
@@ -119,9 +129,10 @@ test.describe('duplicate a question', () => {
     await signIn(page, 'student');
     await page.goto(`/app/questions/${bankId}`);
 
+    await openRowMenu(page);
     await expect(
-      page.getByRole('button', { name: t('QuestionBankDetail.study_title') }),
+      page.getByRole('menuitem', { name: t('QuestionBankDetail.menu_study') }),
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: duplicateButton })).toHaveCount(0);
+    await expect(page.getByRole('menuitem', { name: duplicateAction })).toHaveCount(0);
   });
 });

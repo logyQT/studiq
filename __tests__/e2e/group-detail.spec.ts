@@ -21,7 +21,7 @@ test('the list row opens the page and the header shows the group', async ({
   await expect(page).toHaveURL(/\/edu\/groups$/);
 
   const row = page.locator('table tbody tr').filter({ hasText: 'G1' });
-  await row.getByRole('link', { name: 'Open group G1' }).click();
+  await row.getByRole('link', { name: 'G1', exact: true }).click();
 
   await expect(page).toHaveURL(new RegExp(`/edu/groups/${tenant.ids.group}$`));
   await expect(page.getByRole('heading', { name: 'G1', level: 1 })).toBeVisible();
