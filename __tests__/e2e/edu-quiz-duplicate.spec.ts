@@ -12,11 +12,15 @@ async function readQuiz(page: Page, id: string) {
   return (await json<{ data: { name: string; quiz_questions: unknown[] } }>(response)).data;
 }
 
-/** Opens the row or header menu by its accessible name, "More actions: {name}". */
+/**
+ * Opens the row or header menu by its accessible name, "More actions: {name}".
+ * The two-language source is one alternation, so the whole group is anchored:
+ * `^A|B$` would match a longer name that only starts with this one.
+ */
 async function openQuizMenu(page: Page, name: string) {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const label = t('A11y.more_actions_for').source.replaceAll('\\{name\\}', escaped);
-  await page.getByRole('button', { name: new RegExp(`^${label}$`, 'i') }).click();
+  await page.getByRole('button', { name: new RegExp(`^(?:${label})$`, 'i') }).click();
 }
 
 test('duplicates a quiz from the list and edits only the copy', async ({ page, tenant }) => {
@@ -59,12 +63,21 @@ test('duplicates a quiz from the list and edits only the copy', async ({ page, t
   expect(assignment.status(), await assignment.text()).toBe(201);
   expect((await json<{ data: { quiz_id: string } }>(assignment)).data.quiz_id).toBe(copyId);
 
-  // From the builder header: the editor must show the new quiz, not keep the previous one.
+  // From the builder header: Duplicate asks first, then opens the new copy.
   await page.goto(`/edu/quizzes/${copyId}/edit`);
-  // An unsaved edit blocks the copy. The item keeps focus and says why (#1843).
   const name = await page.locator('#name').inputValue();
-  await page.locator('#name').fill(`${name} x`);
-  await openQuizMenu(page, `${name} x`);
+  await openQuizMenu(page, name);
+  await page.getByRole('menuitem', { name: t('QuizDuplicate.action') }).click();
+  const secondConfirm = page.getByRole('dialog');
+  await expect(secondConfirm).toContainText(name);
+  await secondConfirm.getByRole('button', { name: t('QuizDuplicate.confirm_action') }).click();
+  await page.waitForURL((url) => !url.pathname.includes(copyId) && url.pathname.endsWith('/edit'));
+  await expect(page.locator('#name')).toHaveValue(/\((copy|kopia)\) \((copy|kopia)\)$/);
+
+  // An unsaved edit blocks the copy. The item keeps focus and says why (#1843).
+  const newest = await page.locator('#name').inputValue();
+  await page.locator('#name').fill(`${newest} x`);
+  await openQuizMenu(page, `${newest} x`);
   const duplicate = page.getByRole('menuitem', { name: t('QuizDuplicate.action') });
   await expect(duplicate).toHaveAttribute('aria-disabled', 'true');
   await duplicate.focus();
@@ -78,18 +91,4 @@ test('duplicates a quiz from the list and edits only the copy', async ({ page, t
   expect(copies).toBe(0);
   // The blocked item ignores the action and leaves the menu, and the reason, open.
   await expect(duplicate).toBeVisible();
-  await page.keyboard.press('Escape');
-
-  await page.locator('#name').fill(name);
-  await page.getByRole('button', { name: t('EduQuizEditPage.save'), exact: true }).click();
-  await expect(page.getByText(t('EduQuizEditPage.unsaved'))).toBeHidden();
-
-  await openQuizMenu(page, name);
-  const available = page.getByRole('menuitem', { name: t('QuizDuplicate.action') });
-  await expect(available).not.toHaveAttribute('aria-disabled');
-  await available.click();
-  const secondConfirm = page.getByRole('dialog');
-  await secondConfirm.getByRole('button', { name: t('QuizDuplicate.confirm_action') }).click();
-  await page.waitForURL((url) => !url.pathname.includes(copyId) && url.pathname.endsWith('/edit'));
-  await expect(page.locator('#name')).toHaveValue(/\((copy|kopia)\) \((copy|kopia)\)$/);
 });
