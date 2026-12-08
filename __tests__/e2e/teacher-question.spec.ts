@@ -118,7 +118,11 @@ test.describe('Teacher Question Flow', () => {
       .click();
     await page.getByRole('menuitem', { name: t('Common.common_delete') }).click();
     const failureDialog = page.getByRole('dialog');
-    await expect(failureDialog.getByText(t('QuestionBankDetail.delete_title'))).toBeVisible();
+    await expect(
+      failureDialog.getByRole('heading', { name: t('QuestionBankDetail.delete_title') }),
+    ).toBeVisible();
+    // #1839: the confirmation names the row it deletes, not a bare question.
+    await expect(failureDialog.getByRole('heading')).toContainText(questionContent);
     await failureDialog.getByRole('button', { name: t('Common.common_delete') }).click();
     await expect(page.getByText(t('QuestionForm.delete_failed'))).toBeVisible();
     // No optimistic removal: the question row must survive a failed delete.
@@ -135,7 +139,10 @@ test.describe('Teacher Question Flow', () => {
       .click();
     await page.getByRole('menuitem', { name: t('Common.common_delete') }).click();
     const deleteDialog = page.getByRole('dialog');
-    await expect(deleteDialog.getByText(t('QuestionBankDetail.delete_title'))).toBeVisible();
+    await expect(
+      deleteDialog.getByRole('heading', { name: t('QuestionBankDetail.delete_title') }),
+    ).toBeVisible();
+    await expect(deleteDialog.getByRole('heading')).toContainText(questionContent);
     await expect(deleteDialog.getByText(t('QuestionBankDetail.delete_desc'))).toBeVisible();
     await expect(deleteDialog.getByText(t('Common.common_confirm'))).toHaveCount(0);
 
