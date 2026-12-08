@@ -1,10 +1,11 @@
-# Scenario index — 203 cases
+# Scenario index — 204 cases
 
 Prerequisite ids are greppable: `grep -n "EDU-DECK-03" index.md`.
 Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** every id in its Prereqs column.
 
 | ID          | Prio           | Title                                                                | Prereqs     | Module                                            |
 | ----------- | -------------- | -------------------------------------------------------------------- | ----------- | ------------------------------------------------- |
+| APP-SRCH-01 | P2 ważny       | Paleta poleceń – wyszukiwanie fiszek i otwarcie talii                | —           | APP – Powłoka aplikacji (paleta poleceń)          |
 | PUB-01      | P1 krytyczny   | Strona główna – struktura i nawigacja (niezalogowany)                | —           | PUB – Strony publiczne i nawigacja ogólna         |
 | PUB-02      | P2 ważny       | Strona „Funkcje” (/features)                                         | —           | PUB – Strony publiczne i nawigacja ogólna         |
 | PUB-03      | P1 krytyczny   | Strona „Cennik” (/pricing) – przełącznik odbiorcy                    | —           | PUB – Strony publiczne i nawigacja ogólna         |
@@ -211,10 +212,11 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 
 ## Modules
 
+- APP – Powłoka aplikacji (paleta poleceń) — 1 case
 - PUB – Strony publiczne i nawigacja ogólna — 8 cases
 - AUT – Uwierzytelnianie i sesja — 19 cases
 - ONB – Onboarding, organizacje i zaproszenia — 10 cases
-- STU – Panel studenta (/app) — 53 cases
+- STU – Panel studenta (/app) — 54 cases
 - EDU – Panel nauczyciela (/edu) — 42 cases
 - MGR – Panel managera organizacji (/manage) — 28 cases
 - BIL – Plany, rozliczenia i płatność (symulowana) — 6 cases

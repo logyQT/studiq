@@ -620,6 +620,11 @@
     "load_error_desc": "Your membership or permissions for this area could not be read.",
     "retry": "Try again"
   },
+  "ScopeGate": {
+    "load_error": "Could not load your workspace",
+    "load_error_desc": "Your organization list could not be read, or the switch to your first workspace failed. This page cannot load yet.",
+    "retry": "Try again"
+  },
   "AppJoinPage": {
     "title": "Join a Classroom",
     "description": "Enter your invite code or paste the invitation link to join a classroom",
@@ -1603,6 +1608,16 @@
     "branding_locked_title": "Custom branding",
     "branding_locked_desc": "Custom branding is available on the Campus plan.",
     "branding_locked_cta": "View plans"
+  },
+  "DeckProgressReset": {
+    "action": "Reset progress…",
+    "title": "Reset your progress on “{deck}”?",
+    "description": "{count, plural, one {The card in this deck will be new again for you.} other {All # cards in this deck will be new again for you.}} Your past answers stay in your statistics.",
+    "confirm": "Reset",
+    "cancel": "Cancel",
+    "done": "Progress reset",
+    "nothing": "There was no progress to reset",
+    "failed": "Could not reset the progress"
   },
   "AppOnboarding": {
     "title": "Getting Started",
