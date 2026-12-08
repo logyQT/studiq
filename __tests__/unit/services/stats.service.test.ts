@@ -70,6 +70,11 @@ function gradableRows(attemptId: string, count: number, type = 'mcq') {
   return Array.from({ length: count }, () => ({ attempt_id: attemptId, questions: { type } }));
 }
 
+/** The payload `get_due_breakdown` answers: the practice queue's due rule. */
+function dueBreakdown(total: number) {
+  return { data: { total, nextReviewAt: null, byTopic: [], byDeck: [] }, error: null };
+}
+
 describe('StatsService', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
   const ctx: RequestContext = {
@@ -313,6 +318,11 @@ describe('StatsService', () => {
   });
 
   describe('getStudentStats', () => {
+    // `dueToday` reads the practice queue's RPC, so every case needs its answer.
+    beforeEach(() => {
+      mock.rpc.mockResolvedValue(dueBreakdown(0));
+    });
+
     it('returns student stats with attempts and practice', async () => {
       const attempts = [
         {
@@ -346,8 +356,7 @@ describe('StatsService', () => {
         .mockReturnValueOnce(qb(practice)) // flashcard_practice
         .mockReturnValueOnce(qb([], null, 1)) // questions
         .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
-        .mockReturnValueOnce(qb([], null, 0)) // flashcards
-        .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
+        .mockReturnValueOnce(qb([], null, 0)); // flashcards
 
       const result = await service.getStudentStats(ctx);
 
@@ -384,8 +393,7 @@ describe('StatsService', () => {
         .mockReturnValueOnce(qb([])) // flashcard_practice
         .mockReturnValueOnce(qb([])) // questions
         .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
-        .mockReturnValueOnce(qb([], null, 0)) // flashcards
-        .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
+        .mockReturnValueOnce(qb([], null, 0)); // flashcards
 
       const result = await service.getStudentStats(ctx);
 
@@ -513,8 +521,7 @@ describe('StatsService', () => {
         .mockReturnValueOnce(qb([])) // flashcard_practice
         .mockReturnValueOnce(qb([])) // questions
         .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
-        .mockReturnValueOnce(qb([], null, 0)) // flashcards
-        .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
+        .mockReturnValueOnce(qb([], null, 0)); // flashcards
 
       const result = await service.getStudentStats(ctx);
 
@@ -573,8 +580,7 @@ describe('StatsService', () => {
         .mockReturnValueOnce(qb([])) // flashcard_practice
         .mockReturnValueOnce(qb([])) // questions
         .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
-        .mockReturnValueOnce(qb([], null, 0)) // flashcards
-        .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
+        .mockReturnValueOnce(qb([], null, 0)); // flashcards
 
       const result = await service.getStudentStats(ctx);
 
@@ -625,8 +631,7 @@ describe('StatsService', () => {
         .mockReturnValueOnce(qb([])) // flashcard_practice
         .mockReturnValueOnce(qb([])) // questions
         .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
-        .mockReturnValueOnce(qb([], null, 0)) // flashcards
-        .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
+        .mockReturnValueOnce(qb([], null, 0)); // flashcards
 
       const result = await service.getStudentStats(ctx);
 
@@ -665,8 +670,7 @@ describe('StatsService', () => {
         .mockReturnValueOnce(qb([])) // flashcard_practice
         .mockReturnValueOnce(qb([])) // questions
         .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
-        .mockReturnValueOnce(qb([], null, 0)) // flashcards
-        .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
+        .mockReturnValueOnce(qb([], null, 0)); // flashcards
 
       const result = await service.getStudentStats(ctx);
 
@@ -700,8 +704,7 @@ describe('StatsService', () => {
         .mockReturnValueOnce(qb([])) // flashcard_practice
         .mockReturnValueOnce(qb([])) // questions
         .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
-        .mockReturnValueOnce(qb([], null, 0)) // flashcards
-        .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
+        .mockReturnValueOnce(qb([], null, 0)); // flashcards
 
       const result = await service.getStudentStats(ctx);
 
@@ -734,8 +737,7 @@ describe('StatsService', () => {
         .mockReturnValueOnce(qb([])) // flashcard_practice
         .mockReturnValueOnce(qb([])) // questions
         .mockReturnValueOnce(qb([], null, 0)) // flashcard_decks
-        .mockReturnValueOnce(qb([], null, 0)) // flashcards
-        .mockReturnValueOnce(qb([], null, 0)); // flashcard_review_state
+        .mockReturnValueOnce(qb([], null, 0)); // flashcards
 
       const result = await service.getStudentStats(ctx);
 
@@ -790,19 +792,21 @@ describe('StatsService', () => {
     });
 
     it('scopes content counts to the active organization, but not activity logs', async () => {
-      const orgCtx: RequestContext = { ...ctx, activeOrgId: 'org-1' };
+      const orgCtx: RequestContext = {
+        ...ctx,
+        activeOrgId: 'org-1',
+        permissionScopes: { 'flashcard.read': 'own' },
+      };
       const attemptsBuilder = qb([]);
       const practiceBuilder = qb([]);
       const questionsBuilder = qb([], null, 1);
       const decksBuilder = qb([], null, 0);
       const flashcardsBuilder = qb([], null, 0);
-      const reviewStateBuilder = qb([], null, 0);
       mock.from.mockReturnValueOnce(attemptsBuilder);
       mock.from.mockReturnValueOnce(practiceBuilder);
       mock.from.mockReturnValueOnce(questionsBuilder);
       mock.from.mockReturnValueOnce(decksBuilder);
       mock.from.mockReturnValueOnce(flashcardsBuilder);
-      mock.from.mockReturnValueOnce(reviewStateBuilder);
 
       const result = await service.getStudentStats(orgCtx);
 
@@ -812,23 +816,29 @@ describe('StatsService', () => {
       expect(flashcardsBuilder.eq).toHaveBeenCalledWith('organization_id', 'org-1');
       expect(attemptsBuilder.eq).not.toHaveBeenCalledWith('organization_id', 'org-1');
       expect(practiceBuilder.eq).not.toHaveBeenCalledWith('organization_id', 'org-1');
-      expect(reviewStateBuilder.eq).not.toHaveBeenCalledWith('organization_id', 'org-1');
-      expect(reviewStateBuilder.is).not.toHaveBeenCalled();
+      // The due count reads the practice queue's rule for the same scope.
+      expect(mock.rpc).toHaveBeenCalledWith('get_due_breakdown', {
+        p_user_id: ctx.userId,
+        p_created_by: ctx.userId,
+        p_organization_id: 'org-1',
+        p_topic_ids: undefined,
+        p_deck_ids: undefined,
+        p_personal_only: false,
+      });
     });
 
     it('counts only the personal content when no org is active (#1785)', async () => {
+      mock.rpc.mockResolvedValue(dueBreakdown(1));
       const attemptsBuilder = qb([]);
       const practiceBuilder = qb([]);
       const questionsBuilder = qb([], null, 1);
       const decksBuilder = qb([], null, 1);
       const flashcardsBuilder = qb([], null, 2);
-      const reviewStateBuilder = qb([], null, 1);
       mock.from.mockReturnValueOnce(attemptsBuilder);
       mock.from.mockReturnValueOnce(practiceBuilder);
       mock.from.mockReturnValueOnce(questionsBuilder);
       mock.from.mockReturnValueOnce(decksBuilder);
       mock.from.mockReturnValueOnce(flashcardsBuilder);
-      mock.from.mockReturnValueOnce(reviewStateBuilder);
 
       const result = await service.getStudentStats(ctx);
 
@@ -836,8 +846,16 @@ describe('StatsService', () => {
       expect(questionsBuilder.is).toHaveBeenCalledWith('organization_id', null);
       expect(decksBuilder.is).toHaveBeenCalledWith('organization_id', null);
       expect(flashcardsBuilder.is).toHaveBeenCalledWith('organization_id', null);
-      expect(reviewStateBuilder.is).toHaveBeenCalledWith('flashcards.organization_id', null);
-      expect(reviewStateBuilder.eq).toHaveBeenCalledWith('flashcards.created_by', ctx.userId);
+      // A NULL org means "any org" in the RPC, so the personal scope travels as
+      // its own flag (#1785).
+      expect(mock.rpc).toHaveBeenCalledWith('get_due_breakdown', {
+        p_user_id: ctx.userId,
+        p_created_by: ctx.userId,
+        p_organization_id: undefined,
+        p_topic_ids: undefined,
+        p_deck_ids: undefined,
+        p_personal_only: true,
+      });
       expect(expectSuccess(result).totalQuestionsCreated).toBe(1);
       expect(expectSuccess(result).totalDecks).toBe(1);
       expect(expectSuccess(result).totalFlashcards).toBe(2);
