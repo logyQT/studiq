@@ -7,6 +7,7 @@ import { StagingBanner } from '@/components/layout/StagingBanner';
 import { STAGING_BANNER_COOKIE } from '@/components/layout/staging-banner.constants';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { BrandAccent } from '@/components/providers/BrandAccent';
+import { LastRouteRecorder } from '@/components/providers/last-route-recorder';
 import { QueryProvider } from '@/components/providers/QueryProvider';
 import { ThemeProvider } from '@/components/providers/ThemeProvider';
 import { LocaleAnnouncerProvider } from '@/components/shared/language-switcher/locale-announcer';
@@ -147,6 +148,7 @@ export default async function RootLayout({
               <QueryProvider>
                 <AuthProvider>
                   <BrandAccent />
+                  <LastRouteRecorder />
                   <ToastProvider>{children}</ToastProvider>
                   <Sonner
                     position="top-center"

@@ -1,0 +1,87 @@
+import type { Page } from '@playwright/test';
+import { lastRouteStorageKey } from '@/lib/last-route';
+import { expect, test } from '#test/e2e/fixtures/tenant';
+
+/**
+ * Resume on launch (#1867): an installed app reopens the last stable route, and
+ * a browser launch keeps today's area root. The stored entry is seeded before
+ * the document so the landing reads it on its first effect, and
+ * `navigator.standalone` stands in for the installed display mode Chromium does
+ * not report.
+ */
+
+interface SeedRoute {
+  userId: string;
+  orgId: string;
+  path: string;
+  installed: boolean;
+}
+
+async function seedLastRoute(page: Page, seed: SeedRoute) {
+  await page.addInitScript(
+    ({ key, raw, installed }: { key: string; raw: string; installed: boolean }) => {
+      try {
+        window.localStorage.setItem(key, raw);
+      } catch {
+        // An opaque frame has no storage; the real document does.
+      }
+      if (installed) {
+        Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
+      }
+    },
+    {
+      key: lastRouteStorageKey(seed.userId),
+      raw: JSON.stringify({ path: seed.path, orgId: seed.orgId, at: Date.now() }),
+      installed: seed.installed,
+    },
+  );
+}
+
+// The landing chain (document → /dashboard → /me/orgs + /me/permissions → area)
+// outlives the shared 4 s assertion budget, as `openDashboard` documents.
+const ARRIVAL = { timeout: 15_000 };
+
+test.describe('resume on launch (#1867)', () => {
+  test('an installed launch resumes the stored route', async ({ page, tenant, loginAs }) => {
+    await loginAs('student');
+    await seedLastRoute(page, {
+      userId: tenant.users.student.id,
+      orgId: tenant.org.id,
+      path: `/app/flashcards/${tenant.ids.deck}`,
+      installed: true,
+    });
+
+    await page.goto('/dashboard');
+    await expect(page).toHaveURL(new RegExp(`/app/flashcards/${tenant.ids.deck}$`), ARRIVAL);
+  });
+
+  test('a browser launch keeps the resolved area root', async ({ page, tenant, loginAs }) => {
+    await loginAs('student');
+    await seedLastRoute(page, {
+      userId: tenant.users.student.id,
+      orgId: tenant.org.id,
+      path: `/app/flashcards/${tenant.ids.deck}`,
+      installed: false,
+    });
+
+    await page.goto('/dashboard');
+    await expect(page).toHaveURL(/\/app$/, ARRIVAL);
+  });
+
+  test('an installed launch from the marketing page resumes the stored route', async ({
+    page,
+    tenant,
+    loginAs,
+  }) => {
+    await loginAs('student');
+    await seedLastRoute(page, {
+      userId: tenant.users.student.id,
+      orgId: tenant.org.id,
+      path: `/app/flashcards/${tenant.ids.deck}`,
+      installed: true,
+    });
+
+    await page.goto('/');
+    await expect(page).toHaveURL(new RegExp(`/app/flashcards/${tenant.ids.deck}$`), ARRIVAL);
+  });
+});

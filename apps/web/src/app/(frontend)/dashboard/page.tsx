@@ -11,6 +11,9 @@ import { EmptyState } from '@/components/shared/empty-state';
 import { useOrgs } from '@/hooks/use-orgs';
 import { usePermissions } from '@/hooks/use-permissions';
 import { resolveLandingArea } from '@/lib/dashboard-home';
+import { isInstalledApp } from '@/lib/installed-app';
+import { resolveLaunchTarget } from '@/lib/launch-target';
+import { readLastRoute } from '@/lib/last-route';
 
 /**
  * The neutral authenticated landing. `/login` and `/register` redirect a
@@ -73,8 +76,20 @@ export default function DashboardLandingPage() {
     }
     if (failed || !area) return;
     resolved.current = true;
-    router.replace(area);
-  }, [signedOut, failed, area, router]);
+
+    // Resume on launch feeds the area answer through one path: the stored route
+    // is an input, and a missing, stale or unsafe entry leaves `area` as today.
+    // Onboarding stays outside the feature, so setup is never skipped.
+    const resumable = area === '/app' || area === '/edu' || area === '/manage';
+    const target = resolveLaunchTarget({
+      permissions: permissions.data?.permissions,
+      activeOrgId: activeOrg?.id ?? null,
+      stored: user ? readLastRoute(user.id) : null,
+      now: Date.now(),
+      installed: resumable && isInstalledApp(),
+    });
+    router.replace(target ?? area);
+  }, [signedOut, failed, area, router, user, activeOrg, permissions.data]);
 
   if (failed) {
     return (
