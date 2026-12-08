@@ -181,7 +181,7 @@ describe('FlashcardService', () => {
       expect(countChain.eq).toHaveBeenCalledWith('organization_id', 'uni-1');
     });
 
-    it('does not filter the count by org outside an org context (#233)', async () => {
+    it("counts only the caller's personal rows outside an org context (#1710)", async () => {
       const countChain = chain([], 0);
       mock.from.mockReturnValueOnce(countChain);
       mock.from.mockReturnValue(chain({ id: 'fc-1' }));

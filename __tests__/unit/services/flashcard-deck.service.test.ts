@@ -246,7 +246,7 @@ describe('FlashcardDeckService', () => {
       expect(countBuilder.eq).toHaveBeenCalledWith('organization_id', 'org-1');
     });
 
-    it('does not filter the count by org outside an org context (#233)', async () => {
+    it("counts only the caller's personal rows outside an org context (#1710)", async () => {
       const countBuilder = qb([], null, 0);
       mock.from.mockReturnValueOnce(countBuilder);
       mock.from.mockReturnValueOnce(qb({ id: 'd-1' }));

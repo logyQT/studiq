@@ -32,6 +32,8 @@ export interface AccessFilter {
  * The organization conjunct for the caller's active scope: the active org, or the
  * personal `organization_id IS NULL` rows. A NULL active org is a real scope, never
  * "every org" (#1710), so the rule lives here instead of being retyped per query.
+ * This is the same two-branch rule as the `own` case of `buildQueryFilter` in
+ * `authz.ts`; change both together.
  */
 function activeOrgFilter(ctx: { activeOrgId: string | null }): AccessFilter {
   return ctx.activeOrgId ? { organization_id: ctx.activeOrgId } : { organization_id_null: true };

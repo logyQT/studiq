@@ -204,7 +204,7 @@ describe('QuestionBankService', () => {
       expect(limitsResolver.checkLimit).toHaveBeenCalledWith(ctx, 'max_question_banks', 3);
     });
 
-    it('does not filter the count by org outside an org context (#233)', async () => {
+    it("counts only the caller's personal rows outside an org context (#1710)", async () => {
       const personalCtx = { ...ctx, activeOrgId: null };
       const countBuilder = qb(null, null, 0);
       mock.from.mockReturnValueOnce(countBuilder);

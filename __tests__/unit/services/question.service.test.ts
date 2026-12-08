@@ -234,7 +234,7 @@ describe('QuestionService', () => {
       expect(countChain.eq).toHaveBeenCalledWith('organization_id', 'org-1');
     });
 
-    it('does not filter the count by org outside an org context (#233)', async () => {
+    it("counts only the caller's personal rows outside an org context (#1710)", async () => {
       const mockQuestion = { id: 'q-1', type: 'open', content: 'Q1' };
       const countChain = chain([], 0);
       mock.from.mockReturnValueOnce(countChain);

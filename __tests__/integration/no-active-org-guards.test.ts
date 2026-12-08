@@ -92,8 +92,9 @@ describe(`No active org guards`, () => {
     otherUser = await createTestUser({ role: 'student' });
 
     // #1710: the same caller owns an org question (seeded above) and a personal
-    // question, so the randomize pool can be told apart. A NULL-org draft is a
-    // supported personal scope; the org question is a different one.
+    // question, so the randomize pool can be told apart. No API path serves a
+    // personal assignment scope today, so the case below proves the query filter
+    // only; the org question is a different scope.
     const { data: personalBank, error: personalBankError } = await service
       .from('question_banks')
       .insert({
@@ -368,7 +369,7 @@ describe(`No active org guards`, () => {
 
   // #1710: a personal draft draws from the caller's personal questions only. The
   // caller also owns an org question, which the read must not reach.
-  it('POST /api/v1/teacher/assignments/{id}/randomize keeps org questions out of a personal pool', async () => {
+  it('POST /api/v1/teacher/assignments/{id}/randomize keeps org questions out of a personal pool at the query layer', async () => {
     mockUser(orgEducator.user);
 
     const { request, params } = createNextRequestWithParams(
