@@ -4,6 +4,7 @@ import { requirePermission } from '@studiq/server/lib/authz';
 import { requireEntitlement } from '@studiq/server/lib/entitlements';
 import { handleApiError, toNextResponse } from '@studiq/server/lib/http-utils';
 import { error as logError } from '@studiq/server/lib/log';
+import { sameOrgId } from '@studiq/server/lib/org-id';
 import { withAuth } from '@studiq/server/lib/with-auth';
 import { storageService } from '@studiq/server/services/storage.service';
 import { type NextRequest, NextResponse } from 'next/server';
@@ -16,7 +17,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     // real org_members row exists for this exact org+user, so a forged
     // active_org_id cookie cannot reach here. Both checks are kept as
     // defence in depth.
-    if (id !== ctx.activeOrgId || !ctx.orgRoleId) {
+    // Storage keys and controller calls use the canonical id: a URL segment in
+    // another hex case must address the same object prefix as the upload.
+    const orgId = ctx.activeOrgId;
+    if (orgId == null || !sameOrgId(id, orgId) || !ctx.orgRoleId) {
       return NextResponse.json({ success: false, error: 'FORBIDDEN' }, { status: 403 });
     }
 
@@ -51,23 +55,23 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       // the object we are about to replace becomes unreachable while staying
       // public (#281). If this read fails we fail closed and upload nothing,
       // so we can never create an orphan we know we cannot clean up.
-      const current = await organizationController.getById(id);
+      const current = await organizationController.getById(orgId);
       if (!current.success) return toNextResponse(current);
 
       const previous = readStringField(current.data, 'logo_url');
       const previousLogoUrl = previous && previous.length > 0 ? previous : null;
 
-      const { url } = await storageService.uploadToBucket(ctx.userId, file, 'org-logos', id);
-      const result = await organizationController.update(ctx, id, { logoUrl: url });
+      const { url } = await storageService.uploadToBucket(ctx.userId, file, 'org-logos', orgId);
+      const result = await organizationController.update(ctx, orgId, { logoUrl: url });
 
       // Only after the row points at the new object is the old one an orphan.
       // Best-effort: delete never throws, and the route must not turn a
       // successful logo change into a 500 that makes the manager re-upload.
       if (result.success && previousLogoUrl && previousLogoUrl !== url) {
         try {
-          await storageService.deleteObjectByPublicUrl('org-logos', previousLogoUrl, id);
+          await storageService.deleteObjectByPublicUrl('org-logos', previousLogoUrl, orgId);
         } catch (error) {
-          logError('Previous logo cleanup failed', { orgId: id, error });
+          logError('Previous logo cleanup failed', { orgId, error });
         }
       }
 

@@ -3,6 +3,145 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export type Database = {
   public: {
     Tables: {
+      ai_token_reservation_windows: {
+        Row: {
+          expires_at: string;
+          reservation_id: string;
+          reserved: number;
+          window_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          expires_at: string;
+          reservation_id: string;
+          reserved: number;
+          window_id: string;
+        };
+        Update: {
+          expires_at?: string;
+          reservation_id?: string;
+          reserved?: number;
+          window_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'ai_token_reservation_windows_reservation_id_fkey';
+            columns: ['reservation_id'];
+            isOneToOne: false;
+            referencedRelation: 'ai_token_reservations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'ai_token_reservation_windows_window_id_fkey';
+            columns: ['window_id'];
+            isOneToOne: false;
+            referencedRelation: 'ai_usage_windows';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      ai_token_reservations: {
+        Row: {
+          created_at: string;
+          day: string;
+          expires_at: string;
+          id: string;
+          organization_id: string | null;
+          pool_id: string | null;
+          reserved: number;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          day: string;
+          expires_at: string;
+          id?: string;
+          organization_id?: string | null;
+          pool_id?: string | null;
+          reserved: number;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          day?: string;
+          expires_at?: string;
+          id?: string;
+          organization_id?: string | null;
+          pool_id?: string | null;
+          reserved?: number;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'ai_token_reservations_organization_id_fkey';
+            columns: ['organization_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'ai_token_reservations_pool_id_fkey';
+            columns: ['pool_id'];
+            isOneToOne: false;
+            referencedRelation: 'org_seat_pools';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'ai_token_reservations_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      ai_usage_windows: {
+        Row: {
+          anchor_end: string;
+          anchor_start: string;
+          id: string;
+          kind: string;
+          pool_id: string | null;
+          used: number;
+          user_id: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          anchor_end: string;
+          anchor_start: string;
+          id?: string;
+          kind: string;
+          pool_id?: string | null;
+          used?: number;
+          user_id?: string | null;
+        };
+        Update: {
+          anchor_end?: string;
+          anchor_start?: string;
+          id?: string;
+          kind?: string;
+          pool_id?: string | null;
+          used?: number;
+          user_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'ai_usage_windows_pool_id_fkey';
+            columns: ['pool_id'];
+            isOneToOne: false;
+            referencedRelation: 'org_seat_pools';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'ai_usage_windows_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       assignment_answer_images: {
         Row: {
           attempt_id: string | null;
@@ -1538,7 +1677,7 @@ export type Database = {
       };
       profiles: {
         Row: {
-          account_type: Database['public']['Enums']['account_type'];
+          account_type: Database['public']['Enums']['account_type'] | null;
           created_at: string | null;
           deleted_at: string | null;
           email: string;
@@ -1546,10 +1685,11 @@ export type Database = {
           id: string;
           personal_plan_key: string | null;
           purge_at: string | null;
+          setup_completed_at: string | null;
         };
         ComputedFields: never;
         Insert: {
-          account_type?: Database['public']['Enums']['account_type'];
+          account_type?: Database['public']['Enums']['account_type'] | null;
           created_at?: string | null;
           deleted_at?: string | null;
           email: string;
@@ -1557,9 +1697,10 @@ export type Database = {
           id: string;
           personal_plan_key?: string | null;
           purge_at?: string | null;
+          setup_completed_at?: string | null;
         };
         Update: {
-          account_type?: Database['public']['Enums']['account_type'];
+          account_type?: Database['public']['Enums']['account_type'] | null;
           created_at?: string | null;
           deleted_at?: string | null;
           email?: string;
@@ -1567,6 +1708,7 @@ export type Database = {
           id?: string;
           personal_plan_key?: string | null;
           purge_at?: string | null;
+          setup_completed_at?: string | null;
         };
         Relationships: [
           {
@@ -2723,6 +2865,10 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      _apply_account_type: {
+        Args: { p_mode: string; p_type: string; p_user_id: string };
+        Returns: string;
+      };
       accept_org_invitation: {
         Args: { p_token: string; p_user_id: string };
         Returns: {
@@ -2735,6 +2881,32 @@ export type Database = {
       actor_may_assign_org_role: { Args: { p_actor: string; p_role_id: string }; Returns: boolean };
       admin_daily_stats: { Args: { p_days?: number }; Returns: Json };
       admin_platform_stats: { Args: Record<PropertyKey, never>; Returns: Json };
+      ai_budget_allowance: {
+        Args: { p_actor: string; p_livemode: boolean; p_org_id: string };
+        Returns: {
+          month_limit: number;
+          pool_id: string;
+          quota: number;
+        }[];
+      };
+      ai_month_period: {
+        Args: { p_actor: string; p_livemode: boolean; p_org_id: string };
+        Returns: {
+          period_end: string;
+          period_start: string;
+        }[];
+      };
+      ai_pool_month_period: {
+        Args: { p_livemode: boolean; p_pool_id: string };
+        Returns: {
+          period_end: string;
+          period_start: string;
+        }[];
+      };
+      ai_window_limit: {
+        Args: { p_kind: string; p_month: number };
+        Returns: number;
+      };
       apply_entitlement_fenced: {
         Args: {
           p_event_created: number;
@@ -2798,12 +2970,21 @@ export type Database = {
       can_assign_org_role: { Args: { p_actor: string; p_role_id: string }; Returns: boolean };
       change_org_plan: { Args: { p_org_id: string; p_plan: string }; Returns: undefined };
       count_new_cards: {
-        Args: { p_filter_type?: string; p_organization_id?: string; p_user_id: string };
+        Args: {
+          p_filter_type?: string;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_user_id: string;
+        };
         Returns: number;
       };
       covers_permission: {
         Args: { p_actor: string; p_key: string; p_org: string; p_scope: string };
         Returns: boolean;
+      };
+      create_question_with_options: {
+        Args: { p_options: Json; p_question: Json; p_topic_ids: string[] };
+        Returns: string;
       };
       get_accessible_flashcard_decks: {
         Args: { p_deck_id?: string; p_org_id?: string; p_user_id: string };
@@ -2906,6 +3087,7 @@ export type Database = {
           p_created_by?: string;
           p_deck_ids?: string[];
           p_organization_id?: string;
+          p_personal_only?: boolean;
           p_topic_ids?: string[];
           p_user_id: string;
         };
@@ -2919,13 +3101,19 @@ export type Database = {
           p_new_card_limit?: number;
           p_new_only?: boolean;
           p_organization_id?: string;
+          p_personal_only?: boolean;
           p_topic_ids?: string[];
           p_user_id: string;
         };
         Returns: Json;
       };
       get_practice_state_breakdown: {
-        Args: { p_created_by?: string; p_organization_id?: string; p_user_id: string };
+        Args: {
+          p_created_by?: string;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_user_id: string;
+        };
         Returns: Json;
       };
       get_student_insights: { Args: { p_days?: number; p_user_id: string }; Returns: Json };
@@ -2987,13 +3175,45 @@ export type Database = {
           question_count: number;
         }[];
       };
+      read_ai_usage_windows: {
+        Args: { p_actor: string; p_limit: number; p_livemode: boolean; p_org_id: string | null };
+        Returns: {
+          kind: string;
+          limit_value: number;
+          resets_at: string | null;
+          scope_id: string;
+          scope_kind: string;
+          used: number;
+        }[];
+      };
+      replace_flashcard_topics: {
+        Args: { p_flashcard_ids: string[]; p_topic_ids: string[] };
+        Returns: undefined;
+      };
       replace_question_options: {
         Args: { p_options: Json; p_question_id: string };
         Returns: undefined;
       };
+      replace_question_topics: {
+        Args: { p_question_ids: string[]; p_topic_ids: string[] };
+        Returns: undefined;
+      };
+      reserve_ai_budget: {
+        Args: {
+          p_actor: string;
+          p_limit: number;
+          p_livemode: boolean;
+          p_org_id: string | null;
+          p_prompt_tokens: number;
+        };
+        Returns: {
+          reservation_id: string;
+          reserved: number;
+        }[];
+      };
       reserve_ai_tokens: {
         Args: {
-          p_day: string;
+          p_actor: string;
           p_input_tokens: number;
           p_limit: number;
           p_org_id: string | null;
@@ -3060,6 +3280,7 @@ export type Database = {
       search_flashcards: {
         Args: {
           p_organization_id?: string;
+          p_personal_only?: boolean;
           p_user_id?: string;
           result_limit?: number;
           search_query: string;
@@ -3073,18 +3294,26 @@ export type Database = {
           rank: number;
         }[];
       };
-      seat_pool_token_usage: {
-        Args: { p_livemode: boolean; p_org_id: string };
-        Returns: {
-          daily_limit: number;
-          pool_id: string;
-          used: number;
-        }[];
-      };
       seed_system_role_permissions: { Args: { p_org_id: string }; Returns: undefined };
+      set_account_type_for_user: { Args: { p_type: string; p_user_id: string }; Returns: string };
+      set_account_type_self: { Args: { p_mode: string; p_type: string }; Returns: string };
       set_seat_pool_pending_quantity: {
         Args: { p_at: string; p_pool_id: string; p_quantity: number; p_subscription_id: string };
         Returns: string;
+      };
+      settle_ai_budget: {
+        Args: {
+          p_actor: string;
+          p_input_tokens: number;
+          p_output_tokens: number;
+          p_reservation_id: string;
+        };
+        Returns: {
+          input_total: number;
+          output_total: number;
+          overrun: number;
+          reserved: number;
+        }[];
       };
       submit_quiz_attempt: {
         Args: { p_answers: Json; p_attempt_id: string; p_score: number; p_user_id: string };

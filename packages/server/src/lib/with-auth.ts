@@ -4,10 +4,12 @@ import {
   type GroupRole,
   type PermissionScope,
   type RequestContext,
+  type SessionContext,
 } from '@studiq/authz';
 import { ACTIVE_ORG_COOKIE } from '@studiq/server/lib/active-org-cookie';
 import { isAccountType, isPermissionScope } from '@studiq/server/lib/authz';
 import { toNextResponse } from '@studiq/server/lib/http-utils';
+import { normalizeOrgId } from '@studiq/server/lib/org-id';
 import { withRequestInstrumentation } from '@studiq/server/lib/request-instrumentation';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import type { NextRequest, NextResponse } from 'next/server';
@@ -16,6 +18,22 @@ export { ERROR_CODE_HEADER, TRACE_ID_HEADER } from '@studiq/server/lib/request-i
 
 export interface WithAuthOptions {
   allowedAccountTypes?: AccountType[];
+}
+
+/**
+ * The one Supabase client a request uses, and the caller it proves. `withAuth`
+ * keeps the client for its org/group reads; `withSession` needs only the user.
+ */
+async function resolveCaller() {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  return { supabase, user };
+}
+
+function unauthorized() {
+  return toNextResponse({ success: false, statusCode: 401, error: 'UNAUTHORIZED' });
 }
 
 /**
@@ -33,23 +51,24 @@ export async function withAuth(
   options?: WithAuthOptions,
 ): Promise<NextResponse | Response> {
   return withRequestInstrumentation(req, async ({ traceId, span }) => {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    const { supabase, user } = await resolveCaller();
 
     if (!user) {
-      return toNextResponse({ success: false, statusCode: 401, error: 'UNAUTHORIZED' });
+      return unauthorized();
     }
 
-    // Every account is stamped with its type at signup; without a valid claim
-    // nothing can be authorized, so the request fails closed.
+    // An untyped session carries no valid claim, so the request fails closed
+    // until setup writes the persona.
     const rawAccountType: unknown = user.app_metadata.account_type;
     if (!isAccountType(rawAccountType)) {
-      return toNextResponse({ success: false, statusCode: 401, error: 'UNAUTHORIZED' });
+      return unauthorized();
     }
     const accountType: AccountType = rawAccountType;
-    const cookieOrgId = req.cookies.get(ACTIVE_ORG_COOKIE)?.value ?? null;
+    const rawCookieOrgId = req.cookies.get(ACTIVE_ORG_COOKIE)?.value ?? null;
+    // The cookie is stored verbatim, while PostgREST returns uuids in lowercase,
+    // so the context carries the canonical form. Every comparison against a
+    // row's `organization_id` is then a plain string compare (#1759).
+    const cookieOrgId = rawCookieOrgId ? normalizeOrgId(rawCookieOrgId) : null;
     // The cookie is only a *hint*. It becomes the tenant scope exclusively when
     // the caller has an `org_members` row for that exact org — membership-row
     // presence is the proof (same rule as the entitlement resolver), so a forged or
@@ -124,5 +143,37 @@ export async function withAuth(
     });
 
     return handler(ctx);
+  });
+}
+
+/**
+ * Session-only request wrapper (ADR-0016 §4.2).
+ *
+ * Proves a user and nothing else: it reads no `account_type` claim, resolves no
+ * org or group scope and runs no permission check. It exists for the two
+ * surfaces an untyped session must reach — accepting an invitation and writing
+ * the first persona — so a wider match cannot be mistaken for an authorizing
+ * guard. Permission-bearing routes keep `withAuth()`, unchanged and
+ * fail-closed.
+ */
+export async function withSession(
+  req: NextRequest,
+  handler: (ctx: SessionContext) => Promise<NextResponse | Response>,
+): Promise<NextResponse | Response> {
+  return withRequestInstrumentation(req, async ({ traceId, span }) => {
+    const { user } = await resolveCaller();
+
+    if (!user) {
+      return unauthorized();
+    }
+
+    span.setAttributes({ 'user.id': user.id });
+
+    return handler({
+      traceId,
+      userId: user.id,
+      url: req.url,
+      method: req.method,
+    });
   });
 }

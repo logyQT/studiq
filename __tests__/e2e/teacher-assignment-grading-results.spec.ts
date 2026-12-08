@@ -37,8 +37,8 @@ async function login(page: Page, email: string) {
       async () => {
         const res = await page.request.get('/api/v1/me/orgs');
         if (!res.ok()) return false;
-        const { data } = await json<{ data?: Array<{ isActive: boolean }> }>(res);
-        return (data ?? []).some((org) => org.isActive);
+        const { data } = await json<{ data?: { orgs?: Array<{ isActive: boolean }> } }>(res);
+        return (data?.orgs ?? []).some((org) => org.isActive);
       },
       { timeout: 15_000 },
     )
@@ -140,6 +140,22 @@ const keyPanel = (page: Page) =>
 /** The grading page of one attempt. */
 const onAttempt = (id: string | undefined) => new RegExp(`/results/${id}$`, 'i');
 
+/**
+ * A sheet renders after its own reads — the attempt, then the results list the navigation is
+ * built from — so these are data waits, not the 4 s action budget.
+ */
+const SHEET_READY_TIMEOUT_MS = 10_000;
+
+/**
+ * The sheet of one attempt is on screen only once its own read answered; the URL alone proves the
+ * route. Each attempt carries its own answer text, so the wait cannot pass on the previous sheet.
+ */
+async function waitForSheet(page: Page, answer: string): Promise<void> {
+  await expect(page.getByText(answer).first()).toBeVisible({
+    timeout: SHEET_READY_TIMEOUT_MS,
+  });
+}
+
 async function deleteAssignments(page: Page, ids: string[]): Promise<void> {
   for (const id of ids) {
     await page.request.delete(`/api/v1/teacher/assignments/${id}`).catch(() => undefined);
@@ -240,6 +256,9 @@ test.describe('moving between attempts on the grading page (#1354)', () => {
     browser,
     baseURL,
   }) => {
+    // Four attempts, nine moves between them and three saves: a whole long flow, not one step.
+    // The 30 s default cut it off mid-move on the CI Firefox leg (#1354).
+    test.setTimeout(90_000);
     const created: string[] = [];
     const studentContext = await browser.newContext({ baseURL });
 
@@ -259,15 +278,26 @@ test.describe('moving between attempts on the grading page (#1354)', () => {
         await submitAttempt(studentPage, assignmentId, questionId, `E2E ${answer} #1354`);
       }
 
-      // The order of the results table.
+      // The order of the results table, with each attempt's text answer: the sheet proves its own
+      // read by rendering that answer, and table order is newest first, not submission order.
       const resultsRes = await page.request.get(
         `/api/v1/teacher/assignments/${assignmentId}/results`,
       );
-      const order = (
-        await json<{ data: { attempts: Array<{ id: string }> } }>(resultsRes)
-      ).data.attempts.map((attempt) => attempt.id);
-      expect(order).toHaveLength(3);
-      const [first, second, third] = order;
+      const attempts = (
+        await json<{
+          data: {
+            attempts: Array<{
+              id: string;
+              quiz_answers: Array<{ text_answer: string | null }>;
+            }>;
+          };
+        }>(resultsRes)
+      ).data.attempts;
+      expect(attempts).toHaveLength(3);
+      const answerOf = new Map(
+        attempts.map((attempt) => [attempt.id, attempt.quiz_answers[0]?.text_answer ?? '']),
+      );
+      const [first, second, third] = attempts.map((attempt) => attempt.id);
 
       await page.goto(`/edu/assignments/${assignmentId}/results/${first}`);
       const nav = page.getByRole('navigation', { name: t('EduGradingPage.navigation') });
@@ -277,19 +307,23 @@ test.describe('moving between attempts on the grading page (#1354)', () => {
           name: new RegExp(`^(?:${t(`EduGradingPage.${key}`).source})$`, 'i'),
         });
       const points = page.locator('input[type="number"]').first();
+      await waitForSheet(page, answerOf.get(first)!);
       // With other attempts to move to, the panel is there. This also shows that the locator
-      // finds it, so that the count of zero on a single attempt means something.
-      await expect(keyPanel(page)).toHaveCount(1);
+      // finds it, so that the count of zero on a single attempt means something. The panel waits
+      // for the results list, which is its own read.
+      await expect(keyPanel(page)).toHaveCount(1, { timeout: SHEET_READY_TIMEOUT_MS });
 
       await saveOnePoint(page);
       await link('next_ungraded').click();
       await page.waitForURL(onAttempt(second));
+      await waitForSheet(page, answerOf.get(second)!);
       await expect(points).toHaveValue('');
 
       // A draft that was not saved belongs to its own attempt: every attempt has this question.
       await points.fill('1');
       await link('next_attempt').click();
       await page.waitForURL(onAttempt(third));
+      await waitForSheet(page, answerOf.get(third)!);
       await expect(points, 'the draft did not follow').toHaveValue('');
 
       // The keys move between attempts, but not while the teacher types.
@@ -301,6 +335,7 @@ test.describe('moving between attempts on the grading page (#1354)', () => {
       await feedback.blur();
       await page.keyboard.press('[');
       await page.waitForURL(onAttempt(second));
+      await waitForSheet(page, answerOf.get(second)!);
       await expect(
         page.getByRole('heading', { level: 1, name: t('EduGradingPage.title') }),
         'a move puts the focus on the new sheet',
@@ -316,9 +351,13 @@ test.describe('moving between attempts on the grading page (#1354)', () => {
       await saveOnePoint(page);
       await link('next_ungraded').click();
       await page.waitForURL(onAttempt(third));
+      await waitForSheet(page, answerOf.get(third)!);
       await saveOnePoint(page);
 
-      await expect(nav.getByText(t('EduGradingPage.all_graded'))).toBeVisible();
+      // The sentence appears after the refetch the grade invalidates, so it gets the read budget.
+      await expect(nav.getByText(t('EduGradingPage.all_graded'))).toBeVisible({
+        timeout: SHEET_READY_TIMEOUT_MS,
+      });
       await expect(link('next_ungraded')).toHaveCount(0);
 
       // A submission that arrives now shows on the next sheet the teacher opens, with no
@@ -326,15 +365,20 @@ test.describe('moving between attempts on the grading page (#1354)', () => {
       const late = await submitAttempt(studentPage, assignmentId, questionId, 'E2E late #1354');
       await link('previous_attempt').click();
       await page.waitForURL(onAttempt(second));
+      await waitForSheet(page, answerOf.get(second)!);
       await expect(
         nav.getByText(/Attempt \d of 4 · 1 left to grade|Praca \d z 4 · do oceny: 1/),
-      ).toBeVisible();
+        'the sheet reads the list again when it opens',
+      ).toBeVisible({ timeout: SHEET_READY_TIMEOUT_MS });
       await expect(nav.getByText(t('EduGradingPage.all_graded'))).toHaveCount(0);
       await link('next_ungraded').click();
       await page.waitForURL(onAttempt(late));
+      await waitForSheet(page, 'E2E late #1354');
       await saveOnePoint(page);
 
-      await expect(nav.getByText(t('EduGradingPage.all_graded'))).toBeVisible();
+      await expect(nav.getByText(t('EduGradingPage.all_graded'))).toBeVisible({
+        timeout: SHEET_READY_TIMEOUT_MS,
+      });
       await link('view_results').click();
       await page.waitForURL(new RegExp(`/edu/assignments/${assignmentId}/results$`, 'i'));
     } finally {

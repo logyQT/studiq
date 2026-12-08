@@ -107,6 +107,16 @@ export function formatLimitValue(value: number | undefined, locale: string): str
 }
 
 /**
+ * A usage counter prints a `0` cap as `0`: the scope can spend nothing, so the
+ * row is a bound (`1234 / 0`), not an absent capability. The comparison table
+ * keeps `formatLimitValue`, where a `0` cell means the plan does not offer the
+ * key (N-14).
+ */
+export function formatUsageLimit(value: number | undefined, locale: string): string {
+  return value === 0 ? '0' : formatLimitValue(value, locale);
+}
+
+/**
  * A cap's identity, without the locale's digit grouping: two plans that print
  * the same token are one row, and two that both print `—` are none.
  */

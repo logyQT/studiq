@@ -14,8 +14,6 @@ import {
   FileDown,
   FileUp,
   Layers,
-  MoreVertical,
-  Pencil,
   Play,
   Plus,
   Sparkles,
@@ -66,17 +64,13 @@ import {
   Badge,
   Button,
   Card,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
   Skeleton,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@studiq/ui';
 import { ImportDialog } from '@/components/flashcards/shared/import-dialog';
+import { ActionMenu, ActionMenuItem } from '@/components/shared/action-menu/action-menu';
 import { ScrollBackToBar } from '@/components/shared/scroll-back-to-bar';
 import { SpeedDial } from '@/components/shared/speed-dial';
 import { useCursorPagination } from '@/hooks/use-cursor-pagination';
@@ -85,7 +79,6 @@ import { useInfiniteScroll } from '@/hooks/use-infinite-scroll';
 import { usePersistedState } from '@/hooks/use-persisted-state';
 import { useSelection } from '@/hooks/use-selection';
 import { getGradientHex } from '@/lib/color-utils';
-import { SrLabel } from '@/components/shared/sr-label';
 
 interface DeckDetailScreenProps {
   deckId: string;
@@ -612,83 +605,73 @@ export function DeckDetailScreen({
     return <DeckDetailSkeleton />;
   }
 
+  const canUpdateDeck = permission('deck.update', {
+    createdBy: currentDeck?.created_by,
+    orgId: currentDeck?.organization_id,
+  });
+  const canDeleteDeck = permission('deck.delete', {
+    createdBy: currentDeck?.created_by,
+    orgId: currentDeck?.organization_id,
+  });
+
   return (
     <div className="space-y-6">
       <div className="relative rounded-xl border bg-card p-6">
         <div className="absolute right-4 top-4 z-10">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-8 w-8">
-                <MoreVertical className="h-4 w-4" />
-                <SrLabel k="more_actions_deck" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {permission('deck.update', {
-                createdBy: currentDeck?.created_by,
-                orgId: currentDeck?.organization_id,
-              }) && (
-                <DropdownMenuItem
-                  onClick={() =>
-                    setD((prev) => ({
-                      ...prev,
-                      deckEditOpen: true,
-                      deckEditError: null,
-                      // Reopening inside the exit animation keeps the body mounted; the new
-                      // key makes it seed from this open.
-                      deckEditNonce: prev.deckEditNonce + 1,
-                    }))
+          <ActionMenu
+            t={t}
+            srLabel={{ k: 'more_actions_deck' }}
+            edit={
+              canUpdateDeck
+                ? {
+                    label: t('menu_edit'),
+                    onSelect: () =>
+                      setD((prev) => ({
+                        ...prev,
+                        deckEditOpen: true,
+                        deckEditError: null,
+                        // Reopening inside the exit animation keeps the body mounted; the new
+                        // key makes it seed from this open.
+                        deckEditNonce: prev.deckEditNonce + 1,
+                      })),
                   }
-                >
-                  <Pencil className="h-4 w-4 mr-2" /> {t('menu_edit')}
-                </DropdownMenuItem>
-              )}
-              {permission('deck.update', {
-                createdBy: currentDeck?.created_by,
-                orgId: currentDeck?.organization_id,
-              }) && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={() => setImportOpen(true)}>
-                    <FileUp className="h-4 w-4 mr-2" /> {t('common_import')}
-                  </DropdownMenuItem>
-                </>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={() => toggleSuspendMutation.mutate(!currentDeck?.suspended)}
+                : undefined
+            }
+            actions={
+              canUpdateDeck && (
+                <ActionMenuItem icon={FileUp} onSelect={() => setImportOpen(true)}>
+                  {t('common_import')}
+                </ActionMenuItem>
+              )
+            }
+            secondary={[
+              <ActionMenuItem
+                key="suspend"
+                icon={currentDeck?.suspended ? Eye : EyeOff}
+                onSelect={() => toggleSuspendMutation.mutate(!currentDeck?.suspended)}
               >
-                {currentDeck?.suspended ? (
-                  <Eye className="h-4 w-4 mr-2" />
-                ) : (
-                  <EyeOff className="h-4 w-4 mr-2" />
-                )}
                 {currentDeck?.suspended ? t('unsuspend_deck') : t('suspend_deck')}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
+              </ActionMenuItem>,
+              <ActionMenuItem
+                key="export"
+                icon={FileDown}
+                onSelect={() => {
                   const params = deckId ? `?deckId=${deckId}` : '';
                   window.open(`/api/v1/flashcards/export/csv${params}`, '_blank');
                 }}
               >
-                <FileDown className="h-4 w-4 mr-2" /> {t('common_export')}
-              </DropdownMenuItem>
-              {permission('deck.delete', {
-                createdBy: currentDeck?.created_by,
-                orgId: currentDeck?.organization_id,
-              }) && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    variant="destructive"
-                    onClick={() => setD((prev) => ({ ...prev, deckDeleteOpen: true }))}
-                  >
-                    <Trash2 className="h-4 w-4 mr-2" /> {t('menu_delete')}
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                {t('common_export')}
+              </ActionMenuItem>,
+            ]}
+            deleteAction={
+              canDeleteDeck
+                ? {
+                    label: t('menu_delete'),
+                    onSelect: () => setD((prev) => ({ ...prev, deckDeleteOpen: true })),
+                  }
+                : undefined
+            }
+          />
         </div>
         <div className="flex items-start gap-4">
           <div className="flex flex-col items-center gap-2">

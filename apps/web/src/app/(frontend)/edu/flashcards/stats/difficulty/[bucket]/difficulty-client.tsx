@@ -12,12 +12,12 @@ import {
   EmptyTitle,
   MultiSelect,
 } from '@studiq/ui';
-import { ArrowLeft, BarChart3, Filter, Layers, Sparkles } from 'lucide-react';
-import Link from 'next/link';
+import { BarChart3, Filter, Layers, Sparkles } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useMemo, useState } from 'react';
 import { DeckDetailSkeleton } from '@/components/flashcards/shared/deck-detail-skeleton';
+import { BackLink } from '@/components/shared/back-link';
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgs } from '@/hooks/use-orgs';
@@ -88,11 +88,7 @@ export default function DifficultyBucketClient() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <Link href="/edu/flashcards/stats">
-          <Button variant="ghost" size="sm">
-            <ArrowLeft className="mr-2 h-4 w-4" /> {t('back')}
-          </Button>
-        </Link>
+        <BackLink href="/edu/flashcards/stats" variant="ghost" label={t('back')} />
         <h2 className="text-2xl font-bold">{t(titleKey)}</h2>
         {filteredData && (
           <span className="text-muted-foreground text-sm">({filteredData.length})</span>

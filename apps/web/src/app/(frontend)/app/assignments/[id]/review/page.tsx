@@ -1,9 +1,10 @@
 'use client';
 
-import { ArrowLeft, CheckCircle, Lock, XCircle } from 'lucide-react';
+import { CheckCircle, Lock, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { BackLink } from '@/components/shared/back-link';
 import { useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { ApiError } from '@/lib/api';
@@ -114,12 +115,7 @@ export default function ReviewAssignmentPage() {
 
   return (
     <div className="p-6 max-w-2xl mx-auto space-y-6">
-      <Link
-        href={`/app/assignments/${id}`}
-        className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
-      >
-        <ArrowLeft className="w-4 h-4" /> {t('back')}
-      </Link>
+      <BackLink href={`/app/assignments/${id}`} label={t('back')} />
 
       {review.score ? (
         <div className="text-center py-8">

@@ -10,6 +10,7 @@ import { isFailure } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import {
   CreateQuestionSchema,
+  DuplicateQuestionSchema,
   QuestionListQuerySchema,
   StudyRevealSchema,
   UpdateQuestionSchema,
@@ -112,6 +113,24 @@ export class QuestionController {
     return isFailure(result)
       ? controllerResponse.error(result.error)
       : controllerResponse.success(result.data);
+  }
+
+  /**
+   * A copy of one item in the same bank (#1357). Creating needs `question.create`; the service
+   * judges the rest against the loaded row: the staff key, the bank and the plan limit.
+   */
+  async duplicate(id: string, body: unknown, ctx: RequestContext): Promise<ControllerResponse> {
+    if (!(await can(ctx, Permission.QUESTION_CREATE))) throw new AppError('FORBIDDEN');
+    const parsed = DuplicateQuestionSchema.safeParse(body ?? {});
+
+    if (!parsed.success) {
+      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
+    }
+
+    const result = await this.service.duplicate(id, parsed.data, ctx);
+    return isFailure(result)
+      ? controllerResponse.error(result.error)
+      : controllerResponse.created(result.data);
   }
 
   async update(id: string, body: unknown, ctx: RequestContext): Promise<ControllerResponse> {

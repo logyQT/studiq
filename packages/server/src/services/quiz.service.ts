@@ -55,6 +55,7 @@ export class QuizService {
     if (filter.or) query = query.or(filter.or);
     if (filter.created_by) query = query.eq('created_by', filter.created_by);
     if (filter.organization_id) query = query.eq('organization_id', filter.organization_id);
+    if (filter.organization_id_null) query = query.is('organization_id', null);
 
     query = query.in('type', config.questionTypes);
 

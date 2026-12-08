@@ -31,10 +31,11 @@ import { RecentActivityCard } from '@/components/app/dashboard/recent-activity-c
 import { TodayDate } from '@/components/app/dashboard/today-date';
 import { UpcomingAssignmentsCard } from '@/components/app/dashboard/upcoming-assignments-card';
 import { OnboardingChecklist } from '@/components/app/onboarding-checklist';
-import { useAuth } from '@/components/providers/AuthProvider';
 import type { StudentOverview } from '@studiq/server/models/student-overview.model';
+import { useAccountName } from '@/hooks/use-account-name';
 import { useApiQuery } from '@/hooks/use-api';
 import { greetingName } from '@/lib/greeting-name';
+import { STUDENT_OVERVIEW_URL, STUDENT_STATS_URL } from '@/lib/nav-prefetch';
 import { studentStatsKeys } from '@/lib/query-keys';
 import { formatScorePercent } from '@/lib/stats';
 
@@ -59,7 +60,7 @@ export default function AppOverviewPage() {
   const t = useTranslations('AppOverviewPage');
   const locale = useLocale();
   const router = useRouter();
-  const { user } = useAuth();
+  const accountName = useAccountName();
 
   // Stats are derived from decks, cards, reviews and quiz attempts that many
   // screens mutate, so refetch on every dashboard mount instead of serving the
@@ -71,7 +72,7 @@ export default function AppOverviewPage() {
     refetch: refetchStats,
   } = useApiQuery<StudentStats>({
     queryKey: studentStatsKeys.all,
-    url: '/api/v1/stats/student',
+    url: STUDENT_STATS_URL,
     staleTime: 0,
   });
 
@@ -84,13 +85,12 @@ export default function AppOverviewPage() {
     refetch: refetchOverview,
   } = useApiQuery<StudentOverview>({
     queryKey: studentStatsKeys.overview,
-    url: '/api/v1/stats/student/overview',
+    url: STUDENT_OVERVIEW_URL,
     staleTime: 0,
   });
 
-  // `user_metadata` is an untyped Supabase map; `name` must be narrowed.
-  const rawName: unknown = user?.user_metadata.name;
-  const userName = greetingName(typeof rawName === 'string' ? rawName : '');
+  // `profiles.full_name` is the account name; both surfaces (greeting and rosters) read it.
+  const userName = greetingName(accountName);
 
   return (
     <div className="space-y-8">

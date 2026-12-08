@@ -14,23 +14,76 @@ import {
   Skeleton,
   useSidebar,
 } from '@studiq/ui';
-import { Building2, Check, ChevronsUpDown, LogIn } from 'lucide-react';
+import { Building2, Check, ChevronsUpDown, LogIn, User } from 'lucide-react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useBranding } from '@/hooks/use-branding';
 import { useOrgs } from '@/hooks/use-orgs';
+import type { OrgMembership } from '@/lib/orgs';
+import { canChoosePersonalScope } from '@/lib/personal-scope';
 
 function displayRole(name: string | undefined | null, fallback: string): string {
   if (!name) return fallback;
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
+function OrgOption({
+  org,
+  logoUrl,
+  roleFallback,
+  isSwitching,
+  onSelect,
+  showActive = false,
+}: {
+  org: OrgMembership;
+  logoUrl: string | null;
+  roleFallback: string;
+  isSwitching: boolean;
+  onSelect: () => void;
+  showActive?: boolean;
+}) {
+  return (
+    <DropdownMenuItem onClick={onSelect} disabled={isSwitching} className="gap-2 p-2">
+      <div className="flex size-6 items-center justify-center">
+        {logoUrl ? (
+          <Image
+            src={logoUrl}
+            alt=""
+            width={24}
+            height={24}
+            className="size-6 rounded-md border object-contain"
+            unoptimized
+          />
+        ) : (
+          <OrgAvatar orgId={org.id} name={org.name} size={24} />
+        )}
+      </div>
+      <div className="flex flex-col flex-1 min-w-0">
+        <span className="truncate text-sm font-medium">{org.name}</span>
+        <span className="truncate text-xs text-muted-foreground">
+          {displayRole(org.orgRoleDisplayName ?? org.orgRoleName, roleFallback)}
+        </span>
+      </div>
+      {showActive && org.isActive && <Check className="ml-auto size-4 text-primary" />}
+    </DropdownMenuItem>
+  );
+}
+
 export function OrgSwitcher() {
   const t = useTranslations('DashboardLayout');
   const { user } = useAuth();
-  const { orgs, activeOrg, switchOrg, isSwitching, isLoading } = useOrgs();
+  const {
+    orgs,
+    activeOrg,
+    activeScope,
+    accountType,
+    switchOrg,
+    switchToPersonal,
+    isSwitching,
+    isLoading,
+  } = useOrgs();
   const router = useRouter();
   const { isMobile } = useSidebar();
   // Feature-gated inside the hook: null unless the org's plan entitles it,
@@ -68,10 +121,14 @@ export function OrgSwitcher() {
                   <Building2 className="size-6 text-muted-foreground" />
                 </div>
                 <div className="flex flex-col gap-0.5 leading-none group-data-[collapsible=icon]:hidden">
-                  <span className="font-medium truncate max-w-32">{t('standalone')}</span>
-                  <span className="text-xs text-muted-foreground truncate max-w-32">
-                    {t('role_student')}
+                  <span className="font-medium truncate max-w-32">
+                    {activeScope === 'personal' ? t('personal_workspace') : t('standalone')}
                   </span>
+                  {orgs.length === 0 && (
+                    <span className="text-xs text-muted-foreground truncate max-w-32">
+                      {t('role_student')}
+                    </span>
+                  )}
                 </div>
                 <ChevronsUpDown className="ml-auto size-4 shrink-0 group-data-[collapsible=icon]:hidden text-muted-foreground" />
               </SidebarMenuButton>
@@ -83,9 +140,19 @@ export function OrgSwitcher() {
               sideOffset={4}
             >
               <DropdownMenuLabel className="text-xs text-muted-foreground">
-                {t('no_org')}
+                {orgs.length > 0 ? t('orgs_label') : t('no_org')}
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
+              {orgs.map((org) => (
+                <OrgOption
+                  key={org.id}
+                  org={org}
+                  logoUrl={org.logo_url ?? null}
+                  roleFallback={t('role_student')}
+                  isSwitching={isSwitching}
+                  onSelect={() => switchOrg(org.id)}
+                />
+              ))}
               <DropdownMenuItem
                 className="gap-2 p-2 text-muted-foreground"
                 onClick={() => router.push('/app/join')}
@@ -150,36 +217,30 @@ export function OrgSwitcher() {
               // other orgs fall back to the raw logo_url the orgs list carries.
               const itemLogoUrl = org.id === activeOrg.id ? logoUrl : (org.logo_url ?? null);
               return (
-                <DropdownMenuItem
+                <OrgOption
                   key={org.id}
-                  onClick={() => switchOrg(org.id)}
-                  disabled={isSwitching}
-                  className="gap-2 p-2"
-                >
-                  <div className="flex size-6 items-center justify-center">
-                    {itemLogoUrl ? (
-                      <Image
-                        src={itemLogoUrl}
-                        alt=""
-                        width={24}
-                        height={24}
-                        className="size-6 rounded-md border object-contain"
-                        unoptimized
-                      />
-                    ) : (
-                      <OrgAvatar orgId={org.id} name={org.name} size={24} />
-                    )}
-                  </div>
-                  <div className="flex flex-col flex-1 min-w-0">
-                    <span className="truncate text-sm font-medium">{org.name}</span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      {displayRole(org.orgRoleDisplayName ?? org.orgRoleName, t('role_student'))}
-                    </span>
-                  </div>
-                  {org.isActive && <Check className="ml-auto size-4 text-primary" />}
-                </DropdownMenuItem>
+                  org={org}
+                  logoUrl={itemLogoUrl}
+                  roleFallback={t('role_student')}
+                  isSwitching={isSwitching}
+                  onSelect={() => switchOrg(org.id)}
+                  showActive
+                />
               );
             })}
+            {canChoosePersonalScope(accountType) && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  className="gap-2 p-2"
+                  onClick={() => switchToPersonal()}
+                  disabled={isSwitching}
+                >
+                  <User className="size-4" />
+                  <span>{t('personal_workspace')}</span>
+                </DropdownMenuItem>
+              </>
+            )}
             <DropdownMenuSeparator />
             {/* UI_HIDDEN: classroom section — stale for org-managed flow */}
             <DropdownMenuItem

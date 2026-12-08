@@ -63,7 +63,7 @@ studiq/
 - **Delete after merge**: Always delete the feature branch after the PR is merged.
 - **Naming**: `feat/`, `fix/`, `refactor/`, `docs/`, `test/` prefixes.
 - **Keep PRs scoped**: Aim for PRs that are reviewable. If a feature is huge, break it into stacked PRs off the same branch. The target budget is **400 reviewable lines** — tests, Markdown docs, generated files, the lockfile and vendored skills are excluded (see `scripts/pr-triage.ts`). `bun run pr:size` reports it locally; `pr-triage.yml` labels every PR `size/*`. Over-budget PRs need the `size:exception` label once `PR_SIZE_ENFORCE=true`.
-- **Review**: when asked to review a PR, load `.agents/skills/studiq-review/SKILL.md`. It verifies the PR's claims in code, docs and the running app, and delegates the click-through to `.agents/skills/studiq-qa/SKILL.md`. For a `size/XL` or sensitive PR, also request a manual CodeRabbit pass with `@coderabbitai review` (auto-review is off).
+- **Review**: when asked to review a PR, load `.agents/skills/studiq-review/SKILL.md`. It verifies the PR's claims in code, docs and the running app, and delegates the click-through to `.agents/skills/studiq-qa/SKILL.md`. Several PRs, or a request to coordinate reviewing, load `.agents/skills/studiq-orchestrator/SKILL.md` §3.0 instead: one reviewer per PR, each dispatching its own QA worker; never two PRs in one subagent; the coordinator does not review or fix. For a `size/XL` or sensitive PR, also request a manual CodeRabbit pass with `@coderabbitai review` (auto-review is off).
 
 ```
 main ← feat/quiz-bank-ui (PR, merge, delete)
@@ -659,10 +659,23 @@ Prometheus (metrics) and Loki (logs); Grafana runs at `:7001`.
 > `bun run env:doctor` and `bun run env:observability ensure`; if you do not own
 > the primary checkout, stop and report `BLOCKED/env` for the coordinator to start it.
 
-- SDK is bootstrapped in `apps/web/src/instrumentation.ts` (NodeSDK: OTLP trace
-  exporter + `PeriodicExportingMetricReader` + `BatchLogRecordProcessor` over a
-  `LoggerProvider`); everything is disabled when `OTEL_SDK_DISABLED=true` (unit
-  tests set this)
+- Telemetry is registered in `apps/web/src/lib/telemetry.ts`;
+  `apps/web/src/instrumentation.ts` calls `registerTelemetry()` after the mail
+  and payment boot checks. Everything is disabled when `OTEL_SDK_DISABLED=true`
+  (unit tests set this)
+- Traces use `@vercel/otel` (`registerOTel`): it reads the OTLP environment
+  variables, exports OTLP/HTTP, and flushes the root span through `waitUntil` on
+  Vercel. A long-lived server keeps the batch timer
+- Logs keep the app's own `LoggerProvider` with a `BatchLogRecordProcessor`,
+  wrapped by `FlushWithinInvocationLogProcessor`. The wrapper chains `forceFlush`
+  calls and passes each chained flush to `waitUntil` when a Vercel request
+  context exists, so a record emitted during an in-flight flush still leaves the
+  batch before the instance freezes. Outside Vercel the batch timer exports on
+  its own schedule
+- App metrics register only on a long-lived server. When `VERCEL_ENV` is set, no
+  meter provider is registered, because a per-instance counter resets on every
+  cold start. Locally the periodic reader exports every 15 s. Platform metrics
+  and synthetic checks are a later slice
 - `withAuth` starts a span per API request, sets `ctx.traceId` to the real span
   trace id, and returns it in the **`x-trace-id`** response header (success and
   error paths); the app error code is echoed as `x-error-code`. The root
@@ -687,8 +700,8 @@ Prometheus (metrics) and Loki (logs); Grafana runs at `:7001`.
   back to `console` whenever the logs pipeline is inactive** (`OTEL_SDK_DISABLED=true`
   or before `instrumentation.ts` registers the provider) so errors are never lost.
   `logs` and `SeverityNumber` come from `@opentelemetry/api`, the registry
-  `NodeSDK` registers; `@opentelemetry/api-logs` is a separate legacy registry
-  whose records never reach the exporter (#1110).
+  `telemetry.ts` registers; `@opentelemetry/api-logs` is a separate legacy
+  registry whose records never reach the exporter (#1110).
   Do not invent `@/lib/logger` or add a second logging abstraction
 - Agent step/tool traces are persisted via `enqueueTrace` (`@studiq/server/lib/trace-queue`) → `agent-trace.service`
 - Config: `otel-collector-config.yml`, `tempo.yml`, `loki-config.yml`,
@@ -722,7 +735,7 @@ Rules live in `packages/server/src/config/routes.config.ts` (`routeRules`) — e
 2. If `requireAuth` + no session → redirect to `/login?next=…`
 3. If `allowedAccountTypes` + account type mismatch → redirect to `/dashboard` (only the onboarding exceptions declare a persona: `/setup/org` MANAGER, `/setup` EDUCATOR)
 
-API auth is per handler. `withAuth()` in the route file is the only gate (the proxy skips `/api/*`); the handlers that are deliberately open are declared in `PUBLIC_API` in the same `routes.config.ts`, and `__tests__/unit/proxy/api-auth-inventory.test.ts` fails on an undeclared open handler, on a declaration that no longer matches a route, or on a route rule that claims an API path. `subscription-plans` is the public pricing catalogue (`listPublic`/`getByKey`, no session). `stripe/webhook` is public because Stripe cannot send a session (signature-verified under the `stripe` driver); the mock driver still authenticates the caller itself (`withAuth`) and must keep doing so. A new route outside the declared set is public unless it calls `withAuth()`.
+API auth is per handler. `withAuth()` (a claim-bearing caller) or `withSession()` (a proven user with no claim, ADR-0016 §4.2) in the route file is the only gate — the proxy skips `/api/*`; the handlers that are deliberately open are declared in `PUBLIC_API` in the same `routes.config.ts`, and `__tests__/unit/proxy/api-auth-inventory.test.ts` fails on an undeclared open handler, on a declaration that no longer matches a route, or on a route rule that claims an API path. `subscription-plans` is the public pricing catalogue (`listPublic`/`getByKey`, no session). `stripe/webhook` is public because Stripe cannot send a session (signature-verified under the `stripe` driver); the mock driver still authenticates the caller itself (`withAuth`) and must keep doing so. A new route outside the declared set is public unless it calls `withAuth()` or `withSession()`.
 
 UI dashboards: `/manage`, `/edu`, `/app` are **auth-only** — a link is navigation, the API is the boundary (ADR-0015 §7.1). `apps/web/src/lib/dashboard-home.ts#resolveDashboardArea(permissions)` is the one place that picks the area (any `org.*` → `/manage`; else `group.manage`/`group.invite`/`group.member.manage` → `/edu`; else `/app`), called from the client-side landing (`/dashboard`), the org switch, the user menu, the account panel, entity-not-found and `stripe-checkout-redirect`'s billing link; `/setup` and `billing/success` return to the landing instead of naming an area. Login/register redirect logged-in users to `/dashboard`. The system admin panel is the **separate `apps/admin` app** (port 4000), not a route in `apps/web`.
 
@@ -838,7 +851,7 @@ A control that is disabled because an action is **not yet** possible stays visib
 - **`@studiq/server/lib/zod`**: Always import `{ z, registry }` from here, not from `'zod'` — shares one Zod instance and the schema registry
 - **No backward compatibility layers**: Pre-market app. Delete old code paths and deprecated keys cleanly, never keep them "just in case"
 - **Avatar routes**: `/api/v1/avatar/user/[seed]` and `/api/v1/avatar/org/[seed]` are public (DiceBear). `@dicebear/core` is server-only.
-- **New API endpoints**: wrap every handler in `withAuth()` — the proxy skips `/api/*`, so a route without `withAuth` is public. A deliberately public route must be declared in `PUBLIC_API` (`packages/server/src/config/routes.config.ts`); `__tests__/unit/proxy/api-auth-inventory.test.ts` fails otherwise.
+- **New API endpoints**: wrap every handler in `withAuth()` (or `withSession()` for the session-only surfaces of ADR-0016 §4.2) — the proxy skips `/api/*`, so a route with neither gate is public. A deliberately public route must be declared in `PUBLIC_API` (`packages/server/src/config/routes.config.ts`); `__tests__/unit/proxy/api-auth-inventory.test.ts` fails otherwise.
 - **New UI routes**: add a `RouteRule` to `packages/server/src/config/routes.config.ts` if the route needs auth, account-type restrictions, or a logged-in redirect.
 - **New DB tables**: add a migration in `supabase/migrations/` (unique timestamp prefix — `bun run lint` enforces it)
 - **Payment posture uses `APP_ENV`, never `NODE_ENV`** — production is the default; `PAYMENT_DRIVER=mock` is a boot error there (no override), production rejects test keys and needs an `https://` non-localhost site URL. Dev/test/QA must set `APP_ENV` explicitly. See `packages/server/src/lib/app-env.ts` and `docs/deployment.md`.

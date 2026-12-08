@@ -10,6 +10,22 @@ export function isGroupRole(value: unknown): value is GroupRole {
   return value === 'teacher' || value === 'member';
 }
 
+/** Which workspace the caller's last request named. `unset` is first-run. */
+export type ActiveScope = 'org' | 'personal' | 'unset';
+
+/**
+ * The caller of a session-only route (ADR-0016 §4.2): a proven user with no
+ * persona claim. It carries no account type and no permission scopes on
+ * purpose — a handler that receives one cannot authorize on authority it has
+ * not resolved, so the wider guard cannot quietly widen authority.
+ */
+export interface SessionContext {
+  traceId: string;
+  userId: string;
+  url: string;
+  method: string;
+}
+
 export interface RequestContext {
   traceId: string;
   userId: string;

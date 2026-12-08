@@ -55,7 +55,7 @@ const COPY = {
   abortComingSoon: 'Anulowanie quizów będzie dostępne wkrótce',
   mcq: 'Wielokrotny wybór',
   generate: 'Generuj quiz',
-  next: 'Następne',
+  next: 'Dalej',
   submit: 'Zakończ test',
   noHistory: 'Brak historii quizów',
   recentQuizzes: 'Ostatnie quizy',

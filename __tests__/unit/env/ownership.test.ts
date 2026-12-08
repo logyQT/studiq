@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -413,6 +421,39 @@ describe('env:serve refuses another checkout’s stack and keys', () => {
     if (!(failure instanceof Error)) throw new Error('expected an EnvFailure');
     expect(failure.message).toContain(`pid ${process.pid}`);
     expect(start).not.toHaveBeenCalled();
+  });
+});
+
+describe('env:serve and a build cannot both spawn', () => {
+  it('holds this worktree mutex while it starts the server, and frees it after', async () => {
+    const harness = newHarness();
+    harness.setStatusFixture(
+      stackStatusFixture({ apiUrl: 'http://127.0.0.1:20041', apiPort: 20041 }),
+    );
+    applyHarnessEnv(harness);
+    process.env.APP_PORT = String(await firstFreePort(appPortBase()));
+    vi.spyOn(fingerprintModule, 'computeBuildFingerprint').mockReturnValue('built');
+    vi.spyOn(stateModule, 'classifyBuildArtifact').mockReturnValue('current');
+    const mutex = join(
+      harness.registryDir,
+      'build-slots',
+      'worktrees',
+      locksModule.worktreeKey(REPO_ROOT),
+    );
+    const kindAtSpawn: string[] = [];
+    vi.spyOn(webModule, 'startWebServer').mockImplementation(() => {
+      kindAtSpawn.push(readFileSync(join(mutex, 'kind'), 'utf8').trim());
+      return process.pid;
+    });
+    vi.spyOn(webModule, 'waitForWeb').mockResolvedValue({ ok: true, reason: 'ready', http: 200 });
+
+    await serveModule.runServe(parse(['serve', '--quiet']));
+
+    // A build that read the mutex just before this spawn must see a serve
+    // holder, not a free one. The release comes after the pid is written, so the
+    // build's own read then sees this server and refuses before it spawns.
+    expect(kindAtSpawn).toEqual(['serve']);
+    expect(existsSync(mutex)).toBe(false);
   });
 });
 

@@ -5,7 +5,12 @@ import type {
   ChangePlanResult,
   ChangeQuantityResult,
 } from '@studiq/server/lib/payment/payment-gateway';
-import { AI_TOKENS_LIMIT_KEY, LIMIT_WINDOWS } from '@studiq/server/lib/limit-windows';
+import {
+  AI_TOKENS_LIMIT_KEY,
+  LIMIT_WINDOWS,
+  type AiWindowKind,
+  type AiWindowReadings,
+} from '@studiq/server/lib/limit-windows';
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
 import {
   Alert,
@@ -54,12 +59,13 @@ import {
 import { FOCUS_RING } from '@/components/shared/focus-ring';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
-import { useOrgs, type OrgMembership } from '@/hooks/use-orgs';
+import { useOrgs } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api';
 import { formatDate } from '@/lib/datetime';
 import { formatPlanPrice } from '@/lib/landing-pricing';
-import { formatLimitValue } from '@/lib/pricing-ladders';
+import { formatLimitValue, formatUsageLimit } from '@/lib/pricing-ladders';
+import { type OrgsPayload, withActiveOrg } from '@/lib/orgs';
 import { invalidateAuthority } from '@/lib/query-cache';
 import { seatRefusal, tierCardAction, type SeatRefusal } from '@/lib/seats';
 
@@ -83,10 +89,10 @@ interface Pool {
   pendingQuantityAt: string | null;
   /** The tier a scheduled move will bill at `currentPeriodEnd`. */
   pendingPlanKey: string | null;
-  /** The licence's AI tokens charged today (UTC). */
-  tokensToday: number;
-  /** The licence's daily allowance, `paid seats × tier quota`; `-1` unlimited. */
-  dailyAllowance: number;
+  /** Charged plus held tokens per AI window (#1721). */
+  windows: AiWindowReadings;
+  /** The window with the least remaining; `null` when every window is unlimited. */
+  binding: AiWindowKind | null;
 }
 
 interface Member {
@@ -104,9 +110,9 @@ interface Assignment {
   userEmail: string;
   userFullName: string | null;
   assignedAt: string;
-  tokensToday: number;
-  tokensThisMonth: number;
-  /** The seat plan's own daily token quota; `null` when it defines none. */
+  /** The member's AI tokens this billing period, charged plus open holds. */
+  tokensThisPeriod: number;
+  /** The seat plan's own monthly token quota; `null` when it defines none. */
   quota: number | null;
 }
 
@@ -232,8 +238,8 @@ function ManageSeatsContent() {
           // authenticated reconcile sees the org the seats were bought for.
           if (purchasedOrgId) {
             await apiPost('/api/v1/me/orgs/switch', { orgId: purchasedOrgId });
-            queryClient.setQueryData<OrgMembership[]>(['orgs'], (previous) =>
-              previous?.map((org) => ({ ...org, isActive: org.id === purchasedOrgId })),
+            queryClient.setQueryData<OrgsPayload>(['orgs'], (previous) =>
+              withActiveOrg(previous, purchasedOrgId),
             );
             void queryClient.invalidateQueries({ queryKey: ['orgs'] });
           }
@@ -968,15 +974,28 @@ function ManageSeatsContent() {
                           </p>
                           <div className="flex items-baseline justify-between gap-4">
                             <span className="text-xs text-muted-foreground">
-                              {t('usage_pool_today')}
+                              {t('usage_pool_month')}
                             </span>
                             <span className="font-mono text-sm tabular-nums">
-                              {new Intl.NumberFormat(locale).format(pool.tokensToday)} /{' '}
-                              {pool.dailyAllowance === 0
-                                ? '0'
-                                : formatLimitValue(pool.dailyAllowance, locale)}
+                              {new Intl.NumberFormat(locale).format(pool.windows.month.used)} /{' '}
+                              {formatUsageLimit(pool.windows.month.limit, locale)}
                             </span>
                           </div>
+                          {pool.binding === 'session' || pool.binding === 'week' ? (
+                            <div className="flex items-baseline justify-between gap-4">
+                              <span className="text-xs text-muted-foreground">
+                                {t.has(`usage_pool_${pool.binding}`)
+                                  ? t(`usage_pool_${pool.binding}`)
+                                  : pool.binding}
+                              </span>
+                              <span className="font-mono text-sm tabular-nums">
+                                {new Intl.NumberFormat(locale).format(
+                                  pool.windows[pool.binding].used,
+                                )}{' '}
+                                / {formatUsageLimit(pool.windows[pool.binding].limit, locale)}
+                              </span>
+                            </div>
+                          ) : null}
                           {resizeReason ? (
                             <Tooltip>
                               <TooltipTrigger asChild>{changeButton}</TooltipTrigger>
@@ -1095,13 +1114,7 @@ function ManageSeatsContent() {
                       <TableHead scope="col">{t('member_column')}</TableHead>
                       <TableHead scope="col">{t('plan_column')}</TableHead>
                       <TableHead scope="col" className="text-right">
-                        {t('usage_current_column', {
-                          unit: usageUnit,
-                          window: aiWindow?.window ?? 'day',
-                        })}
-                      </TableHead>
-                      <TableHead scope="col" className="text-right">
-                        {t('usage_month_column', { unit: usageUnit })}
+                        {t('usage_period_column', { unit: usageUnit })}
                       </TableHead>
                       <TableHead scope="col" className="text-right">
                         {t('usage_quota_column')}
@@ -1125,10 +1138,7 @@ function ManageSeatsContent() {
                         </TableCell>
                         <TableCell>{planName(a.planKey)}</TableCell>
                         <TableCell className="text-right tabular-nums">
-                          {new Intl.NumberFormat(locale).format(a.tokensToday)}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {new Intl.NumberFormat(locale).format(a.tokensThisMonth)}
+                          {new Intl.NumberFormat(locale).format(a.tokensThisPeriod)}
                         </TableCell>
                         <TableCell className="text-right tabular-nums">
                           {formatLimitValue(a.quota ?? undefined, locale)}

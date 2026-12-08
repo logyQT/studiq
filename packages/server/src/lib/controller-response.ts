@@ -8,6 +8,8 @@ export type ControllerResponse<T = unknown> =
       statusCode: number;
       error: AppErrorCode;
       details?: ZodIssue[];
+      /** A machine-readable reason for the refusal, e.g. `{ scope, window }`. */
+      detail?: Record<string, unknown>;
       errorId?: string;
     };
 
@@ -19,9 +21,19 @@ function created<T>(data: T): ControllerResponse<T> {
   return { success: true, statusCode: 201, data };
 }
 
-function error(code: AppErrorCode, details?: ZodIssue[]): ControllerResponse<never> {
+function error(
+  code: AppErrorCode,
+  details?: ZodIssue[],
+  detail?: Record<string, unknown>,
+): ControllerResponse<never> {
   const statusCode = APP_ERRORS[code].status;
-  return { success: false, statusCode, error: code, ...(details ? { details } : {}) };
+  return {
+    success: false,
+    statusCode,
+    error: code,
+    ...(details ? { details } : {}),
+    ...(detail ? { detail } : {}),
+  };
 }
 
 export const controllerResponse = { success, created, error };

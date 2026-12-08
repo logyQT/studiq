@@ -143,7 +143,7 @@ test.describe('AUT-01 — student registration', () => {
     // A standalone student: no organization, so nothing pushes the panel to /setup.
     const orgsResponse = await page.request.get('/api/v1/me/orgs');
     expect(orgsResponse.ok(), 'GET /api/v1/me/orgs').toBe(true);
-    expect((await json<{ data?: unknown[] }>(orgsResponse)).data).toEqual([]);
+    expect((await json<{ data?: { orgs?: unknown[] } }>(orgsResponse)).data?.orgs).toEqual([]);
 
     // --- Step 5: log in again with the step-2 credentials ----------------
     const logout = await page.request.post('/api/v1/auth/logout');

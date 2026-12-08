@@ -29,41 +29,59 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * 2. „Aktualizuj” PUTs `/api/v1/flashcards/<id>`, shows the toast „Fiszka
  *    zaktualizowana pomyślnie”, closes the dialog and the card re-renders in place
  *    from the invalidated list (no reload needed).
- * 3. „Anuluj” closes the dialog without a toast and without writing.
+ * 3. A changed draft asks before it is lost: „Anuluj” opens „Masz niezapisane zmiany”;
+ *    „Wróć do edycji” keeps the text and returns focus to the front field, and
+ *    „Odrzuć zmiany” closes without a toast and without writing.
  * 4. An empty side is refused with „Zarówno przód jak i tył są wymagane”; the
  *    dialog stays open and nothing is written.
+ * 5. „Zapisz i dodaj kolejną” in the create dialog keeps the selected topics and
+ *    clears both sides, and the close that follows is silent: the save moved the
+ *    baseline, so „Anuluj” writes nothing, asks nothing, and the deck gains
+ *    exactly one card.
  *
  * Acceptance points asserted: the toast, the edited front and back on the card
  * immediately after saving, and the same values in `GET /api/v1/flashcards/:id`
  * after a reload (the update is persisted, not just an optimistic cache entry).
  * Adjacent regressions on the same surface: the form starts from the stored
- * content, „Anuluj” writes nothing, and the required-content validation refuses
- * an empty side.
+ * content, „Anuluj” on a changed draft asks before discarding and writes nothing,
+ * and the required-content validation refuses an empty side.
  */
 
 const CASE = 'STU-23';
 
 const FLASHCARDS_URL = '/api/v1/flashcards';
 const DECKS_URL = '/api/v1/flashcards/decks';
+const TOPICS_URL = '/api/v1/topics';
+/** One rendered deck card; the count of these is the deck's visible card count. */
+const CARD_SELECTOR = '[data-slot="card"][id^="fc-"]';
 
 /** Polish copy from `AppFlashcardDeckViewPage` / `A11y` (pl.json) and the walk. */
 const COPY = {
   menuMoreActions: 'Więcej akcji fiszki',
   menuEdit: 'Edytuj',
   dialogTitle: 'Edytuj Fiszkę',
+  createDialogTitle: 'Utwórz Nową Fiszkę',
+  newCard: 'Nowa fiszka',
   frontPlaceholder: 'Wprowadź pytanie lub prompt...',
   backPlaceholder: 'Wprowadź odpowiedź lub wyjaśnienie...',
+  topicsPlaceholder: 'Wybierz tematy',
   update: 'Aktualizuj',
   cancel: 'Anuluj',
+  saveAndAddAnother: 'Zapisz i dodaj kolejną',
+  cardAdded: 'Dodano 1 fiszkę',
+  unsavedTitle: 'Masz niezapisane zmiany',
+  discard: 'Odrzuć zmiany',
+  keepEditing: 'Wróć do edycji',
   updatedToast: 'Fiszka zaktualizowana pomyślnie',
   requiredToast: 'Zarówno przód jak i tył są wymagane',
 } as const;
 
-/** The prerequisite card and the edit of this case. */
+/** The prerequisite card, the edit of this case, and the card saved behind the dialog. */
 const CARD = {
   original: { front: 'Pytanie początkowe', back: 'Odpowiedź początkowa' },
   edited: { front: 'Pytanie po edycji', back: 'Odpowiedź po edycji' },
   cancelled: 'Pytanie anulowane',
+  created: { front: 'Pytanie dodane', back: 'Odpowiedź dodana' },
 } as const;
 
 interface ApiEnvelope<T> {
@@ -122,6 +140,14 @@ async function openEditDialog(page: Page, front: string): Promise<Locator> {
   return dialog;
 }
 
+/** A changed draft makes every close path ask; „Odrzuć zmiany” then closes the form. */
+async function discardEdits(page: Page, dialog: Locator): Promise<void> {
+  const confirm = page.getByRole('alertdialog', { name: COPY.unsavedTitle });
+  await expect(confirm, 'the unsaved-changes confirm').toBeVisible();
+  await confirm.getByRole('button', { name: COPY.discard, exact: true }).click();
+  await expect(dialog, 'the form closes after discarding').toHaveCount(0);
+}
+
 test.describe('@case:STU-23 @area:STU @prio:P2 flashcard edit', () => {
   test('editing a flashcard persists the new content and shows it immediately', async ({
     page,
@@ -171,6 +197,16 @@ test.describe('@case:STU-23 @area:STU @prio:P2 flashcard edit', () => {
     const card = (await json<ApiEnvelope<FlashcardResponse>>(cardResponse)).data;
     expect(card.front).toBe(CARD.original.front);
     expect(card.back).toBe(CARD.original.back);
+
+    // The create dialog's save-and-add keeps the selected topics, so a topic must be offered
+    // before the page first fetches the list.
+    const topicName = `STU-23 temat ${tenant.runSuffix ?? ''}`.trim();
+    const topicResponse = await page.request.post(TOPICS_URL, { data: { name: topicName } });
+    expect(
+      topicResponse.status(),
+      `POST ${TOPICS_URL} → ${topicResponse.status()} ${await topicResponse.text()}`,
+    ).toBe(201);
+    const topic = (await json<ApiEnvelope<{ id: string }>>(topicResponse)).data;
 
     const deckUrl = `/app/flashcards/${deck.id}`;
     const response = await page.goto(deckUrl);
@@ -236,7 +272,21 @@ test.describe('@case:STU-23 @area:STU @prio:P2 flashcard edit', () => {
     await cancelDialog.getByPlaceholder(COPY.frontPlaceholder).fill(CARD.cancelled);
     await cancelDialog.getByRole('button', { name: COPY.cancel, exact: true }).click();
 
-    await expect(cancelDialog, '„Anuluj” closes the form').toHaveCount(0);
+    // A changed draft asks first; „Wróć do edycji” keeps the text and the focus.
+    const confirm = page.getByRole('alertdialog', { name: COPY.unsavedTitle });
+    await expect(confirm, '„Anuluj” on a changed draft asks before closing').toBeVisible();
+    await confirm.getByRole('button', { name: COPY.keepEditing, exact: true }).click();
+    await expect(confirm, '„Wróć do edycji” closes only the confirm').toHaveCount(0);
+    await expect(cancelDialog, 'the form stays open').toBeVisible();
+    await expect(
+      cancelDialog.getByPlaceholder(COPY.frontPlaceholder),
+      '„Wróć do edycji” keeps the typed text',
+    ).toHaveValue(CARD.cancelled);
+    await expect(cancelDialog.getByPlaceholder(COPY.frontPlaceholder)).toBeFocused();
+
+    await cancelDialog.getByRole('button', { name: COPY.cancel, exact: true }).click();
+    await discardEdits(page, cancelDialog);
+
     await expect(page.locator('[data-sonner-toast]'), 'no toast on cancel').toHaveCount(0);
     await expect(flashcardCard(page, CARD.edited.front), 'the card is unchanged').toHaveCount(1);
     await expect(
@@ -259,8 +309,64 @@ test.describe('@case:STU-23 @area:STU @prio:P2 flashcard edit', () => {
     );
 
     await validationDialog.getByRole('button', { name: COPY.cancel, exact: true }).click();
-    await expect(validationDialog, 'the form closes after cancelling').toHaveCount(0);
+    await discardEdits(page, validationDialog);
     await expect(flashcardCard(page, CARD.edited.front)).toHaveCount(1);
+
+    // ── Adjacent regression: a close after save-and-add is silent ──────────
+    // Only the moved baseline makes this clean: the save clears both sides and keeps the
+    // selected topics, which the pre-save baseline does not hold. Drop the move and „Anuluj”
+    // asks to discard a card the save already wrote.
+    const cardsBefore = await page.locator(CARD_SELECTOR).count();
+    await page.getByRole('button', { name: COPY.newCard }).filter({ visible: true }).click();
+
+    const createDialog = page.getByRole('dialog');
+    await expect(
+      createDialog.getByRole('heading', { name: COPY.createDialogTitle }),
+      'the create dialog',
+    ).toBeVisible();
+    await createDialog.getByPlaceholder(COPY.frontPlaceholder).fill(CARD.created.front);
+    await createDialog.getByPlaceholder(COPY.backPlaceholder).fill(CARD.created.back);
+
+    // The trigger carries no accessible name (a `combobox` takes none from the chips or
+    // placeholder inside it), and the open listbox adds a second `combobox`; the toolbar's
+    // Link and Table buttons are popovers too.
+    const topicsTrigger = createDialog.locator('[data-slot="popover-trigger"][role="combobox"]');
+    await expect(topicsTrigger, 'the topic picker').toContainText(COPY.topicsPlaceholder);
+    await topicsTrigger.click();
+    // By the created id: a rerun of the same tenant leaves an equally named topic behind.
+    await page.locator(`[data-slot="command-item"][data-value="${topic.id}"]`).click();
+    await createDialog.getByPlaceholder(COPY.frontPlaceholder).click();
+    await expect(topicsTrigger, 'the selected topic stays for the next card').toContainText(
+      topicName,
+    );
+
+    await createDialog.getByRole('button', { name: COPY.saveAndAddAnother, exact: true }).click();
+    await expect(
+      createDialog.getByText(COPY.cardAdded),
+      '„Dodano 1 fiszkę” confirms the save behind the open dialog',
+    ).toBeVisible();
+
+    await createDialog.getByRole('button', { name: COPY.cancel, exact: true }).click();
+    await expect(
+      page.getByRole('alertdialog', { name: COPY.unsavedTitle }),
+      'a close after a save-and-add has nothing to lose, so it does not ask',
+    ).toHaveCount(0);
+    await expect(createDialog, '„Anuluj” closes the create dialog').toHaveCount(0);
+
+    await expect(
+      page.locator(CARD_SELECTOR),
+      `the deck shows ${cardsBefore + 1} cards, one more than before`,
+    ).toHaveCount(cardsBefore + 1);
+    await expect(
+      flashcardCard(page, CARD.created.front),
+      'the card saved behind the dialog is in the deck',
+    ).toHaveCount(1);
+    const listed = await page.request.get(`${FLASHCARDS_URL}?deckIds=${deck.id}`);
+    const listBody = await json<ApiEnvelope<{ items: FlashcardResponse[] }>>(listed);
+    expect(
+      listBody.data.items.length,
+      'the deck holds exactly one card more than before the create dialog',
+    ).toBe(cardsBefore + 1);
 
     expect(failedCardWrites, 'no flashcard update was rejected by the API').toEqual([]);
     expect(pageErrors, 'uncaught page errors during the edit flow').toEqual([]);

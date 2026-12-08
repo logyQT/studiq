@@ -337,7 +337,8 @@ describe(`Questions Integration`, () => {
       const topicName = `q-test-topic-${suiteId}`;
       const topicId = await createTopic(topicName);
 
-      mockUser(educator.user);
+      // The topic link write of an update needs a real session (#1541).
+      await mockSignedInUser(educator.user);
       const createReq = createNextRequest(
         'http://localhost/api/v1/questions',
         {
@@ -596,7 +597,7 @@ describe(`Questions Integration`, () => {
       expect(body.data.content).toBe('Updated');
     });
 
-    // The unit tests use a double: the upsert and the `not in` removal need the real database.
+    // The unit tests use a double: the replace function needs the real database and RLS.
     it('adds, removes and clears topic links beside a carried unreadable topic (#1541)', async () => {
       const ownTopicId = await createTopic(`copy-${suiteId}-topic-links-${Date.now()}`);
       const foreignTopicId = requiredAt(stranger.created.topics, 0, 'foreign topic');
@@ -611,7 +612,7 @@ describe(`Questions Integration`, () => {
       const content = `copy-${suiteId}-link-writes`;
 
       async function putAndReadLinks(topicIds: string[]): Promise<string[]> {
-        mockUser(educator.user);
+        await mockSignedInUser(educator.user);
         const { request, params } = createNextRequestWithParams(
           `http://localhost/api/v1/questions/${id}`,
           { id },

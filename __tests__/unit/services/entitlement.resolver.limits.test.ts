@@ -23,7 +23,7 @@ vi.mock('@studiq/server/lib/log', () => ({ log: vi.fn(), warn: vi.fn(), error: v
 
 /**
  * No organization plan carries an AI quota (#1511): the `hub` mock has no
- * `max_ai_tokens_per_day` row, so its AI quota resolves to 0. A member's paid
+ * `max_ai_tokens_per_month` row, so its AI quota resolves to 0. A member's paid
  * personal plan supplies the AI quota inside an org (`personalPortable`).
  */
 const ORG_LIMITS: Partial<Record<LimitKey, number>> = {
@@ -42,7 +42,7 @@ const SEAT_LIMITS: Partial<Record<LimitKey, number>> = {
   max_questions: 50,
   max_question_banks: 5,
   max_quiz_attempts_per_day: 10,
-  max_ai_tokens_per_day: 0,
+  max_ai_tokens_per_month: 0,
   // The seed quirk: a personal/seat plan carries `-1` for org-scope keys
   // (#233 note in the design); org capacity must never read them.
   max_students: -1,
@@ -55,7 +55,7 @@ const PERSONAL_LIMITS: Partial<Record<LimitKey, number>> = {
   max_questions: 50,
   max_question_banks: 5,
   max_quiz_attempts_per_day: 10,
-  max_ai_tokens_per_day: 0,
+  max_ai_tokens_per_month: 0,
   max_students: -1,
   max_groups: -1,
 };
@@ -98,7 +98,7 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
     const { limits } = await resolver.resolveEntitlements(baseCtx);
 
     expect(limits.max_flashcards).toBe(100);
-    expect(limits.max_ai_tokens_per_day).toBe(0);
+    expect(limits.max_ai_tokens_per_month).toBe(0);
     expect(limits.max_students).toBe(0);
     expect(limits.max_groups).toBe(0);
     expect(mock.from).not.toHaveBeenCalledWith('org_members');
@@ -117,7 +117,7 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
     // org hub 2000 vs personal base 100 → the org is the floor, max wins.
     expect(limits.max_flashcards).toBe(2000);
     // hub carries no AI quota and the free personal plan adds none → 0.
-    expect(limits.max_ai_tokens_per_day).toBe(0);
+    expect(limits.max_ai_tokens_per_month).toBe(0);
     // Org-scope keys come from the org plan only.
     expect(limits.max_students).toBe(50);
     expect(limits.max_groups).toBe(20);
@@ -132,7 +132,7 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
       planLimits: {
         hub: ORG_LIMITS,
         free: SEAT_LIMITS,
-        plus: { ...PERSONAL_LIMITS, max_ai_tokens_per_day: 100000 },
+        plus: { ...PERSONAL_LIMITS, max_ai_tokens_per_month: 100000 },
       },
     });
 
@@ -141,7 +141,7 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
     // max(hub 2000, seat 100, personal 1000) = 2000.
     expect(limits.max_flashcards).toBe(2000);
     // max(hub 0, seat 0, personal 100000) = 100000 — the seat's 0 never wins.
-    expect(limits.max_ai_tokens_per_day).toBe(100000);
+    expect(limits.max_ai_tokens_per_month).toBe(100000);
     // The seat carries -1 for org-scope keys; org capacity must stay the org
     // plan's 50/20, never the seat's "unlimited".
     expect(limits.max_students).toBe(50);
@@ -156,8 +156,8 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
       personalPlanKey: 'campus', // unlimited, scope='organization' (the legacy org-buyer mirror)
       planScopes: { campus: 'organization' },
       planLimits: {
-        launch: { ...ORG_LIMITS, max_flashcards: 100, max_ai_tokens_per_day: 0 },
-        campus: { max_flashcards: -1, max_ai_tokens_per_day: -1, max_students: -1 },
+        launch: { ...ORG_LIMITS, max_flashcards: 100, max_ai_tokens_per_month: 0 },
+        campus: { max_flashcards: -1, max_ai_tokens_per_month: -1, max_students: -1 },
       },
     });
 
@@ -167,7 +167,7 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
 
     // The mirrored org plan must not widen anything: it is not a candidate.
     expect(limits.max_flashcards).toBe(100);
-    expect(limits.max_ai_tokens_per_day).toBe(0);
+    expect(limits.max_ai_tokens_per_month).toBe(0);
     expect(limits.max_students).toBe(50);
     expect(sources.personal).toBeNull();
   });
@@ -178,8 +178,8 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
       roleProfile: 'learner',
       personalPlanKey: 'max', // scope='personal'
       planLimits: {
-        launch: { ...ORG_LIMITS, max_flashcards: 100, max_ai_tokens_per_day: 0 },
-        max: { max_flashcards: -1, max_ai_tokens_per_day: -1 },
+        launch: { ...ORG_LIMITS, max_flashcards: 100, max_ai_tokens_per_month: 0 },
+        max: { max_flashcards: -1, max_ai_tokens_per_month: -1 },
       },
     });
 
@@ -227,7 +227,7 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
     expect(limits.max_decks).toBe(10); // personal `free` defines it, the org row is missing → max(0, 10)
     expect(limits.max_questions).toBe(0); // missing in both org and personal
     expect(limits.max_groups).toBe(0); // missing org-scope row
-    expect(limits.max_ai_tokens_per_day).toBe(0);
+    expect(limits.max_ai_tokens_per_month).toBe(0);
   });
 
   it('row 6b: outside an org a personal plan missing the row is 0, not unlimited', async () => {
@@ -253,15 +253,15 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
       seatPlanKey: 'ai_lite',
       personalPlanKey: 'free',
       planLimits: {
-        launch: { ...ORG_LIMITS, max_flashcards: 100, max_ai_tokens_per_day: 0 },
-        ai_lite: { max_ai_tokens_per_day: 100000 },
+        launch: { ...ORG_LIMITS, max_flashcards: 100, max_ai_tokens_per_month: 0 },
+        ai_lite: { max_ai_tokens_per_month: 100000 },
         free: PERSONAL_LIMITS,
       },
     });
 
     const { limits } = await resolver.resolveEntitlements(memberCtx());
 
-    expect(limits.max_ai_tokens_per_day).toBe(100000);
+    expect(limits.max_ai_tokens_per_month).toBe(100000);
     // A licence plan carries one quota row by design; its other keys are a
     // silent 0. The warning keeps its meaning for the org and personal layers.
     const seatWarnings = vi
@@ -283,14 +283,14 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
       planLimits: {
         hub: ORG_LIMITS,
         free: SEAT_LIMITS,
-        max: { ...PERSONAL_LIMITS, max_flashcards: -1, max_ai_tokens_per_day: -1 },
+        max: { ...PERSONAL_LIMITS, max_flashcards: -1, max_ai_tokens_per_month: -1 },
       },
     });
 
     const { limits } = await resolver.resolveEntitlements(memberCtx());
 
     expect(limits.max_flashcards).toBe(-1);
-    expect(limits.max_ai_tokens_per_day).toBe(-1);
+    expect(limits.max_ai_tokens_per_month).toBe(-1);
     // Org-scope keys are untouched by the -1 personal/seat rows.
     expect(limits.max_students).toBe(50);
   });
@@ -309,7 +309,7 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
       planLimits: {
         hub: ORG_LIMITS,
         free: SEAT_LIMITS,
-        plus: { ...PERSONAL_LIMITS, max_ai_tokens_per_day: 100000 },
+        plus: { ...PERSONAL_LIMITS, max_ai_tokens_per_month: 100000 },
       },
     });
 
@@ -318,7 +318,7 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
     // The organization grants no AI and the seat's 0 must not zero the personal
     // allowance: max(hub 0, seat 0, personal 100000) = 100000, so the paid
     // personal plan keeps ai.chat effective inside the org (B2 interim).
-    expect(limits.max_ai_tokens_per_day).toBe(100000);
+    expect(limits.max_ai_tokens_per_month).toBe(100000);
     expect(entitlements).toContain('ai.chat');
   });
 
@@ -329,8 +329,8 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
       seatPlanKey: 'pro',
       personalPlanKey: 'free',
       planLimits: {
-        launch: { ...ORG_LIMITS, max_flashcards: 100, max_ai_tokens_per_day: 0 },
-        pro: { ...SEAT_LIMITS, max_flashcards: 2000, max_ai_tokens_per_day: 200000 },
+        launch: { ...ORG_LIMITS, max_flashcards: 100, max_ai_tokens_per_month: 0 },
+        pro: { ...SEAT_LIMITS, max_flashcards: 2000, max_ai_tokens_per_month: 200000 },
         free: PERSONAL_LIMITS,
       },
     });
@@ -339,7 +339,7 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
 
     // max(launch 100, pro 2000, base 100) = 2000 — the seat is a layer, not a ceiling.
     expect(limits.max_flashcards).toBe(2000);
-    expect(limits.max_ai_tokens_per_day).toBe(200000);
+    expect(limits.max_ai_tokens_per_month).toBe(200000);
   });
 
   it('a personal plan raises but never lowers a user-scope limit inside an org', async () => {
@@ -349,15 +349,15 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
       personalPlanKey: 'max',
       planEntitlements: { launch: ['flashcards', 'quiz'], max: ['flashcards', 'quiz', 'ai.chat'] },
       planLimits: {
-        launch: { ...ORG_LIMITS, max_flashcards: 100, max_ai_tokens_per_day: 0 },
-        max: { ...PERSONAL_LIMITS, max_flashcards: -1, max_ai_tokens_per_day: -1 },
+        launch: { ...ORG_LIMITS, max_flashcards: 100, max_ai_tokens_per_month: 0 },
+        max: { ...PERSONAL_LIMITS, max_flashcards: -1, max_ai_tokens_per_month: -1 },
       },
     });
 
     const { limits } = await resolver.resolveEntitlements(memberCtx());
 
     expect(limits.max_flashcards).toBe(-1); // max raises the launch floor of 100
-    expect(limits.max_ai_tokens_per_day).toBe(-1);
+    expect(limits.max_ai_tokens_per_month).toBe(-1);
   });
 
   it('one resolution issues exactly seven queries — one per table, no per-limit fan-out', async () => {
@@ -400,6 +400,106 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
     expect(tables).not.toContain('org_seat_assignments');
   });
 
+  it('does not warn when an organization plan does not claim the AI quota (no ai.chat, no row)', async () => {
+    mockResolverTables(mock, {
+      orgPlan: 'launch',
+      roleProfile: 'learner',
+      personalPlanKey: 'plus',
+      planEntitlements: {
+        launch: ['flashcards', 'quiz'],
+        plus: ['flashcards', 'quiz', 'ai.chat'],
+      },
+      planLimits: {
+        // launch sells no AI, so it carries no max_ai_tokens_per_month row.
+        launch: ORG_LIMITS,
+        plus: { ...PERSONAL_LIMITS, max_ai_tokens_per_month: 3_000_000 },
+      },
+    });
+
+    const { limits } = await resolver.resolveEntitlements(memberCtx());
+
+    // The personal plus plan still supplies the AI quota inside the org.
+    expect(limits.max_ai_tokens_per_month).toBe(3_000_000);
+    const launchWarnings = vi
+      .mocked(warn)
+      .mock.calls.filter(
+        ([message, attributes]) =>
+          message === 'entitlement.resolver: plan is missing a limit' &&
+          attributes?.planKey === 'launch',
+      );
+    expect(launchWarnings).toEqual([]);
+  });
+
+  it('warns when a plan claims the AI quota but has no max_ai_tokens_per_month row', async () => {
+    mockResolverTables(mock, {
+      personalPlanKey: 'pro',
+      planEntitlements: { pro: ['flashcards', 'quiz', 'ai.chat'] },
+      planLimits: {
+        pro: {
+          max_flashcards: 100,
+          max_decks: 10,
+          max_questions: 50,
+          max_question_banks: 5,
+          max_quiz_attempts_per_day: 10,
+        },
+      },
+    });
+
+    const { limits } = await resolver.resolveEntitlements(baseCtx);
+
+    // A plan that sells ai.chat must define its quota; a missing row is 0 and a
+    // provisioning fault worth the warning.
+    expect(limits.max_ai_tokens_per_month).toBe(0);
+    expect(warn).toHaveBeenCalledWith('entitlement.resolver: plan is missing a limit', {
+      planKey: 'pro',
+      limitKey: 'max_ai_tokens_per_month',
+    });
+  });
+
+  it('still warns for a missing key no entitlement maps to (deck count)', async () => {
+    mockResolverTables(mock, {
+      personalPlanKey: 'pro',
+      planEntitlements: { pro: ['flashcards', 'quiz', 'ai.chat'] },
+      planLimits: {
+        pro: {
+          max_flashcards: 100,
+          max_questions: 50,
+          max_question_banks: 5,
+          max_quiz_attempts_per_day: 10,
+          max_ai_tokens_per_month: 100000,
+        },
+      },
+    });
+
+    const { limits } = await resolver.resolveEntitlements(baseCtx);
+
+    // No entitlement sells `max_decks`, so a missing row is a real provisioning
+    // fault and must keep the warning.
+    expect(limits.max_decks).toBe(0);
+    expect(warn).toHaveBeenCalledWith('entitlement.resolver: plan is missing a limit', {
+      planKey: 'pro',
+      limitKey: 'max_decks',
+    });
+  });
+
+  it('warns when a plan has no entitlement rows at all', async () => {
+    mockResolverTables(mock, {
+      personalPlanKey: 'ghost',
+      planEntitlements: {},
+      planLimits: { ghost: {} },
+    });
+
+    const { limits } = await resolver.resolveEntitlements(baseCtx);
+
+    // With no entitlement rows the resolver cannot know what the plan claims,
+    // so every missing row stays a fault worth a warning.
+    expect(limits.max_ai_tokens_per_month).toBe(0);
+    expect(warn).toHaveBeenCalledWith('entitlement.resolver: plan is missing a limit', {
+      planKey: 'ghost',
+      limitKey: 'max_ai_tokens_per_month',
+    });
+  });
+
   it('flags still apply on top of the composed limits (a kill-switched surface key is off)', async () => {
     const flags: FlagRow[] = allFlagsOn().map((f) =>
       f.key === 'ai.chat' ? { ...f, is_enabled: false } : f,
@@ -407,13 +507,13 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
     mockResolverTables(mock, {
       personalPlanKey: 'pro',
       planEntitlements: { pro: ['flashcards', 'quiz', 'ai.chat', 'stats.insights'] },
-      planLimits: { pro: { ...PERSONAL_LIMITS, max_ai_tokens_per_day: 200000 } },
+      planLimits: { pro: { ...PERSONAL_LIMITS, max_ai_tokens_per_month: 200000 } },
       flags,
     });
 
     const { entitlements, limits } = await resolver.resolveEntitlements(baseCtx);
 
-    expect(limits.max_ai_tokens_per_day).toBe(200000);
+    expect(limits.max_ai_tokens_per_month).toBe(200000);
     expect(entitlements).not.toContain('ai.chat');
   });
 });

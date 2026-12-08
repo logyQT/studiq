@@ -16,12 +16,6 @@ import {
   DialogTrigger,
   Input,
   Label,
-  MultiSelect,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   Table,
   TableBody,
   TableCell,
@@ -29,41 +23,39 @@ import {
   TableHeader,
   TableRow,
 } from '@studiq/ui';
-import { Layers, Loader2, Lock, Pencil, Plus, Trash2, Users } from 'lucide-react';
+import { Layers, Loader2, Plus, Users } from 'lucide-react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import type { useTranslations } from 'next-intl';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { GroupRowMenu } from '@/components/groups/group-row-menu';
 import { ReportQuestionDialog } from '@/components/question-reports/report-question-dialog';
 import { usePermission } from '@/hooks/use-permission';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
 import { isArrayOf } from '@/lib/unknown-value';
+import { groupDetailHref, type GroupArea, type GroupSummary } from '@/lib/group-detail';
 import {
-  type AddableOrgMember,
-  ensureMemberRoles,
-  type GroupMemberOption,
-  type GroupMemberRole,
-  toGroupMemberOptions,
-} from '@/lib/group-role';
+  filterGroups,
+  GROUP_TEXT_CELL_CLASSES,
+  GROUP_TEXT_CLASSES,
+  type GroupSortKey,
+  type GroupSortOrder,
+  sortGroups,
+} from '@/lib/group-list';
+import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { SrLabel } from '@/components/shared/sr-label';
-import { EmptyState, ErrorState } from '@/components/shared/empty-state';
-
-interface Group {
-  id: string;
-  name: string;
-  description: string | null;
-  created_at: string;
-  memberCount: number;
-  teacherCount: number;
-  /** The key the API resolved for this row: the action each control needs. */
-  manageVia: 'group.manage' | 'group.member.manage' | null;
-}
+import { EmptyState, ErrorState, NoResultsState } from '@/components/shared/empty-state';
+import { PageToolbar } from '@/components/shared/page-toolbar';
+import { SortSelect } from '@/components/shared/sort-select';
 
 interface GroupManagementScreenProps {
+  area: GroupArea;
   t: ReturnType<typeof useTranslations>;
 }
 
-export function GroupManagementScreen({ t }: GroupManagementScreenProps) {
+export function GroupManagementScreen({ area, t }: GroupManagementScreenProps) {
   // Creating a class is the one action with no row to ask about, so it reads
   // `group.manage` from `/me/permissions` — the same key the API's `POST`
   // checks (ADR-0015 §4.3). While that request is in flight the checker answers
@@ -71,20 +63,24 @@ export function GroupManagementScreen({ t }: GroupManagementScreenProps) {
   // uses the API's own `manageVia`, because a Teacher holds the keys at group
   // scope and an org-wide checker would hide the controls on classes they teach.
   const canCreate = usePermission()('group.manage');
-  const [data, setData] = useState<Group[] | null>(null);
+  const router = useRouter();
+  const [data, setData] = useState<GroupSummary[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  const [editing, setEditing] = useState<Group | null>(null);
+  const [editing, setEditing] = useState<GroupSummary | null>(null);
   const [creating, setCreating] = useState(false);
-  const [deleting, setDeleting] = useState<Group | null>(null);
-  const [managingMembers, setManagingMembers] = useState<Group | null>(null);
+  const [deleting, setDeleting] = useState<GroupSummary | null>(null);
+  const [reporting, setReporting] = useState<GroupSummary | null>(null);
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState<GroupSortKey>('name');
+  const [sortOrder, setSortOrder] = useState<GroupSortOrder>('asc');
 
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError(false);
     try {
       const groups: unknown = await apiGet('/api/v1/organization/groups');
-      setData(isArrayOf<Group>(groups) ? groups : []);
+      setData(isArrayOf<GroupSummary>(groups) ? groups : []);
     } catch {
       setLoadError(true);
     } finally {
@@ -121,55 +117,136 @@ export function GroupManagementScreen({ t }: GroupManagementScreenProps) {
     }
   }
 
+  const visible = useMemo(
+    () => sortGroups(filterGroups(data ?? [], search), sortBy, sortOrder),
+    [data, search, sortBy, sortOrder],
+  );
+  const emptyView = resolveListEmptyView({
+    visibleCount: visible.length,
+    query: search,
+  });
+
+  function openGroup(group: GroupSummary) {
+    router.push(groupDetailHref(area, group.id));
+  }
+
   if (loading) return <Spinner t={t} />;
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold tracking-tight">{t('title')}</h1>
-        {canCreate && (
-          <Dialog open={creating} onOpenChange={setCreating}>
-            <DialogTrigger asChild>
-              <Button>
-                <Plus className="w-4 h-4 mr-2" />
-                {t('new_group')}
-              </Button>
-            </DialogTrigger>
-            <DialogContent aria-describedby={undefined}>
-              <DialogHeader>
-                <DialogTitle>{t('create_title')}</DialogTitle>
-              </DialogHeader>
-              <GroupForm onSave={(g) => handleSave(g)} onCancel={() => setCreating(false)} t={t} />
-            </DialogContent>
-          </Dialog>
-        )}
-      </div>
+      <h1 className="text-3xl font-bold tracking-tight">{t('title')}</h1>
+
+      {/* The toolbar holds this page's only search and its only create action,
+          so it stays on small screens; the shared default hides both below `sm`. */}
+      <PageToolbar
+        alwaysVisible
+        search={{
+          value: search,
+          onChange: setSearch,
+          placeholder: t('search_placeholder'),
+          ariaLabel: t('search_placeholder'),
+          clearLabel: t('clear_search'),
+        }}
+        actions={
+          canCreate ? (
+            <Dialog open={creating} onOpenChange={setCreating}>
+              <DialogTrigger asChild>
+                <Button>
+                  <Plus className="w-4 h-4 mr-2" />
+                  {t('new_group')}
+                </Button>
+              </DialogTrigger>
+              <DialogContent aria-describedby={undefined}>
+                <DialogHeader>
+                  <DialogTitle>{t('create_title')}</DialogTitle>
+                </DialogHeader>
+                <GroupForm
+                  onSave={(g) => handleSave(g)}
+                  onCancel={() => setCreating(false)}
+                  t={t}
+                />
+              </DialogContent>
+            </Dialog>
+          ) : null
+        }
+      >
+        <SortSelect
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onChange={(nextSortBy, nextSortOrder) => {
+            if (nextSortBy !== 'name' && nextSortBy !== 'members' && nextSortBy !== 'teachers') {
+              return;
+            }
+            setSortBy(nextSortBy);
+            setSortOrder(nextSortOrder === 'asc' ? 'asc' : 'desc');
+          }}
+          options={[
+            { value: 'name:asc', label: t('sort_name_asc') },
+            { value: 'name:desc', label: t('sort_name_desc') },
+            { value: 'members:desc', label: t('sort_members_desc') },
+            { value: 'members:asc', label: t('sort_members_asc') },
+            { value: 'teachers:desc', label: t('sort_teachers_desc') },
+            { value: 'teachers:asc', label: t('sort_teachers_asc') },
+          ]}
+        />
+      </PageToolbar>
 
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between gap-2">
           <CardTitle className="flex items-center gap-2">
             <Layers className="w-5 h-5" />
             {t('title')}
           </CardTitle>
+          {!loadError && (
+            <span className="text-sm text-muted-foreground" aria-live="polite">
+              {t('count', { count: visible.length })}
+            </span>
+          )}
         </CardHeader>
         <CardContent>
-          <Table>
+          {/* Both surfaces render and CSS picks one, so a wide viewport never
+              paints the stacked rows first (SSR has no `matchMedia`). */}
+          <GroupMobileList
+            groups={visible}
+            area={area}
+            loadError={loadError}
+            emptyView={emptyView}
+            onOpen={openGroup}
+            onEdit={setEditing}
+            onDelete={setDeleting}
+            onReport={setReporting}
+            onRetry={load}
+            onClear={() => setSearch('')}
+            t={t}
+          />
+          <Table containerClassName="hidden lg:block" className="table-fixed min-w-[40rem]">
             <TableHeader>
               <TableRow>
                 <TableHead>{t('col_name')}</TableHead>
-                <TableHead className="text-center">{t('col_members')}</TableHead>
-                <TableHead className="text-center">{t('col_teachers')}</TableHead>
-                <TableHead className="text-right">{t('col_actions')}</TableHead>
+                <TableHead className="w-24 text-center">{t('col_members')}</TableHead>
+                <TableHead className="w-24 text-center">{t('col_teachers')}</TableHead>
+                <TableHead className="w-48 text-right">{t('col_actions')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {data?.map((group) => (
+              {visible.map((group) => (
                 <TableRow key={group.id}>
-                  <TableCell>
-                    <div>
-                      <p className="font-medium">{group.name}</p>
+                  <TableCell className={GROUP_TEXT_CELL_CLASSES}>
+                    <div className="min-w-0">
+                      <Link
+                        href={groupDetailHref(area, group.id)}
+                        className={`font-medium hover:underline ${GROUP_TEXT_CLASSES}`}
+                        title={group.name}
+                      >
+                        {group.name}
+                      </Link>
                       {group.description && (
-                        <p className="text-xs text-muted-foreground">{group.description}</p>
+                        <p
+                          className={`text-xs text-muted-foreground ${GROUP_TEXT_CLASSES}`}
+                          title={group.description}
+                        >
+                          {group.description}
+                        </p>
                       )}
                     </div>
                   </TableCell>
@@ -178,103 +255,27 @@ export function GroupManagementScreen({ t }: GroupManagementScreenProps) {
                   </TableCell>
                   <TableCell className="text-center">{group.teacherCount}</TableCell>
                   <TableCell className="text-right">
-                    {/* The API's answer, not the caller's `/me/permissions` scope:
-                        a Teacher holds these keys at group scope, so an org-wide
-                        checker would hide the roster on the classes they teach
-                        (ADR-0015 §4.3). */}
-                    <div className="flex justify-end gap-1">
-                      {group.manageVia === null ? (
-                        <span
-                          title={t('not_owned')}
-                          className="inline-flex h-9 w-9 items-center justify-center text-muted-foreground/50"
-                        >
-                          <Lock className="w-4 h-4" />
-                        </span>
-                      ) : (
-                        <>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            title={t('manage_members')}
-                            aria-label={t('manage_members')}
-                            onClick={() => setManagingMembers(group)}
-                          >
-                            <Users className="w-4 h-4" />
-                          </Button>
-                          {group.manageVia === 'group.manage' && (
-                            <>
-                              <Dialog>
-                                <DialogTrigger asChild>
-                                  <Button
-                                    variant="ghost"
-                                    size="icon"
-                                    onClick={() => setEditing(group)}
-                                  >
-                                    <Pencil className="w-4 h-4" />
-                                    <SrLabel k="edit_group" values={{ name: group.name }} />
-                                  </Button>
-                                </DialogTrigger>
-                                <DialogContent aria-describedby={undefined}>
-                                  <DialogHeader>
-                                    <DialogTitle>{t('edit_title')}</DialogTitle>
-                                  </DialogHeader>
-                                  {editing?.id === group.id && (
-                                    <GroupForm
-                                      initial={group}
-                                      onSave={(g) => handleSave(g, group.id)}
-                                      onCancel={() => setEditing(null)}
-                                      t={t}
-                                    />
-                                  )}
-                                </DialogContent>
-                              </Dialog>
-                              <Dialog
-                                open={deleting?.id === group.id}
-                                onOpenChange={(o) => !o && setDeleting(null)}
-                              >
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() => setDeleting(group)}
-                                >
-                                  <Trash2 className="w-4 h-4 text-destructive" />
-                                  <SrLabel k="delete_group" values={{ name: group.name }} />
-                                </Button>
-                                <DialogContent>
-                                  <DialogHeader>
-                                    <DialogTitle>{t('delete_title')}</DialogTitle>
-                                    <DialogDescription>{t('delete_desc')}</DialogDescription>
-                                  </DialogHeader>
-                                  <DialogFooter>
-                                    <Button variant="outline" onClick={() => setDeleting(null)}>
-                                      {t('cancel')}
-                                    </Button>
-                                    <Button
-                                      variant="destructive"
-                                      onClick={() => handleDelete(group.id)}
-                                    >
-                                      {t('delete')}
-                                    </Button>
-                                  </DialogFooter>
-                                </DialogContent>
-                              </Dialog>
-                            </>
-                          )}
-                        </>
-                      )}
-                      <ReportQuestionDialog groupId={group.id} />
-                    </div>
+                    <GroupRowMenu
+                      group={group}
+                      t={t}
+                      onOpen={() => openGroup(group)}
+                      onEdit={() => setEditing(group)}
+                      onDelete={() => setDeleting(group)}
+                      onReport={() => setReporting(group)}
+                    />
                   </TableCell>
                 </TableRow>
               ))}
-              {(!data || data.length === 0) && (
+              {visible.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={4} className="p-0">
-                    {loadError ? (
-                      <ErrorState compact onRetry={load} />
-                    ) : (
-                      <EmptyState compact icon={Users} title={t('no_groups')} />
-                    )}
+                    <GroupListStatus
+                      loadError={loadError}
+                      emptyView={emptyView}
+                      onRetry={load}
+                      onClear={() => setSearch('')}
+                      t={t}
+                    />
                   </TableCell>
                 </TableRow>
               )}
@@ -283,27 +284,53 @@ export function GroupManagementScreen({ t }: GroupManagementScreenProps) {
         </CardContent>
       </Card>
 
-      <Dialog open={managingMembers !== null} onOpenChange={(o) => !o && setManagingMembers(null)}>
-        <DialogContent
-          className="max-w-lg max-h-[90vh] overflow-y-auto"
-          aria-describedby={undefined}
-        >
+      {/* The row surfaces stay mounted together, and a dialog per row would mount
+          twice: Radix `hideOthers` would then hide each copy from the other. So
+          every row action opens one dialog the screen owns. */}
+      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
+        <DialogContent aria-describedby={undefined}>
           <DialogHeader>
-            <DialogTitle>{t('manage_members')}</DialogTitle>
-            <DialogDescription>{t('manage_members_desc')}</DialogDescription>
+            <DialogTitle>{t('edit_title')}</DialogTitle>
           </DialogHeader>
-          {managingMembers && (
-            <ManageMembersForm
-              group={managingMembers}
-              onDone={() => {
-                setManagingMembers(null);
-                void load();
-              }}
+          {editing !== null && (
+            <GroupForm
+              key={editing.id}
+              initial={editing}
+              onSave={(g) => handleSave(g, editing.id)}
+              onCancel={() => setEditing(null)}
               t={t}
             />
           )}
         </DialogContent>
       </Dialog>
+      <Dialog open={deleting !== null} onOpenChange={(o) => !o && setDeleting(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('delete_title')}</DialogTitle>
+            <DialogDescription>{t('delete_desc')}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeleting(null)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={deleting === null}
+              onClick={() => deleting !== null && handleDelete(deleting.id)}
+            >
+              {t('delete')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {reporting !== null && (
+        <ReportQuestionDialog
+          key={reporting.id}
+          groupId={reporting.id}
+          open
+          onOpenChange={(open) => !open && setReporting(null)}
+        />
+      )}
     </div>
   );
 }
@@ -317,140 +344,121 @@ function Spinner({ t }: { t: (key: string) => string }) {
   );
 }
 
-function ManageMembersForm({
-  group,
-  onDone,
+type Translator = ReturnType<typeof useTranslations>;
+
+/** What a row asks the screen for: every dialog opens from screen state. */
+interface GroupRowHandlers {
+  onOpen: (group: GroupSummary) => void;
+  onEdit: (group: GroupSummary) => void;
+  onDelete: (group: GroupSummary) => void;
+  onReport: (group: GroupSummary) => void;
+}
+
+interface GroupMobileListProps
+  extends
+    GroupRowHandlers,
+    Pick<GroupListStatusProps, 'loadError' | 'emptyView' | 'onRetry' | 'onClear'> {
+  groups: GroupSummary[];
+  area: GroupArea;
+  t: Translator;
+}
+
+function GroupMobileList({
+  groups,
+  area,
+  loadError,
+  emptyView,
+  onOpen,
+  onEdit,
+  onDelete,
+  onReport,
+  onRetry,
+  onClear,
   t,
-}: {
-  group: Group;
-  onDone: () => void;
-  t: (key: string) => string;
-}) {
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [options, setOptions] = useState<GroupMemberOption[]>([]);
-  const [roleByUserId, setRoleByUserId] = useState<Record<string, GroupMemberRole>>({});
-  const [selected, setSelected] = useState<string[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function run() {
-      setLoading(true);
-      try {
-        const [addable, current] = await Promise.all([
-          apiGet<AddableOrgMember[]>(`/api/v1/organization/groups/${group.id}/addable-members`),
-          apiGet<{ userId: string; role: GroupMemberRole }[]>(
-            `/api/v1/organization/groups/${group.id}/members`,
-          ),
-        ]);
-        if (cancelled) return;
-
-        setOptions(toGroupMemberOptions(addable));
-        const roles: Record<string, GroupMemberRole> = {};
-        for (const m of current) {
-          roles[m.userId] = m.role;
-        }
-        setRoleByUserId(roles);
-        setSelected(Object.keys(roles));
-      } catch {
-        // A failed roster fetch leaves the picker empty instead of rejecting the effect.
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-    void run();
-    return () => {
-      cancelled = true;
-    };
-    // The fetch URLs inside the async `run()` use `group.id`; switching group must refetch its
-    // members even though the dependency is only visible inside the nested async body.
-  }, [group.id]);
-
-  async function handleSave() {
-    setSaving(true);
-    try {
-      const members = selected.map((userId) => ({
-        userId,
-        role: roleByUserId[userId] ?? 'member',
-      }));
-      await apiPut<unknown>(`/api/v1/organization/groups/${group.id}/members`, { members });
-      toast.success(t('members_updated'));
-      onDone();
-    } catch {
-      toast.error(t('members_update_failed'));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-8 text-muted-foreground">
-        <Loader2 className="size-5 animate-spin mr-2" />
-        {t('common_loading')}
-      </div>
-    );
-  }
-
+}: GroupMobileListProps) {
   return (
-    <div className="space-y-4">
-      <div className="space-y-2">
-        <Label>{t('members_label')}</Label>
-        <MultiSelect
-          options={options}
-          selected={selected}
-          onChange={(ids) => {
-            setSelected(ids);
-            setRoleByUserId((prev) => ensureMemberRoles(prev, ids, options));
-          }}
-          placeholder={t('members_placeholder')}
-          emptyText={t('members_empty')}
+    <div className="lg:hidden">
+      {groups.length === 0 ? (
+        <GroupListStatus
+          loadError={loadError}
+          emptyView={emptyView}
+          onRetry={onRetry}
+          onClear={onClear}
+          t={t}
         />
-      </div>
-      {selected.length > 0 && (
-        <div className="space-y-2">
-          <Label>{t('member_roles_label')}</Label>
-          <div className="max-h-[40vh] space-y-2 overflow-y-auto pr-1">
-            {selected.map((userId) => {
-              const option = options.find((o) => o.value === userId);
-              const label = option?.label ?? userId;
-              return (
-                <div key={userId} className="flex items-center gap-3">
-                  <span className="flex-1 truncate text-sm">{label}</span>
-                  <Select
-                    value={roleByUserId[userId] ?? 'member'}
-                    onValueChange={(value) => {
-                      if (value !== 'teacher' && value !== 'member') return;
-                      setRoleByUserId((prev) => ({ ...prev, [userId]: value }));
-                    }}
-                  >
-                    <SelectTrigger
-                      className="w-32 h-8"
-                      aria-label={`${label}: ${t('member_roles_label')}`}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="teacher">{t('role_teacher')}</SelectItem>
-                      <SelectItem value="member">{t('role_member')}</SelectItem>
-                    </SelectContent>
-                  </Select>
+      ) : (
+        <ul className="space-y-2" data-testid="group-mobile-list">
+          {groups.map((group) => (
+            <li
+              key={group.id}
+              className="relative flex min-w-0 flex-col gap-3 rounded-md border p-3"
+            >
+              <Link
+                href={groupDetailHref(area, group.id)}
+                className="absolute inset-0 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                title={group.name}
+              >
+                <SrLabel k="open_group" values={{ name: group.name }} />
+              </Link>
+              {/* The text is inert so a tap anywhere on it reaches the overlay
+                  link; only the trigger sits above that link. The trigger holds
+                  the card's top-right corner, level with the title line, the same
+                  place the deck, topic and bank rows put it. */}
+              <div className="flex min-w-0 items-start justify-between gap-2">
+                <div className="pointer-events-none min-w-0 space-y-1">
+                  <p className="line-clamp-2 wrap-anywhere text-sm font-medium">{group.name}</p>
+                  {group.description && (
+                    <p className="line-clamp-2 wrap-anywhere text-xs text-muted-foreground">
+                      {group.description}
+                    </p>
+                  )}
                 </div>
-              );
-            })}
-          </div>
-        </div>
+                <div className="relative z-10 -mt-2 -mr-2 shrink-0">
+                  <GroupRowMenu
+                    group={group}
+                    t={t}
+                    touch
+                    onOpen={() => onOpen(group)}
+                    onEdit={() => onEdit(group)}
+                    onDelete={() => onDelete(group)}
+                    onReport={() => onReport(group)}
+                  />
+                </div>
+              </div>
+              <p className="pointer-events-none text-xs text-muted-foreground">
+                {t('member_count', { count: group.memberCount })}
+                <span aria-hidden="true"> · </span>
+                {t('teacher_count', { count: group.teacherCount })}
+              </p>
+            </li>
+          ))}
+        </ul>
       )}
-      <DialogFooter>
-        <Button variant="outline" onClick={onDone}>
-          {t('cancel')}
-        </Button>
-        <Button onClick={handleSave} disabled={saving}>
-          {saving ? t('saving') : t('save')}
-        </Button>
-      </DialogFooter>
     </div>
   );
+}
+
+interface GroupListStatusProps {
+  loadError: boolean;
+  emptyView: ReturnType<typeof resolveListEmptyView>;
+  onRetry: () => void;
+  onClear: () => void;
+  t: Translator;
+}
+
+function GroupListStatus({ loadError, emptyView, onRetry, onClear, t }: GroupListStatusProps) {
+  if (loadError) return <ErrorState compact onRetry={onRetry} />;
+  if (emptyView.kind === 'no-results') {
+    return (
+      <NoResultsState
+        compact
+        query={emptyView.query}
+        subject={t('no_results_subject')}
+        onClear={onClear}
+      />
+    );
+  }
+  return <EmptyState compact icon={Users} title={t('no_groups')} />;
 }
 
 function GroupForm({
@@ -459,7 +467,7 @@ function GroupForm({
   onCancel,
   t,
 }: {
-  initial?: Group;
+  initial?: GroupSummary;
   onSave: (group: { name: string; description?: string | null }) => Promise<void>;
   onCancel: () => void;
   t: (key: string) => string;

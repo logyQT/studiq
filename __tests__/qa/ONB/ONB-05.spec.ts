@@ -54,9 +54,9 @@ async function signIn(page: Page): Promise<void> {
 async function expectNoOrganizations(page: Page): Promise<void> {
   const response = await page.request.get('/api/v1/me/orgs');
   expect(response.status(), 'GET /api/v1/me/orgs').toBe(200);
-  const body = await json<{ success: boolean; data: unknown[] }>(response);
+  const body = await json<{ success: boolean; data: { orgs: unknown[] } }>(response);
   expect(body.success).toBe(true);
-  expect(body.data, 'the fixture student must belong to no organization').toEqual([]);
+  expect(body.data.orgs, 'the fixture student must belong to no organization').toEqual([]);
 }
 
 test.describe('ONB-05 — student without an organization', () => {

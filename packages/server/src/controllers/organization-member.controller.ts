@@ -60,6 +60,25 @@ export class OrganizationMemberController {
     return controllerResponse.success(members.data);
   }
 
+  /** The file carries every member's e-mail, so it asks the roster's own key, unlike the list. */
+  async exportMembers(
+    ctx: RequestContext,
+    query: { role?: string; search?: string },
+  ): Promise<ControllerResponse> {
+    if (!ctx.activeOrgId) return controllerResponse.error('FORBIDDEN');
+    await requirePermission(ctx, Permission.ORG_MEMBER_MANAGE);
+
+    const file = await this.service.exportMembers(ctx, {
+      ...query,
+      // Only `org.seat.manage` reads other members' licences. Without it, RLS answers at most the
+      // caller's own seat, and the column would claim that nobody else has one.
+      includeSeats: hasPermission(ctx, Permission.ORG_SEAT_MANAGE),
+    });
+    if (isFailure(file)) return controllerResponse.error(file.error);
+
+    return controllerResponse.success(file.data);
+  }
+
   async changeRole(ctx: RequestContext, body: unknown): Promise<ControllerResponse> {
     await requirePermission(ctx, Permission.ORG_MEMBER_MANAGE);
 

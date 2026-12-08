@@ -67,6 +67,13 @@ const SCOPED_AMBIENT_ALLOWLIST: ReadonlyArray<{ scope: string; keys: ReadonlySet
     scope: 'scripts/flaky-report.ts',
     keys: new Set(['GITHUB_STEP_SUMMARY']),
   },
+  {
+    // Vercel sets this in every function; it is the platform's execution
+    // environment, not app configuration. `telemetry.ts` reads it only to pick
+    // the serverless export path.
+    scope: 'apps/web/src/lib/telemetry.ts',
+    keys: new Set(['VERCEL_ENV']),
+  },
 ];
 
 function isAllowedAmbientKey(file: string, key: string): boolean {

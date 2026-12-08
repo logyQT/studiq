@@ -81,6 +81,7 @@ type QueryResult = { data: unknown; error: unknown; count?: number };
 type QueryChain = {
   select: Mock<(columns: string) => QueryChain>;
   eq: Mock<(...args: unknown[]) => QueryChain>;
+  is: Mock<(...args: unknown[]) => QueryChain>;
   neq: Mock<(...args: unknown[]) => QueryChain>;
   not: Mock<(...args: unknown[]) => QueryChain>;
   range: Mock<(...args: unknown[]) => QueryChain>;
@@ -106,6 +107,7 @@ function chain(result: unknown, count?: number) {
   const c: QueryChain = {
     select: vi.fn(() => c),
     eq: vi.fn(() => c),
+    is: vi.fn(() => c),
     neq: vi.fn(() => c),
     not: vi.fn(() => c),
     range: vi.fn(() => c),
@@ -560,6 +562,24 @@ describe('QuestionService', () => {
       expect(firstCall(stored.select)[0]).not.toContain('explanation');
     });
 
+    it('keeps an update inside the caller NULL-org rows without an active org (#1710)', async () => {
+      const updated = { id: 'q-1', content: 'Updated' };
+      const stored = chain(CURRENT);
+      const write = chain(updated);
+
+      mock.from.mockReturnValueOnce(stored);
+      mock.from.mockReturnValueOnce(write);
+      mock.from.mockReturnValueOnce(chain(updated));
+
+      const result = await service.update('q-1', { content: 'Updated' }, ctx);
+
+      expect(result.success).toBe(true);
+      // `ctx.activeOrgId` is null: both the read that proves authorship and the
+      // write are narrowed to the caller's own NULL-org rows.
+      expect(stored.is).toHaveBeenCalledWith('organization_id', null);
+      expect(write.is).toHaveBeenCalledWith('organization_id', null);
+    });
+
     it('refuses an update that leaves a choice item without a usable explanation (R16)', async () => {
       // The stored item is legacy (no explanation) and the patch does not resend one: the merged
       // item is what R16 judges, so the update is a 422 with the field path, not a silent save.
@@ -649,6 +669,7 @@ describe('QuestionService', () => {
     /** The stored item, the topics the caller can read, and a link table that holds `links`. */
     function routeQuestionLinks(links: string[], readable: string[] = []) {
       const store = linkTable('question_id', links);
+      mock.rpc.mockImplementation(store.rpc);
       const row = { id: 'q-1', question_answers: [], question_topic_assignments: [] };
       const stored = chain(CURRENT);
       const written = chain(row);
@@ -669,7 +690,6 @@ describe('QuestionService', () => {
 
       expect(result.success).toBe(true);
       expect(store.pairs()).toEqual(['q-1:t-x']);
-      expect(store.inserted()).toEqual([]);
     });
 
     it('replaces the topic links of the question', async () => {
@@ -683,7 +703,7 @@ describe('QuestionService', () => {
 
     it('fails the update and keeps the topic links when the new ones cannot be written', async () => {
       const store = routeQuestionLinks(['q-1:t-old'], ['t-1']);
-      store.fail('insert');
+      store.fail('replace');
 
       const result = await service.update('q-1', { topicIds: ['t-1'] }, ctx);
 
@@ -843,6 +863,26 @@ describe('QuestionService', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('FORBIDDEN');
+    });
+
+    it('stays in the caller NULL-org rows when no org is active (#1711)', async () => {
+      const c = chain({ id: 'q-1' });
+      mock.from.mockReturnValue(c);
+
+      const result = await service.delete('q-1', ctx);
+
+      expect(result.success).toBe(true);
+      expect(c.is).toHaveBeenCalledWith('organization_id', null);
+    });
+
+    it('filters by the active org when one is active (#1711)', async () => {
+      const c = chain({ id: 'q-1' });
+      mock.from.mockReturnValue(c);
+
+      const result = await service.delete('q-1', { ...ctx, activeOrgId: 'org-1' });
+
+      expect(result.success).toBe(true);
+      expect(c.eq).toHaveBeenCalledWith('organization_id', 'org-1');
     });
   });
 

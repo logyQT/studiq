@@ -1,6 +1,6 @@
-import { ArrowLeft, Key, Users, Zap } from 'lucide-react';
-import Link from 'next/link';
+import { Key, Users, Zap } from 'lucide-react';
 import { getTranslations } from 'next-intl/server';
+import { BackLink } from '@/components/shared/back-link';
 
 export default async function LiveFaqPage() {
   const t = await getTranslations('AppLiveStudyPage');
@@ -28,13 +28,7 @@ export default async function LiveFaqPage() {
 
   return (
     <div className="max-w-2xl mx-auto space-y-10">
-      <Link
-        href="/app/study/live"
-        className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors w-fit"
-      >
-        <ArrowLeft className="size-4" />
-        {t('title')}
-      </Link>
+      <BackLink href="/app/study/live" label={t('title')} className="gap-1.5 transition-colors" />
 
       <div className="space-y-2">
         <h1 className="text-3xl font-bold tracking-tight">{t('faq_title')}</h1>

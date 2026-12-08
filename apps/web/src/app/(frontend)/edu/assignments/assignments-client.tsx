@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useApiQuery } from '@/hooks/use-api';
 import { assignmentKeys } from '@/lib/query-keys';
+import { ListPageHeader } from '@/components/edu/list-page-header';
 import { EmptyState, ErrorState } from '@/components/shared/empty-state';
 import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 
@@ -41,18 +42,18 @@ export default function EduAssignmentsClient() {
 
   return (
     <div className="space-y-6 p-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">{t('title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('subtitle')}</p>
-        </div>
-        <Link href="/edu/assignments/new">
-          <Button>
-            <Plus className="w-4 h-4 mr-1.5" />
-            {t('new_assignment')}
+      <ListPageHeader
+        title={t('title')}
+        subtitle={t('subtitle')}
+        action={
+          <Button asChild>
+            <Link href="/edu/assignments/new">
+              <Plus className="w-4 h-4 mr-1.5" />
+              {t('new_assignment')}
+            </Link>
           </Button>
-        </Link>
-      </div>
+        }
+      />
 
       <FirstVisitHint id="edu_assignments" />
 
@@ -78,12 +79,12 @@ export default function EduAssignmentsClient() {
           title={t('empty')}
           description={t('empty_desc')}
           action={
-            <Link href="/edu/assignments/new">
-              <Button>
+            <Button asChild>
+              <Link href="/edu/assignments/new">
                 <Plus className="w-4 h-4 mr-1.5" />
                 {t('new_assignment')}
-              </Button>
-            </Link>
+              </Link>
+            </Button>
           }
         />
       ) : (

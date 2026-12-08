@@ -124,10 +124,12 @@ describe('org checkout resolves the target organization (#225)', () => {
     const res = await getMyOrgs(
       createNextRequest(`${BASE_URL}/api/v1/me/orgs`, { method: 'GET' }, { active_org_id: orgId }),
     );
-    const body = await json<{ data: { id: string; orgRoleName: string; canBill: boolean }[] }>(res);
+    const body = await json<{
+      data: { orgs: { id: string; orgRoleName: string; canBill: boolean }[] };
+    }>(res);
 
     expect(res.status).toBe(200);
-    expect(body.data).toEqual([
+    expect(body.data.orgs).toEqual([
       expect.objectContaining({ id: orgId, orgRoleName: 'admin', canBill: true }),
     ]);
   });
@@ -137,13 +139,15 @@ describe('org checkout resolves the target organization (#225)', () => {
     const res = await getMyOrgs(
       createNextRequest(`${BASE_URL}/api/v1/me/orgs`, { method: 'GET' }, { active_org_id: orgId }),
     );
-    const body = await json<{ data: { id: string; orgRoleName: string; canBill: boolean }[] }>(res);
+    const body = await json<{
+      data: { orgs: { id: string; orgRoleName: string; canBill: boolean }[] };
+    }>(res);
 
     // Same org, same session shape as the buyer above: the flag follows the
     // embedded `org_role_permissions` rows, not the role name or the account type
     // (this teacher is a `manager` persona on the `teacher` role).
     expect(res.status).toBe(200);
-    expect(body.data).toEqual([
+    expect(body.data.orgs).toEqual([
       expect.objectContaining({ id: orgId, orgRoleName: 'teacher', canBill: false }),
     ]);
   });
@@ -153,10 +157,10 @@ describe('org checkout resolves the target organization (#225)', () => {
     const res = await getMyOrgs(
       createNextRequest(`${BASE_URL}/api/v1/me/orgs`, { method: 'GET' }, { active_org_id: orgId }),
     );
-    const body = await json<{ data: unknown[] }>(res);
+    const body = await json<{ data: { orgs: unknown[] } }>(res);
 
     expect(res.status).toBe(200);
-    expect(body.data).toEqual([]);
+    expect(body.data.orgs).toEqual([]);
   });
 
   it('creates a checkout session whose URL carries the resolved org', async () => {

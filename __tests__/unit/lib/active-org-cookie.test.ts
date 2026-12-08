@@ -1,7 +1,12 @@
 import {
   ACTIVE_ORG_COOKIE,
+  ACTIVE_SCOPE_COOKIE,
   clearActiveOrgCookie,
+  clearPersonalScopeCookie,
+  isPersonalScopeSelected,
+  PERSONAL_SCOPE,
   setActiveOrgCookie,
+  setPersonalScopeCookie,
 } from '@studiq/server/lib/active-org-cookie';
 import { NextResponse } from 'next/server';
 import { describe, expect, it } from 'vitest';
@@ -46,5 +51,35 @@ describe('active-org-cookie (#186)', () => {
     expect(header).toContain('active_org_id=;');
     expect(header).toContain(NEXT_COOKIE_EPOCH);
     expect(header).not.toContain('Max-Age');
+  });
+
+  it('writes a server-only personal active_scope cookie with the org cookie flags', () => {
+    const res = setPersonalScopeCookie(new NextResponse());
+    const header = res.headers.get('set-cookie');
+
+    expect(ACTIVE_SCOPE_COOKIE).toBe('active_scope');
+    expect(PERSONAL_SCOPE).toBe('personal');
+    expect(res.cookies.get('active_scope')?.value).toBe('personal');
+    expect(header).toContain('active_scope=personal');
+    expect(header).toContain('Max-Age=31536000');
+    expect(header).toContain('HttpOnly');
+    expect(header).toContain('SameSite=lax');
+    expect(header).toContain('Path=/');
+  });
+
+  it('clears the personal scope cookie without a Max-Age', () => {
+    const res = clearPersonalScopeCookie(new NextResponse());
+    const header = res.headers.get('set-cookie');
+
+    expect(res.cookies.get('active_scope')?.value).toBe('');
+    expect(header).toContain('active_scope=;');
+    expect(header).toContain(NEXT_COOKIE_EPOCH);
+    expect(header).not.toContain('Max-Age');
+  });
+
+  it('reads the personal choice from an active_scope cookie', () => {
+    expect(isPersonalScopeSelected({ get: () => ({ value: 'personal' }) })).toBe(true);
+    expect(isPersonalScopeSelected({ get: () => ({ value: 'org' }) })).toBe(false);
+    expect(isPersonalScopeSelected({ get: () => undefined })).toBe(false);
   });
 });

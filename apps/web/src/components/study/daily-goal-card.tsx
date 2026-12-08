@@ -8,8 +8,6 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-  Input,
-  Label,
   Progress,
 } from '@studiq/ui';
 import { useQueryClient } from '@tanstack/react-query';
@@ -19,20 +17,28 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { apiPut } from '@/lib/api';
+import { PresetNumberField } from '@/components/study/preset-number-field';
 import { GOAL_PRESETS, goalProgress, MAX_GOAL, parseGoalInput } from '@/lib/goal-progress';
 import { flashcardKeys } from '@/lib/query-keys';
+import {
+  changedSettings,
+  type DailySettings,
+  MAX_NEW_CARDS,
+  NEW_CARDS_PRESETS,
+  parseNewCardsInput,
+} from '@/lib/study-settings-form';
 
-interface GoalSettings {
-  dailyReviewGoal: number;
+interface GoalSettings extends DailySettings {
   reviewedToday: number;
 }
 
 const SETTINGS_URL = '/api/v1/flashcards/practice/settings';
 
 /**
- * Daily study goal (#656): today's progress towards it, and an inline editor. The goal is a
- * number of cards studied (every rating counts, cram sessions do not); 0 turns it off. The same
- * value draws the goal line of the activity chart.
+ * Daily study settings: the goal (#656) with today's progress towards it, and the number of new
+ * cards a day (#1352), with one inline editor for both. The goal is a number of cards studied
+ * (every rating counts, cram sessions do not); 0 turns it off, and the same value draws the goal
+ * line of the activity chart. For new cards, 0 pauses them.
  */
 export function DailyGoalCard() {
   const t = useTranslations('StudyGoal');
@@ -53,7 +59,12 @@ export function DailyGoalCard() {
   });
 
   const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState('');
+  // What the editor showed when it opened. A save is compared with this, not with the live
+  // settings: a refetch that lands while the editor is open must not turn a field the student
+  // did not touch into a change.
+  const [baseline, setBaseline] = useState<DailySettings | null>(null);
+  const [goalValue, setGoalValue] = useState('');
+  const [newCardsValue, setNewCardsValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const wasEditing = useRef(false);
@@ -65,26 +76,40 @@ export function DailyGoalCard() {
     wasEditing.current = editing;
   }, [editing]);
 
-  const save = useApiMutation<unknown, number>({
-    mutationFn: (goal) => apiPut(SETTINGS_URL, { dailyReviewGoal: goal }),
+  const save = useApiMutation<unknown, Partial<DailySettings>>({
+    mutationFn: (changes) => apiPut(SETTINGS_URL, changes),
     invalidateKeys: [settingsKey, [...flashcardKeys.all, 'stats', 'activity']],
     onError: () => toast.error(t('save_failed')),
   });
 
   const progress = goalProgress(settings?.reviewedToday ?? 0, settings?.dailyReviewGoal ?? 0);
-  const parsed = parseGoalInput(value);
+  const parsedGoal = parseGoalInput(goalValue);
+  const parsedNewCards = parseNewCardsInput(newCardsValue);
 
   function startEditing() {
-    // Never open the editor on a goal that did not load: saving it would overwrite the real one.
+    // Never open the editor on settings that did not load: saving them would overwrite the real
+    // ones.
     if (!settings) return;
-    setValue(String(settings.dailyReviewGoal));
+    setBaseline({
+      dailyReviewGoal: settings.dailyReviewGoal,
+      newCardsPerDay: settings.newCardsPerDay,
+    });
+    setGoalValue(String(settings.dailyReviewGoal));
+    setNewCardsValue(String(settings.newCardsPerDay));
     setEditing(true);
   }
 
-  function commit(goal: number) {
-    save.mutate(goal, {
+  function commit(goal: number, newCards: number) {
+    if (!baseline) return;
+    // Only the changed settings are sent, so one save cannot overwrite the other with a stale value.
+    const changes = changedSettings(baseline, { dailyReviewGoal: goal, newCardsPerDay: newCards });
+    if (Object.keys(changes).length === 0) {
+      setEditing(false);
+      return;
+    }
+    save.mutate(changes, {
       onSuccess: () => {
-        toast.success(goal === 0 ? t('goal_off') : t('goal_saved', { count: goal }));
+        toast.success(t('saved'));
         setEditing(false);
         void queryClient.invalidateQueries({ queryKey: settingsKey });
       },
@@ -103,7 +128,7 @@ export function DailyGoalCard() {
           <CardAction>
             <Button ref={triggerRef} variant="outline" size="sm" onClick={startEditing}>
               <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
-              {progress.enabled ? t('change') : t('set_goal')}
+              {t('change')}
             </Button>
           </CardAction>
         )}
@@ -120,61 +145,44 @@ export function DailyGoalCard() {
           </div>
         ) : editing ? (
           <form
-            className="space-y-3"
+            className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
-              if (parsed !== null) commit(parsed);
+              if (parsedGoal !== null && parsedNewCards !== null)
+                commit(parsedGoal, parsedNewCards);
             }}
           >
-            <div className="space-y-1.5">
-              <Label htmlFor="daily-goal">{t('field_label')}</Label>
-              <Input
-                id="daily-goal"
-                ref={inputRef}
-                inputMode="numeric"
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-                aria-invalid={parsed === null}
-                aria-describedby={
-                  parsed === null ? 'daily-goal-hint daily-goal-error' : 'daily-goal-hint'
-                }
-                className="max-w-32"
-              />
-              <p id="daily-goal-hint" className="text-xs text-muted-foreground">
-                {t('field_hint', { max: MAX_GOAL })}
-              </p>
-              {parsed === null && (
-                <p id="daily-goal-error" role="alert" className="text-xs text-destructive">
-                  {t('field_error', { max: MAX_GOAL })}
-                </p>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {GOAL_PRESETS.map((preset) => (
-                <Button
-                  key={preset}
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={t('preset_label', { count: preset })}
-                  aria-pressed={parsed === preset}
-                  onClick={() => setValue(String(preset))}
-                >
-                  {preset}
-                </Button>
-              ))}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-pressed={parsed === 0}
-                onClick={() => setValue('0')}
-              >
-                {t('off')}
-              </Button>
-            </div>
+            <PresetNumberField
+              id="daily-goal"
+              inputRef={inputRef}
+              label={t('field_label')}
+              hint={t('field_hint', { max: MAX_GOAL })}
+              error={t('field_error', { max: MAX_GOAL })}
+              value={goalValue}
+              onChange={setGoalValue}
+              parsed={parsedGoal}
+              presets={GOAL_PRESETS}
+              presetLabel={(count) => t('preset_label', { count })}
+              zeroLabel={t('off')}
+            />
+            <PresetNumberField
+              id="new-cards-per-day"
+              label={t('new_cards_label')}
+              hint={t('new_cards_hint', { max: MAX_NEW_CARDS })}
+              error={t('new_cards_error', { max: MAX_NEW_CARDS })}
+              value={newCardsValue}
+              onChange={setNewCardsValue}
+              parsed={parsedNewCards}
+              presets={NEW_CARDS_PRESETS}
+              presetLabel={(count) => t('new_cards_preset_label', { count })}
+              zeroLabel={t('new_cards_pause')}
+            />
             <div className="flex gap-2">
-              <Button type="submit" size="sm" disabled={parsed === null || save.isPending}>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={parsedGoal === null || parsedNewCards === null || save.isPending}
+              >
                 <Check className="mr-1.5 size-3.5" aria-hidden="true" />
                 {t('save')}
               </Button>
@@ -189,24 +197,37 @@ export function DailyGoalCard() {
               </Button>
             </div>
           </form>
-        ) : progress.enabled ? (
-          <>
-            <div className="flex items-center justify-between text-sm">
-              <span>
-                {progress.reached ? t('reached') : t('remaining', { count: progress.remaining })}
-              </span>
-              <span className="tabular-nums text-muted-foreground">
-                {t('progress', { done: progress.done, goal: progress.goal })}
-              </span>
-            </div>
-            <Progress
-              value={progress.percent}
-              aria-label={t('title')}
-              aria-valuetext={t('progress', { done: progress.done, goal: progress.goal })}
-            />
-          </>
         ) : (
-          <p className="text-sm text-muted-foreground">{t('not_set')}</p>
+          <>
+            {progress.enabled ? (
+              <>
+                <div className="flex items-center justify-between text-sm">
+                  <span>
+                    {progress.reached
+                      ? t('reached')
+                      : t('remaining', { count: progress.remaining })}
+                  </span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {t('progress', { done: progress.done, goal: progress.goal })}
+                  </span>
+                </div>
+                <Progress
+                  value={progress.percent}
+                  aria-label={t('title')}
+                  aria-valuetext={t('progress', { done: progress.done, goal: progress.goal })}
+                />
+              </>
+            ) : (
+              <p className="text-sm text-muted-foreground">{t('not_set')}</p>
+            )}
+            {settings && (
+              <p className="text-sm text-muted-foreground">
+                {settings.newCardsPerDay === 0
+                  ? t('new_cards_paused_line')
+                  : t('new_cards_line', { count: settings.newCardsPerDay })}
+              </p>
+            )}
+          </>
         )}
       </CardContent>
     </Card>

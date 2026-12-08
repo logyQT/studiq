@@ -1,5 +1,6 @@
-import { Permission, type RequestContext } from '@studiq/authz';
+import { AccountType, type ActiveScope, Permission, type RequestContext } from '@studiq/authz';
 import { wrapService } from '@studiq/server/lib/observability';
+import { sameOrgId } from '@studiq/server/lib/org-id';
 import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
@@ -7,31 +8,33 @@ import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
+export interface MyOrg {
+  id: string;
+  name: string;
+  orgRoleName: string;
+  orgRoleDisplayName?: string;
+  orgRoleId: string;
+  isActive: boolean;
+  logo_url: string | null;
+  brand_color: string | null;
+  /**
+   * Whether this membership's role carries `org.billing.manage` in that
+   * organization — what the org checkout control is allowed to key on.
+   * The client cannot read another organization's permission map, so the
+   * row that names the membership carries its own answer (design §2.3).
+   * Presence, not scope: `org.*` keys are `organization`-only in the
+   * catalog, and the nav gate asks the same question.
+   */
+  canBill: boolean;
+}
+
 export class OrgService {
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
 
-  async listOrgs(ctx: RequestContext): Promise<
-    ServiceResult<
-      {
-        id: string;
-        name: string;
-        orgRoleName: string;
-        orgRoleId: string;
-        isActive: boolean;
-        logo_url: string | null;
-        brand_color: string | null;
-        /**
-         * Whether this membership's role carries `org.billing.manage` in that
-         * organization — what the org checkout control is allowed to key on.
-         * The client cannot read another organization's permission map, so the
-         * row that names the membership carries its own answer (design §2.3).
-         * Presence, not scope: `org.*` keys are `organization`-only in the
-         * catalog, and the nav gate asks the same question.
-         */
-        canBill: boolean;
-      }[]
-    >
-  > {
+  async listOrgs(
+    ctx: RequestContext,
+    personalRequested = false,
+  ): Promise<ServiceResult<{ activeScope: ActiveScope; orgs: MyOrg[] }>> {
     const supabase = await this.clientFactory();
 
     const { data: membershipRows, error: mError } = await supabase
@@ -43,9 +46,18 @@ export class OrgService {
 
     if (mError) return toDbFailure(mError);
 
+    const activeScope: ActiveScope =
+      ctx.activeOrgId != null
+        ? 'org'
+        : ctx.accountType === AccountType.MANAGER
+          ? 'unset'
+          : personalRequested
+            ? 'personal'
+            : 'unset';
+
     const memberships = dbRows(membershipRows);
     if (memberships.length === 0) {
-      return success([]);
+      return success({ activeScope, orgs: [] });
     }
 
     const orgIds = memberships.map((m) => m.organization_id);
@@ -61,8 +73,9 @@ export class OrgService {
 
     const orgMap = new Map(orgs.map((o) => [o.id, o]));
 
-    return success(
-      memberships.map((m) => {
+    return success({
+      activeScope,
+      orgs: memberships.map((m) => {
         const orgRole = dbNested(m.org_roles);
         const org = orgMap.get(m.organization_id);
         const roleName = orgRole?.name ?? 'member';
@@ -72,7 +85,7 @@ export class OrgService {
           orgRoleName: roleName,
           orgRoleDisplayName: orgRole?.display_name ?? roleName,
           orgRoleId: m.org_role_id,
-          isActive: m.organization_id === ctx.activeOrgId,
+          isActive: sameOrgId(m.organization_id, ctx.activeOrgId),
           logo_url: org?.logo_url ?? null,
           brand_color: org?.brand_color ?? null,
           canBill: dbRows(orgRole?.org_role_permissions).some(
@@ -80,7 +93,7 @@ export class OrgService {
           ),
         };
       }),
-    );
+    });
   }
 
   async verifyMembership(

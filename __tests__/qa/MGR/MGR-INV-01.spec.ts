@@ -93,7 +93,7 @@ test.describe('MGR-INV-01 — sending an invitation with a role', () => {
     // 1. Open /manage/invites as the org's manager (Polish UI, like the case).
     await loginAs(page, tenant, 'manager', { locale: 'pl' });
     await expect(
-      page.locator('[data-slot="sidebar-header"] [data-sidebar="menu-button"]'),
+      page.locator('[data-slot="sidebar-header"] button[data-sidebar="menu-button"]'),
     ).toContainText(orgName);
 
     const before = await pendingInvitations(page);

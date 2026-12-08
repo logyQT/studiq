@@ -1,7 +1,10 @@
 import type { Metadata, Viewport } from 'next';
 import { Archivo, Geist, Geist_Mono } from 'next/font/google';
+import { cookies } from 'next/headers';
 import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getMessages, getTranslations } from 'next-intl/server';
+import { StagingBanner } from '@/components/layout/StagingBanner';
+import { STAGING_BANNER_COOKIE } from '@/components/layout/staging-banner.constants';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { BrandAccent } from '@/components/providers/BrandAccent';
 import { QueryProvider } from '@/components/providers/QueryProvider';
@@ -11,6 +14,7 @@ import { LocaleAnnouncerProvider } from '@/components/shared/language-switcher/l
 // eslint-disable-next-line import/no-unassigned-import -- side-effect import: global stylesheet.
 import '@/app/globals.css';
 import { Sonner, ToastProvider } from '@studiq/ui';
+import { isStagingEnv } from '@studiq/server/lib/app-env';
 import { getSiteUrl } from '@studiq/server/lib/site-url';
 import { preconnectOrigin } from '@/lib/preconnect-origin';
 
@@ -92,6 +96,12 @@ export async function generateMetadata(): Promise<Metadata> {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
+  // A zoomed page clips the fixed bottom rows of the study and quiz screens and
+  // pushes dialog actions off screen; the app draws its own full-height layout
+  // instead. iOS Safari ignores `userScalable` since iOS 10, so
+  // globals.css also limits `touch-action` (see the html rule there).
+  maximumScale: 1,
+  userScalable: false,
   // Without this, env(safe-area-inset-*) resolves to 0 and the last row of a
   // full-height surface sits inside the device's rounded corner.
   viewportFit: 'cover',
@@ -114,6 +124,8 @@ export default async function RootLayout({
 }>) {
   const locale = await getLocale();
   const messages = await getMessages();
+  const staging = isStagingEnv();
+  const stagingBannerDismissed = staging && (await cookies()).has(STAGING_BANNER_COOKIE);
 
   const supabaseOrigin = preconnectOrigin(process.env.NEXT_PUBLIC_SUPABASE_URL || '');
 
@@ -123,6 +135,7 @@ export default async function RootLayout({
         {supabaseOrigin && <link rel="preconnect" href={supabaseOrigin} crossOrigin="anonymous" />}
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased`}>
+        {staging && <StagingBanner initiallyDismissed={stagingBannerDismissed} />}
         <ThemeProvider
           attribute="class"
           defaultTheme="system"

@@ -315,13 +315,23 @@
     scrollbar-color: var(--muted-foreground) transparent;
   }
 
+  /* iOS Safari ignores the viewport's `user-scalable=no`, so the meta tag alone
+     still lets a pinch through. Panning stays available; pinch and double-tap
+     zoom do not, because a zoomed page clips the fixed rows of the study and
+     quiz screens. A surface that needs its own pinch must opt back in, and it
+     cannot while an ancestor keeps this pair. */
+  html,
+  body {
+    touch-action: pan-x pan-y;
+  }
+
   body {
     @apply bg-background text-foreground;
   }
 }
 
 /* The paper surface of the shells: one lighting ramp, the grain and the dither,
-   all behind type. The marketing shells and the product shell (`DashboardLayout`)
+   all behind type. The marketing shells and the product shell (`AppShell`)
    both carry it.
    The lighting is one `to bottom right` linear gradient rather than two pools.
    Its iso-lines are straight, so no stop can curve into a band, and the ramp is

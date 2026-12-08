@@ -1,6 +1,7 @@
 import type { RequestContext } from '@studiq/authz';
 import { hasPermission, Permission } from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
+import { sameOrgId } from '@studiq/server/lib/org-id';
 import { decodeCursor, pageParams, readPage } from '@studiq/server/lib/query-list';
 import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -429,7 +430,7 @@ export class QuestionReportService {
     }
 
     const orgScope = this.resolveOrgWideReportScope(ctx);
-    if (!orgScope || report.organization_id !== orgScope) return null;
+    if (!orgScope || !sameOrgId(report.organization_id, orgScope)) return null;
     return { report: report, orgScope };
   }
 

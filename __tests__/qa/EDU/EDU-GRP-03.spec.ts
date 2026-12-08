@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
+import { openGroupRowMenu } from '#test/helpers/group-row-menu';
 
 /**
  * EDU-GRP-03 — a teacher edits and deletes their own group, and cannot touch a
@@ -39,6 +40,7 @@ const GROUPS_URL = '/api/v1/organization/groups';
 const COPY = {
   title: 'Grupy',
   columns: ['Nazwa', 'Członkowie', 'Nauczyciele', 'Akcje'],
+  edit: 'Edytuj',
   editTitle: 'Edytuj grupę',
   save: 'Zapisz',
   updated: 'Grupa zaktualizowana',
@@ -48,7 +50,7 @@ const COPY = {
   cancel: 'Anuluj',
   delete: 'Usuń',
   deleted: 'Grupa usunięta',
-  manageMembers: 'Zarządzaj członkami',
+  openGroup: 'Otwórz grupę',
   notOwned: 'Grupa utworzona przez kogoś innego — nie możesz jej edytować',
 } as const;
 
@@ -199,30 +201,37 @@ test.describe('@case:EDU-GRP-03 @area:EDU @prio:P2 teacher edits and deletes own
       const ownRow = groupRow(page, ownName);
       await expect(ownRow, "T1's own group is listed").toHaveCount(1);
       await expect(ownRow.locator('td').nth(0)).toContainText(ownDescription);
+      const ownMenu = await openGroupRowMenu(ownRow);
       await expect(
-        ownRow.getByRole('button', { name: `Edytuj grupę ${ownName}` }),
+        ownMenu.getByRole('menuitem', { name: COPY.edit }),
         'own group is editable',
       ).toBeVisible();
       await expect(
-        ownRow.getByRole('button', { name: `Usuń grupę ${ownName}` }),
+        ownMenu.getByRole('menuitem', { name: COPY.delete }),
         'own group is deletable',
       ).toBeVisible();
-      await expect(ownRow.getByRole('button', { name: COPY.manageMembers })).toBeVisible();
+      await expect(ownMenu.getByRole('menuitem', { name: COPY.openGroup })).toBeVisible();
+      await page.keyboard.press('Escape');
       await expect(ownRow.locator('span[title]'), 'own group has no lock').toHaveCount(0);
 
       // Colleague's group: actions disabled and the reason is shown on the lock.
       const foreignRow = groupRow(page, foreignName);
       await expect(foreignRow, "T2's group is listed").toHaveCount(1);
-      await expect(foreignRow.getByRole('button', { name: /Edytuj grupę/ })).toHaveCount(0);
-      await expect(foreignRow.getByRole('button', { name: /Usuń grupę/ })).toHaveCount(0);
-      await expect(foreignRow.getByRole('button', { name: COPY.manageMembers })).toHaveCount(0);
+      const foreignMenu = await openGroupRowMenu(foreignRow);
+      await expect(foreignMenu.getByRole('menuitem', { name: COPY.edit })).toHaveCount(0);
+      await expect(foreignMenu.getByRole('menuitem', { name: COPY.delete })).toHaveCount(0);
+      // Opening the detail page is a read, so the row keeps its open item for a
+      // group the caller cannot manage; only the writes are withheld.
+      await expect(foreignMenu.getByRole('menuitem', { name: COPY.openGroup })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(foreignRow.getByRole('link', { name: foreignName, exact: true })).toBeVisible();
       await expect(
         foreignRow.locator('span[title]'),
         'the lock carries the not-owned explanation',
       ).toHaveAttribute('title', COPY.notOwned);
 
       // --- Step 1a: edit the name and the description ----------------------
-      await ownRow.getByRole('button', { name: `Edytuj grupę ${ownName}` }).click();
+      await (await openGroupRowMenu(ownRow)).getByRole('menuitem', { name: COPY.edit }).click();
       const editDialog = page.getByRole('dialog');
       await expect(editDialog).toBeVisible();
       await expect(editDialog.getByText(COPY.editTitle, { exact: true })).toBeVisible();
@@ -257,7 +266,11 @@ test.describe('@case:EDU-GRP-03 @area:EDU @prio:P2 teacher edits and deletes own
       expect(afterEdit?.manageVia, 'the group is still T1-owned').not.toBeNull();
 
       // --- Step 1b: delete — the window carries the warning ----------------
-      await renamedRow.getByRole('button', { name: `Usuń grupę ${editedName}` }).click();
+      await (
+        await openGroupRowMenu(renamedRow)
+      )
+        .getByRole('menuitem', { name: COPY.delete })
+        .click();
       const deleteDialog = page.getByRole('dialog');
       await expect(deleteDialog).toBeVisible();
       await expect(deleteDialog.getByText(COPY.deleteTitle, { exact: true })).toBeVisible();
@@ -276,7 +289,11 @@ test.describe('@case:EDU-GRP-03 @area:EDU @prio:P2 teacher edits and deletes own
       ).toBe(true);
 
       // Confirming removes it.
-      await renamedRow.getByRole('button', { name: `Usuń grupę ${editedName}` }).click();
+      await (
+        await openGroupRowMenu(renamedRow)
+      )
+        .getByRole('menuitem', { name: COPY.delete })
+        .click();
       await expect(deleteDialog).toBeVisible();
       await deleteDialog.getByRole('button', { name: COPY.delete, exact: true }).click();
 

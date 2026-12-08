@@ -90,11 +90,9 @@ async function ownTopics(page: Page): Promise<{ id: string; name: string }[]> {
   return topicsSchema.parse(await response.json()).data.items;
 }
 
-/** The tokens used today, read from the badge's label („N/100000 tokenów AI …”). */
+/** The tokens used today, read from the badge's label („N/3000000 tokenów AI …”). */
 async function usedTokens(page: Page): Promise<number> {
-  const label = await page
-    .getByLabel(/tokenów AI wykorzystanych dzisiaj/)
-    .getAttribute('aria-label');
+  const label = await page.getByLabel(/tokenów AI wykorzystanych/).getAttribute('aria-label');
   const used = label?.split('/')[0];
   if (used === undefined || !Number.isInteger(Number(used))) {
     throw new Error(`no token counter in the label "${label}"`);
@@ -336,7 +334,7 @@ test.describe('@case:STU-48 @area:STU @prio:P2 AI chat flashcard generation', ()
     expect(nested.every((entry) => wasStreamed(entry))).toBe(false);
 
     // The four streamed turns report 320 + 580 + 790 + 940 = 2 630 tokens and the nested
-    // call 2 000 more (`trackNestedUsage`, #1153): 4 630 reach the daily counter.
+    // call 2 000 more (the request's settle, #1712 R3-F2): 4 630 reach the daily counter.
     await expect.poll(() => usedTokens(page)).toBe(before + 4630);
   });
 
@@ -382,15 +380,29 @@ test.describe('@case:STU-48 @area:STU @prio:P2 AI chat flashcard generation', ()
     expect(await deckNames(page)).toEqual(decksBefore);
   });
 
-  test('stops a runaway tool loop at the step cap without an error', async ({ page }) => {
+  test('stops a runaway tool loop at the reservation bound without an error', async ({ page }) => {
     await openChat(page);
+    const chatResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/ai/chat') && response.request().method() === 'POST',
+    );
     await send(page, 'Fiszki o planetach, pętla wywołań');
 
-    // `stopWhen: stepCountIs(30)` ends the loop silently: one request per step.
-    await expect.poll(async () => (await fakeLlm.journal()).length, { timeout: 20_000 }).toBe(30);
+    // The hold, not the 30-step cap, ends the loop. The last call runs with the
+    // tools withheld and answers in text; when that text arrives the loop is done.
+    await expect(
+      page.getByText('Nie mogłem dokończyć: limit tokenów AI na ten wniosek jest wyczerpany.'),
+    ).toBeVisible({ timeout: 20_000 });
+    expect((await chatResponse).status()).toBe(200);
     await expect(page.getByText('Ile planet ma Układ Słoneczny?')).toBeVisible();
     await expect(page.getByText('Nie udało się wysłać wiadomości')).toHaveCount(0);
-    expect(await fakeLlm.journal()).toHaveLength(30);
+
+    const requests = await fakeLlm.journal();
+    expect(requests.length).toBeLessThanOrEqual(30);
+    expect(
+      requests.filter((entry) => entry.fixture === 'STU-48:step-cap-loop').length,
+    ).toBeGreaterThan(0);
+    expect(requests.filter((entry) => entry.fixture === 'STU-48:step-cap-closing')).toHaveLength(1);
   });
 
   const failures = [

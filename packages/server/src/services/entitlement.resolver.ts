@@ -60,6 +60,20 @@ type PlanEntitlementRow = {
 type PlanLimitRow = { plan_key: string; limit_key: string; limit_value: number };
 
 /**
+ * The limit keys some entitlement sells through its `quota`. A missing row is
+ * silent only for these, and only when the plan does not claim the key — a plan
+ * either sells the feature (and must define its quota) or does not. Keys no
+ * entitlement maps to (`max_decks`, `max_students`, …) are capacity every plan
+ * defines, so a missing row stays a provisioning fault and always warns.
+ */
+const QUOTA_LIMIT_KEYS: ReadonlySet<LimitKey> = new Set(
+  ENTITLEMENT_KEYS.flatMap((key) => {
+    const quota = ENTITLEMENTS[key].quota;
+    return quota === null ? [] : [quota];
+  }),
+);
+
+/**
  * The single entitlement resolver (ADR-0015 §6.1/§6.2, phase 3a + 3b). It is
  * the only reader that composes `plan_entitlements` and `plan_limits` into a
  * resolved set (`limits.ts` and `subscription-plan.service.ts` read them for
@@ -256,6 +270,20 @@ export class EntitlementResolver {
     // limits inside the org (D34). Only `personalPortable` keys carry anyway.
     const personalApplies = !inOrg || scopeByPlan.get(personalPlanKey ?? '') !== 'organization';
 
+    // A plan "claims" a quota when it carries an entitlement whose quota is that
+    // limit (for example `ai.chat` → `max_ai_tokens_per_month`). Organization
+    // plans do not sell AI, so their missing AI row is not a fault and must not
+    // warn; the warning stays for a plan that claims the quota but has no row.
+    const claimedLimitsByPlan = new Map<string, Set<LimitKey>>();
+    for (const [planKey, keys] of entitlementsByPlan) {
+      const claimed = new Set<LimitKey>();
+      for (const key of keys) {
+        const quota = ENTITLEMENTS[key].quota;
+        if (quota !== null) claimed.add(quota);
+      }
+      claimedLimitsByPlan.set(planKey, claimed);
+    }
+
     // ── 5. Limits composition (§6.2 truth table) ───────────────────────────
     if (inOrg && !orgPlanKey) {
       warn('entitlement.resolver: organization has no plan', { organizationId: orgId });
@@ -271,6 +299,7 @@ export class EntitlementResolver {
       seatPlanKey: inOrg && ctx.orgRoleId ? seatPlanKey : null,
       personalPlanKey: personalApplies ? personalPlanKey : null,
       limitsByPlan,
+      claimedLimitsByPlan,
     });
 
     // ── 6 + 7 + 8. Org layer: profile and seat ────────────────────────────
@@ -366,7 +395,9 @@ export class EntitlementResolver {
       return quota == null || limits[quota] !== 0;
     });
 
-    const primary = sources.org?.planKey ?? sources.personal?.planKey ?? 'free';
+    // No fallback key: a held plan (ADR-0016 §4.4) reports `null`, not a plan
+    // the catalogue does not describe as the caller's own.
+    const primary = sources.org?.planKey ?? sources.personal?.planKey ?? null;
 
     return {
       entitlements,
@@ -386,11 +417,15 @@ export class EntitlementResolver {
    * | Org member, seated         | `max(org, seat, personal)`          | org plan      |
    * | Org-scope personal plan    | personal excluded (D34)             | org plan      |
    * | Non-member / forged cookie | personal plan                       | `0`           |
-   * | Missing `plan_limits` row  | `0` + warn (org/personal); `0` for a seat | `0` + warn |
+   * | Missing `plan_limits` row  | `0`; warn if the plan claims the quota | `0`; warn if the plan claims the quota |
    *
    * A licence plan carries one quota row on purpose, so its missing keys are a
-   * silent `0` (F6); the warning keeps its meaning for the org and personal
-   * layers, which claim to be full plans.
+   * silent `0` (F6). An organization plan does not sell every quota: `launch`,
+   * `team`, `hub` and `campus` grant no `ai.chat`, so a missing
+   * `max_ai_tokens_per_month` row is a silent `0`. The warning fires only when
+   * the plan claims a quota-bearing key through one of its entitlements. A key
+   * no entitlement maps to (org capacity, deck and question counts) and a plan
+   * with no entitlement rows still warn, so a provisioning fault stays visible.
    *
    * `inOrg` is always membership-verified, so a forged `active_org_id` lands in
    * the "no org" row even when a stale seat row exists.
@@ -401,8 +436,10 @@ export class EntitlementResolver {
     seatPlanKey: string | null;
     personalPlanKey: string | null;
     limitsByPlan: Map<string, Map<LimitKey, number>>;
+    claimedLimitsByPlan: Map<string, Set<LimitKey>>;
   }): Record<string, number> {
-    const { inOrg, orgPlanKey, seatPlanKey, personalPlanKey, limitsByPlan } = input;
+    const { inOrg, orgPlanKey, seatPlanKey, personalPlanKey, limitsByPlan, claimedLimitsByPlan } =
+      input;
 
     const limits: Record<string, number> = {};
     for (const limitKey of LIMIT_KEYS) {
@@ -410,7 +447,9 @@ export class EntitlementResolver {
         // Org-scope capacity belongs to the verified org's plan only — never a
         // seat, never a personal plan; outside a verified org it is 0.
         limits[limitKey] =
-          inOrg && orgPlanKey ? this.planLimitValue(limitsByPlan, orgPlanKey, limitKey) : 0;
+          inOrg && orgPlanKey
+            ? this.planLimitValue(limitsByPlan, claimedLimitsByPlan, orgPlanKey, limitKey)
+            : 0;
         continue;
       }
 
@@ -420,7 +459,7 @@ export class EntitlementResolver {
       // short-circuits the max.
       const candidates = [orgPlanKey, personalPlanKey]
         .filter((key): key is string => key != null)
-        .map((key) => this.planLimitValue(limitsByPlan, key, limitKey));
+        .map((key) => this.planLimitValue(limitsByPlan, claimedLimitsByPlan, key, limitKey));
       // A seat sells the keys it carries; a missing row is 0, not a faulty
       // plan. A licence plan is a partial plan by design (one quota row), so
       // the "missing limit" warning would fire on every seated resolution.
@@ -432,15 +471,24 @@ export class EntitlementResolver {
     return limits;
   }
 
-  /** One plan's value for a key. A missing row is `0` (blocked) — never unlimited. */
+  /**
+   * One plan's value for a key. A missing row is `0` (blocked) — never unlimited.
+   * It warns when the plan claims a quota-bearing key, and for a key no
+   * entitlement maps to or a plan with no entitlement rows, so an organization
+   * plan's intentional AI gap stays silent without hiding a real gap elsewhere.
+   */
   private planLimitValue(
     limitsByPlan: Map<string, Map<LimitKey, number>>,
+    claimedLimitsByPlan: Map<string, Set<LimitKey>>,
     planKey: string,
     limitKey: LimitKey,
   ): number {
     const value = limitsByPlan.get(planKey)?.get(limitKey);
     if (value === undefined) {
-      warn('entitlement.resolver: plan is missing a limit', { planKey, limitKey });
+      const claimed = claimedLimitsByPlan.get(planKey);
+      if (!QUOTA_LIMIT_KEYS.has(limitKey) || claimed === undefined || claimed.has(limitKey)) {
+        warn('entitlement.resolver: plan is missing a limit', { planKey, limitKey });
+      }
       return 0;
     }
     return value;

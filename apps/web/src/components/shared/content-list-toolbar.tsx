@@ -27,8 +27,6 @@ interface ContentListToolbarProps {
   onSortChange: (sortBy: string, sortOrder: string) => void;
   sortOptions: SortOption[];
   actions?: ReactNode;
-  /** List-specific controls rendered after the sort select, e.g. the deck suspend toggle. */
-  children?: ReactNode;
   t: ReturnType<typeof useTranslations>;
 }
 
@@ -52,7 +50,6 @@ export function ContentListToolbar({
   onSortChange,
   sortOptions,
   actions,
-  children,
   t,
 }: ContentListToolbarProps) {
   return (
@@ -80,7 +77,6 @@ export function ContentListToolbar({
         onChange={onSortChange}
         options={sortOptions}
       />
-      {children}
     </PageToolbar>
   );
 }

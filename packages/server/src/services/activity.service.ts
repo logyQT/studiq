@@ -1,8 +1,11 @@
 import type { RequestContext } from '@studiq/authz';
+import { idChunks } from '@studiq/server/lib/id-chunks';
+import { learnerIds } from '@studiq/server/lib/learner-roster';
 import { wrapService } from '@studiq/server/lib/observability';
-import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
+import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
+import { dbRows } from '@studiq/server/lib/supabase/rows';
 import type {
   ActivityQuery,
   ClassActivityResponse,
@@ -12,6 +15,9 @@ import type {
 } from '@studiq/server/models/activity.model';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
+
+/** PostgREST answers at most `api.max_rows` (1000) rows, so the read is paged. */
+const ACTIVITY_PAGE = 1000;
 
 export class ActivityService {
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
@@ -30,14 +36,9 @@ export class ActivityService {
     const rangeStart = new Date(now.getTime() - rangeDays * 24 * 60 * 60 * 1000);
     const prevRangeStart = new Date(rangeStart.getTime() - rangeDays * 24 * 60 * 60 * 1000);
 
-    const { data: studentMembers, error: memberError } = await supabase
-      .from('org_members')
-      .select('user_id, org_roles!inner(name)')
-      .eq('organization_id', orgId)
-      .eq('org_roles.name', 'member');
-
-    if (memberError) return toDbFailure(memberError);
-    const studentIds = studentMembers.map((m: { user_id: string }) => m.user_id);
+    const members = await learnerIds(supabase, orgId);
+    if (isFailure(members)) return failure(members.error);
+    const studentIds = members.data;
     if (studentIds.length === 0) {
       return success({
         summary: this.emptySummary(),
@@ -46,29 +47,25 @@ export class ActivityService {
       });
     }
 
-    const studentIdSet = studentIds;
+    // Every learner of a large organization does not fit in one request URL
+    // (#1780), so the ids are read in bounded chunks. One chunk of daily rows
+    // can still be more than PostgREST answers at once, so that read is paged.
+    const profiles: Array<{ id: string; email: string; full_name: string | null }> = [];
+    for (const chunk of idChunks(studentIds)) {
+      const { data, error: profilesError } = await supabase
+        .from('profiles')
+        .select('id, email, full_name')
+        .in('id', chunk);
 
-    const { data: profiles, error: profilesError } = await supabase
-      .from('profiles')
-      .select('id, email, full_name')
-      .in('id', studentIds);
-
-    if (profilesError) return toDbFailure(profilesError);
+      if (profilesError) return toDbFailure(profilesError);
+      profiles.push(...data);
+    }
 
     const profileMap = new Map(
       profiles.map((p: { id: string; email: string; full_name: string | null }) => [p.id, p]),
     );
 
-    const { data: activity } = await supabase
-      .from('user_daily_activity')
-      .select(
-        'user_id, date, reviews_count, reviews_correct, quizzes_count, quizzes_score, quizzes_total',
-      )
-      .in('user_id', studentIds)
-      .gte('date', prevRangeStart.toISOString().slice(0, 10))
-      .lte('date', now.toISOString().slice(0, 10));
-
-    const rows = (activity || []) as Array<{
+    const activity: Array<{
       user_id: string;
       date: string;
       reviews_count: number;
@@ -76,10 +73,35 @@ export class ActivityService {
       quizzes_count: number;
       quizzes_score: number;
       quizzes_total: number;
-    }>;
+    }> = [];
+    for (const chunk of idChunks(studentIds)) {
+      for (let from = 0; ; from += ACTIVITY_PAGE) {
+        const { data, error } = await supabase
+          .from('user_daily_activity')
+          .select(
+            'user_id, date, reviews_count, reviews_correct, quizzes_count, quizzes_score, quizzes_total',
+          )
+          .in('user_id', chunk)
+          .gte('date', prevRangeStart.toISOString().slice(0, 10))
+          .lte('date', now.toISOString().slice(0, 10))
+          // A total order keeps the pages stable: the table has no single
+          // unique column in this projection.
+          .order('user_id', { ascending: true })
+          .order('date', { ascending: true })
+          .range(from, from + ACTIVITY_PAGE - 1);
 
-    const currentRows = rows.filter((r) => new Date(r.date) >= rangeStart);
-    const previousRows = rows.filter(
+        // A failed page is not the end of the class: returning the pages read so
+        // far would under-report every number below.
+        if (error) return toDbFailure(error);
+
+        const page = dbRows(data);
+        activity.push(...page);
+        if (page.length < ACTIVITY_PAGE) break;
+      }
+    }
+
+    const currentRows = activity.filter((r) => new Date(r.date) >= rangeStart);
+    const previousRows = activity.filter(
       (r) => new Date(r.date) >= prevRangeStart && new Date(r.date) < rangeStart,
     );
 
@@ -89,13 +111,14 @@ export class ActivityService {
 
     const students = await this.computeStudentActivity(
       supabase,
-      studentIdSet,
+      studentIds,
       profileMap,
       currentRows,
       rangeStart,
     );
+    if (isFailure(students)) return failure(students.error);
 
-    return success({ summary, dailyActivity, students });
+    return success({ summary, dailyActivity, students: students.data });
   }
 
   private emptySummary() {
@@ -189,19 +212,48 @@ export class ActivityService {
       quizzes_count: number;
     }>,
     _rangeStart: Date,
-  ): Promise<StudentActivityRow[]> {
-    const { data: lastPractice } = await supabase
-      .from('flashcard_practice')
-      .select('user_id, practiced_at')
-      .in('user_id', studentIds)
-      .order('practiced_at', { ascending: false });
-
+  ): Promise<ServiceResult<StudentActivityRow[]>> {
+    // The read is bounded per chunk, and it stops as soon as every learner of
+    // the chunk has a last-active value: the rows arrive newest first, so the
+    // first row of a user is the one that matters. A learner with no practice at
+    // all never leaves `missing`, so each request asks only for the learners
+    // still missing: satisfied learners drop out, and a chunk of no-practice
+    // learners answers an empty page after one request instead of walking the
+    // chunk's whole practice history.
     const lastActiveMap = new Map<string, string>();
-    for (const row of lastPractice ?? []) {
-      // A practice row without a user or a timestamp carries no "last active" answer.
-      if (!row.user_id || !row.practiced_at) continue;
-      if (!lastActiveMap.has(row.user_id)) {
-        lastActiveMap.set(row.user_id, row.practiced_at);
+    for (const chunk of idChunks(studentIds)) {
+      const missing = new Set(chunk);
+      while (missing.size > 0) {
+        const { data: lastPractice, error: lastPracticeError } = await supabase
+          .from('flashcard_practice')
+          .select('user_id, practiced_at, id')
+          .in('user_id', [...missing])
+          // A total order: `practiced_at` defaults to `now()`, so rows written in
+          // one statement share it and `(practiced_at, user_id)` is not unique.
+          // The primary key breaks that tie, so a page boundary can neither
+          // repeat nor skip a row. Newest first, so the first row of a learner
+          // is that learner's last practice.
+          .order('practiced_at', { ascending: false })
+          .order('user_id', { ascending: true })
+          .order('id', { ascending: true })
+          .range(0, ACTIVITY_PAGE - 1);
+
+        if (lastPracticeError) return toDbFailure(lastPracticeError);
+
+        const page = dbRows(lastPractice);
+        let removed = 0;
+        for (const row of page) {
+          // A practice row without a user or a timestamp carries no "last active" answer.
+          if (!row.user_id || !row.practiced_at) continue;
+          if (!lastActiveMap.has(row.user_id)) {
+            lastActiveMap.set(row.user_id, row.practiced_at);
+            missing.delete(row.user_id);
+            removed += 1;
+          }
+        }
+        // A full page that removes no learner cannot move the read forward: the
+        // next request asks for the same ids and repeats the same rows.
+        if (page.length < ACTIVITY_PAGE || removed === 0) break;
       }
     }
 
@@ -217,35 +269,37 @@ export class ActivityService {
       studentActivityMap.set(r.user_id, entry);
     }
 
-    return studentIds.map((id) => {
-      const profile = profileMap.get(id);
-      const lastActive = lastActiveMap.get(id) ?? null;
-      const activity = studentActivityMap.get(id) || { practices: 0, correct: 0, quizzes: 0 };
-      const accuracy =
-        activity.practices > 0 ? Math.round((activity.correct / activity.practices) * 100) : null;
+    return success(
+      studentIds.map((id) => {
+        const profile = profileMap.get(id);
+        const lastActive = lastActiveMap.get(id) ?? null;
+        const activity = studentActivityMap.get(id) || { practices: 0, correct: 0, quizzes: 0 };
+        const accuracy =
+          activity.practices > 0 ? Math.round((activity.correct / activity.practices) * 100) : null;
 
-      let status: 'active' | 'recent' | 'check_in';
-      if (!lastActive) {
-        status = 'check_in';
-      } else {
-        const lastDate = new Date(lastActive);
-        const diffDays = (Date.now() - lastDate.getTime()) / (24 * 60 * 60 * 1000);
-        if (diffDays < 1) status = 'active';
-        else if (diffDays < 7) status = 'recent';
-        else status = 'check_in';
-      }
+        let status: 'active' | 'recent' | 'check_in';
+        if (!lastActive) {
+          status = 'check_in';
+        } else {
+          const lastDate = new Date(lastActive);
+          const diffDays = (Date.now() - lastDate.getTime()) / (24 * 60 * 60 * 1000);
+          if (diffDays < 1) status = 'active';
+          else if (diffDays < 7) status = 'recent';
+          else status = 'check_in';
+        }
 
-      return {
-        id,
-        name: profile?.full_name ?? profile?.email.split('@')[0] ?? 'Unknown',
-        email: profile?.email ?? '',
-        lastActive,
-        practices7d: activity.practices,
-        accuracy7d: accuracy,
-        quizzes7d: activity.quizzes,
-        status,
-      };
-    });
+        return {
+          id,
+          name: profile?.full_name ?? profile?.email.split('@')[0] ?? 'Unknown',
+          email: profile?.email ?? '',
+          lastActive,
+          practices7d: activity.practices,
+          accuracy7d: accuracy,
+          quizzes7d: activity.quizzes,
+          status,
+        };
+      }),
+    );
   }
 }
 export const activityService = wrapService(new ActivityService(createClient), 'activity.service');

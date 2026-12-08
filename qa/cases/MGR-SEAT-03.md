@@ -83,7 +83,7 @@ bun scripts/qa-tenant.ts MGR-SEAT-03 --fresh
 
 - `/manage/seats` ma nagłówek „Licencje miejsc” i dwie karty: „Pule miejsc” (kolumny
   „Plan / Wykupione / Przydzielone / Dostępne”) oraz „Przydziały” (kolumny
-  „Członek / Plan / Tokeny dzisiaj / Tokeny w tym miesiącu / Limit planu /
+  „Członek / Plan / Tokeny w tym okresie rozliczeniowym / Limit planu /
   Przydzielone od / Akcje”). W toolbarze jest przycisk „Przydziel miejsce”; przycisku
   „Kup miejsca” wtedy nie było (PR3 go przywrócił na kartach licencji, a PR4 zastępuje go
   „Zmień liczbę miejsc” na kupionej licencji).
@@ -100,7 +100,8 @@ bun scripts/qa-tenant.ts MGR-SEAT-03 --fresh
   osobisty), a limity wracają do wartości planu bazowego; wcześniej (z przydziałem `max`)
   zwracał `max` z limitami Max (np. `max_flashcards: 25000`). Od #1511 miejsce nie jest
   przecinane z pułapem organizacji (D38): przydział `ai_max` podnosi wyłącznie
-  `max_ai_tokens_per_day` (1 000 000), a po zwolnieniu budżet AI wraca do planu osobistego.
+  `max_ai_tokens_per_month` (30 000 000, w oknach 5 godzin i tygodnia odpowiednio 5% i 30%),
+  a po zwolnieniu budżet AI wraca do planu osobistego.
 
 ## Observed 2026-11-20 (2b-3) — the roster is now declared
 

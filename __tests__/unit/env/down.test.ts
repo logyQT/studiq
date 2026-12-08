@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   createHarness,
@@ -20,6 +22,10 @@ const stateModule = await loadEnvModule<{
   identityKey(root: string, branch: string, stack: string): string;
 }>('lib/state.ts');
 const repoModule = await loadEnvModule<{ currentBranchRef(): string }>('lib/repo.ts');
+const locksModule = await loadEnvModule<{
+  worktreeKey(root?: string): string;
+  processStartTime(pid: number): string | null;
+}>('lib/locks.ts');
 
 const harnesses: Harness[] = [];
 
@@ -198,5 +204,30 @@ describe('env:down stack selection', () => {
     expect(result.status).toBe(4);
     expect(result.stderr).toContain('stack stop failed');
     expect(result.stderr).not.toContain('Released the app-port lease.');
+  });
+});
+
+describe('env:down and a live build', () => {
+  it('answers while a build holds the worktree mutex', async () => {
+    const harness = newHarness();
+    harness.setStatusFixture(stoppedStackFixture());
+    const mutex = join(
+      harness.registryDir,
+      'build-slots',
+      'worktrees',
+      locksModule.worktreeKey(REPO_ROOT),
+    );
+    mkdirSync(mutex, { recursive: true, mode: 0o700 });
+    writeFileSync(join(mutex, 'pid'), `${process.pid}\n`);
+    writeFileSync(join(mutex, 'start'), `${locksModule.processStartTime(process.pid)}\n`);
+    writeFileSync(join(mutex, 'token'), 'live-build\n');
+    writeFileSync(join(mutex, 'worktree'), `${REPO_ROOT}\n`);
+
+    const result = await harness.run(['down']);
+
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('Released the app-port lease');
+    // `down` never takes the build's mutex, so the record is untouched.
+    expect(readFileSync(join(mutex, 'token'), 'utf8').trim()).toBe('live-build');
   });
 });

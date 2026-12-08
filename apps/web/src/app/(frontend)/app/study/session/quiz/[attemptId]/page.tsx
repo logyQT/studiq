@@ -1,14 +1,12 @@
 'use client';
 
-import { Button } from '@studiq/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft } from 'lucide-react';
-import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { QuizQuestionView } from '@/components/quiz/quiz-question-view';
+import { BackLink } from '@/components/shared/back-link';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { HeldNotice } from '@/components/shared/held-notice';
 import { useQuizDraftAutosave } from '@/hooks/use-quiz-draft-autosave';
@@ -135,11 +133,7 @@ export default function QuizTakingPage() {
     <div className="mx-auto flex max-w-3xl flex-col gap-6">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">{t('title')}</h2>
-        <Button variant="outline" size="sm" asChild>
-          <Link href="/app/study/quiz">
-            <ArrowLeft data-icon="inline-start" /> {t('back')}
-          </Link>
-        </Button>
+        <BackLink href="/app/study/quiz" variant="outline" label={t('back')} />
       </div>
       <HeldNotice heldCount={attempt.heldCount ?? 0} heldUntil={attempt.heldUntil ?? null} />
       {currentQuestion && (
@@ -162,8 +156,6 @@ export default function QuizTakingPage() {
             typeLabel: isQuestionTypeKey(currentQuestion.type)
               ? t(QUESTION_TYPE_KEYS[currentQuestion.type])
               : currentQuestion.type.replace('_', ' '),
-            previous: t('previous'),
-            next: t('next'),
             submit: t('submit'),
             submitting: t('submitting'),
             answerPlaceholder: t('answer_placeholder'),

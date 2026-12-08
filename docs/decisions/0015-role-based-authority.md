@@ -413,7 +413,7 @@ null references groups(id)` + `target_group_role text null` (pair CHECK — an
 ### 5.1 Entitlement catalog
 
 ```
-ai.chat            personal-portable, quota max_ai_tokens_per_day
+ai.chat            personal-portable, quota max_ai_tokens_per_month
 quiz.templates     personal-portable
 stats.insights     personal-portable
 documents          absent in v1 (re-enters with its surface, D22)
@@ -634,10 +634,12 @@ personal)`; `-1` short-circuits). A seat is an upgrade, not a cap.
 >   can only carry a personal key. `catalog-invariants` now asserts
 >   `seatEligible ⇒ scope: 'personal'` across `ENTITLEMENTS`.
 > - **A partial licence is silent.** A licence plan carries one quota row
->   (`max_ai_tokens_per_day`), so `composeLimits` reads the seat's value without
->   the "plan is missing a limit" warning (F6). The warning keeps its meaning for
->   the org and personal layers, which claim to be full plans. Do not paper over
->   it with fourteen `0` rows: a missing `plan_limits` row is already `0`.
+>   (`max_ai_tokens_per_month`), so `composeLimits` reads the seat's value without
+>   the "plan is missing a limit" warning (F6). The warning fires for the org and
+>   personal layers when the plan claims the quota through an entitlement; a key
+>   no entitlement maps to, and a plan with no entitlement rows, still warn. Do
+>   not paper over it with fourteen `0` rows: a missing `plan_limits` row is
+>   already `0`.
 > - **The sales channel is the gate.** The three AI tiers are `public` plans
 >   with `sales_channels = {seat_pool}`; `listActive`/`getByKey` filter to
 >   `individual` and `listLicencePlans` filters to `seat_pool`. `public` is an
@@ -649,7 +651,7 @@ personal)`; `-1` short-circuits). A seat is an upgrade, not a cap.
 
 ### 5.5 Personal plans
 
-- Outside an org: personal entitlements + personal limits.
+- Outside an active org: personal entitlements + personal limits.
 - Inside an org: personal plans are additive for `personalPortable` keys only
   (the #971 intent). They never add org-scoped entitlements or org capacity.
 - Managers hold no personal plan (ADR-0007): a manager is an organization
@@ -669,6 +671,11 @@ personal)`; `-1` short-circuits). A seat is an upgrade, not a cap.
 > scope and `org.billing.manage`, never on the caller's persona: seated → seat
 > plan; else in a verified org with `org.billing.manage` → the org plan; else
 > the personal plan.
+
+> **2026-12-06 (#1711, ADR-0019 §3).** "Outside an org" above reads **"outside an
+> active org"**. A personal plan never pays for an org row and still applies
+> inside an org only through `personalPortable`. A manager holds no personal
+> plan, so the personal scope is not offered to one.
 
 ### 5.6 Overrides and flags
 
@@ -757,7 +764,7 @@ user-scope keys; #233 Q1 still holds for `scope: 'org'`.
 
 ```
 resolvePermissions(ctx):
-  if (!org) return PERSONAL_PERMISSION_KEYS  // each at `own`; the persona is never read
+  if (!activeOrg) return PERSONAL_PERMISSION_KEYS  // each at `own`; the persona is never read
   perms = org_role_permissions(role)         // key -> scope
   group = group_members(ctx.userId)          // group -> role (teacher/member)
   return { perms, group }
@@ -783,10 +790,22 @@ content key is added without being classified.
 > authority path never does. Inside an org nothing changes: the stored role row
 > is the whole answer, and a key without one is denied.
 
+> **2026-12-06 (#1711, ADR-0019 §3).** The `if (!org)` branch above reads
+> **"no active org"**, not "no membership". A chosen personal scope is a
+> legitimate active scope for a member, not a transient wait before the first
+> organization. A caller with memberships and no active org resolves
+> `PERSONAL_PERMISSION_KEYS` at `own`; the role row is consulted only for the
+> active, verified org. `resolveScope` is unchanged: it already answers this, and
+> it must not be widened, because widening it would widen authority.
+
 A permission check is `(key, resource?)`:
 
 - no row → deny
-- scope `own` → `resource.created_by = caller`
+- scope `own` → the row is the caller's **and** in the active scope: with no
+  active org a NULL-org row (`organization_id IS NULL`), inside an org a row of
+  that org. The conjunct ships with #1711, so a personal read and write stay
+  inside the creator's own NULL-org rows and an org row is never reached from the
+  personal scope (#1710's cross-scope write).
 - scope `group` → caller is a `teacher` of the group (or `created_by` for
   groups) and the resource belongs to the group
 - scope `organization` → caller's role has the key and the resource belongs to
@@ -868,6 +887,10 @@ active org's permissions; the API remains the boundary.**
   share link stays governed by its own token/visibility rules.
 - Not-found vs forbidden: use 403 for "member but lacks permission in this org"
   and 404 for "not a member / not in this org" so tenant existence is not leaked.
+- The boundary makes `ctx.activeOrgId` and every freshly written cookie canonical
+  lowercase. A comparison with an operand the boundary cannot normalise (a URL
+  path segment) uses `sameOrgId`; an exact comparison between two canonical
+  operands needs no helper.
 
 Concrete case: a `student` persona who is Admin in org B sees the admin links
 **while org B is active**; the same links are dead (and the API denies) while
@@ -1052,6 +1075,20 @@ org A is active. Persona is irrelevant — the active org's role is the switch.
 > and not 200)" for a bookmarked admin URL is read as its data read: the route
 > is auth-only and answers `200` with the page, the roster read answers the D25
 > empty deny shape, and the writes answer `403`.
+
+> **2026-12-06 (#1711, ADR-0019 §3).** The active scope is one of `org`,
+> `personal` or `unset`, and a member may select the personal one. It is a
+> positive, server-visible value (`active_scope=personal` beside a cleared
+> `active_org_id`), never "the cookie is absent". `unset` is the first-run state
+> in which the first-org auto-selection may run. A chosen personal scope is
+> resolved by the shell, not treated as pending: `areaGateState` and
+> `resolveLandingArea` must not hold a skeleton for it, and the auto-selection
+> must never override an explicit personal choice. Content query keys follow the
+> same rule as the authority keys: a scope-wide list carries the active org (or
+> the literal `personal`) in its key, and an aggregate that cannot be partitioned
+> is invalidated on every switch without a refetch. `active_scope` is a hint to
+> the two `/me/orgs` handlers only; `withAuth` still derives `activeOrgId` from
+> the membership proof, so no cookie widens a tenant.
 
 ---
 
@@ -1758,7 +1795,7 @@ interpretation.
 > `personalPortable`: the personal layer does not carry them into an
 > organization, so removing them would strip flashcards and quizzes from every
 > org member and would need a resolver change. No organization plan carries
-> `max_ai_tokens_per_day`; a missing row is 0.
+> `max_ai_tokens_per_month`; a missing row is 0.
 >
 > The interim for features is the personal plan: a member on `plus`/`pro`/`max`
 > keeps `ai.chat`, `quiz.templates` and `stats.insights` inside an organization
@@ -1787,7 +1824,7 @@ interpretation.
 > the matrix in `20261127090000_org_team_tier.sql` owns all eight plans and pins each
 > tier's entitlement set and every limit (the four organization sets are cumulative).
 > No organization plan carries `ai.chat` or
-> `max_ai_tokens_per_day`: organization AI is still #1511. Seats stay frozen at
+> `max_ai_tokens_per_month`: organization AI is still #1511. Seats stay frozen at
 > the UI, and a seat pool still references a `scope='personal'` plan only — an
 > organization tier is never a pool.
 

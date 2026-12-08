@@ -11,6 +11,15 @@
 | Frontend + API  | Vercel           |
 | Database + Auth | Supabase (cloud) |
 
+### Which pushes create a deployment
+
+Only a push to `main` (the production branch) creates a deployment.
+`git.deploymentEnabled` in [`apps/web/vercel.json`](../apps/web/vercel.json) sets every other branch to `false`, so a feature branch push and a Dependabot push create no deployment. Vercel reads the option only while the Preview environment tracks branches; the current setting is `All unassigned git branches`, so it applies.
+
+The limit is the reason. The Hobby plan allows 100 deployments per account per day. A build that the Ignored Build Step cancels still counts as a deployment, so the ignored build step alone cannot hold the account under the limit: this repo reached more than 100 deployments in one day from agent branch pushes alone.
+
+To get a preview on demand, run `vercel deploy` from `apps/web`. The CLI does not read `git.deploymentEnabled`, and the deployment counts toward the same daily limit.
+
 ## Environment Variables
 
 The following variables must be configured in production:
@@ -44,8 +53,11 @@ LLM_MODEL_NAME=gpt-4o-mini
 # Exports to OTEL_EXPORTER_OTLP_ENDPOINT. The SDK default is
 # http://localhost:4318; the local env tool sets http://localhost:7318, which
 # is where docker-compose.yml publishes the machine-wide collector.
+# A managed backend also needs OTEL_EXPORTER_OTLP_HEADERS (for example
+# `Authorization=Basic <base64>`); keep it in the secret store, never here.
 # Leave OTEL_SDK_DISABLED unset to keep telemetry on; set it to "true" to disable.
 # OTEL_EXPORTER_OTLP_ENDPOINT=https://otlp.example.com:4318
+# OTEL_EXPORTER_OTLP_HEADERS=Authorization=Basic <base64>
 # OTEL_SDK_DISABLED=true
 ```
 
@@ -55,15 +67,20 @@ LLM_MODEL_NAME=gpt-4o-mini
 e2e also runs with `NODE_ENV=production`. Production is the default when
 `APP_ENV` is unset; every non-production environment must set it explicitly.
 
-| `APP_ENV`                     | `PAYMENT_DRIVER`    | Result                                                                     |
-| ----------------------------- | ------------------- | -------------------------------------------------------------------------- |
-| unset → `production`          | unset → `stripe`    | boot error if the Stripe config is missing                                 |
-| `production`                  | `stripe`            | only a live `sk_live_` / `rk_live_` key; `https://` non-localhost site URL |
-| `production`                  | `mock`              | **boot error, no override**                                                |
-| `production`                  | `stripe` + test key | **boot error** (`sk_test_` / `rk_test_` refused)                           |
-| `development` / `test` / `qa` | unset → `mock`      | no Stripe configuration needed                                             |
-| `development` / `test` / `qa` | `stripe` + test key | allowed                                                                    |
-| `development` / `test` / `qa` | `stripe` + live key | error unless `STRIPE_ALLOW_LIVE=1` (deliberate live smoke test)            |
+| `APP_ENV`                                 | `PAYMENT_DRIVER`    | Result                                                                     |
+| ----------------------------------------- | ------------------- | -------------------------------------------------------------------------- |
+| unset → `production`                      | unset → `stripe`    | boot error if the Stripe config is missing                                 |
+| `production`                              | `stripe`            | only a live `sk_live_` / `rk_live_` key; `https://` non-localhost site URL |
+| `production`                              | `mock`              | **boot error, no override**                                                |
+| `production`                              | `stripe` + test key | **boot error** (`sk_test_` / `rk_test_` refused)                           |
+| `development` / `test` / `qa` / `staging` | unset → `mock`      | no Stripe configuration needed                                             |
+| `development` / `test` / `qa` / `staging` | `stripe` + test key | allowed                                                                    |
+| `development` / `test` / `qa` / `staging` | `stripe` + live key | error unless `STRIPE_ALLOW_LIVE=1` (deliberate live smoke test)            |
+
+`APP_ENV=staging` is invite/seed only: public self-registration returns `403`
+and the register page shows a closed banner. `DISABLE_REGISTRATION=1` closes
+public registration in any posture, including production; invite links keep
+working in both cases.
 
 Production requires **all** of the following **before this release is
 deployed**: the server refuses to start otherwise (hard cutover, no mock
@@ -109,7 +126,7 @@ constructed lazily on the first request, not at module import.
 ```bash
 # --check reads subscription_plans; it makes no Stripe calls and no writes.
 bun scripts/stripe-bootstrap.ts --check
-# Test-mode run (APP_ENV must be development/test/qa):
+# Test-mode run (APP_ENV must be development/test/qa/staging):
 APP_ENV=development bun scripts/stripe-bootstrap.ts
 # After ANY catalog price change, re-run the test-mode write (not just
 # --check): stripe_prices must rotate to the new amount or Stripe checkout
@@ -122,7 +139,12 @@ bun scripts/stripe-bootstrap.ts --live
 The script accepts secret (`sk_`) and restricted (`rk_`) keys, derives live vs
 test from the prefix, and ties the mode to the posture: production only runs a
 live bootstrap (`--live`, `APP_ENV=production`, `https://` non-localhost site
-URL), and development/test/QA only run a test-mode bootstrap. It never deletes a
+URL), and development/test/QA/staging only run a test-mode bootstrap.
+
+Adding or changing inventory (a plan, a price, a seat tier) follows the same
+bootstrap: see
+[stripe-inventory-runbook.md](plans/stripe-inventory-runbook.md) for the order,
+the automation options and the per-change checklist. It never deletes a
 Stripe Price (it rotates the lookup key) and writes the `stripe_prices` rows.
 Price ids live in the database, never in git. Never run `--live` from a
 developer machine; the production operator runs it in the production secret
@@ -636,13 +658,39 @@ bootstraps the pool manually — see
 
 ## Observability
 
-The app exports OTLP (traces + metrics + logs) from `apps/web/src/instrumentation.ts`
-to `OTEL_EXPORTER_OTLP_ENDPOINT` (SDK default `http://localhost:4318`; the local
-env tool sets `http://localhost:7318`). The local
-Collector/Tempo/Loki/Prometheus/Grafana stack in `docker-compose.yml` is for
-development only — in production point the endpoint at your own collector or a
-managed backend (e.g. Grafana Cloud), or leave it unset and telemetry is simply
-dropped harmlessly. See [observability-debugging.md](./observability-debugging.md).
+One setup ships telemetry in every environment. `apps/web/src/lib/telemetry.ts`
+is the only registration path; `apps/web/src/instrumentation.ts` calls it after
+the boot checks. The destination is configuration, not a code path.
+
+| Variable                      | Purpose                                                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/HTTP base URL. The SDK appends `/v1/traces`, `/v1/logs` and `/v1/metrics`.                                     |
+| `OTEL_EXPORTER_OTLP_HEADERS`  | Authorisation header for a managed backend, for example `Authorization=Basic <base64>`. Set it in the secret store. |
+| `OTEL_SERVICE_NAME`           | `service.name`. Defaults to `studiq`; the local env tool sets `studiq-<branch>`.                                    |
+| `OTEL_SDK_DISABLED`           | `true` turns telemetry off.                                                                                         |
+| `APP_ENV`                     | `deployment.environment.name`. Production is the default.                                                           |
+
+Staging and production point the two OTLP variables at Grafana Cloud. The
+machine-wide Collector stack in `docker-compose.yml` is for development only,
+and an unset endpoint sends to the SDK default `http://localhost:4318` (the env
+tool sets `http://localhost:7318`).
+
+The transport depends on the runtime:
+
+- **Long-lived server (local, container, VM):** batch processors export traces
+  and logs on their timer, and a periodic metric reader exports app metrics
+  every 15 s. Node auto-instrumentation adds DB and HTTP client spans.
+- **Vercel serverless:** the platform instruments inbound HTTP, and the code
+  keeps only fetch spans. Traces and logs flush inside each invocation through
+  `waitUntil`, because a frozen instance never runs a batch timer. The app
+  registers **no meter provider**: per-instance counters reset on every cold
+  start, so app metrics are not correct there.
+
+The last point is deliberate. Do not enable the periodic metric reader on
+Vercel to complete the setup. Platform metrics and synthetic checks are
+separate work. See
+[observability-debugging.md](./observability-debugging.md#staging-and-production)
+and [ADR-0018](./decisions/0018-canonical-telemetry.md).
 
 ## Build and Deploy
 
