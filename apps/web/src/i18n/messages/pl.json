@@ -3301,7 +3301,12 @@
     "description_placeholder": "Opcjonalny opis",
     "renamed": "Zmieniono nazwę quizu",
     "description_saved": "Zaktualizowano opis",
-    "update_failed": "Nie udało się zaktualizować quizu"
+    "update_failed": "Nie udało się zaktualizować quizu",
+    "assignment": "Utwórz kartkówkę",
+    "delete_title": "Usunąć quiz?",
+    "delete_desc": "Usunąć quiz {name}? Tej operacji nie można cofnąć.",
+    "deleted": "Usunięto quiz",
+    "delete_failed": "Nie udało się usunąć quizu"
   },
   "QuizDuplicate": {
     "action": "Duplikuj",

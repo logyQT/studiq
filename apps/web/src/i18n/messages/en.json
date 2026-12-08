@@ -3278,7 +3278,12 @@
     "description_placeholder": "Optional description",
     "renamed": "Quiz renamed",
     "description_saved": "Description updated",
-    "update_failed": "Could not update the quiz"
+    "update_failed": "Could not update the quiz",
+    "assignment": "Create assignment",
+    "delete_title": "Delete quiz?",
+    "delete_desc": "Delete {name}? This cannot be undone.",
+    "deleted": "Quiz deleted",
+    "delete_failed": "Could not delete the quiz"
   },
   "QuizDuplicate": {
     "action": "Duplicate",

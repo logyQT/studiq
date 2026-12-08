@@ -28,7 +28,7 @@ import {
   useSidebar,
 } from '@studiq/ui';
 import { GripVertical, Plus, ScrollText, Trash2 } from 'lucide-react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -218,6 +218,7 @@ function EmptyQuizDropzone({ label, description }: { label: string; description:
 export function EditQuizClient() {
   const t = useTranslations('EduQuizEditPage');
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
@@ -461,10 +462,12 @@ export function EditQuizClient() {
             <QuizActionMenu
               quiz={{ id, name, description }}
               unsaved={hasUnsavedChanges}
+              canDelete={canTemplates}
               onUpdated={(change) => {
                 if (change.name !== undefined) setName(change.name);
                 if (change.description !== undefined) setDescription(change.description);
               }}
+              onDeleted={() => router.push('/edu/quizzes')}
             />
           </div>
 

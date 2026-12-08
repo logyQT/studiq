@@ -114,10 +114,12 @@ export function QuizzesClient() {
               {/* Outside the anchor on purpose: a button inside a link is not
                   conforming HTML, and the anchor's default action would take the
                   click (#1690). `top-4` centres the 32px trigger on the title
-                  line, which starts at the card's `py-6`, and `right-6` matches
-                  the header's `px-6`. */}
-              <div className="absolute right-6 top-4 z-10">
-                <QuizActionMenu quiz={quiz} />
+                  line, which starts at the card's `py-6`, and `right-3` matches
+                  the deck, topic and bank card triggers: their `p-5` panel with
+                  the hover wrapper's `-mr-2` puts the trigger 12px from the
+                  card's right edge. */}
+              <div className="absolute right-3 top-4 z-10">
+                <QuizActionMenu quiz={quiz} canDelete={canTemplates} />
               </div>
             </Card>
           ))}
