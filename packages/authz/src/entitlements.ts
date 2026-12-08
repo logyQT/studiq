@@ -134,6 +134,8 @@ export interface ResolvedEntitlements {
   entitlements: EntitlementKey[];
   /** Effective limits keyed by limit key; a missing `plan_limits` row is `0`. */
   limits: Record<string, number>;
+  /** The layer that gave each limit; absent where no layer has the key. */
+  limitSources: Partial<Record<LimitKey, PlanSource['origin']>>;
   /** Where each layer came from, for `/me/plan` and debugging. */
   sources: {
     org: PlanSource | null;

@@ -120,6 +120,11 @@ const QUOTA_LIMIT_KEYS: ReadonlySet<LimitKey> = new Set(
  * `entitlement_flags`) — and never fans out per limit key. The result is
  * ordered by `ENTITLEMENT_KEYS`.
  */
+/** `-1` is unlimited, so it is the largest value. */
+function rank(value: number): number {
+  return value === -1 ? Number.POSITIVE_INFINITY : value;
+}
+
 export class EntitlementResolver {
   /**
    * Per-request memo, keyed on the `RequestContext` object. `withAuth` builds
@@ -293,7 +298,7 @@ export class EntitlementResolver {
     if (personalApplies && !personalPlanKey && ctx.accountType !== AccountType.MANAGER) {
       warn('entitlement.resolver: profile has no personal plan', { userId: ctx.userId });
     }
-    const limits = this.composeLimits({
+    const { limits, limitSources } = this.composeLimits({
       inOrg,
       orgPlanKey,
       seatPlanKey: inOrg && ctx.orgRoleId ? seatPlanKey : null,
@@ -402,6 +407,7 @@ export class EntitlementResolver {
     return {
       entitlements,
       limits,
+      limitSources,
       sources,
       plan: { primary, sources: planSources },
     };
@@ -437,11 +443,12 @@ export class EntitlementResolver {
     personalPlanKey: string | null;
     limitsByPlan: Map<string, Map<LimitKey, number>>;
     claimedLimitsByPlan: Map<string, Set<LimitKey>>;
-  }): Record<string, number> {
+  }): Pick<ResolvedEntitlements, 'limits' | 'limitSources'> {
     const { inOrg, orgPlanKey, seatPlanKey, personalPlanKey, limitsByPlan, claimedLimitsByPlan } =
       input;
 
     const limits: Record<string, number> = {};
+    const limitSources: ResolvedEntitlements['limitSources'] = {};
     for (const limitKey of LIMIT_KEYS) {
       if (LIMITS[limitKey].scope === 'org') {
         // Org-scope capacity belongs to the verified org's plan only — never a
@@ -450,6 +457,7 @@ export class EntitlementResolver {
           inOrg && orgPlanKey
             ? this.planLimitValue(limitsByPlan, claimedLimitsByPlan, orgPlanKey, limitKey)
             : 0;
+        if (inOrg && orgPlanKey) limitSources[limitKey] = 'org';
         continue;
       }
 
@@ -457,18 +465,26 @@ export class EntitlementResolver {
       // that applies: outside an org the org/seat plans are already nulled
       // above, so only the personal plan can be a candidate. `-1`
       // short-circuits the max.
-      const candidates = [orgPlanKey, personalPlanKey]
-        .filter((key): key is string => key != null)
-        .map((key) => this.planLimitValue(limitsByPlan, claimedLimitsByPlan, key, limitKey));
+      const candidates: Array<{ origin: 'seat' | 'org' | 'personal'; value: number }> = [];
       // A seat sells the keys it carries; a missing row is 0, not a faulty
       // plan. A licence plan is a partial plan by design (one quota row), so
       // the "missing limit" warning would fire on every seated resolution.
       const seatValue = seatPlanKey ? limitsByPlan.get(seatPlanKey)?.get(limitKey) : undefined;
-      if (seatValue !== undefined) candidates.push(seatValue);
-      limits[limitKey] =
-        candidates.length === 0 ? 0 : candidates.includes(-1) ? -1 : Math.max(...candidates);
+      if (seatValue !== undefined) candidates.push({ origin: 'seat', value: seatValue });
+      for (const [origin, planKey] of [
+        ['org', orgPlanKey],
+        ['personal', personalPlanKey],
+      ] as const) {
+        if (planKey == null) continue;
+        const value = this.planLimitValue(limitsByPlan, claimedLimitsByPlan, planKey, limitKey);
+        candidates.push({ origin, value });
+      }
+      // The first of equal values names the source: seat, then org, then personal.
+      const best = candidates.toSorted((x, y) => rank(y.value) - rank(x.value))[0];
+      limits[limitKey] = best?.value ?? 0;
+      if (best) limitSources[limitKey] = best.origin;
     }
-    return limits;
+    return { limits, limitSources };
   }
 
   /**

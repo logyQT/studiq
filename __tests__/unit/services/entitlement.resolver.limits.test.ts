@@ -95,8 +95,10 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
       planLimits: { free: PERSONAL_LIMITS },
     });
 
-    const { limits } = await resolver.resolveEntitlements(baseCtx);
+    const { limits, limitSources } = await resolver.resolveEntitlements(baseCtx);
 
+    expect(limitSources.max_flashcards).toBe('personal');
+    expect(limitSources.max_groups).toBeUndefined();
     expect(limits.max_flashcards).toBe(100);
     expect(limits.max_ai_tokens_per_month).toBe(0);
     expect(limits.max_students).toBe(0);
@@ -136,8 +138,13 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
       },
     });
 
-    const { limits, sources } = await resolver.resolveEntitlements(memberCtx());
+    const { limits, limitSources, sources } = await resolver.resolveEntitlements(memberCtx());
 
+    expect(limitSources).toMatchObject({
+      max_flashcards: 'org',
+      max_ai_tokens_per_month: 'personal',
+      max_students: 'org',
+    });
     // max(hub 2000, seat 100, personal 1000) = 2000.
     expect(limits.max_flashcards).toBe(2000);
     // max(hub 0, seat 0, personal 100000) = 100000 — the seat's 0 never wins.

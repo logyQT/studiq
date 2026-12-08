@@ -1,3 +1,5 @@
+import { shareGroupIds } from '@studiq/server/lib/share-groups';
+import { countOwned } from '@studiq/server/lib/usage-counters';
 import type { RequestContext } from '@studiq/authz';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
@@ -51,16 +53,12 @@ export class QuestionBankService {
     data: CreateQuestionBankInput,
     ctx: RequestContext,
   ): Promise<ServiceResult<unknown>> {
+    const shared = await shareGroupIds(ctx, data);
+    if (isFailure(shared)) return shared;
+    const groupIds = shared.data;
+
     const supabase = await this.clientFactory();
-
-    const groupIds = data.visibility === 'group' ? [...new Set(data.groupIds ?? [])] : [];
-    if (groupIds.length > 0) {
-      const shareCheck = await groupService.canShareContentToGroups(ctx, groupIds, ctx.activeOrgId);
-      if (isFailure(shareCheck)) return failure(shareCheck.error);
-      if (!shareCheck.data) return failure('FORBIDDEN');
-    }
-
-    const bankCount = await this.countOwned(supabase, ctx);
+    const bankCount = await countOwned(supabase, ctx, 'question_banks');
     await limitsResolver.checkLimit(ctx, 'max_question_banks', bankCount);
 
     const { data: bank, error } = await supabase
@@ -335,7 +333,7 @@ export class QuestionBankService {
   ): Promise<ServiceResult<unknown>> {
     const supabase = await this.clientFactory();
 
-    const bankCount = await this.countOwned(supabase, ctx);
+    const bankCount = await countOwned(supabase, ctx, 'question_banks');
     await limitsResolver.checkLimit(ctx, 'max_question_banks', bankCount, data.banks.length);
 
     const banks = data.banks.map((b) => ({
@@ -452,26 +450,6 @@ export class QuestionBankService {
     if (error || !existing) return failure('NOT_FOUND');
     await check(ctx, permission, existing);
     return success(existing);
-  }
-
-  /**
-   * Count the caller's banks for the limit check (#233): inside an org the count
-   * is scoped to content owned by the caller **in that org**, so personal-space
-   * banks never consume the org plan's capacity.
-   */
-  private async countOwned(
-    supabase: SupabaseClient<Database>,
-    ctx: RequestContext,
-  ): Promise<number> {
-    let query = supabase
-      .from('question_banks')
-      .select('*', { count: 'exact', head: true })
-      .eq('created_by', ctx.userId);
-
-    if (ctx.activeOrgId) query = query.eq('organization_id', ctx.activeOrgId);
-
-    const { count } = await query;
-    return count ?? 0;
   }
 }
 export const questionBankService = wrapService(
