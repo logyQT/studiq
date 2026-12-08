@@ -254,6 +254,9 @@ const MENU = 'apps/web/src/components/quizzes/quiz-action-menu.tsx';
 
 const read = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 
+const tokens = (className: string | undefined): string[] =>
+  (className ?? '').split(/\s+/).filter(Boolean);
+
 describe.each([LIST, BUILDER])('%s', (file) => {
   it('renders the shared quiz action menu, not the old standalone duplicate control', () => {
     const text = read(file);
@@ -261,6 +264,38 @@ describe.each([LIST, BUILDER])('%s', (file) => {
     expect(text).toContain('<QuizActionMenu');
     expect(text).not.toContain('DuplicateQuizButton');
     expect(text).not.toContain('DropdownMenu');
+  });
+});
+
+/**
+ * The trigger belongs to the card, not to the row below it: every grid card in
+ * the app puts its three-dot menu in the card's top-right corner, on the title
+ * line. The list renders through React Query hooks, so the claim is pinned in
+ * the source: the menu sits inside `<Card>` and outside `<Link>`, its wrapper is
+ * anchored to the top-right, and the title keeps a right inset so the two cannot
+ * overlap at a narrow width.
+ */
+describe('quiz list card trigger placement', () => {
+  const card = (read(LIST).match(/<Card\b[\s\S]*?<\/Card>/) ?? [''])[0];
+  const link = (card.match(/<Link\b[\s\S]*?<\/Link>/) ?? [''])[0];
+  const wrapper = tokens(card.match(/<div\b[^>]*className="([^"]*)">\s*<QuizActionMenu/)?.[1]);
+  const title = tokens(card.match(/<CardTitle\b[^>]*className="([^"]*)"/)?.[1]);
+
+  it('renders the menu inside the card and outside the link', () => {
+    expect(card).toContain('<QuizActionMenu');
+    expect(card.indexOf('<QuizActionMenu')).toBeGreaterThan(card.lastIndexOf('</Link>'));
+    expect(link).not.toContain('<QuizActionMenu');
+  });
+
+  it('anchors the trigger to the card top-right corner', () => {
+    expect(wrapper).toContain('absolute');
+    expect(wrapper.some((token) => token.startsWith('top-'))).toBe(true);
+    expect(wrapper.some((token) => token.startsWith('right-'))).toBe(true);
+    expect(wrapper.some((token) => /^(bottom|left)-/.test(token))).toBe(false);
+  });
+
+  it('keeps a right inset on the title so the title line stays clear', () => {
+    expect(title.some((token) => /^pr-/.test(token))).toBe(true);
   });
 });
 

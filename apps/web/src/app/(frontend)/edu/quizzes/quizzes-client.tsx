@@ -87,31 +87,39 @@ export function QuizzesClient() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {quizzes.map((quiz) => (
-            <div key={quiz.id} className="flex flex-col gap-2">
+            <Card
+              key={quiz.id}
+              className="relative flex-1 hover:bg-accent/50 transition-colors cursor-pointer"
+            >
               <Link href={`/edu/quizzes/${quiz.id}`} className="flex flex-1 flex-col">
-                <Card className="flex-1 hover:bg-accent/50 transition-colors cursor-pointer">
-                  <CardHeader>
-                    <CardTitle className="text-base">{quiz.name}</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    {quiz.description && (
-                      <p className="text-sm text-muted-foreground line-clamp-2 mb-2">
-                        {quiz.description}
-                      </p>
-                    )}
-                    <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                      <span>{t('questions', { count: quiz.quiz_questions[0]?.count ?? 0 })}</span>
-                      <span>
-                        {t('last_updated', { date: formatDateTime(quiz.created_at, locale) })}
-                      </span>
-                    </div>
-                  </CardContent>
-                </Card>
+                <CardHeader>
+                  {/* The trigger takes the card's top-right corner, so the title
+                      keeps that corner clear at every width. */}
+                  <CardTitle className="text-base pr-10">{quiz.name}</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {quiz.description && (
+                    <p className="text-sm text-muted-foreground line-clamp-2 mb-2">
+                      {quiz.description}
+                    </p>
+                  )}
+                  <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                    <span>{t('questions', { count: quiz.quiz_questions[0]?.count ?? 0 })}</span>
+                    <span>
+                      {t('last_updated', { date: formatDateTime(quiz.created_at, locale) })}
+                    </span>
+                  </div>
+                </CardContent>
               </Link>
-              <div className="flex justify-end">
+              {/* Outside the anchor on purpose: a button inside a link is not
+                  conforming HTML, and the anchor's default action would take the
+                  click (#1690). `top-4` centres the 32px trigger on the title
+                  line, which starts at the card's `py-6`, and `right-6` matches
+                  the header's `px-6`. */}
+              <div className="absolute right-6 top-4 z-10">
                 <QuizActionMenu quiz={quiz} />
               </div>
-            </div>
+            </Card>
           ))}
         </div>
       )}
