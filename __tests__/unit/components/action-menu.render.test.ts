@@ -13,11 +13,12 @@ import type * as React from 'react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
-import { Eye } from 'lucide-react';
+import { ArrowDownToLine, Eye } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ActionMenu,
   ActionMenuItem,
+  actionMenuTrigger,
   type ActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
 import en from '@/i18n/messages/en.json';
@@ -174,5 +175,27 @@ describe('action menu render', () => {
 
     expect(markup).toContain('>Open<');
     expect(markup).not.toContain(`>${en.Common.common_manage}<`);
+  });
+});
+
+describe('labelled action menu trigger', () => {
+  it('renders the kit chrome with the caller’s words as its name', () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        NextIntlClientProvider,
+        { locale: 'en', messages: en, timeZone: 'UTC' },
+        actionMenuTrigger({ label: 'Transfer', icon: ArrowDownToLine }),
+      ),
+    );
+
+    expect(markup).toContain('>Transfer<');
+    expect(markup).toContain('lucide-arrow-down-to-line');
+    expect(markup).toContain('text-muted-foreground');
+    // The kit's 32 px form, not the default Button's 36 px box with its own `py-2` (#1803).
+    expect(markup).toContain('gap-1.5');
+    expect(markup).not.toContain('py-2');
+    // The words name the trigger, so there is no second, screen-reader-only name.
+    expect(markup).not.toContain('sr-only');
+    expect(iconClasses(markup)).toEqual(['lucide lucide-arrow-down-to-line size-4']);
   });
 });
