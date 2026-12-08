@@ -83,7 +83,7 @@
     "back": "Back",
     "remove_answer": "Remove answer {number}",
     "clear_selection": "Clear selection",
-    "speed_dial": "Quick actions"
+    "mobile_actions": "Quick actions"
   },
   "Shortcuts": {
     "title": "Keyboard shortcuts",
