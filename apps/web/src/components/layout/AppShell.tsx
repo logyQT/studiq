@@ -8,6 +8,7 @@ import { AreaGate } from '@/components/layout/area-gate';
 import { DashboardBreadcrumbs } from '@/components/layout/DashboardBreadcrumbs';
 import { GlobalShortcuts, ShortcutsButton } from '@/components/layout/global-shortcuts';
 import { NotificationBell } from '@/components/layout/notification-bell';
+import { ScopeGate } from '@/components/layout/scope-gate';
 import { BreadcrumbProvider } from '@/components/providers/BreadcrumbProvider';
 import type { DashboardArea } from '@/lib/dashboard-home';
 import { cn } from '@/lib/utils';
@@ -15,7 +16,8 @@ import { cn } from '@/lib/utils';
 /**
  * The one dashboard shell. It receives the active area instead of reading the
  * pathname, so each area layout states its area once and the sidebar renders from
- * the one manifest. `/app` is ungated; `/manage` and `/edu` keep the org gate.
+ * the one manifest. `/app` waits for the active scope (`ScopeGate`); `/manage`
+ * and `/edu` keep the permission gate, whose first step is the same wait.
  */
 export function AppShell({
   area,
@@ -68,7 +70,11 @@ export function AppShell({
                 fullWidth ? 'flex flex-col' : 'p-content',
               )}
             >
-              {area === '/app' ? children : <AreaGate area={area}>{children}</AreaGate>}
+              {area === '/app' ? (
+                <ScopeGate>{children}</ScopeGate>
+              ) : (
+                <AreaGate area={area}>{children}</AreaGate>
+              )}
             </main>
           </div>
         </SidebarInset>

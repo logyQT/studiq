@@ -9,6 +9,7 @@ import {
   BatchPracticeSchema,
   CompleteSessionSchema,
   LogPracticeSchema,
+  ResetProgressSchema,
 } from '@studiq/server/models/flashcard-practice.model';
 import { UpdateStudySettingsSchema } from '@studiq/server/models/study-settings.model';
 import {
@@ -169,6 +170,22 @@ export class FlashcardPracticeController {
     }
 
     const result = await this.service.updateSettings(ctx, parsed.data);
+
+    if (isFailure(result)) {
+      return controllerResponse.error(result.error);
+    }
+
+    return controllerResponse.success(result.data);
+  }
+
+  async resetProgress(body: unknown, ctx: RequestContext): Promise<ControllerResponse> {
+    const parsed = ResetProgressSchema.safeParse(body);
+
+    if (!parsed.success) {
+      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
+    }
+
+    const result = await this.service.resetProgress(parsed.data.deckId, ctx);
 
     if (isFailure(result)) {
       return controllerResponse.error(result.error);

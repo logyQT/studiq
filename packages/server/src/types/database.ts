@@ -2939,6 +2939,10 @@ export type Database = {
         Returns: string;
       };
       assign_plan_to_org: { Args: { p_org_id: string; p_plan_key: string }; Returns: undefined };
+      attempt_awaits_grade: {
+        Args: { p_assignment_id: string; p_attempt_id: string; p_organization_id: string };
+        Returns: boolean;
+      };
       bulk_create_flashcards: {
         Args: {
           p_cards: Json;
@@ -3199,12 +3203,20 @@ export type Database = {
         Args: { p_flashcard_ids: string[]; p_topic_ids: string[] };
         Returns: undefined;
       };
+      replace_group_members: {
+        Args: { p_group_id: string; p_members: Json };
+        Returns: undefined;
+      };
       replace_question_options: {
         Args: { p_options: Json; p_question_id: string };
         Returns: undefined;
       };
       replace_question_topics: {
         Args: { p_question_ids: string[]; p_topic_ids: string[] };
+        Returns: undefined;
+      };
+      replace_quiz_questions: {
+        Args: { p_questions: Json; p_quiz_id: string };
         Returns: undefined;
       };
       reserve_ai_budget: {
