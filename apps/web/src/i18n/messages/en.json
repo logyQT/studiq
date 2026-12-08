@@ -69,9 +69,6 @@
     "remove_row": "Remove row {number}",
     "copy_invite_link": "Copy invitation link",
     "remove_member": "Remove member {name}",
-    "role_permissions": "Permissions of role {name}",
-    "edit_role": "Edit role {name}",
-    "delete_role": "Delete role {name}",
     "stop_generating": "Stop generating",
     "send_message": "Send message",
     "dismiss_checklist": "Hide the getting started checklist",
@@ -1507,6 +1504,7 @@
   "ManageRolesPage": {
     "title": "Roles",
     "new_role": "New Role",
+    "menu_permissions": "Permissions",
     "template_label": "Starting template",
     "template_hint": "A template sets the role's starting permissions. You can change them in the permission editor after creating the role.",
     "template_assistant": "Assistant",
