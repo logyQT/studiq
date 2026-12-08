@@ -216,7 +216,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 - PUB – Strony publiczne i nawigacja ogólna — 8 cases
 - AUT – Uwierzytelnianie i sesja — 19 cases
 - ONB – Onboarding, organizacje i zaproszenia — 10 cases
-- STU – Panel studenta (/app) — 53 cases
+- STU – Panel studenta (/app) — 54 cases
 - EDU – Panel nauczyciela (/edu) — 42 cases
 - MGR – Panel managera organizacji (/manage) — 28 cases
 - BIL – Plany, rozliczenia i płatność (symulowana) — 6 cases
