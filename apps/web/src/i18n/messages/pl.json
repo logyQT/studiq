@@ -1377,6 +1377,18 @@
     "group_membership_failed": "Nie udało się zaktualizować przynależności do grup",
     "no_results_subject": "członków"
   },
+  "QuestionUsage": {
+    "title": "Używane w",
+    "empty": "Nieużywane w żadnym quizie ani zadaniu",
+    "quizzes": "{count, plural, one {# quiz} few {# quizy} other {# quizów}}",
+    "assignments": "{count, plural, one {# zadanie} few {# zadania} other {# zadań}}",
+    "hidden": "+{count} innych nauczycieli",
+    "status_draft": "szkic",
+    "status_published": "opublikowane",
+    "status_closed": "zamknięte",
+    "impact_quizzes": "To pytanie zniknie z {count, plural, one {# quizu} other {# quizów}} ({names}). Nie utworzysz zadań z {count, plural, one {tego quizu} other {tych quizów}} bez wcześniejszej edycji.",
+    "impact_assignments": "Opublikowane zadania zachowają swoją kopię."
+  },
   "ManageInvitationsPage": {
     "title": "Zaproszenia",
     "card_title": "Zaproś członków",
