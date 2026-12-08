@@ -213,16 +213,18 @@ export class FlashcardPracticeService {
 
   /**
    * Makes the caller's cards of a deck new again (#1345): their schedule rows are removed and
-   * the answer log stays, so the statistics keep the history.
+   * the answer log stays, so the statistics keep the history. A leech suspension is lifted,
+   * because a suspended card never comes back as new. A manual suspension stays.
    */
   async resetProgress(
     deckId: string,
     ctx: RequestContext,
-  ): Promise<ServiceResult<{ reset: number }>> {
+  ): Promise<ServiceResult<{ reset: number; resumed: number }>> {
     const cardIds = await this.getMatchingFlashcardIds(ctx, { deckIds: [deckId] });
     const supabase = await this.clientFactory();
 
     let reset = 0;
+    let resumed = 0;
     for (const ids of idChunks(cardIds)) {
       const { count, error } = await supabase
         .from('flashcard_review_state')
@@ -231,9 +233,18 @@ export class FlashcardPracticeService {
         .in('flashcard_id', ids);
       if (error) return toDbFailure(error);
       reset += count ?? 0;
+
+      const suspensions = await supabase
+        .from('suspended_cards')
+        .delete({ count: 'exact' })
+        .eq('user_id', ctx.userId)
+        .eq('reason', 'leech')
+        .in('flashcard_id', ids);
+      if (suspensions.error) return toDbFailure(suspensions.error);
+      resumed += suspensions.count ?? 0;
     }
 
-    return success({ reset });
+    return success({ reset, resumed });
   }
 
   async batch(data: BatchPracticeInput, ctx: RequestContext): Promise<ServiceResult<unknown>> {

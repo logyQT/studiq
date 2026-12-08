@@ -241,7 +241,11 @@ export function DeckDetailScreen({
     onError: () => toast.error(t('save_failed')),
   });
 
-  const resetProgress = useResetDeckProgress(deckId, currentDeck?.flashcard_count ?? 0);
+  const resetProgress = useResetDeckProgress(
+    deckId,
+    currentDeck?.name ?? '',
+    currentDeck?.flashcard_count ?? 0,
+  );
 
   const deleteDeck = useApiMutation({
     mutationFn: (id: string) => apiDelete(`/api/v1/flashcards/decks/${id}`),

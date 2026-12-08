@@ -9,8 +9,8 @@ import {
   BatchPracticeSchema,
   CompleteSessionSchema,
   LogPracticeSchema,
+  ResetProgressSchema,
 } from '@studiq/server/models/flashcard-practice.model';
-import { ResetProgressSchema } from '@studiq/server/models/flashcard-practice.model';
 import { UpdateStudySettingsSchema } from '@studiq/server/models/study-settings.model';
 import {
   type FlashcardPracticeService,

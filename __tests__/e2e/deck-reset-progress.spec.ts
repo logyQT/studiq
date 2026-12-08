@@ -38,6 +38,23 @@ test('a reset removes only my schedule and keeps my answers', async ({ page, ten
     .from('flashcard_practice')
     .insert({ user_id: student, flashcard_id: cardId, was_correct: true });
   expect(answer.error).toBeNull();
+  const second = await db
+    .from('flashcards')
+    .insert({
+      deck_id: deckId,
+      organization_id: tenant.org.id,
+      created_by: student,
+      front: 'other front',
+      back: 'other back',
+    })
+    .select('id')
+    .single();
+  const manualId = second.data?.id ?? '';
+  const suspended = await db.from('suspended_cards').insert([
+    { user_id: student, flashcard_id: cardId, reason: 'leech' },
+    { user_id: student, flashcard_id: manualId, reason: 'manual' },
+  ]);
+  expect(suspended.error).toBeNull();
 
   await loginAs('student');
   await page.goto(`/app/flashcards/${deckId}`);
@@ -50,4 +67,10 @@ test('a reset removes only my schedule and keeps my answers', async ({ page, ten
   expect(left.data).toEqual([{ user_id: teacher }]);
   const log = await db.from('flashcard_practice').select('id').eq('flashcard_id', cardId);
   expect(log.data).toHaveLength(1);
+  const stillSuspended = await db
+    .from('suspended_cards')
+    .select('flashcard_id')
+    .eq('user_id', student)
+    .in('flashcard_id', [cardId, manualId]);
+  expect(stillSuspended.data).toEqual([{ flashcard_id: manualId }]);
 });
