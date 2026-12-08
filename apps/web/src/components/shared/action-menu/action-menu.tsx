@@ -24,7 +24,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { Children, Fragment, type MouseEvent, type ReactNode } from 'react';
+import { Children, Fragment, isValidElement, type MouseEvent, type ReactNode } from 'react';
 import { SrLabel } from '@/components/shared/sr-label';
 import { cn } from '@/lib/utils';
 
@@ -76,7 +76,26 @@ export function stopMenuPropagation(event: MenuEvent): void {
 /** The touch mode's item floor: 2.75rem is 44 px, the size of every touch target. */
 const TOUCH_ITEM_CLASS = 'min-h-11';
 
-interface ActionMenuItemProps {
+/**
+ * The items a slot really renders.
+ *
+ * `Children.toArray` counts a fragment element as one child even when the
+ * fragment holds nothing, so a slot a caller wraps in `<>…</>` would make an
+ * empty group look non-empty and draw a separator with no group above it
+ * (#1802). A null-returning component is the same trap one level down: it has
+ * no items, so it must not be passed as an element. Flatten the fragments here
+ * and let the count speak for the items.
+ */
+function slotItems(children: ReactNode): ReactNode[] {
+  return Children.toArray(children).flatMap((child) => {
+    if (isValidElement<{ children?: ReactNode }>(child) && child.type === Fragment) {
+      return slotItems(child.props.children);
+    }
+    return [child];
+  });
+}
+
+export interface ActionMenuItemProps {
   /**
    * The left-hand icon. A caller that renders no icon passes `null` and states
    * the reason in a comment at that call site. Omitting the prop is a type error.
@@ -85,6 +104,8 @@ interface ActionMenuItemProps {
   onSelect: () => void;
   disabled?: boolean;
   variant?: 'default' | 'destructive';
+  /** Extra item classes for the surface that owns the box; icon size and gap stay here. */
+  className?: string;
   /**
    * The stacked mobile row's item floor. A caller-provided item sets it itself,
    * because the kit cannot add a class to a node it did not build.
@@ -98,15 +119,16 @@ export function ActionMenuItem({
   onSelect,
   disabled,
   variant = 'default',
+  className,
   touch = false,
   children,
 }: ActionMenuItemProps) {
   return (
     <DropdownMenuItem
+      className={cn(className, touch && TOUCH_ITEM_CLASS)}
       variant={variant}
       disabled={disabled}
       onSelect={onSelect}
-      className={touch ? TOUCH_ITEM_CLASS : undefined}
     >
       {Icon && <Icon className="size-4" aria-hidden="true" />}
       {children}
@@ -326,10 +348,10 @@ export function ActionMenu({
             {open.mode === 'manage' ? t('common_manage') : open.label}
           </ActionMenuItem>
         ) : null,
-        ...Children.toArray(actions),
+        ...slotItems(actions),
       ].filter((item) => item !== null),
     },
-    { key: 'secondary', items: Children.toArray(secondary) },
+    { key: 'secondary', items: slotItems(secondary) },
     {
       key: 'delete',
       items: deleteAction

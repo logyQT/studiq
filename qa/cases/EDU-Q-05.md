@@ -29,7 +29,7 @@ Expected:
 ## Steps
 
 1. Edytuj pytanie (zmień poprawną odpowiedź), zapisz.
-2. Usuń pytanie, potwierdź „Usunąć pytanie?”.
+2. Usuń pytanie i potwierdź w oknie, którego tytuł nazywa usuwane pytanie („Usunąć pytanie” i jego treść).
 
 ## Expected result
 
@@ -80,7 +80,8 @@ bun scripts/qa-tenant.ts EDU-Q-05 --fresh   # profile from __tests__/qa/profiles
   zaktualizowane”, closes the dialog, re-renders the row in place with the new content (the
   type, topic and answers count stay), and stores exactly one correct answer — the newly
   selected one.
-- „Usuń” opens „Usunąć pytanie?” with „To trwale usunie to pytanie i wszystkie jego
+- „Usuń” opens a confirmation that names the question (title „Usunąć pytanie” plus its text)
+  with „To trwale usunie to pytanie i wszystkie jego
   odpowiedzi. Tej akcji nie można cofnąć.” and the buttons „Anuluj” / „Usuń”. „Anuluj” keeps
   the row and the question (API still `200`); „Usuń” shows „Pytanie usunięte”, removes the
   row, renders the empty state „Brak pytań w tym banku. Utwórz swoje pierwsze pytanie!” and
