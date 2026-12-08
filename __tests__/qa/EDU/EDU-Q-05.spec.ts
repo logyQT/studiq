@@ -6,7 +6,8 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * EDU-Q-05 — editing and deleting a question (`/edu/questions/<bankId>`).
  *
  * Case steps: edit a multiple-choice question and change the correct answer, save; then
- * delete the question and confirm „Usunąć pytanie?”. Expected: the toasts „Pytanie
+ * delete the question and confirm in the dialog titled „Usunąć pytanie” plus the question's
+ * own text. Expected: the toasts „Pytanie
  * zaktualizowane” / „Pytanie usunięte”, the edited row reflecting the saved values, and the
  * deleted question gone from the list.
  *
@@ -34,7 +35,8 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  *    radio checked, the explanation and the topic. Saving a new content, a new explanation
  *    and a different correct answer shows „Pytanie zaktualizowane”, re-renders the row and
  *    stores exactly one correct answer — the new one.
- * 3. „Usunąć pytanie?” carries the warning „Pytanie zniknie z banku, wyszukiwania i ćwiczeń. Kartkówki, w których już je
+ * 3. The dialog title names the question („Usunąć pytanie” + its text) and carries the warning
+ *    „Pytanie zniknie z banku, wyszukiwania i ćwiczeń. Kartkówki, w których już je
  *    wykorzystano, zachowają jego opublikowaną wersję.”; „Anuluj” keeps the question, „Usuń” shows
  *    „Pytanie usunięte”, removes the row, shows the empty state and makes
  *    `GET /api/v1/questions/:id` answer 404.
@@ -64,7 +66,7 @@ const COPY = {
     'Wyjaśnij tok rozumowania: dlaczego ta odpowiedź jest poprawna i jaki dystraktor studenci mylą najczęściej...',
   update: 'Aktualizuj',
   updated: 'Pytanie zaktualizowane',
-  deleteTitle: 'Usunąć pytanie?',
+  deleteTitle: 'Usunąć pytanie',
   deleteDescription:
     'Pytanie zniknie z banku, wyszukiwania i ćwiczeń. Kartkówki, w których już je wykorzystano, zachowają jego opublikowaną wersję.',
   cancel: 'Anuluj',
@@ -233,6 +235,15 @@ function questionRow(page: Page, content: string): Locator {
     .filter({ has: page.getByRole('cell', { name: content, exact: true }) });
 }
 
+/** One row's actions live behind its single menu (#1800). */
+const ROW_MENU = 'Więcej akcji pytania';
+
+/** The row menu's item, chosen by its visible label. */
+async function chooseRowAction(page: Page, row: Locator, label: string): Promise<void> {
+  await row.getByRole('button', { name: ROW_MENU, exact: true }).click();
+  await page.getByRole('menuitem', { name: label, exact: true }).click();
+}
+
 /** The answers column (Question / Type / Topics / Answers / Actions). */
 function answersCell(row: Locator): Locator {
   return row.getByRole('cell').nth(3);
@@ -272,11 +283,19 @@ test.describe('@case:EDU-Q-05 @area:EDU @prio:P2 edit and delete a question', ()
     await expect(row).toContainText(COPY.mcqType);
     await expect(row).toContainText(TOPIC);
     await expect(answersCell(row)).toHaveText('4');
-    await expect(row.getByRole('button', { name: COPY.edit })).toBeVisible();
-    await expect(row.getByRole('button', { name: COPY.delete })).toBeVisible();
+    await row.getByRole('button', { name: ROW_MENU, exact: true }).click();
+    await expect(
+      page.getByRole('menuitem', { name: COPY.edit, exact: true }),
+      'the author sees the edit item',
+    ).toBeVisible();
+    await expect(
+      page.getByRole('menuitem', { name: COPY.delete, exact: true }),
+      'the author sees the delete item',
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
 
     // --- Step 1b: „Edytuj pytanie” is pre-filled with the stored question -----
-    await row.getByRole('button', { name: COPY.edit }).click();
+    await chooseRowAction(page, row, COPY.edit);
     const dialog = page.locator('[data-slot="dialog-content"]');
     await expect(dialog.getByRole('heading', { name: COPY.editTitle })).toBeVisible();
     await expect(dialog.getByText(COPY.editDescription, { exact: true })).toBeVisible();
@@ -358,12 +377,12 @@ test.describe('@case:EDU-Q-05 @area:EDU @prio:P2 edit and delete a question', ()
       'the topic survives the edit',
     ).toEqual([TOPIC]);
 
-    // --- Step 2a: „Usunąć pytanie?” carries the warning, „Anuluj” keeps it ----
-    await editedRow.getByRole('button', { name: COPY.delete }).click();
+    // --- Step 2a: the title names the question and carries the warning; „Anuluj” keeps it ----
+    await chooseRowAction(page, editedRow, COPY.delete);
     const deleteDialog = page.locator('[data-slot="dialog-content"]');
     await expect(
-      deleteDialog.getByRole('heading', { name: COPY.deleteTitle }),
-      'the confirmation window title from the case',
+      deleteDialog.getByRole('heading', { name: `${COPY.deleteTitle} „${EDITED.content}”` }),
+      'the confirmation names the question it deletes',
     ).toBeVisible();
     await expect(
       deleteDialog.getByText(COPY.deleteDescription, { exact: true }),
@@ -379,7 +398,7 @@ test.describe('@case:EDU-Q-05 @area:EDU @prio:P2 edit and delete a question', ()
     ).toBe(200);
 
     // --- Step 2b: confirming removes the question ----------------------------
-    await editedRow.getByRole('button', { name: COPY.delete }).click();
+    await chooseRowAction(page, editedRow, COPY.delete);
     await expect(deleteDialog).toBeVisible();
     await deleteDialog.getByRole('button', { name: COPY.delete, exact: true }).click();
 

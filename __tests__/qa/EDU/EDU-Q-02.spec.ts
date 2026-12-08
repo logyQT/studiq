@@ -211,6 +211,15 @@ function questionRow(page: Page): Locator {
   return page.locator('table tbody tr').filter({ hasText: QUESTION_CONTENT });
 }
 
+/** The row menu's item, chosen by its visible label. */
+async function chooseRowAction(page: Page, row: Locator, label: string): Promise<void> {
+  await row.getByRole('button', { name: ROW_MENU, exact: true }).click();
+  await page.getByRole('menuitem', { name: label, exact: true }).click();
+}
+
+/** One row's actions live behind its single menu (#1800). */
+const ROW_MENU = 'Więcej akcji pytania';
+
 function dialog(page: Page): Locator {
   return page.locator('[data-slot="dialog-content"]');
 }
@@ -348,7 +357,7 @@ test.describe('@case:EDU-Q-02 @area:EDU @prio:P1 multiple-choice question', () =
     expect(topic.id, 'the attached topic is the tenant topic').toBeTruthy();
 
     // --- Adjacent path: the edit dialog round-trips the stored state -----------
-    await questionRow(page).getByRole('button', { name: COPY.editAction, exact: true }).click();
+    await chooseRowAction(page, questionRow(page), COPY.editAction);
     const editForm = dialog(page);
     await expect(editForm).toBeVisible();
     await expect(

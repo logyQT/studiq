@@ -31,7 +31,8 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  * 1. Editing a question (content + both answers) in the „Edytuj pytanie” dialog and
  *    saving answers the toast „Pytanie zaktualizowane”; the table row and the API
  *    show the new content and answers, and the old content is gone.
- * 2. Deleting the question opens the „Usunąć pytanie?” dialog with the description
+ * 2. Deleting the question opens a dialog titled „Usunąć pytanie” plus the question's
+ *    own text, with the description
  *    „Pytanie zniknie z banku, wyszukiwania i ćwiczeń. Kartkówki, w których już je
  *    wykorzystano, zachowają jego opublikowaną wersję.”; confirming answers „Pytanie usunięte”, removes the row and the API
  *    returns 404 for that question.
@@ -65,7 +66,7 @@ const COPY = {
   editQuestionDesc: 'Zaktualizuj szczegóły pytania',
   questionUpdated: 'Pytanie zaktualizowane',
   questionDeleted: 'Pytanie usunięte',
-  deleteQuestionTitle: 'Usunąć pytanie?',
+  deleteQuestionTitle: 'Usunąć pytanie',
   deleteQuestionDesc:
     'Pytanie zniknie z banku, wyszukiwania i ćwiczeń. Kartkówki, w których już je wykorzystano, zachowają jego opublikowaną wersję.',
   editBankTitle: 'Edytuj bank',
@@ -153,6 +154,15 @@ function dialog(page: Page): Locator {
 /** The dialog's primary action („Aktualizuj”, „Utwórz”, „Usuń”). */
 function submitButton(page: Page): Locator {
   return dialog(page).locator('[data-slot="dialog-footer"] button:last-child');
+}
+
+/** One row's actions live behind its single menu (#1800). */
+const ROW_MENU = 'Więcej akcji pytania';
+
+/** The row menu's item, chosen by its visible label. */
+async function chooseRowAction(page: Page, row: Locator, label: string): Promise<void> {
+  await row.getByRole('button', { name: ROW_MENU, exact: true }).click();
+  await page.getByRole('menuitem', { name: label, exact: true }).click();
 }
 
 /** The question's row in the table, matched by its exact content cell. */
@@ -289,7 +299,7 @@ test.describe('@case:STU-33 @area:STU @prio:P2 edit and delete a question and it
     const row = questionRow(page, SEED.edited.content);
     await expect(row, 'the question to edit is in the table').toBeVisible();
     await expect(row.locator('td').nth(3), 'it starts with two answers').toHaveText('2');
-    await row.getByRole('button', { name: COPY.edit, exact: true }).click();
+    await chooseRowAction(page, row, COPY.edit);
 
     const editForm = dialog(page);
     await expect(editForm.getByRole('heading', { name: COPY.editQuestionTitle })).toBeVisible();
@@ -337,10 +347,13 @@ test.describe('@case:STU-33 @area:STU @prio:P2 edit and delete a question and it
     );
 
     // --- Step 2: delete the question ---------------------------------------
-    await editedRow.getByRole('button', { name: COPY.delete, exact: true }).click();
+    await chooseRowAction(page, editedRow, COPY.delete);
     const questionDelete = dialog(page);
     await expect(
-      questionDelete.getByRole('heading', { name: COPY.deleteQuestionTitle }),
+      questionDelete.getByRole('heading', {
+        name: `${COPY.deleteQuestionTitle} „${SEED.edited.editedContent}”`,
+      }),
+      'the confirmation names the question it deletes',
     ).toBeVisible();
     await expect(questionDelete.getByText(COPY.deleteQuestionDesc, { exact: true })).toBeVisible();
 

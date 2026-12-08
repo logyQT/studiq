@@ -10,14 +10,15 @@
 
 import type * as Ui from '@studiq/ui';
 import type * as React from 'react';
-import { createElement } from 'react';
+import { createElement, Fragment } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createTranslator, NextIntlClientProvider } from 'next-intl';
-import { Eye } from 'lucide-react';
+import { ArrowDownToLine, Eye } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   ActionMenu,
   ActionMenuItem,
+  actionMenuTrigger,
   type ActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
 import en from '@/i18n/messages/en.json';
@@ -41,13 +42,15 @@ vi.mock('@studiq/ui', async (importOriginal) => {
     DropdownMenuItem: function MockItem({
       children,
       variant,
+      className,
     }: {
       children?: React.ReactNode;
       variant?: string;
+      className?: string;
     }) {
       return react.createElement(
         'div',
-        { 'data-slot': 'dropdown-menu-item', 'data-variant': variant },
+        { 'data-slot': 'dropdown-menu-item', 'data-variant': variant, className },
         children,
       );
     },
@@ -89,6 +92,10 @@ const itemBefore = (markup: string, label: string) =>
     markup.indexOf(label),
   );
 
+/** Every item's opening tag, so an item's own classes can be read. */
+const itemTags = (markup: string) =>
+  markup.match(/<div[^>]*data-slot="dropdown-menu-item"[^>]*>/g) ?? [];
+
 describe('action menu render', () => {
   it('renders one destructive Trash2 delete, last and behind a separator', () => {
     const markup = render('en', menuFor('en'));
@@ -109,6 +116,35 @@ describe('action menu render', () => {
     expect(markup.indexOf('Suspend')).toBeLessThan(markup.indexOf('Delete'));
   });
 
+  it('renders no separator for a group its slot leaves empty', () => {
+    const markup = render('en', {
+      ...menuFor('en'),
+      select: undefined,
+      edit: undefined,
+      open: undefined,
+      actions: createElement(Fragment, null),
+    });
+
+    // Two groups remain (state actions, delete): one separator, and none above
+    // the first item where the empty group would sit.
+    expect(markup.match(/<hr/g) ?? []).toHaveLength(1);
+    expect(markup.indexOf('Suspend')).toBeLessThan(markup.indexOf('<hr'));
+  });
+
+  it('renders no group for an empty fragment in the state slot', () => {
+    const markup = render('en', {
+      ...menuFor('en'),
+      select: undefined,
+      secondary: createElement(Fragment, null),
+    });
+
+    // Two groups remain — the actions and delete — so one separator; the empty
+    // fragment is not a group of its own.
+    expect(markup.match(/<hr/g) ?? []).toHaveLength(1);
+    expect(markup.indexOf('<hr')).toBeGreaterThan(markup.indexOf('Edit'));
+    expect(markup.indexOf('<hr')).toBeLessThan(markup.indexOf('Delete'));
+  });
+
   it('renders every icon at size-4 with no hand-tuned gap', () => {
     const classes = iconClasses(render('en', menuFor('en')));
 
@@ -120,6 +156,19 @@ describe('action menu render', () => {
   it('names the trigger in the page language', () => {
     expect(render('en', menuFor('en'))).toContain('More actions: Deck');
     expect(render('pl', menuFor('pl'))).toContain('Więcej akcji: Deck');
+  });
+
+  it('gives every item a 44 px floor in touch mode and leaves the desktop menu compact', () => {
+    // `min-h-11` is 2.75rem: the 44 px touch target the stacked row promises.
+    // A caller-provided slot is its own node, so it stays out of this check.
+    const touchTags = itemTags(
+      render('en', { ...menuFor('en'), touch: true, secondary: undefined }),
+    );
+    const desktopTags = itemTags(render('en', { ...menuFor('en'), secondary: undefined }));
+
+    expect(touchTags.length).toBeGreaterThan(0);
+    for (const tag of touchTags) expect(tag).toContain('min-h-11');
+    for (const tag of desktopTags) expect(tag).not.toContain('min-h-');
   });
 
   it('renders the manage word and the arrow for the manage variant', () => {
@@ -155,5 +204,27 @@ describe('action menu render', () => {
 
     expect(markup).toContain('>Open<');
     expect(markup).not.toContain(`>${en.Common.common_manage}<`);
+  });
+});
+
+describe('labelled action menu trigger', () => {
+  it('renders the kit chrome with the caller’s words as its name', () => {
+    const markup = renderToStaticMarkup(
+      createElement(
+        NextIntlClientProvider,
+        { locale: 'en', messages: en, timeZone: 'UTC' },
+        actionMenuTrigger({ label: 'Transfer', icon: ArrowDownToLine }),
+      ),
+    );
+
+    expect(markup).toContain('>Transfer<');
+    expect(markup).toContain('lucide-arrow-down-to-line');
+    expect(markup).toContain('text-muted-foreground');
+    // The kit's 32 px form, not the default Button's 36 px box with its own `py-2` (#1803).
+    expect(markup).toContain('gap-1.5');
+    expect(markup).not.toContain('py-2');
+    // The words name the trigger, so there is no second, screen-reader-only name.
+    expect(markup).not.toContain('sr-only');
+    expect(iconClasses(markup)).toEqual(['lucide lucide-arrow-down-to-line size-4']);
   });
 });

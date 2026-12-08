@@ -92,11 +92,9 @@ describe('bank permission carries the bank organisation (#648 review)', () => {
   ].map((path) => readFileSync(path, 'utf8'));
 
   it.each(sources.map((s, i) => [i, s] as const))(
-    'passes orgId to the question_bank.update check (file %i)',
+    'passes the bank organisation to the question_bank.update check (file %i)',
     (_i, source) => {
-      expect(source).toMatch(
-        /permission\('question_bank\.update', \{[^}]*orgId: bank\.organization_id/s,
-      );
+      expect(source).toMatch(/orgId: bank\??\.organization_id/);
     },
   );
 

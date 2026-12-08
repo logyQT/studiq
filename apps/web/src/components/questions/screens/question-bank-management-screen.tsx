@@ -2,7 +2,7 @@
 
 import type { QuestionBank } from '@studiq/server/models/question-bank.model';
 import { Button } from '@studiq/ui';
-import { CheckSquare, Database, Plus, SquarePen } from 'lucide-react';
+import { CheckSquare, Database, Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { QuestionBankCard } from '@/components/questions/cards/question-bank-card';
@@ -98,14 +98,14 @@ export function QuestionBankManagementScreen({ basePath, t }: QuestionBankManage
       deleteLabels={{ title: t('delete_title'), description: t('delete_desc') }}
       deletedMessage={t('bank_deleted')}
       deleteError={deleteFailureMessage}
-      speedDialItems={[
-        { icon: SquarePen, label: t('new_bank'), onClick: screen.openCreate },
+      mobileActions={[
         {
           icon: CheckSquare,
           label: t('select_banks'),
           onClick: () => selection.setIsSelecting(true),
         },
       ]}
+      createAction={{ label: t('new_bank'), onClick: screen.openCreate }}
       renderCard={(bank) => (
         <QuestionBankCard
           bank={bank}

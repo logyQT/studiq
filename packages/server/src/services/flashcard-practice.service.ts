@@ -676,7 +676,7 @@ export class FlashcardPracticeService {
   async getDueCount(
     ctx: RequestContext,
     filters: { topicIds?: string[]; deckIds?: string[] },
-  ): Promise<ServiceResult<unknown>> {
+  ): Promise<ServiceResult<{ count: number }>> {
     const supabase = await this.clientFactory();
 
     const rbac = buildQueryFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');

@@ -1022,12 +1022,23 @@ describe('personal scope invariant (#1711)', () => {
     });
     expect(org.status, 'student stats org status').toBe(200);
     const orgCounts = asJson<Envelope<StudentStatsCounts>>(JSON.parse(org.body)).data;
-    // The org answer keeps its current values: org content counts, and the due
-    // count still reads the caller's review states without an org partition.
+    // The org due count is the practice queue's answer for the active org, not
+    // every review state the caller has (#1815): the personal due card is out.
+    const orgPractice = await call(
+      practiceDueCount,
+      `${BASE_URL}/api/v1/flashcards/practice/due/count`,
+      undefined,
+      { active_org_id: fixture.orgId },
+    );
+    const orgPracticeCount = asJson<Envelope<{ count: number }>>(JSON.parse(orgPractice.body)).data;
+    expect(orgPractice.status, 'practice due count org status').toBe(200);
     expect(orgCounts.totalDecks, 'org scope: decks').toBe(1);
     expect(orgCounts.totalFlashcards, 'org scope: cards').toBe(2);
     expect(orgCounts.totalQuestionsCreated, 'org scope: questions').toBe(1);
-    expect(orgCounts.dueToday, 'org scope: due reviews').toBe(2);
+    expect(orgCounts.dueToday, 'org scope: due reviews').toBe(1);
+    expect(orgCounts.dueToday, 'org scope: the dashboard matches the practice queue').toBe(
+      orgPracticeCount.count,
+    );
   });
 
   it('personal scope — card practice stats — exclude+include', async () => {

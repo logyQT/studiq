@@ -16,7 +16,6 @@ import {
   Layers,
   Play,
   Plus,
-  Sparkles,
   Tags,
   Trash2,
   RotateCcw,
@@ -27,6 +26,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { FlashcardCard } from '@/components/flashcards/cards/flashcard-card';
 import { DeckDetailSkeleton } from '@/components/flashcards/shared/deck-detail-skeleton';
+import { BELOW_SM_QUERY, deckAgentAction } from '@/components/flashcards/shared/deck-agent-action';
 import { FlashcardToolbar } from '@/components/flashcards/shared/flashcard-toolbar';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { BulkActionBar } from '@/components/shared/bulk-action-bar';
@@ -74,11 +74,12 @@ import {
 } from '@studiq/ui';
 import { ImportDialog } from '@/components/flashcards/shared/import-dialog';
 import { ActionMenu, ActionMenuItem } from '@/components/shared/action-menu/action-menu';
+import { MobileCreateFab } from '@/components/shared/mobile-create-fab';
 import { ScrollBackToBar } from '@/components/shared/scroll-back-to-bar';
-import { SpeedDial } from '@/components/shared/speed-dial';
 import { useCursorPagination } from '@/hooks/use-cursor-pagination';
 import { useDebounce } from '@/hooks/use-debounce';
 import { useInfiniteScroll } from '@/hooks/use-infinite-scroll';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { usePersistedState } from '@/hooks/use-persisted-state';
 import { useSelection } from '@/hooks/use-selection';
 import { getGradientHex } from '@/lib/color-utils';
@@ -105,6 +106,8 @@ export function DeckDetailScreen({
   const entitlement = useEntitlement();
   const { activeOrg, isPending: orgsPending } = useOrgs();
   const { user } = useAuth();
+  // The header's agent entry is the phone fallback for the toolbar button.
+  const isPhone = useMediaQuery(BELOW_SM_QUERY);
   const headerGrad = getGradientHex(deckId);
   // `/app/ai` is student-only (the proxy bounces educators to `/edu`), so the
   // generator entry point has to stay inside the current dashboard.
@@ -643,11 +646,21 @@ export function DeckDetailScreen({
                 : undefined
             }
             actions={
-              canUpdateDeck && (
-                <ActionMenuItem icon={FileUp} onSelect={() => setImportOpen(true)}>
-                  {t('common_import')}
-                </ActionMenuItem>
-              )
+              <>
+                {canUpdateDeck && (
+                  <ActionMenuItem icon={FileUp} onSelect={() => setImportOpen(true)}>
+                    {t('common_import')}
+                  </ActionMenuItem>
+                )}
+                {deckAgentAction({
+                  canGenerate: entitlement('ai.chat'),
+                  canUpdateDeck,
+                  canCreateCard: permission('flashcard.create', { createdBy: user?.id }),
+                  isPhone,
+                  label: t('generate'),
+                  onSelect: () => router.push(aiHref),
+                })}
+              </>
             }
             secondary={[
               <ActionMenuItem
@@ -787,7 +800,7 @@ export function DeckDetailScreen({
         t={t}
       />
 
-      <h3 className="text-lg font-semibold max-sm:block hidden">{t('flashcards_section')}</h3>
+      <h3 className="text-lg font-semibold sm:hidden">{t('flashcards_section')}</h3>
 
       {selection.isSelecting && flashcards.length > 0 && (
         <SelectAllRow
@@ -1019,35 +1032,14 @@ export function DeckDetailScreen({
 
       <ImportDialog open={importOpen} onOpenChange={setImportOpen} deckId={deckId} t={t} />
 
-      {!selection.isSelecting && (
-        <div className="sm:hidden">
-          <SpeedDial
-            items={[
-              ...(permission('deck.update', {
-                createdBy: currentDeck?.created_by,
-                orgId: currentDeck?.organization_id,
-              }) && permission('flashcard.create', { createdBy: user?.id })
-                ? [
-                    {
-                      icon: Plus,
-                      label: t('new_flashcard'),
-                      onClick: () => setD((prev) => ({ ...prev, createCardOpen: true })),
-                    },
-                  ]
-                : []),
-              ...(entitlement('ai.chat')
-                ? [
-                    {
-                      icon: Sparkles,
-                      label: t('generate'),
-                      onClick: () => router.push(aiHref),
-                    },
-                  ]
-                : []),
-            ]}
+      {!selection.isSelecting &&
+        canUpdateDeck &&
+        permission('flashcard.create', { createdBy: user?.id }) && (
+          <MobileCreateFab
+            label={t('new_flashcard')}
+            onCreate={() => setD((prev) => ({ ...prev, createCardOpen: true }))}
           />
-        </div>
-      )}
+        )}
 
       <DeleteConfirmDialog {...resetProgress.dialog} />
 

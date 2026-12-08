@@ -23,6 +23,7 @@ import {
   type TeacherStatsResponse,
 } from '@studiq/server/models/stats.model';
 import { isRecord } from '@studiq/server/lib/record';
+import { flashcardPracticeService } from '@studiq/server/services/flashcard-practice.service';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
@@ -322,33 +323,14 @@ export class StatsService {
 
     if (flashcardsCountError) return toDbFailure(flashcardsCountError);
 
-    // A due card is a content-derived count: the review-state row carries no scope,
-    // so the personal scope joins the card and keeps only a NULL-org one (#1785).
-    // The active-org answer stays as it was, including a personal card's state.
-    const reviewCutoff = new Date().toISOString();
-    let dueCount: number;
-    if (ctx.activeOrgId) {
-      const { count, error } = await supabase
-        .from('flashcard_review_state')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', ctx.userId)
-        .lte('next_review_at', reviewCutoff);
-      if (error) return toDbFailure(error);
-      dueCount = count ?? 0;
-    } else {
-      const { count, error } = await supabase
-        .from('flashcard_review_state')
-        .select('flashcard_id, flashcards!inner(created_by, organization_id)', {
-          count: 'exact',
-          head: true,
-        })
-        .eq('user_id', ctx.userId)
-        .eq('flashcards.created_by', ctx.userId)
-        .is('flashcards.organization_id', null)
-        .lte('next_review_at', reviewCutoff);
-      if (error) return toDbFailure(error);
-      dueCount = count ?? 0;
-    }
+    // A due card is a content-derived count, and its definition belongs to the
+    // practice queue: the same scope plus the `suspended_cards`, `suspended_decks`
+    // and leech-rest exclusions. Counting review-state rows here made the
+    // dashboard promise cards practice would not serve (#1815), so the count is
+    // read from that one rule instead of restated.
+    const due = await flashcardPracticeService.getDueCount(ctx, {});
+    if (isFailure(due)) return due;
+    const dueCount = due.data.count;
 
     const totalQuizzes = dbRows(attempts).length;
     // `null` = no attempt had a gradable denominator, so there is no result to
