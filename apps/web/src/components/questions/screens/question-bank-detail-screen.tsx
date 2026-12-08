@@ -88,18 +88,20 @@ export function QuestionBankDetailScreen({
     hasData: bank !== undefined,
   });
 
-  const access = bankAccess(
-    !!bank,
-    !!bank &&
-      permission('question_bank.update', {
-        createdBy: bank.created_by,
-        orgId: bank.organization_id ?? undefined,
-      }),
-  );
+  const bankResource = {
+    createdBy: bank?.created_by,
+    orgId: bank?.organization_id ?? undefined,
+  };
+  const canUpdateBank = !!bank && permission('question_bank.update', bankResource);
+  const access = bankAccess(!!bank, canUpdateBank);
 
-  // Export follows read (reading a bank means having all of it, answer key included); importing
-  // overwrites the bank, so it needs the right to update it.
-  const canManageBank = access.canCreateQuestion;
+  // Each transfer item needs the pair its API route checks. Read is already proven here: the
+  // screen loaded the bank, and the export route refuses an unreadable bank before its staff
+  // check. The export then needs `question_bank.update` for the answer key; the import needs
+  // `question_bank.update` and creates questions (`question.create`). A custom role can hold one
+  // pair and not the other, so the trigger appears when either item would work.
+  const canExport = canUpdateBank;
+  const canImport = canUpdateBank && permission('question.create');
 
   // The bank name is the breadcrumb leaf; the raw bank UUID must never render.
   useBreadcrumbLabel(bankId, bank?.name);
@@ -151,6 +153,10 @@ export function QuestionBankDetailScreen({
   // Land on the last page that still exists after deleting the last row of a page.
   const lastPage = Math.max(1, Math.ceil(total / QUESTIONS_PAGE_SIZE));
   if (questionsPage && page > lastPage) setPage(lastPage);
+
+  // The confirm dialog names the row it deletes: an id alone cannot tell two questions
+  // apart when the menu opens on the wrong row (#1839).
+  const deletingQuestion = deleteId ? questions.find((q) => q.id === deleteId) : undefined;
 
   const { data: topicsData } = useApiQuery<{ items: Topic[] }>({
     queryKey: topicKeys.options(activeOrg?.id),
@@ -275,24 +281,33 @@ export function QuestionBankDetailScreen({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <Button variant="ghost" size="icon" asChild>
-          <Link href={basePath}>
-            <ArrowLeft className="h-4 w-4" />
-            <SrLabel k="back" />
-          </Link>
-        </Button>
-        <div className="flex-1">
-          <h2 className="text-2xl font-bold">{bank?.name ?? t('title')}</h2>
-          {bank?.description && (
-            <p className="text-sm text-muted-foreground mt-1">{bank.description}</p>
-          )}
-        </div>
-        <QuestionBankTransfer bankId={bankId} canImport={canManageBank} />
-        {access.canCreateQuestion && (
-          <Button onClick={openCreate}>
-            <Plus className="mr-2 h-4 w-4" /> {t('create_question')}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+        <div className="flex min-w-0 items-start gap-3 sm:flex-1 sm:items-center sm:gap-4">
+          <Button variant="ghost" size="icon" asChild className="shrink-0">
+            <Link href={basePath}>
+              <ArrowLeft className="h-4 w-4" />
+              <SrLabel k="back" />
+            </Link>
           </Button>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-2xl font-bold break-words">{bank?.name ?? t('title')}</h2>
+            {bank?.description && (
+              <p className="text-sm text-muted-foreground mt-1">{bank.description}</p>
+            )}
+          </div>
+        </div>
+        {(canExport || canImport || access.canCreateQuestion) && (
+          <div
+            data-slot="bank-header-actions"
+            className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:gap-4"
+          >
+            <QuestionBankTransfer bankId={bankId} canExport={canExport} canImport={canImport} />
+            {access.canCreateQuestion && (
+              <Button onClick={openCreate}>
+                <Plus className="mr-2 h-4 w-4" /> {t('create_question')}
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
@@ -411,6 +426,7 @@ export function QuestionBankDetailScreen({
         onOpenChange={() => setDeleteId(null)}
         onConfirm={handleDelete}
         title={t('delete_title')}
+        subject={deletingQuestion?.content}
         description={t('delete_desc')}
         cancelText={t('common_cancel')}
         confirmText={t('common_delete')}

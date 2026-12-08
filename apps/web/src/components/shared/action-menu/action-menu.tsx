@@ -21,7 +21,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { Children, Fragment, type MouseEvent, type ReactNode } from 'react';
+import { Children, Fragment, isValidElement, type MouseEvent, type ReactNode } from 'react';
 import { SrLabel } from '@/components/shared/sr-label';
 import { cn } from '@/lib/utils';
 
@@ -37,6 +37,11 @@ import { cn } from '@/lib/utils';
  * The kit holds those fixes once: the trigger and the content stop propagation,
  * every item icon is `size-4` with the item's own `gap-2`, and delete is always
  * `variant="destructive"` with `Trash2` behind a separator.
+ *
+ * `actionMenuTrigger` also covers the screen-level menu whose trigger carries
+ * words (#1803): the same ghost chrome, the same boundary, named by its own
+ * text. A menu whose sections do not fit the slots composes `stopMenuPropagation`
+ * on its content, so its clicks stay off the surface underneath.
  */
 
 /** An accessible name for the trigger; `k` is a key in the `A11y` namespace. */
@@ -57,16 +62,37 @@ interface MenuEvent {
  * navigates or toggles selection. React delivers a portal's events up the React
  * tree, not the DOM tree, so a DOM ancestor alone does not stop it. Stopping at
  * the trigger and at the content covers every item — including the ones a later
- * change adds — and keeps an open dialog from closing on the same click.
+ * change adds — and keeps an open dialog from closing on the same click. Exported
+ * for a menu whose sections do not fit the kit's slots: it still has to draw this
+ * boundary on its own content (#1803).
  */
-function stopMenuPropagation(event: MenuEvent): void {
+export function stopMenuPropagation(event: MenuEvent): void {
   event.stopPropagation();
 }
 
 /** The touch mode's item floor: 2.75rem is 44 px, the size of every touch target. */
 const TOUCH_ITEM_CLASS = 'min-h-11';
 
-interface ActionMenuItemProps {
+/**
+ * The items a slot really renders.
+ *
+ * `Children.toArray` counts a fragment element as one child even when the
+ * fragment holds nothing, so a slot a caller wraps in `<>…</>` would make an
+ * empty group look non-empty and draw a separator with no group above it
+ * (#1802). A null-returning component is the same trap one level down: it has
+ * no items, so it must not be passed as an element. Flatten the fragments here
+ * and let the count speak for the items.
+ */
+function slotItems(children: ReactNode): ReactNode[] {
+  return Children.toArray(children).flatMap((child) => {
+    if (isValidElement<{ children?: ReactNode }>(child) && child.type === Fragment) {
+      return slotItems(child.props.children);
+    }
+    return [child];
+  });
+}
+
+export interface ActionMenuItemProps {
   /**
    * The left-hand icon. A caller that renders no icon passes `null` and states
    * the reason in a comment at that call site. Omitting the prop is a type error.
@@ -75,6 +101,8 @@ interface ActionMenuItemProps {
   onSelect: () => void;
   disabled?: boolean;
   variant?: 'default' | 'destructive';
+  /** Extra item classes for the surface that owns the box; icon size and gap stay here. */
+  className?: string;
   /**
    * The stacked mobile row's item floor. A caller-provided item sets it itself,
    * because the kit cannot add a class to a node it did not build.
@@ -88,15 +116,16 @@ export function ActionMenuItem({
   onSelect,
   disabled,
   variant = 'default',
+  className,
   touch = false,
   children,
 }: ActionMenuItemProps) {
   return (
     <DropdownMenuItem
+      className={cn(className, touch && TOUCH_ITEM_CLASS)}
       variant={variant}
       disabled={disabled}
       onSelect={onSelect}
-      className={touch ? TOUCH_ITEM_CLASS : undefined}
     >
       {Icon && <Icon className="size-4" aria-hidden="true" />}
       {children}
@@ -173,6 +202,68 @@ export interface ActionMenuProps {
   deleteAction?: ActionMenuAction & { disabled?: boolean };
 }
 
+/** The icon-only row trigger: a three-dot button named for the screen reader. */
+interface ActionMenuIconTrigger {
+  srLabel: ActionMenuLabel;
+  /** Extra trigger classes; the box size stays with the screen that owns the row. */
+  className?: string;
+}
+
+/**
+ * The labelled trigger of a screen-level menu. The label is the accessible name,
+ * so there is no screen-reader-only text, and the lead icon is optional.
+ */
+interface ActionMenuLabelledTrigger {
+  label: ReactNode;
+  icon?: LucideIcon;
+  className?: string;
+}
+
+export type ActionMenuTriggerProps = ActionMenuIconTrigger | ActionMenuLabelledTrigger;
+
+/**
+ * The kit trigger, in its two forms: the row's three-dot button and the
+ * screen-level button that carries words. Both draw the same boundary — a click
+ * on the trigger never reaches the surface underneath.
+ *
+ * A builder, not a component: callers render `{actionMenuTrigger(props)}` so the
+ * returned element tree holds the `DropdownMenuTrigger` primitive itself. A
+ * wrapper component would hide that primitive from a caller that walks the tree.
+ */
+export function actionMenuTrigger(props: ActionMenuTriggerProps) {
+  if ('label' in props) {
+    const Icon = props.icon;
+    return (
+      <DropdownMenuTrigger asChild onClick={stopMenuPropagation}>
+        <Button
+          variant="ghost"
+          size="sm"
+          className={cn('shrink-0 text-muted-foreground hover:text-foreground', props.className)}
+        >
+          {Icon && <Icon className="size-4" aria-hidden="true" />}
+          {props.label}
+        </Button>
+      </DropdownMenuTrigger>
+    );
+  }
+
+  return (
+    <DropdownMenuTrigger asChild onClick={stopMenuPropagation}>
+      <Button
+        variant="ghost"
+        size="icon"
+        className={cn(
+          'h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground',
+          props.className,
+        )}
+      >
+        <MoreVertical className="size-4" aria-hidden="true" />
+        <SrLabel k={props.srLabel.k} values={props.srLabel.values} />
+      </Button>
+    </DropdownMenuTrigger>
+  );
+}
+
 export function ActionMenu({
   t,
   srLabel,
@@ -220,10 +311,10 @@ export function ActionMenu({
             {open.mode === 'manage' ? t('common_manage') : open.label}
           </ActionMenuItem>
         ) : null,
-        ...Children.toArray(actions),
+        ...slotItems(actions),
       ].filter((item) => item !== null),
     },
-    { key: 'secondary', items: Children.toArray(secondary) },
+    { key: 'secondary', items: slotItems(secondary) },
     {
       key: 'delete',
       items: deleteAction
@@ -245,16 +336,7 @@ export function ActionMenu({
 
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild onClick={stopMenuPropagation}>
-        <Button
-          variant="ghost"
-          size="icon"
-          className={cn('h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground', className)}
-        >
-          <MoreVertical className="size-4" aria-hidden="true" />
-          <SrLabel k={srLabel.k} values={srLabel.values} />
-        </Button>
-      </DropdownMenuTrigger>
+      {actionMenuTrigger({ srLabel, className })}
       <DropdownMenuContent align={align} onClick={stopMenuPropagation}>
         {sections.map((section, index) => (
           <Fragment key={section.key}>

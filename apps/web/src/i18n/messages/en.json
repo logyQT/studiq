@@ -8,6 +8,7 @@
     "common_create": "Create",
     "common_update": "Update",
     "common_delete": "Delete",
+    "delete_named_title": "{title} “{subject}”",
     "common_export": "Export",
     "common_import": "Import",
     "common_edit": "Edit",
@@ -83,7 +84,7 @@
     "back": "Back",
     "remove_answer": "Remove answer {number}",
     "clear_selection": "Clear selection",
-    "speed_dial": "Quick actions"
+    "mobile_actions": "Quick actions"
   },
   "Shortcuts": {
     "title": "Keyboard shortcuts",
@@ -481,6 +482,7 @@
     "search_no_results": "No results",
     "search_shortcut": "Search",
     "search_loading": "Searching...",
+    "search_error": "Search failed",
     "flashcard_decks": "Decks",
     "app_flashcard_decks": "Flashcards",
     "flashcard_study": "Study",
@@ -1520,7 +1522,7 @@
     "no_roles": "No roles found",
     "create_title": "Create Role",
     "edit_title": "Edit Role",
-    "delete_title": "Delete Role?",
+    "delete_title": "Delete role",
     "delete_desc": "This action cannot be undone. Members assigned to this role will need a new role.",
     "name_label": "Role name",
     "description_label": "Description (optional)",
@@ -2922,7 +2924,6 @@
     "bank_save_failed": "Failed to save question bank"
   },
   "QuestionTransfer": {
-    "export_note": "Exporting saves the whole bank, answer key and explanations included, and is available to teaching staff only.",
     "export_failed": "The export could not be downloaded.",
     "export_too_large": "This bank is too large to export (1000 questions at most). Split it into smaller banks.",
     "export_not_reimportable": "{count, plural, one {# question} other {# questions}} in the export would be rejected by an import until fixed (for example too many answers).",
@@ -2978,7 +2979,7 @@
     "back_to_banks": "Back to Banks",
     "read_only_notice": "Bank preview. Only its author or a teacher can add and change questions.",
     "no_questions_read_only": "There are no questions in this bank.",
-    "delete_title": "Delete question?",
+    "delete_title": "Delete question",
     "delete_desc": "The question will disappear from the bank, search and practice. Assessments that already use it keep their published version.",
     "mcq": "Multiple Choice",
     "true_false_label": "True / False",
@@ -3264,6 +3265,15 @@
   "EduAssignmentEditPage": {
     "title": "Edit Assignment",
     "subtitle": "Update assignment settings"
+  },
+  "QuizDuplicate": {
+    "action": "Duplicate",
+    "action_named": "Duplicate quiz {name}",
+    "label": "(copy)",
+    "done": "Quiz duplicated",
+    "skipped": "{count, plural, one {# question was} other {# questions were}} skipped: no longer open in the bank",
+    "failed": "Could not duplicate the quiz",
+    "unsaved": "Save your changes before you duplicate the quiz"
   },
   "EduQuizzesPage": {
     "title": "Quizzes",
