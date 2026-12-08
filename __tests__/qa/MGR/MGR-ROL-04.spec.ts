@@ -46,7 +46,7 @@ const COPY = {
   create: 'Nowa rola',
   typeSystem: 'Systemowa',
   typeCustom: 'Niestandardowa',
-  deleteTitle: 'Usunąć rolę?',
+  deleteTitle: 'Usunąć rolę',
   deleteDescription:
     'Tej operacji nie można cofnąć. Członkowie przypisani do tej roli będą potrzebować nowej roli.',
   cancel: 'Anuluj',
@@ -178,7 +178,10 @@ async function openDeleteDialog(page: Page, name: string): Promise<Locator> {
 
   const dialog = deleteDialog(page);
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText(COPY.deleteTitle, { exact: true })).toBeVisible();
+  await expect(
+    dialog.getByRole('heading', { name: `${COPY.deleteTitle} „${name}”` }),
+    'the confirmation names the role it deletes',
+  ).toBeVisible();
   await expect(dialog.getByText(COPY.deleteDescription, { exact: true })).toBeVisible();
   return dialog;
 }
