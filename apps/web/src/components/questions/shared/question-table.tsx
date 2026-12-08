@@ -24,14 +24,17 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Flag,
   Layers,
-  Pencil,
   Search,
-  Trash2,
   X,
 } from 'lucide-react';
 import type { useTranslations } from 'next-intl';
-import { ReportQuestionDialog } from '@/components/question-reports/report-question-dialog';
+import {
+  ActionMenu,
+  ActionMenuItem,
+  type ActionMenuProps,
+} from '@/components/shared/action-menu/action-menu';
 import { NoResultsState } from '@/components/shared/empty-state';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 
@@ -62,17 +65,20 @@ interface QuestionTableProps {
   onDelete: (id: string) => void;
   /** Makes a copy in the same bank and opens it in the editor (#1357). */
   onDuplicate?: (question: Question) => void;
-  /** A copy is in flight: the copy buttons wait, so one click makes one copy. */
+  /** A copy is in flight: the copy item waits, so one click makes one copy. */
   duplicating?: boolean;
   /** Opens the study sheet; absent where studying is not offered. */
   onStudy?: (question: Question) => void;
   onCreateFlashcard?: (question: Question) => void;
   canUpdate: (question: Question) => boolean;
   canDelete: (question: Question) => boolean;
-  /** Whether the copy button is offered: the rule of the answer key, which the copy carries. */
+  /** Whether the copy item is offered: the rule of the answer key, which the copy carries. */
   canDuplicate?: (question: Question) => boolean;
-  /** Additionally offer the report action; it never replaces the authoring actions. */
-  showReportButton?: boolean;
+  /**
+   * Opens the report dialog for the row. The item shows only with this handler: a
+   * row that cannot report shows no item that closes the menu and does nothing (#1792).
+   */
+  onReport?: (question: Question) => void;
   /** Replaces the default empty state, e.g. when the viewer cannot add questions. */
   emptyText?: string;
   /** The list failed to load: say so, never "nothing here yet, create the first one". */
@@ -102,6 +108,71 @@ function SortHeader({ field, label, sortBy, onToggleSort }: SortHeaderProps) {
   );
 }
 
+type QuestionRowMenuProps = Pick<
+  QuestionTableProps,
+  't' | 'onEdit' | 'onDelete' | 'onDuplicate' | 'onStudy' | 'onCreateFlashcard' | 'onReport'
+> & {
+  question: Question;
+  duplicating: boolean;
+  canUpdate: boolean;
+  canDelete: boolean;
+  canDuplicate: boolean;
+};
+
+/** One row's actions: the kit owns the item order, the icons and the delete rule. */
+function QuestionRowMenu({
+  question,
+  t,
+  onEdit,
+  onDelete,
+  onDuplicate,
+  duplicating,
+  onStudy,
+  onCreateFlashcard,
+  onReport,
+  canUpdate,
+  canDelete,
+  canDuplicate,
+}: QuestionRowMenuProps) {
+  const menu: ActionMenuProps = {
+    t,
+    srLabel: { k: 'more_actions_question' },
+    actions: [
+      onStudy && (
+        <ActionMenuItem key="study" icon={BookOpen} onSelect={() => onStudy(question)}>
+          {t('menu_study')}
+        </ActionMenuItem>
+      ),
+      onCreateFlashcard && (
+        <ActionMenuItem key="flashcard" icon={Layers} onSelect={() => onCreateFlashcard(question)}>
+          {t('menu_create_flashcard')}
+        </ActionMenuItem>
+      ),
+      onDuplicate && canDuplicate && (
+        <ActionMenuItem
+          key="duplicate"
+          icon={Copy}
+          disabled={duplicating}
+          onSelect={() => onDuplicate(question)}
+        >
+          {t('menu_duplicate')}
+        </ActionMenuItem>
+      ),
+    ],
+    edit: canUpdate ? { label: t('common_edit'), onSelect: () => onEdit(question) } : undefined,
+    secondary: onReport && (
+      <ActionMenuItem key="report" icon={Flag} onSelect={() => onReport(question)}>
+        {t('menu_report')}
+      </ActionMenuItem>
+    ),
+    deleteAction: canDelete
+      ? { label: t('common_delete'), onSelect: () => onDelete(question.id) }
+      : undefined,
+  };
+
+  return <ActionMenu {...menu} />;
+}
+
 export function QuestionTable({
   questions,
   isLoading,
@@ -127,7 +198,7 @@ export function QuestionTable({
   canUpdate,
   canDelete,
   canDuplicate,
-  showReportButton = false,
+  onReport,
   emptyText,
   isError = false,
   onRetry,
@@ -250,64 +321,21 @@ export function QuestionTable({
                 </TableCell>
                 <TableCell>{q.question_answers.length}</TableCell>
                 <TableCell className="text-right">
-                  <div className="flex justify-end gap-2">
-                    {onStudy && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        title={t('study_title')}
-                        aria-label={t('study_title')}
-                        onClick={() => onStudy(q)}
-                      >
-                        <BookOpen className="h-4 w-4" />
-                      </Button>
-                    )}
-                    {onCreateFlashcard && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        title={t('create_flashcard_title')}
-                        aria-label={t('create_flashcard_title')}
-                        onClick={() => onCreateFlashcard(q)}
-                      >
-                        <Layers className="h-4 w-4" />
-                      </Button>
-                    )}
-                    {onDuplicate && canDuplicate?.(q) && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        title={t('duplicate_title')}
-                        aria-label={t('duplicate_title')}
-                        disabled={duplicating}
-                        onClick={() => onDuplicate(q)}
-                      >
-                        <Copy className="h-4 w-4" />
-                      </Button>
-                    )}
-                    {canUpdate(q) && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        title={t('common_edit')}
-                        aria-label={t('common_edit')}
-                        onClick={() => onEdit(q)}
-                      >
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                    )}
-                    {canDelete(q) && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        title={t('common_delete')}
-                        aria-label={t('common_delete')}
-                        onClick={() => onDelete(q.id)}
-                      >
-                        <Trash2 className="h-4 w-4 text-destructive" />
-                      </Button>
-                    )}
-                    {showReportButton && <ReportQuestionDialog questionId={q.id} />}
+                  <div className="flex justify-end">
+                    <QuestionRowMenu
+                      question={q}
+                      t={t}
+                      onEdit={onEdit}
+                      onDelete={onDelete}
+                      onDuplicate={onDuplicate}
+                      duplicating={duplicating}
+                      onStudy={onStudy}
+                      onCreateFlashcard={onCreateFlashcard}
+                      onReport={onReport}
+                      canUpdate={canUpdate(q)}
+                      canDelete={canDelete(q)}
+                      canDuplicate={canDuplicate?.(q) ?? false}
+                    />
                   </div>
                 </TableCell>
               </TableRow>

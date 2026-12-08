@@ -23,6 +23,7 @@ import {
   type TeacherStatsResponse,
 } from '@studiq/server/models/stats.model';
 import { isRecord } from '@studiq/server/lib/record';
+import { flashcardPracticeService } from '@studiq/server/services/flashcard-practice.service';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
@@ -212,10 +213,13 @@ export class StatsService {
     const supabase = await this.clientFactory();
 
     // quiz_attempts, flashcard_practice and flashcard_review_state are pure user-activity
-    // logs keyed by user_id (flashcard_id for practice), so these stay unscoped by org — a user
-    // in multiple orgs will see their activity from all of them combined here. (quiz_attempts
-    // does carry organization_id since 20261028100000, but it is stamped from the assignment
-    // and is not the scope of a personal read: the filter below is the caller's own user_id.)
+    // logs keyed by user_id (flashcard_id for practice), so the attempt and practice
+    // aggregates stay unscoped by org — a user in multiple orgs will see their activity
+    // from all of them combined here. (quiz_attempts does carry organization_id since
+    // 20261028100000, but it is stamped from the assignment and is not the scope of a
+    // personal read: the filter below is the caller's own user_id.) A content count below
+    // is different: it answers for the active scope, so a NULL org means "personal", never
+    // "any org" (#1785).
     const { data: attempts, error: attemptsError } = await supabase
       .from('quiz_attempts')
       .select(
@@ -283,14 +287,27 @@ export class StatsService {
 
     if (practiceError) return toDbFailure(practiceError);
 
-    const questions = await scopedQuestionRows(supabase, ctx);
-    if (isFailure(questions)) return questions;
+    // Content counts answer for the active scope: without the conjunct, the
+    // personal page counted the caller's org material too (#1785).
+    let questionsCountQuery = supabase
+      .from('questions')
+      // `authenticated` holds a column grant, not `questions(*)` (#1180); a count
+      // needs one column it may select.
+      .select('id', { count: 'exact', head: true })
+      .eq('created_by', ctx.userId)
+      .neq('status', 'deleted');
+    if (ctx.activeOrgId)
+      questionsCountQuery = questionsCountQuery.eq('organization_id', ctx.activeOrgId);
+    else questionsCountQuery = questionsCountQuery.is('organization_id', null);
+    const { count: questionsCount, error: questionsCountError } = await questionsCountQuery;
+    if (questionsCountError) return toDbFailure(questionsCountError);
 
     let decksQuery = supabase
       .from('flashcard_decks')
       .select('*', { count: 'exact', head: true })
       .eq('created_by', ctx.userId);
     if (ctx.activeOrgId) decksQuery = decksQuery.eq('organization_id', ctx.activeOrgId);
+    else decksQuery = decksQuery.is('organization_id', null);
     const { count: decksCount, error: decksError } = await decksQuery;
 
     if (decksError) return toDbFailure(decksError);
@@ -301,17 +318,19 @@ export class StatsService {
       .eq('created_by', ctx.userId);
     if (ctx.activeOrgId)
       flashcardsCountQuery = flashcardsCountQuery.eq('organization_id', ctx.activeOrgId);
+    else flashcardsCountQuery = flashcardsCountQuery.is('organization_id', null);
     const { count: flashcardsCount, error: flashcardsCountError } = await flashcardsCountQuery;
 
     if (flashcardsCountError) return toDbFailure(flashcardsCountError);
 
-    const { count: dueCount, error: dueError } = await supabase
-      .from('flashcard_review_state')
-      .select('*', { count: 'exact', head: true })
-      .eq('user_id', ctx.userId)
-      .lte('next_review_at', new Date().toISOString());
-
-    if (dueError) return toDbFailure(dueError);
+    // A due card is a content-derived count, and its definition belongs to the
+    // practice queue: the same scope plus the `suspended_cards`, `suspended_decks`
+    // and leech-rest exclusions. Counting review-state rows here made the
+    // dashboard promise cards practice would not serve (#1815), so the count is
+    // read from that one rule instead of restated.
+    const due = await flashcardPracticeService.getDueCount(ctx, {});
+    if (isFailure(due)) return due;
+    const dueCount = due.data.count;
 
     const totalQuizzes = dbRows(attempts).length;
     // `null` = no attempt had a gradable denominator, so there is no result to
@@ -352,13 +371,13 @@ export class StatsService {
       totalQuizzes,
       avgScore,
       bestScore,
-      totalQuestionsCreated: questions.data.length,
+      totalQuestionsCreated: questionsCount ?? 0,
       flashcardsPracticed: flashcardTotal,
       flashcardAccuracy:
         flashcardTotal > 0 ? Math.round((flashcardCorrect / flashcardTotal) * 100) : 0,
       totalDecks: decksCount ?? 0,
       totalFlashcards: flashcardsCount ?? 0,
-      dueToday: dueCount ?? 0,
+      dueToday: dueCount,
       // `started_at` has a `DEFAULT now()` but the column is nullable; an attempt
       // without a date cannot be plotted, so it is left out of the series.
       attemptsOverTime: gradedAttempts.flatMap(({ attempt, total }) =>

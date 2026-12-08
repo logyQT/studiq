@@ -16,6 +16,7 @@ function createMockService() {
   // has to satisfy the constructor's type.
   return Object.assign(new QuizTeacherService(() => Promise.reject(new Error('unused'))), {
     create: vi.fn(),
+    copy: vi.fn(),
     list: vi.fn(),
     getById: vi.fn(),
     bulkSave: vi.fn(),
@@ -303,6 +304,7 @@ describe('QuizTeacherController', () => {
       // A resolution per method, so a deleted gate produces a 200/201 that fails
       // the rejection assertion — not a crash on an undefined service result.
       mockService.create.mockResolvedValueOnce(success({ id: 'q-1' }));
+      mockService.copy.mockResolvedValueOnce(success({ id: 'q-2' }));
       mockService.update.mockResolvedValueOnce(success({ id: 'q-1' }));
       mockService.delete.mockResolvedValueOnce(success(undefined));
       mockService.addQuestions.mockResolvedValueOnce(success({ added: 1 }));
@@ -312,6 +314,7 @@ describe('QuizTeacherController', () => {
       mockService.bulkSave.mockResolvedValueOnce(success({ id: 'q-1' }));
       for (const call of [
         () => controller.create({}, mockCtx),
+        () => controller.copy('q-1', {}, mockCtx),
         () => controller.update('q-1', {}, mockCtx),
         () => controller.delete('q-1', mockCtx),
         () => controller.addQuestions('q-1', {}, mockCtx),
@@ -324,6 +327,7 @@ describe('QuizTeacherController', () => {
       }
       expect(requireEntitlementMock).toHaveBeenCalledWith(mockCtx, 'quiz.templates');
       expect(mockService.create).not.toHaveBeenCalled();
+      expect(mockService.copy).not.toHaveBeenCalled();
       expect(mockService.update).not.toHaveBeenCalled();
       expect(mockService.delete).not.toHaveBeenCalled();
       expect(mockService.addQuestions).not.toHaveBeenCalled();

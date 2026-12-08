@@ -19,7 +19,6 @@ import {
   CardContent,
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -39,11 +38,12 @@ import {
   TableRow,
 } from '@studiq/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { Loader2, Pencil, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { Loader2, Plus, ShieldCheck } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
-import { SrLabel } from '@/components/shared/sr-label';
+import { RoleRowActions } from '@/app/(frontend)/manage/roles/role-row-actions';
+import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { EmptyState, ErrorState } from '@/components/shared/empty-state';
 import { useOrgs } from '@/hooks/use-orgs';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
@@ -288,63 +288,16 @@ export default function RolesPage() {
                   </TableCell>
                   {canBuild && (
                     <TableCell className="text-right">
-                      <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="icon" onClick={() => openPermEditor(role)}>
-                          <ShieldCheck className="w-4 h-4" />
-                          <SrLabel k="role_permissions" values={{ name: role.name }} />
-                        </Button>
-                        <Dialog
-                          open={editing?.id === role.id}
-                          onOpenChange={(o) => !o && setEditing(null)}
-                        >
-                          <DialogTrigger asChild>
-                            <Button variant="ghost" size="icon" onClick={() => setEditing(role)}>
-                              <Pencil className="w-4 h-4" />
-                              <SrLabel k="edit_role" values={{ name: role.name }} />
-                            </Button>
-                          </DialogTrigger>
-                          <DialogContent aria-describedby={undefined}>
-                            <DialogHeader>
-                              <DialogTitle>{t('edit_title')}</DialogTitle>
-                            </DialogHeader>
-                            {editing?.id === role.id && (
-                              <RoleForm
-                                initial={role}
-                                onSave={(r) => handleSave(r, role.id)}
-                                onCancel={() => setEditing(null)}
-                                t={t}
-                              />
-                            )}
-                          </DialogContent>
-                        </Dialog>
-                        {!role.isSystem && (
-                          <Dialog
-                            open={deleting?.id === role.id}
-                            onOpenChange={(o) => !o && setDeleting(null)}
-                          >
-                            <DialogTrigger asChild>
-                              <Button variant="ghost" size="icon" onClick={() => setDeleting(role)}>
-                                <Trash2 className="w-4 h-4 text-destructive" />
-                                <SrLabel k="delete_role" values={{ name: role.name }} />
-                              </Button>
-                            </DialogTrigger>
-                            <DialogContent>
-                              <DialogHeader>
-                                <DialogTitle>{t('delete_title')}</DialogTitle>
-                                <DialogDescription>{t('delete_desc')}</DialogDescription>
-                              </DialogHeader>
-                              <DialogFooter>
-                                <Button variant="outline" onClick={() => setDeleting(null)}>
-                                  {t('common_cancel')}
-                                </Button>
-                                <Button variant="destructive" onClick={() => handleDelete(role.id)}>
-                                  {t('common_delete')}
-                                </Button>
-                              </DialogFooter>
-                            </DialogContent>
-                          </Dialog>
-                        )}
-                      </div>
+                      <RoleRowActions
+                        roleName={role.name}
+                        isSystem={role.isSystem}
+                        t={t}
+                        onPermissions={() => {
+                          void openPermEditor(role);
+                        }}
+                        onEdit={() => setEditing(role)}
+                        onDelete={() => setDeleting(role)}
+                      />
                     </TableCell>
                   )}
                 </TableRow>
@@ -364,6 +317,39 @@ export default function RolesPage() {
           </Table>
         </CardContent>
       </Card>
+
+      <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
+        <DialogContent aria-describedby={undefined}>
+          <DialogHeader>
+            <DialogTitle>{t('edit_title')}</DialogTitle>
+          </DialogHeader>
+          {/* The row only names the role: the form is rebuilt from that role on
+              every open, so an abandoned draft never reaches the next row. */}
+          {editing && (
+            <RoleForm
+              key={editing.id}
+              initial={editing}
+              onSave={(r) => handleSave(r, editing.id)}
+              onCancel={() => setEditing(null)}
+              t={t}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <DeleteConfirmDialog
+        open={deleting !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(null);
+        }}
+        onConfirm={() => {
+          if (deleting) void handleDelete(deleting.id);
+        }}
+        title={t('delete_title')}
+        description={t('delete_desc')}
+        cancelText={t('common_cancel')}
+        confirmText={t('common_delete')}
+      />
 
       <PermissionEditorDialog
         key={permRole?.id ?? 'perm-editor'}

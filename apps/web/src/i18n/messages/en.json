@@ -69,9 +69,6 @@
     "remove_row": "Remove row {number}",
     "copy_invite_link": "Copy invitation link",
     "remove_member": "Remove member {name}",
-    "role_permissions": "Permissions of role {name}",
-    "edit_role": "Edit role {name}",
-    "delete_role": "Delete role {name}",
     "stop_generating": "Stop generating",
     "send_message": "Send message",
     "dismiss_checklist": "Hide the getting started checklist",
@@ -79,6 +76,7 @@
     "more_actions_for": "More actions: {name}",
     "more_actions_flashcard": "More flashcard actions",
     "more_actions_deck": "More deck actions",
+    "more_actions_question": "More question actions",
     "edit_group": "Edit group {name}",
     "delete_group": "Delete group {name}",
     "open_group": "Open group {name}",
@@ -483,6 +481,7 @@
     "search_no_results": "No results",
     "search_shortcut": "Search",
     "search_loading": "Searching...",
+    "search_error": "Search failed",
     "flashcard_decks": "Decks",
     "app_flashcard_decks": "Flashcards",
     "flashcard_study": "Study",
@@ -1475,6 +1474,7 @@
     "delete_failed": "Failed to delete group",
     "not_owned": "Created by someone else — you can't edit this group",
     "open_group": "Open group",
+    "report": "Report group",
     "member_count": "{count, plural, one {# member} other {# members}}",
     "teacher_count": "{count, plural, one {# teacher} other {# teachers}}",
     "add_members": "Add members",
@@ -1505,6 +1505,7 @@
   "ManageRolesPage": {
     "title": "Roles",
     "new_role": "New Role",
+    "menu_permissions": "Permissions",
     "template_label": "Starting template",
     "template_hint": "A template sets the role's starting permissions. You can change them in the permission editor after creating the role.",
     "template_assistant": "Assistant",
@@ -2922,7 +2923,6 @@
     "bank_save_failed": "Failed to save question bank"
   },
   "QuestionTransfer": {
-    "export_note": "Exporting saves the whole bank, answer key and explanations included, and is available to teaching staff only.",
     "export_failed": "The export could not be downloaded.",
     "export_too_large": "This bank is too large to export (1000 questions at most). Split it into smaller banks.",
     "export_not_reimportable": "{count, plural, one {# question} other {# questions}} in the export would be rejected by an import until fixed (for example too many answers).",
@@ -2989,9 +2989,10 @@
     "previous_page": "Previous page",
     "next_page": "Next page",
     "no_results_subject": "questions",
-    "create_flashcard_title": "Create a flashcard from this question",
-    "duplicate_title": "Duplicate",
-    "study_title": "Study this question"
+    "menu_study": "Study",
+    "menu_create_flashcard": "Create a flashcard",
+    "menu_duplicate": "Duplicate",
+    "menu_report": "Report an issue"
   },
   "HeldNotice": {
     "held_notice_until": "{count, plural, one {# question is held} other {# questions are held}} for your assessment until {date}.",
@@ -3263,6 +3264,15 @@
   "EduAssignmentEditPage": {
     "title": "Edit Assignment",
     "subtitle": "Update assignment settings"
+  },
+  "QuizDuplicate": {
+    "action": "Duplicate",
+    "action_named": "Duplicate quiz {name}",
+    "label": "(copy)",
+    "done": "Quiz duplicated",
+    "skipped": "{count, plural, one {# question was} other {# questions were}} skipped: no longer open in the bank",
+    "failed": "Could not duplicate the quiz",
+    "unsaved": "Save your changes before you duplicate the quiz"
   },
   "EduQuizzesPage": {
     "title": "Quizzes",

@@ -274,6 +274,7 @@ describe('FlashcardPracticeService leech ladder', () => {
     });
 
     mock.from.mockImplementation((table: string) => {
+      if (table === 'flashcards') return builder({ data: { id: 'fc-1' }, error: null });
       if (table === 'flashcard_practice') return practice;
       if (table === 'flashcard_review_state') return state;
       if (table === 'user_study_settings') return settingsBuilder;

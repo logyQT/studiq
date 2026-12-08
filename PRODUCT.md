@@ -115,25 +115,25 @@ That is why the phone menu is a full-page takeover with four oversized rows and 
 
 Roadmap-backed, so all of it is sellable. Status column is the roadmap's, not the code's.
 
-| Claim                                                                           | Roadmap         | Status                                                       |
-| ------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------ |
-| Flashcards, decks, topics, cram mode, CSV import/export, media upload           | 0               | ✅                                                           |
-| `SM-2` spaced repetition and study sessions                                     | 0, 5B           | ✅                                                           |
-| Questions (multiple choice, true/false, open), banks, quizzes, attempts, review | 0, 3A           | ✅                                                           |
-| Groups, org hierarchy, roles, per-group visibility                              | 1, 2            | ✅                                                           |
-| Own branding: organization logo and brand colour                                | 8A              | ✅ code, ⏸️ no plan sells it (#1493)                         |
-| Seats, plans, features and limits, Stripe checkout                              | 6               | 🏗️ integration complete, seats frozen, go-live pending #1019 |
-| AI flashcard generation from text or PDF, with a daily token budget             | 4A              | ✅                                                           |
-| AI question and quiz generation                                                 | 4B (#658)       | 📋 ships before launch                                       |
-| Notes agent and tutor mode                                                      | 4B (#659)       | 📋 ships before launch                                       |
-| `/summary`, `/quiz`, `/explain` commands                                        | 4B (#660)       | 📋 ships before launch                                       |
-| YouTube, image and audio input                                                  | 4B (#661)       | 📋 ships before launch                                       |
-| Document support                                                                | 3C (#653)       | 📋 ships before launch                                       |
-| Question bank polish                                                            | 3B (#651, #652) | 📋 ships before launch                                       |
-| Teacher dashboard                                                               | 3D (#654)       | 📋 ships before launch                                       |
-| Advanced statistics: study time, mastery, retention                             | 5C (#657)       | 📋 ships before launch                                       |
-| Global admin statistics                                                         | 7 (#663)        | 📋 ships before launch                                       |
-| Polish and English                                                              | 0               | ✅                                                           |
+| Claim                                                                           | Roadmap         | Status                                                                 |
+| ------------------------------------------------------------------------------- | --------------- | ---------------------------------------------------------------------- |
+| Flashcards, decks, topics, cram mode, CSV import/export, media upload           | 0               | ✅                                                                     |
+| `SM-2` spaced repetition and study sessions                                     | 0, 5B           | ✅                                                                     |
+| Questions (multiple choice, true/false, open), banks, quizzes, attempts, review | 0, 3A           | ✅                                                                     |
+| Groups, org hierarchy, roles, per-group visibility                              | 1, 2            | ✅                                                                     |
+| Own branding: organization logo and brand colour                                | 8A              | ✅ code, ⏸️ no plan sells it (#1493)                                   |
+| Seats, plans, features and limits, Stripe checkout                              | 6               | ✅ integration complete, seats frozen; activation post-project (#1019) |
+| AI flashcard generation from text or PDF, with a daily token budget             | 4A              | ✅                                                                     |
+| AI question and quiz generation                                                 | 4B (#658)       | 📋 ships before launch                                                 |
+| Notes agent and tutor mode                                                      | 4B (#659)       | 📋 ships before launch                                                 |
+| `/summary`, `/quiz`, `/explain` commands                                        | 4B (#660)       | 📋 ships before launch                                                 |
+| YouTube, image and audio input                                                  | 4B (#661)       | 📋 ships before launch                                                 |
+| Document support                                                                | 3C (#653)       | 📋 ships before launch                                                 |
+| Question bank polish                                                            | 3B (#651, #652) | 📋 ships before launch                                                 |
+| Teacher dashboard                                                               | 3D (#654)       | 📋 ships before launch                                                 |
+| Advanced statistics: study time, mastery, retention                             | 5C (#657)       | 📋 ships before launch                                                 |
+| Global admin statistics                                                         | 7 (#663)        | 📋 ships before launch                                                 |
+| Polish and English                                                              | 0               | ✅                                                                     |
 
 The page may sell the 📋 rows. It may not sell anything absent from this table.
 

@@ -38,6 +38,12 @@ function hasCompletedAt<T extends { completed_at: string | null }>(
   return row.completed_at !== null;
 }
 
+/** The columns of `flashcard_study_sessions` the resume link reads. */
+type StudySessionRow = {
+  completed_at: string;
+  deck_ids: string[] | null;
+};
+
 function configTitle(config: unknown): string | null {
   if (!isRecord(config)) return null;
   const title = config.title;
@@ -92,6 +98,62 @@ function scorePercent(
  */
 export class StudentOverviewService {
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
+
+  /** The newest session whose first deck is readable in the active org. */
+  private async findLatestResumeDeck(
+    supabase: SupabaseClient<Database>,
+    sessionRows: StudySessionRow[],
+  ): Promise<ResumeDeck | null> {
+    const latestDeckId = sessionRows.find((s) => (s.deck_ids ?? []).length > 0)?.deck_ids?.[0];
+    if (!latestDeckId) return null;
+    const { data: deckRow } = await supabase
+      .from('flashcard_decks')
+      .select('id, name')
+      .eq('id', latestDeckId)
+      .maybeSingle();
+    const session = sessionRows.find((s) => s.deck_ids?.[0] === latestDeckId);
+    // A deleted deck (or one the student can no longer read) is simply not offered.
+    if (!deckRow || !session) return null;
+    return { deckId: deckRow.id, name: deckRow.name, lastStudiedAt: session.completed_at };
+  }
+
+  /**
+   * The newest session whose first deck is a NULL-org row. The personal scope
+   * never links to an org deck (#1777/#1785), so an org session is skipped and
+   * the next personal one is offered instead.
+   */
+  private async findPersonalResumeDeck(
+    supabase: SupabaseClient<Database>,
+    sessionRows: StudySessionRow[],
+    userId: string,
+  ): Promise<ResumeDeck | null> {
+    const candidates = [
+      ...new Set(
+        sessionRows
+          .map((s) => (s.deck_ids ?? [])[0])
+          .filter((id): id is string => typeof id === 'string'),
+      ),
+    ];
+    if (candidates.length === 0) return null;
+
+    const { data: decks } = await supabase
+      .from('flashcard_decks')
+      .select('id, name')
+      .in('id', candidates)
+      .is('organization_id', null)
+      // RLS already hides another author's deck; the scope is stated, not inferred.
+      .eq('created_by', userId);
+    const byId = new Map((decks ?? []).map((d) => [d.id, d]));
+
+    for (const session of sessionRows) {
+      const deckId = (session.deck_ids ?? [])[0];
+      const deck = deckId ? byId.get(deckId) : undefined;
+      if (deckId && deck) {
+        return { deckId: deck.id, name: deck.name, lastStudiedAt: session.completed_at };
+      }
+    }
+    return null;
+  }
 
   async getOverview(
     ctx: RequestContext,
@@ -152,20 +214,10 @@ export class StudentOverviewService {
       : null;
 
     const sessionRows = (sessions.data ?? []).filter(hasCompletedAt);
-    const latestDeckId = sessionRows.find((s) => (s.deck_ids ?? []).length > 0)?.deck_ids?.[0];
-    let deck: ResumeDeck | null = null;
-    if (latestDeckId) {
-      const { data: deckRow } = await supabase
-        .from('flashcard_decks')
-        .select('id, name')
-        .eq('id', latestDeckId)
-        .maybeSingle();
-      const session = sessionRows.find((s) => s.deck_ids?.[0] === latestDeckId);
-      // A deleted deck (or one the student can no longer read) is simply not offered.
-      if (deckRow && session) {
-        deck = { deckId: deckRow.id, name: deckRow.name, lastStudiedAt: session.completed_at };
-      }
-    }
+    const deck =
+      ctx.activeOrgId == null
+        ? await this.findPersonalResumeDeck(supabase, sessionRows, ctx.userId)
+        : await this.findLatestResumeDeck(supabase, sessionRows);
 
     const completedRows = (completed.data ?? []).filter(hasCompletedAt);
     // Counted with the service role: a sealed item's `questions` row is hidden from the caller

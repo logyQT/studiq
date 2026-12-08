@@ -573,6 +573,12 @@ where the decision lives.
 
 ## 5. What this change leaves alone, and why
 
+**The personal scope is strict personal in practice.** When this design was
+written, practice was on the "left alone" list below. #1785 changed that: in the
+personal scope, practice reads and writes describe only the caller's NULL-org
+rows. No org card is counted, served or written. The migration
+`20261207110000_practice_personal_scope.sql` carries the rule.
+
 - **`resolveScope` (`authz.ts:71-78`).** It already answers the personal set for
   any authenticated caller with no active org (D35). Widening it would widen
   authority; option 1 needs no change.
@@ -597,12 +603,21 @@ where the decision lives.
   helpers cover lists, detail reads and `check`; a direct count or stats query
   that filters by hand still spans scopes until #1710. This change does not hide
   that gap; it closes the shared path and names the rest.
-- **Practice RPC scoping.** `resolveFilterType`
-  (`flashcard-practice.service.ts:1054-1072`) sends `own` with
-  `p_organization_id: null`, and the shipped SQL has no branch for
-  "created_by set, org null" (`20261128120000_flashcard_leech_cooldown_suspension.sql:203-226`),
-  so personal practice counts are `0`. This is pre-existing for every no-org
-  caller and unchanged here; it needs its own migration and its own issue.
+- **Practice scope (#1785, shipped).** The practice RPCs
+  (`get_due_flashcards`, `get_due_breakdown`, `count_new_cards`,
+  `get_practice_state_breakdown`) take `p_personal_only`. When it is true the
+  predicate is `organization_id IS NULL AND created_by = p_user_id`, so the
+  personal scope counts only NULL-org rows and a NULL `p_organization_id` alone
+  no longer means "any org". `getStatsAll` partitions `flashcard_practice` and
+  `flashcard_review_state` by the caller's scoped card ids (card reads paged at
+  1,000, id filters chunked at 100), and the student stats count only scoped
+  rows. Per-card `log` and `getStatsForFlashcard` refuse a card the caller cannot
+  read, and `batch` drops it, through one predicate
+  (`flashcardService.loadVisible`). The student overview answers a personal
+  resume deck or none. The org scope keeps its answer. Still tracked elsewhere:
+  `stats/weak-points` (#1777) and the practice read-fault path (#1805). Personal
+  `dueToday` is closed: the dashboard count delegates to the practice rule, so
+  `suspended_cards`, `suspended_decks` and leech rest apply (#1815).
 
 ## 6. Risks and the check for each
 

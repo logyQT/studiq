@@ -69,9 +69,6 @@
     "remove_row": "Usuń wiersz {number}",
     "copy_invite_link": "Skopiuj link zaproszenia",
     "remove_member": "Usuń członka {name}",
-    "role_permissions": "Uprawnienia roli {name}",
-    "edit_role": "Edytuj rolę {name}",
-    "delete_role": "Usuń rolę {name}",
     "stop_generating": "Zatrzymaj generowanie",
     "send_message": "Wyślij wiadomość",
     "dismiss_checklist": "Ukryj listę pierwszych kroków",
@@ -79,6 +76,7 @@
     "more_actions_for": "Więcej akcji: {name}",
     "more_actions_flashcard": "Więcej akcji fiszki",
     "more_actions_deck": "Więcej akcji talii",
+    "more_actions_question": "Więcej akcji pytania",
     "edit_group": "Edytuj grupę {name}",
     "delete_group": "Usuń grupę {name}",
     "open_group": "Otwórz grupę {name}",
@@ -465,6 +463,7 @@
     "search_no_results": "Brak wyników",
     "search_shortcut": "Szukaj",
     "search_loading": "Szukanie...",
+    "search_error": "Nie udało się wyszukać",
     "flashcard_decks": "Talie",
     "app_flashcard_decks": "Fiszki",
     "flashcard_study": "Nauka",
@@ -1457,6 +1456,7 @@
     "delete_failed": "Nie udało się usunąć grupy",
     "not_owned": "Grupa utworzona przez kogoś innego — nie możesz jej edytować",
     "open_group": "Otwórz grupę",
+    "report": "Zgłoś grupę",
     "member_count": "{count, plural, one {# członek} few {# członkowie} many {# członków} other {# członka}}",
     "teacher_count": "{count, plural, one {# nauczyciel} few {# nauczycieli} many {# nauczycieli} other {# nauczyciela}}",
     "add_members": "Dodaj członków",
@@ -1487,6 +1487,7 @@
   "ManageRolesPage": {
     "title": "Role",
     "new_role": "Nowa rola",
+    "menu_permissions": "Uprawnienia",
     "template_label": "Szablon startowy",
     "template_hint": "Szablon ustawia początkowe uprawnienia roli. Po utworzeniu możesz je zmienić w edytorze uprawnień.",
     "template_assistant": "Asystent",
@@ -2903,7 +2904,6 @@
     "bank_save_failed": "Nie udało się zapisać banku pytań"
   },
   "QuestionTransfer": {
-    "export_note": "Eksport zapisuje cały bank, razem z kluczem odpowiedzi i wyjaśnieniami, i jest dostępny tylko dla kadry dydaktycznej.",
     "export_failed": "Nie udało się pobrać eksportu.",
     "export_too_large": "Ten bank pytań jest zbyt duży do eksportu (maks. 1000 pytań). Podziel go na mniejsze.",
     "export_not_reimportable": "{count, plural, one {# pytanie} few {# pytania} other {# pytań}} z eksportu nie przejdzie importu bez poprawek (np. zbyt wiele odpowiedzi).",
@@ -2970,9 +2970,10 @@
     "previous_page": "Poprzednia strona",
     "next_page": "Następna strona",
     "no_results_subject": "pytań",
-    "create_flashcard_title": "Utwórz fiszkę z tego pytania",
-    "duplicate_title": "Duplikuj",
-    "study_title": "Ucz się z tego pytania"
+    "menu_study": "Ucz się",
+    "menu_create_flashcard": "Utwórz fiszkę",
+    "menu_duplicate": "Duplikuj",
+    "menu_report": "Zgłoś nieprawidłowość"
   },
   "HeldNotice": {
     "held_notice_until": "{count, plural, one {# pytanie jest zarezerwowane} few {# pytania są zarezerwowane} other {# pytań jest zarezerwowanych}} na Twoją kartkówkę do {date}.",
@@ -3286,6 +3287,15 @@
   "EduAssignmentNewPage": {
     "title": "Nowa kartkówka",
     "subtitle": "Utwórz nową kartkówkę dla uczniów"
+  },
+  "QuizDuplicate": {
+    "action": "Duplikuj",
+    "action_named": "Duplikuj quiz {name}",
+    "label": "(kopia)",
+    "done": "Zduplikowano quiz",
+    "skipped": "{count, plural, one {Pominięto # pytanie, którego} few {Pominięto # pytania, których} other {Pominięto # pytań, których}} bank już nie udostępnia",
+    "failed": "Nie udało się zduplikować quizu",
+    "unsaved": "Zapisz zmiany, zanim zduplikujesz quiz"
   },
   "EduQuizzesPage": {
     "title": "Quizy",

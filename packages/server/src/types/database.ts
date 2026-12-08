@@ -2865,6 +2865,10 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      _apply_account_type: {
+        Args: { p_mode: string; p_type: string; p_user_id: string };
+        Returns: string;
+      };
       accept_org_invitation: {
         Args: { p_token: string; p_user_id: string };
         Returns: {
@@ -2966,7 +2970,12 @@ export type Database = {
       can_assign_org_role: { Args: { p_actor: string; p_role_id: string }; Returns: boolean };
       change_org_plan: { Args: { p_org_id: string; p_plan: string }; Returns: undefined };
       count_new_cards: {
-        Args: { p_filter_type?: string; p_organization_id?: string; p_user_id: string };
+        Args: {
+          p_filter_type?: string;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_user_id: string;
+        };
         Returns: number;
       };
       covers_permission: {
@@ -2977,9 +2986,14 @@ export type Database = {
         Args: { p_options: Json; p_question: Json; p_topic_ids: string[] };
         Returns: string;
       };
-      replace_group_members: {
-        Args: { p_group_id: string; p_members: Json };
-        Returns: undefined;
+      create_quiz_with_questions: {
+        Args: {
+          p_description: string;
+          p_name: string;
+          p_organization_id: string;
+          p_questions: Json;
+        };
+        Returns: string;
       };
       get_accessible_flashcard_decks: {
         Args: { p_deck_id?: string; p_org_id?: string; p_user_id: string };
@@ -3082,6 +3096,7 @@ export type Database = {
           p_created_by?: string;
           p_deck_ids?: string[];
           p_organization_id?: string;
+          p_personal_only?: boolean;
           p_topic_ids?: string[];
           p_user_id: string;
         };
@@ -3095,13 +3110,19 @@ export type Database = {
           p_new_card_limit?: number;
           p_new_only?: boolean;
           p_organization_id?: string;
+          p_personal_only?: boolean;
           p_topic_ids?: string[];
           p_user_id: string;
         };
         Returns: Json;
       };
       get_practice_state_breakdown: {
-        Args: { p_created_by?: string; p_organization_id?: string; p_user_id: string };
+        Args: {
+          p_created_by?: string;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_user_id: string;
+        };
         Returns: Json;
       };
       get_student_insights: { Args: { p_days?: number; p_user_id: string }; Returns: Json };
@@ -3176,6 +3197,10 @@ export type Database = {
       };
       replace_flashcard_topics: {
         Args: { p_flashcard_ids: string[]; p_topic_ids: string[] };
+        Returns: undefined;
+      };
+      replace_group_members: {
+        Args: { p_group_id: string; p_members: Json };
         Returns: undefined;
       };
       replace_question_options: {
@@ -3283,6 +3308,8 @@ export type Database = {
         }[];
       };
       seed_system_role_permissions: { Args: { p_org_id: string }; Returns: undefined };
+      set_account_type_for_user: { Args: { p_type: string; p_user_id: string }; Returns: string };
+      set_account_type_self: { Args: { p_mode: string; p_type: string }; Returns: string };
       set_seat_pool_pending_quantity: {
         Args: { p_at: string; p_pool_id: string; p_quantity: number; p_subscription_id: string };
         Returns: string;
