@@ -329,7 +329,7 @@ __tests__/qa/AI/      STU-47.spec.ts (2 tests),                4 specs, 22 tests
                       STU-48.spec.ts (13 tests),
                       STU-49.spec.ts (5 tests),
                       EDU-DECK-05.spec.ts (2 tests), fake-llm.ts
-__tests__/unit/qa/    purity, engine, fixture validation,      ≈ 890 LOC, 66 tests
+__tests__/unit/qa/    purity, engine, fixture validation,      ≈ 890 LOC, 71 tests
                       app model client on ai@7
 package.json          "mock:llm": "bun scripts/fake-llm/server.ts"
 .github/workflows/    ai-suite job + the `scope.ai_suite` router output

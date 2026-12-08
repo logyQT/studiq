@@ -31,12 +31,12 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * tenant), and 5 passed (15.1s) after the mutation was reverted.
  *
  * Mutation (proves this spec can fail): in
- * `apps/web/src/app/(backend)/api/v1/ai/material/upload/route.ts:56`, send
+ * `apps/web/src/app/(backend)/api/v1/ai/material/upload/route.ts`, send
  * `content: ''` in place of `result.content`, rebuild, run the first test. Result:
- * KILLED at `STU-49.spec.ts:112` — `expect(sent).toContain('Mitochondrium jest
- * organellum')` failed, and the received request carried
+ * KILLED — `expect(sent).toContain('Mitochondrium jest organellum')` failed, and
+ * the received request carried
  * `"Material from the attached file \"komorka.txt\":\n\n"` with no file text after it.
- * Then raise `MATERIAL_MAX_BYTES` in `packages/server/src/lib/ai/material.ts:15` to
+ * Then raise `MATERIAL_MAX_BYTES` in `packages/server/src/lib/ai/material.ts` to
  * 256 KB, rebuild, run `-g "refuses duzy"`. Result: KILLED — the assertion on
  * „Ten plik jest za duży. Limit to 128 KB.” found no visible element, so the
  * refusal message never appeared.
