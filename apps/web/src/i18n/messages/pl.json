@@ -3304,14 +3304,36 @@
     "title": "Nowa kartkówka",
     "subtitle": "Utwórz nową kartkówkę dla uczniów"
   },
+  "QuizMenu": {
+    "rename": "Zmień nazwę",
+    "description": "Edytuj opis",
+    "rename_title": "Zmień nazwę quizu",
+    "rename_desc": "Nowa nazwa pojawi się na karcie quizu i w każdej kartkówce.",
+    "description_title": "Edytuj opis",
+    "description_desc": "Ten opis pojawia się na karcie quizu w bibliotece.",
+    "name_label": "Nazwa quizu",
+    "name_placeholder": "Nazwa quizu",
+    "description_label": "Opis",
+    "description_placeholder": "Opcjonalny opis",
+    "renamed": "Zmieniono nazwę quizu",
+    "description_saved": "Zaktualizowano opis",
+    "update_failed": "Nie udało się zaktualizować quizu",
+    "assignment": "Utwórz kartkówkę",
+    "delete_title": "Usunąć quiz?",
+    "delete_desc": "Usunąć quiz {name}? Tej operacji nie można cofnąć.",
+    "deleted": "Usunięto quiz",
+    "delete_failed": "Nie udało się usunąć quizu"
+  },
   "QuizDuplicate": {
     "action": "Duplikuj",
-    "action_named": "Duplikuj quiz {name}",
     "label": "(kopia)",
     "done": "Zduplikowano quiz",
     "skipped": "{count, plural, one {Pominięto # pytanie, którego} few {Pominięto # pytania, których} other {Pominięto # pytań, których}} bank już nie udostępnia",
     "failed": "Nie udało się zduplikować quizu",
-    "unsaved": "Zapisz zmiany, zanim zduplikujesz quiz"
+    "unsaved": "Zapisz zmiany, zanim zduplikujesz quiz",
+    "confirm_title": "Zduplikować quiz?",
+    "confirm_desc": "Utworzyć kopię quizu {name} i otworzyć ją w edytorze?",
+    "confirm_action": "Duplikuj"
   },
   "EduQuizzesPage": {
     "title": "Quizy",

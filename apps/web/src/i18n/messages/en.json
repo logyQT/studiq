@@ -3281,14 +3281,36 @@
     "title": "Edit Assignment",
     "subtitle": "Update assignment settings"
   },
+  "QuizMenu": {
+    "rename": "Rename",
+    "description": "Edit description",
+    "rename_title": "Rename quiz",
+    "rename_desc": "The new name appears on the quiz card and in every assignment.",
+    "description_title": "Edit description",
+    "description_desc": "This description appears on the quiz card in the library.",
+    "name_label": "Quiz name",
+    "name_placeholder": "Quiz name",
+    "description_label": "Description",
+    "description_placeholder": "Optional description",
+    "renamed": "Quiz renamed",
+    "description_saved": "Description updated",
+    "update_failed": "Could not update the quiz",
+    "assignment": "Create assignment",
+    "delete_title": "Delete quiz?",
+    "delete_desc": "Delete {name}? This cannot be undone.",
+    "deleted": "Quiz deleted",
+    "delete_failed": "Could not delete the quiz"
+  },
   "QuizDuplicate": {
     "action": "Duplicate",
-    "action_named": "Duplicate quiz {name}",
     "label": "(copy)",
     "done": "Quiz duplicated",
     "skipped": "{count, plural, one {# question was} other {# questions were}} skipped: no longer open in the bank",
     "failed": "Could not duplicate the quiz",
-    "unsaved": "Save your changes before you duplicate the quiz"
+    "unsaved": "Save your changes before you duplicate the quiz",
+    "confirm_title": "Duplicate quiz?",
+    "confirm_desc": "Create a copy of {name} and open it in the builder?",
+    "confirm_action": "Duplicate"
   },
   "EduQuizzesPage": {
     "title": "Quizzes",
