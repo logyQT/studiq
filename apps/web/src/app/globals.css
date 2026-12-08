@@ -575,8 +575,9 @@
  * A top toast hangs from the viewport, so it must clear the bar above the
  * content or it covers the breadcrumb row there. The bars are not one height:
  * the marketing bar is `--header-height` (4rem) plus its rule, the dashboard
- * bar is 3.5rem including its rule and drops to 3rem while its sidebar is
- * collapsed. The toaster is a sibling of every bar, so it cannot inherit a
+ * bar is a 3.5rem row plus its rule, drops to 3rem while its sidebar is
+ * collapsed, and pads itself by `--safe-top` when an installed app draws a
+ * status band. The toaster is a sibling of every bar, so it cannot inherit a
  * height — `:has()` selects the bar the page mounts. A page with no bar keeps
  * Sonner's own 24px clearance. `layout.tsx` passes the variable to the
  * toaster's `offset` and `mobileOffset`.
@@ -590,11 +591,11 @@ body:has([data-top-bar='marketing']) {
 }
 
 body:has([data-top-bar='app']) {
-  --toast-offset-top: calc(3.5rem + 1.5rem);
+  --toast-offset-top: calc(var(--safe-top) + 3.5rem + 1px + 1.5rem);
 }
 
 body:has([data-top-bar='app']):has([data-collapsible='icon']) {
-  --toast-offset-top: calc(3rem + 1.5rem);
+  --toast-offset-top: calc(var(--safe-top) + 3rem + 1px + 1.5rem);
 }
 
 /* Toast styling */

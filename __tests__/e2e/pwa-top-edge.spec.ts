@@ -86,6 +86,44 @@ test('the shell header paints the status band and keeps its controls below it', 
   ).toBeGreaterThanOrEqual(SAFE_TOP);
 });
 
+/**
+ * The toast offset is a CSS variable, so only a live layout can check it. The
+ * live-session join is a local info toast: no request, no seeded content, and
+ * the page mounts the shell bar.
+ */
+test('a top toast clears the status band and the bar under it', async ({ page, loginAs }) => {
+  await loginAs('student');
+  await page.goto('/app/study/live');
+  await page.locator('#live-session-code').fill('ABC123');
+  await page.getByRole('button', { name: /^(Join Session|Dołącz do sesji)$/ }).click();
+
+  const header = page.locator('header').first();
+  const toaster = page.locator('[data-sonner-toaster]');
+  await expect(page.locator('[data-sonner-toast]').first(), 'a toast is up').toBeVisible();
+  await expect(toaster, 'the toaster is mounted').toBeAttached();
+  const toastTop = async () =>
+    toaster.evaluate((element) => Number.parseFloat(getComputedStyle(element).top));
+
+  const plainBox = await header.boundingBox();
+  expect(plainBox, 'the shell header is rendered').not.toBeNull();
+  expect(await toastTop(), 'the toast sits 24px below the bar').toBeCloseTo(
+    plainBox!.y + plainBox!.height + 24,
+    0,
+  );
+
+  await substituteSafeTop(page);
+  // The bar grows by the band and the toast follows it: the same 24px gap, and
+  // the toast starts below the band itself, so neither the bar nor the row it
+  // carries is covered.
+  const insetBox = await header.boundingBox();
+  expect(insetBox, 'the shell header is rendered').not.toBeNull();
+  expect(await toastTop(), 'the toast clears the band and the bar').toBeCloseTo(
+    insetBox!.y + insetBox!.height + 24,
+    0,
+  );
+  expect(await toastTop(), 'the toast starts below the band').toBeGreaterThan(SAFE_TOP);
+});
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
