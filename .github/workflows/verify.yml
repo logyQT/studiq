@@ -157,7 +157,7 @@ jobs:
           # STU (762) and EDU (711) are above the ideal on their own, and an
           # area is not split across shards (`scope` narrows a PR to the shards
           # whose areas it touches), so `stu` and `edu` stay single-area and the
-          # other eight divide as MGR+SEC+BIL / AUT+NFR+ONB+PUB+LIM. Measured in
+          # other eight divide as MGR+SEC+BIL / AUT+NFR+ONB+PUB+LIM+APP. Measured in
           # run 41569902675: 199 / 195 / 195 / 131 s.
           #
           # Equalising the sums instead (MGR+PUB+LIM 610 vs AUT+SEC+NFR+ONB+BIL
@@ -182,9 +182,9 @@ jobs:
                   "name": "aut-nfr-onb-pub-lim",
                   "paths": (
                       "__tests__/qa/AUT __tests__/qa/NFR __tests__/qa/ONB "
-                      "__tests__/qa/PUB __tests__/qa/LIM"
+                      "__tests__/qa/PUB __tests__/qa/LIM __tests__/qa/APP"
                   ),
-                  "areas": ["AUT", "NFR", "ONB", "PUB", "LIM"],
+                  "areas": ["AUT", "NFR", "ONB", "PUB", "LIM", "APP"],
               },
           ]
 

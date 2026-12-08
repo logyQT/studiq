@@ -21,6 +21,7 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 
 | area      |     e2e |    api | manual |   total |
 | --------- | ------: | -----: | -----: | ------: |
+| APP       |       1 |      0 |      0 |       1 |
 | AUT       |      20 |      0 |      0 |      20 |
 | BIL       |      10 |      0 |      0 |      10 |
 | EDU       |      43 |      0 |      2 |      45 |
@@ -31,12 +32,13 @@ classification, not the scoreboard — what has actually shipped is tracked in `
 | PUB       |       8 |      0 |      0 |       8 |
 | SEC       |       5 |      8 |      0 |      13 |
 | STU       |      53 |      1 |      0 |      54 |
-| **total** | **185** | **10** |  **8** | **203** |
+| **total** | **186** | **10** |  **8** | **204** |
 
 ## Cases
 
 | case        | area | prio | owner  | note                                                                 |
 | ----------- | ---- | ---- | ------ | -------------------------------------------------------------------- |
+| APP-SRCH-01 | APP  | P2   | e2e    |                                                                      |
 | AUT-01      | AUT  | P1   | e2e    |                                                                      |
 | AUT-02      | AUT  | P2   | e2e    |                                                                      |
 | AUT-03      | AUT  | P2   | e2e    |                                                                      |
