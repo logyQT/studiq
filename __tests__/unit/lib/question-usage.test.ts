@@ -1,6 +1,7 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
 import { readQuestionUsage } from '@studiq/server/lib/question-usage';
 import { createServiceClient } from '@studiq/server/lib/supabase/service';
+import { QuestionService } from '@studiq/server/services/question.service';
 import { describe, expect, it, vi } from 'vitest';
 import { asSupabaseClient } from '#test/helpers/supabase-double';
 
@@ -75,5 +76,30 @@ describe('question usage (#1323)', () => {
     expect(quizzes.eq).toHaveBeenCalledWith('quizzes.organization_id', 'org-1');
     expect(runs.eq).toHaveBeenCalledWith('teacher_assignments.organization_id', 'org-1');
     expect(runs.neq).toHaveBeenCalledWith('teacher_assignments.status', 'cancelled');
+  });
+});
+
+describe('QuestionService.usage (#1323)', () => {
+  const rows = [
+    { id: 'mine', created_by: 'me', organization_id: 'org-1' },
+    { id: 'theirs', created_by: 'other', organization_id: 'org-1' },
+    { id: 'foreign', created_by: 'me', organization_id: 'org-2' },
+  ];
+
+  it.each([
+    ['a learner with no key permission', {}, []],
+    ['staff with the own scope', { 'question_bank.update': 'own' as const }, ['mine']],
+  ])('answers %s only for the items whose key they may read', async (_who, scopes, ids) => {
+    vi.mocked(createServiceClient).mockReturnValue(asSupabaseClient({ from: () => table([]) }));
+    const service = new QuestionService(() =>
+      Promise.resolve(asSupabaseClient({ from: () => table(rows) })),
+    );
+
+    const result = await service.usage(
+      rows.map((row) => row.id),
+      { ...ctx, permissionScopes: scopes },
+    );
+
+    expect(result.success && Object.keys(result.data)).toEqual(ids);
   });
 });
