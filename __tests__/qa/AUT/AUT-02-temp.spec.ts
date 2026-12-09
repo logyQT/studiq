@@ -57,7 +57,7 @@ const COPY = {
   optionStudent: /^Uczniem/,
   optionEducator: /^Nauczycielem/,
   optionManager: /^Menedżerem/,
-  setupTitle: 'Witaj w StudiQ',
+  setupTitle: 'Przygotuj swoją przestrzeń.',
   setupOrgTitle: 'Skonfiguruj swoją organizację',
 } as const;
 
@@ -222,7 +222,7 @@ test('an educator registers, activates and lands on /setup with account_type edu
     await expectNeutralLandingRedirect(userPage);
 
     // Expected: the educator token carries account_type=educator, and the
-    // first-run chooser is what the login lands on.
+    // first-run action step is what the login lands on.
     expect(await tokenClaims(context)).toEqual({ email, accountType: 'educator' });
     await expect(userPage.locator('html')).toHaveAttribute('lang', 'pl');
     await expect(userPage.getByRole('heading', { level: 1, name: COPY.setupTitle })).toBeVisible();
