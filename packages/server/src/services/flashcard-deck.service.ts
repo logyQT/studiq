@@ -17,6 +17,7 @@ import type {
 } from '@studiq/server/models/flashcard-deck.model';
 import {
   applyAccessFilter,
+  ownScopedQuery,
   EMPTY_PAGE,
   listFilters,
   pageParams,
@@ -486,18 +487,18 @@ export class FlashcardDeckService {
   /**
    * Count the caller's decks for the limit check (#233): inside an org the count
    * is scoped to content owned by the caller **in that org**, so personal-space
-   * decks never consume the org plan's capacity.
+   * decks never consume the org plan's capacity. Outside an org the count is the
+   * caller's personal (`organization_id IS NULL`) decks, so org decks never
+   * consume the personal plan's capacity (#1710).
    */
   private async countOwned(
     supabase: SupabaseClient<Database>,
     ctx: RequestContext,
   ): Promise<number> {
-    let query = supabase
-      .from('flashcard_decks')
-      .select('*', { count: 'exact', head: true })
-      .eq('created_by', ctx.userId);
-
-    if (ctx.activeOrgId) query = query.eq('organization_id', ctx.activeOrgId);
+    const query = ownScopedQuery(
+      supabase.from('flashcard_decks').select('*', { count: 'exact', head: true }),
+      ctx,
+    );
 
     const { count } = await query;
     return count ?? 0;

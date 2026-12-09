@@ -1,9 +1,11 @@
 import { AccountType } from '@studiq/authz';
 import { describe, expect, it } from 'vitest';
 import {
+  resolveDoneDestination,
   resolveSetupProgress,
   resolveSetupState,
   SETUP_PROGRESS_TOTAL,
+  shouldEmitSetupStarted,
   type SetupStateInput,
 } from '@/lib/setup';
 
@@ -318,5 +320,77 @@ describe('resolveSetupProgress', () => {
 
   it('returns no count for an org-list error', () => {
     expect(resolveSetupProgress(resolveSetupState(input({ isError: true })))).toBeNull();
+  });
+});
+
+describe('the unknown claim (R3)', () => {
+  it('waits instead of painting the type step while /auth/me has no answer', () => {
+    expect(
+      resolveSetupState(input({ accountType: AccountType.EDUCATOR, isAuthPending: true })),
+    ).toMatchObject({ step: 'loading' });
+  });
+
+  it('waits for an untyped-looking caller too, because the claim is not known yet', () => {
+    expect(resolveSetupState(input({ accountType: null, isAuthPending: true }))).toMatchObject({
+      step: 'loading',
+    });
+  });
+});
+
+describe('resolveDoneDestination', () => {
+  const done = resolveSetupState(input({ accountType: AccountType.STUDENT, orgsCount: 1 }));
+
+  it('takes the server response when the run just finished', () => {
+    expect(resolveDoneDestination('/manage', done)).toBe('/manage');
+  });
+
+  it('falls back to the resolver for a returning visit with no response', () => {
+    expect(resolveDoneDestination(null, done)).toBe('/app');
+  });
+
+  it('answers null away from the done step', () => {
+    expect(
+      resolveDoneDestination(null, resolveSetupState(input({ accountType: AccountType.STUDENT }))),
+    ).toBeNull();
+  });
+
+  it('ignores a response while the step is not done', () => {
+    expect(
+      resolveDoneDestination(
+        '/manage',
+        resolveSetupState(input({ accountType: AccountType.STUDENT })),
+      ),
+    ).toBeNull();
+  });
+});
+
+describe('shouldEmitSetupStarted', () => {
+  const firstRun = {
+    authResolved: true,
+    stateResolved: true,
+    origin: 'first-run' as const,
+    setupCompletedAt: null,
+  };
+
+  it('fires on the first render of a gated first run', () => {
+    expect(shouldEmitSetupStarted(firstRun)).toBe(true);
+  });
+
+  it('does not fire before the state read settles', () => {
+    expect(shouldEmitSetupStarted({ ...firstRun, stateResolved: false })).toBe(false);
+  });
+
+  it('does not fire before auth resolves', () => {
+    expect(shouldEmitSetupStarted({ ...firstRun, authResolved: false })).toBe(false);
+  });
+
+  it('does not fire for a completed account whose marker arrives late', () => {
+    expect(shouldEmitSetupStarted({ ...firstRun, setupCompletedAt: '2026-12-07T10:00:00Z' })).toBe(
+      false,
+    );
+  });
+
+  it('does not fire for an invitation intent', () => {
+    expect(shouldEmitSetupStarted({ ...firstRun, origin: 'intent' })).toBe(false);
   });
 });

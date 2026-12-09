@@ -150,6 +150,8 @@ export default async function RootLayout({
                   <ToastProvider>{children}</ToastProvider>
                   <Sonner
                     position="top-center"
+                    offset={{ top: 'var(--toast-offset-top)' }}
+                    mobileOffset={{ top: 'var(--toast-offset-top)' }}
                     richColors
                     duration={4000}
                     toastOptions={{
