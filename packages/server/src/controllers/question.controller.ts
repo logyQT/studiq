@@ -1,4 +1,7 @@
-import { QuestionUsageSchema } from '@studiq/server/models/question-usage.model';
+import {
+  QuestionUsageIdSchema,
+  QuestionUsageSchema,
+} from '@studiq/server/models/question-usage.model';
 import type { RequestContext } from '@studiq/authz';
 import { can, check, Permission } from '@studiq/server/lib/authz';
 import {
@@ -172,6 +175,10 @@ export class QuestionController {
 
   /** One item: an id that the caller may not audit is `FORBIDDEN`. */
   async usage(id: string, ctx: RequestContext): Promise<ControllerResponse> {
+    const parsedId = QuestionUsageIdSchema.safeParse(id);
+    if (!parsedId.success) {
+      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsedId.error.issues);
+    }
     const result = await this.service.usage([id], ctx);
     if (isFailure(result)) return controllerResponse.error(result.error);
 

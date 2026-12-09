@@ -1400,7 +1400,7 @@
     "empty": "Not used in any quiz or assignment",
     "quizzes": "{count, plural, one {# quiz} other {# quizzes}}",
     "assignments": "{count, plural, one {# assignment} other {# assignments}}",
-    "hidden": "+{count} owned by other teachers",
+    "hidden": "{count, plural, one {+# owned by another teacher} other {+# owned by other teachers}}",
     "status_draft": "draft",
     "status_published": "published",
     "status_closed": "closed",

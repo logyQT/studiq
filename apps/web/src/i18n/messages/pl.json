@@ -1382,7 +1382,7 @@
     "empty": "Nieużywane w żadnym quizie ani zadaniu",
     "quizzes": "{count, plural, one {# quiz} few {# quizy} other {# quizów}}",
     "assignments": "{count, plural, one {# zadanie} few {# zadania} other {# zadań}}",
-    "hidden": "+{count} innych nauczycieli",
+    "hidden": "{count, plural, one {+# innego nauczyciela} other {+# innych nauczycieli}}",
     "status_draft": "szkic",
     "status_published": "opublikowane",
     "status_closed": "zamknięte",

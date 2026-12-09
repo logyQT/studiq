@@ -7,9 +7,12 @@ export const QuestionUsageSchema = registry.register(
     ids: z
       .array(z.uuid({ error: ValidationErrorCode.UUID_INVALID }))
       .min(1, { error: ValidationErrorCode.TOO_FEW })
-      .max(200, { error: ValidationErrorCode.TOO_LONG }),
+      .max(200, { error: ValidationErrorCode.TOO_MANY }),
   }),
 );
+
+/** The path id of the single read: a malformed one is a 422, not a 22P02 from the database. */
+export const QuestionUsageIdSchema = z.uuid({ error: ValidationErrorCode.UUID_INVALID });
 
 export interface QuestionUsage {
   quizzes: Array<{ id: string; name: string }>;
