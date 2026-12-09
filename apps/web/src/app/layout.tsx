@@ -11,6 +11,7 @@ import { LastRouteRecorder } from '@/components/providers/last-route-recorder';
 import { QueryProvider } from '@/components/providers/QueryProvider';
 import { ThemeProvider } from '@/components/providers/ThemeProvider';
 import { LocaleAnnouncerProvider } from '@/components/shared/language-switcher/locale-announcer';
+import { INSTALLED_LAUNCH_REDIRECT } from '@/lib/installed-app';
 
 // eslint-disable-next-line import/no-unassigned-import -- side-effect import: global stylesheet.
 import '@/app/globals.css';
@@ -134,6 +135,14 @@ export default async function RootLayout({
     <html lang={locale} className={`bg-background ${archivo.variable}`} suppressHydrationWarning>
       <head>
         {supabaseOrigin && <link rel="preconnect" href={supabaseOrigin} crossOrigin="anonymous" />}
+        {/*
+          Inline on purpose: this must run before the first paint, and the
+          payload is a constant in `@/lib/installed-app`, not user input.
+        */}
+        <script
+          // eslint-disable-next-line react/no-danger -- pre-paint launch redirect, constant payload.
+          dangerouslySetInnerHTML={{ __html: INSTALLED_LAUNCH_REDIRECT }}
+        />
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} font-sans antialiased`}>
         {staging && <StagingBanner initiallyDismissed={stagingBannerDismissed} />}

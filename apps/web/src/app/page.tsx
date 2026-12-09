@@ -7,7 +7,6 @@ import { Features } from '@/components/marketing/features';
 import { Hero } from '@/components/marketing/hero';
 import { HowItWorks } from '@/components/marketing/how-it-works';
 import { Pricing } from '@/components/marketing/pricing';
-import { InstalledLaunch } from '@/components/providers/installed-launch';
 import { JsonLd } from '@/components/shared/json-ld';
 import { applicationDocument, marketingDocument } from '@/lib/structured-data';
 
@@ -30,7 +29,6 @@ export default function HomePage() {
 
   return (
     <MarketingShell>
-      <InstalledLaunch />
       <JsonLd data={marketingDocument(siteUrl)} />
       <JsonLd data={applicationDocument(siteUrl)} />
       <Hero />
