@@ -25,6 +25,7 @@ const PROFILE_BY_FILE: Record<string, SeedProfile> = {
   'student-assignment-start-refusal.spec.ts': 'content',
   'teacher-question.spec.ts': 'content',
   'question-bank-crud.spec.ts': 'content',
+  'resume-on-launch.spec.ts': 'content',
   'teacher-flashcard.spec.ts': 'content',
 };
 
