@@ -204,7 +204,7 @@ describe('QuestionBankService', () => {
       expect(limitsResolver.checkLimit).toHaveBeenCalledWith(ctx, 'max_question_banks', 3);
     });
 
-    it('does not filter the count by org outside an org context (#233)', async () => {
+    it("counts only the caller's personal rows outside an org context (#1710)", async () => {
       const personalCtx = { ...ctx, activeOrgId: null };
       const countBuilder = qb(null, null, 0);
       mock.from.mockReturnValueOnce(countBuilder);
@@ -216,6 +216,8 @@ describe('QuestionBankService', () => {
       expect(result.success).toBe(true);
       expect(countBuilder.eq).toHaveBeenCalledWith('created_by', ctx.userId);
       expect(countBuilder.eq).not.toHaveBeenCalledWith('organization_id', expect.anything());
+      // The personal scope is the NULL branch, not an omitted filter (#1710).
+      expect(countBuilder.is).toHaveBeenCalledWith('organization_id', null);
     });
 
     it('rejects with USAGE_LIMIT_EXCEEDED and does not insert when over the limit', async () => {

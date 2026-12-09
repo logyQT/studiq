@@ -13,10 +13,11 @@ import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
  * role). The org-scoped "no access in this org / switch org" card is the second
  * half of the phase and is pinned by its own case.
  *
- * The declared persona exceptions are unchanged and still redirect: `/setup`
- * (EDUCATOR) and `/setup/org` (MANAGER). Since the proxy no longer names an
- * area, their denial target is the neutral `/dashboard` landing, which then
- * resolves `/app` for this student.
+ * `/setup` is auth-only since slice 4 (an untyped account must reach it), so a
+ * student gets the page. The declared persona exceptions that remain are
+ * `/setup/org` (MANAGER) and the two legacy subroutes `/setup/join` and
+ * `/setup/classroom` (EDUCATOR). Their denial target is the neutral
+ * `/dashboard` landing, which then resolves `/app` for this student.
  *
  * The case was written against the legacy manual seed (`student1@dev.local`), but
  * it only needs *a* student session: the account comes from the case's own tenant
@@ -35,8 +36,8 @@ const STUDENT_HOME = '/app';
 /** Step 1's area routes: the page loads, the data does not. */
 const AREA_ROUTES = ['/edu', '/edu/assignments', '/manage', '/manage/members'] as const;
 
-/** Step 1's onboarding routes: the declared persona exceptions, still redirected. */
-const ONBOARDING_ROUTES = ['/setup', '/setup/org'] as const;
+/** Step 1's onboarding routes: `/setup` is open; the legacy subroutes still gate. */
+const GATED_ONBOARDING_ROUTES = ['/setup/org', '/setup/join', '/setup/classroom'] as const;
 
 /** The `Location` a redirect answered with, as the request that follows it. */
 function redirectLocation(response: APIResponse): string {
@@ -171,23 +172,31 @@ test('a student keeps the URL on every area route and only its own data is serve
   expect(membersRaw, 'the roster deny leaks the student').not.toContain(student.email);
 });
 
-test('a student is still redirected from the onboarding routes to /app', async ({ page }) => {
+test('a student gets /setup while the legacy onboarding subroutes still redirect', async ({
+  page,
+}) => {
   test.setTimeout(90_000);
 
   const tenant = loadTenant(CASE);
-  await loginAs(page, tenant, 'student');
+  await loginAs(page, tenant, 'student', { locale: 'pl' });
 
-  for (const route of ONBOARDING_ROUTES) {
-    // `/setup` is educator-only and `/setup/org` manager-only. The proxy answers
-    // the neutral landing, which resolves this student's area — never `/edu` or
-    // `/manage` by persona (ADR-0015 §7.1).
+  // `/setup` is auth-only and this student already has an organization, so the
+  // shell renders the confirmation rather than the first-run action step.
+  const setup = await page.request.get('/setup', { maxRedirects: 0 });
+  expect(setup.status(), 'GET /setup must load for a member').toBe(200);
+  await page.goto('/setup');
+  expect(new URL(page.url()).pathname).toBe('/setup');
+  await expect(page.getByRole('heading', { level: 1, name: 'Gotowe. Miłej pracy.' })).toBeVisible();
+
+  for (const route of GATED_ONBOARDING_ROUTES) {
+    // The legacy subroutes keep their persona gate until slice 8. The proxy
+    // answers the neutral landing, which resolves this student's area.
     const gate = await page.request.get(route, { maxRedirects: 0 });
     expect(gate.status(), `${route} must answer with a redirect`).toBe(307);
     expect(redirectTarget(gate), `${route} redirect target`).toBe('/dashboard');
 
     await page.goto(route);
     await expect(page, `${route} must land on /app`).toHaveURL(new RegExp(`${STUDENT_HOME}$`), {
-      // The landing waits for `/me/orgs` and the active org's permissions.
       timeout: 15_000,
     });
   }

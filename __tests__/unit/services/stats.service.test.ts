@@ -130,6 +130,27 @@ describe('StatsService', () => {
       expect(result.success).toBe(true);
       expect(questionsBuilder.eq).toHaveBeenCalledWith('organization_id', 'org-1');
       expect(flashcardsBuilder.eq).toHaveBeenCalledWith('organization_id', 'org-1');
+      // The org answer is unchanged: no NULL branch runs inside an org.
+      expect(questionsBuilder.is).not.toHaveBeenCalled();
+      expect(flashcardsBuilder.is).not.toHaveBeenCalled();
+    });
+
+    it('counts only personal content outside an org (#1710)', async () => {
+      const questionsBuilder = qb([{ id: 'q-1', type: 'mcq', bank_id: 'bank-1' }]);
+      const flashcardsBuilder = qb([{ id: 'fc-1' }]);
+      const banksBuilder = qb([{ id: 'bank-1', name: 'Historia' }]);
+      mock.from.mockReturnValueOnce(questionsBuilder);
+      mock.from.mockReturnValueOnce(flashcardsBuilder);
+      mock.from.mockReturnValueOnce(banksBuilder);
+
+      const result = await service.getTeacherStats(ctx);
+
+      expect(result.success).toBe(true);
+      // A NULL org is the personal scope, never "every org of the caller".
+      expect(questionsBuilder.is).toHaveBeenCalledWith('organization_id', null);
+      expect(flashcardsBuilder.is).toHaveBeenCalledWith('organization_id', null);
+      expect(questionsBuilder.eq).not.toHaveBeenCalledWith('organization_id', expect.anything());
+      expect(flashcardsBuilder.eq).not.toHaveBeenCalledWith('organization_id', expect.anything());
     });
 
     it('groups questions by bank and counts types, sorted by Polish name', async () => {
@@ -270,11 +291,13 @@ describe('StatsService', () => {
 
       expect(result.success).toBe(true);
       expect(expectSuccess(result).subject.problematicQuestions).toEqual(problematic);
-      // No active org: the RPC scopes learners to every org the caller shares.
+      // No active org: the personal scope travels as an explicit flag, so the RPC
+      // cannot read a NULL organization as "every org of the caller" (#1710).
       expect(mock.rpc).toHaveBeenCalledWith('get_teacher_problematic_questions', {
         p_user_id: 'test-user-id',
         p_organization_id: undefined,
         p_bank_id: undefined,
+        p_personal_only: true,
       });
     });
 
@@ -290,6 +313,7 @@ describe('StatsService', () => {
         p_user_id: 'test-user-id',
         p_organization_id: 'org-1',
         p_bank_id: 'bank-his',
+        p_personal_only: false,
       });
     });
 

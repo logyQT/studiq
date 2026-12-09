@@ -1,6 +1,7 @@
 import type { RequestContext } from '@studiq/authz';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { warn } from '@studiq/server/lib/log';
+import { ownScopedQuery } from '@studiq/server/lib/query-list';
 import { hiddenResultAssignmentIds } from '@studiq/server/lib/assignment-visibility';
 import { gradableQuestionCounts } from '@studiq/server/lib/gradable-questions';
 import { idChunks } from '@studiq/server/lib/id-chunks';
@@ -84,19 +85,20 @@ function configTitle(config: unknown): string | null {
 }
 
 /**
- * The caller's own, non-deleted questions in the active org. Both the teacher totals and the
+ * The caller's own, non-deleted questions in the active scope. Both the teacher totals and the
  * student content count read the same set, so a soft-deleted item is never counted (#1171).
+ *
+ * A missing active org is the personal scope, never "any org": the `NULL` conjunct keeps the
+ * caller's org rows out of the personal answer (#1710).
  */
 async function scopedQuestionRows(
   supabase: SupabaseClient<Database>,
   ctx: RequestContext,
 ): Promise<ServiceResult<Array<{ id: string; type: string; bank_id: string }>>> {
-  let query = supabase
-    .from('questions')
-    .select('id, type, bank_id')
-    .eq('created_by', ctx.userId)
-    .neq('status', 'deleted');
-  if (ctx.activeOrgId) query = query.eq('organization_id', ctx.activeOrgId);
+  const query = ownScopedQuery(
+    supabase.from('questions').select('id, type, bank_id').neq('status', 'deleted'),
+    ctx,
+  );
 
   const { data, error } = await query;
   if (error) return toDbFailure(error);
@@ -108,7 +110,8 @@ export class StatsService {
 
   /**
    * Returns the caller's content counts and question statistics, scoped to the active
-   * organization when present. `subjectId` narrows the type split and problematic questions;
+   * organization when present and to the caller's personal (`organization_id IS NULL`)
+   * content otherwise. `subjectId` narrows the type split and problematic questions;
    * problematic questions with fewer than three answers are excluded.
    * Database response errors become failure results; rejected client or query calls propagate.
    */
@@ -121,8 +124,7 @@ export class StatsService {
     const questions = await scopedQuestionRows(supabase, ctx);
     if (isFailure(questions)) return questions;
 
-    let flashcardsQuery = supabase.from('flashcards').select('id').eq('created_by', ctx.userId);
-    if (ctx.activeOrgId) flashcardsQuery = flashcardsQuery.eq('organization_id', ctx.activeOrgId);
+    const flashcardsQuery = ownScopedQuery(supabase.from('flashcards').select('id'), ctx);
     const { data: flashcards, error: flashcardsError } = await flashcardsQuery;
 
     if (flashcardsError) return toDbFailure(flashcardsError);
@@ -176,6 +178,10 @@ export class StatsService {
     // Per-question accuracy is aggregated in SQL (#204): loading the class's
     // whole `student_answers` set here would hit PostgREST's 1000-row cap and
     // silently understate every correct rate.
+    //
+    // A NULL `p_organization_id` reads as "every org of the caller" in the RPC, so the personal
+    // scope travels as an explicit mode flag (#1710).
+    const personalScope = ctx.activeOrgId == null;
     const { data: problematicQuestions, error: problematicQuestionsError } = await supabase.rpc(
       'get_teacher_problematic_questions',
       {
@@ -183,6 +189,7 @@ export class StatsService {
         p_user_id: ctx.userId,
         p_organization_id: ctx.activeOrgId ?? undefined,
         p_bank_id: subjectId,
+        p_personal_only: personalScope,
       },
     );
 

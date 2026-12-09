@@ -64,6 +64,7 @@ import { GET as cardPracticeStats } from '@/app/(backend)/api/v1/flashcards/[id]
 import { POST as logCardPractice } from '@/app/(backend)/api/v1/flashcards/[id]/practice/route';
 import { POST as batchFlashcardAction } from '@/app/(backend)/api/v1/flashcards/batch/[action]/route';
 import { GET as getStudentStats } from '@/app/(backend)/api/v1/stats/student/route';
+import { GET as getTeacherStats } from '@/app/(backend)/api/v1/stats/teacher/route';
 
 /**
  * #1711 — the personal-scope invariant, discovered surface by surface.
@@ -109,6 +110,14 @@ interface StudentStatsCounts {
   totalFlashcards: number;
   totalQuestionsCreated: number;
   dueToday: number;
+}
+
+/** `GET /stats/teacher` fields the personal-scope case reads. */
+interface TeacherStatsAnswer {
+  totalQuestions: number;
+  totalFlashcards: number;
+  bySubject: Array<{ subjectId: string; subjectName: string | null; questionCount: number }>;
+  subject: { problematicQuestions: Array<{ id: string }> };
 }
 
 type DetailHandler = (
@@ -253,6 +262,7 @@ const INVENTORY_ROUTES = new Set([
   'quiz/new',
   'stats/student',
   'stats/student/overview',
+  'stats/teacher',
   'topics',
   'topics/[id]',
 ]);
@@ -354,10 +364,6 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
     reason: 'own attempt and review aggregates, plus per-topic names owned by #1777',
     issue: '#1777',
   },
-  'stats/teacher': {
-    reason: 'teacher-only org aggregate',
-    issue: '#1711',
-  },
   'stats/teacher/activity': {
     reason: 'teacher-only org aggregate',
     issue: '#1711',
@@ -387,7 +393,7 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
   },
 };
 
-const EXPECTED_EXEMPTIONS = 29;
+const EXPECTED_EXEMPTIONS = 28;
 
 type ContentTable = 'flashcard_decks' | 'flashcards' | 'question_banks' | 'questions' | 'topics';
 
@@ -958,6 +964,42 @@ describe('personal scope invariant (#1711)', () => {
     const observed = await call(getStudentOverview, `${BASE_URL}/api/v1/stats/student/overview`);
     expect(observed.status, 'student stats status').toBe(200);
     expectBothSides('student stats', observed.body, fixture.personal.deckId, fixture.org.deckId);
+  });
+
+  it('personal scope — teacher stats — exclude+include', async () => {
+    const observed = await call(getTeacherStats, `${BASE_URL}/api/v1/stats/teacher`);
+    expect(observed.status, 'teacher stats status').toBe(200);
+    const stats = asJson<Envelope<TeacherStatsAnswer>>(JSON.parse(observed.body)).data;
+
+    // The personal answer is the caller's own NULL-org content (#1710): one
+    // personal question and two personal cards. The org rows are another scope.
+    expect
+      .soft(
+        stats.totalQuestions,
+        `teacher stats: questions must count only the personal question, got ${stats.totalQuestions}`,
+      )
+      .toBe(1);
+    expect
+      .soft(
+        stats.totalFlashcards,
+        `teacher stats: cards must count only the personal cards, got ${stats.totalFlashcards}`,
+      )
+      .toBe(2);
+
+    const subjectIds = stats.bySubject.map((row) => row.subjectId);
+    expect(subjectIds, 'teacher stats is missing the personal bank').toContain(
+      fixture.personal.bankId,
+    );
+    expect(subjectIds, 'teacher stats leaked the org bank').not.toContain(fixture.org.bankId);
+    expect(observed.body.includes(fixture.org.bankId), 'teacher stats leaked the org bank id').toBe(
+      false,
+    );
+    expect(
+      observed.body.includes(fixture.org.questionId),
+      'teacher stats leaked the org question id',
+    ).toBe(false);
+    // A personal scope has no organisation, so it has no roster and no problem list.
+    expect(stats.subject.problematicQuestions, 'teacher stats: personal problem list').toEqual([]);
   });
 
   it('personal scope — practice settings — exclude+include', async () => {
