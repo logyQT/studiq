@@ -1,7 +1,7 @@
 'use client';
 
 import { Button } from '@studiq/ui';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -120,8 +120,11 @@ export default function DashboardLandingPage() {
   }
 
   return (
-    <div className="flex min-h-svh items-center justify-center">
-      <Loader2 aria-hidden className="size-6 animate-spin text-muted-foreground" />
+    <div className="flex min-h-svh items-center justify-center bg-background">
+      <output className="animate-splash text-3xl font-bold tracking-tight text-foreground select-none">
+        <span className="sr-only">{t('common_loading')}</span>
+        <span aria-hidden>StudiQ</span>
+      </output>
     </div>
   );
 }

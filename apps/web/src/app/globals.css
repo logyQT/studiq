@@ -56,6 +56,7 @@
   /* Brand — cobalt */
   --primary: oklch(0.455 0.215 264);
   --primary-foreground: oklch(0.972 0.014 85);
+
   --ring: oklch(0.455 0.215 264);
 
   /* Neutral fills */
@@ -568,6 +569,29 @@
   }
   @media (width >= 768px) {
     padding: 2rem;
+  }
+}
+
+/*
+ * A slow opacity loop reads as "starting" without a spinner, and it stays CSS-only
+ * so the splash paints before any script runs.
+ */
+@keyframes splash-fade {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@utility animate-splash {
+  animation: splash-fade 1.8s ease-in-out infinite;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    opacity: 0.85;
   }
 }
 

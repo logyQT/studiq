@@ -114,3 +114,21 @@ test('a route that renders not-found is never stored', async ({ page, tenant, lo
   );
   expect(stored, 'a catch-all route must never become the resumed route').toBeNull();
 });
+
+test('the launch shows the wordmark while the landing resolves', async ({ page, loginAs }) => {
+  await loginAs('student');
+  // Hold the landing open: the splash only paints while the area is unresolved.
+  await page.route(/\/api\/v1\/me\/orgs/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await route.continue();
+  });
+
+  await page.goto('/dashboard');
+  const splash = page.locator('output').filter({ hasText: 'StudiQ' });
+  await expect(splash).toBeVisible();
+  await expect(splash).toContainText('StudiQ');
+  expect(
+    await splash.evaluate((element) => getComputedStyle(element).animationName),
+    'the wordmark runs the splash fade',
+  ).toBe('splash-fade');
+});
