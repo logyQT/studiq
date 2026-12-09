@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   Input,
   Select,
   SelectContent,
@@ -36,6 +37,7 @@ import {
   type ActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
 import { NoResultsState } from '@/components/shared/empty-state';
+import { isAllSelected } from '@/hooks/use-selection';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 
 interface QuestionTableProps {
@@ -84,6 +86,15 @@ interface QuestionTableProps {
   /** The list failed to load: say so, never "nothing here yet, create the first one". */
   isError?: boolean;
   onRetry: () => void;
+  /**
+   * Row selection for the bulk bar (#1333). Without it the table has no checkbox column. "All"
+   * means the rows on this page.
+   */
+  selection?: {
+    ids: ReadonlySet<string>;
+    onToggle: (id: string) => void;
+    onToggleAll: (pageIds: string[]) => void;
+  };
   t: ReturnType<typeof useTranslations>;
 }
 
@@ -202,8 +213,11 @@ export function QuestionTable({
   emptyText,
   isError = false,
   onRetry,
+  selection,
   t,
 }: QuestionTableProps) {
+  const columns = selection ? 6 : 5;
+  const pageIds = questions.map((q) => q.id);
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   // One rule for every list (#666): a filter that hid every row says so, and never reuses the
   // "nothing here yet, create the first one" copy — not even the read-only variant of it.
@@ -276,6 +290,15 @@ export function QuestionTable({
         <Table>
           <TableHeader>
             <TableRow>
+              {selection && (
+                <TableHead className="w-10">
+                  <Checkbox
+                    checked={isAllSelected(pageIds, selection.ids)}
+                    onCheckedChange={() => selection.onToggleAll(pageIds)}
+                    aria-label={t('bulk_select_page')}
+                  />
+                </TableHead>
+              )}
               <SortHeader
                 field="content"
                 label={t('question')}
@@ -295,7 +318,16 @@ export function QuestionTable({
           </TableHeader>
           <TableBody>
             {questions.map((q) => (
-              <TableRow key={q.id}>
+              <TableRow key={q.id} data-state={selection?.ids.has(q.id) ? 'selected' : undefined}>
+                {selection && (
+                  <TableCell>
+                    <Checkbox
+                      checked={selection.ids.has(q.id)}
+                      onCheckedChange={() => selection.onToggle(q.id)}
+                      aria-label={t('bulk_select_row', { question: q.content })}
+                    />
+                  </TableCell>
+                )}
                 <TableCell className="max-w-md truncate font-medium">{q.content}</TableCell>
                 <TableCell>
                   <Badge variant="secondary">
@@ -346,7 +378,7 @@ export function QuestionTable({
               // error state. Rendering the row here also keeps the card's shape instead of
               // ending on the header row, and keeps retry where the rows are.
               <TableRow>
-                <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
+                <TableCell colSpan={columns} className="text-center py-8 text-muted-foreground">
                   <div role="alert" className="flex flex-wrap items-center justify-center gap-3">
                     <span>{t('load_error')}</span>
                     <Button variant="outline" size="sm" onClick={onRetry}>
@@ -358,7 +390,7 @@ export function QuestionTable({
             )}
             {!isError && questions.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} className="p-0">
+                <TableCell colSpan={columns} className="p-0">
                   {emptyView.kind === 'no-results' ? (
                     <NoResultsState
                       query={emptyView.query}

@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 import { CreateFromQuestionDialog } from '@/components/flashcards/dialogs/create-from-question-dialog';
 import { ReportQuestionDialog } from '@/components/question-reports/report-question-dialog';
 import { QuestionFormDialog } from '@/components/questions/shared/question-form-dialog';
+import { QuestionBulk } from '@/components/questions/shared/question-bulk';
 import { QuestionTable } from '@/components/questions/shared/question-table';
 import { QuestionBankTransfer } from '@/components/questions/shared/question-transfer';
 import { QuestionStudySheet } from '@/components/questions/study/question-study-sheet';
@@ -23,6 +24,7 @@ import { useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { useDebounce } from '@/hooks/use-debounce';
 import { useOrgs } from '@/hooks/use-orgs';
+import { isAllSelected, useSelection } from '@/hooks/use-selection';
 import { usePermission } from '@/hooks/use-permission';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
 import {
@@ -69,6 +71,7 @@ export function QuestionBankDetailScreen({
   const [studyQuestion, setStudyQuestion] = useState<Question | null>(null);
   const [reportQuestionId, setReportQuestionId] = useState<string | null>(null);
   const [duplicating, setDuplicating] = useState(false);
+  const selection = useSelection<string>();
 
   const {
     data: bank,
@@ -149,6 +152,12 @@ export function QuestionBankDetailScreen({
     lastLoaded: lastTotal.current,
     bankId,
   });
+
+  // A selection belongs to the page and the filters that showed it: "select all" means this page.
+  const clearSelection = selection.handleClearSelection;
+  useEffect(() => {
+    clearSelection();
+  }, [bankId, page, debouncedSearch, typeFilter, sortBy, sortOrder, clearSelection]);
 
   // Land on the last page that still exists after deleting the last row of a page.
   const lastPage = Math.max(1, Math.ceil(total / QUESTIONS_PAGE_SIZE));
@@ -384,7 +393,27 @@ export function QuestionBankDetailScreen({
         emptyText={access.readOnly ? t('no_questions_read_only') : undefined}
         isError={questionsError}
         onRetry={() => refetchQuestions()}
+        selection={
+          access.canCreateQuestion
+            ? {
+                ids: selection.selectedIds,
+                onToggle: selection.toggleSelect,
+                onToggleAll: (pageIds) =>
+                  isAllSelected(pageIds, selection.selectedIds)
+                    ? selection.handleDeselectAll()
+                    : selection.handleSelectAll(pageIds),
+              }
+            : undefined
+        }
         onReport={basePath.startsWith('/app') ? (q) => setReportQuestionId(q.id) : undefined}
+        t={t}
+      />
+
+      <QuestionBulk
+        bankId={bankId}
+        selectedIds={[...selection.selectedIds]}
+        onClearSelection={selection.handleClearSelection}
+        topics={topics}
         t={t}
       />
 
