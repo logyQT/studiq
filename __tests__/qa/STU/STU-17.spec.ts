@@ -276,6 +276,12 @@ test.describe('@case:STU-17 @area:STU @prio:P2 suspend and restore a deck', () =
       page.getByText(COPY.deckSuspendedToast, { exact: true }),
       'the suspend confirmation toast',
     ).toBeVisible();
+    // The toast hangs over the list toolbar for its 4s. The next step is a
+    // control in that toolbar, and a toast is an overlay, so wait it out.
+    await expect(
+      page.getByText(COPY.deckSuspendedToast, { exact: true }),
+      'the suspend confirmation toast clears the toolbar',
+    ).not.toBeVisible({ timeout: 10_000 });
 
     // The deck leaves the default list…
     await expect(deckCard(page, DECK_NAME), 'a suspended deck is hidden by default').toHaveCount(0);
