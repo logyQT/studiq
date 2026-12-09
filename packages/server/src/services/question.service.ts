@@ -12,7 +12,12 @@ import {
   type QuestionKeyResource,
   withAnswerKey,
 } from '@studiq/server/lib/question-keys';
-import { copiedContent, DEFAULT_COPY_LABEL } from '@studiq/server/lib/question-copy';
+import { copiedContent, copiedOptions, DEFAULT_COPY_LABEL } from '@studiq/server/lib/question-copy';
+import {
+  batchCopyQuestions,
+  batchDeleteQuestions,
+  batchQuestionTopics,
+} from '@studiq/server/lib/question-batch';
 import { questionTextIssues } from '@studiq/server/lib/question-explanation';
 import { OPTION_READER_COLUMNS } from '@studiq/server/lib/question-view';
 import { sealedIdFilter, sealFor } from '@studiq/server/lib/question-seal';
@@ -32,6 +37,13 @@ import type {
   StudyRevealInput,
   UpdateQuestionInput,
 } from '@studiq/server/models/question.model';
+import type {
+  QuestionBatchCopyInput,
+  QuestionBatchCopyResult,
+  QuestionBatchDeleteInput,
+  QuestionBatchResult,
+  QuestionBatchTopicsInput,
+} from '@studiq/server/models/question-batch.model';
 import { limitsResolver } from '@studiq/server/services/limits';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
@@ -640,7 +652,6 @@ export class QuestionService {
     const readable = await readableTopicIds(supabase, topicIds, ctx);
     if (isFailure(readable)) return readable;
 
-    const correct = new Set(key.correctOptionIds);
     const { data: copyId, error: copyError } = await supabase.rpc('create_question_with_options', {
       p_question: {
         type: source.type,
@@ -651,13 +662,7 @@ export class QuestionService {
         visibility: source.visibility,
         bank_id: source.bank_id,
       },
-      p_options: dbRows(source.question_answers).map((option) => ({
-        content: option.content,
-        is_correct: correct.has(option.id),
-        order_index: option.order_index,
-        match_group: option.match_group,
-        match_side: option.match_side,
-      })),
+      p_options: copiedOptions(dbRows(source.question_answers), key.correctOptionIds),
       p_topic_ids: topicIds.filter((topicId) => readable.data.has(topicId)),
     });
     if (copyError) return toDbFailure(copyError);
@@ -691,6 +696,31 @@ export class QuestionService {
     if (!data || (Array.isArray(data) && data.length === 0)) return failure('FORBIDDEN');
 
     return success(undefined);
+  }
+
+  /** Soft delete of many items; an item the caller does not author is skipped (#1333). */
+  async batchDelete(
+    input: QuestionBatchDeleteInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<QuestionBatchResult>> {
+    return batchDeleteQuestions(await this.clientFactory(), input, ctx);
+  }
+
+  /** Adds or removes topics on many items that the caller authors (#1333). */
+  async batchTopics(
+    input: QuestionBatchTopicsInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<QuestionBatchResult>> {
+    return batchQuestionTopics(await this.clientFactory(), input, ctx);
+  }
+
+  /** Copies many items into another bank, in one transaction (#1333). */
+  async batchCopy(
+    input: QuestionBatchCopyInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<QuestionBatchCopyResult>> {
+    const supabase = await this.clientFactory();
+    return batchCopyQuestions(supabase, input, ctx, await this.countOwned(supabase, ctx));
   }
 
   /**

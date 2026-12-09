@@ -6,8 +6,14 @@ import {
 } from '@studiq/server/lib/controller-response';
 import { AppError } from '@studiq/server/lib/errors';
 import { wrapService } from '@studiq/server/lib/observability';
-import { isFailure } from '@studiq/server/lib/service-result';
+import { isFailure, type ServiceResult } from '@studiq/server/lib/service-result';
+import type { ZodType } from 'zod';
 import { createClient } from '@studiq/server/lib/supabase/server';
+import {
+  QuestionBatchCopySchema,
+  QuestionBatchDeleteSchema,
+  QuestionBatchTopicsSchema,
+} from '@studiq/server/models/question-batch.model';
 import {
   CreateQuestionSchema,
   DuplicateQuestionSchema,
@@ -19,6 +25,38 @@ import { type QuestionService, questionService } from '@studiq/server/services/q
 
 export class QuestionController {
   constructor(private service: QuestionService) {}
+
+  /** One bulk action: a malformed body is a 422, a refused batch keeps its own error (#1333). */
+  private async batch<T>(
+    schema: ZodType<T>,
+    body: unknown,
+    run: (input: T) => Promise<ServiceResult<unknown>>,
+  ): Promise<ControllerResponse> {
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
+    }
+    const result = await run(parsed.data);
+    return isFailure(result)
+      ? controllerResponse.error(result.error)
+      : controllerResponse.success(result.data);
+  }
+
+  batchDelete(body: unknown, ctx: RequestContext): Promise<ControllerResponse> {
+    return this.batch(QuestionBatchDeleteSchema, body, (input) =>
+      this.service.batchDelete(input, ctx),
+    );
+  }
+
+  batchTopics(body: unknown, ctx: RequestContext): Promise<ControllerResponse> {
+    return this.batch(QuestionBatchTopicsSchema, body, (input) =>
+      this.service.batchTopics(input, ctx),
+    );
+  }
+
+  batchCopy(body: unknown, ctx: RequestContext): Promise<ControllerResponse> {
+    return this.batch(QuestionBatchCopySchema, body, (input) => this.service.batchCopy(input, ctx));
+  }
 
   async create(body: unknown, ctx: RequestContext): Promise<ControllerResponse> {
     if (!(await can(ctx, Permission.QUESTION_CREATE))) throw new AppError('FORBIDDEN');
