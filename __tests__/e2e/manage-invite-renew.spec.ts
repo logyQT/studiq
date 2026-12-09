@@ -49,6 +49,8 @@ test('a manager renews an expired invitation and the old link works', async ({ p
   const row = page.getByRole('row', { name: new RegExp(email) });
   await row.getByRole('button', { name: t('InvitationRenewal.action') }).click();
   await expect(row.getByText(t('ManageInvitationsPage.status_expired'))).toBeHidden();
+  // The renewal just sent the mail: another one is refused for 10 minutes, and the control says so.
+  await expect(row.getByRole('button', { name: t('InvitationRenewal.action') })).toBeDisabled();
 
   const guest = await (await browser.newContext()).newPage();
   await signIn(guest, email, password);

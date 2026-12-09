@@ -1396,6 +1396,7 @@
     "no_results_subject": "members"
   },
   "InvitationRenewal": {
+    "cooldown": "Sent just now. You can renew it at {time}.",
     "action": "Renew",
     "selected": "Renew selected ({count})",
     "select": "Select the invitation for {email}",

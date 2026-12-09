@@ -35,6 +35,10 @@ import { Copy, Mail, Plus, X } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
+import {
+  isInvitationCoolingDown,
+  RenewInvitationButton,
+} from '@/components/manage/renew-invitation-button';
 import { useRenewInvitations } from '@/hooks/use-renew-invitations';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
@@ -241,7 +245,9 @@ export default function InvitationsPage() {
     inv.email.toLowerCase().includes(searchQuery.toLowerCase()),
   );
   const renewal = useRenewInvitations(
-    filteredInvitations.filter((inv) => !inv.isAccepted).map((inv) => inv.id),
+    filteredInvitations
+      .filter((inv) => !inv.isAccepted && !isInvitationCoolingDown(inv.expiresAt))
+      .map((inv) => inv.id),
     fetchInvitations,
   );
   const emptyView = resolveListEmptyView({
@@ -475,7 +481,7 @@ export default function InvitationsPage() {
                   return (
                     <TableRow key={inv.id}>
                       <TableCell>
-                        {!inv.isAccepted && (
+                        {!inv.isAccepted && !isInvitationCoolingDown(inv.expiresAt) && (
                           <input
                             type="checkbox"
                             className="rounded"
@@ -523,14 +529,11 @@ export default function InvitationsPage() {
                       </TableCell>
                       <TableCell className="text-right">
                         {!inv.isAccepted && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => renewal.renewOne(inv.id)}
-                            disabled={renewal.renewing}
-                          >
-                            {tRenew('action')}
-                          </Button>
+                          <RenewInvitationButton
+                            expiresAt={inv.expiresAt}
+                            busy={renewal.renewing}
+                            onRenew={() => renewal.renewOne(inv.id)}
+                          />
                         )}
                         {!inv.isAccepted && (
                           <AlertDialog>

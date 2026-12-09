@@ -18,19 +18,17 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 import type { ZodIssue } from 'zod';
 import {
+  INVITATION_RENEW_COOLDOWN_MINUTES,
+  invitationExpiryFrom,
+} from '@studiq/server/lib/invitation-renewal';
+import {
   type Notifier,
   noopNotifier,
   notificationService,
 } from '@studiq/server/services/notification.service';
 
-export const INVITATION_TTL_DAYS = 7;
-/** One renewal per invitation in this window, so the action cannot flood an address. */
-export const INVITATION_RENEW_COOLDOWN_MINUTES = 10;
-
 function expiryFromNow(): Date {
-  const expiresAt = new Date();
-  expiresAt.setDate(expiresAt.getDate() + INVITATION_TTL_DAYS);
-  return expiresAt;
+  return invitationExpiryFrom(new Date());
 }
 
 export interface RenewInvitationsResult {

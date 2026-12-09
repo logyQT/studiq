@@ -1378,6 +1378,7 @@
     "no_results_subject": "członków"
   },
   "InvitationRenewal": {
+    "cooldown": "Wysłane przed chwilą. Można ponowić o {time}.",
     "action": "Odnów",
     "selected": "Odnów zaznaczone ({count})",
     "select": "Zaznacz zaproszenie dla {email}",
