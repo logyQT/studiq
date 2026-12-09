@@ -1619,6 +1619,17 @@
     "nothing": "There was no progress to reset",
     "failed": "Could not reset the progress"
   },
+  "ManageOnboarding": {
+    "title": "Set up your organization",
+    "description": "Complete these steps to get your organization running",
+    "all_done_title": "All set!",
+    "all_done_desc": "You've completed all the steps. Dismiss this card.",
+    "invite_teachers": "Invite your teachers",
+    "create_group": "Create a group",
+    "assign_seats": "Assign a seat",
+    "brand": "Brand your organization",
+    "invite_students": "Invite your students"
+  },
   "AppOnboarding": {
     "title": "Getting Started",
     "description": "Complete these steps to start learning",

@@ -59,7 +59,8 @@ export function OnboardingChecklist() {
   // `app_metadata` is an untyped Supabase map; `account_type` must be narrowed.
   const rawAccountType: unknown = user?.app_metadata.account_type;
   const accountType = typeof rawAccountType === 'string' ? rawAccountType : undefined;
-  const isStaff = accountType === 'educator' || accountType === 'manager';
+  // A manager has its own card on /manage (#1328): the /edu steps are not theirs.
+  const isStaff = accountType === 'educator';
 
   const loadOrgCounts = useCallback(async () => {
     if (!isStaff) return;
