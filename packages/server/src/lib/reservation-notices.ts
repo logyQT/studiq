@@ -19,9 +19,12 @@ export async function reservationNotices(
       .maybeSingle(),
     admin
       .from('assignment_questions')
-      .select('questions!inner(created_by, bank_id, question_banks(name))')
+      .select('questions!inner(created_by, bank_id, organization_id, question_banks(name))')
       .eq('assignment_id', input.assignmentId),
-    admin.from('assignment_targets').select('groups(name)').eq('assignment_id', input.assignmentId),
+    admin
+      .from('assignment_targets')
+      .select('groups(name, organization_id)')
+      .eq('assignment_id', input.assignmentId),
   ]);
   const failed = run.error ?? items.error ?? targets.error;
   if (failed) throw failed;
@@ -30,6 +33,9 @@ export async function reservationNotices(
 
   const owned = new Map<string, { count: number; banks: Map<string, string> }>();
   for (const { questions: question } of dbRows(items.data)) {
+    // The `questions` policy admits every organisation of the caller: an item of another
+    // organisation never makes a notice here.
+    if (question.organization_id !== assignment.organization_id) continue;
     const owner = question.created_by;
     if (!owner || owner === input.publisherId) continue;
     const entry = owned.get(owner) ?? { count: 0, banks: new Map<string, string>() };
@@ -46,7 +52,9 @@ export async function reservationNotices(
     .in('user_id', [...owned.keys()]);
   if (members.error) throw members.error;
 
-  const groupNames = dbRows(targets.data).flatMap((target) => target.groups?.name ?? []);
+  const groupNames = dbRows(targets.data).flatMap((target) =>
+    target.groups?.organization_id === assignment.organization_id ? target.groups.name : [],
+  );
   return dbRows(members.data).flatMap(({ user_id }) => {
     const entry = owned.get(user_id);
     if (!entry) return [];

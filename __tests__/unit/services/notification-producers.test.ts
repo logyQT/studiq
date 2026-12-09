@@ -140,6 +140,12 @@ describe('TeacherAssignmentService notifies students', () => {
       assignmentId: 'a1',
       teacherId,
     });
+    // The owners of the reserved items hear of it from the same publish (#1329).
+    expect(notifier.bankItemsReserved).toHaveBeenCalledOnce();
+    expect(notifier.bankItemsReserved).toHaveBeenCalledWith({
+      assignmentId: 'a1',
+      publisherId: teacherId,
+    });
   });
 
   it('does not tell them again when an already published assignment is saved again', async () => {
@@ -148,6 +154,7 @@ describe('TeacherAssignmentService notifies students', () => {
     await service.publish('a1', { deadline: '2026-12-01T00:00:00.000Z', sealOrgWide: true }, ctx);
 
     expect(notifier.assignmentPublished).not.toHaveBeenCalled();
+    expect(notifier.bankItemsReserved).not.toHaveBeenCalled();
   });
 
   it('aborts instead of publishing when the previous status cannot be read', async () => {
@@ -173,6 +180,7 @@ describe('TeacherAssignmentService notifies students', () => {
 
     expect(result.success).toBe(false);
     expect(notifier.assignmentPublished).not.toHaveBeenCalled();
+    expect(notifier.bankItemsReserved).not.toHaveBeenCalled();
   });
 
   describe('grading', () => {

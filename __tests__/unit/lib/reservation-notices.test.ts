@@ -14,11 +14,16 @@ function table(data: unknown) {
   return query;
 }
 
-const item = (owner: string) => ({
-  questions: { created_by: owner, bank_id: `bank-${owner}`, question_banks: { name: owner } },
+const item = (owner: string, organizationId = 'org') => ({
+  questions: {
+    created_by: owner,
+    bank_id: `bank-${owner}`,
+    organization_id: organizationId,
+    question_banks: { name: owner },
+  },
 });
 
-function client(owners: string[]) {
+function client(owners: string[], foreignOwners: string[] = []) {
   const tables: Record<string, ReturnType<typeof table>> = {
     teacher_assignments: table({
       title: 'Test',
@@ -27,10 +32,17 @@ function client(owners: string[]) {
       deadline: '2026-11-20T08:45:00Z',
       seal_org_wide: true,
     }),
-    assignment_questions: table(owners.map((owner) => item(owner))),
-    assignment_targets: table([{ groups: { name: '8B' } }]),
-    // `gone` left the organisation.
-    org_members: table([{ user_id: 'anna' }, { user_id: 'ola' }]),
+    assignment_questions: table([
+      ...owners.map((owner) => item(owner)),
+      ...foreignOwners.map((owner) => item(owner, 'other-org')),
+    ]),
+    assignment_targets: table([
+      { groups: { name: '8B', organization_id: 'org' } },
+      { groups: { name: 'foreign', organization_id: 'other-org' } },
+    ]),
+    // `gone` left the organisation. The publisher is a member, so only the publisher filter
+    // keeps them out of the notices.
+    org_members: table([{ user_id: 'anna' }, { user_id: 'ola' }, { user_id: 'jan' }]),
   };
   return asSupabaseClient({ from: (name: string) => tables[name] });
 }
@@ -50,6 +62,13 @@ describe('reservation notices (#1329)', () => {
       groupNames: ['8B'],
       sealOrgWide: true,
     });
+  });
+
+  it('ignores an item and a group of another organisation', async () => {
+    const notices = await reservationNotices(client(['anna'], ['ola']), input);
+
+    expect(notices.map((n) => n.userId)).toEqual(['anna']);
+    expect(notices[0]?.payload.groupNames).toEqual(['8B']);
   });
 
   it('gives none when the publisher owns every item', async () => {
