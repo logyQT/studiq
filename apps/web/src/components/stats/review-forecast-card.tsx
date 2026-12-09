@@ -43,7 +43,7 @@ export function ReviewForecastCard({ goal }: { goal: number }) {
     queryKey: [...flashcardKeys.practice.all, 'forecast', range],
     url: `/api/v1/stats/forecast?days=${range}`,
   });
-  const { data: settings } = useApiQuery<{ new_cards_per_day: number }>({
+  const { data: settings } = useApiQuery<{ newCardsPerDay: number }>({
     queryKey: [...flashcardKeys.practice.all, 'settings'],
     url: '/api/v1/flashcards/practice/settings',
   });
@@ -120,9 +120,9 @@ export function ReviewForecastCard({ goal }: { goal: number }) {
             </ul>
           </>
         )}
-        {settings && (
+        {settings && settings.newCardsPerDay > 0 && (
           <p className="text-xs text-muted-foreground">
-            {t('new_cards', { count: settings.new_cards_per_day })}
+            {t('new_cards', { count: settings.newCardsPerDay })}
           </p>
         )}
       </CardContent>
