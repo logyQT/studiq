@@ -171,8 +171,9 @@ export async function checkOrgLimit(
 }
 
 /**
- * The caller's AI usage against `limitKey` (read-only). `plan` is the plan that
- * gave the limit, else the primary plan of the resolution, else `null`.
+ * The caller's AI usage against `limitKey` (read-only). `plan` is the effective
+ * primary plan of the resolution (org first, then personal, else `null`) —
+ * the union's `sources` ride on `resolveEntitlements` for debugging.
  *
  * One `read_ai_usage_windows` call answers every window for the member and,
  * when seated in the active org, for the seat pool (#1721). The read adds the
@@ -212,11 +213,8 @@ export async function getUsage(ctx: RequestContext, limitKey: LimitKey): Promise
       ? { poolId: poolRows[0]!.scope_id, ...windowsFromRows(poolRows, limit) }
       : null;
 
-  // The plan that gave the limit, which a seat or a personal plan can be (#1331).
-  const origin = resolved.limitSources[limitKey];
-
   return {
-    plan: (origin && resolved.sources[origin]?.planKey) || resolved.plan.primary,
+    plan: resolved.plan.primary,
     limitKey,
     binding: aiBindingWindow({ member, pool }),
     member,
