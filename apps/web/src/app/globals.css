@@ -619,6 +619,29 @@ body:has([data-top-bar='app']):has([data-collapsible='icon']) {
   --toast-offset-top: calc(var(--safe-top) + 3rem + 1px + 1.5rem);
 }
 
+/*
+ * A slow opacity loop reads as "starting" without a spinner, and it stays CSS-only
+ * so the splash paints before any script runs.
+ */
+@keyframes splash-fade {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@utility animate-splash {
+  animation: splash-fade 1.8s ease-in-out infinite;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    opacity: 0.85;
+  }
+}
+
 /* Toast styling */
 [data-sonner-toaster] {
   --normal-bg: var(--popover);
