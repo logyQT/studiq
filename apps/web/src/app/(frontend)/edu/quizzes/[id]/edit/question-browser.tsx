@@ -8,6 +8,7 @@ import { type ChangeEvent, useState } from 'react';
 import { EmptyState, ErrorState } from '@/components/shared/empty-state';
 import { useApiQuery } from '@/hooks/use-api';
 import { useDebounce } from '@/hooks/use-debounce';
+import { useOrgs } from '@/hooks/use-orgs';
 import { availableQuestions, type BrowseQuestion } from '@/lib/question-browser';
 import { questionKeys } from '@/lib/query-keys';
 
@@ -69,6 +70,7 @@ function BrowserItem({
 
 export function QuestionBrowser({ existingIds, onAdd, draggable = false }: QuestionBrowserProps) {
   const t = useTranslations('EduQuizEditPage');
+  const { activeOrg } = useOrgs();
   const [search, setSearch] = useState('');
   const [selectedBankId, setSelectedBankId] = useState<string | undefined>();
 
@@ -95,10 +97,13 @@ export function QuestionBrowser({ existingIds, onAdd, draggable = false }: Quest
     isError: questionsError,
     refetch: refetchQuestions,
   } = useApiQuery<BrowseQuestion[]>({
-    queryKey: questionKeys.list({
-      bankId: selectedBankId,
-      search: debouncedSearch || undefined,
-    }),
+    queryKey: questionKeys.list(
+      {
+        bankId: selectedBankId,
+        search: debouncedSearch || undefined,
+      },
+      activeOrg?.id ?? null,
+    ),
     url: `/api/v1/questions${queryString ? `?${queryString}` : ''}`,
   });
 

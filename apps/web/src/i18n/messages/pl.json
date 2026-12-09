@@ -602,6 +602,11 @@
     "load_error_desc": "Nie udało się odczytać Twojego członkostwa lub uprawnień w tym obszarze.",
     "retry": "Spróbuj ponownie"
   },
+  "ScopeGate": {
+    "load_error": "Nie udało się wczytać Twojej przestrzeni",
+    "load_error_desc": "Nie udało się odczytać listy organizacji lub przełączyć do pierwszej przestrzeni. Ta strona nie może się jeszcze wczytać.",
+    "retry": "Spróbuj ponownie"
+  },
   "AppJoinPage": {
     "title": "Dołącz do klasy",
     "description": "Wpisz kod zaproszenia lub wklej link zaproszenia, aby dołączyć do klasy",
@@ -1591,6 +1596,16 @@
     "branding_locked_title": "Własny branding",
     "branding_locked_desc": "Własny branding jest dostępny w planie Campus.",
     "branding_locked_cta": "Zobacz plany"
+  },
+  "DeckProgressReset": {
+    "action": "Zresetuj postęp…",
+    "title": "Zresetować Twój postęp w talii „{deck}”?",
+    "description": "{count, plural, one {Fiszka z tej talii będzie dla Ciebie znowu nowa.} few {Wszystkie # fiszki z tej talii będą dla Ciebie znowu nowe.} other {Wszystkie fiszki z tej talii (#) będą dla Ciebie znowu nowe.}} Dotychczasowe odpowiedzi zostają w statystykach.",
+    "confirm": "Zresetuj",
+    "cancel": "Anuluj",
+    "done": "Postęp zresetowany",
+    "nothing": "Nie było postępu do zresetowania",
+    "failed": "Nie udało się zresetować postępu"
   },
   "AppOnboarding": {
     "title": "Pierwsze kroki",
@@ -3295,14 +3310,36 @@
     "title": "Nowa kartkówka",
     "subtitle": "Utwórz nową kartkówkę dla uczniów"
   },
+  "QuizMenu": {
+    "rename": "Zmień nazwę",
+    "description": "Edytuj opis",
+    "rename_title": "Zmień nazwę quizu",
+    "rename_desc": "Nowa nazwa pojawi się na karcie quizu i w każdej kartkówce.",
+    "description_title": "Edytuj opis",
+    "description_desc": "Ten opis pojawia się na karcie quizu w bibliotece.",
+    "name_label": "Nazwa quizu",
+    "name_placeholder": "Nazwa quizu",
+    "description_label": "Opis",
+    "description_placeholder": "Opcjonalny opis",
+    "renamed": "Zmieniono nazwę quizu",
+    "description_saved": "Zaktualizowano opis",
+    "update_failed": "Nie udało się zaktualizować quizu",
+    "assignment": "Utwórz kartkówkę",
+    "delete_title": "Usunąć quiz?",
+    "delete_desc": "Usunąć quiz {name}? Tej operacji nie można cofnąć.",
+    "deleted": "Usunięto quiz",
+    "delete_failed": "Nie udało się usunąć quizu"
+  },
   "QuizDuplicate": {
     "action": "Duplikuj",
-    "action_named": "Duplikuj quiz {name}",
     "label": "(kopia)",
     "done": "Zduplikowano quiz",
     "skipped": "{count, plural, one {Pominięto # pytanie, którego} few {Pominięto # pytania, których} other {Pominięto # pytań, których}} bank już nie udostępnia",
     "failed": "Nie udało się zduplikować quizu",
-    "unsaved": "Zapisz zmiany, zanim zduplikujesz quiz"
+    "unsaved": "Zapisz zmiany, zanim zduplikujesz quiz",
+    "confirm_title": "Zduplikować quiz?",
+    "confirm_desc": "Utworzyć kopię quizu {name} i otworzyć ją w edytorze?",
+    "confirm_action": "Duplikuj"
   },
   "EduQuizzesPage": {
     "title": "Quizy",

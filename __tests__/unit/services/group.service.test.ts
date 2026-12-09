@@ -34,6 +34,7 @@ type QueryBuilder = {
   single: Mock;
   maybeSingle: Mock;
   rpc: Mock;
+  range: Mock;
 } & Pick<Promise<QueryResult>, 'then' | 'catch' | 'finally'>;
 
 function qb(data: unknown, error: unknown = null, count?: number): QueryBuilder {
@@ -49,6 +50,7 @@ function qb(data: unknown, error: unknown = null, count?: number): QueryBuilder 
     eq: vi.fn(() => b),
     in: vi.fn(() => b),
     order: vi.fn(() => b),
+    range: vi.fn(() => b),
     limit: vi.fn(() => b),
     single: vi.fn().mockResolvedValue(result),
     maybeSingle: vi.fn().mockResolvedValue(result),
@@ -608,6 +610,7 @@ describe('GroupService', () => {
       const members = [{ user_id: 'u-1', role: 'teacher' }];
       mock.from.mockReturnValueOnce(qb({ id: 'g-1' }));
       mock.from.mockReturnValueOnce(qb(members));
+      mock.from.mockReturnValueOnce(qb([]));
 
       const result = await service.getGroupMembers(ctx, 'g-1');
 
@@ -643,48 +646,27 @@ describe('GroupService', () => {
       expect(result.error).toBe('NOT_FOUND');
     });
 
-    it('replaces the roster as a diff: upserts additions, then removes stale rows', async () => {
-      const read = qb([
-        { user_id: 'test-user-id', role: 'teacher' },
-        { user_id: 'u-old', role: 'member' },
-      ]);
-      const upsert = qb(undefined); // the added member
-      const remove = qb(undefined); // the stale one
-      mock.from
-        .mockReturnValueOnce(qb(groupRow()))
-        .mockReturnValueOnce(read)
-        .mockReturnValueOnce(upsert)
-        .mockReturnValueOnce(remove);
+    it('replaces the roster in one call', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow()));
+      mock.rpc.mockResolvedValue({ error: null });
 
       const result = await service.setGroupMembers(ctx, 'g-1', {
-        members: [
-          { userId: 'test-user-id', role: 'teacher' },
-          { userId: 'u-new', role: 'member' },
-        ],
+        members: [{ userId: 'u-1', role: 'teacher' }],
       });
 
       expect(result.success).toBe(true);
-      expect(upsert.upsert).toHaveBeenCalledWith(
-        [{ group_id: 'g-1', user_id: 'u-new', role: 'member' }],
-        { onConflict: 'group_id,user_id' },
-      );
-      expect(remove.delete).toHaveBeenCalled();
-      expect(remove.in).toHaveBeenCalledWith('user_id', ['u-old']);
-      // #1767: the addition must land before the delete, or a group-scoped
-      // manager's own `teacher` row is gone when the INSERT policy asks.
-      expect(upsert.upsert.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY).toBeLessThan(
-        remove.delete.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
-      );
+      expect(mock.rpc).toHaveBeenCalledWith('replace_group_members', {
+        p_group_id: 'g-1',
+        p_members: [{ user_id: 'u-1', role: 'teacher' }],
+      });
     });
 
     it('lets the creator rewrite a roster that no longer names them', async () => {
       // The state `setGroupMembers` itself leaves behind: the wholesale replace
       // removed the creator's own `teacher` row, so the `group` scope's teacher
       // half cannot answer and only §6.3's `created_by` half can.
-      mock.from
-        .mockReturnValueOnce(qb(groupRow('g-mine', 'org-1', 'test-user-id')))
-        .mockReturnValueOnce(qb([]))
-        .mockReturnValueOnce(qb(undefined)); // upsert
+      mock.from.mockReturnValueOnce(qb(groupRow('g-mine', 'org-1', 'test-user-id')));
+      mock.rpc.mockResolvedValue({ error: null });
 
       const result = await service.setGroupMembers(groupScoped({}), 'g-mine', {
         members: [{ userId: 'u-1', role: 'member' }],
@@ -693,32 +675,9 @@ describe('GroupService', () => {
       expect(result.success).toBe(true);
     });
 
-    it("writes the caller's own role change last", async () => {
-      // A demotion drops the `teacher` row the removals need, so the caller's
-      // row must be the last write.
-      const read = qb([{ user_id: 'test-user-id', role: 'member' }]);
-      const callerUpsert = qb(undefined);
-      mock.from
-        .mockReturnValueOnce(qb(groupRow()))
-        .mockReturnValueOnce(read)
-        .mockReturnValueOnce(callerUpsert);
-
-      const result = await service.setGroupMembers(ctx, 'g-1', {
-        members: [{ userId: 'test-user-id', role: 'teacher' }],
-      });
-
-      expect(result.success).toBe(true);
-      expect(callerUpsert.upsert).toHaveBeenCalledWith(
-        [{ group_id: 'g-1', user_id: 'test-user-id', role: 'teacher' }],
-        { onConflict: 'group_id,user_id' },
-      );
-    });
-
     it('succeeds with empty members', async () => {
-      mock.from
-        .mockReturnValueOnce(qb(groupRow()))
-        .mockReturnValueOnce(qb([{ user_id: 'test-user-id', role: 'teacher' }]))
-        .mockReturnValueOnce(qb(undefined)); // delete
+      mock.from.mockReturnValueOnce(qb(groupRow()));
+      mock.rpc.mockResolvedValue({ error: null });
 
       const result = await service.setGroupMembers(ctx, 'g-1', { members: [] });
 
@@ -741,51 +700,11 @@ describe('GroupService', () => {
       expect(result.error).toBe('FORBIDDEN');
     });
 
-    it('returns error when the roster read fails', async () => {
-      mock.from
-        .mockReturnValueOnce(qb(groupRow()))
-        .mockReturnValueOnce(qb(null, { message: 'DB error' }));
+    it('returns error when the replace fails', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow()));
+      mock.rpc.mockResolvedValue({ error: { message: 'DB error' } });
 
       const result = await service.setGroupMembers(ctx, 'g-1', { members: [] });
-
-      expect(result.success).toBe(false);
-    });
-
-    it('leaves the stale rows alone when the addition fails', async () => {
-      // #1767 acceptance 3: a refused insert must not have deleted anything.
-      mock.from
-        .mockReturnValueOnce(qb(groupRow()))
-        .mockReturnValueOnce(qb([{ user_id: 'u-old', role: 'member' }]))
-        .mockReturnValueOnce(qb(null, { message: 'DB error' })); // upsert fails
-
-      const result = await service.setGroupMembers(ctx, 'g-1', {
-        members: [{ userId: 'u-new', role: 'member' }],
-      });
-
-      expect(result.success).toBe(false);
-      expect(mock.from).toHaveBeenCalledTimes(3);
-    });
-
-    it('returns error on delete failure', async () => {
-      mock.from
-        .mockReturnValueOnce(qb(groupRow()))
-        .mockReturnValueOnce(qb([{ user_id: 'u-old', role: 'member' }]))
-        .mockReturnValueOnce(qb(null, { message: 'DB error' }));
-
-      const result = await service.setGroupMembers(ctx, 'g-1', { members: [] });
-
-      expect(result.success).toBe(false);
-    });
-
-    it('returns error on insert failure', async () => {
-      mock.from
-        .mockReturnValueOnce(qb(groupRow()))
-        .mockReturnValueOnce(qb([]))
-        .mockReturnValueOnce(qb(null, { message: 'DB error' }));
-
-      const result = await service.setGroupMembers(ctx, 'g-1', {
-        members: [{ userId: 'u-1', role: 'teacher' }],
-      });
 
       expect(result.success).toBe(false);
     });
