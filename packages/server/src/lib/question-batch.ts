@@ -32,11 +32,11 @@ function outcome(
   reason: (id: string) => 'NOT_FOUND' | 'FORBIDDEN',
 ): QuestionBatchResult {
   const reached = new Set(done);
+  // Both lists follow the order of the request, whatever order the database answered in.
+  const requested = [...new Set(ids)];
   return {
-    done: [...done],
-    skipped: [...new Set(ids)]
-      .filter((id) => !reached.has(id))
-      .map((id) => ({ id, reason: reason(id) })),
+    done: requested.filter((id) => reached.has(id)),
+    skipped: requested.filter((id) => !reached.has(id)).map((id) => ({ id, reason: reason(id) })),
   };
 }
 
