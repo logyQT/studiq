@@ -263,6 +263,16 @@ Order matters; the gate runs before every account-type redirect.
 `POST /api/v1/setup/account-type`, session-only guard (a user, no permission and
 no `account_type` requirement), body `{ accountType, mode }`:
 
+> **Amendment (slice 4, 2026-12-08): the write happens at the confirm.** The
+> type step writes nothing. The client holds the persona, and the form's primary
+> button sends one packet to `POST /api/v1/setup/finalize`
+> (`{ accountType, action, join?, create?, idempotencyKey }`). That route writes
+> the persona through `set_account_type_self(mode: 'complete')` first, then the
+> action, then `profiles.setup_completed_at`, and refreshes the session once. A
+> stored key makes a replay return the first answer and create no second space.
+> `POST /api/v1/setup/account-type` remains the settings write. Because the type
+> step writes nothing, Previous can return to it without undoing a write.
+
 - `mode: 'complete'` is the onboarding path: only while the profile is untyped;
   the same value is `200`, a different value (another tab) is `409` and the
   client re-reads state.
@@ -391,12 +401,23 @@ While `account_type IS NULL`:
 ```
 /setup
   <SetupProgress />      partly filled at the persona step; remaining-step copy
-  <SetupTypeStep />      two cards + institution link; writes the persona; no back
+  <SetupTypeStep />      two cards + institution link; writes nothing
   <SetupActionStep />    join | create | skip, from the persona/state table
   <SetupJoinForm />      code or link → preview → accept; every persona
-  <SetupCreateForm />    name → optional invites (educator) → create
+  <SetupCreateForm />    name only → create
   <SetupDone />          confirmation (today's "Gotowe!") → persona's destination
 ```
+
+> **Amendment (slice 4, 2026-12-08): there is no review step, and the form's
+> primary button is the confirm.** The type step writes nothing; its Next opens
+> the action step. The action step's Next opens the join or create form, whose
+> primary button sends the one finalize packet — "Utwórz i wejdź" (create),
+> "Dołącz" (join) — or the quiet "Pomiń" for a student's skip. Previous is
+> always enabled because nothing is written before the confirm. Invites leave
+> onboarding: the create form asks only for the class/space name and one quiet
+> line says invites can be sent later from the space. The manager role line
+> everywhere it is named — the Done rail included — is "Zarządzam instytucją" /
+> "I manage an institution".
 
 | Persona  | Join                          | Create                                     | Skip        |
 | -------- | ----------------------------- | ------------------------------------------ | ----------- |
@@ -417,14 +438,17 @@ separate billing decision.
 
 Card content is part of the decision, not the implementation. Required content:
 
-| Choice           | Promise (Polish first)              | Consequence shown                                                           | Destination |
-| ---------------- | ----------------------------------- | --------------------------------------------------------------------------- | ----------- |
-| Student card     | "Uczę się" / "I learn"              | personal space; joining a class is optional                                 | `/app`      |
-| Educator card    | "Uczę" / "I teach"                  | your own space with your first class inside; you run it and teach the class | `/edu`      |
-| Institution link | "Prowadzę instytucję" / "I run one" | your own space; plans are bought per space                                  | `/manage`   |
+| Choice           | Promise (Polish first)                             | Consequence shown                                                           | Destination |
+| ---------------- | -------------------------------------------------- | --------------------------------------------------------------------------- | ----------- |
+| Student card     | "Uczę się" / "I learn"                             | personal space; joining a class is optional                                 | `/app`      |
+| Educator card    | "Prowadzę zajęcia" / "I teach classes"             | your own space with your first class inside; you run it and teach the class | `/edu`      |
+| Institution link | "Zarządzam instytucją" / "I manage an institution" | your own space; plans are bought per space                                  | `/manage`   |
 
-Every card also says the choice is changeable later (while no paid personal plan
-is active, per §4.12), and the screen has no preselection. **The copy never says
+The screen has no preselection. The change-later line is not on the cards: one
+quiet line appears on Done only — "Rolę możesz zmienić w ustawieniach konta."
+(Slice 4 relabelled the educator card to "Prowadzę zajęcia" and the institution
+link to "Zarządzam instytucją", so the choice and the confirmation use one verb
+for the same persona.) **The copy never says
 "organization", "Admin" or the plan name.** Internally the space is an
 organization on the free `launch` plan, the creator is its Admin and the class's
 `teacher`, and personal portable keys still carry (§0); the teacher sees a space

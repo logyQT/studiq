@@ -102,10 +102,9 @@ function actionsFor(persona: AccountType): SetupAction[] {
  * `setupCompletedAt` answers `done` even with no membership: completion is a
  * first-run fact, not a count of organizations.
  *
- * A student who skips is not `done` and a repeat visit offers the action again.
- * That behaviour holds only while slice 4 does not write `setup_completed_at` on
- * a skip: ADR-0016 §4.1 says a skip persists no completion, while §4.4/§4.6 say
- * a deliberate skip counts as completion. Slice 4 must settle which wins.
+ * A deliberate student skip counts as completion: slice 4 writes
+ * `setup_completed_at` in the same finalize packet, so a repeat visit answers
+ * `done` and the bar does not reappear (ADR-0016 §4.6).
  */
 export function resolveSetupState(input: SetupStateInput): SetupState {
   const meta: SetupStateMeta = {

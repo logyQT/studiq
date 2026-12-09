@@ -1,57 +1,33 @@
 import type { RequestContext } from '@studiq/authz';
 import { wrapService } from '@studiq/server/lib/observability';
-import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
-import { createServiceClient } from '@studiq/server/lib/supabase/service';
-import { toDbFailure } from '@studiq/server/lib/supabase-errors';
+import type { ServiceResult } from '@studiq/server/lib/service-result';
 import type { CreateClassroomInput } from '@studiq/server/models/classroom.model';
-import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Database } from '../types/database';
+import {
+  type OrganizationService,
+  organizationService,
+} from '@studiq/server/services/organization.service';
 
+/**
+ * The `/setup/classroom` creation path (ADR-0016 §0, §4.6).
+ *
+ * It used to create the organization and the org Admin only, so a "classroom"
+ * had no default group and no `teacher` membership, while `/api/v1/organization`
+ * produced a space with both. One creation path now serves the old route and
+ * the first-run shell: `OrganizationService.createAndJoinForUser` inserts the
+ * default group and the creator as its teacher. The type field is preserved
+ * because the old route reads the returned org id.
+ */
 export class ClassroomService {
-  // Classroom provisioning is the only thing this service does, and every step
-  // runs before the caller is a member: RLS hides the new organization, its
-  // trigger-created roles and the membership row from a user-session client, so
-  // the whole sequence is service-role (authorization stays in the controller).
-  constructor(private createAdminClient: () => SupabaseClient<Database> = createServiceClient) {}
+  constructor(
+    private organizations: Pick<OrganizationService, 'createAndJoinForUser'> = organizationService,
+  ) {}
 
-  async create(ctx: RequestContext, data: CreateClassroomInput): Promise<ServiceResult<unknown>> {
-    const supabase = this.createAdminClient();
-
-    const { data: org, error: orgError } = await supabase
-      .from('organizations')
-      .insert({ name: data.name })
-      .select()
-      .single();
-
-    if (orgError) return toDbFailure(orgError);
-
-    const { data: adminRole } = await supabase
-      .from('org_roles')
-      .select('id')
-      .eq('organization_id', org.id)
-      .eq('name', 'admin')
-      .eq('is_system', true)
-      .single();
-    if (!adminRole) {
-      await supabase.from('organizations').delete().eq('id', org.id);
-      return failure('INTERNAL_SERVER');
-    }
-
-    const { error: memberError } = await supabase.from('org_members').insert({
-      organization_id: org.id,
-      user_id: ctx.userId,
-      org_role_id: adminRole.id,
-    });
-
-    if (memberError) {
-      await supabase.from('organizations').delete().eq('id', org.id);
-      return toDbFailure(memberError);
-    }
-
-    return success({ ...org, adminRoleId: adminRole.id });
+  async create(
+    ctx: RequestContext,
+    data: CreateClassroomInput,
+  ): Promise<ServiceResult<Record<string, unknown>>> {
+    return this.organizations.createAndJoinForUser(ctx.userId, { name: data.name });
   }
 }
-export const classroomService = wrapService(
-  new ClassroomService(createServiceClient),
-  'classroom.service',
-);
+
+export const classroomService = wrapService(new ClassroomService(), 'classroom.service');

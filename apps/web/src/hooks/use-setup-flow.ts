@@ -1,0 +1,315 @@
+'use client';
+
+import { AccountType } from '@studiq/authz';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { useOrgs } from '@/hooks/use-orgs';
+import { apiGet, apiPost } from '@/lib/api';
+import { invalidateAuthority } from '@/lib/query-cache';
+import { classifySetupError, type SetupSubmitError } from '@/lib/setup-flow';
+import {
+  resolveSetupProgress,
+  resolveSetupState,
+  type SetupAction,
+  type SetupDestination,
+  type SetupOrigin,
+  type SetupPendingAction,
+  type SetupProgress,
+  type SetupState,
+} from '@/lib/setup';
+
+interface SetupStateResponse {
+  accountType: AccountType | null;
+  setupCompletedAt: string | null;
+}
+
+export interface SetupFinalizeResponse {
+  destination: SetupDestination;
+  organizationId: string | null;
+}
+
+function readClaim(user: { app_metadata: Record<string, unknown> } | null): AccountType | null {
+  const raw: unknown = user?.app_metadata.account_type;
+  if (raw === AccountType.STUDENT || raw === AccountType.EDUCATOR || raw === AccountType.MANAGER) {
+    return raw;
+  }
+  return null;
+}
+
+/**
+ * The shell's state and its one write.
+ *
+ * The step is never stored: `resolveSetupState` derives it from the claim (or
+ * the persona picked on the type step), the settled org list and
+ * `setup_completed_at`. The hook adds only what the resolver cannot know — the
+ * local persona before the confirm, the chosen action and the form open under
+ * it — and feeds it back as resolver input, so there is no second step machine.
+ *
+ * Nothing is written before the confirm: the persona, the join/create payload
+ * and the idempotency key travel in one packet to `/api/v1/setup/finalize`.
+ */
+export function useSetupFlow() {
+  const { user, refresh } = useAuth();
+  const {
+    orgs,
+    isPending: orgsPending,
+    isFetching: orgsFetching,
+    isError: orgsError,
+    refetch: refetchOrgs,
+  } = useOrgs();
+  const queryClient = useQueryClient();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const intent = searchParams.get('intent') === 'join' ? 'join' : null;
+  const token = searchParams.get('token');
+
+  const claim = readClaim(user);
+
+  const stateQuery = useQuery<SetupStateResponse>({
+    queryKey: ['setup-state'],
+    queryFn: () => apiGet<SetupStateResponse>('/api/v1/setup/state'),
+    enabled: !!user,
+  });
+
+  const [chosenPersona, setChosenPersona] = useState<AccountType | null>(null);
+  const [pendingAction, setPendingAction] = useState<SetupPendingAction | null>(null);
+  const [selectedAction, setSelectedAction] = useState<SetupAction | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [completedAt, setCompletedAt] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<SetupSubmitError | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const startedRef = useRef(false);
+  const completedRef = useRef(false);
+  const idempotencyRef = useRef<{ action: SetupAction; key: string } | null>(null);
+
+  const effectivePersona = chosenPersona ?? claim;
+  const isLocalChoice = claim === null && chosenPersona !== null;
+  const setupCompletedAt = completedAt ?? stateQuery.data?.setupCompletedAt ?? null;
+  // A completion fact outranks the org read: a returning (or just-finished) run
+  // is Done even when that read is still settling or failed (ADR-0016 §4.1).
+  const completed = setupCompletedAt !== null;
+
+  const origin: SetupOrigin = setupCompletedAt
+    ? 'returning'
+    : intent === 'join'
+      ? 'intent'
+      : 'first-run';
+
+  const state: SetupState = useMemo(
+    () =>
+      resolveSetupState({
+        accountType: effectivePersona,
+        orgsCount: orgs.length,
+        // An untyped caller cannot read `/me/orgs`; once a local persona is
+        // chosen, that 401 belongs to the untyped claim, not to this step.
+        isPending: isLocalChoice || completed ? false : stateQuery.isPending || orgsPending,
+        isFetching: isLocalChoice || completed ? false : stateQuery.isFetching || orgsFetching,
+        isError: isLocalChoice || completed ? false : stateQuery.isError || orgsError,
+        // The untyped join branch needs a persona to send; until slice 5 types
+        // the account from the invitation, an untyped caller chooses a role
+        // first. The token is kept and the join action follows.
+        intent: effectivePersona ? intent : null,
+        token,
+        pendingAction: pendingAction ?? (intent === 'join' ? 'join' : null),
+        setupCompletedAt,
+        origin,
+      }),
+    [
+      effectivePersona,
+      isLocalChoice,
+      completed,
+      orgs.length,
+      stateQuery.isPending,
+      stateQuery.isFetching,
+      stateQuery.isError,
+      orgsPending,
+      orgsFetching,
+      orgsError,
+      intent,
+      token,
+      pendingAction,
+      setupCompletedAt,
+      origin,
+    ],
+  );
+
+  const progress: SetupProgress | null = resolveSetupProgress(state);
+
+  const emit = useCallback((event: string, extra?: Record<string, string>) => {
+    void apiPost('/api/v1/setup/events', { event, ...extra }).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (startedRef.current) return;
+    if (origin !== 'first-run') return;
+    if (!user) return;
+    startedRef.current = true;
+    emit('setup.started');
+  }, [emit, origin, user]);
+
+  const selectPersona = useCallback(
+    (persona: AccountType) => {
+      setChosenPersona(persona);
+      setPendingAction(null);
+      setSelectedAction(null);
+      setFormOpen(false);
+      setSubmitError(null);
+      emit('setup.persona_selected', { persona });
+    },
+    [emit],
+  );
+
+  const selectInstitution = useCallback(() => {
+    setChosenPersona(AccountType.MANAGER);
+    setPendingAction('create');
+    setSelectedAction('create');
+    setFormOpen(false);
+    setSubmitError(null);
+    emit('setup.persona_selected', { persona: AccountType.MANAGER });
+  }, [emit]);
+
+  const backToType = useCallback(() => {
+    setChosenPersona(null);
+    setPendingAction(null);
+    setSelectedAction(null);
+    setFormOpen(false);
+    setSubmitError(null);
+  }, []);
+
+  const back = useCallback(() => {
+    if (formOpen) {
+      setFormOpen(false);
+      setSubmitError(null);
+      return;
+    }
+    if (claim === null) backToType();
+  }, [claim, formOpen, backToType]);
+
+  const chooseAction = useCallback(
+    (action: SetupAction) => {
+      setSelectedAction(action);
+      if (action === 'skip') {
+        setFormOpen(false);
+        return;
+      }
+      setFormOpen(true);
+      setSubmitError(null);
+      emit('setup.action_selected', {
+        action,
+        ...(effectivePersona ? { persona: effectivePersona } : {}),
+      });
+    },
+    [effectivePersona, emit],
+  );
+
+  const next = useCallback(() => {
+    const primary: SetupAction = effectivePersona === AccountType.STUDENT ? 'join' : 'create';
+    chooseAction(selectedAction ?? primary);
+  }, [chooseAction, effectivePersona, selectedAction]);
+
+  const submit = useCallback(
+    async (action: SetupAction, payload: { token?: string; name?: string }) => {
+      if (!effectivePersona) return false;
+
+      const keyForAction =
+        idempotencyRef.current?.action === action
+          ? idempotencyRef.current.key
+          : crypto.randomUUID();
+      idempotencyRef.current = { action, key: keyForAction };
+
+      setIsSubmitting(true);
+      setSubmitError(null);
+
+      try {
+        const response = await apiPost<SetupFinalizeResponse>('/api/v1/setup/finalize', {
+          accountType: effectivePersona,
+          action,
+          ...(payload.token ? { join: { token: payload.token } } : {}),
+          ...(payload.name ? { create: { name: payload.name } } : {}),
+          idempotencyKey: keyForAction,
+        });
+
+        idempotencyRef.current = null;
+        setCompletedAt(new Date().toISOString());
+        setChosenPersona(effectivePersona);
+        setFormOpen(false);
+
+        if (!completedRef.current) {
+          completedRef.current = true;
+          emit('setup.completed', {
+            action,
+            persona: effectivePersona,
+          });
+        }
+
+        // The response is the destination; the resolver will produce the same
+        // one from the persona, so Done can render on the next paint.
+        await queryClient.invalidateQueries({ queryKey: ['orgs'], refetchType: 'all' });
+        invalidateAuthority(queryClient, { refetchPartitioned: false });
+        void refresh();
+
+        return response;
+      } catch (error) {
+        setSubmitError(classifySetupError(error));
+        return false;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    [effectivePersona, emit, queryClient, refresh],
+  );
+
+  const submitJoin = useCallback(
+    (inviteToken: string) => submit('join', { token: inviteToken }),
+    [submit],
+  );
+
+  const submitCreate = useCallback((name: string) => submit('create', { name }), [submit]);
+
+  const skip = useCallback(() => submit('skip', {}), [submit]);
+
+  const signOut = useCallback(async () => {
+    try {
+      await fetch('/api/v1/auth/logout', { method: 'POST' });
+    } finally {
+      window.location.assign('/login');
+    }
+  }, []);
+
+  const destination: SetupDestination | null = state.step === 'done' ? state.destination : null;
+
+  return {
+    user,
+    state,
+    progress,
+    destination,
+    claim,
+    persona: effectivePersona,
+    selectedAction,
+    formOpen,
+    submitError,
+    isSubmitting,
+    selectPersona,
+    selectInstitution,
+    backToType,
+    back,
+    chooseAction,
+    next,
+    submitJoin,
+    submitCreate,
+    skip,
+    signOut,
+    retry: () => {
+      void stateQuery.refetch();
+      void refetchOrgs();
+    },
+    intentToken: token,
+    clearError: () => setSubmitError(null),
+    goToDestination: () => {
+      if (destination) router.replace(destination);
+    },
+  };
+}

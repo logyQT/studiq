@@ -25,6 +25,16 @@ export class OrganizationService {
   ) {}
 
   async create(ctx: RequestContext, data: CreateOrganizationInput) {
+    return this.createForUser(ctx.userId, data);
+  }
+
+  /**
+   * Same provisioning, addressed by user id. The first-run finalize route has
+   * only a `SessionContext` (a proven user, no persona) and must create the
+   * space before the refreshed claim is available, so it cannot build a
+   * `RequestContext`. Nothing below reads the context beyond the user id.
+   */
+  async createForUser(userId: string, data: CreateOrganizationInput) {
     const supabase = this.createAdminClient();
 
     const { data: organization, error } = await supabase
@@ -55,7 +65,7 @@ export class OrganizationService {
     if (defaultGroup) {
       const { error: me } = await supabase.from('group_members').insert({
         group_id: defaultGroup.id,
-        user_id: ctx.userId,
+        user_id: userId,
         role: 'teacher',
       });
       if (me) return toDbFailure(me);
@@ -68,7 +78,15 @@ export class OrganizationService {
     ctx: RequestContext,
     data: CreateOrganizationInput,
   ): Promise<ServiceResult<Record<string, unknown>>> {
-    const base = await this.create(ctx, data);
+    return this.createAndJoinForUser(ctx.userId, data);
+  }
+
+  /** `createAndJoin` for a caller the route knows only by id (first-run finalize). */
+  async createAndJoinForUser(
+    userId: string,
+    data: CreateOrganizationInput,
+  ): Promise<ServiceResult<Record<string, unknown>>> {
+    const base = await this.createForUser(userId, data);
     if (!base.success) return base;
 
     const org = base.data;
@@ -97,7 +115,7 @@ export class OrganizationService {
 
     const { error: memberError } = await supabase.from('org_members').insert({
       organization_id: org.id,
-      user_id: ctx.userId,
+      user_id: userId,
       org_role_id: adminRole.id,
     });
 
