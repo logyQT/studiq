@@ -18,7 +18,7 @@ export function AiChatGreeting({ userName, onSuggestion }: AiChatGreetingProps) 
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -10 }}
-      transition={{ duration: 0.3, ease: 'easeOut' }}
+      transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
       className="mb-8 text-center"
     >
       <h1 className="mb-2 text-4xl font-medium tracking-tight sm:text-5xl md:text-6xl">

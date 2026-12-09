@@ -133,6 +133,7 @@ export function RetentionCurveCard() {
                     fill="var(--color-accuracy)"
                     radius={[6, 6, 0, 0]}
                     shape={renderRetentionBar}
+                    isAnimationActive={false}
                   />
                 </BarChart>
               </ChartContainer>
