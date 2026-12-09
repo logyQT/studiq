@@ -323,14 +323,15 @@
   }
 
   /*
-   * tw-animate's entry and exit layers (Radix, vaul, sonner) read `--tw-ease`,
-   * and it declares `@property --tw-ease { inherits: false }`: a value on
+   * The entry and exit layers (Radix, vaul, sonner) read `--tw-ease`, and
+   * Tailwind v4 declares `@property --tw-ease { inherits: false }`: a value on
    * `:root` never reaches the element. Setting it on every element puts the one
    * curve on those layers too; an explicit `ease-*` utility still overrides it.
    */
   *,
   ::before,
-  ::after {
+  ::after,
+  ::backdrop {
     --tw-ease: cubic-bezier(0.2, 0, 0, 1);
   }
 
@@ -675,13 +676,17 @@ body:has([data-top-bar='app']):has([data-collapsible='icon']) {
 
 /*
  * The motion ceiling (DESIGN.md: 140ms hover/press, 220ms entrance, 320ms hard
- * limit). vaul writes `transition: transform .5s cubic-bezier(.32, .72, 0, 1)`
- * inline on the drawer, so only an `!important` override reaches it; the drawer
- * then lands on the house curve like every other surface.
+ * limit). vaul drives the drawer twice: `transition: transform .5s` inline for the
+ * drag, and a `slideFromBottom` keyframe animation for the entry. Overriding only
+ * the transition left every drawer sliding in for 500ms, so both are pinned here,
+ * and the overlay's fade with them.
  */
-[data-vaul-drawer] {
+[data-vaul-drawer],
+[data-vaul-overlay] {
   transition-duration: 220ms !important;
   transition-timing-function: cubic-bezier(0.2, 0, 0, 1) !important;
+  animation-duration: 220ms !important;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1) !important;
 }
 
 /*

@@ -20,8 +20,12 @@ const ROOTS = [
 /** Extensions that can carry a Framer Motion transition or a Tailwind duration. */
 const EXTENSIONS = new Set(['.ts', '.tsx']);
 
-/** Overshoot is the defect: a spring config names one or more of these. */
-const SPRING = /\b(?:type:\s*['"]spring['"]|stiffness|damping)\b/;
+/**
+ * Overshoot is the defect. `type: 'spring'` carries no word character after the
+ * closing quote, so a trailing `\b` would never match it — that is how a bare
+ * `{ type: 'spring' }` once survived this scan.
+ */
+const SPRING = /\b(?:type:\s*['"]spring['"]|stiffness\b|damping\b)/;
 const MAX_MS = 320;
 
 interface Offence {
@@ -54,16 +58,23 @@ function scan(pattern: RegExp): Offence[] {
   );
 }
 
-/** `duration-700` is 700 ms, `duration-[220ms]` is 220 ms; anything over the ceiling is a finding. */
+/**
+ * `duration-700` is 700 ms, `duration-[220ms]` is 220 ms, `duration-[0.7s]` is 700 ms.
+ * A value in seconds used to slip past because only `ms` was read.
+ */
 function overCeiling(): Offence[] {
-  const duration = /\bduration-\[(\d+)ms\]|\bduration-(\d+)\b/g;
+  const duration = /\bduration-\[([\d.]+)(ms|s)\]|\bduration-(\d+)\b/g;
   return ROOTS.flatMap((root) =>
     sourceFiles(root).flatMap((file) =>
       readFileSync(file, 'utf8')
         .split('\n')
         .flatMap((text, index) =>
           [...text.matchAll(duration)]
-            .map((match) => Number(match[1] ?? match[2]))
+            .map((match) =>
+              match[3] === undefined
+                ? Number(match[1]) * (match[2] === 's' ? 1000 : 1)
+                : Number(match[3]),
+            )
             .filter((ms) => ms > MAX_MS)
             .map((ms) => ({
               file: path.relative(process.cwd(), file),

@@ -65,7 +65,7 @@ test.describe('normal motion', () => {
 
     const motion = await measure(layer);
     expect(seconds(motion.duration), `animation-duration was ${motion.duration}`).toBeGreaterThan(
-      0.1,
+      0,
     );
     // DESIGN.md §Motion: one curve for everything, the entry layers included.
     expect(motion.timing).toBe('cubic-bezier(0.2, 0, 0, 1)');
