@@ -9,6 +9,7 @@ import { POST as finalizePost } from '@/app/(backend)/api/v1/setup/finalize/rout
 import { GET as stateGet } from '@/app/(backend)/api/v1/setup/state/route';
 import { POST as eventsPost } from '@/app/(backend)/api/v1/setup/events/route';
 import { POST as invitePost } from '@/app/(backend)/api/v1/organization/invites/route';
+import { POST as organizationPost } from '@/app/(backend)/api/v1/organization/route';
 import { GET as profileGet } from '@/app/(backend)/api/v1/me/profile/route';
 
 /**
@@ -345,29 +346,173 @@ describe('POST /api/v1/setup/finalize', () => {
     expect(await memberships(student.id)).toHaveLength(1);
   });
 
-  it('leaves no completion marker or stored answer when the invitation is invalid', async () => {
-    const user = await createUntypedUser('invalid');
-    await signInClientFor(user);
+  it('refuses a student create with the direct route’s code and writes no marker', async () => {
+    const student = await createTestUser({ role: 'student' });
+    createdUserIds.push(student.id);
+    const cookies = await signInCookies(student);
+    const requests = serveRequestsFromCookies();
+    requests.send(cookies);
 
-    const response = await finalize({
+    const packet = {
       accountType: 'student',
-      action: 'join',
-      join: { token: 'not-a-real-token' },
-      idempotencyKey: `invalid-${suiteId}-key`,
-    });
+      action: 'create',
+      create: { name: `Klasa ${suiteId}` },
+      idempotencyKey: `matrix-${suiteId}-key`,
+    };
 
-    expect(response.status).toBe(404);
-    const row = await profile(user.id);
-    // The persona is the one documented partial state; completion and the key
-    // are not written, so a retry can finish the packet.
-    expect(row?.account_type).toBe('student');
+    const response = await finalize(packet);
+    expect(response.status).toBe(403);
+
+    const direct = await organizationPost(
+      createNextRequest('http://localhost/api/v1/organization', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: `Klasa ${suiteId}` }),
+      }),
+    );
+    expect(direct.status).toBe(403);
+
+    const row = await profile(student.id);
     expect(row?.setup_completed_at).toBeNull();
-
+    expect(await memberships(student.id)).toHaveLength(0);
     const { data: stored } = await service
       .from('setup_finalizations')
       .select('idempotency_key')
-      .eq('user_id', user.id);
+      .eq('user_id', student.id);
     expect(stored ?? []).toHaveLength(0);
+  });
+
+  it('creates exactly one space, one membership and one finalization for two parallel packets', async () => {
+    const user = await createUntypedUser('race');
+    const cookies = await signInCookies(user);
+    const requests = serveRequestsFromCookies();
+    requests.send(cookies);
+
+    const packet = {
+      accountType: 'educator',
+      action: 'create',
+      create: { name: `Wyścig ${suiteId}` },
+      idempotencyKey: `race-${suiteId}-key`,
+    };
+
+    const [first, second] = await Promise.all([finalize(packet), finalize(packet)]);
+    const statuses = [first.status, second.status];
+
+    // A losing packet either sees the winner's committed answer or is told to
+    // retry; it never runs the action itself.
+    expect(statuses.filter((status) => status === 200).length).toBeGreaterThanOrEqual(1);
+    expect(statuses.every((status) => status === 200 || status === 409)).toBe(true);
+
+    let winnerId: string | undefined;
+    for (const response of [first, second]) {
+      if (response.status !== 200) continue;
+      const body = await json<{ data: { organizationId: string } }>(response);
+      winnerId = winnerId ?? body.data.organizationId;
+      expect(body.data.organizationId).toBe(winnerId);
+    }
+
+    // A client retry with the same key finishes on the stored answer.
+    if (statuses.includes(409)) {
+      requests.send(cookies);
+      const retry = await finalize(packet);
+      expect(retry.status).toBe(200);
+      const body = await json<{ data: { organizationId: string } }>(retry);
+      expect(body.data.organizationId).toBe(winnerId);
+    }
+
+    expect(winnerId).toBeTruthy();
+    createdOrgIds.push(winnerId!);
+
+    const members = await memberships(user.id);
+    expect(members).toHaveLength(1);
+    expect(members[0]?.organization_id).toBe(winnerId);
+
+    const { data: stored } = await service
+      .from('setup_finalizations')
+      .select('status')
+      .eq('user_id', user.id)
+      .eq('idempotency_key', packet.idempotencyKey);
+    expect(stored ?? []).toHaveLength(1);
+    expect(stored?.[0]?.status).toBe('complete');
+
+    // The organization existed once: the two requests must not have made two.
+    const { data: orgs } = await service
+      .from('organizations')
+      .select('id')
+      .eq('name', packet.create.name);
+    expect(orgs ?? []).toHaveLength(1);
+  });
+
+  it('resumes a failed packet instead of reporting the invitation twice', async () => {
+    const fixture = await before({ role: 'manager', org: true });
+    createdOrgIds.push(fixture.orgId!);
+    const student = await createTestUser({ role: 'student' });
+
+    mockUser(fixture.user);
+    const inviteResponse = await invitePost(
+      createNextRequest(
+        'http://localhost/api/v1/organization/invites',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: student.email,
+            targetOrgRoleId: (
+              await service
+                .from('org_roles')
+                .select('id')
+                .eq('organization_id', fixture.orgId!)
+                .eq('name', 'member')
+                .single()
+            ).data!.id,
+          }),
+        },
+        { active_org_id: fixture.orgId! },
+      ),
+    );
+    expect(inviteResponse.status).toBe(201);
+
+    const { data: invite } = await service
+      .from('invitations')
+      .select('token')
+      .eq('email', student.email)
+      .eq('organization_id', fixture.orgId!)
+      .single();
+    expect(invite?.token).toBeTruthy();
+
+    await signInClientFor(student);
+    const key = `resume-${suiteId}-key`;
+
+    // The first attempt fails on a bad code and leaves a resumable row.
+    const failed = await finalize({
+      accountType: 'student',
+      action: 'join',
+      join: { token: 'not-a-real-token' },
+      idempotencyKey: key,
+    });
+    expect(failed.status).toBe(404);
+    const { data: failedRow } = await service
+      .from('setup_finalizations')
+      .select('status')
+      .eq('user_id', student.id)
+      .eq('idempotency_key', key)
+      .maybeSingle();
+    expect(failedRow?.status).toBe('failed');
+    expect((await profile(student.id))?.setup_completed_at).toBeNull();
+
+    // The same key with the real code finishes the packet.
+    const resumed = await finalize({
+      accountType: 'student',
+      action: 'join',
+      join: { token: invite!.token },
+      idempotencyKey: key,
+    });
+    const body = await json<{ data: { destination: string; organizationId: string } }>(resumed);
+
+    expect(resumed.status).toBe(200);
+    expect(body.data.organizationId).toBe(fixture.orgId);
+    expect((await profile(student.id))?.setup_completed_at).toBeTruthy();
+    expect(await memberships(student.id)).toHaveLength(1);
   });
 });
 

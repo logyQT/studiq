@@ -333,7 +333,7 @@
     "rail": {
       "aria": "Setup context",
       "status_type": "Account created. 2 steps left.",
-      "status_action": "Last step: set up your space.",
+      "status_action": "Last step: set up your <mark>space</mark>.",
       "status_done": "Done. You're set.",
       "note_type": "First you choose a role. Then you set up your space.",
       "note_student": "You learn. The space is personal and a class is optional.",
@@ -386,7 +386,8 @@
       "submit": "Join",
       "server_error": "We could not join. Try again.",
       "retry": "Try again",
-      "org_full": "This space has reached its member limit. The code is valid — ask the administrator to free a seat."
+      "org_full": "This space has reached its member limit. The code is valid — ask the administrator to free a seat.",
+      "checking": "Checking the code…"
     },
     "create": {
       "educator_title": "Name your first class.",

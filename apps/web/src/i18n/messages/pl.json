@@ -366,7 +366,7 @@
     "rail": {
       "aria": "Kontekst konfiguracji",
       "status_type": "Konto utworzone. Zostały 2 kroki.",
-      "status_action": "Ostatni krok: przygotuj swoją przestrzeń.",
+      "status_action": "Ostatni krok: przygotuj swoją <mark>przestrzeń</mark>.",
       "status_done": "Gotowe. Miłej pracy.",
       "note_type": "Najpierw wybierasz rolę. Potem przygotowujesz przestrzeń.",
       "note_student": "Uczysz się. Przestrzeń jest osobista, a klasa jest opcjonalna.",
@@ -419,7 +419,8 @@
       "submit": "Dołącz",
       "server_error": "Nie udało się dołączyć. Spróbuj ponownie.",
       "retry": "Spróbuj ponownie",
-      "org_full": "Ta przestrzeń osiągnęła limit członków. Kod jest prawidłowy — poproś administratora o zwolnienie miejsca."
+      "org_full": "Ta przestrzeń osiągnęła limit członków. Kod jest prawidłowy — poproś administratora o zwolnienie miejsca.",
+      "checking": "Sprawdzam kod…"
     },
     "create": {
       "educator_title": "Nazwij swoją pierwszą klasę.",

@@ -3,8 +3,9 @@
 --
 -- The client sends the whole first run in one request. A retried packet must
 -- return the first answer and create no second space or membership, so the key
--- and its answer are stored per user. The row is written only after the action
--- succeeded, which makes a replay a read of the committed outcome.
+-- and its answer are stored per user. The row is claimed before the action by
+-- 20261209120000_setup_finalization_claim.sql, which adds the status, persona,
+-- action and resume columns.
 --
 -- Rows are read and written by the service role only: RLS is enabled with no
 -- policy, so the anon and authenticated roles see nothing even if a grant is

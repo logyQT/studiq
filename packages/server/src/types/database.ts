@@ -2271,25 +2271,37 @@ export type Database = {
       };
       setup_finalizations: {
         Row: {
+          account_type: string;
+          action: string;
           created_at: string;
           destination: string;
           idempotency_key: string;
           organization_id: string | null;
+          status: string;
+          updated_at: string;
           user_id: string;
         };
         ComputedFields: never;
         Insert: {
+          account_type: string;
+          action: string;
           created_at?: string;
           destination: string;
           idempotency_key: string;
           organization_id?: string | null;
+          status?: string;
+          updated_at?: string;
           user_id: string;
         };
         Update: {
+          account_type?: string;
+          action?: string;
           created_at?: string;
           destination?: string;
           idempotency_key?: string;
           organization_id?: string | null;
+          status?: string;
+          updated_at?: string;
           user_id?: string;
         };
         Relationships: [

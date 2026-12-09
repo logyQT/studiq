@@ -18,6 +18,8 @@ export type SetupPendingAction = 'create' | 'join';
 export interface SetupStateInput {
   /** `app_metadata.account_type`; `null` or absent means the account is untyped. */
   accountType: AccountType | null | undefined;
+  /** `useAuth().isLoading` — `/auth/me` has no answer yet, so the claim is unknown. */
+  isAuthPending?: boolean;
   /** Memberships `/me/orgs` reported. Read only after the list settles. */
   orgsCount: number;
   /** React Query `isPending` — the `['orgs']` query has no answer yet. */
@@ -112,6 +114,11 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
     setupCompletedAt: input.setupCompletedAt,
   };
 
+  // The claim is unknown until `/auth/me` answers. Painting the type step in
+  // that window shows a typed account the first-run cards and lets a click
+  // outrank the real claim (R3), so the shell waits instead.
+  if (input.isAuthPending) return { ...meta, step: 'loading' };
+
   if (input.accountType == null) {
     if (input.intent === 'join' && hasToken(input.token)) {
       return {
@@ -179,4 +186,37 @@ export function resolveSetupProgress(state: SetupState): SetupProgress | null {
 
   const completed = state.step === 'type' ? 1 : state.step === 'action' ? 2 : SETUP_PROGRESS_TOTAL;
   return { completed, total: SETUP_PROGRESS_TOTAL };
+}
+
+/**
+ * The destination the Done screen navigates to. The finalize response is
+ * authoritative for a run that just finished; the resolver's persona map is the
+ * fallback for a returning visit, which has no response to read (R1 in the
+ * round-1 findings).
+ */
+export function resolveDoneDestination(
+  responseDestination: SetupDestination | null,
+  state: SetupState,
+): SetupDestination | null {
+  if (responseDestination) return responseDestination;
+  return state.step === 'done' ? state.destination : null;
+}
+
+/**
+ * `setup.started` belongs to the first `/setup` render of a gated first run
+ * (ADR-0016 §4.11). The state read must have settled, otherwise a returning or
+ * completed account fires it during the loading window (M3).
+ */
+export function shouldEmitSetupStarted(input: {
+  authResolved: boolean;
+  stateResolved: boolean;
+  origin: SetupOrigin;
+  setupCompletedAt: string | null;
+}): boolean {
+  return (
+    input.authResolved &&
+    input.stateResolved &&
+    input.origin === 'first-run' &&
+    input.setupCompletedAt === null
+  );
 }

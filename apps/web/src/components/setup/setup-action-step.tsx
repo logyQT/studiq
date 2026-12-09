@@ -4,6 +4,7 @@ import { AccountType } from '@studiq/authz';
 import { Check } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import type { ReactNode } from 'react';
+import { useFocusOnMount } from '@/hooks/use-focus-on-mount';
 import type { SetupAction } from '@/lib/setup';
 
 interface SetupActionStepProps {
@@ -28,6 +29,11 @@ const PRIMARY_BUTTON =
  * The action step. Nothing here writes: choosing an action only opens its form,
  * and the form's primary button is the confirm (ADR-0016 §4.6, amended by this
  * slice: no review state, Previous exists because nothing is written yet).
+ *
+ * Previous is offered only to an untyped first run (`canGoBack`), where it
+ * returns to the type step. A typed visit must not reach the type step, so it
+ * has no Previous rather than a disabled one: for that caller the control can
+ * never become possible (round-1 finding M2).
  */
 export function SetupActionStep({
   persona,
@@ -42,6 +48,7 @@ export function SetupActionStep({
   children,
 }: SetupActionStepProps) {
   const t = useTranslations('Setup.action');
+  const headingRef = useFocusOnMount();
   const isStudent = persona === AccountType.STUDENT;
   const primaryAction: SetupAction = actions.includes('create') ? 'create' : 'join';
   const secondaryAction: SetupAction | null = actions.includes('skip')
@@ -68,7 +75,11 @@ export function SetupActionStep({
 
   return (
     <div>
-      <h1 className="max-w-[24ch] text-2xl font-semibold leading-tight tracking-tight text-balance lg:text-3xl">
+      <h1
+        ref={headingRef}
+        tabIndex={-1}
+        className="max-w-[24ch] text-2xl font-semibold leading-tight tracking-tight text-balance outline-none lg:text-3xl"
+      >
         {isStudent ? t('student_title') : t('staff_title')}
       </h1>
       <p className="mt-3.5 max-w-[54ch] text-base leading-relaxed text-muted-foreground">

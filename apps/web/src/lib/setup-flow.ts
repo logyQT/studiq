@@ -29,7 +29,7 @@ export function classifySetupError(error: unknown): SetupSubmitError {
     if (error.code === 'NOT_FOUND' || error.code === 'GONE') {
       return { kind: 'invalid-code', code: error.code };
     }
-    if (error.code === 'USAGE_LIMIT_EXCEEDED' || error.code === 'ERROR_USAGE_LIMIT_EXCEEDED') {
+    if (error.code === 'USAGE_LIMIT_EXCEEDED') {
       return { kind: 'org-full', code: error.code };
     }
     return { kind: 'server', code: error.code };

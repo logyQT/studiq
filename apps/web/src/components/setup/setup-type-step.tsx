@@ -3,6 +3,7 @@
 import { AccountType } from '@studiq/authz';
 import { ArrowRight } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { useFocusOnMount } from '@/hooks/use-focus-on-mount';
 
 interface SetupTypeStepProps {
   onSelectPersona: (persona: AccountType) => void;
@@ -19,10 +20,15 @@ const CARD_CLASS =
  */
 export function SetupTypeStep({ onSelectPersona, onSelectInstitution }: SetupTypeStepProps) {
   const t = useTranslations('Setup.type');
+  const headingRef = useFocusOnMount();
 
   return (
     <div>
-      <h1 className="max-w-[22ch] text-3xl font-semibold leading-[1.08] tracking-tight text-balance lg:text-[2.75rem]">
+      <h1
+        ref={headingRef}
+        tabIndex={-1}
+        className="max-w-[22ch] text-3xl font-semibold leading-[1.08] tracking-tight text-balance outline-none lg:text-[2.75rem]"
+      >
         {t('title')}
       </h1>
 

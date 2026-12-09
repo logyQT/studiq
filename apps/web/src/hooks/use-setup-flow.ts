@@ -10,8 +10,10 @@ import { apiGet, apiPost } from '@/lib/api';
 import { invalidateAuthority } from '@/lib/query-cache';
 import { classifySetupError, type SetupSubmitError } from '@/lib/setup-flow';
 import {
+  resolveDoneDestination,
   resolveSetupProgress,
   resolveSetupState,
+  shouldEmitSetupStarted,
   type SetupAction,
   type SetupDestination,
   type SetupOrigin,
@@ -51,7 +53,7 @@ function readClaim(user: { app_metadata: Record<string, unknown> } | null): Acco
  * and the idempotency key travel in one packet to `/api/v1/setup/finalize`.
  */
 export function useSetupFlow() {
-  const { user, refresh } = useAuth();
+  const { user, refresh, isLoading: authLoading } = useAuth();
   const {
     orgs,
     isPending: orgsPending,
@@ -78,14 +80,18 @@ export function useSetupFlow() {
   const [selectedAction, setSelectedAction] = useState<SetupAction | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [completedAt, setCompletedAt] = useState<string | null>(null);
+  const [responseDestination, setResponseDestination] = useState<SetupDestination | null>(null);
   const [submitError, setSubmitError] = useState<SetupSubmitError | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const startedRef = useRef(false);
+  const personaCompletedRef = useRef(false);
   const completedRef = useRef(false);
   const idempotencyRef = useRef<{ action: SetupAction; key: string } | null>(null);
 
-  const effectivePersona = chosenPersona ?? claim;
+  // The claim always wins: a locally chosen persona cannot outrank a typed
+  // account (R3). Only an untyped caller has a local choice at all.
+  const effectivePersona = claim ?? chosenPersona;
   const isLocalChoice = claim === null && chosenPersona !== null;
   const setupCompletedAt = completedAt ?? stateQuery.data?.setupCompletedAt ?? null;
   // A completion fact outranks the org read: a returning (or just-finished) run
@@ -102,6 +108,7 @@ export function useSetupFlow() {
     () =>
       resolveSetupState({
         accountType: effectivePersona,
+        isAuthPending: authLoading,
         orgsCount: orgs.length,
         // An untyped caller cannot read `/me/orgs`; once a local persona is
         // chosen, that 401 belongs to the untyped claim, not to this step.
@@ -119,6 +126,7 @@ export function useSetupFlow() {
       }),
     [
       effectivePersona,
+      authLoading,
       isLocalChoice,
       completed,
       orgs.length,
@@ -144,11 +152,20 @@ export function useSetupFlow() {
 
   useEffect(() => {
     if (startedRef.current) return;
-    if (origin !== 'first-run') return;
     if (!user) return;
+    if (
+      !shouldEmitSetupStarted({
+        authResolved: !authLoading,
+        stateResolved: stateQuery.isSuccess,
+        origin,
+        setupCompletedAt,
+      })
+    ) {
+      return;
+    }
     startedRef.current = true;
     emit('setup.started');
-  }, [emit, origin, user]);
+  }, [authLoading, emit, origin, setupCompletedAt, stateQuery.isSuccess, user]);
 
   const selectPersona = useCallback(
     (persona: AccountType) => {
@@ -191,16 +208,16 @@ export function useSetupFlow() {
   const chooseAction = useCallback(
     (action: SetupAction) => {
       setSelectedAction(action);
+      emit('setup.action_selected', {
+        action,
+        ...(effectivePersona ? { persona: effectivePersona } : {}),
+      });
       if (action === 'skip') {
         setFormOpen(false);
         return;
       }
       setFormOpen(true);
       setSubmitError(null);
-      emit('setup.action_selected', {
-        action,
-        ...(effectivePersona ? { persona: effectivePersona } : {}),
-      });
     },
     [effectivePersona, emit],
   );
@@ -234,8 +251,14 @@ export function useSetupFlow() {
 
         idempotencyRef.current = null;
         setCompletedAt(new Date().toISOString());
+        setResponseDestination(response.destination);
         setChosenPersona(effectivePersona);
         setFormOpen(false);
+
+        if (claim === null && !personaCompletedRef.current) {
+          personaCompletedRef.current = true;
+          emit('setup.persona_completed', { persona: effectivePersona });
+        }
 
         if (!completedRef.current) {
           completedRef.current = true;
@@ -245,8 +268,8 @@ export function useSetupFlow() {
           });
         }
 
-        // The response is the destination; the resolver will produce the same
-        // one from the persona, so Done can render on the next paint.
+        // The response is the destination (M1); the resolver will produce the
+        // same one from the persona for a returning visit with no response.
         await queryClient.invalidateQueries({ queryKey: ['orgs'], refetchType: 'all' });
         invalidateAuthority(queryClient, { refetchPartitioned: false });
         void refresh();
@@ -259,7 +282,7 @@ export function useSetupFlow() {
         setIsSubmitting(false);
       }
     },
-    [effectivePersona, emit, queryClient, refresh],
+    [claim, effectivePersona, emit, queryClient, refresh],
   );
 
   const submitJoin = useCallback(
@@ -279,7 +302,7 @@ export function useSetupFlow() {
     }
   }, []);
 
-  const destination: SetupDestination | null = state.step === 'done' ? state.destination : null;
+  const destination: SetupDestination | null = resolveDoneDestination(responseDestination, state);
 
   return {
     user,

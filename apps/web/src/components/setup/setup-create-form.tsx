@@ -5,6 +5,7 @@ import { AlertCircle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { SetupFormActions, SetupFormError } from '@/components/setup/setup-form-parts';
+import { useFocusOnMount } from '@/hooks/use-focus-on-mount';
 import { SETUP_CREATE_NAME_MAX, validateCreateName, type SetupSubmitError } from '@/lib/setup-flow';
 
 interface SetupCreateFormProps {
@@ -31,6 +32,7 @@ export function SetupCreateForm({
 }: SetupCreateFormProps) {
   const t = useTranslations('Setup.create');
   const tAction = useTranslations('Setup.action');
+  const headingRef = useFocusOnMount();
   const [name, setName] = useState('');
   const [empty, setEmpty] = useState(false);
 
@@ -49,7 +51,11 @@ export function SetupCreateForm({
 
   return (
     <div>
-      <h1 className="max-w-[24ch] text-2xl font-semibold leading-tight tracking-tight text-balance lg:text-3xl">
+      <h1
+        ref={headingRef}
+        tabIndex={-1}
+        className="max-w-[24ch] text-2xl font-semibold leading-tight tracking-tight text-balance outline-none lg:text-3xl"
+      >
         {isManager ? t('manager_title') : t('educator_title')}
       </h1>
       <p className="mt-3.5 max-w-[54ch] text-base leading-relaxed text-muted-foreground">
@@ -91,15 +97,11 @@ export function SetupCreateForm({
 
         <p className="text-[0.8125rem] leading-normal text-muted-foreground">{t('invite_hint')}</p>
 
-        {error?.kind === 'server' || error?.kind === 'org-full' ? (
-          <SetupFormError message={t('server_error')} />
-        ) : null}
+        {error ? <SetupFormError message={t('server_error')} /> : null}
 
         <SetupFormActions
           backLabel={tAction('back')}
-          submitLabel={
-            error?.kind === 'server' || error?.kind === 'org-full' ? t('retry') : t('submit')
-          }
+          submitLabel={error ? t('retry') : t('submit')}
           submitting={isSubmitting}
           onBack={onBack}
         />

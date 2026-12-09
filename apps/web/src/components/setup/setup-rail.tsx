@@ -7,7 +7,7 @@ import { SetupProgress } from '@/components/setup/setup-progress';
 import type { SetupProgress as SetupProgressValue } from '@/lib/setup';
 
 interface SetupRailProps {
-  status: string;
+  status: ReactNode;
   note: string;
   progress: SetupProgressValue | null;
   onSignOut: () => void;
@@ -18,6 +18,10 @@ interface SetupRailProps {
 /**
  * The 380 px paper rail with the cobalt edge: wordmark, progress and the exit.
  * The edge carries the separation from the paper page; the fill stays quiet.
+ *
+ * DOM order follows the desktop visual order (wordmark, status, sign-out) so a
+ * screen reader hears the progress before the exit control. Mobile text order is
+ * unchanged by the `order-*` utilities.
  */
 export function SetupRail({ status, note, progress, onSignOut, role }: SetupRailProps) {
   const t = useTranslations('Setup.rail');
@@ -27,19 +31,10 @@ export function SetupRail({ status, note, progress, onSignOut, role }: SetupRail
       aria-label={t('aria')}
       className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b-2 border-primary bg-muted p-4 lg:flex-col lg:flex-nowrap lg:items-stretch lg:gap-7 lg:border-b-0 lg:border-r-2 lg:p-7"
     >
-      <div className="order-1 flex items-center gap-2 lg:order-1">
+      <div className="order-1 flex items-center gap-2">
         <GraduationCap aria-hidden className="size-5 text-primary" />
         <span className="text-lg font-bold tracking-tight">StudiQ</span>
       </div>
-
-      <button
-        type="button"
-        onClick={onSignOut}
-        className="order-2 ml-auto inline-flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 lg:order-3 lg:ml-0 lg:mt-auto lg:pt-4"
-      >
-        <LogOut aria-hidden className="size-4" />
-        {t('sign_out')}
-      </button>
 
       <div className="order-3 basis-full lg:order-2 lg:mt-10 lg:basis-auto">
         {role ? (
@@ -75,6 +70,15 @@ export function SetupRail({ status, note, progress, onSignOut, role }: SetupRail
           </div>
         )}
       </div>
+
+      <button
+        type="button"
+        onClick={onSignOut}
+        className="order-2 ml-auto inline-flex min-h-8 items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 lg:order-3 lg:ml-0 lg:mt-auto lg:pt-4"
+      >
+        <LogOut aria-hidden className="size-4" />
+        {t('sign_out')}
+      </button>
     </aside>
   );
 }

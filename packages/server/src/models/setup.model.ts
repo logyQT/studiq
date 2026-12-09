@@ -4,6 +4,7 @@ import { registry, z } from '@studiq/server/lib/zod';
 
 /** The action step's three outcomes (ADR-0016 §4.6). */
 export const SETUP_ACTIONS = ['join', 'create', 'skip'] as const;
+export type SetupAction = (typeof SETUP_ACTIONS)[number];
 
 /**
  * The closed event set of ADR-0016 §4.11. A caller cannot introduce a name, so

@@ -1,5 +1,7 @@
 import type { AccountType } from '@studiq/authz';
 import { isAccountType } from '@studiq/server/lib/authz';
+import type { AppErrorCode } from '@studiq/server/lib/errors';
+import { normalizeInviteToken } from '@studiq/server/lib/invite-token';
 import { log } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
@@ -8,6 +10,7 @@ import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import type {
   FinalizeSetupInput,
   FinalizeSetupResult,
+  SetupAction,
   SetupDestination,
   SetupEventInput,
   SetupStateResult,
@@ -33,10 +36,31 @@ const DESTINATION_BY_PERSONA: Record<AccountType, SetupDestination> = {
   manager: '/manage',
 };
 
+/**
+ * The action matrix of ADR-0016 §4.6, mirroring the account types
+ * `POST /api/v1/organization` allows (educator and manager). A student's create
+ * is not offered, and the API refuses it with the same `FORBIDDEN` the direct
+ * route answers. There is no solo-space exception in this slice.
+ */
+const ALLOWED_ACTIONS: Record<AccountType, readonly SetupAction[]> = {
+  student: ['join', 'skip'],
+  educator: ['create', 'join'],
+  manager: ['create', 'join'],
+};
+
 const UNIQUE_VIOLATION = '23505';
 
-interface StoredFinalization {
+/** How long a losing packet waits for the owning request before it answers `409`. */
+const CLAIM_WAIT_STEPS = 40;
+const CLAIM_WAIT_MS = 50;
+
+const ROW_COLUMNS = 'status, destination, account_type, action, organization_id' as const;
+
+interface FinalizationRow {
+  status: string;
   destination: string;
+  account_type: string;
+  action: string;
   organization_id: string | null;
 }
 
@@ -44,19 +68,27 @@ function toDestination(value: string): SetupDestination | null {
   return value === '/app' || value === '/edu' || value === '/manage' ? value : null;
 }
 
+function toAction(value: string): SetupAction | null {
+  return value === 'join' || value === 'create' || value === 'skip' ? value : null;
+}
+
 /**
  * The one writer of a first-run packet (ADR-0016 §4.3, §4.7).
  *
- * Order is persona → action → completion marker: the action needs the claim
- * the persona write mints, and the marker is the last fact. The stored
- * idempotency row is what makes a retry safe — it is written after the action
- * and read before anything is written, so a replay returns the first answer and
- * creates no second space or membership.
+ * The key is claimed **before** the action: a `pending` row (unique per user and
+ * key) decides the winner, so two concurrent packets cannot both create a space.
+ * The loser reads the row, waits briefly for the winner, then answers `409` with
+ * a retry; a replayed key returns the stored answer and never repeats the action.
  *
- * This is deliberately not one transaction across the three writes. Only the
- * persona write can be left behind by a later failure, and a retry finishes the
- * packet from there (`complete` with the same value is `unchanged`). The PR
- * body says the same thing; do not claim atomicity.
+ * The created organization id is stored on the row before provisioning, so a
+ * failure is a resume point, not a duplicate: a retry repairs the membership of
+ * the space that already exists instead of making a second one.
+ *
+ * Order is persona → action → completion marker. It is deliberately not one
+ * transaction: a failure after the persona write leaves the typed claim, and a
+ * failure after `createForUser` leaves a space whose membership the retry
+ * repairs. The row and the marker make that state finishable; do not claim
+ * atomicity across the three writes.
  */
 export class SetupService {
   constructor(
@@ -64,90 +96,73 @@ export class SetupService {
       AccountTypeService,
       'setAccountType' | 'refreshSession'
     > = accountTypeService,
-    private organizations: Pick<OrganizationService, 'createAndJoinForUser'> = organizationService,
+    private organizations: Pick<
+      OrganizationService,
+      'createForUser' | 'joinOrganizationForUser'
+    > = organizationService,
     private invitations: Pick<InvitationService, 'acceptInvitationForUser'> = invitationService,
     private createAdminClient: () => SupabaseClient<Database> = createServiceClient,
+    private wait: (ms: number) => Promise<void> = (ms) =>
+      new Promise((resolve) => setTimeout(resolve, ms)),
   ) {}
 
   async finalize(
     userId: string,
     input: FinalizeSetupInput,
   ): Promise<ServiceResult<FinalizeSetupResult>> {
+    if (!ALLOWED_ACTIONS[input.accountType].includes(input.action)) {
+      // Same code as the direct `POST /api/v1/organization` gate. Nothing is
+      // written: no row, no persona, no marker.
+      return failure('FORBIDDEN');
+    }
+
     const admin = this.createAdminClient();
 
-    const stored = await this.readFinalization(admin, userId, input.idempotencyKey);
-    if (isFailure(stored)) return stored;
-
-    if (stored.data) {
-      // A replay still finishes a marker a previous attempt could not write.
-      const marked = await this.markComplete(admin, userId);
-      if (isFailure(marked)) return marked;
-      return success(stored.data);
-    }
-
-    const typed = await this.accountTypes.setAccountType({
-      accountType: input.accountType,
-      mode: 'complete',
-    });
-    if (isFailure(typed)) return typed;
-
-    let organizationId: string | null = null;
-
-    if (input.action === 'join') {
-      const token = input.join?.token;
-      if (!token) return failure('UNPROCESSABLE_ENTITY');
-
-      const accepted = await this.invitations.acceptInvitationForUser(userId, token);
-      if (isFailure(accepted)) return accepted;
-      organizationId = accepted.data.id;
-    } else if (input.action === 'create') {
-      const name = input.create?.name;
-      if (!name) return failure('UNPROCESSABLE_ENTITY');
-
-      const created = await this.organizations.createAndJoinForUser(userId, { name });
-      if (isFailure(created)) return created;
-      const id: unknown = created.data.id;
-      if (typeof id !== 'string') return failure('INTERNAL_SERVER');
-      organizationId = id;
-    }
-
-    const destination = DESTINATION_BY_PERSONA[input.accountType];
-
-    const insert = await admin
+    const claim = await admin
       .from('setup_finalizations')
       .insert({
         user_id: userId,
         idempotency_key: input.idempotencyKey,
-        destination,
-        organization_id: organizationId,
+        destination: DESTINATION_BY_PERSONA[input.accountType],
+        account_type: input.accountType,
+        action: input.action,
+        status: 'pending',
       })
-      .select('destination, organization_id')
+      .select(ROW_COLUMNS)
       .maybeSingle();
 
-    if (insert.error) {
-      // A concurrent packet with the same key won the insert. Its answer is the
-      // first answer; do not repeat the action.
-      if (insert.error.code === UNIQUE_VIOLATION) {
-        const winner = await this.readFinalization(admin, userId, input.idempotencyKey);
-        if (isFailure(winner)) return winner;
-        if (!winner.data) return failure('INTERNAL_SERVER');
-        const marked = await this.markComplete(admin, userId);
-        if (isFailure(marked)) return marked;
-        return success(winner.data);
+    let row: FinalizationRow;
+
+    if (claim.error) {
+      if (claim.error.code !== UNIQUE_VIOLATION) return toDbFailure(claim.error);
+
+      const existing = await this.readRow(admin, userId, input.idempotencyKey);
+      if (isFailure(existing)) return existing;
+      if (!existing.data) return failure('INTERNAL_SERVER');
+
+      if (existing.data.status === 'complete') {
+        return this.replay(admin, userId, existing.data);
       }
-      return toDbFailure(insert.error);
+
+      if (existing.data.status === 'failed') {
+        const resumed = await this.resume(admin, userId, input.idempotencyKey);
+        if (isFailure(resumed)) return resumed;
+        if (!resumed.data) return failure('CONFLICT');
+        row = resumed.data;
+      } else {
+        const waited = await this.waitForCompletion(admin, userId, input.idempotencyKey);
+        if (isFailure(waited)) return waited;
+        if (waited.data?.status === 'complete') {
+          return this.replay(admin, userId, waited.data);
+        }
+        return failure('CONFLICT');
+      }
+    } else {
+      if (!claim.data) return failure('INTERNAL_SERVER');
+      row = claim.data;
     }
 
-    const marked = await this.markComplete(admin, userId);
-    if (isFailure(marked)) return marked;
-
-    return success({
-      destination,
-      organizationId:
-        typeof insert.data?.organization_id === 'string'
-          ? insert.data.organization_id
-          : organizationId,
-    });
+    return this.run(admin, userId, input, row);
   }
 
   /** The done screen's bootstrap: the row's persona and the completion fact. */
@@ -186,32 +201,266 @@ export class SetupService {
     return this.accountTypes.refreshSession();
   }
 
-  private async readFinalization(
+  private async run(
     admin: SupabaseClient<Database>,
     userId: string,
-    idempotencyKey: string,
-  ): Promise<ServiceResult<FinalizeSetupResult | null>> {
-    const { data, error } = await admin
+    input: FinalizeSetupInput,
+    row: FinalizationRow,
+  ): Promise<ServiceResult<FinalizeSetupResult>> {
+    const destination = toDestination(row.destination);
+    const action = toAction(row.action);
+    const accountType = isAccountType(row.account_type) ? row.account_type : null;
+
+    if (!destination || !action || !accountType) {
+      return this.fail(admin, userId, input.idempotencyKey, 'INTERNAL_SERVER');
+    }
+
+    const typed = await this.accountTypes.setAccountType({
+      accountType,
+      mode: 'complete',
+    });
+    if (isFailure(typed)) {
+      return this.fail(admin, userId, input.idempotencyKey, typed.error);
+    }
+
+    let organizationId = row.organization_id;
+
+    if (action === 'join' && !organizationId) {
+      const token = input.join?.token;
+      if (!token) {
+        return this.fail(admin, userId, input.idempotencyKey, 'UNPROCESSABLE_ENTITY');
+      }
+
+      const accepted = await this.invitations.acceptInvitationForUser(userId, token);
+      if (isFailure(accepted)) {
+        // A single-use code answers `GONE` after the accept committed. If the
+        // caller already holds the membership, that is the same success, not a
+        // reason to spend the code again.
+        const recovered =
+          accepted.error === 'GONE' ? await this.alreadyJoined(admin, userId, token) : null;
+        if (!recovered) {
+          return this.fail(admin, userId, input.idempotencyKey, accepted.error);
+        }
+        organizationId = recovered;
+      } else {
+        organizationId = accepted.data.id;
+      }
+
+      const stored = await this.storeOrganization(
+        admin,
+        userId,
+        input.idempotencyKey,
+        organizationId,
+      );
+      if (isFailure(stored)) {
+        return this.fail(admin, userId, input.idempotencyKey, stored.error);
+      }
+    }
+
+    if (action === 'create') {
+      if (!organizationId) {
+        const name = input.create?.name;
+        if (!name) {
+          return this.fail(admin, userId, input.idempotencyKey, 'UNPROCESSABLE_ENTITY');
+        }
+
+        const created = await this.organizations.createForUser(userId, { name });
+        if (isFailure(created)) {
+          return this.fail(admin, userId, input.idempotencyKey, created.error);
+        }
+
+        const id: unknown = created.data.id;
+        if (typeof id !== 'string') {
+          return this.fail(admin, userId, input.idempotencyKey, 'INTERNAL_SERVER');
+        }
+        organizationId = id;
+
+        const stored = await this.storeOrganization(
+          admin,
+          userId,
+          input.idempotencyKey,
+          organizationId,
+        );
+        if (isFailure(stored)) {
+          // Without the stored id a retry would make a second space, so the
+          // unwritten space is removed and the packet fails cleanly.
+          await admin.from('organizations').delete().eq('id', organizationId);
+          return this.fail(admin, userId, input.idempotencyKey, stored.error);
+        }
+      }
+
+      // Idempotent: adds the admin membership of a space the previous attempt
+      // created but could not finish.
+      const joined = await this.organizations.joinOrganizationForUser(userId, organizationId);
+      if (isFailure(joined)) {
+        return this.fail(admin, userId, input.idempotencyKey, joined.error);
+      }
+    }
+
+    const completed = await admin
       .from('setup_finalizations')
-      .select('destination, organization_id')
+      .update({
+        status: 'complete',
+        organization_id: organizationId,
+        updated_at: new Date().toISOString(),
+      })
       .eq('user_id', userId)
-      .eq('idempotency_key', idempotencyKey)
+      .eq('idempotency_key', input.idempotencyKey)
+      .select(ROW_COLUMNS)
       .maybeSingle();
 
-    if (error) return toDbFailure(error);
-    if (!data) return success(null);
+    if (completed.error) return toDbFailure(completed.error);
+    if (!completed.data) return failure('INTERNAL_SERVER');
 
-    return this.storedToResult(data);
+    const marked = await this.markComplete(admin, userId);
+    if (isFailure(marked)) return marked;
+
+    return success({ destination, organizationId });
   }
 
-  private storedToResult(row: StoredFinalization): ServiceResult<FinalizeSetupResult> {
+  private async replay(
+    admin: SupabaseClient<Database>,
+    userId: string,
+    row: FinalizationRow,
+  ): Promise<ServiceResult<FinalizeSetupResult>> {
     const destination = toDestination(row.destination);
     if (!destination) return failure('INTERNAL_SERVER');
+
+    // A replay still finishes a marker a previous attempt could not write.
+    const marked = await this.markComplete(admin, userId);
+    if (isFailure(marked)) return marked;
 
     return success({
       destination,
       organizationId: typeof row.organization_id === 'string' ? row.organization_id : null,
     });
+  }
+
+  private async readRow(
+    admin: SupabaseClient<Database>,
+    userId: string,
+    idempotencyKey: string,
+  ): Promise<ServiceResult<FinalizationRow | null>> {
+    const { data, error } = await admin
+      .from('setup_finalizations')
+      .select(ROW_COLUMNS)
+      .eq('user_id', userId)
+      .eq('idempotency_key', idempotencyKey)
+      .maybeSingle();
+
+    if (error) return toDbFailure(error);
+    return success(data ?? null);
+  }
+
+  /** Claim a failed row for this attempt; one of two racing retries wins it. */
+  private async resume(
+    admin: SupabaseClient<Database>,
+    userId: string,
+    idempotencyKey: string,
+  ): Promise<ServiceResult<FinalizationRow | null>> {
+    const { data, error } = await admin
+      .from('setup_finalizations')
+      .update({ status: 'pending', updated_at: new Date().toISOString() })
+      .eq('user_id', userId)
+      .eq('idempotency_key', idempotencyKey)
+      .eq('status', 'failed')
+      .select(ROW_COLUMNS)
+      .maybeSingle();
+
+    if (error) return toDbFailure(error);
+    return success(data ?? null);
+  }
+
+  /** A losing packet polls the owning request; it never runs the action itself. */
+  private async waitForCompletion(
+    admin: SupabaseClient<Database>,
+    userId: string,
+    idempotencyKey: string,
+  ): Promise<ServiceResult<FinalizationRow | null>> {
+    let row: FinalizationRow | null = null;
+
+    for (let step = 0; step < CLAIM_WAIT_STEPS; step += 1) {
+      await this.wait(CLAIM_WAIT_MS);
+      const read = await this.readRow(admin, userId, idempotencyKey);
+      if (isFailure(read)) return read;
+      row = read.data;
+      if (row?.status !== 'pending') return success(row);
+    }
+
+    return success(row);
+  }
+
+  private async storeOrganization(
+    admin: SupabaseClient<Database>,
+    userId: string,
+    idempotencyKey: string,
+    organizationId: string,
+  ): Promise<ServiceResult<null>> {
+    const { error } = await admin
+      .from('setup_finalizations')
+      .update({ organization_id: organizationId, updated_at: new Date().toISOString() })
+      .eq('user_id', userId)
+      .eq('idempotency_key', idempotencyKey);
+
+    if (error) return toDbFailure(error);
+    return success(null);
+  }
+
+  /**
+   * A spent code whose membership already exists: the organization the token
+   * points at is one the caller now belongs to. Bounded, service-role reads.
+   */
+  private async alreadyJoined(
+    admin: SupabaseClient<Database>,
+    userId: string,
+    token: string,
+  ): Promise<string | null> {
+    const inviteToken = normalizeInviteToken(token);
+    if (!inviteToken) return null;
+
+    const { data: invite, error } = await admin
+      .from('invitations')
+      .select('organization_id')
+      .eq('token', inviteToken)
+      .maybeSingle();
+
+    if (error) return null;
+    const organizationId = invite?.organization_id;
+    if (!organizationId) return null;
+
+    const { data: member, error: memberError } = await admin
+      .from('org_members')
+      .select('organization_id')
+      .eq('organization_id', organizationId)
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (memberError || !member) return null;
+    return organizationId;
+  }
+
+  /** Mark the claimed row failed so the next packet resumes instead of repeating. */
+  private async fail(
+    admin: SupabaseClient<Database>,
+    userId: string,
+    idempotencyKey: string,
+    error: AppErrorCode,
+  ): Promise<ServiceResult<FinalizeSetupResult>> {
+    const { error: updateError } = await admin
+      .from('setup_finalizations')
+      .update({ status: 'failed', updated_at: new Date().toISOString() })
+      .eq('user_id', userId)
+      .eq('idempotency_key', idempotencyKey)
+      .eq('status', 'pending');
+
+    if (updateError) {
+      log('setup finalization: could not mark the claim failed', {
+        'user.id': userId,
+        'error.code': updateError.code,
+      });
+    }
+
+    return failure(error);
   }
 
   private async markComplete(

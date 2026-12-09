@@ -24,8 +24,8 @@ const ctx: SessionContext = {
 beforeEach(() => {
   vi.clearAllMocks();
   service = createMockService();
-  controller = // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- a partial service test double
-    controller = new SetupController(service as never);
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- a partial service test double
+  controller = new SetupController(service as never);
 });
 
 describe('SetupController.finalize', () => {

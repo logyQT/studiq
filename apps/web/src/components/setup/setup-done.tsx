@@ -3,6 +3,7 @@
 import { AccountType } from '@studiq/authz';
 import { ArrowRight } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { useFocusOnMount } from '@/hooks/use-focus-on-mount';
 
 interface SetupDoneProps {
   persona: AccountType;
@@ -15,6 +16,7 @@ interface SetupDoneProps {
  */
 export function SetupDone({ persona, onGo }: SetupDoneProps) {
   const t = useTranslations('Setup.done');
+  const headingRef = useFocusOnMount();
 
   const lede =
     persona === AccountType.STUDENT
@@ -31,7 +33,11 @@ export function SetupDone({ persona, onGo }: SetupDoneProps) {
 
   return (
     <div className="flex flex-col items-start gap-5">
-      <h1 className="max-w-[22ch] text-3xl font-semibold leading-[1.08] tracking-tight text-balance lg:text-[2.75rem]">
+      <h1
+        ref={headingRef}
+        tabIndex={-1}
+        className="max-w-[22ch] text-3xl font-semibold leading-[1.08] tracking-tight text-balance outline-none lg:text-[2.75rem]"
+      >
         {t('title')}
       </h1>
       <p className="max-w-[54ch] text-base leading-relaxed text-muted-foreground">{lede}</p>

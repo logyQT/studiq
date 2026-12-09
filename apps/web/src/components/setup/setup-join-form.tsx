@@ -4,6 +4,7 @@ import { CheckCircle2, Loader2 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { SetupFormActions, SetupFormError } from '@/components/setup/setup-form-parts';
+import { useFocusOnMount } from '@/hooks/use-focus-on-mount';
 import { apiGet } from '@/lib/api';
 import { normaliseInviteInput, type SetupSubmitError } from '@/lib/setup-flow';
 
@@ -48,6 +49,7 @@ export function SetupJoinForm({
 }: SetupJoinFormProps) {
   const t = useTranslations('Setup.join');
   const tAction = useTranslations('Setup.action');
+  const headingRef = useFocusOnMount();
   const [value, setValue] = useState(initialToken ?? '');
   const [verification, setVerification] = useState<Verification>('idle');
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
@@ -112,6 +114,7 @@ export function SetupJoinForm({
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (verification === 'checking') return;
     if (!token) {
       setVerification('invalid');
       return;
@@ -121,7 +124,13 @@ export function SetupJoinForm({
 
   return (
     <div>
-      <h1 className="text-2xl font-semibold tracking-tight lg:text-3xl">{t('title')}</h1>
+      <h1
+        ref={headingRef}
+        tabIndex={-1}
+        className="text-2xl font-semibold tracking-tight outline-none lg:text-3xl"
+      >
+        {t('title')}
+      </h1>
 
       <form className="mt-7 flex max-w-[560px] flex-col gap-4" onSubmit={handleSubmit} noValidate>
         <div className="flex flex-col gap-1.5">
@@ -189,6 +198,7 @@ export function SetupJoinForm({
           }
           submitting={isSubmitting}
           disabled={verification === 'checking'}
+          disabledReason={verification === 'checking' ? t('checking') : undefined}
           onBack={onBack}
         />
       </form>

@@ -3,7 +3,7 @@
 import { AccountType } from '@studiq/authz';
 import { AlertCircle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { Suspense } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { SetupActionStep } from '@/components/setup/setup-action-step';
 import { SetupCreateForm } from '@/components/setup/setup-create-form';
 import { SetupDone } from '@/components/setup/setup-done';
@@ -11,6 +11,10 @@ import { SetupJoinForm } from '@/components/setup/setup-join-form';
 import { SetupRail } from '@/components/setup/setup-rail';
 import { SetupTypeStep } from '@/components/setup/setup-type-step';
 import { useSetupFlow } from '@/hooks/use-setup-flow';
+
+function mark(chunks: ReactNode) {
+  return <span className="font-semibold text-primary">{chunks}</span>;
+}
 
 export default function SetupPage() {
   return (
@@ -51,12 +55,14 @@ function SetupShell() {
     state.step === 'done'
       ? t('rail.status_done')
       : state.step === 'action'
-        ? t('rail.status_action')
+        ? t.rich('rail.status_action', { mark })
         : t('rail.status_type');
 
   const selected =
     flow.selectedAction ??
-    (persona === AccountType.MANAGER && state.step === 'action' ? 'create' : null);
+    (state.step === 'action'
+      ? (state.pendingAction ?? (persona === AccountType.MANAGER ? 'create' : null))
+      : null);
 
   return (
     <div className="min-h-svh bg-paper-grain text-foreground">
@@ -165,12 +171,18 @@ function SetupShell() {
 }
 
 function SetupLoading() {
+  const t = useTranslations('Setup');
+
   return (
-    <div className="w-full max-w-[560px] space-y-4" aria-hidden>
-      <div className="h-8 w-3/4 animate-pulse rounded bg-muted" />
-      <div className="h-4 w-full animate-pulse rounded bg-muted" />
-      <div className="h-24 w-full animate-pulse rounded-lg bg-muted" />
-    </div>
+    <output
+      className="block w-full max-w-[560px] space-y-4"
+      aria-busy="true"
+      aria-label={t('common_loading')}
+    >
+      <span className="block h-8 w-3/4 animate-pulse rounded bg-muted" />
+      <span className="block h-4 w-full animate-pulse rounded bg-muted" />
+      <span className="block h-24 w-full animate-pulse rounded-lg bg-muted" />
+    </output>
   );
 }
 
