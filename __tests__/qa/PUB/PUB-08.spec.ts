@@ -32,13 +32,13 @@ import {
  *    management moved to `/manage`);
  * 3. the panel layout (sidebar) stays visible, under the signed-in tenant user.
  *
- * Document status: `/app` has no area gate, so its catch-all still ships a real
- * `404`. `/edu` and `/manage` resolve the area's authority client-side
- * (`AreaGate`, phase 6b-2), so the shell — and its 200 — is committed before the
- * permission map is known and the not-found panel appears after hydration. The
- * status is therefore per panel; a real 404 for the gated areas needs a static
- * route inventory in the proxy (ADR-0015 phase 7). The specs pin the panel the
- * user sees, and wait for the gate placeholder to leave instead of sleeping.
+ * Document status: all three panels resolve their area client-side — `/edu` and
+ * `/manage` through `AreaGate` (phase 6b-2), `/app` through `ScopeGate` (#1710).
+ * The shell, and its 200, is committed before the org list and the permission
+ * map are known, and the not-found panel appears after hydration. A real 404
+ * for a gated area needs a static route inventory in the proxy (ADR-0015 phase
+ * 7). The specs pin the panel the user sees, and wait for the gate placeholder
+ * to leave instead of sleeping.
  *
  * Adjacent regressions on the same surface:
  * - every "try these" link from the 404 screen leads to a real page (clicked,
@@ -66,9 +66,9 @@ interface Panel {
   /** A deeper unknown path: the panel catch-all must still own this subtree. */
   deepUrl: string;
   /**
-   * Document status of both paths. `/app` has no `AreaGate`, so its `notFound()`
-   * is a real 404; `/edu` and `/manage` commit the shell before the permission
-   * map resolves and answer 200 (the panel follows after hydration).
+   * Document status of both paths. Every panel commits its shell before the
+   * scope/authority resolves and answers 200; the not-found panel follows after
+   * hydration.
    */
   documentStatus: 200 | 404;
   /** Panel root the primary "back" CTA and the sidebar point at. */
@@ -86,7 +86,7 @@ const PANELS: Panel[] = [
     role: 'student',
     url: '/app/nie-istnieje',
     deepUrl: '/app/nie-istnieje/glebiej',
-    documentStatus: 404,
+    documentStatus: 200,
     root: '/app',
     label: 'Moja Nauka',
     title: 'No to niezłe combo...',
@@ -155,7 +155,9 @@ async function expectNotFoundPage(page: Page, panel: Panel): Promise<void> {
   // A gated shell renders the gate's placeholder until the permission map
   // resolves; wait for it to leave (no fixed sleep) and then pin the panel that
   // replaces it.
-  await expect(page.locator('[data-slot="area-gate-pending"]')).toHaveCount(0);
+  await expect(
+    page.locator('[data-slot="area-gate-pending"], [data-slot="scope-gate-pending"]'),
+  ).toHaveCount(0);
 
   // The 404 layout, not a redirect to the dashboard.
   await expect(page).toHaveURL(new RegExp(`${panel.url}$`));
@@ -227,7 +229,9 @@ test.describe('PUB-08 — panel 404 keeps the layout and offers the documented r
       const deep = await page.goto(panel.deepUrl);
       expect(deep, `${panel.deepUrl} document response`).not.toBeNull();
       expect(deep!.status(), `${panel.deepUrl} document status`).toBe(panel.documentStatus);
-      await expect(page.locator('[data-slot="area-gate-pending"]')).toHaveCount(0);
+      await expect(
+        page.locator('[data-slot="area-gate-pending"], [data-slot="scope-gate-pending"]'),
+      ).toHaveCount(0);
       await expect(page.locator('main h2')).toHaveText(panel.title);
       await expectPanelChrome(page, panel, tenant);
     });

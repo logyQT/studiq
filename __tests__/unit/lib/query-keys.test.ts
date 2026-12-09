@@ -135,6 +135,50 @@ describe('assignment results grading invalidation (#168)', () => {
 });
 
 /**
+ * #1710: the per-bank question reads resolve rows from the `active_org_id`
+ * cookie, so their keys carry the scope. A response fetched in the personal
+ * layer must never be served after the first-org switch, and `personal` is a
+ * real segment so the cold-start key cannot collide with a real org. The scope
+ * argument is required, so a caller that forgets it fails the typecheck (N6).
+ */
+describe('question scope keys (#1710)', () => {
+  const filters = { bankId: 'bank-1', page: '1' };
+  const bankId = '22222222-2222-4222-8222-222222222222';
+  const orgA = '0f0f0f0f-0000-4000-8000-00000000000a';
+  const orgB = '0f0f0f0f-0000-4000-8000-00000000000b';
+
+  it('keys the per-bank question list by the active scope', () => {
+    expect(questionKeys.list(filters, orgA)).not.toEqual(questionKeys.list(filters, orgB));
+    expect(questionKeys.list(filters, orgA)).not.toEqual(questionKeys.list(filters, null));
+    expect(questionKeys.list(filters, null)).toEqual(['questions', 'list', 'personal', filters]);
+  });
+
+  it('keys the bank detail by the active scope', () => {
+    expect(questionKeys.banks.detail(bankId, orgA)).not.toEqual(
+      questionKeys.banks.detail(bankId, orgB),
+    );
+    expect(questionKeys.banks.detail(bankId, orgA)).not.toEqual(
+      questionKeys.banks.detail(bankId, null),
+    );
+    expect(questionKeys.banks.detail(bankId, null)).toEqual([
+      'questions',
+      'banks',
+      'detail',
+      'personal',
+      bankId,
+    ]);
+  });
+
+  it('keeps both invalidation prefixes intact', () => {
+    const listKey = questionKeys.list(filters, orgA);
+    expect(listKey.slice(0, questionKeys.all.length)).toEqual([...questionKeys.all]);
+
+    const detailKey = questionKeys.banks.detail(bankId, orgA);
+    expect(detailKey.slice(0, questionKeys.banks.all.length)).toEqual([...questionKeys.banks.all]);
+  });
+});
+
+/**
  * Suspending or restoring a deck changes which cards the statistics include, so the study
  * statistics must be invalidated together with the deck lists (#365).
  */

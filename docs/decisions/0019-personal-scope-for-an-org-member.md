@@ -68,10 +68,9 @@ join) and 3 (prompt at join) are out.
 > or drop a card the caller cannot read, through one predicate
 > (`flashcardService.loadVisible`). The practice RPCs take an explicit personal
 > flag (`p_personal_only`); a NULL org is not "any org" for these callers. Still
-> tracked elsewhere: `stats/weak-points` (#1777) and the practice read-fault path
-> (#1805). Personal `dueToday` is closed: the dashboard count delegates to the
-> practice rule, so `suspended_cards`, `suspended_decks` and leech rest apply
-> (#1815).
+> tracked elsewhere: `stats/weak-points` (#1777). Personal `dueToday` is
+> closed: the dashboard count delegates to the practice rule, so
+> `suspended_cards`, `suspended_decks` and leech rest apply (#1815).
 
 ## 3. Where the ADR-0015 amendment belongs, and what it says
 
