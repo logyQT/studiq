@@ -8,6 +8,22 @@ const ORGS = /WSB Merito|UE Wrocław/;
 test('the manager dismisses the card in one organisation and sees it again in the other', async ({
   page,
 }) => {
+  // The dev organisations are already set up, which hides the card; an empty one shows it.
+  const empty = (pattern: string, data: unknown) =>
+    page.route(pattern, (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ json: { success: true, data } })
+        : route.continue(),
+    );
+  await empty('**/api/v1/organization/groups', []);
+  await empty('**/api/v1/organization/invites?*', []);
+  await empty('**/api/v1/organization/seats/pools', { pools: [] });
+  await page.route('**/api/v1/organization/members*', (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({ json: { success: true, data: [] } })
+      : route.continue(),
+  );
+
   await page.goto('/login');
   await page.getByLabel(t('LoginPage.email_label')).fill('manager@dev.local');
   await page.getByLabel(t('LoginPage.password_label')).fill(PASSWORD);
