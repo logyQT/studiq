@@ -52,6 +52,7 @@ type QueryChain = {
   insert: Mock<(...args: unknown[]) => QueryChain>;
   upsert: Mock<(...args: unknown[]) => QueryChain>;
   update: Mock<(...args: unknown[]) => QueryChain>;
+  delete: Mock<(...args: unknown[]) => QueryChain>;
   then: Promise<QueryResult>['then'];
 };
 
@@ -84,6 +85,7 @@ function chain(terminal: QueryResult = { data: null, error: null }) {
     insert: vi.fn(() => c),
     upsert: vi.fn(() => c),
     update: vi.fn(() => c),
+    delete: vi.fn(() => c),
     then: promise.then.bind(promise),
   };
   return c;
@@ -1886,5 +1888,35 @@ describe('FlashcardPracticeService', () => {
 
       expect(result.toISOString()).toBe(new Date('2026-01-09T00:00:00.000Z').toISOString());
     });
+  });
+});
+
+describe('FlashcardPracticeService.resetProgress (#1345)', () => {
+  it('removes the caller schedule and leech suspensions, never the answer log', async () => {
+    const mock = mockSupabaseClient();
+    const schedule = chain({ count: 1, error: null });
+    const suspensions = chain({ count: 1, error: null });
+    const tables: Record<string, ReturnType<typeof chain>> = {
+      flashcards: chain({ data: [{ id: 'c1' }], error: null }),
+      flashcard_review_state: schedule,
+      suspended_cards: suspensions,
+    };
+    mock.from.mockImplementation((table: string) => tables[table]);
+    const service = new FlashcardPracticeService(() => Promise.resolve(mock));
+
+    const result = await service.resetProgress('deck-1', ctx);
+
+    expect(result).toEqual({ success: true, data: { reset: 1, resumed: 1 } });
+    expect(mock.from.mock.calls.map(([table]) => String(table))).toEqual([
+      'flashcards',
+      'flashcard_review_state',
+      'suspended_cards',
+    ]);
+    expect(schedule.eq).toHaveBeenCalledWith('user_id', ctx.userId);
+    expect(suspensions.eq.mock.calls).toEqual([
+      ['user_id', ctx.userId],
+      ['reason', 'leech'],
+    ]);
+    expect(suspensions.in).toHaveBeenCalledWith('flashcard_id', ['c1']);
   });
 });
