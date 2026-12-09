@@ -318,7 +318,7 @@ test.describe('@case:STU-32 @area:STU @prio:P2 own question bank and questions',
     const mcqRow = questionRow(page, QUESTIONS.mcq.content);
     await expect(mcqRow, 'the WW question is in the table').toBeVisible();
     await expect(mcqRow).toContainText(COPY.badgeMcq);
-    await expect(mcqRow.locator('td').nth(3)).toHaveText(String(QUESTIONS.mcq.answers.length));
+    await expect(mcqRow.locator('td').nth(4)).toHaveText(String(QUESTIONS.mcq.answers.length));
 
     // --- Step 3b: Prawda/Fałsz — options „Prawda” / „Fałsz” ----------------
     form = await openQuestionDialog(page);
@@ -336,7 +336,7 @@ test.describe('@case:STU-32 @area:STU @prio:P2 own question bank and questions',
     const tfRow = questionRow(page, QUESTIONS.tf.content);
     await expect(tfRow, 'the P/F question is in the table').toBeVisible();
     await expect(tfRow).toContainText(COPY.badgeTf);
-    await expect(tfRow.locator('td').nth(3)).toHaveText('2');
+    await expect(tfRow.locator('td').nth(4)).toHaveText('2');
 
     // --- Step 3c: Otwarta odpowiedź with a model answer ---------------------
     form = await openQuestionDialog(page);
@@ -350,7 +350,7 @@ test.describe('@case:STU-32 @area:STU @prio:P2 own question bank and questions',
     const openRow = questionRow(page, QUESTIONS.open.content);
     await expect(openRow, 'the open question is in the table').toBeVisible();
     await expect(openRow).toContainText(COPY.badgeOpen);
-    await expect(openRow.locator('td').nth(3), 'an open question has 0 answers').toHaveText('0');
+    await expect(openRow.locator('td').nth(4), 'an open question has 0 answers').toHaveText('0');
 
     // --- Expected result, server side --------------------------------------
     const questions = await listQuestions(page, bank.id);

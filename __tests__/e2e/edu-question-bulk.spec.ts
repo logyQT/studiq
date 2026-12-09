@@ -72,10 +72,10 @@ test.describe('bulk actions on questions', () => {
     expect(await countIn(page, sourceId)).toBe(5);
 
     await selectRows(page, 1);
-    await page.getByRole('button', { name: t('QuestionBankDetail.common_delete') }).click();
+    await page.getByRole('button', { name: t('Common.common_delete') }).click();
     await page
       .getByRole('alertdialog')
-      .getByRole('button', { name: t('QuestionBankDetail.common_delete') })
+      .getByRole('button', { name: t('Common.common_delete') })
       .click();
     await expect.poll(() => countIn(page, sourceId)).toBe(4);
   });

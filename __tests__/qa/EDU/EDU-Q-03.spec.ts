@@ -316,8 +316,8 @@ test.describe('@case:EDU-Q-03 @area:EDU @prio:P2 true/false question', () => {
     await expect(row).toHaveCount(1);
     await expect(row).toBeVisible();
     await expect(row.getByText(COPY.trueFalse, { exact: true })).toHaveCount(1);
-    await expect(row.locator('td').nth(3), 'the answer count').toHaveText('2');
-    await expect(row.locator('td').nth(2), 'no topic is set').toHaveText('—');
+    await expect(row.locator('td').nth(4), 'the answer count').toHaveText('2');
+    await expect(row.locator('td').nth(3), 'no topic is set').toHaveText('—');
 
     // 3. The stored question: true_false, Prawda/Fałsz, exactly one correct.
     const matches = (await listQuestions(page, bank.id)).filter(
