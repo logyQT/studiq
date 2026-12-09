@@ -263,20 +263,29 @@ describe('invitation target account type (ADR-0016 §4.5)', () => {
   // Criterion 3: a class invitation creates no account, so it can never name a
   // persona. The CHECK is the invariant, not a service convention.
   it('refuses a class invitation that carries a persona', async () => {
-    const refusal = await withShippedMigration(async (tx) => {
-      const org = await seedOrg(tx, `invite-class-${suiteId}`);
-      const inviter = await insertUser(tx, `class-inviter-${suiteId}@example.com`);
+    const refusal = await withShippedMigration(
+      async (tx) => {
+        const org = await seedOrg(tx, `invite-class-${suiteId}`);
+        const inviter = await insertUser(tx, `class-inviter-${suiteId}@example.com`);
 
-      await tx`
-        insert into public.invitations (
-          email, target_org_role_id, organization_id, inviter_id, expires_at,
-          group_id, target_group_role, target_account_type
-        ) values (
-          ${`class-${suiteId}@example.com`}, ${org.memberRoleId}, ${org.id}, ${inviter.id},
-          now() + interval '1 day', ${org.defaultGroupId}, 'member', 'student'
-        )`;
-      return 'inserted';
-    }).catch((error: unknown) => error);
+        await tx`
+          insert into public.invitations (
+            email, target_org_role_id, organization_id, inviter_id, expires_at,
+            group_id, target_group_role, target_account_type
+          ) values (
+            ${`class-${suiteId}@example.com`}, ${org.memberRoleId}, ${org.id}, ${inviter.id},
+            now() + interval '1 day', ${org.defaultGroupId}, 'member', 'student'
+          )`;
+        return 'inserted';
+      },
+      // The live database already carries the constraint, so the replay's
+      // `if not exists` would skip it and measure nothing. Drop it first: the
+      // transaction rolls back, and the file under test recreates it.
+      async (tx) => {
+        await tx`alter table public.invitations
+          drop constraint if exists invitations_class_target_type_check`;
+      },
+    ).catch((error: unknown) => error);
 
     expect(refusal).toBeInstanceOf(Error);
     if (!(refusal instanceof Error)) throw new Error('the class pair was accepted');
