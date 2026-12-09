@@ -1493,6 +1493,17 @@
     "group_membership_failed": "Failed to update group memberships",
     "no_results_subject": "members"
   },
+  "ReviewForecast": {
+    "title": "Coming up",
+    "range": "Next {days} days",
+    "empty": "Nothing scheduled. Add or study new cards to build your queue.",
+    "tomorrow": "Tomorrow: {count}",
+    "next_week": "Next 7 days: {count}",
+    "average": "Daily average: {count}",
+    "overdue": "Overdue",
+    "due": "Due",
+    "new_cards": "Plus up to {count, plural, one {# new card} other {# new cards}} per day."
+  },
   "ManageInvitationsPage": {
     "title": "Invitations",
     "card_title": "Invite members",
