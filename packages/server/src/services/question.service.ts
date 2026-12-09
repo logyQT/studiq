@@ -12,7 +12,7 @@ import {
   type QuestionKeyResource,
   withAnswerKey,
 } from '@studiq/server/lib/question-keys';
-import { copiedContent, DEFAULT_COPY_LABEL } from '@studiq/server/lib/question-copy';
+import { copiedContent, copiedOptions, DEFAULT_COPY_LABEL } from '@studiq/server/lib/question-copy';
 import { questionTextIssues } from '@studiq/server/lib/question-explanation';
 import { OPTION_READER_COLUMNS } from '@studiq/server/lib/question-view';
 import { sealedIdFilter, sealFor } from '@studiq/server/lib/question-seal';
@@ -640,7 +640,6 @@ export class QuestionService {
     const readable = await readableTopicIds(supabase, topicIds, ctx);
     if (isFailure(readable)) return readable;
 
-    const correct = new Set(key.correctOptionIds);
     const { data: copyId, error: copyError } = await supabase.rpc('create_question_with_options', {
       p_question: {
         type: source.type,
@@ -651,13 +650,7 @@ export class QuestionService {
         visibility: source.visibility,
         bank_id: source.bank_id,
       },
-      p_options: dbRows(source.question_answers).map((option) => ({
-        content: option.content,
-        is_correct: correct.has(option.id),
-        order_index: option.order_index,
-        match_group: option.match_group,
-        match_side: option.match_side,
-      })),
+      p_options: copiedOptions(dbRows(source.question_answers), key.correctOptionIds),
       p_topic_ids: topicIds.filter((topicId) => readable.data.has(topicId)),
     });
     if (copyError) return toDbFailure(copyError);
