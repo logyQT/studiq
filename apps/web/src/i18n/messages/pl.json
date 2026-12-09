@@ -308,15 +308,7 @@
     "join_title": "Dołącz do organizacji",
     "join_desc": "Uzupełnij swoje dane i ustaw hasło, aby aktywować konto.",
     "activate_account": "Aktywuj konto",
-    "invite_invalid": "Nieprawidłowy lub wygasły kod zaproszenia",
-    "account_type_label": "Jestem",
-    "account_type_placeholder": "Powiedz nam, kim jesteś",
-    "account_type_student": "Uczniem",
-    "account_type_student_desc": "Chcę się uczyć i ćwiczyć",
-    "account_type_teacher": "Nauczycielem",
-    "account_type_teacher_desc": "Chcę tworzyć treści i zarządzać klasami",
-    "account_type_manager": "Menedżerem",
-    "account_type_manager_desc": "Chcę zarządzać organizacjami i ustawieniami"
+    "invite_invalid": "Nieprawidłowy lub wygasły kod zaproszenia"
   },
   "SetupPage": {
     "back_to_dashboard": "Wróć do panelu",

@@ -77,8 +77,12 @@ export function useSetupFlow() {
 
   const [chosenPersona, setChosenPersona] = useState<AccountType | null>(null);
   const [pendingAction, setPendingAction] = useState<SetupPendingAction | null>(null);
-  const [selectedAction, setSelectedAction] = useState<SetupAction | null>(null);
-  const [formOpen, setFormOpen] = useState(false);
+  const [selectedAction, setSelectedAction] = useState<SetupAction | null>(
+    intent === 'join' && token ? 'join' : null,
+  );
+  // `/join?token=…` forwards here with `intent=join&token=…`: the visitor asked to
+  // join, so the join form is the step, with the token already in its field.
+  const [formOpen, setFormOpen] = useState(intent === 'join' && Boolean(token));
   const [completedAt, setCompletedAt] = useState<string | null>(null);
   const [responseDestination, setResponseDestination] = useState<SetupDestination | null>(null);
   const [submitError, setSubmitError] = useState<SetupSubmitError | null>(null);
@@ -115,9 +119,9 @@ export function useSetupFlow() {
         isPending: isLocalChoice || completed ? false : stateQuery.isPending || orgsPending,
         isFetching: isLocalChoice || completed ? false : stateQuery.isFetching || orgsFetching,
         isError: isLocalChoice || completed ? false : stateQuery.isError || orgsError,
-        // The untyped join branch needs a persona to send; until slice 5 types
-        // the account from the invitation, an untyped caller chooses a role
-        // first. The token is kept and the join action follows.
+        // The untyped join branch needs a persona to send, because the finalize
+        // packet carries it; until setup types an account, an untyped caller
+        // chooses a role first. The token is kept and the join action follows.
         intent: effectivePersona ? intent : null,
         token,
         pendingAction: pendingAction ?? (intent === 'join' ? 'join' : null),

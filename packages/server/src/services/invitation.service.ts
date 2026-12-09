@@ -1,4 +1,4 @@
-import { type RequestContext, type SessionContext } from '@studiq/authz';
+import { AccountType, type RequestContext, type SessionContext } from '@studiq/authz';
 import { groupInOrg, type GroupInOrgRow } from '@studiq/server/lib/group-in-org';
 import { normalizeInviteToken } from '@studiq/server/lib/invite-token';
 import { error as logError, log, warn } from '@studiq/server/lib/log';
@@ -12,7 +12,7 @@ import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
-import type { CreateInviteInput } from '@studiq/server/models/invitation.model';
+import type { CreateInviteInput, UpdateInviteInput } from '@studiq/server/models/invitation.model';
 import { limitsResolver } from '@studiq/server/services/limits';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
@@ -26,6 +26,22 @@ import {
 /** The one place the copyable registration link is built, so link and code cannot drift. */
 function buildInviteLink(baseUrl: string, token: string): string {
   return `${baseUrl}/join?token=${token}`;
+}
+
+/**
+ * The persona a target role invites when the inviter names none (ADR-0016
+ * §4.5). The role name is the only signal a row carries: `teacher` and `admin`
+ * are staff, `member` is a learner. A custom role says nothing, so its
+ * invitation must name the type explicitly — `null` here is the refusal.
+ */
+const ACCOUNT_TYPE_BY_ROLE_NAME: Readonly<Record<string, AccountType>> = {
+  teacher: AccountType.EDUCATOR,
+  admin: AccountType.EDUCATOR,
+  member: AccountType.STUDENT,
+};
+
+function defaultAccountTypeForRole(roleName: string): AccountType | null {
+  return ACCOUNT_TYPE_BY_ROLE_NAME[roleName] ?? null;
 }
 
 /**
@@ -315,22 +331,25 @@ export class InvitationService {
     return success({ userId: member.user_id });
   }
 
-  /** An invite may only grant a role that belongs to the target organization. */
-  private async assertRoleBelongsToOrganization(
+  /**
+   * An invite may only grant a role that belongs to the target organization.
+   * The name comes back too: it is the default persona's only signal (§4.5).
+   */
+  private async loadOrgRole(
     supabase: SupabaseClient<Database>,
     organizationId: string,
     orgRoleId: string,
-  ): Promise<ServiceResult<void>> {
+  ): Promise<ServiceResult<{ name: string }>> {
     const { data, error } = await supabase
       .from('org_roles')
-      .select('id')
+      .select('id, name')
       .eq('id', orgRoleId)
       .eq('organization_id', organizationId)
       .maybeSingle();
 
     if (error) return toDbFailure(error);
     if (!data) return failure('FORBIDDEN');
-    return success(undefined);
+    return success({ name: data.name });
   }
 
   /**
@@ -427,11 +446,7 @@ export class InvitationService {
     const targetOrg = await this.resolveTargetOrganization(supabase, ctx, data.organizationId);
     if (!targetOrg.success) return targetOrg;
 
-    const roleCheck = await this.assertRoleBelongsToOrganization(
-      supabase,
-      targetOrg.data,
-      data.targetOrgRoleId,
-    );
+    const roleCheck = await this.loadOrgRole(supabase, targetOrg.data, data.targetOrgRoleId);
     if (!roleCheck.success) return roleCheck;
 
     const isClassInvite = data.groupId !== undefined;
@@ -457,6 +472,27 @@ export class InvitationService {
       if (!authority.success) return authority;
     }
 
+    // A class invite never creates an account, so it names no persona (the
+    // schema already rejected an explicit one); an org invite always writes
+    // one, from the explicit choice or the target role (§4.5). Resolved after
+    // the authority checks so a caller who may not grant the role still gets
+    // the permission answer, not a validation one.
+    const targetAccountType = isClassInvite
+      ? null
+      : (data.targetAccountType ?? defaultAccountTypeForRole(roleCheck.data.name));
+
+    if (!isClassInvite && !targetAccountType) {
+      // A custom role carries no persona signal, so the inviter must name one.
+      // Refusing here keeps the row from landing with a null type.
+      return failure('UNPROCESSABLE_ENTITY', [
+        {
+          code: 'custom',
+          message: ValidationErrorCode.INVALID_INPUT,
+          path: ['targetAccountType'],
+        },
+      ]);
+    }
+
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7);
 
@@ -475,9 +511,11 @@ export class InvitationService {
         organization_id: targetOrg.data,
         inviter_id: ctx.userId,
         expires_at: expiresAt.toISOString(),
-        // A class invite carries the class target; the pair CHECK on the table
-        // rejects a half-set pair, and the schema already did.
-        ...(isClassInvite ? { group_id: data.groupId, target_group_role: data.groupRole } : {}),
+        // An org invite carries the persona its invitee becomes; a class invite
+        // leaves the column to its null default (the pair CHECK enforces it).
+        ...(isClassInvite
+          ? { group_id: data.groupId, target_group_role: data.groupRole }
+          : { target_account_type: targetAccountType }),
       })
       .select('id, token')
       .single();
@@ -574,24 +612,45 @@ export class InvitationService {
     const roleIds = [...new Set(invitations.map((invite) => invite.targetOrgRoleId))];
     const { data: orgRoles, error: roleError } = await supabase
       .from('org_roles')
-      .select('id')
+      .select('id, name')
       .eq('organization_id', organizationId)
       .in('id', roleIds);
 
     if (roleError) return toDbFailure(roleError);
 
-    const foundRoleIds = new Set(dbRows(orgRoles).map((role) => role.id));
+    const roleNameById = new Map(dbRows(orgRoles).map((role) => [role.id, role.name] as const));
     const roleIssues: ZodIssue[] = [];
+    const typeIssues: ZodIssue[] = [];
+    const targetTypes: Array<AccountType | null> = [];
+
     invitations.forEach((invite, index) => {
-      if (!foundRoleIds.has(invite.targetOrgRoleId)) {
+      if (!roleNameById.has(invite.targetOrgRoleId)) {
         roleIssues.push({
           code: 'custom',
           message: ValidationErrorCode.INVALID_ROLE,
           path: ['invitations', index, 'targetOrgRoleId'],
         });
+        targetTypes.push(null);
+        return;
+      }
+
+      const targetAccountType =
+        invite.targetAccountType ??
+        defaultAccountTypeForRole(roleNameById.get(invite.targetOrgRoleId)!);
+      targetTypes.push(targetAccountType);
+
+      if (!targetAccountType) {
+        // A custom role carries no persona signal; the batch names one or is
+        // refused before any row is written (all-or-nothing, like a bad role).
+        typeIssues.push({
+          code: 'custom',
+          message: ValidationErrorCode.INVALID_INPUT,
+          path: ['invitations', index, 'targetAccountType'],
+        });
       }
     });
     if (roleIssues.length > 0) return failure('UNPROCESSABLE_ENTITY', roleIssues);
+    if (typeIssues.length > 0) return failure('UNPROCESSABLE_ENTITY', typeIssues);
 
     // Grant authority for every distinct target role, before any write. RLS
     // enforces the same predicate on INSERT, but the endpoint must not depend on
@@ -607,12 +666,13 @@ export class InvitationService {
     const { data: created, error: insertError } = await supabase
       .from('invitations')
       .insert(
-        invitations.map((invite) => ({
+        invitations.map((invite, index) => ({
           email: invite.email,
           target_org_role_id: invite.targetOrgRoleId,
           organization_id: organizationId,
           inviter_id: ctx.userId,
           expires_at: expiresAt.toISOString(),
+          target_account_type: targetTypes[index] ?? null,
         })),
       )
       .select('id, token, email');
@@ -882,7 +942,9 @@ export class InvitationService {
   private async loadPendingInvitation(
     ctx: RequestContext,
     id: string,
-  ): Promise<ServiceResult<{ supabase: SupabaseClient<Database>; orgId: string }>> {
+  ): Promise<
+    ServiceResult<{ supabase: SupabaseClient<Database>; orgId: string; groupId: string | null }>
+  > {
     if (!ctx.activeOrgId || !ctx.orgRoleId) return failure('FORBIDDEN');
     const orgId = ctx.activeOrgId;
 
@@ -890,7 +952,7 @@ export class InvitationService {
 
     const { data: invite, error } = await supabase
       .from('invitations')
-      .select('id, is_accepted')
+      .select('id, is_accepted, group_id')
       .eq('id', id)
       .eq('organization_id', ctx.activeOrgId)
       .maybeSingle();
@@ -899,34 +961,59 @@ export class InvitationService {
     if (!invite) return failure('NOT_FOUND');
     if (invite.is_accepted) return failure('FORBIDDEN');
 
-    return success({ supabase, orgId });
+    return success({ supabase, orgId, groupId: invite.group_id ?? null });
   }
 
   async updateInvitation(
     ctx: RequestContext,
     id: string,
-    data: { targetOrgRoleId?: string },
+    data: UpdateInviteInput,
   ): Promise<ServiceResult<void>> {
     const pending = await this.loadPendingInvitation(ctx, id);
     if (isFailure(pending)) return pending;
-    const { supabase, orgId } = pending.data;
+    const { supabase, orgId, groupId } = pending.data;
+
+    // A class invite targets an existing account (its invitee already has a
+    // persona), so the pair CHECK refuses a type on it; refuse it here first.
+    if (groupId !== null && data.targetAccountType !== undefined) {
+      return failure('UNPROCESSABLE_ENTITY', [
+        {
+          code: 'custom',
+          message: ValidationErrorCode.INVALID_INPUT,
+          path: ['targetAccountType'],
+        },
+      ]);
+    }
 
     const updateData: Database['public']['Tables']['invitations']['Update'] = {};
 
     if (data.targetOrgRoleId) {
       // A role from another organization would let the acceptor inherit that
       // tenant's permission scopes — reject it before the update.
-      const { data: role, error: roleError } = await supabase
-        .from('org_roles')
-        .select('id')
-        .eq('id', data.targetOrgRoleId)
-        .eq('organization_id', orgId)
-        .maybeSingle();
-
-      if (roleError) return toDbFailure(roleError);
-      if (!role) return failure('UNPROCESSABLE_ENTITY');
+      const role = await this.loadOrgRole(supabase, orgId, data.targetOrgRoleId);
+      if (!role.success) {
+        return role.error === 'FORBIDDEN' ? failure('UNPROCESSABLE_ENTITY') : role;
+      }
 
       updateData.target_org_role_id = data.targetOrgRoleId;
+
+      if (groupId === null) {
+        // A role edit derives the new persona unless the caller named one, so
+        // the pair can never disagree after the update (§4.5).
+        const derived = data.targetAccountType ?? defaultAccountTypeForRole(role.data.name);
+        if (!derived) {
+          return failure('UNPROCESSABLE_ENTITY', [
+            {
+              code: 'custom',
+              message: ValidationErrorCode.INVALID_INPUT,
+              path: ['targetAccountType'],
+            },
+          ]);
+        }
+        updateData.target_account_type = derived;
+      }
+    } else if (data.targetAccountType !== undefined) {
+      updateData.target_account_type = data.targetAccountType;
     }
 
     if (Object.keys(updateData).length === 0) return success(undefined);

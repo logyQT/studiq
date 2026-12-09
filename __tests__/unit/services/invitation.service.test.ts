@@ -237,7 +237,7 @@ describe('InvitationService', () => {
    */
   function createBuilders({
     membership = { organization_id: 'uni-1' },
-    role = { id: 'member' },
+    role = { id: 'member', name: 'member' },
     insert = { id: 'inv-1', token: 'abc123' },
     insertError = null,
   }: {
@@ -263,7 +263,7 @@ describe('InvitationService', () => {
    */
   function classBuilders({
     membership = { organization_id: 'uni-1' },
-    role = { id: 'member' },
+    role = { id: 'member', name: 'member' },
     group = { id: 'group-1', organization_id: 'uni-1', created_by: 'teacher-1' },
     invitee = { user_id: 'student-1' },
     insert = { id: 'inv-class', token: 'class-token' },
@@ -322,6 +322,70 @@ describe('InvitationService', () => {
       expect(insertQb.insert).toHaveBeenCalledWith(
         expect.objectContaining({ organization_id: 'uni-1', target_org_role_id: 'member' }),
       );
+
+      vi.unstubAllEnvs();
+    });
+
+    // ADR-0016 §4.5 / #1877: an org invitation names the persona its invitee
+    // becomes. The role is the default signal; the inviter may override it.
+    it('types the invitation from its target role, and from an explicit choice', async () => {
+      vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'http://localhost:3000');
+
+      for (const [roleName, accountType] of [
+        ['member', 'student'],
+        ['teacher', 'educator'],
+        ['admin', 'educator'],
+      ] as const) {
+        vi.clearAllMocks();
+        const { insertQb } = createBuilders({ role: { id: `role-${roleName}`, name: roleName } });
+
+        const result = await service.createInvitation(managerCtx, {
+          email: 'john@example.com',
+          targetOrgRoleId: `role-${roleName}`,
+          organizationId: 'uni-1',
+        });
+
+        expect(result.success, roleName).toBe(true);
+        expect(insertQb.insert, roleName).toHaveBeenCalledWith(
+          expect.objectContaining({ target_account_type: accountType }),
+        );
+      }
+
+      // An org admin who must be a manager names the type explicitly.
+      vi.clearAllMocks();
+      const { insertQb } = createBuilders({ role: { id: 'role-admin', name: 'admin' } });
+      await service.createInvitation(managerCtx, {
+        email: 'boss@example.com',
+        targetOrgRoleId: 'role-admin',
+        organizationId: 'uni-1',
+        targetAccountType: 'manager',
+      });
+      expect(insertQb.insert).toHaveBeenCalledWith(
+        expect.objectContaining({ target_account_type: 'manager' }),
+      );
+
+      vi.unstubAllEnvs();
+    });
+
+    // ADR-0016 §4.5 / #1877, the refusal half of criterion 4: a custom role name
+    // names no persona, so the row must not land with a null type.
+    it('refuses an org invitation whose role resolves no persona', async () => {
+      const { insertQb } = createBuilders({ role: { id: 'custom-role', name: 'assistant' } });
+
+      vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'http://localhost:3000');
+
+      const result = await service.createInvitation(managerCtx, {
+        email: 'john@example.com',
+        targetOrgRoleId: 'custom-role',
+        organizationId: 'uni-1',
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('UNPROCESSABLE_ENTITY');
+      if (!result.success) {
+        expect(result.details?.[0]?.path).toEqual(['targetAccountType']);
+      }
+      expect(insertQb.insert).not.toHaveBeenCalled();
 
       vi.unstubAllEnvs();
     });
@@ -557,6 +621,9 @@ describe('InvitationService', () => {
             target_group_role: 'member',
           }),
         );
+        // #1877, criterion 3: a class invitation creates no account, so it
+        // writes no persona — not even the target role's default.
+        expect(insertQb.insert.mock.calls[0]?.[0]).not.toHaveProperty('target_account_type');
 
         vi.unstubAllEnvs();
       });
@@ -607,7 +674,10 @@ describe('InvitationService', () => {
 
     function bulkBuilders({
       membership = { organization_id: 'uni-1' },
-      roles = [{ id: memberRole }, { id: adminRole }],
+      roles = [
+        { id: memberRole, name: 'member' },
+        { id: adminRole, name: 'admin' },
+      ],
       rolesError = null,
       created = [
         { id: 'inv-2', token: 'token-2', email: 'jane@example.com' },
@@ -676,6 +746,30 @@ describe('InvitationService', () => {
         inviter_id: 'test-user-id',
       });
       expect(rows[0]?.expires_at).toBe(rows[1]?.expires_at);
+
+      // #1877: every row carries its own persona, from its own role.
+      expect(rows.map((row) => row.target_account_type)).toEqual(['student', 'educator']);
+
+      vi.unstubAllEnvs();
+    });
+
+    // ADR-0016 §4.5 / #1877: all-or-nothing, like a bad role — a row whose role
+    // names no persona refuses the whole batch before anything is written.
+    it('refuses a batch row whose role resolves no persona', async () => {
+      const { insertQb } = bulkBuilders({ roles: [{ id: memberRole, name: 'assistant' }] });
+
+      vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'http://localhost:3000');
+
+      const result = await service.createInvitationsBulk({ ...managerCtx, activeOrgId: 'uni-1' }, [
+        { email: 'john@example.com', targetOrgRoleId: memberRole },
+      ]);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('UNPROCESSABLE_ENTITY');
+      if (!result.success) {
+        expect(result.details?.[0]?.path).toEqual(['invitations', 0, 'targetAccountType']);
+      }
+      expect(insertQb.insert).not.toHaveBeenCalled();
 
       vi.unstubAllEnvs();
     });
@@ -1670,8 +1764,8 @@ describe('InvitationService', () => {
     });
 
     it('updates the role of a pending invitation of the active organization', async () => {
-      const fetch = qb({ id: 'invite-1', is_accepted: false });
-      const roleLookup = qb({ id: 'role-a' });
+      const fetch = qb({ id: 'invite-1', is_accepted: false, group_id: null });
+      const roleLookup = qb({ id: 'role-a', name: 'member' });
       const update = qb(null);
       mock.from
         .mockReturnValueOnce(fetch)
@@ -1683,9 +1777,40 @@ describe('InvitationService', () => {
       });
 
       expect(result.success).toBe(true);
-      expect(update.update).toHaveBeenCalledWith({ target_org_role_id: 'role-a' });
+      // A role edit re-derives the persona, so the pair cannot disagree.
+      expect(update.update).toHaveBeenCalledWith({
+        target_org_role_id: 'role-a',
+        target_account_type: 'student',
+      });
       expect(update.eq).toHaveBeenCalledWith('id', 'invite-1');
       expect(update.eq).toHaveBeenCalledWith('organization_id', 'org-a');
+    });
+
+    // ADR-0016 §4.5 / #1877: the type may be edited on its own, and a class
+    // invitation may never carry one (its invitee already has a persona).
+    it('writes an explicit persona without a role change, and refuses one on a class invite', async () => {
+      const fetch = qb({ id: 'invite-1', is_accepted: false, group_id: null });
+      const update = qb(null);
+      mock.from.mockReturnValueOnce(fetch).mockReturnValueOnce(update);
+
+      const result = await service.updateInvitation(scopedCtx, 'invite-1', {
+        targetAccountType: 'manager',
+      });
+
+      expect(result.success).toBe(true);
+      expect(update.update).toHaveBeenCalledWith({ target_account_type: 'manager' });
+      expect(update.update).toHaveBeenCalledTimes(1);
+
+      vi.clearAllMocks();
+      const classFetch = qb({ id: 'invite-2', is_accepted: false, group_id: 'group-1' });
+      mock.from.mockReturnValueOnce(classFetch);
+      const refused = await service.updateInvitation(scopedCtx, 'invite-2', {
+        targetAccountType: 'student',
+      });
+
+      expect(refused.success).toBe(false);
+      expect(refused.error).toBe('UNPROCESSABLE_ENTITY');
+      expect(classFetch.update).not.toHaveBeenCalled();
     });
 
     it('does nothing when there is no field to update', async () => {

@@ -275,15 +275,7 @@
     "ERROR_NAME_INVALID_FORMAT": "First name contains invalid characters.",
     "ERROR_SURNAME_REQUIRED": "Last name is required.",
     "ERROR_SURNAME_TOO_SHORT": "Last name is too short.",
-    "ERROR_SURNAME_INVALID_FORMAT": "Last name contains invalid characters.",
-    "account_type_label": "I am",
-    "account_type_placeholder": "Tell us who you are",
-    "account_type_student": "Student",
-    "account_type_student_desc": "I want to learn and practice",
-    "account_type_teacher": "Teacher",
-    "account_type_teacher_desc": "I want to create content and manage classes",
-    "account_type_manager": "Manager",
-    "account_type_manager_desc": "I want to manage organizations and settings"
+    "ERROR_SURNAME_INVALID_FORMAT": "Last name contains invalid characters."
   },
   "SetupPage": {
     "back_to_dashboard": "Back to dashboard",
