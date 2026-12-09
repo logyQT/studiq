@@ -54,9 +54,7 @@ const COPY = {
   registerTitle: 'Utwórz konto',
   nameLabel: 'Imię i Nazwisko',
   emailLabel: 'Adres e-mail',
-  accountLabel: 'Jestem',
   passwordLabel: 'Hasło',
-  studentOption: 'Uczniem',
   registerButton: 'Zarejestruj się',
   successTitle: 'Konto zostało utworzone',
   activationSent: 'Link aktywacyjny został wysłany. Sprawdź swoją skrzynkę e-mail.',
@@ -112,9 +110,8 @@ async function registerWithoutActivating(page: Page, email: string): Promise<voi
 
   await page.getByLabel(COPY.nameLabel, { exact: true }).fill(NAME);
   await page.getByLabel(COPY.emailLabel, { exact: true }).fill(email);
-  await expect(page.getByText(COPY.accountLabel, { exact: true })).toBeVisible();
-  await page.getByRole('combobox').click();
-  await page.getByRole('option', { name: COPY.studentOption }).click();
+  // ADR-0016 §4.5: sign-up asks for name, e-mail and password only.
+  await expect(page.getByRole('combobox')).toHaveCount(0);
   await page.getByLabel(COPY.passwordLabel, { exact: true }).fill(PASSWORD);
 
   const responsePromise = page.waitForResponse(isRegisterPost);

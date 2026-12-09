@@ -1,7 +1,6 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { shortHash } from '#test/e2e/fixtures/ids';
-import { expectNeutralLandingRedirect } from '#test/helpers/dashboard';
-import { asJson, json } from '#test/helpers/json';
+import { json } from '#test/helpers/json';
 import { waitForDefaultAuthPath } from '#test/helpers/mailpit';
 import { loadTenant } from '#test/qa/fixtures/tenant';
 
@@ -54,17 +53,17 @@ const COPY = {
   signIn: 'Zaloguj się',
   successTitle: 'Konto zostało utworzone',
   successMessage: 'Link aktywacyjny został wysłany. Sprawdź swoją skrzynkę e-mail.',
-  optionStudent: /^Uczniem/,
-  optionEducator: /^Nauczycielem/,
-  optionManager: /^Menedżerem/,
-  setupTitle: 'Przygotuj swoją przestrzeń.',
-  setupOrgTitle: 'Skonfiguruj swoją organizację',
+  typeTitle: 'Wybierz, jak korzystasz ze StudiQ.',
+  educatorCard: 'Prowadzę zajęcia',
+  institutionCard: 'Zarządzam instytucją',
+  actionTitle: 'Przygotuj swoją przestrzeń.',
+  createEducator: 'Utwórz swoją przestrzeń',
+  createManager: 'Utwórz przestrzeń',
 } as const;
 
 interface Registration {
   name: string;
   email: string;
-  option: RegExp;
 }
 
 function tenantTag(): string {
@@ -81,14 +80,9 @@ async function registerAccount(page: Page, registration: Registration): Promise<
   await page.getByLabel(COPY.name).fill(registration.name);
   await page.getByLabel(COPY.email).fill(registration.email);
 
-  // Exactly the three account types from the case; the selected one is the one
-  // that ends up in the token (asserted after login).
-  await page.getByRole('combobox').click();
-  await expect(page.getByRole('option')).toHaveCount(3);
-  await expect(page.getByRole('option', { name: COPY.optionStudent })).toBeVisible();
-  await expect(page.getByRole('option', { name: COPY.optionEducator })).toBeVisible();
-  await expect(page.getByRole('option', { name: COPY.optionManager })).toBeVisible();
-  await page.getByRole('option', { name: registration.option }).click();
+  // ADR-0016 §4.5: sign-up asks for name, e-mail and password only. The persona
+  // is chosen on the first-run screen, so the page carries no persona control.
+  await expect(page.getByRole('combobox')).toHaveCount(0);
 
   await page.getByLabel(COPY.password).fill(PASSWORD);
 
@@ -143,48 +137,38 @@ async function signIn(page: Page, email: string, destination: RegExp): Promise<v
   await expect(page).toHaveURL(destination, { timeout: 20_000 });
 }
 
-/** The chunk index Supabase appends to a split auth-token cookie (`0` for the head). */
-function cookieChunkIndex(name: string): number {
-  return Number(name.match(/\.(\d+)$/)?.[1] ?? 0);
-}
+/** Activation proves the address and leaves the account untyped (ADR-0016 §4.5). */
+async function activateUntyped(userPage: Page, email: string): Promise<void> {
+  await userPage.goto(await confirmationPath(email));
+  // `/login` sends a signed-in visitor to the neutral landing, which waits on the
+  // untyped caller's 401 authority reads.
+  await expect(userPage).toHaveURL(/\/dashboard$/, { timeout: 20_000 });
 
-/** The `account_type` claim carried by the session's access token. */
-async function tokenClaims(context: BrowserContext): Promise<{
-  email?: string;
-  accountType?: string;
-}> {
-  const chunks = (await context.cookies(APP_URL))
-    .filter((cookie) => /^sb-.*-auth-token(\.\d+)?$/.test(cookie.name))
-    .toSorted((a, b) => cookieChunkIndex(a.name) - cookieChunkIndex(b.name));
-  expect(chunks.length, 'Supabase auth cookie').toBeGreaterThan(0);
-
-  const raw = chunks
-    .map((cookie) => cookie.value)
-    .join('')
-    .replace(/^base64-/, '');
-  const session = asJson<{ access_token?: string }>(
-    JSON.parse(Buffer.from(raw, 'base64').toString('utf8')),
+  const me = await json<{ data?: { user?: { email?: string } | null } }>(
+    await userPage.request.get('/api/v1/auth/me'),
   );
-  const token = session.access_token;
-  if (!token) throw new Error(`${CASE} session cookie carries no access token`);
-  const [, encodedPayload] = token.split('.');
-  if (!encodedPayload) throw new Error(`${CASE} access token is not a JWT`);
+  expect(me.data?.user?.email, 'the activated session belongs to the new address').toBe(email);
 
-  const payload = asJson<{ email?: string; app_metadata?: { account_type?: string } }>(
-    JSON.parse(Buffer.from(encodedPayload, 'base64url').toString('utf8')),
+  // Untyped is fail-closed on the data API, and the first-run state says so.
+  expect(
+    (await userPage.request.get('/api/v1/me/orgs')).status(),
+    'GET /api/v1/me/orgs for an untyped account',
+  ).toBe(401);
+  const state = await json<{ data?: { accountType: string | null } }>(
+    await userPage.request.get('/api/v1/setup/state'),
   );
-  return { email: payload.email, accountType: payload.app_metadata?.account_type };
+  expect(state.data?.accountType, 'registration names no persona').toBeNull();
 }
 
-async function organizationsOf(page: Page): Promise<unknown[]> {
-  const response = await page.request.get('/api/v1/me/orgs');
-  expect(response.status(), 'GET /api/v1/me/orgs').toBe(200);
-  const body = await json<{ success: boolean; data: { orgs: unknown[] } }>(response);
-  expect(body.success).toBe(true);
-  return body.data.orgs;
+/** The first-run screen offers the persona choice, which sign-up no longer asks. */
+async function openTypeStep(userPage: Page): Promise<void> {
+  await userPage.goto('/setup');
+  await expect(userPage.getByRole('heading', { level: 1, name: COPY.typeTitle })).toBeVisible({
+    timeout: 20_000,
+  });
 }
 
-test('an educator registers, activates and lands on /setup with account_type educator', async ({
+test('an educator registers, activates and chooses the educator persona on /setup', async ({
   page,
   browser,
 }) => {
@@ -194,49 +178,34 @@ test('an educator registers, activates and lands on /setup with account_type edu
   expect(tenant.profile, `${CASE} needs the bare (no-org) tenant profile`).toBe('bare');
   const email = `qa+${tenantTag()}-educator@test.local`;
 
-  // --- Steps 1: register the teacher account -------------------------------
-  await registerAccount(page, { name: 'Test Nauczyciel', email, option: COPY.optionEducator });
+  // --- Step 1: register the teacher account --------------------------------
+  await registerAccount(page, { name: 'Test Nauczyciel', email });
 
   const context = await userContext(browser);
   try {
     const userPage = await context.newPage();
 
-    // --- Step 3: activate with the mailed link -----------------------------
-    await userPage.goto(await confirmationPath(email));
-    await expect(userPage).toHaveURL(/\/setup$/, { timeout: 20_000 });
+    // --- Step 2: activate, then choose the persona -------------------------
+    await activateUntyped(userPage, email);
+    await openTypeStep(userPage);
 
-    // The session belongs to the new address and the account is standalone, so
-    // `/setup` is the first-run gate, not an empty-list accident.
-    const me = await json<{ data?: { user?: { email?: string } | null } }>(
-      await userPage.request.get('/api/v1/auth/me'),
-    );
-    expect(me.data?.user?.email).toBe(email);
-    expect(await organizationsOf(userPage), 'a registered educator joins no organization').toEqual(
-      [],
-    );
+    await userPage.getByText(COPY.educatorCard, { exact: true }).click();
+    await expect(userPage.getByRole('heading', { level: 1, name: COPY.actionTitle })).toBeVisible();
+    // The staff action offers the educator's own space, not the manager's.
+    await expect(userPage.getByText(COPY.createEducator, { exact: true })).toBeVisible();
+    await expect(userPage.locator('html')).toHaveAttribute('lang', 'pl');
 
     // --- Step 3: log in on the activated account ---------------------------
     const logout = await userPage.request.post('/api/v1/auth/logout');
     expect(logout.ok(), 'POST /api/v1/auth/logout').toBe(true);
-    await signIn(userPage, email, /\/setup$/);
-    await expectNeutralLandingRedirect(userPage);
-
-    // Expected: the educator token carries account_type=educator, and the
-    // first-run action step is what the login lands on.
-    expect(await tokenClaims(context)).toEqual({ email, accountType: 'educator' });
-    await expect(userPage.locator('html')).toHaveAttribute('lang', 'pl');
-    await expect(userPage.getByRole('heading', { level: 1, name: COPY.setupTitle })).toBeVisible();
-
-    // Adjacent regression: the account type also gates the other dashboard.
-    // A manager-only route must bounce the educator back to its onboarding.
-    await userPage.goto('/manage');
-    await expect(userPage).toHaveURL(/\/setup$/, { timeout: 20_000 });
+    await signIn(userPage, email, /\/dashboard$/);
+    await openTypeStep(userPage);
   } finally {
     await context.close();
   }
 });
 
-test('a manager registers, activates and lands on /setup/org with account_type manager', async ({
+test('a manager registers, activates and chooses the institution persona on /setup', async ({
   page,
   browser,
 }) => {
@@ -246,40 +215,28 @@ test('a manager registers, activates and lands on /setup/org with account_type m
   expect(tenant.profile, `${CASE} needs the bare (no-org) tenant profile`).toBe('bare');
   const email = `qa+${tenantTag()}-manager@test.local`;
 
-  // --- Step 2: register the manager account --------------------------------
-  await registerAccount(page, { name: 'Test Manager', email, option: COPY.optionManager });
+  // --- Step 1: register the manager account --------------------------------
+  await registerAccount(page, { name: 'Test Manager', email });
 
   const context = await userContext(browser);
   try {
     const userPage = await context.newPage();
 
-    // --- Step 3: activate with the mailed link -----------------------------
-    await userPage.goto(await confirmationPath(email));
-    await expect(userPage).toHaveURL(/\/setup\/org$/, { timeout: 20_000 });
+    // --- Step 2: activate, then choose the institution persona -------------
+    await activateUntyped(userPage, email);
+    await openTypeStep(userPage);
 
-    const me = await json<{ data?: { user?: { email?: string } | null } }>(
-      await userPage.request.get('/api/v1/auth/me'),
-    );
-    expect(me.data?.user?.email).toBe(email);
-    expect(
-      await organizationsOf(userPage),
-      'a registered manager starts with no organization',
-    ).toEqual([]);
+    await userPage.getByText(COPY.institutionCard, { exact: true }).click();
+    await expect(userPage.getByRole('heading', { level: 1, name: COPY.actionTitle })).toBeVisible();
+    // The manager's create card is the institution copy, not the educator's.
+    await expect(userPage.getByText(COPY.createManager, { exact: true })).toBeVisible();
+    await expect(userPage.locator('html')).toHaveAttribute('lang', 'pl');
 
     // --- Step 3: log in on the activated account ---------------------------
     const logout = await userPage.request.post('/api/v1/auth/logout');
     expect(logout.ok(), 'POST /api/v1/auth/logout').toBe(true);
-    await signIn(userPage, email, /\/setup\/org$/);
-    await expectNeutralLandingRedirect(userPage);
-
-    // Expected: account_type=manager in the token, and the org setup screen.
-    expect(await tokenClaims(context)).toEqual({ email, accountType: 'manager' });
-    await expect(userPage.locator('html')).toHaveAttribute('lang', 'pl');
-    await expect(userPage.locator('[data-slot="card-title"]')).toHaveText(COPY.setupOrgTitle);
-
-    // Adjacent regression: the manager is kept out of the educator dashboard.
-    await userPage.goto('/edu');
-    await expect(userPage).toHaveURL(/\/setup$/, { timeout: 20_000 });
+    await signIn(userPage, email, /\/dashboard$/);
+    await openTypeStep(userPage);
   } finally {
     await context.close();
   }
