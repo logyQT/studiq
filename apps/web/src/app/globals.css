@@ -141,6 +141,13 @@
   --radius: 0.75rem;
 
   /*
+   * The status bar is a translucent system material, and `viewport-fit: cover` lets
+   * the page paint underneath it. One named inset lets a test or a devtools session
+   * substitute a value on a device that reports none.
+   */
+  --safe-top: env(safe-area-inset-top, 0px);
+
+  /*
    * The sticky navbar's box, declared once. The bar takes its height from this and
    * every in-page anchor offsets by it (see `scroll-mt-header`), so raising the bar
    * cannot leave a `#section` link parked under it.

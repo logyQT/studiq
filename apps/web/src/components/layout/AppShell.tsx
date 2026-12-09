@@ -8,6 +8,7 @@ import { AreaGate } from '@/components/layout/area-gate';
 import { DashboardBreadcrumbs } from '@/components/layout/DashboardBreadcrumbs';
 import { GlobalShortcuts, ShortcutsButton } from '@/components/layout/global-shortcuts';
 import { NotificationBell } from '@/components/layout/notification-bell';
+import { ScopeGate } from '@/components/layout/scope-gate';
 import { BreadcrumbProvider } from '@/components/providers/BreadcrumbProvider';
 import type { DashboardArea } from '@/lib/dashboard-home';
 import { cn } from '@/lib/utils';
@@ -15,7 +16,8 @@ import { cn } from '@/lib/utils';
 /**
  * The one dashboard shell. It receives the active area instead of reading the
  * pathname, so each area layout states its area once and the sidebar renders from
- * the one manifest. `/app` is ungated; `/manage` and `/edu` keep the org gate.
+ * the one manifest. `/app` waits for the active scope (`ScopeGate`); `/manage`
+ * and `/edu` keep the permission gate, whose first step is the same wait.
  */
 export function AppShell({
   area,
@@ -31,15 +33,23 @@ export function AppShell({
       <SidebarProvider style={{ maxHeight: '100dvh' }}>
         <AppSidebar area={area} />
         <SidebarInset className="bg-paper-grain">
-          <header className="print:hidden flex h-14 shrink-0 items-center gap-2 border-b transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
-            <div className="flex items-center gap-2 px-4">
-              <SidebarTrigger className="-ml-1" />
-              <Separator orientation="vertical" className="mr-2 h-4" />
-              <DashboardBreadcrumbs />
-            </div>
-            <div className="ml-auto flex items-center gap-1 px-4">
-              <ShortcutsButton />
-              <NotificationBell />
+          {/*
+            Sticky and stacked for the status bar, not for scrolling: WebKit blurs the
+            layer behind the status bar, and an in-flow header makes it sample
+            `bg-paper-grain` through the flat paint. A positioned, stacked header is
+            its own layer, which is why the marketing navbar never showed this.
+          */}
+          <header className="print:hidden sticky top-0 z-10 shrink-0 border-b bg-background pt-[var(--safe-top)] transition-[width,height] ease-linear">
+            <div className="flex h-14 items-center gap-2 group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
+              <div className="flex items-center gap-2 px-4">
+                <SidebarTrigger className="-ml-1" />
+                <Separator orientation="vertical" className="mr-2 h-4" />
+                <DashboardBreadcrumbs />
+              </div>
+              <div className="ml-auto flex items-center gap-1 px-4">
+                <ShortcutsButton />
+                <NotificationBell />
+              </div>
             </div>
           </header>
           <div className="flex flex-1 flex-col min-h-0">
@@ -57,7 +67,11 @@ export function AppShell({
                 fullWidth ? 'flex flex-col' : 'p-content',
               )}
             >
-              {area === '/app' ? children : <AreaGate area={area}>{children}</AreaGate>}
+              {area === '/app' ? (
+                <ScopeGate>{children}</ScopeGate>
+              ) : (
+                <AreaGate area={area}>{children}</AreaGate>
+              )}
             </main>
           </div>
         </SidebarInset>
