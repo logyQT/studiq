@@ -53,15 +53,13 @@ test('a destination tapped on /app closes the sheet and answers the next tap', a
   await expect(sheet(page)).toBeHidden();
 
   // The open sheet's scrim would swallow this tap, so the dialog appearing is
-  // what proves the destination is interactive in one tap.
-  await page.getByRole('button', { name: t('AppFlashcardDecksPage.new_deck') }).tap();
+  // what proves the destination is interactive in one tap. The floating create
+  // button is the one control with no empty-state twin.
+  await page.locator('[data-mobile-create]').tap();
   await expect(page.getByRole('dialog')).toBeVisible();
 });
 
-test('the sheet survives an open that changes nothing, and one after a closed navigation', async ({
-  page,
-  loginAs,
-}) => {
+test('the sheet survives an open that changes nothing', async ({ page, loginAs }) => {
   await loginAs('student');
   await openSheet(page);
 
@@ -69,19 +67,30 @@ test('the sheet survives an open that changes nothing, and one after a closed na
   // dismissed the sheet here, before any destination was tapped.
   await page.waitForTimeout(500);
   await expect(sheet(page)).toBeVisible();
+});
 
-  // Navigate with the sheet closed, then open it again. The recorded pathname
-  // must follow that navigation, or the next open looks like a change and is
-  // dismissed in the same frame it appears.
-  await sheet(page).locator('[data-nav-id="app.topics"]').tap();
-  await expect(page).toHaveURL(/\/app\/topics$/);
+test('a navigation while the sheet is closed does not dismiss the next open', async ({
+  page,
+  loginAs,
+}) => {
+  await loginAs('student');
   await expect(sheet(page)).toBeHidden();
-  await page.goBack();
-  await expect(page).toHaveURL(/\/app$/);
+
+  // Move with the sheet closed, through page content rather than the sheet, then
+  // open it. The recorded pathname must follow that move, or the open is
+  // compared against a stale path and closes in the frame it appears.
+  await page.locator('main a[href="/app/flashcards"]').first().tap();
+  await expect(page).toHaveURL(/\/app\/flashcards$/);
 
   await openSheet(page);
   await page.waitForTimeout(500);
   await expect(sheet(page)).toBeVisible();
+
+  // The same comparison is what back/forward needs: a history move under the open
+  // sheet is a pathname change, so the sheet leaves with it.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/app$/);
+  await expect(sheet(page)).toBeHidden();
 });
 
 test('a destination tapped on /edu closes the sheet and answers the next tap', async ({
