@@ -3,7 +3,7 @@ import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
 import { recordExposure } from '@studiq/server/lib/exposure-ledger';
 import { wrapService } from '@studiq/server/lib/observability';
 import { sameOrgId } from '@studiq/server/lib/org-id';
-import { applyAccessFilter } from '@studiq/server/lib/query-list';
+import { applyAccessFilter, ownScopedQuery } from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
 import {
   canReadQuestionKey,
@@ -752,21 +752,23 @@ export class QuestionService {
   /**
    * Count the caller's questions for the limit check (#233): inside an org the
    * count is scoped to content owned by the caller **in that org**, so
-   * personal-space questions never consume the org plan's capacity.
+   * personal-space questions never consume the org plan's capacity. Outside an
+   * org the count is the caller's personal (`organization_id IS NULL`) content,
+   * so org content never consumes the personal plan's capacity (#1710).
    */
   private async countOwned(
     supabase: SupabaseClient<Database>,
     ctx: RequestContext,
   ): Promise<number> {
-    let query = supabase
-      .from('questions')
-      // A `*` projection needs SELECT on every column, including the revoked `model_answer`
-      // (#1173); the count only needs a column the reader may see.
-      .select('id', { count: 'exact', head: true })
-      .eq('created_by', ctx.userId)
-      .neq('status', 'deleted');
-
-    if (ctx.activeOrgId) query = query.eq('organization_id', ctx.activeOrgId);
+    const query = ownScopedQuery(
+      supabase
+        .from('questions')
+        // A `*` projection needs SELECT on every column, including the revoked `model_answer`
+        // (#1173); the count only needs a column the reader may see.
+        .select('id', { count: 'exact', head: true })
+        .neq('status', 'deleted'),
+      ctx,
+    );
 
     const { count } = await query;
     return count ?? 0;
