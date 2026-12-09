@@ -51,12 +51,17 @@ function SetupShell() {
           ? t('rail.role_manager')
           : null;
 
+  // Only the type and action steps carry a first-run sentence. While the claim
+  // is unknown the loading block is the one live region; on a failed read the
+  // rail states the failure beside the alert block.
   const status =
-    state.step === 'done'
-      ? t('rail.status_done')
-      : state.step === 'action'
-        ? t.rich('rail.status_action', { mark })
-        : t('rail.status_type');
+    state.step === 'loading' || state.step === 'done'
+      ? null
+      : state.step === 'error'
+        ? t('rail.status_error')
+        : state.step === 'action'
+          ? t.rich('rail.status_action', { mark })
+          : t('rail.status_type');
 
   const selected =
     flow.selectedAction ??

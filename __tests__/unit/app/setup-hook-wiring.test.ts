@@ -3,36 +3,29 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
- * The hook's wiring guards. The resolver rules have behaviour tests in
- * `__tests__/unit/lib/setup.test.ts`; this suite pins the three lines that feed
- * them, because the project has no React hook renderer and a rule that is not
- * passed its input is the same defect as a missing rule:
+ * The hook's remaining wiring guards. The rules themselves have behaviour tests
+ * in `__tests__/unit/lib/setup.test.ts`, and the auth wait plus the persona
+ * selection have a render-level test in `__tests__/unit/app/setup-shell.test.ts`.
  *
- * - R3: the claim wait is passed to the resolver, and the claim outranks a local
- *   choice.
- * - M1: the finalize response's destination is stored and preferred.
- * - M3: `setup.started` is gated by the settled state read and the marker.
+ * Two lines stay here because the server renderer runs no effect and no
+ * re-render: the stored response destination and the settled-state gate are only
+ * observable after a state update or an effect. Each pin is the exact value the
+ * hook passes, so a mutation that changes the value is caught. A mutation that
+ * keeps the literal and ANDs a false condition is not caught here.
  */
 function hookSource(): string {
   return fs.readFileSync(path.join(process.cwd(), 'apps/web/src/hooks/use-setup-flow.ts'), 'utf8');
 }
 
 describe('useSetupFlow wiring', () => {
-  it('waits for the auth claim and lets the claim outrank a local choice (R3)', () => {
-    const source = hookSource();
-
-    expect(source).toContain('isAuthPending: authLoading');
-    expect(source).toContain('const effectivePersona = claim ?? chosenPersona;');
-  });
-
-  it('stores the finalize response destination and prefers it (M1)', () => {
+  it('stores the finalize response destination and prefers it', () => {
     const source = hookSource();
 
     expect(source).toContain('setResponseDestination(response.destination)');
     expect(source).toContain('resolveDoneDestination(responseDestination, state)');
   });
 
-  it('gates setup.started on the settled state read and the marker (M3)', () => {
+  it('gates setup.started on the settled state read and the marker', () => {
     const source = hookSource();
 
     expect(source).toContain('shouldEmitSetupStarted({');

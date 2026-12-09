@@ -45,7 +45,7 @@ export function SetupFormActions({
       type="submit"
       aria-disabled={true}
       onClick={(event) => {
-        if (blocked) event.preventDefault();
+        event.preventDefault();
       }}
       className={`${PRIMARY_BUTTON} cursor-not-allowed opacity-60`}
     >

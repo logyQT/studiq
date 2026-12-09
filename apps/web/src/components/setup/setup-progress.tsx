@@ -17,7 +17,9 @@ interface SetupProgressProps {
 export function SetupProgress({ label, progress }: SetupProgressProps) {
   return (
     <div className="flex flex-col gap-3">
-      <output className="text-sm font-medium leading-snug text-muted-foreground">{label}</output>
+      {label ? (
+        <output className="text-sm font-medium leading-snug text-muted-foreground">{label}</output>
+      ) : null}
       {progress ? (
         <div className="h-1 overflow-hidden rounded-full bg-secondary" aria-hidden="true">
           <div

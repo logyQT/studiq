@@ -90,7 +90,7 @@ export function useSetupFlow() {
   const idempotencyRef = useRef<{ action: SetupAction; key: string } | null>(null);
 
   // The claim always wins: a locally chosen persona cannot outrank a typed
-  // account (R3). Only an untyped caller has a local choice at all.
+  // account. Only an untyped caller has a local choice at all.
   const effectivePersona = claim ?? chosenPersona;
   const isLocalChoice = claim === null && chosenPersona !== null;
   const setupCompletedAt = completedAt ?? stateQuery.data?.setupCompletedAt ?? null;
@@ -268,8 +268,8 @@ export function useSetupFlow() {
           });
         }
 
-        // The response is the destination (M1); the resolver will produce the
-        // same one from the persona for a returning visit with no response.
+        // The response is the destination; the resolver will produce the same
+        // one from the persona for a returning visit with no response.
         await queryClient.invalidateQueries({ queryKey: ['orgs'], refetchType: 'all' });
         invalidateAuthority(queryClient, { refetchPartitioned: false });
         void refresh();

@@ -11,6 +11,7 @@ import { POST as eventsPost } from '@/app/(backend)/api/v1/setup/events/route';
 import { POST as invitePost } from '@/app/(backend)/api/v1/organization/invites/route';
 import { POST as organizationPost } from '@/app/(backend)/api/v1/organization/route';
 import { GET as profileGet } from '@/app/(backend)/api/v1/me/profile/route';
+import { organizationService } from '@studiq/server/services/organization.service';
 
 /**
  * ADR-0016 §4.3/§4.7: one packet writes the persona, the action and the
@@ -513,6 +514,68 @@ describe('POST /api/v1/setup/finalize', () => {
     expect(body.data.organizationId).toBe(fixture.orgId);
     expect((await profile(student.id))?.setup_completed_at).toBeTruthy();
     expect(await memberships(student.id)).toHaveLength(1);
+  });
+
+  it('reclaims a stale pending row and repairs its space instead of making a second', async () => {
+    const user = await createUntypedUser('lease');
+    const cookies = await signInCookies(user);
+    const requests = serveRequestsFromCookies();
+    requests.send(cookies);
+
+    // The dead attempt created its space and stored the id on the claim, then
+    // died before the membership and the completion marker were written.
+    const name = `Lease ${suiteId}`;
+    const created = await organizationService.createForUser(user.id, { name });
+    if (!created.success) throw new Error('could not seed the space');
+    const organizationId = created.data.id;
+    createdOrgIds.push(organizationId);
+    await service
+      .from('org_members')
+      .delete()
+      .eq('organization_id', organizationId)
+      .eq('user_id', user.id);
+
+    const key = `lease-${suiteId}-key`;
+    await service.from('setup_finalizations').insert({
+      user_id: user.id,
+      idempotency_key: key,
+      destination: '/edu',
+      account_type: 'educator',
+      action: 'create',
+      status: 'pending',
+      organization_id: organizationId,
+      updated_at: new Date(Date.now() - 120_000).toISOString(),
+    });
+
+    expect(await memberships(user.id)).toHaveLength(0);
+
+    const response = await finalize({
+      accountType: 'educator',
+      action: 'create',
+      create: { name },
+      idempotencyKey: key,
+    });
+    const body = await json<{ data: { destination: string; organizationId: string } }>(response);
+
+    expect(response.status).toBe(200);
+    expect(body.data).toEqual({ destination: '/edu', organizationId });
+
+    const members = await memberships(user.id);
+    expect(members).toHaveLength(1);
+    expect(members[0]?.organization_id).toBe(organizationId);
+
+    // The stored id won: the retry repaired the existing space and made no second.
+    const { data: orgs } = await service.from('organizations').select('id').eq('name', name);
+    expect(orgs ?? []).toHaveLength(1);
+
+    const { data: row } = await service
+      .from('setup_finalizations')
+      .select('status')
+      .eq('user_id', user.id)
+      .eq('idempotency_key', key)
+      .maybeSingle();
+    expect(row?.status).toBe('complete');
+    expect((await profile(user.id))?.setup_completed_at).toBeTruthy();
   });
 });
 

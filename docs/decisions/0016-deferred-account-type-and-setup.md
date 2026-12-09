@@ -277,7 +277,12 @@ The finalize route claims the idempotency key before it writes anything: it
 inserts a `pending` row unique on `(user_id, idempotency_key)`, and a second
 packet with the same key reads that row instead of running the action. The row
 stores the created organization id as soon as the space exists and is marked
-`complete` with the answer; a failure marks it `failed` so the same key resumes.
+`complete` with the answer; a handled failure marks it `failed` so the same key
+resumes. A `pending` row carries a 60 s lease in `updated_at`: a retry takes the
+row over once the lease expires, so a dead owner cannot make its key answer `409`
+for ever, and a live owner refreshes the lease as it writes. The takeover
+resumes from the stored organization id, so a retry of a create whose space
+already exists repairs its membership and keeps the first space name.
 The persona write is therefore not the only possible leftover: a space can exist
 before its membership is written. The retry repairs that membership rather than
 creating a second space, and the route never claims atomicity across the writes.
@@ -557,14 +562,14 @@ reuses it.
 
 ### 4.8 Error and empty states
 
-| Surface                         | States                                                                          | Recovery                                                                  |
-| ------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| orgs load                       | loading / error / empty                                                         | `error` shows retry and never offers create/join; `empty` is a real empty |
-| invite                          | idle / verifying / valid / invalid / expired / seat limit / submitting / failed | reuse today's `invite_invalid` / `org_full` copy; keep the token visible  |
-| create                          | idle / submitting / failed / done                                               | keep the org name on failure; disable in flight                           |
-| type write                      | submitting / 409 (other tab) / 503 (refresh failed)                             | 409 re-reads state; 503 shows retry + sign-out                            |
-| acceptance failed at activation | token + reason                                                                  | `/setup?intent=join&token=…` with the reason and retry                    |
-| invite for another e-mail       | preview shows the invited address                                               | sign out / switch account from the shell, then reopen the link            |
+| Surface                         | States                                                                          | Recovery                                                                                     |
+| ------------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| orgs load                       | loading / error / empty                                                         | `error` shows retry and never offers create/join; `empty` is a real empty                    |
+| invite                          | idle / verifying / valid / invalid / expired / seat limit / submitting / failed | reuse today's `invite_invalid` / `org_full` copy; keep the token visible                     |
+| create                          | idle / submitting / failed / done                                               | keep the org name on failure; disable in flight                                              |
+| finalize                        | submitting / 409 (another packet owns the key) / 503 (refresh failed)           | 409 shows the retry block above the button and keeps every value; 503 shows retry + sign-out |
+| acceptance failed at activation | token + reason                                                                  | `/setup?intent=join&token=…` with the reason and retry                                       |
+| invite for another e-mail       | preview shows the invited address                                               | sign out / switch account from the shell, then reopen the link                               |
 
 A failed claim still has the token: it remains in `user_metadata.invite_token` and
 `/auth/me` returns it, and the callback rewrites `next` to
@@ -768,7 +773,7 @@ rewrites.
     no `X/Y`, `%`, or "step X of Y"; the checklist has no count.
 13. Accept guard: no session is `401`; an untyped accept is allowed and writes
     the persona from the row; a typed accept still works.
-14. Claim/row: after the type write and after activation typing, a typed request
+14. Claim/row: after the finalize write and after activation typing, a typed request
     using the same cookie jar passes an RLS-backed read; `/auth/me` reports
     `claimedAccountType`; a stale cookie produces the refresh state, not a false
     staff read.

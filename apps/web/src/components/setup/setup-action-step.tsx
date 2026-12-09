@@ -33,7 +33,7 @@ const PRIMARY_BUTTON =
  * Previous is offered only to an untyped first run (`canGoBack`), where it
  * returns to the type step. A typed visit must not reach the type step, so it
  * has no Previous rather than a disabled one: for that caller the control can
- * never become possible (round-1 finding M2).
+ * never become possible.
  */
 export function SetupActionStep({
   persona,

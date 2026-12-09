@@ -116,7 +116,7 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
 
   // The claim is unknown until `/auth/me` answers. Painting the type step in
   // that window shows a typed account the first-run cards and lets a click
-  // outrank the real claim (R3), so the shell waits instead.
+  // outrank the real claim, so the shell waits instead.
   if (input.isAuthPending) return { ...meta, step: 'loading' };
 
   if (input.accountType == null) {
@@ -191,21 +191,20 @@ export function resolveSetupProgress(state: SetupState): SetupProgress | null {
 /**
  * The destination the Done screen navigates to. The finalize response is
  * authoritative for a run that just finished; the resolver's persona map is the
- * fallback for a returning visit, which has no response to read (R1 in the
- * round-1 findings).
+ * fallback for a returning visit, which has no response to read.
  */
 export function resolveDoneDestination(
   responseDestination: SetupDestination | null,
   state: SetupState,
 ): SetupDestination | null {
-  if (responseDestination) return responseDestination;
-  return state.step === 'done' ? state.destination : null;
+  if (state.step !== 'done') return null;
+  return responseDestination ?? state.destination;
 }
 
 /**
  * `setup.started` belongs to the first `/setup` render of a gated first run
  * (ADR-0016 §4.11). The state read must have settled, otherwise a returning or
- * completed account fires it during the loading window (M3).
+ * completed account fires it during the loading window.
  */
 export function shouldEmitSetupStarted(input: {
   authResolved: boolean;

@@ -337,7 +337,7 @@ describe('the unknown claim (R3)', () => {
   });
 });
 
-describe('resolveDoneDestination (M1)', () => {
+describe('resolveDoneDestination', () => {
   const done = resolveSetupState(input({ accountType: AccountType.STUDENT, orgsCount: 1 }));
 
   it('takes the server response when the run just finished', () => {
@@ -353,9 +353,18 @@ describe('resolveDoneDestination (M1)', () => {
       resolveDoneDestination(null, resolveSetupState(input({ accountType: AccountType.STUDENT }))),
     ).toBeNull();
   });
+
+  it('ignores a response while the step is not done', () => {
+    expect(
+      resolveDoneDestination(
+        '/manage',
+        resolveSetupState(input({ accountType: AccountType.STUDENT })),
+      ),
+    ).toBeNull();
+  });
 });
 
-describe('shouldEmitSetupStarted (M3)', () => {
+describe('shouldEmitSetupStarted', () => {
   const firstRun = {
     authResolved: true,
     stateResolved: true,

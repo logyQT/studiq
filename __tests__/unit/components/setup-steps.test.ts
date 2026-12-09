@@ -12,7 +12,10 @@ import pl from '@/i18n/messages/pl.json';
  * is the status live region, the bar is decoration, and the change-role line
  * appears once.
  */
-function renderProgress(label: string, progress: { completed: number; total: number } | null) {
+function renderProgress(
+  label: string | null,
+  progress: { completed: number; total: number } | null,
+) {
   return renderToStaticMarkup(createElement(SetupProgress, { label, progress }));
 }
 
@@ -27,7 +30,7 @@ function renderDone() {
 }
 
 describe('SetupProgress', () => {
-  it('announces the sentence through the status live region', () => {
+  it('renders the sentence inside the output element', () => {
     const markup = renderProgress('Ostatni krok: przygotuj swoją przestrzeń.', {
       completed: 2,
       total: 3,
@@ -56,6 +59,12 @@ describe('SetupProgress', () => {
     const markup = renderProgress('Gotowe. Miłej pracy.', null);
 
     expect(markup).not.toContain('aria-hidden="true"');
+  });
+
+  it('renders no status element while there is no sentence to announce', () => {
+    const markup = renderProgress(null, null);
+
+    expect(markup).not.toContain('<output');
   });
 });
 

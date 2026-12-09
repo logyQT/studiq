@@ -3,7 +3,10 @@ import { SetupService } from '@studiq/server/services/setup.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 
-type Chain = Record<string, unknown> & PromiseLike<{ data: unknown; error: unknown }>;
+type Chain = Record<string, unknown> &
+  PromiseLike<{ data: unknown; error: unknown }> & {
+    lt: ReturnType<typeof vi.fn<(column: string, value: string) => unknown>>;
+  };
 
 /**
  * The PostgREST chains this service drives: an insert/select that ends in
@@ -16,6 +19,7 @@ function chain(data: unknown, error: unknown = null): Chain {
   for (const method of ['select', 'eq', 'is', 'insert', 'update', 'upsert', 'delete']) {
     builder[method] = vi.fn(() => builder);
   }
+  builder.lt = vi.fn((_column: string, _value: string) => builder);
   builder.maybeSingle = vi.fn().mockResolvedValue(resolved);
   builder.single = vi.fn().mockResolvedValue(resolved);
   builder.then = (onFulfilled: (value: unknown) => unknown) =>
@@ -135,6 +139,9 @@ describe('SetupService.finalize — the key is claimed before the action (ADR-00
     mock.from
       .mockReturnValueOnce(chain(null, { code: '23505', message: 'duplicate key' }))
       .mockReturnValueOnce(pending)
+      // The owner is alive: the lease has not expired, so the reclaim matches
+      // no row and the loser waits out its bounded poll.
+      .mockReturnValueOnce(chain(null))
       .mockReturnValue(pending);
 
     const result = await service.finalize('user-1', INPUT);
@@ -142,6 +149,33 @@ describe('SetupService.finalize — the key is claimed before the action (ADR-00
     expect(result).toEqual({ success: false, error: 'CONFLICT' });
     expect(accountTypes.setAccountType).not.toHaveBeenCalled();
     expect(organizations.createForUser).not.toHaveBeenCalled();
+  });
+
+  it('reclaims a pending row past its lease and resumes from the stored space', async () => {
+    const reclaim = chain(row({ organization_id: 'org-existing' }));
+    mock.from
+      .mockReturnValueOnce(chain(null, { code: '23505', message: 'duplicate key' }))
+      .mockReturnValueOnce(chain(row()))
+      .mockReturnValueOnce(reclaim)
+      .mockReturnValueOnce(chain(row({ status: 'complete', organization_id: 'org-existing' })))
+      .mockReturnValueOnce(chain(null));
+
+    const result = await service.finalize('user-1', INPUT);
+
+    expect(result).toEqual({
+      success: true,
+      data: { destination: '/edu', organizationId: 'org-existing' },
+    });
+    expect(reclaim.eq).toHaveBeenCalledWith('status', 'pending');
+    expect(reclaim.lt).toHaveBeenCalledWith('updated_at', expect.any(String));
+
+    const staleBefore = reclaim.lt.mock.calls[0]?.[1] ?? '';
+    const ageMs = Date.now() - Date.parse(staleBefore);
+    expect(ageMs).toBeGreaterThan(55_000);
+    expect(ageMs).toBeLessThan(65_000);
+
+    expect(organizations.createForUser).not.toHaveBeenCalled();
+    expect(organizations.joinOrganizationForUser).toHaveBeenCalledWith('user-1', 'org-existing');
   });
 
   it('resumes a failed row and repairs the existing space instead of creating a second', async () => {

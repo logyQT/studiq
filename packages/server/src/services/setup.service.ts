@@ -54,6 +54,14 @@ const UNIQUE_VIOLATION = '23505';
 const CLAIM_WAIT_STEPS = 40;
 const CLAIM_WAIT_MS = 50;
 
+/**
+ * A `pending` row older than this has no live owner: the request that claimed it
+ * died before it could mark the row `complete` or `failed`, and every retry
+ * would wait and answer `409` for ever. The lease equals the longest expected
+ * request, not the poll window above.
+ */
+const PENDING_LEASE_MS = 60_000;
+
 const ROW_COLUMNS = 'status, destination, account_type, action, organization_id' as const;
 
 interface FinalizationRow {
@@ -79,6 +87,11 @@ function toAction(value: string): SetupAction | null {
  * key) decides the winner, so two concurrent packets cannot both create a space.
  * The loser reads the row, waits briefly for the winner, then answers `409` with
  * a retry; a replayed key returns the stored answer and never repeats the action.
+ *
+ * A `pending` row carries a lease in `updated_at`. Once the lease expires the
+ * owner is dead, so a retry takes the row over and resumes it from the stored
+ * state instead of answering `409` for ever. A live owner refreshes the lease
+ * as it writes, so the takeover cannot match a request that is still running.
  *
  * The created organization id is stored on the row before provisioning, so a
  * failure is a resume point, not a duplicate: a retry repairs the membership of
@@ -127,6 +140,9 @@ export class SetupService {
         account_type: input.accountType,
         action: input.action,
         status: 'pending',
+        // The lease compares this value, so the claim sets it on the same clock
+        // as every later write instead of leaving the column default to `now()`.
+        updated_at: new Date().toISOString(),
       })
       .select(ROW_COLUMNS)
       .maybeSingle();
@@ -145,17 +161,32 @@ export class SetupService {
       }
 
       if (existing.data.status === 'failed') {
-        const resumed = await this.resume(admin, userId, input.idempotencyKey);
+        const resumed = await this.claimRow(admin, userId, input.idempotencyKey, {
+          status: 'failed',
+        });
         if (isFailure(resumed)) return resumed;
         if (!resumed.data) return failure('CONFLICT');
         row = resumed.data;
       } else {
-        const waited = await this.waitForCompletion(admin, userId, input.idempotencyKey);
-        if (isFailure(waited)) return waited;
-        if (waited.data?.status === 'complete') {
-          return this.replay(admin, userId, waited.data);
+        // A row whose owner died stays `pending`; take the lease over once it
+        // expires, then run the packet from the stored state exactly as a
+        // `failed` row resumes. A live owner keeps `updated_at` fresh enough
+        // that the takeover matches nothing, so the wait below stays the answer.
+        const reclaimed = await this.claimRow(admin, userId, input.idempotencyKey, {
+          status: 'pending',
+          updatedBefore: new Date(Date.now() - PENDING_LEASE_MS).toISOString(),
+        });
+        if (isFailure(reclaimed)) return reclaimed;
+        if (reclaimed.data) {
+          row = reclaimed.data;
+        } else {
+          const waited = await this.waitForCompletion(admin, userId, input.idempotencyKey);
+          if (isFailure(waited)) return waited;
+          if (waited.data?.status === 'complete') {
+            return this.replay(admin, userId, waited.data);
+          }
+          return failure('CONFLICT');
         }
-        return failure('CONFLICT');
       }
     } else {
       if (!claim.data) return failure('INTERNAL_SERVER');
@@ -352,20 +383,27 @@ export class SetupService {
     return success(data ?? null);
   }
 
-  /** Claim a failed row for this attempt; one of two racing retries wins it. */
-  private async resume(
+  /**
+   * Claim a row for this attempt with one conditional update. A `failed` row is
+   * resumed directly; a `pending` row is taken over only when its lease expired,
+   * so a live owner keeps the row and the loser waits instead. One of two racing
+   * retries wins the update.
+   */
+  private async claimRow(
     admin: SupabaseClient<Database>,
     userId: string,
     idempotencyKey: string,
+    match: { status: 'failed' | 'pending'; updatedBefore?: string },
   ): Promise<ServiceResult<FinalizationRow | null>> {
-    const { data, error } = await admin
+    let query = admin
       .from('setup_finalizations')
       .update({ status: 'pending', updated_at: new Date().toISOString() })
       .eq('user_id', userId)
       .eq('idempotency_key', idempotencyKey)
-      .eq('status', 'failed')
-      .select(ROW_COLUMNS)
-      .maybeSingle();
+      .eq('status', match.status);
+    if (match.updatedBefore) query = query.lt('updated_at', match.updatedBefore);
+
+    const { data, error } = await query.select(ROW_COLUMNS).maybeSingle();
 
     if (error) return toDbFailure(error);
     return success(data ?? null);
