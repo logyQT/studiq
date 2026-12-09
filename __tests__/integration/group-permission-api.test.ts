@@ -5,9 +5,11 @@ import { groupController } from '@studiq/server/controllers/group.controller';
 import { toNextResponse } from '@studiq/server/lib/http-utils';
 import { withAuth } from '@studiq/server/lib/with-auth';
 import { createServerClient } from '@supabase/ssr';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@studiq/server/types/database';
+import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { asJson } from '#test/helpers/json';
 import { createSeedDb } from '#test/helpers/tenant-seed';
 import { createTestUser, type TestUserFixture } from '#test/helpers/test-user';
 import {
@@ -16,7 +18,11 @@ import {
   seedOrganization,
   seedOrgMembership,
 } from '#test/integration/helpers';
-import { createNextRequest, createNextRequestWithParams } from '#test/integration/test-utils';
+import {
+  createNextRequest,
+  createNextRequestWithParams,
+  createTypedServiceClient,
+} from '#test/integration/test-utils';
 import { GET as getOrganization } from '@/app/(backend)/api/v1/organization/[id]/route';
 import { GET as getPermissions } from '@/app/(backend)/api/v1/me/permissions/route';
 import { POST as switchPost } from '@/app/(backend)/api/v1/me/orgs/switch/route';
@@ -766,5 +772,113 @@ describe('group routes authorize on group permissions', () => {
       const write = await call(adminSession, cookie, updateGroup(groupAId, 'cross-org'));
       expect(write.status, `a foreign org cookie grants no write (${cookie})`).toBe(403);
     }
+  });
+
+  // #1716: as SECURITY DEFINER the function would skip RLS, and any signed-in user
+  // could rewrite the roster of any group.
+  it('keeps replace_group_members under the RLS of the caller', async () => {
+    const sql = postgres(process.env.SUPABASE_DB_URL!, { max: 1, onnotice: () => {} });
+    try {
+      const [fn] = await sql<{ prosecdef: boolean; proconfig: string[] | null }[]>`
+        select prosecdef, proconfig from pg_proc
+        where oid = 'public.replace_group_members(uuid, jsonb)'::regprocedure
+      `;
+      expect(fn?.prosecdef).toBe(false);
+      expect(fn?.proconfig).toContain('search_path=""');
+    } finally {
+      await sql.end();
+    }
+
+    const roster = async () => {
+      const { data, error } = await service
+        .from('group_members')
+        .select('user_id, role')
+        .eq('group_id', groupBId)
+        .order('user_id');
+      if (error) throw new Error(error.message);
+      return data;
+    };
+    const before = await roster();
+    const anon = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      { auth: { persistSession: false, autoRefreshToken: false } },
+    );
+    const asAnon = await anon.rpc('replace_group_members', { p_group_id: groupBId, p_members: [] });
+    expect(asAnon.error?.code).toBe('42501');
+
+    const caller = memberSession.build();
+    const added = await caller.rpc('replace_group_members', {
+      p_group_id: groupBId,
+      p_members: [{ user_id: member.id, role: 'teacher' }],
+    });
+    expect(added.error?.code).toBe('42501');
+    // Nothing to add, so RLS hides every row from the delete instead of raising.
+    await caller.rpc('replace_group_members', { p_group_id: groupBId, p_members: [] });
+    expect(await roster()).toEqual(before);
+  });
+
+  describe('a roster above the 1000-row answer limit (#1716)', () => {
+    const auth = createTypedServiceClient().auth.admin;
+    const userIds: string[] = [];
+    let bigGroupId: string;
+
+    beforeAll(async () => {
+      bigGroupId = await createGroupRow(orgId, 'big');
+      for (let start = 0; start < 1001; start += 50) {
+        const batch = Array.from({ length: Math.min(50, 1001 - start) }, async (_, i) => {
+          const { data, error } = await auth.createUser({
+            email: `roster-${tag}-${start + i}@dev.local`,
+            user_metadata: { account_type: 'student', name: 'Roster' },
+          });
+          if (error) throw new Error(`[setup] roster user: ${error.message}`);
+          return data.user.id;
+        });
+        userIds.push(...(await Promise.all(batch)));
+      }
+      const { error } = await service
+        .from('group_members')
+        .insert(userIds.map((id) => ({ group_id: bigGroupId, user_id: id, role: 'member' })));
+      if (error) throw new Error(`[setup] roster: ${error.message}`);
+    }, 180_000);
+
+    afterAll(async () => {
+      for (let start = 0; start < userIds.length; start += 50) {
+        await Promise.all(userIds.slice(start, start + 50).map((id) => auth.deleteUser(id)));
+      }
+    }, 180_000);
+
+    async function readRoster() {
+      const { status, body } = await call(adminSession, orgId, getGroupMembers(bigGroupId));
+      expect(status).toBe(200);
+      return asJson<{ data: { userId: string; role: 'teacher' | 'member' }[] }>(body).data;
+    }
+
+    const save = (members: { userId: string; role: 'teacher' | 'member' }[]) =>
+      call(adminSession, orgId, async (ctx) =>
+        toNextResponse(await groupController.setGroupMembers(ctx, bigGroupId, { members })),
+      );
+
+    it('keeps every other member when one role changes', async () => {
+      const roster = await readRoster();
+      expect(roster).toHaveLength(1001);
+      const [first, ...rest] = roster;
+
+      const { status } = await save([{ userId: first!.userId, role: 'teacher' }, ...rest]);
+
+      expect(status).toBe(200);
+      const saved = await readRoster();
+      expect(saved).toHaveLength(1001);
+      expect(saved.filter((m) => m.role === 'teacher')).toHaveLength(1);
+    });
+
+    it('keeps the roster when the insert fails', async () => {
+      const { status } = await save([
+        { userId: '00000000-0000-4000-8000-0000000000d3', role: 'member' },
+      ]);
+
+      expect(status).toBeGreaterThanOrEqual(400);
+      expect(await readRoster()).toHaveLength(1001);
+    });
   });
 });
