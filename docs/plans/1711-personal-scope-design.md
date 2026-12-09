@@ -615,9 +615,9 @@ rows. No org card is counted, served or written. The migration
   read, and `batch` drops it, through one predicate
   (`flashcardService.loadVisible`). The student overview answers a personal
   resume deck or none. The org scope keeps its answer. Still tracked elsewhere:
-  `stats/weak-points` (#1777) and the practice read-fault path (#1805). Personal
-  `dueToday` is closed: the dashboard count delegates to the practice rule, so
-  `suspended_cards`, `suspended_decks` and leech rest apply (#1815).
+  `stats/weak-points` (#1777). Personal `dueToday` is closed: the dashboard
+  count delegates to the practice rule, so `suspended_cards`, `suspended_decks`
+  and leech rest apply (#1815).
 
 ## 6. Risks and the check for each
 

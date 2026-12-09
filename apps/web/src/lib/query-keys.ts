@@ -60,7 +60,13 @@ export const topicKeys = {
 
 export const questionKeys = {
   all: ['questions'] as const,
-  list: (filters?: Record<string, string | undefined>) => ['questions', 'list', filters] as const,
+  // The per-bank question list resolves its rows from the `active_org_id`
+  // cookie, so the scope is a key segment. A response fetched in one scope is
+  // never served in another (#1710). `personal` is a real segment, like
+  // `permissionKeys.org`, never `null`. The scope is required so a caller that
+  // forgets it fails the typecheck instead of silently reading `personal`.
+  list: (filters: Record<string, string | undefined> | undefined, orgId: string | null) =>
+    ['questions', 'list', orgId ?? 'personal', filters] as const,
   detail: (id: string) => ['questions', id] as const,
   /** The staff view of one item's exposure ledger (#1172, R8). */
   ledger: (id: string) => ['questions', id, 'ledger'] as const,
@@ -68,7 +74,8 @@ export const questionKeys = {
     all: ['questions', 'banks'] as const,
     paginated: (filters?: Record<string, string | undefined>, orgId?: string | null) =>
       ['questions', 'banks', 'paginated', orgId ?? null, filters] as const,
-    detail: (id: string) => ['questions', 'banks', id] as const,
+    detail: (id: string, orgId: string | null) =>
+      ['questions', 'banks', 'detail', orgId ?? 'personal', id] as const,
   },
 };
 

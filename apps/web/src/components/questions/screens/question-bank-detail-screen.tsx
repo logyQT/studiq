@@ -82,7 +82,7 @@ export function QuestionBankDetailScreen({
     error: bankErrorCause,
     refetch: refetchBank,
   } = useQuery({
-    queryKey: questionKeys.banks.detail(bankId),
+    queryKey: questionKeys.banks.detail(bankId, activeOrg?.id ?? null),
     queryFn: () => apiGet<QuestionBank>(`/api/v1/questions/banks/${bankId}`),
     staleTime: Infinity,
   });
@@ -131,7 +131,7 @@ export function QuestionBankDetailScreen({
     isError: questionsError,
     refetch: refetchQuestions,
   } = useQuery({
-    queryKey: questionKeys.list(listParams),
+    queryKey: questionKeys.list(listParams, activeOrg?.id ?? null),
     queryFn: () => {
       const query = new URLSearchParams(
         Object.entries(listParams).filter((entry): entry is [string, string] => !!entry[1]),
