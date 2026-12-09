@@ -119,6 +119,7 @@ type StudySettingsRow = {
   daily_review_goal: number;
   leech_threshold: number;
   daily_reset_date: string;
+  show_rating_hints: boolean;
 };
 
 /** The columns of `flashcard_review_state` this service reads. */
@@ -396,6 +397,7 @@ export class FlashcardPracticeService {
       remainingNewCards: Math.min(budget, actualNew),
       totalNewCards: actualNew,
       dailyReviewGoal: settings.daily_review_goal,
+      showRatingHints: settings.show_rating_hints,
       reviewedToday: daily?.reviews_count ?? 0,
     });
   }
@@ -418,6 +420,7 @@ export class FlashcardPracticeService {
         pickDefined({
           daily_review_goal: input.dailyReviewGoal,
           new_cards_per_day: input.newCardsPerDay,
+          show_rating_hints: input.showRatingHints,
         }),
       )
       .eq('user_id', ctx.userId);

@@ -75,6 +75,18 @@ describe('UpdateStudySettingsSchema', () => {
     expect(UpdateStudySettingsSchema.safeParse({ newCardsPerDay }).success).toBe(false);
   });
 
+  it.each([true, false])('accepts showRatingHints %s on its own', (showRatingHints) => {
+    expect(UpdateStudySettingsSchema.parse({ showRatingHints })).toStrictEqual({ showRatingHints });
+  });
+
+  it.each([
+    ['text', 'yes'],
+    ['number', 1],
+    ['null', null],
+  ])('rejects showRatingHints as %s', (_name, showRatingHints) => {
+    expect(UpdateStudySettingsSchema.safeParse({ showRatingHints }).success).toBe(false);
+  });
+
   it('accepts one field or both, and keeps the one that is missing out of the result', () => {
     expect(UpdateStudySettingsSchema.parse({ newCardsPerDay: 60 })).toStrictEqual({
       newCardsPerDay: 60,
@@ -163,6 +175,7 @@ describe('FlashcardPracticeService settings', () => {
     leech_threshold: 8,
     daily_reset_date: today,
     daily_review_goal: 0,
+    show_rating_hints: true,
   };
 
   beforeEach(() => {
@@ -197,6 +210,17 @@ describe('FlashcardPracticeService settings', () => {
     ).toHaveBeenCalledWith('date', today);
   });
 
+  it('answers whether the rating hints are on', async () => {
+    tables.user_study_settings = builder({
+      data: { ...settingsRow, show_rating_hints: false },
+      error: null,
+    });
+
+    const result = await service.getSettings(ctx);
+
+    expect(result.success && result.data).toMatchObject({ showRatingHints: false });
+  });
+
   it('reports 0 reviews when nothing was reviewed today', async () => {
     tables.user_daily_activity = builder({ data: null, error: null });
 
@@ -219,6 +243,7 @@ describe('FlashcardPracticeService settings', () => {
   it.each([
     [{ newCardsPerDay: 60 }, { new_cards_per_day: 60 }],
     [{ dailyReviewGoal: 40 }, { daily_review_goal: 40 }],
+    [{ showRatingHints: false }, { show_rating_hints: false }],
     [
       { dailyReviewGoal: 40, newCardsPerDay: 0 },
       { daily_review_goal: 40, new_cards_per_day: 0 },

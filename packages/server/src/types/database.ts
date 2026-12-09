@@ -2829,6 +2829,7 @@ export type Database = {
           leech_threshold: number;
           new_cards_introduced: number;
           new_cards_per_day: number;
+          show_rating_hints: boolean;
           user_id: string;
         };
         ComputedFields: never;
@@ -2839,6 +2840,7 @@ export type Database = {
           leech_threshold?: number;
           new_cards_introduced?: number;
           new_cards_per_day?: number;
+          show_rating_hints?: boolean;
           user_id: string;
         };
         Update: {
@@ -2848,6 +2850,7 @@ export type Database = {
           leech_threshold?: number;
           new_cards_introduced?: number;
           new_cards_per_day?: number;
+          show_rating_hints?: boolean;
           user_id?: string;
         };
         Relationships: [

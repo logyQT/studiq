@@ -14,6 +14,16 @@ export interface FlashcardReviewRatingLabels {
   easy: string;
 }
 
+/** A rating's label, with its outcome in muted text under it when there is one. */
+function RatingText({ label, hint }: { label: string; hint?: string }) {
+  return (
+    <span className="flex flex-col items-start leading-tight">
+      <span>{label}</span>
+      {hint && <span className="text-xs font-normal text-muted-foreground">{hint}</span>}
+    </span>
+  );
+}
+
 export interface FlashcardReviewProps {
   /**
    * Card identity. A new value animates the outgoing card away and the next one
@@ -48,6 +58,11 @@ export interface FlashcardReviewProps {
   /** Caller-owned lines between the hint and the ratings: step, next review. */
   progress?: ReactNode;
   ratingLabels: FlashcardReviewRatingLabels;
+  /**
+   * The outcome of each rating, in muted text under its label (#1336). Absent where the buttons
+   * carry no schedule: cram, a student who turned the hints off, the marketing preview.
+   */
+  ratingHints?: Partial<Record<1 | 2 | 3 | 4, string>>;
   /** 1 = again, 2 = hard, 3 = good, 4 = easy — the product's confidence levels. */
   onRate: (confidenceLevel: 1 | 2 | 3 | 4) => void;
   /**
@@ -77,6 +92,7 @@ export function FlashcardReview({
   reserveHint = false,
   progress,
   ratingLabels,
+  ratingHints,
   onRate,
   exitDirection = 'right',
 }: FlashcardReviewProps) {
@@ -256,7 +272,8 @@ export function FlashcardReview({
           onClick={() => onRate(1)}
           aria-keyshortcuts="1"
         >
-          <X className="mr-1.5 size-4 text-destructive" /> {ratingLabels.again}
+          <X className="mr-1.5 size-4 text-destructive" />
+          <RatingText label={ratingLabels.again} hint={ratingHints?.[1]} />
         </Button>
         <Button
           variant="ghost"
@@ -265,8 +282,8 @@ export function FlashcardReview({
           onClick={() => onRate(2)}
           aria-keyshortcuts="2"
         >
-          <Minus className="mr-1.5 size-4 text-orange-600 dark:text-orange-400" />{' '}
-          {ratingLabels.hard}
+          <Minus className="mr-1.5 size-4 text-orange-600 dark:text-orange-400" />
+          <RatingText label={ratingLabels.hard} hint={ratingHints?.[2]} />
         </Button>
         <Button
           variant="ghost"
@@ -275,7 +292,8 @@ export function FlashcardReview({
           onClick={() => onRate(3)}
           aria-keyshortcuts="3"
         >
-          <Check className="mr-1.5 size-4 text-amber-600 dark:text-amber-400" /> {ratingLabels.good}
+          <Check className="mr-1.5 size-4 text-amber-600 dark:text-amber-400" />
+          <RatingText label={ratingLabels.good} hint={ratingHints?.[3]} />
         </Button>
         <Button
           variant="ghost"
@@ -284,7 +302,8 @@ export function FlashcardReview({
           onClick={() => onRate(4)}
           aria-keyshortcuts="4"
         >
-          <Zap className="mr-1.5 size-4 text-success" /> {ratingLabels.easy}
+          <Zap className="mr-1.5 size-4 text-success" />
+          <RatingText label={ratingLabels.easy} hint={ratingHints?.[4]} />
         </Button>
       </div>
     </>

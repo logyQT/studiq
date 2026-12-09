@@ -25,6 +25,7 @@ import { KeyboardShortcutsPanel } from '@/components/shared/keyboard-shortcuts-p
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
 import { withMissedCard } from '@/lib/missed-cards';
 import { serialRunner } from '@/lib/review-flush';
+import { useApiQuery } from '@/hooks/use-api';
 import { ApiError, apiGet, apiPost, apiPut } from '@/lib/api';
 import { applyCramAction, cramActionForRating } from '@/lib/cram-queue';
 import { formatDate, formatDateTime } from '@/lib/datetime';
@@ -35,6 +36,7 @@ import {
   type LeechTransition,
 } from '@/lib/leech-transition';
 import { flashcardKeys } from '@/lib/query-keys';
+import { formatRatingHint, ratingHints } from '@/lib/rating-hints';
 import { overlayOpen } from '@/lib/shortcuts';
 
 interface Flashcard {
@@ -347,6 +349,16 @@ export default function SessionClient(props: SessionClientProps) {
 
   const currentCard = isCram ? (cramQueue[0] ?? null) : (visibleCards[currentIndex] ?? null);
   const cardState = useMemo(() => getCardStateInfo(currentCard, t), [currentCard, t]);
+  // The schedule the buttons would write needs the student's learning steps (#1336).
+  const { data: studySettings } = useApiQuery<{
+    learningSteps: number[];
+    leechThreshold: number;
+    showRatingHints: boolean;
+  }>({
+    queryKey: [...flashcardKeys.practice.all, 'settings'],
+    url: '/api/v1/flashcards/practice/settings',
+    enabled: !isCram,
+  });
 
   const fetchDueCards = useCallback(async (): Promise<Flashcard[]> => {
     try {
@@ -887,6 +899,19 @@ export default function SessionClient(props: SessionClientProps) {
           easy: t('rating_easy'),
         };
 
+  // Cram never touches the schedule, so its buttons carry no outcome (#617).
+  const hintLabels =
+    !isCram && studySettings?.showRatingHints
+      ? Object.fromEntries(
+          Object.entries(ratingHints(currentCard.reviewState, studySettings)).map(
+            ([rating, hint]) => [
+              rating,
+              formatRatingHint(hint, (key, values) => t(`rating_hint_${key}`, values)),
+            ],
+          ),
+        )
+      : undefined;
+
   const reviewState = currentCard.reviewState as {
     nextReviewAt?: string | null;
     intervalValue?: number | null;
@@ -984,6 +1009,7 @@ export default function SessionClient(props: SessionClientProps) {
               </>
             }
             ratingLabels={ratingLabels}
+            ratingHints={flipped ? hintLabels : undefined}
             onRate={(confidenceLevel) => void handleAnswer(confidenceLevel >= 3, confidenceLevel)}
           />
         </div>
