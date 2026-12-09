@@ -56,3 +56,51 @@ test('shows due cards per day and drops today after the review', async ({
   await page.goto('/app/stats/activity');
   await expect.poll(async () => (await dueByDay(page))[0]).toBe(0);
 });
+
+/**
+ * The card's footnote states the student's daily new-card cap. The Polish
+ * message is `ReviewForecast.new_cards`, whose plural form changes with the
+ * count. `0` pauses new cards, so the line must not appear at all.
+ */
+const newCardsFootnote = (count: number) =>
+  new RegExp(
+    `Plus up to ${count} new cards? per day|Oraz maksymalnie ${count} (nowa fiszka|nowe fiszki|nowych fiszek) dziennie`,
+  );
+
+/** Any count: the shape of the line, used to assert that it is gone. */
+const NEW_CARDS_ANY =
+  /Plus up to \d+ new|Oraz maksymalnie \d+ (nowa fiszka|nowe fiszki|nowych fiszek)/;
+
+test('states the daily new-card cap in both locales, and hides it at zero', async ({
+  page,
+  context,
+  loginAs,
+}) => {
+  await loginAs('student');
+  const card = page.getByTestId('review-forecast');
+  await page.goto('/app/stats/activity');
+  // A seeded student starts at the 20-a-day default.
+  await expect(card.getByText(newCardsFootnote(20))).toBeVisible();
+
+  const origin = new URL(page.url()).origin;
+  await context.addCookies([{ name: 'NEXT_LOCALE', value: 'pl', url: origin }]);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
+  await expect(card.getByText(newCardsFootnote(20))).toBeVisible();
+
+  const saved = await page.request.put('/api/v1/flashcards/practice/settings', {
+    data: { newCardsPerDay: 0 },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
+  // Wait for the settings read to land, then for the frame that renders it: an
+  // absence check passes the moment the line is not yet mounted, so it must
+  // start only after the value is in the DOM's hands.
+  const settingsLanded = page.waitForResponse(
+    (r) =>
+      r.url().endsWith('/api/v1/flashcards/practice/settings') && r.request().method() === 'GET',
+  );
+  await page.reload();
+  await settingsLanded;
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))));
+  await expect(card.getByText(NEW_CARDS_ANY)).toHaveCount(0);
+});

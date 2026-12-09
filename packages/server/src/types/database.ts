@@ -3140,20 +3140,6 @@ export type Database = {
           visibility: Database['public']['Enums']['visibility_type'];
         }[];
       };
-      get_review_forecast: {
-        Args: {
-          p_created_by?: string;
-          p_days: number;
-          p_organization_id?: string;
-          p_personal_only?: boolean;
-          p_user_id: string;
-        };
-        Returns: {
-          day: string;
-          due: number;
-          overdue: number;
-        }[];
-      };
       get_due_breakdown: {
         Args: {
           p_created_by?: string;
@@ -3187,6 +3173,20 @@ export type Database = {
           p_user_id: string;
         };
         Returns: Json;
+      };
+      get_review_forecast: {
+        Args: {
+          p_created_by?: string;
+          p_days: number;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_user_id: string;
+        };
+        Returns: {
+          day: string;
+          due: number;
+          overdue: number;
+        }[];
       };
       get_student_insights: { Args: { p_days?: number; p_user_id: string }; Returns: Json };
       get_teacher_activity_feed: {
