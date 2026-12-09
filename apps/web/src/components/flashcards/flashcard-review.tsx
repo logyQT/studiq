@@ -270,6 +270,8 @@ export function FlashcardReview({
           disabled={!isFlipped}
           className="col-start-1 row-start-1 border border-destructive/40 bg-destructive/8 text-foreground hover:bg-destructive/12 disabled:opacity-100 dark:hover:bg-destructive/12"
           onClick={() => onRate(1)}
+          aria-label={ratingLabels.again}
+          aria-description={ratingHints?.[1]}
           aria-keyshortcuts="1"
         >
           <X className="mr-1.5 size-4 text-destructive" />
@@ -280,6 +282,8 @@ export function FlashcardReview({
           disabled={!isFlipped}
           className="col-start-1 row-start-2 border border-orange-600/40 bg-orange-600/8 text-foreground hover:bg-orange-600/12 disabled:opacity-100 dark:border-orange-400/40 dark:bg-orange-400/8 dark:hover:bg-orange-400/12"
           onClick={() => onRate(2)}
+          aria-label={ratingLabels.hard}
+          aria-description={ratingHints?.[2]}
           aria-keyshortcuts="2"
         >
           <Minus className="mr-1.5 size-4 text-orange-600 dark:text-orange-400" />
@@ -290,6 +294,8 @@ export function FlashcardReview({
           disabled={!isFlipped}
           className="col-start-2 row-start-1 border border-amber-600/40 bg-amber-600/8 text-foreground hover:bg-amber-600/12 disabled:opacity-100 dark:border-amber-400/40 dark:bg-amber-400/8 dark:hover:bg-amber-400/12"
           onClick={() => onRate(3)}
+          aria-label={ratingLabels.good}
+          aria-description={ratingHints?.[3]}
           aria-keyshortcuts="3"
         >
           <Check className="mr-1.5 size-4 text-amber-600 dark:text-amber-400" />
@@ -300,6 +306,8 @@ export function FlashcardReview({
           disabled={!isFlipped}
           className="col-start-2 row-start-2 border border-success/40 bg-success/8 text-foreground hover:bg-success/12 disabled:opacity-100 dark:hover:bg-success/12"
           onClick={() => onRate(4)}
+          aria-label={ratingLabels.easy}
+          aria-description={ratingHints?.[4]}
           aria-keyshortcuts="4"
         >
           <Zap className="mr-1.5 size-4 text-success" />
