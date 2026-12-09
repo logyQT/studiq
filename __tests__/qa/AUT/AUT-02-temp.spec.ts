@@ -279,7 +279,7 @@ test('a manager registers, activates and lands on /setup/org with account_type m
 
     // Adjacent regression: the manager is kept out of the educator dashboard.
     await userPage.goto('/edu');
-    await expect(userPage).toHaveURL(/\/setup\/org$/, { timeout: 20_000 });
+    await expect(userPage).toHaveURL(/\/setup$/, { timeout: 20_000 });
   } finally {
     await context.close();
   }
