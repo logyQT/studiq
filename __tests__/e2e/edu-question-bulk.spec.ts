@@ -50,7 +50,8 @@ test.describe('bulk actions on questions', () => {
   }) => {
     await signIn(page, 'teacher');
     const sourceId = await seedBank(page, 'BulkSource', 5);
-    const targetId = await seedBank(page, 'BulkTarget', 0);
+    const targetName = `BulkTarget${Date.now()}`;
+    const targetId = await seedBank(page, targetName, 0);
     const topicName = `BulkTopic${Date.now()}`;
     await postJson(page, '/api/v1/topics', { name: topicName });
     await page.goto(`/edu/questions/${sourceId}`);
@@ -63,7 +64,7 @@ test.describe('bulk actions on questions', () => {
 
     await selectRows(page, 2);
     await page.getByRole('button', { name: t('QuestionBankDetail.bulk_copy') }).click();
-    await page.getByRole('dialog').getByText('BulkTarget').click();
+    await page.getByRole('dialog').getByText(targetName).click();
     await page
       .getByRole('dialog')
       .getByRole('button', { name: t('QuestionBankDetail.bulk_copy') })
