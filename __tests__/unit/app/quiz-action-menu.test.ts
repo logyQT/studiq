@@ -397,7 +397,9 @@ describe('quiz list card trigger placement', () => {
         /<div className="([^"]*relative[^"]*)"/,
       )?.[1],
     );
-    const hoverWrapper = tokens(read(MENU_KIT).match(/className="(opacity-0[^"]*)"/)?.[1]);
+    const hoverWrapper = tokens(
+      read(MENU_KIT).match(/className="([^"]*group-hover:opacity-100[^"]*)"/)?.[1],
+    );
 
     const panelPadding = spacing(panel, 'p-');
     const hoverPull = spacing(hoverWrapper, 'mr-');

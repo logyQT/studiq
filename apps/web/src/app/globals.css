@@ -28,6 +28,27 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * The other half of a hover reveal. `hover:` hides the style where nothing can
+ * hover; a control that appears ON hover needs the inverse — visible where
+ * nothing can hover — and Tailwind has no `hover: hover` variant, only
+ * `pointer-coarse`/`pointer-fine`. So `hover-capable:` is the one place a
+ * component asks "can this pointer hover at all?".
+ *
+ * `hover:` itself is not redefined here. Tailwind 4.3.5 already emits every
+ * `hover:` and `group-hover:` rule inside `@media (hover: hover)`, and the
+ * production build gates them the same way; a local copy would be a second
+ * source of truth for a rule the compiler already owns.
+ *
+ * The condition is `hover` alone, not `hover and pointer: fine`. `pointer`
+ * measures the device, not its ability to hover, and the two do not imply each
+ * other: `fine` can only remove hover from a device that reports `hover: hover`
+ * with a coarse pointer, and it adds no protection, because a hybrid laptop
+ * reports `pointer: fine` and can still be tapped. Only `hover` answers the
+ * question this variant asks.
+ */
+@custom-variant hover-capable (@media (hover: hover));
+
 :root {
   /*
    * Org brand accent (issue #108). Defaults to --primary so apps render
