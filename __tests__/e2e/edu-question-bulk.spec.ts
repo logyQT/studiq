@@ -75,7 +75,7 @@ test.describe('bulk actions on questions', () => {
     await selectRows(page, 1);
     await page.getByRole('button', { name: t('Common.common_delete') }).click();
     await page
-      .getByRole('alertdialog')
+      .getByRole('dialog')
       .getByRole('button', { name: t('Common.common_delete') })
       .click();
     await expect.poll(() => countIn(page, sourceId)).toBe(4);
