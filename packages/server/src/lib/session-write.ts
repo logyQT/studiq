@@ -1,5 +1,3 @@
-'use client';
-
 import type { ControllerResponse } from '@studiq/server/lib/controller-response';
 import { controllerResponse } from '@studiq/server/lib/controller-response';
 import { toNextResponse } from '@studiq/server/lib/http-utils';
