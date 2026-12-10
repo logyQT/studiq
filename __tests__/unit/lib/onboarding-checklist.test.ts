@@ -11,6 +11,11 @@ const CLASS = {
 const keys = (...args: Parameters<typeof checklistSteps>) =>
   checklistSteps(...args).map((step) => step.key);
 
+const doneKeys = (...args: Parameters<typeof checklistSteps>) =>
+  checklistSteps(...args)
+    .filter((step) => step.done)
+    .map((step) => step.key);
+
 describe('checklistSteps (#1332)', () => {
   it('picks the steps from the situation', () => {
     expect(keys(NOTHING, null)).toEqual([
@@ -47,5 +52,31 @@ describe('checklistSteps (#1332)', () => {
     );
     expect(steps.at(-1)).toMatchObject({ key: 'create_deck', done: false, optional: true });
     expect(allStepsDone(steps)).toBe(true);
+  });
+
+  it('ticks nothing before the stats arrive or while every count is zero', () => {
+    expect(doneKeys(undefined, null)).toEqual([]);
+    expect(doneKeys(NOTHING, null)).toEqual([]);
+    expect(doneKeys(undefined, CLASS)).toEqual([]);
+  });
+
+  it.each([
+    ['totalDecks', 'create_deck'],
+    ['totalFlashcards', 'add_flashcards'],
+    ['totalQuizzes', 'take_quiz'],
+    ['flashcardsPracticed', 'review_cards'],
+  ] as const)('ticks only its own step for one %s', (field, key) => {
+    expect(doneKeys({ ...NOTHING, [field]: 1 }, null)).toEqual([key]);
+  });
+
+  it("ticks a class student's steps from what they opened", () => {
+    expect(doneKeys(NOTHING, { ...CLASS, openedSharedDeck: true })).toEqual(['open_class_deck']);
+    expect(doneKeys(NOTHING, { ...CLASS, openedAssignments: true })).toEqual(['check_assignments']);
+    // A first review also counts as having opened the shared deck.
+    expect(doneKeys({ ...NOTHING, flashcardsPracticed: 1 }, CLASS)).toEqual([
+      'open_class_deck',
+      'first_review',
+    ]);
+    expect(doneKeys({ ...NOTHING, totalDecks: 1 }, CLASS)).toEqual(['create_deck']);
   });
 });
