@@ -16,32 +16,41 @@ import {
   Layers,
   Play,
   Plus,
-  Sparkles,
   Tags,
   Trash2,
+  RotateCcw,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { FlashcardCard } from '@/components/flashcards/cards/flashcard-card';
 import { DeckDetailSkeleton } from '@/components/flashcards/shared/deck-detail-skeleton';
+import { BELOW_SM_QUERY, deckAgentAction } from '@/components/flashcards/shared/deck-agent-action';
 import { FlashcardToolbar } from '@/components/flashcards/shared/flashcard-toolbar';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { BulkActionBar } from '@/components/shared/bulk-action-bar';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { PageGrid } from '@/components/shared/page-grid';
 import { SelectAllRow } from '@/components/shared/select-all-row';
+import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useMarkSharedDeck } from '@/hooks/use-class-steps';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useOrgs } from '@/hooks/use-orgs';
+import { useResetDeckProgress } from '@/hooks/use-reset-deck-progress';
 import { usePermission } from '@/hooks/use-permission';
 import { apiDelete, apiPost, apiPut } from '@/lib/api';
 import { saveFailureMessage } from '@/lib/error-messages';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 import { flashcardKeys, groupKeys, topicKeys } from '@/lib/query-keys';
+import {
+  observeBackToTop,
+  observeBarGeometry,
+  resolveScrollContainer,
+} from '@/lib/scroll-container';
+import type { ScrollContainer } from '@/lib/scroll-container';
 import {
   DECK_NEW_CARD_KEY,
   isIgnorableKeyEvent,
@@ -72,11 +81,12 @@ import {
 } from '@studiq/ui';
 import { ImportDialog } from '@/components/flashcards/shared/import-dialog';
 import { ActionMenu, ActionMenuItem } from '@/components/shared/action-menu/action-menu';
+import { MobileCreateFab } from '@/components/shared/mobile-create-fab';
 import { ScrollBackToBar } from '@/components/shared/scroll-back-to-bar';
-import { SpeedDial } from '@/components/shared/speed-dial';
 import { useCursorPagination } from '@/hooks/use-cursor-pagination';
 import { useDebounce } from '@/hooks/use-debounce';
 import { useInfiniteScroll } from '@/hooks/use-infinite-scroll';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { usePersistedState } from '@/hooks/use-persisted-state';
 import { useSelection } from '@/hooks/use-selection';
 import { getGradientHex } from '@/lib/color-utils';
@@ -103,6 +113,8 @@ export function DeckDetailScreen({
   const entitlement = useEntitlement();
   const { activeOrg, isPending: orgsPending } = useOrgs();
   const { user } = useAuth();
+  // The header's agent entry is the phone fallback for the toolbar button.
+  const isPhone = useMediaQuery(BELOW_SM_QUERY);
   const headerGrad = getGradientHex(deckId);
   // `/app/ai` is student-only (the proxy bounces educators to `/edu`), so the
   // generator entry point has to stay inside the current dashboard.
@@ -237,6 +249,12 @@ export function DeckDetailScreen({
     onError: () => toast.error(t('save_failed')),
   });
 
+  const resetProgress = useResetDeckProgress(
+    deckId,
+    currentDeck?.name ?? '',
+    currentDeck?.flashcard_count ?? 0,
+  );
+
   const deleteDeck = useApiMutation({
     mutationFn: (id: string) => apiDelete(`/api/v1/flashcards/decks/${id}`),
     invalidateKeys: [flashcardKeys.decks.all, flashcardKeys.decks.detail(deckId)],
@@ -281,6 +299,7 @@ export function DeckDetailScreen({
   const [importOpen, setImportOpen] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [barStyle, setBarStyle] = useState<React.CSSProperties>({});
+  const scrollContainerRef = useRef<ScrollContainer | null>(null);
 
   const [d, setD] = useState<DialogsState>({
     createCardOpen: false,
@@ -549,23 +568,23 @@ export function DeckDetailScreen({
   };
 
   useEffect(() => {
-    const el = document.querySelector('main');
+    const el = resolveScrollContainer();
+    scrollContainerRef.current = el;
     if (!el) return undefined;
-    const onScroll = () => setShowBackToTop(el.scrollTop > 400);
-    el.addEventListener('scroll', onScroll, { passive: true });
-    return () => el.removeEventListener('scroll', onScroll);
+    return observeBackToTop(el, setShowBackToTop);
   }, []);
 
   useEffect(() => {
-    const main = document.querySelector('main');
-    if (!main) return undefined;
-    const update = () => {
-      const rect = main.getBoundingClientRect();
-      setBarStyle({ left: rect.left, width: rect.width });
+    const el = scrollContainerRef.current;
+    if (!el) return undefined;
+    const geometry = observeBarGeometry(el, setBarStyle);
+    // The window event is the fallback for a box change the observer cannot
+    // see; it costs one measure per resize and keeps the old behaviour.
+    window.addEventListener('resize', geometry.measure);
+    return () => {
+      window.removeEventListener('resize', geometry.measure);
+      geometry.stop();
     };
-    update();
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
   }, []);
 
   useEffect(() => {
@@ -640,11 +659,21 @@ export function DeckDetailScreen({
                 : undefined
             }
             actions={
-              canUpdateDeck && (
-                <ActionMenuItem icon={FileUp} onSelect={() => setImportOpen(true)}>
-                  {t('common_import')}
-                </ActionMenuItem>
-              )
+              <>
+                {canUpdateDeck && (
+                  <ActionMenuItem icon={FileUp} onSelect={() => setImportOpen(true)}>
+                    {t('common_import')}
+                  </ActionMenuItem>
+                )}
+                {deckAgentAction({
+                  canGenerate: entitlement('ai.chat'),
+                  canUpdateDeck,
+                  canCreateCard: permission('flashcard.create', { createdBy: user?.id }),
+                  isPhone,
+                  label: t('generate'),
+                  onSelect: () => router.push(aiHref),
+                })}
+              </>
             }
             secondary={[
               <ActionMenuItem
@@ -653,6 +682,9 @@ export function DeckDetailScreen({
                 onSelect={() => toggleSuspendMutation.mutate(!currentDeck?.suspended)}
               >
                 {currentDeck?.suspended ? t('unsuspend_deck') : t('suspend_deck')}
+              </ActionMenuItem>,
+              <ActionMenuItem key="reset" icon={RotateCcw} onSelect={resetProgress.ask}>
+                {resetProgress.label}
               </ActionMenuItem>,
               <ActionMenuItem
                 key="export"
@@ -781,7 +813,7 @@ export function DeckDetailScreen({
         t={t}
       />
 
-      <h3 className="text-lg font-semibold max-sm:block hidden">{t('flashcards_section')}</h3>
+      <h3 className="text-lg font-semibold sm:hidden">{t('flashcards_section')}</h3>
 
       {selection.isSelecting && flashcards.length > 0 && (
         <SelectAllRow
@@ -1013,41 +1045,22 @@ export function DeckDetailScreen({
 
       <ImportDialog open={importOpen} onOpenChange={setImportOpen} deckId={deckId} t={t} />
 
-      {!selection.isSelecting && (
-        <div className="sm:hidden">
-          <SpeedDial
-            items={[
-              ...(permission('deck.update', {
-                createdBy: currentDeck?.created_by,
-                orgId: currentDeck?.organization_id,
-              }) && permission('flashcard.create', { createdBy: user?.id })
-                ? [
-                    {
-                      icon: Plus,
-                      label: t('new_flashcard'),
-                      onClick: () => setD((prev) => ({ ...prev, createCardOpen: true })),
-                    },
-                  ]
-                : []),
-              ...(entitlement('ai.chat')
-                ? [
-                    {
-                      icon: Sparkles,
-                      label: t('generate'),
-                      onClick: () => router.push(aiHref),
-                    },
-                  ]
-                : []),
-            ]}
+      {!selection.isSelecting &&
+        canUpdateDeck &&
+        permission('flashcard.create', { createdBy: user?.id }) && (
+          <MobileCreateFab
+            label={t('new_flashcard')}
+            onCreate={() => setD((prev) => ({ ...prev, createCardOpen: true }))}
           />
-        </div>
-      )}
+        )}
+
+      <DeleteConfirmDialog {...resetProgress.dialog} />
 
       <ScrollBackToBar
         chevronDirection="up"
         barPosition="bottom"
         visible={showBackToTop}
-        onClick={() => document.querySelector('main')?.scrollTo({ top: 0, behavior: 'smooth' })}
+        onClick={() => scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
         style={barStyle}
         className="fixed bottom-0 z-50"
       />

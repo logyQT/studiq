@@ -11,6 +11,17 @@
 
 AI włączone; plik PDF z tekstem.
 
+## Seed (QA-suite)
+
+- Runs in the `ai-suite` job (`__tests__/qa/AI/STU-49.spec.ts`) against the fake
+  inference server (`bun run mock:llm`); the upload route is the real one.
+- Tenant: `bun scripts/qa-tenant.ts STU-49 --fresh` (`content` on the `hub` plan with
+  `personalPlan: "plus"`, so the student's personal Plus plan carries `ai.chat`). The
+  spec signs in as the tenant's `users.student`.
+- The model's answers are the fixture
+  `scripts/fake-llm/cases/STU-49.material-flashcards.json`. The spec writes the
+  attached file itself, so the tenant seeds no document.
+
 ## Reconciliation (QA-suite, 2026-11-30)
 
 The case describes a dedicated generator page („Generuj z AI”, „Przetwarzanie części X z Y”, „Zapisz Talię”)
@@ -31,12 +42,19 @@ How the steps map onto what shipped:
 The strings of the expected result that no longer exist: „Przetwarzanie części X z Y”, „Wygenerowano do tej
 pory (N)”, „Generowanie zakończone!” and „Akceptowane są tylko pliki PDF”.
 
-Status: the attachment half is automated outside the QA suite, by `__tests__/e2e/ai-chat-material.spec.ts`
-(the picker, the sent message, the refusals) and `__tests__/integration/ai-material-upload.test.ts` (the
-route: 413, 422 per reason, a spoofed `Content-Type`, the entitlement). The QA-suite spec with a fake-llm
-fixture (`__tests__/qa/STU/STU-49.spec.ts`, `ai-suite`) is **not written yet**: it needs its own tenant
-profile and an `ai-suite` router entry, and neither could be exercised where this was written. Until it is,
-the case stays open in #926.
+Status: automated in the QA suite by `__tests__/qa/AI/STU-49.spec.ts` (the `ai-suite` job, against the fake
+inference server and the **real** upload route), profile `__tests__/qa/profiles/STU-49.json`, fixture
+`scripts/fake-llm/cases/STU-49.material-flashcards.json`. Two kinds of test:
+
+- an attached `.txt` becomes flashcards: the file chip (not the file text) is in the bubble, the model
+  request carries both the typed text and the file text, and the cards save into a deck;
+- a PDF, an image, an empty file and a file over 128 KB are each refused with their own message, the typed
+  text stays in the box, and the model is never called.
+
+The cases below keep the original wording. Alongside, `__tests__/e2e/ai-chat-material.spec.ts` (picker,
+wire, refusals with a stubbed route) and `__tests__/integration/ai-material-upload.test.ts` (the route: 413,
+422 per reason, a spoofed `Content-Type`, the entitlement) cover the pieces. The walk and mutation record
+lives in the spec docblock, not here.
 
 ## Steps
 

@@ -1,10 +1,11 @@
-# Scenario index — 202 cases
+# Scenario index — 204 cases
 
 Prerequisite ids are greppable: `grep -n "EDU-DECK-03" index.md`.
 Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** every id in its Prereqs column.
 
 | ID          | Prio           | Title                                                                | Prereqs     | Module                                            |
 | ----------- | -------------- | -------------------------------------------------------------------- | ----------- | ------------------------------------------------- |
+| APP-SRCH-01 | P2 ważny       | Paleta poleceń – wyszukiwanie fiszek i otwarcie talii                | —           | APP – Powłoka aplikacji (paleta poleceń)          |
 | PUB-01      | P1 krytyczny   | Strona główna – struktura i nawigacja (niezalogowany)                | —           | PUB – Strony publiczne i nawigacja ogólna         |
 | PUB-02      | P2 ważny       | Strona „Funkcje” (/features)                                         | —           | PUB – Strony publiczne i nawigacja ogólna         |
 | PUB-03      | P1 krytyczny   | Strona „Cennik” (/pricing) – przełącznik odbiorcy                    | —           | PUB – Strony publiczne i nawigacja ogólna         |
@@ -97,6 +98,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | STU-53      | P3 kosmetyczny | Powiadomienia (centrum powiadomień w nagłówku)                       | —           | STU – Panel studenta (/app)                       |
 | STU-54      | P2 ważny       | Statystyki – część diagnostyczna bez planu (karta planu, 403)        | —           | STU – Panel studenta (/app)                       |
 | STU-55      | P2 ważny       | Statystyki – część diagnostyczna z planem osobistym pro              | —           | STU – Panel studenta (/app)                       |
+| STU-56      | P2 ważny       | Licznik „do powtórki dziś” równa się kolejce powtórek                | —           | STU – Panel studenta (/app)                       |
 | EDU-01      | P2 ważny       | Pulpit nauczyciela (/edu)                                            | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-02      | P2 ważny       | Menu boczne nauczyciela                                              | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-DECK-01 | P2 ważny       | Hub fiszek (/edu/flashcards)                                         | —           | EDU – Panel nauczyciela (/edu)                    |
@@ -210,10 +212,11 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 
 ## Modules
 
+- APP – Powłoka aplikacji (paleta poleceń) — 1 case
 - PUB – Strony publiczne i nawigacja ogólna — 8 cases
 - AUT – Uwierzytelnianie i sesja — 19 cases
 - ONB – Onboarding, organizacje i zaproszenia — 10 cases
-- STU – Panel studenta (/app) — 53 cases
+- STU – Panel studenta (/app) — 54 cases
 - EDU – Panel nauczyciela (/edu) — 42 cases
 - MGR – Panel managera organizacji (/manage) — 28 cases
 - BIL – Plany, rozliczenia i płatność (symulowana) — 6 cases

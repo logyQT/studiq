@@ -52,7 +52,7 @@ więc nie wymaga wcześniejszego uruchomienia `scripts/qa-tenant.ts`.
 
 ## Steps
 
-1. Otwórz edycję uprawnień roli.
+1. Otwórz menu akcji wiersza roli („Więcej akcji: <nazwa>”) i wybierz „Uprawnienia”.
 2. Dla sekcji Fiszki, Talie, Tematy, Banki pytań, Pytania zaznacz uprawnienia i ustaw zakres: Własne / Grupa / Organizacja.
 3. Kliknij „Zapisz uprawnienia”.
 4. Zaloguj się jako użytkownik z tą rolą i sprawdź dostęp do treści.
@@ -72,8 +72,9 @@ punkty opisują to, co spec pinuje; przebieg 5/5 wykonuje koordynator programu.
 
 - `/manage/roles` na planie Hub pokazuje listę rol systemowych (`admin`, `member`,
   `teacher`) i rolę niestandardową z badge „Niestandardowa”, licznikiem członków i
-  licznikiem uprawnień („0 uprawnień” przed edycją). Kolumna „Akcje” ma trzy przyciski:
-  „Uprawnienia roli <nazwa>”, „Edytuj rolę <nazwa>”, „Usuń rolę <nazwa>”.
+  licznikiem uprawnień („0 uprawnień” przed edycją). Kolumna „Akcje” ma jeden
+  przycisk menu „Więcej akcji: <nazwa>”; jego menu zawiera pozycje „Uprawnienia”,
+  „Edytuj” i „Usuń” (rola systemowa nie ma „Usuń”).
 - Edytor to dialog „Edytuj uprawnienia: <nazwa>” z **całym katalogem uprawnień**: 44
   wiersze w 10 sekcjach (Fiszki, Talie, Tematy, Pytania, Banki pytań, Testy, Kartkówki,
   Statystyki, Grupy, Organizacja). Każdy wiersz ma checkbox i zakresy ograniczone do

@@ -298,6 +298,67 @@ describe('QuizTeacherService', () => {
     });
   });
 
+  describe('copy', () => {
+    const items = [
+      { question_id: 'q-1', order_index: 0, points: 2 },
+      { question_id: 'q-2', order_index: 3, points: 5 },
+    ];
+    const source = {
+      id: quizId,
+      name: 'My Quiz',
+      description: null,
+      organization_id: orgId,
+      created_by: userId,
+      quiz_questions: items,
+    };
+
+    function givenSource(openIds: string[], row: object = source) {
+      mock.from.mockImplementation((table: string) =>
+        table === 'questions' ? chain(openIds.map((id) => ({ id }))) : chain(row),
+      );
+      mock.rpc.mockResolvedValue({ data: 'copy-1', error: null });
+    }
+
+    it('copies the items with their order and points', async () => {
+      givenSource(['q-1', 'q-2']);
+
+      const result = await service.copy(quizId, {}, ctx);
+
+      expect(result).toEqual({ success: true, data: { quiz: { id: 'copy-1' }, skippedCount: 0 } });
+      expect(mock.rpc).toHaveBeenCalledWith('create_quiz_with_questions', {
+        p_organization_id: orgId,
+        p_name: 'My Quiz (copy)',
+        p_description: '',
+        p_questions: items,
+      });
+    });
+
+    it('leaves out and counts an item that is not open', async () => {
+      givenSource(['q-2']);
+
+      const result = await service.copy(quizId, { name: 'Variant B' }, ctx);
+
+      expect(result).toMatchObject({ data: { skippedCount: 1 } });
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'create_quiz_with_questions',
+        expect.objectContaining({ p_name: 'Variant B', p_questions: [items[1]] }),
+      );
+    });
+
+    it.each([
+      ['no active organization', { ...ctx, activeOrgId: null }, source, 'FORBIDDEN'],
+      ['a quiz of another author', ctx, { ...source, created_by: 'user-2' }, 'FORBIDDEN'],
+      ['a quiz of another org', ctx, { ...source, organization_id: 'org-2' }, 'NOT_FOUND'],
+    ])('writes nothing with %s', async (_case, caller, row, error) => {
+      givenSource([], row);
+
+      const result = await service.copy(quizId, {}, caller);
+
+      expect(result).toMatchObject({ success: false, error });
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+  });
+
   describe('update', () => {
     it('updates quiz name and description', async () => {
       const updated = {
@@ -418,9 +479,8 @@ describe('QuizTeacherService', () => {
       mock.from
         .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
         .mockReturnValueOnce(chain(null))
-        .mockReturnValueOnce(chain(null))
-        .mockReturnValueOnce(chain(null))
         .mockReturnValue(chain(updated));
+      mock.rpc.mockResolvedValue({ error: null });
 
       const result = await service.bulkSave(quizId, bulkData, ctx);
 
@@ -430,15 +490,32 @@ describe('QuizTeacherService', () => {
       }
     });
 
+    it('sends the id, the order and the points of each item to the replace', async () => {
+      mock.from
+        .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
+        .mockReturnValue(chain(null));
+      mock.rpc.mockResolvedValue({ error: null });
+      const questions = [
+        { question_id: 'q-2', order_index: 0, points: 3 },
+        { question_id: 'q-1', order_index: 1, points: 5 },
+      ];
+
+      await service.bulkSave(quizId, { ...bulkData, questions }, ctx);
+
+      expect(mock.rpc).toHaveBeenCalledWith('replace_quiz_questions', {
+        p_quiz_id: quizId,
+        p_questions: questions,
+      });
+    });
+
     it('saves quiz with empty questions array', async () => {
       const updated = { id: quizId, name: 'Updated Quiz', quiz_questions: [] };
       const updateChain = chain(null);
-      const deleteChain = chain(null);
       mock.from
         .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
         .mockReturnValueOnce(updateChain)
-        .mockReturnValueOnce(deleteChain)
         .mockReturnValue(chain(updated));
+      mock.rpc.mockResolvedValue({ error: null });
 
       const result = await service.bulkSave(quizId, { ...bulkData, questions: [] }, ctx);
 
@@ -446,9 +523,10 @@ describe('QuizTeacherService', () => {
       expect(updateChain.update).toHaveBeenCalledWith(
         expect.objectContaining({ name: 'Updated Quiz', description: 'Updated desc' }),
       );
-      expect(deleteChain.eq).toHaveBeenCalledWith('quiz_id', quizId);
-      // Access, update, delete, select — no fifth call, so nothing was inserted.
-      expect(mock.from).toHaveBeenCalledTimes(4);
+      expect(mock.rpc).toHaveBeenCalledWith('replace_quiz_questions', {
+        p_quiz_id: quizId,
+        p_questions: [],
+      });
     });
 
     it('returns NOT_FOUND when quiz does not exist', async () => {
@@ -483,16 +561,15 @@ describe('QuizTeacherService', () => {
       expect(result.success).toBe(false);
     });
 
-    it('returns error when insert fails', async () => {
+    it('returns FORBIDDEN when the database refuses an item', async () => {
       mock.from
         .mockReturnValueOnce(chain({ organization_id: orgId, created_by: userId }))
-        .mockReturnValueOnce(chain(null))
-        .mockReturnValueOnce(chain(null))
-        .mockReturnValueOnce(chainError({ message: 'fail', code: 'XX000' }));
+        .mockReturnValueOnce(chain(null));
+      mock.rpc.mockResolvedValue({ error: { message: 'refused', code: '42501' } });
 
       const result = await service.bulkSave(quizId, bulkData, ctx);
 
-      expect(result.success).toBe(false);
+      expect(result).toMatchObject({ success: false, error: 'FORBIDDEN' });
     });
   });
 

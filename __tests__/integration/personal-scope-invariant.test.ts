@@ -51,6 +51,7 @@ import {
 import { GET as listTopics, POST as createTopic } from '@/app/(backend)/api/v1/topics/route';
 import { GET as search } from '@/app/(backend)/api/v1/search/route';
 import { POST as generateQuiz } from '@/app/(backend)/api/v1/quiz/new/route';
+import { POST as practiceReset } from '@/app/(backend)/api/v1/flashcards/practice/reset/route';
 import { GET as practiceCardsStats } from '@/app/(backend)/api/v1/flashcards/practice/cards-stats/route';
 import { GET as practiceDueBreakdown } from '@/app/(backend)/api/v1/flashcards/practice/due/breakdown/route';
 import { GET as practiceDueCount } from '@/app/(backend)/api/v1/flashcards/practice/due/count/route';
@@ -192,6 +193,17 @@ function sendBatchPractice(flashcardId: string): Promise<Observed> {
   });
 }
 
+/** `POST /api/v1/flashcards/practice/reset`: the number of schedule rows it removed. */
+async function resetDeck(deckId: string): Promise<number> {
+  const observed = await call(practiceReset, `${BASE_URL}/api/v1/flashcards/practice/reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ deckId }),
+  });
+  expect(observed.status, 'practice reset status').toBe(200);
+  return asJson<Envelope<{ reset: number }>>(JSON.parse(observed.body)).data.reset;
+}
+
 /**
  * Both sides of the invariant for one response body. UUIDs do not collide, so a
  * substring search over the serialised answer is the exact question "does this
@@ -228,6 +240,7 @@ const INVENTORY_ROUTES = new Set([
   'flashcards/practice/due/count',
   'flashcards/practice/new',
   'flashcards/practice/prepare',
+  'flashcards/practice/reset',
   'flashcards/practice/review',
   'flashcards/practice/settings',
   'flashcards/practice/stats',
@@ -1009,12 +1022,23 @@ describe('personal scope invariant (#1711)', () => {
     });
     expect(org.status, 'student stats org status').toBe(200);
     const orgCounts = asJson<Envelope<StudentStatsCounts>>(JSON.parse(org.body)).data;
-    // The org answer keeps its current values: org content counts, and the due
-    // count still reads the caller's review states without an org partition.
+    // The org due count is the practice queue's answer for the active org, not
+    // every review state the caller has (#1815): the personal due card is out.
+    const orgPractice = await call(
+      practiceDueCount,
+      `${BASE_URL}/api/v1/flashcards/practice/due/count`,
+      undefined,
+      { active_org_id: fixture.orgId },
+    );
+    const orgPracticeCount = asJson<Envelope<{ count: number }>>(JSON.parse(orgPractice.body)).data;
+    expect(orgPractice.status, 'practice due count org status').toBe(200);
     expect(orgCounts.totalDecks, 'org scope: decks').toBe(1);
     expect(orgCounts.totalFlashcards, 'org scope: cards').toBe(2);
     expect(orgCounts.totalQuestionsCreated, 'org scope: questions').toBe(1);
-    expect(orgCounts.dueToday, 'org scope: due reviews').toBe(2);
+    expect(orgCounts.dueToday, 'org scope: due reviews').toBe(1);
+    expect(orgCounts.dueToday, 'org scope: the dashboard matches the practice queue').toBe(
+      orgPracticeCount.count,
+    );
   });
 
   it('personal scope — card practice stats — exclude+include', async () => {
@@ -1137,6 +1161,14 @@ describe('personal scope invariant (#1711)', () => {
       await practiceCount(fixture.org.cardId),
       'an unreadable id must write no practice row',
     ).toBe(orgBefore);
+  });
+
+  it('personal scope — practice reset — only personal progress — write', async () => {
+    expect(await resetDeck(fixture.org.deckId), 'the org deck is not in this scope').toBe(0);
+    expect(await resetDeck(fixture.personal.deckId), 'the personal deck resets').toBe(1);
+
+    // The later cases read this state.
+    await insertReviewState(fixture.personal.cardId, new Date(Date.now() - 60_000).toISOString());
   });
 
   // ── edit: create ────────────────────────────────────────────────────────

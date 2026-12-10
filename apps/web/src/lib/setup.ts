@@ -1,0 +1,183 @@
+import { AccountType } from '@studiq/authz';
+
+/**
+ * Why the caller reached `/setup`. Only a gated first run shows the progress
+ * bar; a returning, invited or opt-in visit never does (ADR-0016 §4.6).
+ */
+export type SetupOrigin = 'first-run' | 'returning' | 'invite' | 'intent';
+
+/** The action step offers only what the persona may do (ADR-0016 §4.6). */
+export type SetupAction = 'join' | 'create' | 'skip';
+
+/** The persona's home once setup is done (ADR-0015 §7.1). */
+export type SetupDestination = '/app' | '/edu' | '/manage';
+
+/** An action a transition preselected, e.g. the institution link's create. */
+export type SetupPendingAction = 'create' | 'join';
+
+export interface SetupStateInput {
+  /** `app_metadata.account_type`; `null` or absent means the account is untyped. */
+  accountType: AccountType | null | undefined;
+  /** Memberships `/me/orgs` reported. Read only after the list settles. */
+  orgsCount: number;
+  /** React Query `isPending` — the `['orgs']` query has no answer yet. */
+  isPending: boolean;
+  /** React Query `isFetching` — a request is in flight, a refetch included. */
+  isFetching: boolean;
+  /** `/me/orgs` failed. A failed read is not an empty list (#305). */
+  isError: boolean;
+  /** `?intent=join`: the caller asked to join another space. */
+  intent?: 'join' | null;
+  /** The invitation token carried by `?intent=join&token=…`. */
+  token?: string | null;
+  /** The action a transition preselected, e.g. the institution link's create. */
+  pendingAction?: SetupPendingAction | null;
+  /** `profiles.setup_completed_at`: the first run is complete. */
+  setupCompletedAt: string | null;
+  /** Why the caller reached `/setup`. */
+  origin: SetupOrigin;
+}
+
+interface SetupStateMeta {
+  origin: SetupOrigin;
+  setupCompletedAt: string | null;
+}
+
+/**
+ * The setup screen's whole answer. The two metadata fields live on every
+ * variant so `resolveSetupProgress` derives the count from the state alone and
+ * cannot become a second state machine (ADR-0016 §4.1, §4.6).
+ */
+export type SetupState =
+  | (SetupStateMeta & { step: 'loading' })
+  | (SetupStateMeta & { step: 'error'; reason: 'orgs' })
+  | (SetupStateMeta & { step: 'type' })
+  | (SetupStateMeta & {
+      step: 'action';
+      persona: AccountType | null;
+      actions: SetupAction[];
+      pendingAction?: SetupPendingAction;
+    })
+  | (SetupStateMeta & { step: 'done'; destination: SetupDestination });
+
+export interface SetupProgress {
+  completed: number;
+  total: number;
+}
+
+/**
+ * The fixed three-step model: account created (done on arrival), persona, space
+ * (ADR-0016 §4.6). The denominator never changes, so the bar cannot jump.
+ */
+export const SETUP_PROGRESS_TOTAL = 3;
+
+const DESTINATION_BY_PERSONA: Record<AccountType, SetupDestination> = {
+  [AccountType.STUDENT]: '/app',
+  [AccountType.EDUCATOR]: '/edu',
+  [AccountType.MANAGER]: '/manage',
+};
+
+/** An invitation is usable only with a non-empty token; `?intent=join` alone is not. */
+function hasToken(token: string | null | undefined): boolean {
+  return typeof token === 'string' && token.length > 0;
+}
+
+/** A student may join or skip; staff must join or create a space (§4.6). */
+function actionsFor(persona: AccountType): SetupAction[] {
+  return persona === AccountType.STUDENT ? ['join', 'skip'] : ['create', 'join'];
+}
+
+/**
+ * The one place that decides a first-run destination (ADR-0016 §4.1).
+ *
+ * An untyped caller is answered before any org-list status: its `/me/orgs`
+ * answers `401`, so waiting on that read would trap it on `loading` or show an
+ * `orgs` error instead of the type step. The untyped join branch comes first
+ * because the accept endpoint types the account from the invitation.
+ *
+ * A typed caller waits on the settled list (`!isPending && !isFetching`, the
+ * rule from #305), then treats a failed read as `error` — never as an empty
+ * list, which is the historical defect. `?intent=join` outranks `done` because
+ * a member who asked to join another space must see the join action. A set
+ * `setupCompletedAt` answers `done` even with no membership: completion is a
+ * first-run fact, not a count of organizations.
+ *
+ * A student who skips is not `done` and a repeat visit offers the action again.
+ * That behaviour holds only while slice 4 does not write `setup_completed_at` on
+ * a skip: ADR-0016 §4.1 says a skip persists no completion, while §4.4/§4.6 say
+ * a deliberate skip counts as completion. Slice 4 must settle which wins.
+ */
+export function resolveSetupState(input: SetupStateInput): SetupState {
+  const meta: SetupStateMeta = {
+    origin: input.origin,
+    setupCompletedAt: input.setupCompletedAt,
+  };
+
+  if (input.accountType == null) {
+    if (input.intent === 'join' && hasToken(input.token)) {
+      return {
+        ...meta,
+        step: 'action',
+        persona: null,
+        actions: ['join'],
+        pendingAction: 'join',
+      };
+    }
+    return { ...meta, step: 'type' };
+  }
+
+  if (input.isPending || input.isFetching) return { ...meta, step: 'loading' };
+  if (input.isError) return { ...meta, step: 'error', reason: 'orgs' };
+
+  if (input.intent === 'join') {
+    return {
+      ...meta,
+      step: 'action',
+      persona: input.accountType,
+      actions: ['join'],
+      pendingAction: 'join',
+    };
+  }
+
+  if (input.setupCompletedAt != null) {
+    return {
+      ...meta,
+      step: 'done',
+      destination: DESTINATION_BY_PERSONA[input.accountType],
+    };
+  }
+
+  if (input.orgsCount > 0) {
+    return {
+      ...meta,
+      step: 'done',
+      destination: DESTINATION_BY_PERSONA[input.accountType],
+    };
+  }
+
+  return {
+    ...meta,
+    step: 'action',
+    persona: input.accountType,
+    actions: actionsFor(input.accountType),
+    ...(input.pendingAction ? { pendingAction: input.pendingAction } : {}),
+  };
+}
+
+/**
+ * The progress bar's count, derived from the state it is shown beside.
+ *
+ * A count exists only during a gated first run and only until
+ * `setup_completed_at` is written. `loading` and `error` answer `null` so the
+ * component keeps its last rendered count instead of resetting (ADR-0016 §4.6).
+ * `done` counts the last step even before the marker lands, because the space
+ * already exists.
+ */
+export function resolveSetupProgress(state: SetupState): SetupProgress | null {
+  if (state.origin !== 'first-run') return null;
+  if (state.setupCompletedAt != null) return null;
+  if (state.step === 'loading' || state.step === 'error') return null;
+
+  const completed = state.step === 'type' ? 1 : state.step === 'action' ? 2 : SETUP_PROGRESS_TOTAL;
+  return { completed, total: SETUP_PROGRESS_TOTAL };
+}

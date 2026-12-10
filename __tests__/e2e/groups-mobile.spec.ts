@@ -1,4 +1,5 @@
 import { expect, test } from '#test/e2e/fixtures/tenant';
+import { openGroupRowMenu } from '#test/helpers/group-row-menu';
 
 /**
  * The `lg` switch for the groups list. The seeded tenant's teacher owns `G1`
@@ -32,13 +33,26 @@ test('below lg the list stacks and the whole row opens the group', async ({
   expect(openBox, 'the row is the open target').not.toBeNull();
   expect(openBox!.height, 'the open target is a touch target').toBeGreaterThanOrEqual(44);
 
-  const edit = row.getByRole('button', { name: 'Edit group G1' });
-  await expect(edit).toBeVisible();
-  const editBox = await edit.boundingBox();
-  expect(editBox, 'the edit action is rendered').not.toBeNull();
-  expect(editBox!.height, 'the edit action is a touch target').toBeGreaterThanOrEqual(44);
-  await expect(row.getByRole('button', { name: 'Delete group G1' })).toBeVisible();
-  await expect(row.getByRole('button', { name: 'Report an issue' })).toBeVisible();
+  const trigger = row.getByRole('button', { name: 'More actions: G1' });
+  await expect(trigger).toBeVisible();
+  const triggerBox = await trigger.boundingBox();
+  expect(triggerBox, 'the action trigger is rendered').not.toBeNull();
+  expect(triggerBox!.height, 'the action trigger is a touch target').toBeGreaterThanOrEqual(44);
+
+  const menu = await openGroupRowMenu(row);
+  // The content zooms in from 95%; measure each item's settled box, not the frame.
+  await menu.evaluate(async (el) => {
+    await Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished));
+  });
+  for (const item of ['Edit', 'Open group', 'Report group', 'Delete']) {
+    const entry = menu.getByRole('menuitem', { name: item });
+    await expect(entry).toBeVisible();
+    const box = await entry.boundingBox();
+    expect(box, `the ${item} item is rendered`).not.toBeNull();
+    expect(box!.height, `the ${item} item is a touch target`).toBeGreaterThanOrEqual(44);
+  }
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
 
   const overflow = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -73,6 +87,22 @@ test('at lg the list returns to the table', async ({ page, loginAs }) => {
   await expect(page.getByRole('columnheader', { name: 'Members' })).toBeVisible();
 });
 
+test('at lg the table menu items keep the compact height', async ({ page, loginAs }) => {
+  await loginAs('teacher');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/edu/groups');
+
+  const row = page.getByRole('row').filter({ hasText: 'G1' });
+  const menu = await openGroupRowMenu(row);
+  await menu.evaluate(async (el) => {
+    await Promise.all(el.getAnimations({ subtree: true }).map((animation) => animation.finished));
+  });
+  const item = menu.getByRole('menuitem', { name: 'Edit' });
+  const box = await item.boundingBox();
+  expect(box, 'the table item is rendered').not.toBeNull();
+  expect(box!.height, 'the touch floor stays on the stacked row').toBeLessThan(44);
+});
+
 test('the delete confirmation is one dialog at 390 and at 1440', async ({ page, loginAs }) => {
   await loginAs('teacher');
 
@@ -88,12 +118,12 @@ test('the delete confirmation is one dialog at 390 and at 1440', async ({ page, 
         ? page
             .getByTestId('group-mobile-list')
             .getByRole('listitem')
-            .filter({ has: page.getByRole('button', { name: 'Delete group G1' }) })
+            .filter({ has: page.getByRole('button', { name: 'More actions: G1' }) })
         : page
             .getByRole('row')
-            .filter({ has: page.getByRole('button', { name: 'Delete group G1' }) });
+            .filter({ has: page.getByRole('button', { name: 'More actions: G1' }) });
 
-    await row.getByRole('button', { name: 'Delete group G1' }).click();
+    await (await openGroupRowMenu(row)).getByRole('menuitem', { name: 'Delete' }).click();
 
     const dialog = page.getByRole('dialog');
     await expect(dialog, `one delete confirmation at ${width} px`).toHaveCount(1);

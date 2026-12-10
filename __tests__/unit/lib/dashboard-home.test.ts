@@ -16,7 +16,9 @@ import {
   type PermissionMap,
   resolveDashboardArea,
   resolveLandingArea,
+  scopeSettleState,
   shouldAutoSelectFirstOrg,
+  shouldRearmSettledAutoSelect,
 } from '@/lib/dashboard-home';
 
 /**
@@ -259,6 +261,83 @@ describe('areaLinks', () => {
 });
 
 /**
+ * The scope gate answers one question before `/app` content reads: is the active
+ * scope known? A chosen personal scope and a membership-less caller are real
+ * answers, so the gate must not key on `activeOrgId === null` alone — that would
+ * block personal content forever. Only the `unset` window with memberships waits,
+ * and a failed auto-selection turns it into a retry instead of a strand (#1710).
+ *
+ * A failed *refetch* is not a failed page: `['orgs']` is stale after five minutes
+ * and refetches on focus, and React Query keeps the cached payload when that
+ * refetch fails. The cached memberships still name the scope, so the page stays
+ * settled; only a read that arrived with nothing is an error (M1).
+ */
+describe('scopeSettleState', () => {
+  const orgId = '11111111-1111-4111-8111-111111111111';
+  const base = {
+    orgsLoading: false,
+    orgsError: false,
+    hasOrgsData: true,
+    orgsCount: 1,
+    activeOrgId: orgId,
+    activeScope: 'org' as const,
+    autoSelectError: false,
+  };
+
+  it('waits while the membership list loads', () => {
+    expect(scopeSettleState({ ...base, orgsLoading: true })).toEqual({ state: 'pending' });
+  });
+
+  it('offers the membership retry when the first read failed with nothing cached', () => {
+    expect(scopeSettleState({ ...base, orgsError: true, hasOrgsData: false })).toEqual({
+      state: 'error',
+      source: 'orgs',
+    });
+  });
+
+  it('keeps the page settled when only a background refetch failed', () => {
+    // React Query keeps `data` through a failed refetch and sets `status: 'error'`.
+    // Hiding `/app` then would unmount a page whose scope answer is still valid.
+    expect(scopeSettleState({ ...base, orgsError: true })).toEqual({ state: 'settled' });
+  });
+
+  it('waits in the unset window with memberships and no active org yet', () => {
+    expect(scopeSettleState({ ...base, activeOrgId: null, activeScope: 'unset' })).toEqual({
+      state: 'pending',
+    });
+  });
+
+  it('offers the auto-selection retry when that switch failed', () => {
+    expect(
+      scopeSettleState({
+        ...base,
+        activeOrgId: null,
+        activeScope: 'unset',
+        autoSelectError: true,
+      }),
+    ).toEqual({ state: 'error', source: 'auto-select' });
+  });
+
+  it('settles a chosen personal scope instead of waiting', () => {
+    expect(scopeSettleState({ ...base, activeOrgId: null, activeScope: 'personal' })).toEqual({
+      state: 'settled',
+    });
+  });
+
+  it('settles an active org', () => {
+    expect(scopeSettleState(base)).toEqual({ state: 'settled' });
+  });
+
+  it('settles a caller with no memberships, so nothing waits forever', () => {
+    // The server keeps a membership-less caller `unset` by contract; gating on
+    // that literal would hide `/app` from them permanently.
+    expect(
+      scopeSettleState({ ...base, orgsCount: 0, activeOrgId: null, activeScope: 'unset' }),
+    ).toEqual({ state: 'settled' });
+  });
+});
+
+/**
  * The gate may render either answer only once all three facts agree: the
  * membership list, an active org pinning the map, and a map that names that org.
  * Each unresolved case is a state the gate must pass through silently — the
@@ -275,6 +354,7 @@ describe('areaGateState', () => {
   const base = {
     orgsLoading: false,
     orgsError: false,
+    hasOrgsData: true,
     orgsCount: 1,
     activeOrgId: orgId,
     activeScope: 'org' as const,
@@ -290,8 +370,8 @@ describe('areaGateState', () => {
     expect(areaGateState({ ...base, orgsLoading: true }, '/manage')).toEqual({ state: 'pending' });
   });
 
-  it('offers the membership retry when the membership list failed', () => {
-    expect(areaGateState({ ...base, orgsError: true }, '/manage')).toEqual({
+  it('offers the membership retry when the first read failed with nothing cached', () => {
+    expect(areaGateState({ ...base, orgsError: true, hasOrgsData: false }, '/manage')).toEqual({
       state: 'error',
       source: 'orgs',
     });
@@ -620,5 +700,34 @@ describe('shouldAutoSelectFirstOrg', () => {
     expect(shouldAutoSelectFirstOrg({ ...input, attempted: true })).toBe(false);
     expect(shouldAutoSelectFirstOrg({ ...input, orgsCount: 0 })).toBe(false);
     expect(shouldAutoSelectFirstOrg({ ...input, activeOrgId: 'org-1' })).toBe(false);
+  });
+});
+
+/**
+ * A settled record only describes a scope the server still reports. When the
+ * caller loses the active org while the tab is open, the answer falls back to
+ * `unset` with the remaining membership, and the record must reopen (#1849).
+ */
+describe('shouldRearmSettledAutoSelect', () => {
+  const input = {
+    activeScope: 'unset' as const,
+    orgsCount: 1,
+    activeOrgId: null,
+    orgsLoading: false,
+    record: 'settled' as const,
+  };
+
+  it('reopens only a settled record over an unset scope with a membership', () => {
+    expect(shouldRearmSettledAutoSelect(input)).toBe(true);
+
+    expect(shouldRearmSettledAutoSelect({ ...input, record: 'idle' })).toBe(false);
+    expect(shouldRearmSettledAutoSelect({ ...input, record: 'in-flight' })).toBe(false);
+    expect(shouldRearmSettledAutoSelect({ ...input, record: 'failed' })).toBe(false);
+    expect(shouldRearmSettledAutoSelect({ ...input, activeScope: 'org' })).toBe(false);
+    expect(shouldRearmSettledAutoSelect({ ...input, activeScope: 'personal' })).toBe(false);
+    // No membership is the onboarding/personal state, not a lost choice.
+    expect(shouldRearmSettledAutoSelect({ ...input, orgsCount: 0 })).toBe(false);
+    expect(shouldRearmSettledAutoSelect({ ...input, orgsLoading: true })).toBe(false);
+    expect(shouldRearmSettledAutoSelect({ ...input, activeOrgId: 'org-1' })).toBe(false);
   });
 });

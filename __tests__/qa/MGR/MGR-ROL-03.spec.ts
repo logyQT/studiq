@@ -449,9 +449,10 @@ async function readRolePermissions(page: Page, roleId: string): Promise<RolePerm
   return (await readRoleDetail(page, roleId)).permissions;
 }
 
-/** Open „Uprawnienia roli <name>” and return the editor dialog. */
+/** Open a row's action menu, then „Uprawnienia” (#1804: one trigger per row). */
 async function openPermissionEditor(page: Page, roleName: string) {
-  await page.getByRole('button', { name: `Uprawnienia roli ${roleName}` }).click();
+  await page.getByRole('button', { name: `Więcej akcji: ${roleName}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Uprawnienia', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText(`Edytuj uprawnienia: ${roleName}`)).toBeVisible();
   return dialog;
