@@ -579,7 +579,10 @@ test.describe('#1877 — accept an invitation through the UI', () => {
         new URL(res.url()).pathname === '/api/v1/setup/finalize',
     );
     await inviteePage.getByRole('button', { name: t('Setup.join.submit') }).click();
-    expect((await response).status()).toBe(200);
+    const finalized = await response;
+    expect(finalized.status()).toBe(200);
+    // The picked card stays local: the packet carries the token, not a persona.
+    expect(finalized.request().postDataJSON()).not.toHaveProperty('accountType');
 
     await expect(
       inviteePage.getByRole('heading', { level: 1, name: t('Setup.done.title') }),
