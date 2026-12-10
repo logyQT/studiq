@@ -292,8 +292,12 @@ whether any test noticed.
 
 `scripts/mutate-diff.ts` (package script `mutation:diff`) reads
 `git diff --unified=0 <base>...<head>` for `packages/server/src/**` and
-`apps/web/src/lib/**`, applies a fixed operator table to the added lines, orders
-the candidates by `sha256("<pr>|<file>|<line>")` and runs the first `--max` (25).
+`apps/web/src/lib/**`, applies a fixed operator table to the added lines, and
+samples them per file: every changed file gets one mutant before any file gets a
+second, a dropped row filter and then a comparison on a condition rank first
+within a file, and ties break on `sha256(pr|file|line)`. The first `--max` (25)
+run; a diff with more changed files than `--max` reports how many files it could
+not reach.
 Each mutant runs the first unit test that reaches the module through the static
 import graph, with a 60 s budget; `scripts/mutate.ts` does the break, the run and
 the revert, so there is one mutation implementation.

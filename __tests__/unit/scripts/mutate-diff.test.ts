@@ -20,8 +20,11 @@ import {
   numericLiteral,
   operatorFor,
   parseAddedLines,
+  fileKey,
+  guardTier,
   sampleKey,
   sampleMutants,
+  samplePlan,
   specifierBase,
 } from '#root/scripts/mutate-diff';
 import { classify, exitCode, type RunResult } from '#root/scripts/mutate';
@@ -223,6 +226,53 @@ describe('sampleMutants', () => {
     expect(sampleKey(1872, sameLine)).toBe(key);
     expect(sampleKey(1873, first)).not.toBe(key);
     expect(sampleKey(1872, candidate('packages/server/src/lib/a.ts', 9))).not.toBe(key);
+  });
+
+  it('gives every changed file one mutant before any file gets a second', () => {
+    // The global hash order spent the whole budget on the largest file, which is
+    // how a 35-line file hid a guard behind 20 unrelated bounds.
+    const plan = samplePlan(all, 0, 3);
+
+    expect([...plan.perFile.keys()].toSorted()).toEqual([
+      'apps/web/src/lib/c.ts',
+      'packages/server/src/lib/a.ts',
+      'packages/server/src/lib/b.ts',
+    ]);
+    expect(plan.dropped).toBe(0);
+  });
+
+  it('drops the files a small --max cannot reach, and counts them', () => {
+    const plan = samplePlan(all, 0, 2);
+    const lowest = [...new Set(all.map((c) => c.file))]
+      .toSorted((left, right) => fileKey(0, left).localeCompare(fileKey(0, right)))
+      .slice(0, 2);
+
+    expect(plan.sampled.map((c) => c.file).toSorted()).toEqual(lowest.toSorted());
+    expect(plan.dropped).toBe(1);
+    expect(plan.sampled).toHaveLength(2);
+  });
+
+  it('ranks a guard-shaped line above another operator in the same file', () => {
+    const dropped = candidate('packages/server/src/lib/a.ts', 4);
+    const bound = candidate('packages/server/src/lib/a.ts', 9);
+
+    expect(guardTier({ ...dropped, operator: 'drop-chain-call' })).toBe(0);
+    expect(guardTier({ ...bound, operator: 'int-plus-one' })).toBe(2);
+    expect(guardTier({ ...bound, operator: 'eq-to-neq' })).toBe(2);
+    // A comparison on a condition reads as a guard; one on an assignment does not.
+    expect(guardTier({ ...bound, operator: 'eq-to-neq', find: 'if (a === b) {' })).toBe(1);
+  });
+
+  it('picks the guard-shaped candidate of a file before its bounds', () => {
+    const guard = { ...candidate('packages/server/src/lib/a.ts', 4), operator: 'drop-chain-call' };
+    const bounds = [
+      { ...candidate('packages/server/src/lib/a.ts', 5), operator: 'int-plus-one' },
+      { ...candidate('packages/server/src/lib/a.ts', 6), operator: 'return-to-null' },
+    ];
+
+    const [first] = samplePlan([...bounds, guard], 0, 1).sampled;
+
+    expect(first?.line).toBe(4);
   });
 
   it('caps at --max, and --max 0 samples nothing', () => {

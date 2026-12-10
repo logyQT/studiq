@@ -12,9 +12,9 @@
  * text. The witness is the first unit test that reaches the module through the
  * static import graph: over-broad is safe, under-broad is not, and an
  * integration test is out because it needs a database a bare runner does not
- * have. The run is a deterministic sample — `sha256("<pr>|<file>|<line>")`,
- * first `--max` — not a sweep. A module no unit test reaches is `UNCOVERED`:
- * reported, not a failure in v1.
+ * have. The run is a deterministic sample, not a sweep: one mutant from every
+ * changed file before any file gets a second, guard-shaped lines first within a
+ * file. A module no unit test reaches is `UNCOVERED`: reported, not a failure.
  *
  * Usage:
  *   bun scripts/mutate-diff.ts --base <ref> [--head <ref=HEAD>] [--max <n=25>]
@@ -413,15 +413,96 @@ export function sampleKey(pr: number, candidate: Candidate): string {
   return createHash('sha256').update(`${pr}|${candidate.file}|${candidate.line}`).digest('hex');
 }
 
-/** The deterministic sample: ordered by `sampleKey`, cut at `max`. */
-export function sampleMutants(all: readonly Candidate[], pr: number, max: number): Candidate[] {
+/** A file's place in the sample: the PR and the file, never the diff order. */
+export function fileKey(pr: number, file: string): string {
+  return createHash('sha256').update(`${pr}|${file}`).digest('hex');
+}
+
+const GUARD_CONTEXT = /if \(|&&|\|\||\?|\.eq\(|\.in\(|\.lt\(|\.gt\(|\.filter\(/;
+const BOOLEAN_OPERATORS = new Set([
+  'and-to-or',
+  'or-to-and',
+  'gte-to-gt',
+  'lte-to-lt',
+  'eq-to-neq',
+  'neq-to-eq',
+  'nullish-to-or',
+  'true-to-false',
+  'false-to-true',
+]);
+
+/**
+ * How promising a line is: a dropped row filter first, then a boolean or
+ * comparison on a line that also reads as a condition, then the rest. A guard
+ * looks like one of the first two, and a sample that spends its budget on
+ * integer bounds never reaches it.
+ */
+export function guardTier(candidate: Candidate): number {
+  if (candidate.operator === 'drop-chain-call') return 0;
+  if (BOOLEAN_OPERATORS.has(candidate.operator) && GUARD_CONTEXT.test(candidate.find)) return 1;
+  return 2;
+}
+
+export interface Sample {
+  /** The mutants to run, in sampling order. */
+  sampled: Candidate[];
+  /** File → how many of them were sampled. */
+  perFile: Map<string, number>;
+  /** Changed production files in the diff. */
+  files: number;
+  /** Files that got no mutant because `--max` was smaller than `files`. */
+  dropped: number;
+}
+
+/**
+ * The deterministic sample. Every changed production file gets one mutant
+ * before any file gets a second: a global hash order spends the whole budget on
+ * the one file with the most candidates, which is how a 35-line file hides a
+ * guard behind 20 unrelated bounds. Within a file, guard-shaped lines come
+ * first; ties break on `sampleKey`.
+ */
+export function samplePlan(all: readonly Candidate[], pr: number, max: number): Sample {
   const bounded = Number.isFinite(max) ? Math.max(0, Math.trunc(max)) : 0;
-  return [...all]
-    .sort((left, right) => {
-      const byKey = sampleKey(pr, left).localeCompare(sampleKey(pr, right));
-      return byKey !== 0 ? byKey : left.line - right.line;
-    })
-    .slice(0, bounded);
+  const byFile = new Map<string, Candidate[]>();
+  for (const candidate of all) {
+    const list = byFile.get(candidate.file) ?? [];
+    list.push(candidate);
+    byFile.set(candidate.file, list);
+  }
+  const ranked = [...byFile.keys()]
+    .sort((left, right) => fileKey(pr, left).localeCompare(fileKey(pr, right)))
+    .map((file) =>
+      (byFile.get(file) ?? []).sort((left, right) => {
+        const tier = guardTier(left) - guardTier(right);
+        return tier !== 0 ? tier : sampleKey(pr, left).localeCompare(sampleKey(pr, right));
+      }),
+    );
+
+  const sampled: Candidate[] = [];
+  const perFile = new Map<string, number>();
+  for (let round = 0; sampled.length < bounded; round += 1) {
+    let taken = 0;
+    for (const list of ranked) {
+      if (sampled.length >= bounded) break;
+      const next = list[round];
+      if (next === undefined) continue;
+      sampled.push(next);
+      perFile.set(next.file, (perFile.get(next.file) ?? 0) + 1);
+      taken += 1;
+    }
+    if (taken === 0) break;
+  }
+  return {
+    sampled,
+    perFile,
+    files: ranked.length,
+    dropped: ranked.length - perFile.size,
+  };
+}
+
+/** The sampled mutants alone, for a caller that does not report the plan. */
+export function sampleMutants(all: readonly Candidate[], pr: number, max: number): Candidate[] {
+  return samplePlan(all, pr, max).sampled;
 }
 
 /* ── report ────────────────────────────────────────────────────────────────── */
@@ -445,17 +526,31 @@ export function markdown(summary: {
   pr: number;
   max: number;
   candidates: number;
+  plan: Pick<Sample, 'files' | 'dropped' | 'perFile'>;
   rows: readonly Row[];
 }): string {
   const counts = tally(summary.rows);
+  const { plan } = summary;
   const lines = [
     `### Mutation gate (\`${summary.base.slice(0, 12)}…${summary.head.slice(0, 12)}\`)`,
     '',
-    `${summary.candidates} candidate${summary.candidates === 1 ? '' : 's'} in the diff, ${summary.rows.length} sampled by \`sha256(pr|file|line)\` (pr ${summary.pr}, max ${summary.max}).`,
+    `${summary.candidates} candidate${summary.candidates === 1 ? '' : 's'} in ${plan.files} file${plan.files === 1 ? '' : 's'}; ${summary.rows.length} sampled, one per file before any second (pr ${summary.pr}, max ${summary.max}).`,
     '',
     `**${counts.KILLED} killed · ${counts.SURVIVED} survived · ${counts.ERROR} error · ${counts.UNCOVERED} uncovered · ${counts.SKIPPED} skipped**`,
     '',
   ];
+  if (plan.dropped > 0) {
+    lines.push(
+      `${plan.dropped} file${plan.dropped === 1 ? '' : 's'} sampled none: \`--max\` is below the number of changed files.`,
+      '',
+    );
+  }
+  lines.push(
+    '| file | sampled |',
+    '| --- | --- |',
+    ...[...plan.perFile.entries()].sort().map(([file, count]) => `| \`${file}\` | ${count} |`),
+    '',
+  );
   const open = summary.rows.filter((row) => row.outcome !== 'KILLED');
   if (open.length === 0) return `${lines.join('\n')}Every sampled mutant was killed.\n`;
   lines.push(
@@ -559,11 +654,21 @@ function main(): void {
       return null;
     }
   });
-  const sampled = sampleMutants(all, args.pr, args.max);
-  say(`${all.length} candidate${all.length === 1 ? '' : 's'} in ${args.base}...${args.head}`);
+  const plan = samplePlan(all, args.pr, args.max);
+  const { sampled } = plan;
   say(
-    `sampled ${sampled.length} of ${all.length} by sha256(pr|file|line) (pr ${args.pr}, max ${args.max})`,
+    `${all.length} candidate${all.length === 1 ? '' : 's'} in ${plan.files} file${plan.files === 1 ? '' : 's'} (${args.base}...${args.head})`,
   );
+  say(
+    `sampled ${sampled.length} of ${all.length} by sha256(pr|file), guard-shaped lines first (pr ${args.pr}, max ${args.max})`,
+  );
+  if (plan.dropped > 0) {
+    say(
+      `dropped ${plan.dropped} of ${plan.files} file(s): --max ${args.max} is below the number of changed files`,
+    );
+  }
+  for (const [file, count] of [...plan.perFile.entries()].sort())
+    say(`  ${count.toString().padStart(2)} ${file}`);
 
   const graph = buildImportGraph(root);
   const rows: Row[] = [];
@@ -626,10 +731,13 @@ function main(): void {
   const counts = tally(rows);
   const failed: Counts = { KILLED: counts.KILLED, SURVIVED: counts.SURVIVED, ERROR: counts.ERROR };
   say(
-    `\n${all.length} candidates, ${rows.length} sampled: ${counts.KILLED} KILLED, ${counts.SURVIVED} SURVIVED, ${counts.ERROR} ERROR, ${counts.UNCOVERED} UNCOVERED, ${counts.SKIPPED} skipped`,
+    `\n${all.length} candidates in ${plan.files} file(s), ${rows.length} sampled (${plan.dropped} file(s) dropped): ${counts.KILLED} KILLED, ${counts.SURVIVED} SURVIVED, ${counts.ERROR} ERROR, ${counts.UNCOVERED} UNCOVERED, ${counts.SKIPPED} skipped`,
   );
   if (args.summary !== null) {
-    writeFileSync(resolve(root, args.summary), markdown({ ...args, candidates: all.length, rows }));
+    writeFileSync(
+      resolve(root, args.summary),
+      markdown({ ...args, candidates: all.length, plan, rows }),
+    );
   }
   if (args.json) for (const row of rows) process.stdout.write(`${JSON.stringify(row)}\n`);
   const code = exitCode(failed, true);

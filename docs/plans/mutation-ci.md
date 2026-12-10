@@ -72,11 +72,23 @@ work is:
 Scope is fixed in the script: added lines under `packages/server/src/**` and
 `apps/web/src/lib/**`, never `*.test.*`, `*.spec.*` or `__tests__/**`.
 
-The sample is deterministic: candidates are ordered by
-`sha256("<pr>|<file>|<line>")` and the first `--max` run. The key excludes the
-diff position on purpose, so a force-push that reorders commits does not reshuffle
-the mutants a reviewer already read. `--pr 0` (a local run) and the CI run of the
-same diff sample different lines by design; the key needs the PR to be stable.
+The sample is deterministic and **per file**: every changed production file
+gets one mutant before any file gets a second, so a 35-line file cannot spend the
+whole budget on its integer bounds while a guard waits behind them. Files are
+ordered by `sha256("<pr>|<file>")`; within a file, a dropped row filter ranks
+first, then a boolean or comparison on a line that also reads as a condition
+(`if (`, `&&`, `||`, `?`, `.eq(`, `.in(`, `.lt(`, `.gt(`, `.filter(`), then the
+rest; ties break on `sha256("<pr>|<file>|<line>")`. Both keys exclude the diff
+position, so a force-push that reorders commits does not reshuffle the mutants a
+reviewer already read. When `--max` is below the number of changed files, the
+lowest file keys are taken and the run prints how many files were dropped.
+`--pr 0` (a local run) and the CI run of the same diff sample different lines by
+design; the key needs the PR to be stable.
+
+Example: the reference PR has 44 candidates in 4 files. The three small files
+hold 4, 3 and 2 candidates, so at `--max 25` they exhaust after two or three
+rounds and the fourth file takes 16 of the slots — enough to reach its guard at
+rank 12 of 35.
 
 Measured on the reference PR (#1872, base `745f4a5`, head `587612b1`): 382 added
 product lines, 44 candidates, all 44 sampled in 82 s. A run over a merged HEAD
