@@ -18,9 +18,9 @@ function preserveCookies(originalResponse: NextResponse, newResponse: NextRespon
  * the three known account types are honoured.
  *
  * This is **not** an authorization input: the area routes are auth-only, so the
- * proxy never asks what a caller's persona is. The only rules that still name an
- * account type are the declared onboarding exceptions (`/setup/org` MANAGER,
- * `/setup` EDUCATOR, ADR-0015 §7), and they need the value narrowed to compare.
+ * proxy never asks what a caller's persona is. Only the onboarding rules name an
+ * account type: `/setup/org` (MANAGER), and `/setup/join` and `/setup/classroom`
+ * (EDUCATOR), and each needs the value narrowed to compare.
  */
 function resolveAccountType(jwtAccountType: unknown): AccountType | undefined {
   if (

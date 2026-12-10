@@ -129,10 +129,7 @@ export function Pricing() {
               )}
             >
               {t('pricing_cta')}
-              <ArrowRight
-                aria-hidden="true"
-                className="size-4 motion-safe:transition-transform motion-safe:group-hover:translate-x-0.5"
-              />
+              <ArrowRight aria-hidden="true" className="size-4" />
             </Link>
           </div>
         </div>

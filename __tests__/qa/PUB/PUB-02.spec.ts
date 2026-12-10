@@ -34,8 +34,8 @@ const CLUSTERS = [
   { id: '#organization', surfaces: 'table' },
 ] as const;
 
-/** Destinations the page must keep offering: register, pricing, contact. */
-const DESTINATIONS = ['/register?intent=start-learning', '/pricing', '/contact'] as const;
+/** Destinations the page's main actions keep offering: register and pricing. */
+const DESTINATIONS = ['/register?intent=start-learning', '/pricing'] as const;
 
 /** Collect browser-side failures so "the page loads without errors" is asserted. */
 function watchForErrors(page: Page) {
@@ -129,10 +129,14 @@ test.describe('@case:PUB-02 @area:PUB @prio:P2 features page', () => {
       1,
     );
 
-    // --- Three destinations, one primary action ----------------------------
+    // --- The main actions, one primary; /contact stays in the footer -------
     for (const href of DESTINATIONS) {
       await expect(page.locator(`main a[href="${href}"]`).first(), href).toBeVisible();
     }
+    await expect(
+      page.locator('footer a[href="/contact"]').first(),
+      'the campus CTA stays reachable from the footer',
+    ).toBeVisible();
     const primary = page.locator('main a[href="/register?intent=start-learning"]').first();
     const box = await primary.boundingBox();
     expect(box?.height ?? 0, 'primary CTA is at least 44px tall').toBeGreaterThanOrEqual(44);

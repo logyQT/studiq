@@ -101,7 +101,12 @@ export function StudyTimeCard() {
                       unit=" min"
                     />
                     <Tooltip content={<ChartTooltipContent />} />
-                    <Bar dataKey="minutes" fill="var(--color-minutes)" radius={[6, 6, 0, 0]} />
+                    <Bar
+                      dataKey="minutes"
+                      fill="var(--color-minutes)"
+                      radius={[6, 6, 0, 0]}
+                      isAnimationActive={false}
+                    />
                   </BarChart>
                 </ChartContainer>
                 <p className="text-xs text-muted-foreground">{t('study_time_note')}</p>

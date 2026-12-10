@@ -173,7 +173,7 @@ export default function FeaturesPage() {
       action: (
         <p className="mt-6">
           <a
-            href="/contact"
+            href="/register"
             className={`inline-flex min-h-11 items-center font-semibold text-primary underline underline-offset-4 ${FOCUS_RING}`}
           >
             {t('org_contact_link')}
