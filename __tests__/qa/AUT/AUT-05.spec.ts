@@ -47,8 +47,6 @@ const COPY = {
   emailLabel: 'Adres e-mail',
   passwordLabel: 'Hasło',
   submit: 'Zarejestruj się',
-  accountTypePlaceholder: 'Powiedz nam, kim jesteś',
-  studentOption: 'Uczniem',
   successHeading: 'Konto zostało utworzone',
   successDescription: 'Prawie gotowe! Brakuje jeszcze tylko jednego kroku.',
   activationSent: 'Link aktywacyjny został wysłany. Sprawdź swoją skrzynkę e-mail.',
@@ -63,7 +61,6 @@ interface RegisterPayload {
   name: string;
   email: string;
   password: string;
-  accountType: 'student' | 'educator' | 'manager';
 }
 
 /** Anonymous visit with the Polish locale the case quotes. */
@@ -86,12 +83,6 @@ async function submitRegistration(page: Page, payload: RegisterPayload): Promise
   await page.getByLabel(COPY.nameLabel).fill(payload.name);
   await page.getByLabel(COPY.emailLabel).fill(payload.email);
   await page.getByLabel(COPY.passwordLabel).fill(payload.password);
-
-  // Account type is required by the shared `RegisterSchema`; the combobox has no
-  // default value, so without this the form never reaches the API.
-  await expect(page.getByRole('combobox')).toContainText(COPY.accountTypePlaceholder);
-  await page.getByRole('combobox').click();
-  await page.getByRole('option', { name: COPY.studentOption }).click();
 
   const response = page.waitForResponse(
     (candidate) =>
@@ -141,7 +132,6 @@ test.describe('AUT-05 registration with an existing e-mail', () => {
       name: 'Jan Testowy',
       email: STUDENT.email,
       password: 'OtherPass456!',
-      accountType: 'student',
     });
 
     await expectNeutralResponse(response);
@@ -155,7 +145,6 @@ test.describe('AUT-05 registration with an existing e-mail', () => {
       name: 'Duplicate Student',
       email: STUDENT.email,
       password: submittedPassword,
-      accountType: 'student',
     });
     await expectNeutralResponse(response);
     await expectNeutralActivationCard(page);
@@ -203,7 +192,6 @@ test.describe('AUT-05 registration with an existing e-mail', () => {
         name: 'Duplicate Student',
         email: STUDENT.email,
         password: 'OtherPass456!',
-        accountType: 'student',
       },
     });
     const fresh = await page.request.post('/api/v1/auth/register', {
@@ -211,7 +199,6 @@ test.describe('AUT-05 registration with an existing e-mail', () => {
         name: 'Nowy Student',
         email: freshEmail,
         password: 'Seed4Test!',
-        accountType: 'student',
       },
     });
 

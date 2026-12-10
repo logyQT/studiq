@@ -46,9 +46,8 @@ export const RegisterSchema = registry.register(
     name: NameSchema,
     email: requiredEmailSchema,
     password: passwordSchema,
-    accountType: z.enum(['student', 'educator', 'manager'], {
-      error: ValidationErrorCode.INVALID_INPUT,
-    }),
+    // No persona here (ADR-0016 §4.5): sign-up asks for credentials only, and
+    // the account stays untyped until setup or an invitation names its type.
     // Only sent by the invite-link flow (`/join?token=…`). The token is the
     // capability; its validity is checked in `AuthService.register()` before the
     // account exists and it is consumed after the e-mail is verified (#311).

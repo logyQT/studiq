@@ -2,6 +2,7 @@ import { AccountType } from '@studiq/authz';
 import { describe, expect, it } from 'vitest';
 import {
   resolveDoneDestination,
+  resolvePersonaFromDestination,
   resolveSetupProgress,
   resolveSetupState,
   SETUP_PROGRESS_TOTAL,
@@ -239,6 +240,62 @@ describe('resolveSetupState', () => {
       ).toMatchObject({ step: 'action', persona: AccountType.EDUCATOR, actions: ['join'] });
     });
 
+    it('answers Done for a completed run whose URL still carries a spent token', () => {
+      expect(
+        resolveSetupState(
+          input({
+            accountType: AccountType.EDUCATOR,
+            orgsCount: 1,
+            setupCompletedAt: '2026-12-10T11:00:00Z',
+            intent: 'join',
+            token: 'spent-token',
+            inviteTokenState: 'spent',
+          }),
+        ),
+      ).toMatchObject({ step: 'done', destination: '/edu' });
+    });
+
+    it('keeps the join action for a completed account carrying a fresh token', () => {
+      expect(
+        resolveSetupState(
+          input({
+            accountType: AccountType.STUDENT,
+            orgsCount: 1,
+            setupCompletedAt: '2026-12-10T11:00:00Z',
+            intent: 'join',
+            token: 'fresh-token',
+            inviteTokenState: 'usable',
+          }),
+        ),
+      ).toMatchObject({ step: 'action', persona: AccountType.STUDENT, actions: ['join'] });
+    });
+
+    it('waits while a completed account’s token has no state yet', () => {
+      expect(
+        resolveSetupState(
+          input({
+            accountType: AccountType.EDUCATOR,
+            orgsCount: 1,
+            setupCompletedAt: '2026-12-10T11:00:00Z',
+            intent: 'join',
+            token: 'unknown-token',
+          }),
+        ),
+      ).toMatchObject({ step: 'loading' });
+    });
+
+    it('keeps the join action for an incomplete account carrying a spent token', () => {
+      expect(
+        resolveSetupState(
+          input({
+            accountType: AccountType.STUDENT,
+            intent: 'join',
+            token: 'spent-token',
+          }),
+        ),
+      ).toMatchObject({ step: 'action', actions: ['join'] });
+    });
+
     it('preselects the create action passed by the institution transition', () => {
       expect(
         resolveSetupState(input({ accountType: AccountType.MANAGER, pendingAction: 'create' })),
@@ -361,6 +418,28 @@ describe('resolveDoneDestination', () => {
         resolveSetupState(input({ accountType: AccountType.STUDENT })),
       ),
     ).toBeNull();
+  });
+});
+
+describe('resolvePersonaFromDestination', () => {
+  it('reads the persona back from the destination the finalize packet answered', () => {
+    expect(resolvePersonaFromDestination('/app')).toBe(AccountType.STUDENT);
+    expect(resolvePersonaFromDestination('/edu')).toBe(AccountType.EDUCATOR);
+    expect(resolvePersonaFromDestination('/manage')).toBe(AccountType.MANAGER);
+  });
+
+  it('answers null before a response lands', () => {
+    expect(resolvePersonaFromDestination(null)).toBeNull();
+  });
+
+  it('round-trips with the resolver’s own destination for every persona', () => {
+    for (const persona of [AccountType.STUDENT, AccountType.EDUCATOR, AccountType.MANAGER]) {
+      const destination = resolveDoneDestination(
+        null,
+        resolveSetupState(input({ accountType: persona, orgsCount: 1 })),
+      );
+      expect(resolvePersonaFromDestination(destination)).toBe(persona);
+    }
   });
 });
 
