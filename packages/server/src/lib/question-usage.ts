@@ -1,7 +1,7 @@
 import { Permission, type RequestContext } from '@studiq/authz';
 import { evaluate, resolveScope } from '@studiq/server/lib/authz';
 import { type ServiceResult, success } from '@studiq/server/lib/service-result';
-import { dbRows } from '@studiq/server/lib/supabase/rows';
+import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
 import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import type { QuestionUsage } from '@studiq/server/models/question-usage.model';
@@ -26,16 +26,14 @@ export async function readQuestionUsage(
   const service = createServiceClient();
   const mayOpen = (permission: string, createdBy: string | null) => {
     const scope = resolveScope(ctx, permission);
-    // A quiz and a run have no class share link, so `group` reaches only the author.
-    return (
-      createdBy === ctx.userId ||
-      (!!scope &&
-        evaluate({
-          scope,
-          userId: ctx.userId,
-          resource: { createdBy: createdBy ?? '', orgId, activeOrgId: orgId },
-        }))
-    );
+    // A quiz and a run have no class share link, so `group` reaches only the author, and a role
+    // with no read scope still opens the rows its caller wrote.
+    if (!scope) return createdBy === ctx.userId;
+    return evaluate({
+      scope,
+      userId: ctx.userId,
+      resource: { createdBy, orgId, activeOrgId: orgId },
+    });
   };
 
   if (orgId) {
@@ -48,7 +46,8 @@ export async function readQuestionUsage(
     for (const row of dbRows(data)) {
       const entry = usage.get(row.question_id);
       if (!entry) continue;
-      const quiz = row.quizzes;
+      const quiz = dbNested(row.quizzes);
+      if (!quiz) continue;
       if (mayOpen(Permission.QUIZ_READ, quiz.created_by)) {
         entry.quizzes.push({ id: quiz.id, name: quiz.name });
       } else entry.hiddenQuizzes += 1;
@@ -71,7 +70,8 @@ export async function readQuestionUsage(
   for (const row of dbRows(data)) {
     const entry = row.question_id ? usage.get(row.question_id) : undefined;
     if (!entry) continue;
-    const run = row.teacher_assignments;
+    const run = dbNested(row.teacher_assignments);
+    if (!run) continue;
     if (!mayOpen(Permission.ASSIGNMENT_READ, run.created_by)) {
       entry.hiddenAssignments += 1;
       continue;

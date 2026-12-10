@@ -12,7 +12,10 @@ export const QuestionUsageSchema = registry.register(
 );
 
 /** The path id of the single read: a malformed one is a 422, not a 22P02 from the database. */
-export const QuestionUsageIdSchema = z.uuid({ error: ValidationErrorCode.UUID_INVALID });
+export const QuestionUsageIdSchema = registry.register(
+  'QuestionUsageIdRequest',
+  z.uuid({ error: ValidationErrorCode.UUID_INVALID }),
+);
 
 export interface QuestionUsage {
   quizzes: Array<{ id: string; name: string }>;

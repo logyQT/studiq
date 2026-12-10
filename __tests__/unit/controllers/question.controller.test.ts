@@ -492,5 +492,14 @@ describe('QuestionController', () => {
       expect(response).toEqual({ success: true, statusCode: 200, data: usage });
       expect(mockService.usage).toHaveBeenCalledWith([id], mockCtx);
     });
+
+    it('answers 403 for an id the caller may not audit', async () => {
+      const id = crypto.randomUUID();
+      mockService.usage.mockResolvedValueOnce(success({}));
+
+      const response = await controller.usage(id, mockCtx);
+
+      expect(response).toEqual({ success: false, statusCode: 403, error: 'FORBIDDEN' });
+    });
   });
 });
