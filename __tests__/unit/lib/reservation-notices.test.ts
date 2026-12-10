@@ -3,89 +3,187 @@ import { NotificationService } from '@studiq/server/services/notification.servic
 import { describe, expect, it, vi } from 'vitest';
 import { asSupabaseClient } from '#test/helpers/supabase-double';
 
-function table(data: unknown) {
+type Row = Record<string, unknown>;
+
+/**
+ * A table double that applies the `eq`/`in` filters the producer asks for, so a query that
+ * loses its organisation scope returns the rows a real database would return.
+ */
+function table(rows: Row[], error: unknown = null) {
+  const filters: Array<(row: Row) => boolean> = [];
+  const matched = () => rows.filter((row) => filters.every((keep) => keep(row)));
   const query = {
     select: vi.fn(() => query),
-    eq: vi.fn(() => query),
-    in: vi.fn(() => query),
-    maybeSingle: vi.fn(() => Promise.resolve({ data, error: null })),
-    then: (resolve: (value: unknown) => unknown) => resolve({ data, error: null }),
+    eq: vi.fn((column: string, value: unknown) => {
+      filters.push((row) => row[column] === value);
+      return query;
+    }),
+    in: vi.fn((column: string, values: unknown[]) => {
+      filters.push((row) => values.includes(row[column]));
+      return query;
+    }),
+    maybeSingle: vi.fn(() => Promise.resolve({ data: matched()[0] ?? null, error })),
+    then: (resolve: (value: unknown) => unknown) => resolve({ data: matched(), error }),
   };
   return query;
 }
 
-const item = (owner: string, organizationId = 'org') => ({
-  questions: {
-    created_by: owner,
-    bank_id: `bank-${owner}`,
-    organization_id: organizationId,
-    question_banks: { name: owner },
-  },
-});
+const ORG = 'org';
+const OTHER_ORG = 'other-org';
 
-function client(owners: string[], foreignOwners: string[] = []) {
-  const tables: Record<string, ReturnType<typeof table>> = {
-    teacher_assignments: table({
-      title: 'Test',
-      organization_id: 'org',
-      start_time: '2026-11-20T08:00:00Z',
-      deadline: '2026-11-20T08:45:00Z',
-      seal_org_wide: true,
-    }),
-    assignment_questions: table([
-      ...owners.map((owner) => item(owner)),
-      ...foreignOwners.map((owner) => item(owner, 'other-org')),
-    ]),
-    assignment_targets: table([
-      { groups: { name: '8B', organization_id: 'org' } },
-      { groups: { name: 'foreign', organization_id: 'other-org' } },
-    ]),
-    // `gone` left the organisation. The publisher is a member, so only the publisher filter
-    // keeps them out of the notices.
-    org_members: table([{ user_id: 'anna' }, { user_id: 'ola' }, { user_id: 'jan' }]),
+function assignment(over: Row = {}) {
+  return {
+    id: 'a',
+    title: 'Test',
+    organization_id: ORG,
+    start_time: '2026-11-20T08:00:00Z',
+    deadline: '2026-11-20T08:45:00Z',
+    seal_org_wide: true,
+    ...over,
   };
-  return asSupabaseClient({ from: (name: string) => tables[name] });
+}
+
+function item(owner: string | null, over: Row = {}) {
+  return {
+    assignment_id: 'a',
+    questions: {
+      created_by: owner,
+      bank_id: `bank-${owner ?? 'none'}`,
+      organization_id: ORG,
+      question_banks: { name: owner ?? 'none' },
+      ...over,
+    },
+  };
+}
+
+function client(
+  byTable: Partial<Record<string, Row[]>>,
+  errors: Partial<Record<string, unknown>> = {},
+) {
+  const rows = (name: string) => table(byTable[name] ?? [], errors[name] ?? null);
+  return asSupabaseClient({ from: (name: string) => rows(name) });
+}
+
+/** The common fixture: one assignment of `org`, with a decoy of another organisation first. */
+function tables(owners: Row[]): Partial<Record<string, Row[]>> {
+  return {
+    teacher_assignments: [
+      assignment({ id: 'other', title: 'Other', organization_id: OTHER_ORG }),
+      assignment(),
+    ],
+    assignment_questions: owners,
+    assignment_targets: [
+      { assignment_id: 'a', groups: { name: '8B', organization_id: ORG } },
+      { assignment_id: 'a', groups: { name: 'foreign', organization_id: OTHER_ORG } },
+    ],
+    // `jan` publishes. `gone` left this organisation and still belongs to another one.
+    org_members: [
+      { user_id: 'anna', organization_id: ORG },
+      { user_id: 'ola', organization_id: ORG },
+      { user_id: 'jan', organization_id: ORG },
+      { user_id: 'gone', organization_id: OTHER_ORG },
+    ],
+  };
 }
 
 const input = { assignmentId: 'a', publisherId: 'jan' };
 
+const serviceFor = (admin: ReturnType<typeof client>) =>
+  new NotificationService(
+    () => Promise.resolve(admin),
+    () => admin,
+  );
+
 describe('reservation notices (#1329)', () => {
   it('gives one notice to each other owner who is still a member', async () => {
-    const notices = await reservationNotices(client(['anna', 'anna', 'ola', 'jan', 'gone']), input);
+    const notices = await reservationNotices(
+      client(tables([item('anna'), item('anna'), item('ola'), item('jan'), item('gone')])),
+      input,
+    );
 
     expect(notices.map((n) => [n.userId, n.payload.count])).toEqual([
       ['anna', 2],
       ['ola', 1],
     ]);
-    expect(notices[0]?.payload).toMatchObject({
+    expect(notices[0]?.organizationId).toBe(ORG);
+    expect(notices[0]?.payload).toEqual({
+      title: 'Test',
+      count: 2,
       bankId: 'bank-anna',
+      bankNames: ['anna'],
       groupNames: ['8B'],
+      opensAt: '2026-11-20T08:00:00Z',
+      closesAt: '2026-11-20T08:45:00Z',
       sealOrgWide: true,
     });
   });
 
+  it('links to the first bank of an owner and names every bank once', async () => {
+    const notices = await reservationNotices(
+      client(
+        tables([
+          item('anna', { bank_id: 'bank-a', question_banks: { name: 'Fizyka' } }),
+          item('anna', { bank_id: 'bank-b', question_banks: { name: 'Chemia' } }),
+          item('anna', { bank_id: 'bank-a', question_banks: { name: 'Fizyka' } }),
+        ]),
+      ),
+      input,
+    );
+
+    expect(notices.map((n) => n.payload)).toEqual([
+      expect.objectContaining({ count: 3, bankId: 'bank-a', bankNames: ['Fizyka', 'Chemia'] }),
+    ]);
+  });
+
+  it('keeps the start time of the assignment, and opens now without one', async () => {
+    const timed = await reservationNotices(client(tables([item('anna')])), input);
+    const untimed = await reservationNotices(
+      client({
+        ...tables([item('anna')]),
+        teacher_assignments: [assignment({ start_time: null })],
+      }),
+      input,
+    );
+
+    expect(timed[0]?.payload.opensAt).toBe('2026-11-20T08:00:00Z');
+    expect(untimed[0]?.payload.opensAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  });
+
   it('ignores an item and a group of another organisation', async () => {
-    const notices = await reservationNotices(client(['anna'], ['ola']), input);
+    const notices = await reservationNotices(
+      client(tables([item('anna'), item('ola', { organization_id: OTHER_ORG })])),
+      input,
+    );
 
     expect(notices.map((n) => n.userId)).toEqual(['anna']);
     expect(notices[0]?.payload.groupNames).toEqual(['8B']);
   });
 
   it('gives none when the publisher owns every item', async () => {
-    expect(await reservationNotices(client(['jan']), input)).toEqual([]);
+    expect(await reservationNotices(client(tables([item('jan')])), input)).toEqual([]);
   });
 
-  it('never fails the publish when the read fails', async () => {
+  it('gives none when the assignment has no organisation', async () => {
+    const notices = await reservationNotices(
+      client({
+        ...tables([item('anna')]),
+        teacher_assignments: [assignment({ organization_id: null })],
+      }),
+      input,
+    );
+
+    expect(notices).toEqual([]);
+  });
+
+  it('never fails the publish when a read fails', async () => {
     const broken = asSupabaseClient({
       from: () => {
         throw new Error('database down');
       },
     });
-    const service = new NotificationService(
-      () => Promise.resolve(broken),
-      () => broken,
-    );
+    await expect(serviceFor(broken).bankItemsReserved(input)).resolves.toBeUndefined();
 
-    await expect(service.bankItemsReserved(input)).resolves.toBeUndefined();
+    const failingRead = client(tables([item('anna')]), { assignment_questions: { code: '42P01' } });
+    await expect(serviceFor(failingRead).bankItemsReserved(input)).resolves.toBeUndefined();
   });
 });

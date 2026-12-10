@@ -55,7 +55,11 @@ export function notificationHref(
 }
 
 function list(value: unknown): string {
-  return Array.isArray(value) ? value.flatMap((entry) => text(entry) ?? []).join(', ') : '';
+  if (!Array.isArray(value)) return '';
+  return value
+    .map((entry) => text(entry))
+    .filter((entry): entry is string => entry !== null)
+    .join(', ');
 }
 
 /** Values for the ICU message of a notification; a missing one is `null` (the message copes). */
