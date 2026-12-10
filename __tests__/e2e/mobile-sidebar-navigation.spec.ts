@@ -248,3 +248,29 @@ test('opening the org switcher and dismissing it without a switch keeps the shee
 
   await expect(sheet(page)).toBeVisible();
 });
+
+test('a sheet opened while the orgs load stays open when they arrive', async ({
+  page,
+  loginAs,
+}) => {
+  await loginAs('student');
+  // A cold load: the shell renders, the memberships are still in flight.
+  await page.route(
+    (url) => url.pathname === '/api/v1/me/orgs',
+    async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await route.continue();
+    },
+  );
+
+  await page.goto('/app');
+  // The trigger is server-rendered but inert until hydration; a tap on the first
+  // frame is lost and the sheet never opens.
+  await page.waitForTimeout(500);
+  await page.locator('[data-sidebar="trigger"]').tap();
+  await expect(sheet(page)).toBeVisible();
+
+  // Past the held payload: the landing organisation is not a switch.
+  await page.waitForTimeout(3_500);
+  await expect(sheet(page), 'the payload landing closed a sheet nobody switched').toBeVisible();
+});

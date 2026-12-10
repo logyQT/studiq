@@ -103,11 +103,16 @@ export function OrgSwitcher() {
   const activeOrgId = activeOrg?.id ?? null;
   const previousOrgId = useRef<string | null | undefined>(undefined);
   useEffect(() => {
+    // A cold load has no org yet: `activeOrg` is `null` until `/me/orgs`
+    // answers, so the payload landing would read as `null → org` and close a
+    // sheet the user opened while the page was still loading. Neither a
+    // baseline nor a close happens until the answer is in.
+    if (isLoading) return;
     const previous = previousOrgId.current;
     previousOrgId.current = activeOrgId;
     if (previous === undefined || previous === activeOrgId || !openMobile) return;
     setOpenMobile(false);
-  }, [activeOrgId, openMobile, setOpenMobile]);
+  }, [activeOrgId, isLoading, openMobile, setOpenMobile]);
 
   if (isLoading || !user) {
     return (
