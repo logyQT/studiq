@@ -330,7 +330,7 @@
       "note_type": "First you choose a role. Then you set up your space.",
       "note_student": "You learn. The space is personal and a class is optional.",
       "note_educator": "You teach. You run your own class.",
-      "note_manager": "You manage an institution. Plans are bought per space.",
+      "note_manager": "You manage an institution.",
       "note_join": "You are joining an existing space. You will get access to its material and tools.",
       "role_label": "Your role",
       "role_student": "I learn",
@@ -341,11 +341,11 @@
     "type": {
       "title": "Choose how you use StudiQ.",
       "student_title": "I learn",
-      "student_desc": "Your own personal space. Joining a class is optional.",
+      "student_desc": "Your material becomes flashcards and quizzes. You learn at your own pace, and a class is optional.",
       "educator_title": "I teach classes",
-      "educator_desc": "Your own space with your first class inside. You run it and teach the class.",
+      "educator_desc": "Your class in one place: question bank, flashcards, quizzes and student results.",
       "institution": "I manage an institution",
-      "institution_desc": "Your own space. Plans are bought per space."
+      "institution_desc": "Your whole institution in one place: members, roles and access."
     },
     "action": {
       "student_title": "Start with a class, or go straight to studying.",

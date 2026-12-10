@@ -459,11 +459,20 @@ separate billing decision.
 
 Card content is part of the decision, not the implementation. Required content:
 
-| Choice           | Promise (Polish first)                             | Consequence shown                                                           | Destination |
-| ---------------- | -------------------------------------------------- | --------------------------------------------------------------------------- | ----------- |
-| Student card     | "Uczę się" / "I learn"                             | personal space; joining a class is optional                                 | `/app`      |
-| Educator card    | "Prowadzę zajęcia" / "I teach classes"             | your own space with your first class inside; you run it and teach the class | `/edu`      |
-| Institution link | "Zarządzam instytucją" / "I manage an institution" | your own space; plans are bought per space                                  | `/manage`   |
+| Choice           | Promise (Polish first)                             | Consequence shown                                                                                | Destination |
+| ---------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ----------- |
+| Student card     | "Uczę się" / "I learn"                             | your material becomes flashcards and quizzes; you learn at your own pace and a class is optional | `/app`      |
+| Educator card    | "Prowadzę zajęcia" / "I teach classes"             | your class in one place: question bank, flashcards, quizzes and student results                  | `/edu`      |
+| Institution link | "Zarządzam instytucją" / "I manage an institution" | your whole institution in one place: members, roles and access                                   | `/manage`   |
+
+> **Amendment (slice 5, 2026-12-10): the consequence is now what the person
+> gets, not what the space costs.** Each card body states the promise in the
+> persona's own terms: material that becomes study, a class with its materials
+> and results, an institution with its members and roles. The manager link no
+> longer says that plans are bought per space — a deliberate deviation from this
+> table's earlier consequence, consistent with the paid-plan footnote the type
+> step no longer shows. Purchase copy stays on the pricing, billing and checkout
+> screens, and no onboarding screen names a plan or a price.
 
 The screen has no preselection. The change-later line is not on the cards: one
 quiet line appears on Done only — "Rolę możesz zmienić w ustawieniach konta."

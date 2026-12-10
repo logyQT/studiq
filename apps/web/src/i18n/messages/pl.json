@@ -363,7 +363,7 @@
       "note_type": "Najpierw wybierasz rolę. Potem przygotowujesz przestrzeń.",
       "note_student": "Uczysz się. Przestrzeń jest osobista, a klasa jest opcjonalna.",
       "note_educator": "Uczysz. Prowadzisz swoją klasę.",
-      "note_manager": "Zarządzasz instytucją. Plany kupuje się osobno dla każdej przestrzeni.",
+      "note_manager": "Zarządzasz instytucją.",
       "note_join": "Dołączasz do istniejącej przestrzeni. Dostaniesz dostęp do jej materiałów i narzędzi.",
       "role_label": "Twoja rola",
       "role_student": "Uczę się",
@@ -374,11 +374,11 @@
     "type": {
       "title": "Wybierz, jak korzystasz ze StudiQ.",
       "student_title": "Uczę się",
-      "student_desc": "Twoja przestrzeń osobista. Dołączenie do klasy jest opcjonalne.",
+      "student_desc": "Twoje materiały stają się fiszkami i quizami. Uczysz się w swoim tempie, klasa jest opcjonalna.",
       "educator_title": "Prowadzę zajęcia",
-      "educator_desc": "Twoja własna przestrzeń z pierwszą klasą w środku. Prowadzisz ją i uczysz klasę.",
+      "educator_desc": "Twoja klasa w jednym miejscu: bank pytań, fiszki, quizy i wyniki uczniów.",
       "institution": "Zarządzam instytucją",
-      "institution_desc": "Twoja własna przestrzeń. Plany kupuje się osobno dla każdej przestrzeni."
+      "institution_desc": "Cała instytucja w jednym miejscu: członkowie, role i dostęp."
     },
     "action": {
       "student_title": "Zacznij od klasy albo od razu przejdź do nauki.",
