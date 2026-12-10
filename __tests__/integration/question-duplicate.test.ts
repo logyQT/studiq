@@ -542,6 +542,13 @@ const directPayload = () => ({
   p_topic_ids: [],
 });
 
+/** One item of `create_questions_with_options`: the question of `directPayload`, no options, no topics. */
+const batchItem = () => ({
+  question: directPayload().p_question,
+  options: [],
+  topic_ids: [],
+});
+
 describe('create_question_with_options (#1357)', () => {
   it.each(['create_question_with_options', 'create_questions_with_options'])(
     'keeps %s an invoker with an empty search_path, open to signed-in users only',
@@ -616,5 +623,34 @@ describe('create_question_with_options (#1357)', () => {
     const { error } = await authorClient.rpc('create_question_with_options', args as never);
 
     expect(error?.code).toBe('22023');
+  });
+});
+
+describe('create_questions_with_options (#1333)', () => {
+  it('writes an item that carries both arrays', async () => {
+    const { data, error } = await authorClient.rpc('create_questions_with_options', {
+      p_items: [batchItem()],
+    });
+
+    expect(error).toBeNull();
+    expect(data).toHaveLength(1);
+    expect(await questionsInBank()).toContain(data?.[0]);
+  });
+
+  it.each<[string, unknown]>([
+    ['a payload that is not a list', { items: [batchItem()] }],
+    ['an item with no options key', { question: batchItem().question, topic_ids: [] }],
+    ['an item with no topic_ids key', { question: batchItem().question, options: [] }],
+    ['an item whose topic_ids is not a list', { ...batchItem(), topic_ids: {} }],
+  ])('refuses %s with 22023 and writes nothing', async (_label, pItems) => {
+    const inBank = await questionsInBank();
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the generated type forbids the values under test
+    const { error } = await authorClient.rpc('create_questions_with_options', {
+      p_items: pItems,
+    } as never);
+
+    expect(error?.code).toBe('22023');
+    expect(await questionsInBank()).toEqual(inBank);
   });
 });
