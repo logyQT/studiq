@@ -43,6 +43,6 @@ export async function loadMembersDirectory<TMember, TGroup, TRole>(
     members: isArrayOf<TMember>(memberRows) ? memberRows : [],
     groups: groups.readable && isArrayOf<TGroup>(groups.rows) ? groups.rows : [],
     roles: isArrayOf<TRole>(roleRows) ? roleRows : [],
-    groupsReadable: groups.readable,
+    groupsReadable: groups.readable && isArrayOf<TGroup>(groups.rows),
   };
 }

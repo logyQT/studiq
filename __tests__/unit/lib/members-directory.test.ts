@@ -80,6 +80,8 @@ describe('loadMembersDirectory', () => {
 
     expect(directory.members).toEqual(members);
     expect(directory.groups).toEqual([]);
-    expect(directory.groupsReadable).toBe(true);
+    // The page reads `groupsReadable` as "the groups column has data to show",
+    // so a refused shape is not a readable column with nothing in it.
+    expect(directory.groupsReadable).toBe(false);
   });
 });
