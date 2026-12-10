@@ -199,7 +199,10 @@ export async function batchCopyQuestions(
 
   // A key that cannot be read leaves the item out: a copy without its key would be wrong.
   const keys = await readQuestionKeys(eligible.map((source) => source.id));
-  const copyable = eligible.filter((source) => keys.has(source.id));
+  const copyable = eligible.flatMap((source) => {
+    const key = keys.get(source.id);
+    return key ? [{ source, key }] : [];
+  });
   if (copyable.length === 0) return success({ ...outcome(ids, [], reason), created: [] });
 
   await limitsResolver.checkLimit(ctx, 'max_questions', ownedCount, copyable.length);
@@ -214,36 +217,29 @@ export async function batchCopyQuestions(
 
   const visibility = bank.visibility === 'group' ? 'group' : 'personal';
   // The copies leave in the request order, so `created[i]` is already the copy of `done[i]`.
-  const ordered = ids.flatMap((id) => copyable.filter((source) => source.id === id));
-  const items = ordered.flatMap((source) => {
-    const key = keys.get(source.id);
-    // `copyable` holds only items whose key was read, so this never drops one.
-    if (!key) return [];
-    return [
-      {
-        question: {
-          type: source.type,
-          content: source.content,
-          explanation: key.explanation,
-          model_answer: key.modelAnswer,
-          organization_id: bank.organization_id,
-          visibility,
-          bank_id: bank.id,
-        },
-        options: copiedOptions(dbRows(source.question_answers), key.correctOptionIds),
-        topic_ids: source.question_topic_assignments
-          .map((link) => link.topic_id)
-          .filter((topicId) => topics.data.has(topicId)),
-      },
-    ];
-  });
+  const ordered = ids.flatMap((id) => copyable.filter((entry) => entry.source.id === id));
+  const items = ordered.map(({ source, key }) => ({
+    question: {
+      type: source.type,
+      content: source.content,
+      explanation: key.explanation,
+      model_answer: key.modelAnswer,
+      organization_id: bank.organization_id,
+      visibility,
+      bank_id: bank.id,
+    },
+    options: copiedOptions(dbRows(source.question_answers), key.correctOptionIds),
+    topic_ids: source.question_topic_assignments
+      .map((link) => link.topic_id)
+      .filter((topicId) => topics.data.has(topicId)),
+  }));
 
   const { data: created, error: copyError } = await supabase.rpc('create_questions_with_options', {
     p_items: items,
   });
   if (copyError) return toDbFailure(copyError);
 
-  const done = ordered.map((source) => source.id);
+  const done = ordered.map((entry) => entry.source.id);
   const result = outcome(ids, done, reason);
   return success({ ...result, created });
 }
