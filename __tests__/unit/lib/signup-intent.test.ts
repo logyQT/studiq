@@ -21,6 +21,8 @@ describe('sign-up intent (#1192)', () => {
     'plan:../x',
     7,
     undefined,
+    // Coerces to an allowed key when matched as text, so only the type check refuses it.
+    { toString: () => 'plan:ace' },
   ])('refuses %s', (value) => {
     expect(isSignupIntent(value)).toBe(false);
     expect(signupDestination(value)).toBeNull();
