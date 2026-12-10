@@ -33,7 +33,7 @@ export async function loadMembersDirectory<TMember, TGroup, TRole>(
   // first so its latency overlaps the two reads the page cannot do without.
   const groupRead = get(GROUPS_URL).then(
     (rows) => ({ readable: true, rows }),
-    () => ({ readable: false, rows: null }),
+    () => ({ readable: false, rows: [] }),
   );
 
   const [memberRows, roleRows] = await Promise.all([get(MEMBERS_URL), get(ROLES_URL)]);
