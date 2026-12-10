@@ -33,6 +33,7 @@ import { UpcomingAssignmentsCard } from '@/components/app/dashboard/upcoming-ass
 import { OnboardingChecklist } from '@/components/app/onboarding-checklist';
 import { OverviewSkeleton } from '@/components/shared/overview-skeleton';
 import type { StudentOverview } from '@studiq/server/models/student-overview.model';
+import { useOrgs } from '@/hooks/use-orgs';
 import { useAccountName } from '@/hooks/use-account-name';
 import { useApiQuery } from '@/hooks/use-api';
 import { useContentGate } from '@/hooks/use-content-gate';
@@ -59,6 +60,7 @@ function renderStrongText(chunks: ReactNode) {
 }
 
 export default function AppOverviewPage() {
+  const { activeOrg } = useOrgs();
   const t = useTranslations('AppOverviewPage');
   const locale = useLocale();
   const router = useRouter();
@@ -98,7 +100,7 @@ export default function AppOverviewPage() {
   // settled, and 300 ms later with each card's own placeholder if they have not
   // (see `useContentGate`). The upcoming-assignments read belongs to its card,
   // which keeps its placeholder past the deadline.
-  const ready = useContentGate(isLoading || overviewLoading);
+  const ready = useContentGate(isLoading || overviewLoading, activeOrg?.id ?? 'personal');
 
   if (!ready) return <OverviewSkeleton />;
 

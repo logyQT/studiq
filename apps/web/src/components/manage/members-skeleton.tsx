@@ -8,6 +8,7 @@ import {
   TableHeader,
   TableRow,
 } from '@studiq/ui';
+import { useTranslations } from 'next-intl';
 
 /** One placeholder row per column set, for the table body while the roster reads. */
 export function MembersRowsSkeleton({ rows = 5 }: { rows?: number }) {
@@ -30,12 +31,14 @@ export function MembersRowsSkeleton({ rows = 5 }: { rows?: number }) {
  * content gate both render it, so the chrome appears before the data (#1891).
  */
 export function MembersFrameSkeleton({ boundary = false }: { boundary?: boolean }) {
+  const t = useTranslations('Common');
   return (
-    <div
-      className="space-y-6"
+    <output
+      className="block space-y-6"
       data-route-frame={boundary ? 'boundary' : 'content'}
       aria-busy="true"
     >
+      <span className="sr-only">{t('common_loading')}</span>
       <div className="flex items-center justify-between gap-3">
         <Skeleton className="h-8 w-40" />
         <Skeleton className="h-4 w-16" />
@@ -61,6 +64,6 @@ export function MembersFrameSkeleton({ boundary = false }: { boundary?: boolean 
           </TableBody>
         </Table>
       </Card>
-    </div>
+    </output>
   );
 }

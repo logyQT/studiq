@@ -95,7 +95,7 @@ export default function EduOverviewPage() {
   // The three reads above are this page's whole content, and the insights feed is the slowest
   // of them. The page appears whole once all three settle, and 300 ms later with each card's
   // own placeholder if they have not (see `useContentGate`).
-  const ready = useContentGate(statsPending || groupsPending || feedPending);
+  const ready = useContentGate(statsPending || groupsPending || feedPending, orgId ?? 'personal');
 
   if (!ready) return <OverviewSkeleton />;
 

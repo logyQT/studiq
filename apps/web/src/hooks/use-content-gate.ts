@@ -18,20 +18,19 @@ const CONTENT_GATE_DEADLINE_MS = 300;
  * `true` when the page may render its content: at once when nothing is pending,
  * and at the deadline when a read is still out.
  *
- * The deadline is spent once per mount, so a background refetch never hides
- * content the user can already read. A new read with no data at all (an org
- * switch changes the query key) does close the gate again and gets its own
- * deadline.
+ * `key` names the data the page is showing — the active org, in practice. The
+ * deadline is spent once per key: a refetch on the same key never hides content
+ * the user can already read, while a new key with no data (an org switch) closes
+ * the gate again and earns its own deadline.
  */
-export function useContentGate(pending: boolean): boolean {
-  const [expired, setExpired] = useState(false);
+export function useContentGate(pending: boolean, key: string): boolean {
+  const [expiredFor, setExpiredFor] = useState<string | null>(null);
 
   useEffect(() => {
-    const deadline = pending
-      ? setTimeout(() => setExpired(true), CONTENT_GATE_DEADLINE_MS)
-      : undefined;
+    if (!pending) return undefined;
+    const deadline = setTimeout(() => setExpiredFor(key), CONTENT_GATE_DEADLINE_MS);
     return () => clearTimeout(deadline);
-  }, [pending]);
+  }, [pending, key]);
 
-  return !pending || expired;
+  return !pending || expiredFor === key;
 }

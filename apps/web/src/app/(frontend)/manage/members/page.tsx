@@ -41,6 +41,7 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { MembersFrameSkeleton, MembersRowsSkeleton } from '@/components/manage/members-skeleton';
 import { useContentGate } from '@/hooks/use-content-gate';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
+import { useOrgs } from '@/hooks/use-orgs';
 import { apiDelete, apiGet, apiPut } from '@/lib/api';
 import { isArrayOf } from '@/lib/unknown-value';
 import { formatDate } from '@/lib/datetime';
@@ -87,6 +88,7 @@ interface GroupMember {
 const UNASSIGNED_GROUP = { checked: false, role: 'member' } as const;
 
 export default function MembersPage() {
+  const { activeOrg } = useOrgs();
   const t = useTranslations('ManageMembersPage');
   const locale = useLocale();
   const { user } = useAuth();
@@ -252,7 +254,7 @@ export default function MembersPage() {
   // when the chrome appears: the title, search, role filter, export and table header need no
   // roster and render at once, and the body keeps its placeholder rows until the reads land
   // (see `useContentGate`). The org switch re-runs `load`, which keeps the chrome up.
-  const ready = useContentGate(loading);
+  const ready = useContentGate(loading, activeOrg?.id ?? 'personal');
 
   if (!ready) return <MembersFrameSkeleton />;
 
