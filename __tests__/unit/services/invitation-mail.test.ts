@@ -1,5 +1,4 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
-import { invitationRenewalCutoff } from '@studiq/server/lib/invitation-renewal';
 import { error as logError, log, warn } from '@studiq/server/lib/log';
 import type { Mailer } from '@studiq/server/lib/mailer/mailer';
 import {
@@ -301,7 +300,10 @@ function renewalSetup(rows: ReturnType<typeof pendingRow>[], renewable: string[]
   const read = qb(rows);
   const writes = renewable.map((ids) => {
     const write = qb(ids.map((id) => ({ id })));
-    return Object.assign(write, { update: vi.fn(() => write), lt: vi.fn(() => write) });
+    return Object.assign(write, {
+      update: vi.fn(() => write),
+      lt: vi.fn<(column: string, value: string) => unknown>(() => write),
+    });
   });
   const from = vi.fn().mockReturnValueOnce(read);
   for (const write of writes) from.mockReturnValueOnce(write);
@@ -335,9 +337,13 @@ describe('InvitationService.renewInvitations (#1322)', () => {
       ['organization_id', 'org-renew'],
       ['is_accepted', false],
     ]);
-    expect(writes[0]!.lt.mock.calls).toEqual([
-      ['expires_at', invitationRenewalCutoff(new Date(expiresAtOf(sendInvitation))).toISOString()],
-    ]);
+    const [cutoffField, cutoff] = firstCall(writes[0]!.lt);
+    // A row sent at this moment carries the new expiry, so it must sit just above
+    // the cutoff: the write refuses it until the ten-minute cooldown has passed.
+    expect(cutoffField).toBe('expires_at');
+    expect(new Date(expiresAtOf(sendInvitation)).getTime() - new Date(cutoff).getTime()).toBe(
+      10 * 60_000,
+    );
     const mail = firstCall(sendInvitation)[0];
     expect(mail.joinUrl).toBe(`${SITE}/join?token=${TOKEN}`);
     const days = (mail.expiresAt.getTime() - Date.now()) / 86_400_000;

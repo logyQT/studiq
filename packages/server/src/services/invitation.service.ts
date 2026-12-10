@@ -1000,10 +1000,11 @@ export class InvitationService {
     if (error) return toDbFailure(error);
     const rows = new Map(dbRows(data).map((row) => [row.id, row]));
 
-    const expiresAt = expiryFromNow();
-    // An invitation is renewable once `invitationRenewableAt` has passed: the write
-    // accepts the row when its stored expiry is below the same instant's inverse.
-    const sentBefore = invitationRenewalCutoff(expiresAt);
+    // One instant for the new expiry and the write's cutoff: a row sent at this
+    // moment is above the cutoff, so the cooldown refuses it (#1322).
+    const now = new Date();
+    const expiresAt = invitationExpiryFrom(now);
+    const sentBefore = invitationRenewalCutoff(now);
     const result: RenewInvitationsResult = { renewed: [], skipped: [] };
     const jobs: InviteMailJob[] = [];
 
