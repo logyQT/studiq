@@ -1,6 +1,5 @@
 import type { RequestContext } from '@studiq/authz';
 import { ownScopedQuery } from '@studiq/server/lib/query-list';
-import { dbTotal } from '@studiq/server/lib/supabase/rows';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
@@ -29,7 +28,7 @@ export async function countOwned(
       : supabase.from(table).select('*', { count: 'exact', head: true });
 
   const { count } = await ownScopedQuery(query, ctx);
-  return dbTotal(count);
+  return count === null ? 0 : count;
 }
 
 /** Start of the current UTC day: the window of the daily practice-quiz quota. */
@@ -54,5 +53,5 @@ export async function countQuizAttemptsToday(
     .eq('user_id', ctx.userId)
     .eq('is_assignment_attempt', false)
     .gte('started_at', utcDayStart().toISOString());
-  return dbTotal(count);
+  return count === null ? 0 : count;
 }

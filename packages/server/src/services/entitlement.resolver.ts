@@ -481,12 +481,8 @@ export class EntitlementResolver {
       }
       // The first of equal values names the source: seat, then org, then personal.
       const best = candidates.toSorted((x, y) => rank(y.value) - rank(x.value))[0];
-      if (best) {
-        limits[limitKey] = best.value;
-        limitSources[limitKey] = best.origin;
-      } else {
-        limits[limitKey] = 0;
-      }
+      limits[limitKey] = best ? best.value : 0;
+      if (best) limitSources[limitKey] = best.origin;
     }
     return { limits, limitSources };
   }

@@ -2,7 +2,6 @@ import { AccountType, LIMIT_KEYS, type LimitKey, LIMITS, type RequestContext } f
 import { wrapService } from '@studiq/server/lib/observability';
 import { type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
-import { dbTotal } from '@studiq/server/lib/supabase/rows';
 import {
   countOwned,
   countQuizAttemptsToday,
@@ -32,7 +31,7 @@ export class UsageOverviewService {
         .from(table)
         .select('organization_id', { count: 'exact', head: true })
         .eq('organization_id', orgId);
-      return { used: dbTotal(count) };
+      return { used: count === null ? 0 : count };
     };
     const owned = async (table: OwnedTable): Promise<Reading> => ({
       used: await countOwned(supabase, ctx, table),
