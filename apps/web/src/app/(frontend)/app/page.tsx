@@ -31,9 +31,11 @@ import { RecentActivityCard } from '@/components/app/dashboard/recent-activity-c
 import { TodayDate } from '@/components/app/dashboard/today-date';
 import { UpcomingAssignmentsCard } from '@/components/app/dashboard/upcoming-assignments-card';
 import { OnboardingChecklist } from '@/components/app/onboarding-checklist';
+import { OverviewSkeleton } from '@/components/shared/overview-skeleton';
 import type { StudentOverview } from '@studiq/server/models/student-overview.model';
 import { useAccountName } from '@/hooks/use-account-name';
 import { useApiQuery } from '@/hooks/use-api';
+import { useContentGate } from '@/hooks/use-content-gate';
 import { greetingName } from '@/lib/greeting-name';
 import { STUDENT_OVERVIEW_URL, STUDENT_STATS_URL } from '@/lib/nav-prefetch';
 import { studentStatsKeys } from '@/lib/query-keys';
@@ -92,8 +94,16 @@ export default function AppOverviewPage() {
   // `profiles.full_name` is the account name; both surfaces (greeting and rosters) read it.
   const userName = greetingName(accountName);
 
+  // One hold for both dashboard reads: the page appears whole once they have
+  // settled, and 300 ms later with each card's own placeholder if they have not
+  // (see `useContentGate`). The upcoming-assignments read belongs to its card,
+  // which keeps its placeholder past the deadline.
+  const ready = useContentGate(isLoading || overviewLoading);
+
+  if (!ready) return <OverviewSkeleton />;
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-8" data-slot="app-overview">
       <OnboardingChecklist />
 
       <div>

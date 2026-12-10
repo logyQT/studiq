@@ -38,6 +38,8 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '@/components/providers/AuthProvider';
+import { MembersFrameSkeleton, MembersRowsSkeleton } from '@/components/manage/members-skeleton';
+import { useContentGate } from '@/hooks/use-content-gate';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
 import { apiDelete, apiGet, apiPut } from '@/lib/api';
 import { isArrayOf } from '@/lib/unknown-value';
@@ -244,17 +246,25 @@ export default function MembersPage() {
     }
   }
 
-  if (loading) return <div className="flex justify-center py-12">{t('common_loading')}</div>;
-
   const pendingRole = roles.find((r) => r.id === changingRole?.orgRoleId);
 
+  // The roster, the group list and the role list arrive together, so the deadline only decides
+  // when the chrome appears: the title, search, role filter, export and table header need no
+  // roster and render at once, and the body keeps its placeholder rows until the reads land
+  // (see `useContentGate`). The org switch re-runs `load`, which keeps the chrome up.
+  const ready = useContentGate(loading);
+
+  if (!ready) return <MembersFrameSkeleton />;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-slot="members-page">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold">{t('title')}</h2>
-        <span className="text-sm text-muted-foreground">
-          {t('total_count', { count: members.length })}
-        </span>
+        {!loading && (
+          <span className="text-sm text-muted-foreground">
+            {t('total_count', { count: members.length })}
+          </span>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-3">
@@ -295,75 +305,77 @@ export default function MembersPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filtered.map((m) => (
-              <TableRow key={m.id}>
-                <TableCell>
-                  <div className="flex items-center gap-3">
-                    <UserAvatar name={m.full_name} email={m.email} size={32} />
-                    <div>
-                      <p className="font-medium">{m.full_name || t('unnamed')}</p>
-                      <p className="text-xs text-muted-foreground">{m.email}</p>
+            {loading && <MembersRowsSkeleton />}
+            {!loading &&
+              filtered.map((m) => (
+                <TableRow key={m.id}>
+                  <TableCell>
+                    <div className="flex items-center gap-3">
+                      <UserAvatar name={m.full_name} email={m.email} size={32} />
+                      <div>
+                        <p className="font-medium">{m.full_name || t('unnamed')}</p>
+                        <p className="text-xs text-muted-foreground">{m.email}</p>
+                      </div>
                     </div>
-                  </div>
-                </TableCell>
-                <TableCell>
-                  <span data-testid="member-role" className="text-sm text-muted-foreground">
-                    {roles.find((r) => r.name === m.orgRoleName)?.displayName ?? m.orgRoleName}
-                  </span>
-                </TableCell>
-                <TableCell>
-                  <div className="flex flex-wrap gap-1">
-                    {m.groups.length > 0 ? (
-                      m.groups.map((g) => (
-                        <Badge key={g.id} variant="outline" className="text-xs">
-                          {g.name}
-                        </Badge>
-                      ))
+                  </TableCell>
+                  <TableCell>
+                    <span data-testid="member-role" className="text-sm text-muted-foreground">
+                      {roles.find((r) => r.name === m.orgRoleName)?.displayName ?? m.orgRoleName}
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap gap-1">
+                      {m.groups.length > 0 ? (
+                        m.groups.map((g) => (
+                          <Badge key={g.id} variant="outline" className="text-xs">
+                            {g.name}
+                          </Badge>
+                        ))
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-sm text-muted-foreground">
+                    {formatDate(m.created_at, locale)}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {m.id === user?.id ? (
+                      <span className="text-xs text-muted-foreground">{t('self_label')}</span>
                     ) : (
-                      <span className="text-xs text-muted-foreground">—</span>
+                      <div className="flex justify-end gap-2">
+                        <Button variant="ghost" size="sm" onClick={() => openManageDialog(m)}>
+                          {t('manage_groups')}
+                        </Button>
+                        <Select
+                          value={m.orgRoleId}
+                          onValueChange={(orgRoleId) => {
+                            if (orgRoleId === m.orgRoleId) return;
+                            setChangingRole({ id: m.id, orgRoleId });
+                          }}
+                        >
+                          <SelectTrigger className="w-36 h-8">
+                            <Shield className="mr-1 h-3 w-3" />
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {roles.map((r) => (
+                              <SelectItem key={r.id} value={r.id}>
+                                {r.displayName ?? r.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <Button variant="ghost" size="icon" onClick={() => setRemoveId(m.id)}>
+                          <UserMinus className="h-4 w-4 text-destructive" />
+                          <SrLabel k="remove_member" values={{ name: m.full_name || m.email }} />
+                        </Button>
+                      </div>
                     )}
-                  </div>
-                </TableCell>
-                <TableCell className="text-sm text-muted-foreground">
-                  {formatDate(m.created_at, locale)}
-                </TableCell>
-                <TableCell className="text-right">
-                  {m.id === user?.id ? (
-                    <span className="text-xs text-muted-foreground">{t('self_label')}</span>
-                  ) : (
-                    <div className="flex justify-end gap-2">
-                      <Button variant="ghost" size="sm" onClick={() => openManageDialog(m)}>
-                        {t('manage_groups')}
-                      </Button>
-                      <Select
-                        value={m.orgRoleId}
-                        onValueChange={(orgRoleId) => {
-                          if (orgRoleId === m.orgRoleId) return;
-                          setChangingRole({ id: m.id, orgRoleId });
-                        }}
-                      >
-                        <SelectTrigger className="w-36 h-8">
-                          <Shield className="mr-1 h-3 w-3" />
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {roles.map((r) => (
-                            <SelectItem key={r.id} value={r.id}>
-                              {r.displayName ?? r.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Button variant="ghost" size="icon" onClick={() => setRemoveId(m.id)}>
-                        <UserMinus className="h-4 w-4 text-destructive" />
-                        <SrLabel k="remove_member" values={{ name: m.full_name || m.email }} />
-                      </Button>
-                    </div>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
-            {filtered.length === 0 && (
+                  </TableCell>
+                </TableRow>
+              ))}
+            {!loading && filtered.length === 0 && (
               <TableRow>
                 <TableCell colSpan={5} className="p-0">
                   {loadError ? (
