@@ -189,7 +189,7 @@ function orgSwitcher(page: Page) {
 
 /** Sonner renders every toast inside this persistent live region. */
 function notifications(page: Page) {
-  return page.locator('section[aria-label^="Notifications"]');
+  return page.locator('section[aria-live="polite"]');
 }
 
 /** The inline, persistent twin of the toast (the toast alone is transient). */
