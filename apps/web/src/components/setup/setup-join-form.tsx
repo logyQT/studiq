@@ -178,19 +178,29 @@ export function SetupJoinForm({
           ) : null}
         </div>
 
-        {/* The debounce result is the one outcome with no alert block: the field
-            announces it without a focus change. */}
-        <output className="sr-only">{verification === 'valid' ? t('valid') : ''}</output>
+        {/* The one place this sentence appears: a persistent live region, and the
+            visible line above the invitation's details. A copy inside the card
+            would put the same fact in the tree twice (ONB-03 counts it). */}
+        <output
+          className={
+            verification === 'valid'
+              ? 'flex items-center gap-1.5 text-[0.8125rem] font-semibold text-success'
+              : 'sr-only'
+          }
+        >
+          {verification === 'valid' ? (
+            <>
+              <CheckCircle2 aria-hidden className="size-4" />
+              {t('valid')}
+            </>
+          ) : null}
+        </output>
 
         {verification === 'valid' && preview ? (
           <div
             id="setup-invite-valid"
             className="flex flex-col gap-3.5 rounded-lg border bg-card p-4"
           >
-            <p className="flex items-center gap-1.5 text-[0.8125rem] font-semibold text-success">
-              <CheckCircle2 aria-hidden className="size-4" />
-              {t('valid')}
-            </p>
             <div className="flex items-center gap-3">
               <span
                 aria-hidden="true"
