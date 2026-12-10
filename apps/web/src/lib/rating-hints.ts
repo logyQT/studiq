@@ -48,7 +48,7 @@ function toHint(value: number, unit: 'minutes' | 'days'): RatingHint {
   }
   const approximate = flashcardSpacedRepetitionService.getFuzzRangeDays(value) > 0;
   return value >= MONTH_FROM_DAYS
-    ? { kind: 'months', count: Math.max(1, Math.round(value / MONTH_FROM_DAYS)), approximate }
+    ? { kind: 'months', count: Math.round(value / MONTH_FROM_DAYS), approximate }
     : { kind: 'days', count: value, approximate };
 }
 
@@ -63,6 +63,7 @@ export function ratingHints(
 ): Record<Rating, RatingHint> {
   const learningState =
     LEARNING_STATES.find((candidate) => candidate === state?.learningState) ?? 'new';
+  const lapseCount = numberOr(state?.sm2LapseCount, 0);
   const hintFor = (rating: Rating): RatingHint => {
     const result = flashcardSpacedRepetitionService.calculateNextReview({
       learningState,
@@ -72,16 +73,15 @@ export function ratingHints(
       easinessFactor: numberOr(state?.easinessFactor, 2.5),
       interval: numberOr(state?.intervalValue, 0),
       repetitions: numberOr(state?.repetitions, 0),
-      lapseCount: numberOr(state?.sm2LapseCount, 0),
+      lapseCount,
       leechThreshold: settings.leechThreshold,
     });
     // A new lapse at the threshold moves the leech ladder (`upsertReviewState`): the card then
     // rests 7 days, 30 days, or is suspended, whatever the learning step says.
-    const lapseCount = numberOr(state?.sm2LapseCount, 0);
     if (result.lapseCount > lapseCount && result.lapseCount >= settings.leechThreshold) {
       const stage = Math.min(numberOr(state?.leechStage, 0) + 1, 3);
       if (stage === 3) return { kind: 'suspended' };
-      const rest = LEECH_REST_DAYS[stage - 1] ?? LEECH_REST_DAYS[0];
+      const rest = stage === 1 ? LEECH_REST_DAYS[0] : LEECH_REST_DAYS[1];
       return {
         kind: rest >= MONTH_FROM_DAYS ? 'months' : 'days',
         count: rest >= MONTH_FROM_DAYS ? Math.round(rest / MONTH_FROM_DAYS) : rest,
