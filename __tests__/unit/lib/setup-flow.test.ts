@@ -3,6 +3,7 @@ import {
   clearsInviteHandoff,
   normaliseInviteInput,
   resolveCompletionFact,
+  resolveInviteTokenState,
   validateCreateName,
 } from '@/lib/setup-flow';
 import { ApiError } from '@/lib/api';
@@ -93,6 +94,34 @@ describe('clearsInviteHandoff — a spent handoff stops describing a pending joi
   it('keeps a bare intent=join visit, whose form is the asked-for step', () => {
     expect(clearsInviteHandoff({ action: 'join', intent: 'join', token: null })).toBe(false);
     expect(clearsInviteHandoff({ action: 'join', intent: 'join', token: '' })).toBe(false);
+  });
+});
+
+describe('resolveInviteTokenState — the handoff token decides, not the marker', () => {
+  it('reads a successful preview as a usable invitation', () => {
+    expect(resolveInviteTokenState({ isSuccess: true, error: null })).toBe('usable');
+  });
+
+  it('reads a spent token as spent', () => {
+    expect(resolveInviteTokenState({ isSuccess: false, error: new ApiError('GONE', 410) })).toBe(
+      'spent',
+    );
+  });
+
+  it('reads a code no row carries as spent too: nothing can accept it', () => {
+    expect(
+      resolveInviteTokenState({ isSuccess: false, error: new ApiError('NOT_FOUND', 404) }),
+    ).toBe('spent');
+  });
+
+  it('reads a failed preview as spent rather than reopening a step that cannot finish', () => {
+    expect(
+      resolveInviteTokenState({ isSuccess: false, error: new ApiError('INTERNAL_SERVER', 500) }),
+    ).toBe('spent');
+  });
+
+  it('has no state until the preview answers', () => {
+    expect(resolveInviteTokenState({ isSuccess: false, error: null })).toBeNull();
   });
 });
 

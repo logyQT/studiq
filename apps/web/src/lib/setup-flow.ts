@@ -1,5 +1,5 @@
 import { normalizeInviteToken } from '@studiq/server/lib/invite-token';
-import type { SetupAction } from '@/lib/setup';
+import type { InviteTokenState, SetupAction } from '@/lib/setup';
 import { ApiError } from '@/lib/api';
 
 export type SetupSubmitErrorKind =
@@ -87,6 +87,24 @@ export function resolveCompletionFact(input: {
   localCompletedAt: string | null;
 }): string | null {
   return input.serverCompletedAt ?? input.localCompletedAt;
+}
+
+/**
+ * What the handoff's token can still do, from the public preview's outcome.
+ *
+ * The preview answers `200` for a usable invitation and `GONE` for a spent or
+ * expired one, so a successful read is the only `usable`. Everything else — a
+ * `GONE`, a `NOT_FOUND` for a code no row carries, or a read that failed — is
+ * `spent`: the token cannot be accepted, whatever the reason, and a completed
+ * account has nothing left to do with it. Only a read with no answer yet is
+ * `null`, because there both branches are still open (#1877, R3-B1).
+ */
+export function resolveInviteTokenState(input: {
+  isSuccess: boolean;
+  error: unknown;
+}): InviteTokenState {
+  if (input.isSuccess) return 'usable';
+  return input.error ? 'spent' : null;
 }
 
 /**

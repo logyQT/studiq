@@ -12,6 +12,7 @@ import {
   classifySetupError,
   clearsInviteHandoff,
   resolveCompletionFact,
+  resolveInviteTokenState,
   type SetupSubmitError,
 } from '@/lib/setup-flow';
 import {
@@ -108,6 +109,27 @@ export function useSetupFlow() {
     enabled: !!user,
   });
 
+  /**
+   * The handoff token's own state, from the public preview the join form reads.
+   *
+   * The completion marker alone cannot say whether the token in the URL is the
+   * one an accept just spent or a fresh invitation: a completed account that
+   * opens a second org's link must reach the join action, and only a spent token
+   * lands on Done (#1877, R3-B1). `staleTime: 0` keeps the answer the token's
+   * own: a cached `usable` must not survive the accept another tab just wrote.
+   */
+  const invitePreview = useQuery({
+    queryKey: ['invite-token', token],
+    queryFn: () =>
+      apiGet<unknown>(`/api/v1/organization/invites?token=${encodeURIComponent(token ?? '')}`),
+    enabled: Boolean(token),
+    staleTime: 0,
+  });
+  const inviteTokenState = resolveInviteTokenState({
+    isSuccess: invitePreview.isSuccess,
+    error: invitePreview.error,
+  });
+
   const [chosenPersona, setChosenPersona] = useState<AccountType | null>(null);
   const [pendingAction, setPendingAction] = useState<SetupPendingAction | null>(null);
   const [selectedAction, setSelectedAction] = useState<SetupAction | null>(
@@ -171,6 +193,7 @@ export function useSetupFlow() {
         // enough and no local persona is needed (ADR-0016 §4.1, §4.5).
         intent,
         token,
+        inviteTokenState,
         pendingAction: pendingAction ?? (intent === 'join' ? 'join' : null),
         setupCompletedAt,
         origin,
@@ -189,6 +212,7 @@ export function useSetupFlow() {
       orgsError,
       intent,
       token,
+      inviteTokenState,
       pendingAction,
       setupCompletedAt,
       origin,
@@ -197,14 +221,16 @@ export function useSetupFlow() {
 
   const progress: SetupProgress | null = resolveSetupProgress(state);
 
-  // A reload into a spent token from an old tab has no packet to clear the URL:
-  // the completed first run outranks the handoff, so the address bar follows the
-  // step on screen and a second reload lands on a clean `/setup` (#1877, D-R2-1).
+  // A reload into a spent token from an old tab has no packet to clear the URL.
+  // The clear is the completed answer's, and only a spent token produces it: an
+  // incomplete account keeps the handoff (the join step is where its bounded
+  // "already used" message belongs), and a usable token keeps the join step
+  // (#1877, D-R2-1, R3-B1).
   useEffect(() => {
-    if (state.step !== 'done' || !token) return;
+    if (state.step !== 'done' || inviteTokenState !== 'spent' || !token) return;
     setHandoff({ intent: null, token: null });
     dropHandoffFromUrl();
-  }, [state.step, token]);
+  }, [inviteTokenState, state.step, token]);
 
   const emit = useCallback((event: string, extra?: Record<string, string>) => {
     void apiPost('/api/v1/setup/events', { event, ...extra }).catch(() => undefined);
@@ -326,6 +352,9 @@ export function useSetupFlow() {
         setFormOpen(false);
         if (clearsInviteHandoff({ action, intent, token })) {
           setHandoff({ intent: null, token: null });
+          // The token this packet just spent must not answer `usable` to a later
+          // visit in this session, e.g. Back from Done.
+          queryClient.removeQueries({ queryKey: ['invite-token'] });
           // The URL is part of the handoff: drop it here, before the first
           // `await`, so a reload in this window cannot rebuild the spent step.
           dropHandoffFromUrl();

@@ -74,8 +74,7 @@ async function seedInviteTenant(info: {
   };
 }
 
-/**
- * A confirmed account with the persona its activation would carry. The register
+/** A confirmed account with the persona its activation would carry. The register
  * form no longer asks for one: an invited signup is typed from the invitation
  * row at activation (ADR-0016 §4.5), so the claim is already set when the setup
  * shell first renders.
@@ -94,6 +93,34 @@ async function createAccount(
   });
   if (error) throw new Error(`create ${email}: ${error.message}`);
   return data.user.id;
+}
+
+/** The membership the caller's first space holds, written the way an accept writes it. */
+async function addMembership(userId: string, orgId: string, roleId: string): Promise<void> {
+  const db = createSeedDb();
+  const { error } = await db.from('org_members').insert({
+    organization_id: orgId,
+    user_id: userId,
+    org_role_id: roleId,
+  });
+  if (error) throw new Error(`org membership: ${error.message}`);
+}
+
+/**
+ * Make an account the one every "completed" case needs: a first run that already
+ * finished. The packet is the product's own (a deliberate student skip counts as
+ * completion, slice 4), so the row carries the marker a real finished run writes.
+ */
+async function completeSetup(
+  page: Page,
+  accountType: 'student' | 'educator' | 'manager' = 'student',
+): Promise<void> {
+  const response = await page.request.post('/api/v1/setup/finalize', {
+    data: { action: 'skip', accountType, idempotencyKey: crypto.randomUUID() },
+  });
+  if (!response.ok()) {
+    throw new Error(`complete setup: ${response.status()} ${await response.text()}`);
+  }
 }
 
 /**
@@ -525,6 +552,194 @@ test.describe('#1877 — accept an invitation through the UI', () => {
     await expect(stale).toHaveURL(/\/setup$/);
 
     await invitee.close();
+  });
+
+  /**
+   * R3-B1 — a completed account is not the same as a spent invitation.
+   *
+   * The marker says the first run finished; it says nothing about the token in
+   * the URL. A fresh invitation to a second org must reach the join action,
+   * accept, and land on Done with a membership in the new org — a completed
+   * account is the normal caller of that flow.
+   */
+  test('a completed student accepts a fresh invitation to a second org', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    const tenant = await seedInviteTenant(testInfo);
+    const second = await seedInviteTenant(testInfo);
+    const tag = `${Date.now().toString(36)}${crypto.randomUUID().slice(0, 6)}`;
+    const studentEmail = `e2e+${tag}+second-org@test.local`;
+    const studentId = await createAccount(studentEmail, 'student');
+    await addMembership(studentId, tenant.orgId, tenant.roleIds.member);
+
+    const student = await browser.newContext();
+    const studentPage = await student.newPage();
+    await signIn(studentPage, studentEmail, tenant.orgId);
+    await completeSetup(studentPage);
+
+    await signIn(page, second.managerEmail, second.orgId);
+    const token = await createOrgInvite(page, studentEmail, second.roleIds.teacher);
+
+    // The link the invitation e-mail carries, opened by an account whose first
+    // run is already over.
+    await studentPage.goto(`/join?token=${encodeURIComponent(token)}`);
+    await expect(studentPage).toHaveURL(/\/setup\?intent=join&token=/);
+    await expect(studentPage.locator('#setup-invite-code')).toHaveValue(token);
+    await expect(
+      studentPage.getByRole('heading', { level: 1, name: t('Setup.done.title') }),
+    ).toHaveCount(0);
+    await expect(
+      studentPage.getByRole('heading', { level: 1, name: t('Setup.type.title') }),
+    ).toHaveCount(0);
+
+    const response = studentPage.waitForResponse(
+      (res) =>
+        res.request().method() === 'POST' &&
+        new URL(res.url()).pathname === '/api/v1/setup/finalize',
+    );
+    await studentPage.getByRole('button', { name: t('Setup.join.submit') }).click();
+    expect((await response).status()).toBe(200);
+
+    await expect(
+      studentPage.getByRole('heading', { level: 1, name: t('Setup.done.title') }),
+    ).toBeVisible();
+    await expect(
+      studentPage.getByRole('button', { name: t('Setup.done.student_button') }),
+    ).toBeVisible();
+    await expect(studentPage).toHaveURL(/\/setup$/);
+
+    // The second membership is the join's own write; the first one is untouched.
+    const db = createSeedDb();
+    const { data: memberships } = await db
+      .from('org_members')
+      .select('organization_id')
+      .eq('user_id', studentId);
+    expect(memberships?.map((row) => row.organization_id).toSorted()).toEqual(
+      [tenant.orgId, second.orgId].toSorted(),
+    );
+    expect(await claimedAccountType(studentPage.request)).toBe('student');
+    expect(await profileRow(studentId)).toMatchObject({
+      account_type: 'student',
+      personal_plan_key: 'free',
+    });
+
+    await student.close();
+  });
+
+  /**
+   * The same rule for a class invitation: a completed member is exactly who a
+   * class invite is for. The token names no persona, so the accept must leave
+   * the caller's own persona alone.
+   */
+  test('a completed student accepts a fresh class invitation without changing persona', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    const tenant = await seedInviteTenant(testInfo);
+    const tag = `${Date.now().toString(36)}${crypto.randomUUID().slice(0, 6)}`;
+    const studentEmail = `e2e+${tag}+completed-class@test.local`;
+    const studentId = await createAccount(studentEmail, 'student');
+    await addMembership(studentId, tenant.orgId, tenant.roleIds.member);
+
+    const student = await browser.newContext();
+    const studentPage = await student.newPage();
+    await signIn(studentPage, studentEmail, tenant.orgId);
+    await completeSetup(studentPage);
+
+    await signIn(page, tenant.managerEmail, tenant.orgId);
+    const token = await createClassInvite(
+      page,
+      studentEmail,
+      tenant.roleIds.member,
+      tenant.groupId,
+    );
+
+    await studentPage.goto(`/join?token=${encodeURIComponent(token)}`);
+    await expect(studentPage).toHaveURL(/\/setup\?intent=join&token=/);
+    await expect(studentPage.locator('#setup-invite-code')).toHaveValue(token);
+    await expect(
+      studentPage.getByRole('heading', { level: 1, name: t('Setup.done.title') }),
+    ).toHaveCount(0);
+
+    const response = studentPage.waitForResponse(
+      (res) =>
+        res.request().method() === 'POST' &&
+        new URL(res.url()).pathname === '/api/v1/setup/finalize',
+    );
+    await studentPage.getByRole('button', { name: t('Setup.join.submit') }).click();
+    expect((await response).status()).toBe(200);
+
+    await expect(
+      studentPage.getByRole('heading', { level: 1, name: t('Setup.done.title') }),
+    ).toBeVisible();
+
+    const db = createSeedDb();
+    const { data: membership } = await db
+      .from('group_members')
+      .select('role')
+      .eq('group_id', tenant.groupId)
+      .eq('user_id', studentId)
+      .maybeSingle();
+    expect(membership, 'the class invitation must join the invited class').toMatchObject({
+      role: 'member',
+    });
+    expect(await claimedAccountType(studentPage.request)).toBe('student');
+    expect(await profileRow(studentId)).toMatchObject({ account_type: 'student' });
+
+    await student.close();
+  });
+
+  /**
+   * The other half of R3-B1, and the round-2 rule kept: a token the server
+   * refuses is not a step to re-open. A completed account lands on Done and the
+   * address bar follows it.
+   */
+  test('a completed student opening a spent token lands on Done', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    const tenant = await seedInviteTenant(testInfo);
+    const second = await seedInviteTenant(testInfo);
+    const tag = `${Date.now().toString(36)}${crypto.randomUUID().slice(0, 6)}`;
+    const studentEmail = `e2e+${tag}+spent-completed@test.local`;
+    const studentId = await createAccount(studentEmail, 'student');
+    await addMembership(studentId, tenant.orgId, tenant.roleIds.member);
+
+    const student = await browser.newContext();
+    const studentPage = await student.newPage();
+    await signIn(studentPage, studentEmail, tenant.orgId);
+    await completeSetup(studentPage);
+
+    await signIn(page, second.managerEmail, second.orgId);
+    const token = await createOrgInvite(page, studentEmail, second.roleIds.member);
+
+    // Spend it through the product's own endpoint, so the token state under test
+    // is the server's, not the UI's.
+    const accepted = await studentPage.request.post('/api/v1/organization/invites/accept', {
+      data: { token },
+    });
+    expect(accepted.status(), await accepted.text()).toBe(200);
+
+    await studentPage.goto(`/setup?intent=join&token=${encodeURIComponent(token)}`);
+    await expect(
+      studentPage.getByRole('heading', { level: 1, name: t('Setup.done.title') }),
+    ).toBeVisible();
+    await expect(studentPage.locator('#setup-invite-code')).toHaveCount(0);
+    await expect(studentPage.getByRole('button', { name: t('Setup.join.submit') })).toHaveCount(0);
+    await expect(studentPage.getByText(t('Setup.join.already_used'))).toHaveCount(0);
+    await expect(studentPage).toHaveURL(/\/setup$/);
+
+    // The answer is the token's, so a reload resolves it again, not from cache.
+    await studentPage.reload();
+    await expect(
+      studentPage.getByRole('heading', { level: 1, name: t('Setup.done.title') }),
+    ).toBeVisible();
+    await expect(studentPage.locator('#setup-invite-code')).toHaveCount(0);
+
+    expect(await claimedAccountType(studentPage.request)).toBe('student');
+
+    await student.close();
   });
 
   test('a spent invitation shows a bounded message instead of the join step', async ({

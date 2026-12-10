@@ -15,6 +15,17 @@ export type SetupDestination = '/app' | '/edu' | '/manage';
 /** An action a transition preselected, e.g. the institution link's create. */
 export type SetupPendingAction = 'create' | 'join';
 
+/**
+ * What the invitation token in the URL can still do, asked of the public preview
+ * (`GET /api/v1/organization/invites?token=…`).
+ *
+ * `spent` is the preview refusing the token: it was used or it expired, no row
+ * carries it, or the read failed. All of them answer one question for a completed
+ * account — there is no invitation left to accept — and `null` is the one answer
+ * that is not an answer yet (#1877, R3-B1).
+ */
+export type InviteTokenState = 'usable' | 'spent' | null;
+
 export interface SetupStateInput {
   /** `app_metadata.account_type`; `null` or absent means the account is untyped. */
   accountType: AccountType | null | undefined;
@@ -32,6 +43,8 @@ export interface SetupStateInput {
   intent?: 'join' | null;
   /** The invitation token carried by `?intent=join&token=…`. */
   token?: string | null;
+  /** What that token can still do; `null` while the preview has no answer. */
+  inviteTokenState?: InviteTokenState;
   /** The action a transition preselected, e.g. the institution link's create. */
   pendingAction?: SetupPendingAction | null;
   /** `profiles.setup_completed_at`: the first run is complete. */
@@ -122,10 +135,15 @@ function actionsFor(persona: AccountType): SetupAction[] {
  * a member who asked to join another space must see the join action. That intent
  * is the live handoff only: the shell drops it the moment its packet commits, so
  * a finished join renders Done and never re-paints the step it already left. A
- * token still in the URL does not reopen a completed run; the marker the accept
- * wrote wins, so a reload inside the accept window lands on Done (#1877,
- * D-R2-1). A set `setupCompletedAt` answers `done` even with no membership:
- * completion is a first-run fact, not a count of organizations.
+ * set `setupCompletedAt` answers `done` even with no membership: completion is a
+ * first-run fact, not a count of organizations.
+ *
+ * A completed account carrying a token is decided by the token, not by the
+ * marker alone (#1877, R3-B1): a **spent** token means there is nothing to
+ * accept, so a reload inside the accept window lands on Done rather than
+ * reopening a step that can never finish (D-R2-1); a **usable** token is a fresh
+ * invitation to a second space, so it takes the join action; an unknown state
+ * waits, because both of those answers are still possible.
  *
  * A deliberate student skip counts as completion: slice 4 writes
  * `setup_completed_at` in the same finalize packet, so a repeat visit answers
@@ -158,16 +176,22 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
   if (input.isPending || input.isFetching) return { ...meta, step: 'loading' };
   if (input.isError) return { ...meta, step: 'error', reason: 'orgs' };
 
-  // A completed first run outranks a token still in the URL: the accept that
-  // spent it wrote the marker in the same write, so a reload inside the response
-  // window (or in an old tab) must land on Done, never on the join step for a
-  // token nothing can accept (#1877, D-R2-1). The bare intent keeps the opt-in
-  // "join another space" surface below (ADR-0016 §4.1).
+  // A token in the URL is one of two states, and only the preview knows which:
+  // spent means the accept that used it already wrote the marker, so a reload
+  // inside the response window (or in an old tab) must land on Done, never on
+  // the join step for a token nothing can accept (#1877, D-R2-1); usable means
+  // the invitation is fresh, and a completed account accepts it like anyone
+  // else. Unknown waits rather than guess between the two (R3-B1).
   if (input.setupCompletedAt != null && hasToken(input.token)) {
-    return { ...meta, step: 'done', destination: DESTINATION_BY_PERSONA[input.accountType] };
+    if (input.inviteTokenState === 'spent') {
+      return { ...meta, step: 'done', destination: DESTINATION_BY_PERSONA[input.accountType] };
+    }
+    if (input.inviteTokenState !== 'usable') return { ...meta, step: 'loading' };
   }
 
-  if (input.intent === 'join') {
+  // The bare intent keeps the opt-in "join another space" surface (ADR-0016
+  // §4.1); a usable token carries the same meaning, whatever the intent says.
+  if (input.intent === 'join' || input.inviteTokenState === 'usable') {
     return {
       ...meta,
       step: 'action',

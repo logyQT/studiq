@@ -240,7 +240,7 @@ describe('resolveSetupState', () => {
       ).toMatchObject({ step: 'action', persona: AccountType.EDUCATOR, actions: ['join'] });
     });
 
-    it('answers Done for a completed run whose URL still carries a token', () => {
+    it('answers Done for a completed run whose URL still carries a spent token', () => {
       expect(
         resolveSetupState(
           input({
@@ -249,9 +249,39 @@ describe('resolveSetupState', () => {
             setupCompletedAt: '2026-12-10T11:00:00Z',
             intent: 'join',
             token: 'spent-token',
+            inviteTokenState: 'spent',
           }),
         ),
       ).toMatchObject({ step: 'done', destination: '/edu' });
+    });
+
+    it('keeps the join action for a completed account carrying a fresh token', () => {
+      expect(
+        resolveSetupState(
+          input({
+            accountType: AccountType.STUDENT,
+            orgsCount: 1,
+            setupCompletedAt: '2026-12-10T11:00:00Z',
+            intent: 'join',
+            token: 'fresh-token',
+            inviteTokenState: 'usable',
+          }),
+        ),
+      ).toMatchObject({ step: 'action', persona: AccountType.STUDENT, actions: ['join'] });
+    });
+
+    it('waits while a completed account’s token has no state yet', () => {
+      expect(
+        resolveSetupState(
+          input({
+            accountType: AccountType.EDUCATOR,
+            orgsCount: 1,
+            setupCompletedAt: '2026-12-10T11:00:00Z',
+            intent: 'join',
+            token: 'unknown-token',
+          }),
+        ),
+      ).toMatchObject({ step: 'loading' });
     });
 
     it('keeps the join action for an incomplete account carrying a spent token', () => {
