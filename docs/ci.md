@@ -97,7 +97,7 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
 | File                               | Trigger                                                | Role                                                          |
 | ---------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------- |
 | `.github/workflows/verify.yml`     | every PR, nightly 03:00 UTC, manual                    | The gate: `scope` router → `checks` + unit/integration/QA/e2e |
-| `.github/workflows/pr-triage.yml`  | PR opened/synchronize/reopened/ready/labeled/unlabeled | Size label; optional budget gate                              |
+| `.github/workflows/pr-triage.yml`  | PR opened/synchronize/reopened/ready/labeled/unlabeled | Size and migration labels; optional budget gate               |
 | `.github/workflows/pr-text.yml`    | PR opened/edited/reopened/synchronize                  | Fails a title or body that names a location on this machine   |
 | `.github/workflows/cache-warm.yml` | push to `main`, manual                                 | Refreshes bun/Playwright/Next caches; not a gate              |
 

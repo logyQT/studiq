@@ -270,6 +270,20 @@ describe('scripts/pr-triage', () => {
     expect(output.total).toBe(5);
   });
 
+  it('flags a PR that deletes the last migration', () => {
+    const repo = makeRepo();
+    write(repo, 'supabase/migrations/20261210120000_add_widgets.sql', lines(3));
+    commit(repo, 'add migration');
+    rmSync(join(repo, 'supabase/migrations/20261210120000_add_widgets.sql'));
+    commit(repo, 'delete migration');
+
+    // A deletion carries no added lines, so it must not fall out of the diff.
+    const output = run(repo, ['--base', 'HEAD~1', '--json']);
+
+    expect(output.migrations).toEqual(['supabase/migrations/20261210120000_add_widgets.sql']);
+    expect(output.total).toBe(3);
+  });
+
   it('reports no migration for SQL outside the migrations directory', () => {
     const repo = makeRepo();
     write(repo, 'supabase/seeds/widgets.sql', lines(3));
