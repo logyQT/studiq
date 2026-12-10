@@ -4,6 +4,7 @@ import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { PanelLeftIcon } from 'lucide-react';
 import { motion } from 'motion/react';
+import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 import { cn, cssVars } from '../../utils';
@@ -150,6 +151,20 @@ function Sidebar({
 }) {
   const { isMobile, state, open, openMobile, setOpenMobile } = useSidebar();
   const t = useTranslations('Common');
+
+  // A tap inside the sheet navigates, and the sheet would otherwise sit over the
+  // page it asked for. The pathname covers every link, a later one, back/forward
+  // and programmatic navigation. The ref keeps the previous value so an open
+  // (state changes, pathname does not) closes nothing; it is written even while
+  // the sheet is closed, so the next open is not compared against a stale path.
+  // `openMobile` keeps a navigation over a closed sheet from re-rendering.
+  const pathname = usePathname();
+  const previousPathname = React.useRef(pathname);
+  React.useEffect(() => {
+    const navigated = previousPathname.current !== pathname;
+    previousPathname.current = pathname;
+    if (navigated && openMobile) setOpenMobile(false);
+  }, [pathname, openMobile, setOpenMobile]);
 
   if (collapsible === 'none') {
     return (
