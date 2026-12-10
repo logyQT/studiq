@@ -1486,6 +1486,12 @@
     "due": "Do powtórki",
     "new_cards": "Oraz maksymalnie {count, plural, one {# nowa fiszka} few {# nowe fiszki} other {# nowych fiszek}} dziennie."
   },
+  "Search": {
+    "decks": "Talie",
+    "cards": "{count, plural, one {# fiszka} few {# fiszki} other {# fiszek}}",
+    "shared": "udostępniona grupom",
+    "personal": "prywatna"
+  },
   "ManageInvitationsPage": {
     "title": "Zaproszenia",
     "card_title": "Zaproś członków",

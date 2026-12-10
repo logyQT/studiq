@@ -258,7 +258,7 @@ export const FlashcardCard = memo(function FlashcardCardContent({
           </div>
         )}
         {!selectable && (
-          <div className="absolute right-2 top-2 z-10 opacity-0 transition-opacity group-hover:opacity-100">
+          <div className="absolute right-2 top-2 z-10 hover-capable:opacity-0 transition-opacity group-hover:opacity-100">
             <FlashcardActionsMenu {...menuProps} variant="hover" />
           </div>
         )}
