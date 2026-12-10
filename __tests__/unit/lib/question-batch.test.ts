@@ -29,24 +29,27 @@ vi.mock('@studiq/server/lib/authz', () => ({
     TOPIC_READ: 'topic.read' as const,
   },
 }));
-vi.mock('@studiq/server/lib/query-list', () => ({
+vi.mock('@studiq/server/lib/query-list', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@studiq/server/lib/query-list')>()),
   applyAccessFilter: (query: unknown) => query,
 }));
 
-const keys = vi.hoisted(() => ({ readable: new Set<string>() }));
+const keys = vi.hoisted(() => ({ readable: new Set<string>(), missing: new Set<string>() }));
 vi.mock('@studiq/server/lib/question-keys', () => ({
   canReadQuestionKey: (_ctx: unknown, question: { id: string }) => keys.readable.has(question.id),
   readQuestionKeys: vi.fn((ids: readonly string[]) =>
     Promise.resolve(
       new Map(
-        ids.map((id) => [
-          id,
-          {
-            explanation: `why-${id}`,
-            modelAnswer: null,
-            correctOptionIds: ['opt-b'],
-          },
-        ]),
+        ids
+          .filter((id) => !keys.missing.has(id))
+          .map((id) => [
+            id,
+            {
+              explanation: `why-${id}`,
+              modelAnswer: null,
+              correctOptionIds: ['opt-b'],
+            },
+          ]),
       ),
     ),
   ),
@@ -112,6 +115,7 @@ function table(rows: unknown) {
 beforeEach(() => {
   vi.clearAllMocks();
   keys.readable = new Set();
+  keys.missing = new Set();
   seal.ids = new Set();
 });
 
@@ -374,12 +378,34 @@ describe('batchCopyQuestions (#1333)', () => {
 
   it('checks the question limit once for the number of copies', async () => {
     keys.readable = new Set(['a', 'b']);
-    const { client } = copyClient([source('a'), source('b'), source('no-key')]);
+    const { client } = copyClient([source('a'), source('b')]);
 
-    await batchCopyQuestions(client, input, ctx, 7);
+    await batchCopyQuestions(client, { ids: ['a', 'b'], targetBankId: bank.id }, ctx, 7);
 
     expect(limitsResolver.checkLimit).toHaveBeenCalledOnce();
     expect(limitsResolver.checkLimit).toHaveBeenCalledWith(ctx, 'max_questions', 7, 2);
+  });
+
+  it('counts the copies, not the eligible items, against the question limit', async () => {
+    keys.readable = new Set(['a', 'b']);
+    // `b` passes the key check but its key cannot be read, so it is not copied.
+    keys.missing = new Set(['b']);
+    const { client, rpc } = copyClient([source('a'), source('b')]);
+
+    const result = await batchCopyQuestions(
+      client,
+      { ids: ['a', 'b'], targetBankId: bank.id },
+      ctx,
+      5,
+    );
+
+    expect(limitsResolver.checkLimit).toHaveBeenCalledWith(ctx, 'max_questions', 5, 1);
+    expect(result.success && result.data).toEqual({
+      done: ['a'],
+      skipped: [{ id: 'b', reason: 'NOT_FOUND' }],
+      created: ['new-1'],
+    });
+    expect(copiedItems(rpc)).toHaveLength(1);
   });
 
   it('skips a sealed item and an item of another organisation', async () => {

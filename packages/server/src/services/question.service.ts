@@ -698,7 +698,6 @@ export class QuestionService {
     return success(undefined);
   }
 
-  /** Soft delete of many items; an item the caller does not author is skipped (#1333). */
   async batchDelete(
     input: QuestionBatchDeleteInput,
     ctx: RequestContext,
@@ -706,7 +705,6 @@ export class QuestionService {
     return batchDeleteQuestions(await this.clientFactory(), input, ctx);
   }
 
-  /** Adds or removes topics on many items that the caller authors (#1333). */
   async batchTopics(
     input: QuestionBatchTopicsInput,
     ctx: RequestContext,
@@ -714,7 +712,6 @@ export class QuestionService {
     return batchQuestionTopics(await this.clientFactory(), input, ctx);
   }
 
-  /** Copies many items into another bank, in one transaction (#1333). */
   async batchCopy(
     input: QuestionBatchCopyInput,
     ctx: RequestContext,

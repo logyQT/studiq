@@ -39,7 +39,6 @@ export type QuestionBatchCopyInput = z.infer<typeof QuestionBatchCopySchema>;
 export type QuestionBatchSkipReason = 'NOT_FOUND' | 'FORBIDDEN';
 
 export interface QuestionBatchResult {
-  /** The ids that the action reached. */
   done: string[];
   skipped: Array<{ id: string; reason: QuestionBatchSkipReason }>;
 }
