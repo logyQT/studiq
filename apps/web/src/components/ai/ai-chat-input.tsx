@@ -173,7 +173,7 @@ export function AiChatInput({
                 >
                   <motion.div
                     animate={{ rotate: isMenuOpen ? 45 : 0 }}
-                    transition={{ type: 'spring', stiffness: 300, damping: 20 }}
+                    transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
                   >
                     <Plus className="h-5 w-5" />
                   </motion.div>
@@ -242,9 +242,9 @@ export function AiChatInput({
           ) : (
             hasContent && (
               <motion.div
-                initial={{ scale: 0, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                transition={{ type: 'spring', stiffness: 400, damping: 20 }}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
                 className="row-start-2 col-start-4 flex items-center"
               >
                 <Button

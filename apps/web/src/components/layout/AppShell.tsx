@@ -41,7 +41,7 @@ export function AppShell({
           */}
           <header
             data-top-bar="app"
-            className="print:hidden sticky top-0 z-10 shrink-0 border-b bg-background pt-[var(--safe-top)] transition-[width,height] ease-linear"
+            className="print:hidden sticky top-0 z-10 shrink-0 border-b bg-background pt-[var(--safe-top)] transition-[width,height] duration-[140ms]"
           >
             <div className="flex h-14 items-center gap-2 group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
               <div className="flex items-center gap-2 px-4">

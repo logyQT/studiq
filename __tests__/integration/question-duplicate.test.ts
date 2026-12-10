@@ -543,6 +543,36 @@ const directPayload = () => ({
 });
 
 describe('create_question_with_options (#1357)', () => {
+  it.each(['create_question_with_options', 'create_questions_with_options'])(
+    'keeps %s an invoker with an empty search_path, open to signed-in users only',
+    async (name) => {
+      const databaseUrl = process.env.SUPABASE_DB_URL;
+      if (!databaseUrl) throw new Error('SUPABASE_DB_URL is required; run through `env:run`.');
+      const sql = postgres(databaseUrl, { max: 1, onnotice: () => {} });
+      try {
+        const functions = await sql<
+          Array<{ definer: boolean; config: string[] | null; grantees: string[] }>
+        >`
+          select p.prosecdef as definer,
+                 p.proconfig as config,
+                 array(
+                   select case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end
+                   from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                   where a.grantee <> p.proowner
+                   order by 1
+                 ) as grantees
+          from pg_proc p
+          where p.pronamespace = 'public'::regnamespace and p.proname = ${name}`;
+
+        expect(functions).toEqual([
+          { definer: false, config: ['search_path=""'], grantees: ['authenticated'] },
+        ]);
+      } finally {
+        await sql.end();
+      }
+    },
+  );
+
   it('writes the question as the caller, whatever the payload says about the author', async () => {
     const { data, error } = await authorClient.rpc('create_question_with_options', {
       ...directPayload(),

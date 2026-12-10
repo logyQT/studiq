@@ -11,6 +11,10 @@
  * A PR over the budget is not automatically wrong, but it must be split or
  * carry the `size:exception` label once `PR_SIZE_ENFORCE=true`.
  *
+ * A PR that touches a Supabase migration also gets the `db:migration` label, so
+ * a migration is never reviewed as routine code. Migration lines stay inside the
+ * size budget: they are production SQL.
+ *
  * Usage:
  *   bun scripts/pr-triage.ts                 # human summary vs origin/main
  *   bun scripts/pr-triage.ts --json          # machine output (pr-triage.yml)
@@ -45,6 +49,8 @@ interface TriageResult {
   testLines: number;
   docLines: number;
   excludedLines: number;
+  migrations: string[];
+  migrationLabel: TriageLabel;
   changedFiles: number;
   bucket: SizeBucket;
   label: TriageLabel;
@@ -62,10 +68,17 @@ const LABEL_COLORS: Record<SizeBucket, string> = {
   XL: 'b60205',
 };
 
+const MIGRATION_LABEL: TriageLabel = {
+  name: 'db:migration',
+  color: '5319e7',
+  description: 'Adds or changes a Supabase migration',
+};
+
 // Excluded from the budget, but their lines are reported separately. Markdown
 // is prose, not production code.
 const TEST_PATHS = [/^__tests__\//, /\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs)$/];
 const DOC_PATHS = [/\.mdx?$/];
+const MIGRATION_PATHS = [/^supabase\/migrations\/[^/]+\.sql$/];
 const EXCLUDED_PATHS = [
   /^bun\.lock$/,
   /^eslint-suppressions\.json$/,
@@ -180,9 +193,13 @@ function triage(base: string, limit: number): TriageResult {
   let testLines = 0;
   let docLines = 0;
   let excludedLines = 0;
+  const migrations: string[] = [];
 
   for (const entry of entries) {
     const lines = entry.added + entry.deleted;
+    if (MIGRATION_PATHS.some((pattern) => pattern.test(entry.path))) {
+      migrations.push(entry.path);
+    }
     if (TEST_PATHS.some((pattern) => pattern.test(entry.path))) {
       testLines += lines;
     } else if (EXCLUDED_PATHS.some((pattern) => pattern.test(entry.path))) {
@@ -204,6 +221,8 @@ function triage(base: string, limit: number): TriageResult {
     testLines,
     docLines,
     excludedLines,
+    migrations,
+    migrationLabel: MIGRATION_LABEL,
     changedFiles: entries.length,
     bucket,
     label: labelFor(bucket, limit),
@@ -245,6 +264,9 @@ function main(): void {
     console.log(
       `  excluded: ${result.testLines} test, ${result.docLines} doc, ${result.excludedLines} generated/vendored line(s)`,
     );
+    if (result.migrations.length > 0) {
+      console.log(`  ${result.migrationLabel.name}: ${result.migrations.join(', ')}`);
+    }
   }
 
   if (enforce && result.overLimit) {

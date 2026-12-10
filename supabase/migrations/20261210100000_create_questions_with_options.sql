@@ -32,10 +32,7 @@ BEGIN
     v_ids := v_ids || public.create_question_with_options(
       v_item->'question',
       v_item->'options',
-      COALESCE(
-        ARRAY(SELECT jsonb_array_elements_text(v_item->'topic_ids')::uuid),
-        ARRAY[]::uuid[]
-      )
+      ARRAY(SELECT jsonb_array_elements_text(v_item->'topic_ids')::uuid)
     );
   END LOOP;
 

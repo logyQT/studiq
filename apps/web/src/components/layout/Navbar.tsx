@@ -255,7 +255,7 @@ export function Navbar() {
                   <button
                     type="button"
                     aria-label={t('user_menu')}
-                    className="rounded-full transition hover:scale-105 active:scale-95"
+                    className="rounded-full transition-opacity hover:opacity-90 active:opacity-80"
                   >
                     <UserAvatar name={userName} email={user.email} size={36} />
                   </button>

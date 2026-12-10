@@ -44,7 +44,7 @@ export interface QuestionBatchResult {
   skipped: Array<{ id: string; reason: QuestionBatchSkipReason }>;
 }
 
-/** A copy also names the new items, in the order of `done`. */
+/** A copy also names the new items: `created[i]` is the copy of `done[i]`. */
 export interface QuestionBatchCopyResult extends QuestionBatchResult {
   created: string[];
 }

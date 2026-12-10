@@ -1,5 +1,6 @@
 import type { RequestContext } from '@studiq/authz';
 import { accessibleFilter, Permission } from '@studiq/server/lib/authz';
+import { idChunks } from '@studiq/server/lib/id-chunks';
 import { applyAccessFilter } from '@studiq/server/lib/query-list';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
@@ -25,15 +26,15 @@ export async function readableTopicIds(
   const filter = await accessibleFilter(ctx, Permission.TOPIC_READ, 'topic');
   if (isImpossibleFilter(filter)) return success(readable);
 
-  const { data, error } = await applyAccessFilter(
-    supabase
-      .from('topics')
-      .select('id')
-      .in('id', [...topicIds]),
-    filter,
-  );
-  if (error) return toDbFailure(error);
-  for (const topic of dbRows(data)) readable.add(topic.id);
+  // The ids travel in the request URL: a long list goes in chunks, not one `id=in.(…)`.
+  for (const chunk of idChunks([...topicIds])) {
+    const { data, error } = await applyAccessFilter(
+      supabase.from('topics').select('id').in('id', chunk),
+      filter,
+    );
+    if (error) return toDbFailure(error);
+    for (const topic of dbRows(data)) readable.add(topic.id);
+  }
   return success(readable);
 }
 

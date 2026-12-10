@@ -80,7 +80,12 @@ export function GroupPerformanceCard({
                   <XAxis dataKey="groupName" tickLine={false} axisLine={false} tickMargin={8} />
                   <YAxis domain={[0, 100]} tickLine={false} axisLine={false} width={44} unit="%" />
                   <Tooltip content={<ChartTooltipContent />} />
-                  <Bar dataKey="avgScore" fill="var(--color-avgScore)" radius={[6, 6, 0, 0]} />
+                  <Bar
+                    dataKey="avgScore"
+                    fill="var(--color-avgScore)"
+                    radius={[6, 6, 0, 0]}
+                    isAnimationActive={false}
+                  />
                 </BarChart>
               </ChartContainer>
             ) : (

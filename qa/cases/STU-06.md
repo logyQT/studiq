@@ -21,6 +21,7 @@ Rozpoczęta sesja nauki.
 
 - Spacja odwraca fiszkę (przód ⇄ tył).
 - 1 = Nie pamiętam, 2 = Trudne, 3 = Dobrze, 4 = Łatwe; klawisze oceniają tylko po odsłonięciu odpowiedzi.
+- Z lub Ctrl/Cmd+Z cofa ostatnią ocenę, dopóki karta jest w kolejce.
 - Widoczny toast „Skróty: Spacja – odkryj, 1-4 – ocena” lub panel skrótów.
 
 ## QA tenant fixture (reconciled)
@@ -43,7 +44,7 @@ own tenant and never the legacy account.
 - Prerequisite „Rozpoczęta sesja nauki”: the spec opens `/app/study` („Ucz się”) and starts the
   new-card session from there, exactly as a student would.
 - Shortcuts panel: the session renders a panel (keyboard icon at the bottom, toggled with
-  Alt+K) listing Space and 1–4 with their actions. The `shortcut_toast` string exists in the
+  Alt+K) listing Space, 1–4 and z with their actions. The `shortcut_toast` string exists in the
   message catalogs but is not rendered anywhere, so the case's „toast … lub panel skrótów”
   branch is satisfied by the panel; no missing-toast defect is recorded.
 - Rating labels: cards in the `learning` review state render the longer variants

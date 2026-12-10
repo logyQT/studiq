@@ -18,6 +18,8 @@ export type SetupPendingAction = 'create' | 'join';
 export interface SetupStateInput {
   /** `app_metadata.account_type`; `null` or absent means the account is untyped. */
   accountType: AccountType | null | undefined;
+  /** `useAuth().isLoading` — `/auth/me` has no answer yet, so the claim is unknown. */
+  isAuthPending?: boolean;
   /** Memberships `/me/orgs` reported. Read only after the list settles. */
   orgsCount: number;
   /** React Query `isPending` — the `['orgs']` query has no answer yet. */
@@ -102,16 +104,20 @@ function actionsFor(persona: AccountType): SetupAction[] {
  * `setupCompletedAt` answers `done` even with no membership: completion is a
  * first-run fact, not a count of organizations.
  *
- * A student who skips is not `done` and a repeat visit offers the action again.
- * That behaviour holds only while slice 4 does not write `setup_completed_at` on
- * a skip: ADR-0016 §4.1 says a skip persists no completion, while §4.4/§4.6 say
- * a deliberate skip counts as completion. Slice 4 must settle which wins.
+ * A deliberate student skip counts as completion: slice 4 writes
+ * `setup_completed_at` in the same finalize packet, so a repeat visit answers
+ * `done` and the bar does not reappear (ADR-0016 §4.6).
  */
 export function resolveSetupState(input: SetupStateInput): SetupState {
   const meta: SetupStateMeta = {
     origin: input.origin,
     setupCompletedAt: input.setupCompletedAt,
   };
+
+  // The claim is unknown until `/auth/me` answers. Painting the type step in
+  // that window shows a typed account the first-run cards and lets a click
+  // outrank the real claim, so the shell waits instead.
+  if (input.isAuthPending) return { ...meta, step: 'loading' };
 
   if (input.accountType == null) {
     if (input.intent === 'join' && hasToken(input.token)) {
@@ -180,4 +186,36 @@ export function resolveSetupProgress(state: SetupState): SetupProgress | null {
 
   const completed = state.step === 'type' ? 1 : state.step === 'action' ? 2 : SETUP_PROGRESS_TOTAL;
   return { completed, total: SETUP_PROGRESS_TOTAL };
+}
+
+/**
+ * The destination the Done screen navigates to. The finalize response is
+ * authoritative for a run that just finished; the resolver's persona map is the
+ * fallback for a returning visit, which has no response to read.
+ */
+export function resolveDoneDestination(
+  responseDestination: SetupDestination | null,
+  state: SetupState,
+): SetupDestination | null {
+  if (state.step !== 'done') return null;
+  return responseDestination ?? state.destination;
+}
+
+/**
+ * `setup.started` belongs to the first `/setup` render of a gated first run
+ * (ADR-0016 §4.11). The state read must have settled, otherwise a returning or
+ * completed account fires it during the loading window.
+ */
+export function shouldEmitSetupStarted(input: {
+  authResolved: boolean;
+  stateResolved: boolean;
+  origin: SetupOrigin;
+  setupCompletedAt: string | null;
+}): boolean {
+  return (
+    input.authResolved &&
+    input.stateResolved &&
+    input.origin === 'first-run' &&
+    input.setupCompletedAt === null
+  );
 }
