@@ -34,7 +34,9 @@ the click-through to QA; do not run the full QA suite yourself.
 5. Treat as blocking: a red check, a new route without `withAuth`, a public route
    missing from `PUBLIC_API`, a missing org check, a duplicate or non-monotonic
    migration timestamp, a behaviour change with no meaningful test, a stale cache,
-   a one-locale i18n key, a security regression, a secret, an unrelated file.
+   a one-locale i18n key, a security regression, a secret, an unrelated file, and
+   a body that ships the whole issue without `Closes #<n>` or `Fixes #<n>` (a
+   slice writes `Refs #<n>` and names what stays open).
 
 Run only what the change needs, and say "CI already ran it at this head" instead
 of duplicating a green job:

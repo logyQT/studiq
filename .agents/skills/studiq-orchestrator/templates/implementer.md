@@ -68,6 +68,11 @@ Never use `--no-verify`, `test.skip`, `test.fixme`, or an expected-failure wrapp
 - Push the branch.
 - Open the PR with `scripts/pr` or `gh pr create`. Body: the problem, the fix,
   the evidence table (gate, command, result), the mutation table, residuals.
+- **A PR that ships the whole issue must close it.** Put `Closes #<n>` (or
+  `Fixes #<n>`) on its own line in the body, so GitHub closes the issue on
+  merge. A slice, a partial or a follow-up writes `Refs #<n>` instead and names
+  what stays open. Without the keyword the issue stays open after the merge, and
+  the next reader spends a day re-verifying work that already shipped.
 - Do **not** merge. Do not approve.
 
 Write `{{ARTIFACTS}}/impl-r{{N}}.md` and `.json` before you finish:

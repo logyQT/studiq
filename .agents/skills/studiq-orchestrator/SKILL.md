@@ -270,7 +270,10 @@ queue"); otherwise stop at `READY` and the author merges.
 
 ### 3.5 Merge
 
-Only in merge mode, only when all gates are green:
+Only in merge mode, only when all gates are green. Read the body first: a PR that
+ships the whole issue names `Closes #<n>` or `Fixes #<n>`; a slice names
+`Refs #<n>` and says what stays open. The merge is what closes the issue — a
+missing keyword leaves it open, and the next reader re-verifies shipped work.
 
 ```bash
 bun run stack:check -- <pr>        # a stack: bottom first
