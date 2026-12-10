@@ -168,8 +168,8 @@ function Sidebar({
 
   // A tap on the item of the page you are already on changes no pathname, so the
   // effect above leaves the sheet in place and the tap reads as broken. A tap on
-  // a link closes the sheet too. A tap on a control that is not a link (the org,
-  // area and user menus) keeps it open.
+  // a link closes the sheet too, including the area rows, which are links. A tap
+  // on a control that is not a link (the user menu) keeps it open.
   const closeOnLinkTap = (event: React.MouseEvent<HTMLDivElement>) => {
     if (!openMobile) return;
     const target = event.target;
