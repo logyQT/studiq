@@ -247,3 +247,98 @@ describe('proxy — the navigation path costs no auth round trip', () => {
     expect(updateSession).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('decideSession — a cookie it cannot fully trust refreshes', () => {
+  it('does not trust a user whose id is not a string', async () => {
+    const cookie = `sb-test-auth-token=${cookieValue(NOW + 3_600_000, {
+      id: 7,
+      app_metadata: { account_type: 'student' },
+    })}`;
+
+    const decision = await decideSession(makeRequest('/app', { browserFetch: true, cookie }), NOW);
+
+    expect(decision.mode).toBe('refresh');
+  });
+
+  it('refreshes when the expiry is not a number', async () => {
+    const cookie = `sb-test-auth-token=base64-${stringToBase64URL(
+      JSON.stringify({ expires_at: 'soon', user: SESSION_USER }),
+    )}`;
+
+    const decision = await decideSession(makeRequest('/app', { browserFetch: true, cookie }), NOW);
+
+    expect(decision.mode).toBe('refresh');
+  });
+
+  it('refreshes exactly at the margin and trusts one millisecond past it', async () => {
+    const atMargin = await decideSession(
+      makeRequest('/app', {
+        browserFetch: true,
+        cookie: authCookie(NOW + SESSION_REFRESH_MARGIN_MS),
+      }),
+      NOW,
+    );
+    const pastMargin = await decideSession(
+      makeRequest('/app', {
+        browserFetch: true,
+        cookie: authCookie(NOW + SESSION_REFRESH_MARGIN_MS + 2_000),
+      }),
+      NOW,
+    );
+
+    expect(atMargin.mode, 'the boundary itself refreshes').toBe('refresh');
+    expect(pastMargin.mode, 'just past the boundary is trusted').toBe('local');
+  });
+
+  it('refreshes when a user is present but the expiry is missing', async () => {
+    const cookie = `sb-test-auth-token=base64-${stringToBase64URL(
+      JSON.stringify({ user: SESSION_USER }),
+    )}`;
+
+    const decision = await decideSession(makeRequest('/app', { browserFetch: true, cookie }), NOW);
+
+    expect(decision.mode).toBe('refresh');
+  });
+
+  it('reads a plain JSON cookie without the base64 prefix', async () => {
+    const cookie = `sb-test-auth-token=${JSON.stringify({
+      expires_at: Math.floor((NOW + 3_600_000) / 1000),
+      user: SESSION_USER,
+    })}`;
+
+    const decision = await decideSession(makeRequest('/app', { browserFetch: true, cookie }), NOW);
+
+    expect(decision.mode).toBe('local');
+    expect(decision.user?.id).toBe('user-1');
+  });
+});
+
+describe('decideSession — a cookie that cannot be a session is anonymous', () => {
+  it('treats an empty cookie value as no session', async () => {
+    const decision = await decideSession(
+      makeRequest('/app', { browserFetch: true, cookie: 'sb-test-auth-token=' }),
+      NOW,
+    );
+
+    expect(decision.mode).toBe('local');
+    expect(decision.user).toBeNull();
+  });
+
+  it('treats a decoded non-object as no session', async () => {
+    const cookie = `sb-test-auth-token=base64-${stringToBase64URL('5')}`;
+
+    const decision = await decideSession(makeRequest('/app', { browserFetch: true, cookie }), NOW);
+
+    expect(decision.mode).toBe('local');
+    expect(decision.user).toBeNull();
+  });
+
+  it('treats a decoded null as no session', async () => {
+    const cookie = `sb-test-auth-token=base64-${stringToBase64URL('null')}`;
+
+    const decision = await decideSession(makeRequest('/app', { browserFetch: true, cookie }), NOW);
+
+    expect(decision.mode).toBe('local');
+    expect(decision.user).toBeNull();
+  });
+});

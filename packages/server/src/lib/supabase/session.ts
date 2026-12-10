@@ -109,37 +109,49 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+/**
+ * Decode the stored session. `null` means the cookie cannot be a session at all —
+ * absent, empty, or carrying a value that is not an object — and the caller
+ * treats that as anonymous. A value that decodes to an object but carries no
+ * usable expiry or user answers `{ expiresAt: null, user: null }`, which the
+ * caller turns into an authoritative refresh.
+ */
 async function readStoredSession(request: NextRequest): Promise<StoredSession | null> {
   const key = authCookieKey(request);
   if (!key) return null;
 
   const combined = await combineChunks(key, (name) => request.cookies.get(name)?.value ?? null);
-  if (!combined) return null;
+  // `=== null` rather than `!combined`: an empty value is a cookie that exists and
+  // is not a session, which is a different answer from no value at all.
+  if (combined === null) return null;
 
+  let payload: unknown;
   try {
     const json = combined.startsWith(BASE64_COOKIE_PREFIX)
       ? stringFromBase64URL(combined.slice(BASE64_COOKIE_PREFIX.length))
       : combined;
-    const payload: unknown = JSON.parse(json);
-    if (!isRecord(payload)) return { expiresAt: null, user: null };
-
-    const expiresAt = typeof payload.expires_at === 'number' ? payload.expires_at * 1000 : null;
-    const storedUser = isRecord(payload.user) ? payload.user : null;
-    const user: SessionUser | null =
-      storedUser && typeof storedUser.id === 'string'
-        ? {
-            id: storedUser.id,
-            app_metadata: isRecord(storedUser.app_metadata)
-              ? { account_type: storedUser.app_metadata.account_type }
-              : {},
-          }
-        : null;
-    return { expiresAt, user };
+    payload = JSON.parse(json);
   } catch {
     // A partial chunk write or an older cookie shape: let the authoritative read
     // decide instead of guessing that the user is signed out.
     return { expiresAt: null, user: null };
   }
+
+  if (!isRecord(payload)) return null;
+
+  const expiresAt = typeof payload.expires_at === 'number' ? payload.expires_at * 1000 : null;
+  const storedUser = isRecord(payload.user) ? payload.user : null;
+  const user: SessionUser | null =
+    storedUser && typeof storedUser.id === 'string'
+      ? {
+          id: storedUser.id,
+          app_metadata: isRecord(storedUser.app_metadata)
+            ? { account_type: storedUser.app_metadata.account_type }
+            : {},
+        }
+      : null;
+
+  return { expiresAt, user };
 }
 
 /**
