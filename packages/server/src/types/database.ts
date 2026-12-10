@@ -2269,6 +2269,51 @@ export type Database = {
           },
         ];
       };
+      setup_finalizations: {
+        Row: {
+          account_type: string;
+          action: string;
+          created_at: string;
+          destination: string;
+          idempotency_key: string;
+          organization_id: string | null;
+          status: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          account_type: string;
+          action: string;
+          created_at?: string;
+          destination: string;
+          idempotency_key: string;
+          organization_id?: string | null;
+          status?: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          account_type?: string;
+          action?: string;
+          created_at?: string;
+          destination?: string;
+          idempotency_key?: string;
+          organization_id?: string | null;
+          status?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'setup_finalizations_organization_id_fkey';
+            columns: ['organization_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       stripe_prices: {
         Row: {
           active: boolean;
@@ -2939,6 +2984,10 @@ export type Database = {
         Returns: string;
       };
       assign_plan_to_org: { Args: { p_org_id: string; p_plan_key: string }; Returns: undefined };
+      attempt_awaits_grade: {
+        Args: { p_assignment_id: string; p_attempt_id: string; p_organization_id: string };
+        Returns: boolean;
+      };
       bulk_create_flashcards: {
         Args: {
           p_cards: Json;
@@ -3125,6 +3174,20 @@ export type Database = {
         };
         Returns: Json;
       };
+      get_review_forecast: {
+        Args: {
+          p_created_by?: string;
+          p_days: number;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_user_id: string;
+        };
+        Returns: {
+          day: string;
+          due: number;
+          overdue: number;
+        }[];
+      };
       get_student_insights: { Args: { p_days?: number; p_user_id: string }; Returns: Json };
       get_teacher_activity_feed: {
         Args: { p_limit?: number; p_organization_id: string; p_user_id: string };
@@ -3135,7 +3198,12 @@ export type Database = {
         Returns: Json;
       };
       get_teacher_problematic_questions: {
-        Args: { p_bank_id?: string; p_organization_id?: string; p_user_id: string };
+        Args: {
+          p_bank_id?: string;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_user_id: string;
+        };
         Returns: Json;
       };
       get_teacher_stats: {
@@ -3199,12 +3267,20 @@ export type Database = {
         Args: { p_flashcard_ids: string[]; p_topic_ids: string[] };
         Returns: undefined;
       };
+      replace_group_members: {
+        Args: { p_group_id: string; p_members: Json };
+        Returns: undefined;
+      };
       replace_question_options: {
         Args: { p_options: Json; p_question_id: string };
         Returns: undefined;
       };
       replace_question_topics: {
         Args: { p_question_ids: string[]; p_topic_ids: string[] };
+        Returns: undefined;
+      };
+      replace_quiz_questions: {
+        Args: { p_questions: Json; p_quiz_id: string };
         Returns: undefined;
       };
       reserve_ai_budget: {
@@ -3284,6 +3360,21 @@ export type Database = {
         Args: Record<PropertyKey, never>;
         Returns: {
           user_id: string;
+        }[];
+      };
+      search_decks: {
+        Args: {
+          p_organization_id?: string;
+          p_user_id?: string;
+          result_limit?: number;
+          search_query: string;
+        };
+        Returns: {
+          card_count: number;
+          id: string;
+          name: string;
+          rank: number;
+          shared: boolean;
         }[];
       };
       search_flashcards: {

@@ -111,7 +111,7 @@ describe('OrganizationService', () => {
           ]),
         )
         .mockReturnValueOnce(chain(null, { code: '23505', message: 'duplicate key' }))
-        .mockReturnValueOnce(chain({ id: 'group-1' }));
+        .mockReturnValueOnce(chain(null));
 
       const result = await service.createAndJoin(ctx, { name: 'Test Org' });
 
@@ -121,10 +121,11 @@ describe('OrganizationService', () => {
       }
     });
 
-    it('returns error when group creation fails in create()', async () => {
+    it('removes the organization when group creation fails in create()', async () => {
       mock.from
         .mockReturnValueOnce(chain({ id: 'org-1' }))
-        .mockReturnValueOnce(chain(null, { code: '23502', message: 'not null violation' }));
+        .mockReturnValueOnce(chain(null, { code: '23502', message: 'not null violation' }))
+        .mockReturnValueOnce(chain(null));
 
       const result = await service.createAndJoin(ctx, { name: 'Test Org' });
 
@@ -132,6 +133,7 @@ describe('OrganizationService', () => {
       if (!result.success) {
         expect(result.error).toBe('BAD_REQUEST');
       }
+      expect(mock.from).toHaveBeenNthCalledWith(3, 'organizations');
     });
   });
 

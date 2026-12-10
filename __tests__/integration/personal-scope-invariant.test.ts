@@ -53,6 +53,7 @@ import {
 import { GET as listTopics, POST as createTopic } from '@/app/(backend)/api/v1/topics/route';
 import { GET as search } from '@/app/(backend)/api/v1/search/route';
 import { POST as generateQuiz } from '@/app/(backend)/api/v1/quiz/new/route';
+import { POST as practiceReset } from '@/app/(backend)/api/v1/flashcards/practice/reset/route';
 import { GET as practiceCardsStats } from '@/app/(backend)/api/v1/flashcards/practice/cards-stats/route';
 import { GET as practiceDueBreakdown } from '@/app/(backend)/api/v1/flashcards/practice/due/breakdown/route';
 import { GET as practiceDueCount } from '@/app/(backend)/api/v1/flashcards/practice/due/count/route';
@@ -65,6 +66,7 @@ import { GET as cardPracticeStats } from '@/app/(backend)/api/v1/flashcards/[id]
 import { POST as logCardPractice } from '@/app/(backend)/api/v1/flashcards/[id]/practice/route';
 import { POST as batchFlashcardAction } from '@/app/(backend)/api/v1/flashcards/batch/[action]/route';
 import { GET as getStudentStats } from '@/app/(backend)/api/v1/stats/student/route';
+import { GET as getTeacherStats } from '@/app/(backend)/api/v1/stats/teacher/route';
 
 /**
  * #1711 — the personal-scope invariant, discovered surface by surface.
@@ -110,6 +112,14 @@ interface StudentStatsCounts {
   totalFlashcards: number;
   totalQuestionsCreated: number;
   dueToday: number;
+}
+
+/** `GET /stats/teacher` fields the personal-scope case reads. */
+interface TeacherStatsAnswer {
+  totalQuestions: number;
+  totalFlashcards: number;
+  bySubject: Array<{ subjectId: string; subjectName: string | null; questionCount: number }>;
+  subject: { problematicQuestions: Array<{ id: string }> };
 }
 
 type DetailHandler = (
@@ -194,6 +204,17 @@ function sendBatchPractice(flashcardId: string): Promise<Observed> {
   });
 }
 
+/** `POST /api/v1/flashcards/practice/reset`: the number of schedule rows it removed. */
+async function resetDeck(deckId: string): Promise<number> {
+  const observed = await call(practiceReset, `${BASE_URL}/api/v1/flashcards/practice/reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ deckId }),
+  });
+  expect(observed.status, 'practice reset status').toBe(200);
+  return asJson<Envelope<{ reset: number }>>(JSON.parse(observed.body)).data.reset;
+}
+
 /**
  * Both sides of the invariant for one response body. UUIDs do not collide, so a
  * substring search over the serialised answer is the exact question "does this
@@ -230,6 +251,7 @@ const INVENTORY_ROUTES = new Set([
   'flashcards/practice/due/count',
   'flashcards/practice/new',
   'flashcards/practice/prepare',
+  'flashcards/practice/reset',
   'flashcards/practice/review',
   'flashcards/practice/settings',
   'flashcards/practice/stats',
@@ -244,6 +266,7 @@ const INVENTORY_ROUTES = new Set([
   'quiz/new',
   'stats/student',
   'stats/student/overview',
+  'stats/teacher',
   'topics',
   'topics/[id]',
 ]);
@@ -338,16 +361,16 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
     reason: 'attempt and session counts only; names no content row',
     issue: '#1711',
   },
+  'stats/forecast': {
+    reason: 'due counts per day only; review-forecast.test.ts pins the access filter',
+    issue: '#1325',
+  },
   'stats/student/insights': {
     // The counts are the caller's own answers and reviews, but the mastery block
     // names a topic and counts its cross-scope reviews. The topic link is #1777;
     // no card, deck or question row appears in this answer.
     reason: 'own attempt and review aggregates, plus per-topic names owned by #1777',
     issue: '#1777',
-  },
-  'stats/teacher': {
-    reason: 'teacher-only org aggregate',
-    issue: '#1711',
   },
   'stats/teacher/activity': {
     reason: 'teacher-only org aggregate',
@@ -971,6 +994,42 @@ describe('personal scope invariant (#1711)', () => {
     expectBothSides('student stats', observed.body, fixture.personal.deckId, fixture.org.deckId);
   });
 
+  it('personal scope — teacher stats — exclude+include', async () => {
+    const observed = await call(getTeacherStats, `${BASE_URL}/api/v1/stats/teacher`);
+    expect(observed.status, 'teacher stats status').toBe(200);
+    const stats = asJson<Envelope<TeacherStatsAnswer>>(JSON.parse(observed.body)).data;
+
+    // The personal answer is the caller's own NULL-org content (#1710): one
+    // personal question and two personal cards. The org rows are another scope.
+    expect
+      .soft(
+        stats.totalQuestions,
+        `teacher stats: questions must count only the personal question, got ${stats.totalQuestions}`,
+      )
+      .toBe(1);
+    expect
+      .soft(
+        stats.totalFlashcards,
+        `teacher stats: cards must count only the personal cards, got ${stats.totalFlashcards}`,
+      )
+      .toBe(2);
+
+    const subjectIds = stats.bySubject.map((row) => row.subjectId);
+    expect(subjectIds, 'teacher stats is missing the personal bank').toContain(
+      fixture.personal.bankId,
+    );
+    expect(subjectIds, 'teacher stats leaked the org bank').not.toContain(fixture.org.bankId);
+    expect(observed.body.includes(fixture.org.bankId), 'teacher stats leaked the org bank id').toBe(
+      false,
+    );
+    expect(
+      observed.body.includes(fixture.org.questionId),
+      'teacher stats leaked the org question id',
+    ).toBe(false);
+    // A personal scope has no organisation, so it has no roster and no problem list.
+    expect(stats.subject.problematicQuestions, 'teacher stats: personal problem list').toEqual([]);
+  });
+
   it('personal scope — practice settings — exclude+include', async () => {
     const observed = await call(
       practiceSettings,
@@ -1172,6 +1231,14 @@ describe('personal scope invariant (#1711)', () => {
       await practiceCount(fixture.org.cardId),
       'an unreadable id must write no practice row',
     ).toBe(orgBefore);
+  });
+
+  it('personal scope — practice reset — only personal progress — write', async () => {
+    expect(await resetDeck(fixture.org.deckId), 'the org deck is not in this scope').toBe(0);
+    expect(await resetDeck(fixture.personal.deckId), 'the personal deck resets').toBe(1);
+
+    // The later cases read this state.
+    await insertReviewState(fixture.personal.cardId, new Date(Date.now() - 60_000).toISOString());
   });
 
   // ── edit: create ────────────────────────────────────────────────────────

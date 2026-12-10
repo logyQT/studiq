@@ -74,7 +74,7 @@ export const DeckCard = memo(
 
     return (
       <Card
-        className={`group cursor-pointer flex flex-col h-full overflow-hidden transition-all duration-300 ease-out sm:hover:-translate-y-1 sm:hover:shadow-lg sm:hover:border-primary/40 ${
+        className={`group cursor-pointer flex flex-col h-full overflow-hidden transition-[box-shadow,border-color] sm:hover:shadow-lg sm:hover:border-primary/40 ${
           isSelected ? 'ring-2 ring-primary border-transparent' : ''
         } ${deck.suspended ? 'opacity-60 saturate-50' : ''} max-sm:py-0 min-w-0 p-0`}
         onClick={() => {

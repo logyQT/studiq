@@ -7,6 +7,7 @@ import {
   type PermissionScope,
 } from '@studiq/authz';
 import { resolveNeedsOnboarding } from '@/lib/onboarding';
+import type { AutoSelectStatus } from '@/lib/org-auto-select';
 
 export type DashboardArea = '/edu' | '/manage' | '/app';
 
@@ -59,6 +60,20 @@ function holdsAny(permissions: PermissionMap | undefined, keys: readonly Permiss
 }
 
 /**
+ * Whether the permission map holds an area's identity keys — `/manage` from the
+ * nine `org.*` keys, `/edu` from the three class-management keys, and `/app`
+ * for every caller.
+ *
+ * `resolveDashboardArea` reads this predicate, so the landing's answer and the
+ * resume gate's answer come from one key list instead of two copies.
+ */
+export function isAreaPermitted(area: DashboardArea, permissions?: PermissionMap): boolean {
+  if (area === '/manage') return holdsAny(permissions, MANAGER_AREA_KEYS);
+  if (area === '/edu') return holdsAny(permissions, EDUCATOR_AREA_KEYS);
+  return true;
+}
+
+/**
  * The dashboard area for a permission map — the one place the shell decides
  * which of `/manage`, `/edu` or `/app` is home (ADR-0015 §7.1, R40).
  *
@@ -69,8 +84,8 @@ function holdsAny(permissions: PermissionMap | undefined, keys: readonly Permiss
  * and since 6c it is correct for a caller without an org.
  */
 export function resolveDashboardArea(permissions?: PermissionMap): DashboardArea {
-  if (holdsAny(permissions, MANAGER_AREA_KEYS)) return '/manage';
-  if (holdsAny(permissions, EDUCATOR_AREA_KEYS)) return '/edu';
+  if (isAreaPermitted('/manage', permissions)) return '/manage';
+  if (isAreaPermitted('/edu', permissions)) return '/edu';
   return '/app';
 }
 
@@ -138,6 +153,8 @@ export interface AreaGateInput {
   orgsLoading: boolean;
   /** `/me/orgs` failed. */
   orgsError: boolean;
+  /** `['orgs']` has an answer on screen, cached data included. */
+  hasOrgsData: boolean;
   /** Memberships `/me/orgs` reported. */
   orgsCount: number;
   /** The org `/me/orgs` reports as active; `null` is no active org. */
@@ -155,6 +172,65 @@ export interface AreaGateInput {
     isError: boolean;
     data: { orgId: string | null; permissions: PermissionMap } | undefined;
   };
+}
+
+export interface ScopeSettleInput {
+  /** `['orgs']` has not resolved yet. */
+  orgsLoading: boolean;
+  /** `/me/orgs` failed. */
+  orgsError: boolean;
+  /**
+   * `['orgs']` has an answer on screen. React Query keeps the cached payload
+   * through a failed background refetch (`status: 'error'`, data present), so
+   * this tells that apart from a first read that never arrived.
+   */
+  hasOrgsData: boolean;
+  /** Memberships `/me/orgs` reported. */
+  orgsCount: number;
+  /** The org `/me/orgs` reports as active; `null` is no active org. */
+  activeOrgId: string | null;
+  /** The layer `/me/orgs` reports: `personal` is a chosen destination. */
+  activeScope: ActiveScope;
+  /** The first-org auto-selection ran and failed. */
+  autoSelectError: boolean;
+}
+
+/** Whether `/app` content may read: the active scope is known, or there is a retry. */
+export type ScopeSettleDecision =
+  { state: 'pending' } | { state: 'error'; source: 'orgs' | 'auto-select' } | { state: 'settled' };
+
+/**
+ * The one answer `/app` content waits for before it reads: is the active scope
+ * known?
+ *
+ * A read in the personal scope is legitimate — the server scopes `own` by the
+ * active org, so the personal layer is a real answer. Only the `unset` window
+ * with memberships waits: the auto-selection is about to change the server
+ * scope without navigating, and a read taken in that window keeps the personal
+ * rows under the org (#1710).
+ *
+ * Settled means one of: an org is active, the caller chose personal, or the
+ * caller has no memberships. `orgsCount === 0` settles as personal because the
+ * server keeps that caller `unset` forever by contract, and the same rule gates
+ * `shouldAutoSelectFirstOrg` below.
+ *
+ * An `unset` window never hangs. The switch either succeeds, or
+ * `autoSelectError` turns it into a retry card; the hook's one-shot latch has
+ * already fired, so only re-running the switch can leave that state.
+ *
+ * An error is only an error when nothing is on screen. `['orgs']` is stale after
+ * five minutes and refetches on focus, and a failed refetch keeps the cached
+ * payload while `status` turns `error`. That payload still names the scope, so
+ * the page stays settled — a transient refetch must not unmount a page whose
+ * data is valid (#1710, M1).
+ */
+export function scopeSettleState(input: ScopeSettleInput): ScopeSettleDecision {
+  if (input.orgsLoading) return { state: 'pending' };
+  if (input.orgsError && !input.hasOrgsData) return { state: 'error', source: 'orgs' };
+  if (input.activeScope === 'unset' && input.orgsCount > 0 && input.activeOrgId === null) {
+    return input.autoSelectError ? { state: 'error', source: 'auto-select' } : { state: 'pending' };
+  }
+  return { state: 'settled' };
 }
 
 /** Which failed read the gate's retry card offers to run again. */
@@ -188,12 +264,8 @@ export type AreaGateDecision =
  * fired, so a plain refetch would never try again.
  */
 export function areaGateState(input: AreaGateInput, area: '/manage' | '/edu'): AreaGateDecision {
-  if (input.orgsLoading) return { state: 'pending' };
-  if (input.orgsError) return { state: 'error', source: 'orgs' };
-
-  if (input.activeScope === 'unset' && input.orgsCount > 0 && input.activeOrgId === null) {
-    return input.autoSelectError ? { state: 'error', source: 'auto-select' } : { state: 'pending' };
-  }
+  const settle = scopeSettleState(input);
+  if (settle.state !== 'settled') return settle;
 
   const permissions = input.permissions;
   if (permissions.isError) return { state: 'error', source: 'permissions' };
@@ -222,6 +294,35 @@ export function shouldAutoSelectFirstOrg(input: {
     !input.orgsLoading &&
     !input.autoSelectError &&
     !input.attempted &&
+    input.orgsCount > 0 &&
+    input.activeOrgId === null
+  );
+}
+
+/**
+ * Whether a settled record must reopen because the server fell back to `unset`
+ * (#1849, M1).
+ *
+ * A successful switch sets the scope to `org` synchronously, so a settled record
+ * over a live `unset` scope with a membership left means the server no longer
+ * honours the earlier choice: the caller was removed from the active org while
+ * the tab was open, and the remaining membership must be selected again or the
+ * gate waits on a flight nothing will start.
+ *
+ * `unset` with no memberships is the onboarding/personal state, not a lost
+ * choice, and `org`/`personal` are answers the record still describes.
+ */
+export function shouldRearmSettledAutoSelect(input: {
+  activeScope: ActiveScope;
+  orgsCount: number;
+  activeOrgId: string | null;
+  orgsLoading: boolean;
+  record: AutoSelectStatus;
+}): boolean {
+  return (
+    input.record === 'settled' &&
+    input.activeScope === 'unset' &&
+    !input.orgsLoading &&
     input.orgsCount > 0 &&
     input.activeOrgId === null
   );

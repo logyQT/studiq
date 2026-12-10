@@ -193,47 +193,47 @@ export default function AppOverviewPage() {
           </CardHeader>
           <CardContent className="space-y-2 pb-6">
             <Link href="/app/study" className="group block">
-              <div className="flex items-center gap-4 p-4 rounded-xl bg-violet-500/5 hover:bg-violet-500/10 border border-violet-500/10 hover:border-violet-500/25 transition-all duration-200 cursor-pointer">
-                <div className="rounded-xl bg-violet-500/15 p-3 shrink-0 group-hover:scale-110 transition-transform duration-200">
+              <div className="flex items-center gap-4 p-4 rounded-xl bg-violet-500/5 hover:bg-violet-500/10 border border-violet-500/10 hover:border-violet-500/25 transition-colors cursor-pointer">
+                <div className="rounded-xl bg-violet-500/15 p-3 shrink-0">
                   <RotateCcw className="h-5 w-5 text-violet-600 dark:text-violet-400" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-sm text-foreground">{t('continue_reviewing')}</p>
                   <p className="text-xs text-muted-foreground mt-0.5">{t('review_due_desc')}</p>
                 </div>
-                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-violet-500 group-hover:translate-x-1 transition-all duration-200 shrink-0" />
+                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-violet-500 transition-colors shrink-0" />
               </div>
             </Link>
 
             <Link href="/app/quiz" className="group block">
-              <div className="flex items-center gap-4 p-4 rounded-xl bg-blue-500/5 hover:bg-blue-500/10 border border-blue-500/10 hover:border-blue-500/25 transition-all duration-200 cursor-pointer">
-                <div className="rounded-xl bg-blue-500/15 p-3 shrink-0 group-hover:scale-110 transition-transform duration-200">
+              <div className="flex items-center gap-4 p-4 rounded-xl bg-blue-500/5 hover:bg-blue-500/10 border border-blue-500/10 hover:border-blue-500/25 transition-colors cursor-pointer">
+                <div className="rounded-xl bg-blue-500/15 p-3 shrink-0">
                   <BookOpen className="h-5 w-5 text-blue-600 dark:text-blue-400" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-sm text-foreground">{t('take_quiz')}</p>
                   <p className="text-xs text-muted-foreground mt-0.5">{t('take_quiz_desc')}</p>
                 </div>
-                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-blue-500 group-hover:translate-x-1 transition-all duration-200 shrink-0" />
+                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-blue-500 transition-colors shrink-0" />
               </div>
             </Link>
 
             <Link href="/app/flashcards" className="group block">
-              <div className="flex items-center gap-4 p-4 rounded-xl bg-emerald-500/5 hover:bg-emerald-500/10 border border-emerald-500/10 hover:border-emerald-500/25 transition-all duration-200 cursor-pointer">
-                <div className="rounded-xl bg-emerald-500/15 p-3 shrink-0 group-hover:scale-110 transition-transform duration-200">
+              <div className="flex items-center gap-4 p-4 rounded-xl bg-emerald-500/5 hover:bg-emerald-500/10 border border-emerald-500/10 hover:border-emerald-500/25 transition-colors cursor-pointer">
+                <div className="rounded-xl bg-emerald-500/15 p-3 shrink-0">
                   <Layers className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-sm text-foreground">{t('manage_decks')}</p>
                   <p className="text-xs text-muted-foreground mt-0.5">{t('manage_decks_desc')}</p>
                 </div>
-                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-emerald-500 group-hover:translate-x-1 transition-all duration-200 shrink-0" />
+                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-emerald-500 transition-colors shrink-0" />
               </div>
             </Link>
 
             <Link href="/app/flashcards" className="group block">
-              <div className="flex items-center gap-4 p-4 rounded-xl bg-amber-500/5 hover:bg-amber-500/10 border border-amber-500/10 hover:border-amber-500/25 transition-all duration-200 cursor-pointer">
-                <div className="rounded-xl bg-amber-500/15 p-3 shrink-0 group-hover:scale-110 transition-transform duration-200">
+              <div className="flex items-center gap-4 p-4 rounded-xl bg-amber-500/5 hover:bg-amber-500/10 border border-amber-500/10 hover:border-amber-500/25 transition-colors cursor-pointer">
+                <div className="rounded-xl bg-amber-500/15 p-3 shrink-0">
                   <FileText className="h-5 w-5 text-amber-600 dark:text-amber-400" />
                 </div>
                 <div className="flex-1 min-w-0">
@@ -242,7 +242,7 @@ export default function AppOverviewPage() {
                     {t('manage_flashcards_desc')}
                   </p>
                 </div>
-                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-amber-500 group-hover:translate-x-1 transition-all duration-200 shrink-0" />
+                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-amber-500 transition-colors shrink-0" />
               </div>
             </Link>
           </CardContent>

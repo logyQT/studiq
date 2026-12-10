@@ -1142,7 +1142,10 @@ describe(`Stats Integration`, () => {
       expect(body.data.subject.problematicQuestions).toEqual([]);
     });
 
-    it('stays tenant-scoped without an active organization', async () => {
+    // #1710: a NULL organization is the personal scope, not "every org of the
+    // caller". This teacher's content all belongs to the org, so the personal
+    // answer is empty and names no org question.
+    it('answers the personal scope without an active organization', async () => {
       mockUser(pqTeacher.user);
 
       const req = createNextRequest('http://localhost/api/v1/stats/teacher');
@@ -1150,8 +1153,9 @@ describe(`Stats Integration`, () => {
       const body = await json<TeacherStatsBody>(response);
 
       expect(response.status).toBe(200);
-      const reported = body.data.subject.problematicQuestions.find((q) => q.id === problematicId);
-      expect(reported?.totalAnswers).toBe(5);
+      expect(body.data.totalQuestions).toBe(0);
+      expect(body.data.bySubject).toEqual([]);
+      expect(body.data.subject.problematicQuestions).toEqual([]);
     });
   });
 });

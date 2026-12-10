@@ -43,6 +43,7 @@ function createMockQuestionService() {
     exposureLedger: vi.fn(),
     studyReveal: vi.fn(),
     duplicate: vi.fn(),
+    usage: vi.fn(),
   });
 }
 
@@ -466,6 +467,30 @@ describe('QuestionController', () => {
       const response = await controller.studyReveal('q-1', {}, mockCtx);
 
       expect(response).toEqual({ success: false, statusCode: 404, error: 'NOT_FOUND' });
+    });
+  });
+
+  describe('usage (#1323)', () => {
+    it('answers 422 for a path id that is not a uuid, before any read', async () => {
+      const response = await controller.usage('not-a-uuid', mockCtx);
+
+      expect(response).toMatchObject({
+        success: false,
+        statusCode: 422,
+        error: 'UNPROCESSABLE_ENTITY',
+      });
+      expect(mockService.usage).not.toHaveBeenCalled();
+    });
+
+    it('reads the usage of a valid id and answers it', async () => {
+      const id = crypto.randomUUID();
+      const usage = { quizzes: [], assignments: [] };
+      mockService.usage.mockResolvedValueOnce(success({ [id]: usage }));
+
+      const response = await controller.usage(id, mockCtx);
+
+      expect(response).toEqual({ success: true, statusCode: 200, data: usage });
+      expect(mockService.usage).toHaveBeenCalledWith([id], mockCtx);
     });
   });
 });

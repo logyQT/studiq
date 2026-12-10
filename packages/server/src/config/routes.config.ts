@@ -42,10 +42,23 @@ export const routeRules: RouteRule[] = [
     requireAuth: true,
     allowedAccountTypes: [AccountType.MANAGER],
   },
+  // Slice 4 widens `/setup` to `requireAuth` only, because an untyped account
+  // must reach it. The old subroutes keep their persona gate until slice 8
+  // deletes them; each is declared before the `/setup` rule so it is tested
+  // first.
+  {
+    matcher: /^\/setup\/join\/?$/,
+    requireAuth: true,
+    allowedAccountTypes: [AccountType.EDUCATOR],
+  },
+  {
+    matcher: /^\/setup\/classroom\/?$/,
+    requireAuth: true,
+    allowedAccountTypes: [AccountType.EDUCATOR],
+  },
   {
     matcher: /^\/setup(\/.*)?$/,
     requireAuth: true,
-    allowedAccountTypes: [AccountType.EDUCATOR],
   },
 
   // The post-checkout landing page calls authenticated billing endpoints and

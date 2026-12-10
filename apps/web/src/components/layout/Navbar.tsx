@@ -201,7 +201,10 @@ export function Navbar() {
       ];
 
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-input bg-background lg:border-border">
+    <header
+      data-top-bar="marketing"
+      className="sticky top-0 z-50 w-full border-b border-input bg-background lg:border-border"
+    >
       {/* The bottom rule is the burger panel's top edge (`PANEL_SHEET` hangs from
           `--header-height` under this header), so it stays `--input` for exactly as long
           as the panel can attach — the burger is `lg:hidden`. Past `lg` no panel
@@ -252,7 +255,7 @@ export function Navbar() {
                   <button
                     type="button"
                     aria-label={t('user_menu')}
-                    className="rounded-full transition hover:scale-105 active:scale-95"
+                    className="rounded-full transition-opacity hover:opacity-90 active:opacity-80"
                   >
                     <UserAvatar name={userName} email={user.email} size={36} />
                   </button>
