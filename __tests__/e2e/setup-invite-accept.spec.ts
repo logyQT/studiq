@@ -9,7 +9,11 @@ import { buildAccount, createSeedDb, seedTenantGraph, tenantId } from '#test/hel
  *
  * The operator pressed „Dołącz” on an educator invitation and the shell re-rendered
  * the join step; the token was spent meanwhile, so the retry could not finish the
- * flow. The API was proven, the UI never was: these five cases are the gap.
+ * flow. The API was proven, the UI never was: the cases below are the gap. They
+ * also cover the clickable path (a card picked on the type step, then a code
+ * pasted), the persona the invitation names winning over that pick, the class
+ * refusal leaving the token unspent, and the step between Confirm and Done never
+ * painting again.
  *
  * Every case seeds its own org, accounts and invitation. The invitation itself is
  * always created through the product API (`/organization/invites/bulk` or
