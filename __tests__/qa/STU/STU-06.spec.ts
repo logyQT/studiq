@@ -305,7 +305,7 @@ test.describe('@case:STU-06 @area:STU @prio:P2 study session keyboard shortcuts'
     await page.keyboard.press('Alt+k');
     const panel = page.locator('[data-slot="hover-card-content"]');
     await expect(panel).toBeVisible();
-    await expect(panel.locator('kbd')).toHaveText(['Space', 'p', '1', '2', '3', '4']);
+    await expect(panel.locator('kbd')).toHaveText(['Space', 'p', '1', '2', '3', '4', 'z']);
     await expect(panel.getByText(COPY.flipAction, { exact: true })).toBeVisible();
     for (const rating of RATINGS) {
       await expect(

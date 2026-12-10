@@ -1217,13 +1217,15 @@ export class TeacherAssignmentService {
     let query = supabase.from('questions').select('id');
 
     // Pool = the active org's questions ∪ my own. Without an active org there is no tenant half,
-    // and interpolating null yields `organization_id.eq.null` → 22P02 → 500 (#148). Personal
-    // teacher assignments (organization_id NULL) are a supported scope, so the caller's own
-    // questions remain a valid source.
+    // and interpolating null yields `organization_id.eq.null` → 22P02 → 500 (#148). This branch
+    // serves a legacy `NULL`-org draft if one exists. The API and RLS provide no personal
+    // assignment scope today (`create` refuses without an active org and the visible-row policy
+    // requires org membership; the personal scope is an open product decision), so the conjunct
+    // keeps an org question out of that pool (#1710).
     if (ctx.activeOrgId) {
       query = query.or(`organization_id.eq.${ctx.activeOrgId},created_by.eq.${ctx.userId}`);
     } else {
-      query = query.eq('created_by', ctx.userId);
+      query = query.eq('created_by', ctx.userId).is('organization_id', null);
     }
 
     if (data.source === 'bank' && data.sourceId) {

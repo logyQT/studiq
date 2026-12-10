@@ -1,7 +1,7 @@
 'use client';
 
 import { Button } from '@studiq/ui';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -11,6 +11,9 @@ import { EmptyState } from '@/components/shared/empty-state';
 import { useOrgs } from '@/hooks/use-orgs';
 import { usePermissions } from '@/hooks/use-permissions';
 import { resolveLandingArea } from '@/lib/dashboard-home';
+import { isInstalledApp } from '@/lib/installed-app';
+import { resolveLaunchTarget } from '@/lib/launch-target';
+import { readLastRoute } from '@/lib/last-route';
 
 /**
  * The neutral authenticated landing. `/login` and `/register` redirect a
@@ -73,8 +76,20 @@ export default function DashboardLandingPage() {
     }
     if (failed || !area) return;
     resolved.current = true;
-    router.replace(area);
-  }, [signedOut, failed, area, router]);
+
+    // Resume on launch feeds the area answer through one path: the stored route
+    // is an input, and a missing, stale or unsafe entry leaves `area` as today.
+    // Onboarding stays outside the feature, so setup is never skipped.
+    const resumable = area === '/app' || area === '/edu' || area === '/manage';
+    const target = resolveLaunchTarget({
+      permissions: permissions.data?.permissions,
+      activeOrgId: activeOrg?.id ?? null,
+      stored: user ? readLastRoute(user.id) : null,
+      now: Date.now(),
+      installed: resumable && isInstalledApp(),
+    });
+    router.replace(target ?? area);
+  }, [signedOut, failed, area, router, user, activeOrg, permissions.data]);
 
   if (failed) {
     return (
@@ -105,8 +120,11 @@ export default function DashboardLandingPage() {
   }
 
   return (
-    <div className="flex min-h-svh items-center justify-center">
-      <Loader2 aria-hidden className="size-6 animate-spin text-muted-foreground" />
+    <div className="flex min-h-svh items-center justify-center bg-background">
+      <output className="animate-splash text-3xl font-bold tracking-tight text-foreground select-none">
+        <span className="sr-only">{t('common_loading')}</span>
+        <span aria-hidden>StudiQ</span>
+      </output>
     </div>
   );
 }

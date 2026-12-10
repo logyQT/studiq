@@ -64,9 +64,12 @@ describe('routeRules — trailing slash consistency', () => {
       expect(rule?.allowedAccountTypes).toBeUndefined();
     });
 
-    it('/setup keeps the two declared persona exceptions', () => {
+    it('/setup is auth-only and its legacy subroutes keep their persona gate', () => {
       expect(matchRule('/setup/org')?.allowedAccountTypes).toEqual(['manager']);
-      expect(matchRule('/setup')?.allowedAccountTypes).toEqual(['educator']);
+      expect(matchRule('/setup/join')?.allowedAccountTypes).toEqual(['educator']);
+      expect(matchRule('/setup/classroom')?.allowedAccountTypes).toEqual(['educator']);
+      expect(matchRule('/setup')?.requireAuth).toBe(true);
+      expect(matchRule('/setup')?.allowedAccountTypes).toBeUndefined();
     });
 
     it('redirects a signed-in visitor from /login to the neutral landing', () => {
