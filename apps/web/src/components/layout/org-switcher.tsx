@@ -18,6 +18,7 @@ import { Building2, Check, ChevronsUpDown, LogIn, User } from 'lucide-react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
+import { useEffect, useRef } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useBranding } from '@/hooks/use-branding';
 import { useOrgs } from '@/hooks/use-orgs';
@@ -83,12 +84,37 @@ export function OrgSwitcher() {
     switchToPersonal,
     isSwitching,
     isLoading,
+    hasOrgsData,
   } = useOrgs();
   const router = useRouter();
-  const { isMobile } = useSidebar();
+  const { isMobile, openMobile, setOpenMobile } = useSidebar();
   // Feature-gated inside the hook: null unless the org's plan entitles it,
   // so a stale logo_url never shows for a plan that lost branding (issue #108).
   const { logoUrl } = useBranding();
+
+  // A switch that stays in the area it was made from — a student to the personal
+  // workspace while on `/app`, a manager between two orgs while on `/manage` —
+  // ends in a push to the pathname already on screen, so the shell's pathname
+  // effect sees no navigation and the sheet sits over the page it just switched
+  // to (#1889). The active org id is the switch's own result, so it closes the
+  // sheet where the pathname cannot. The ref holds the id this effect last saw:
+  // the first run after mount is not a change (the mobile sheet mounts its
+  // content with the sheet, and the orgs payload arrives after a desktop mount),
+  // and an open that changes only the sheet's state closes nothing.
+  const activeOrgId = activeOrg?.id ?? null;
+  const previousOrgId = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    // Nothing is known before the first answer: `activeOrg` is `null` while the
+    // query loads AND while it is idle waiting for auth, so a landing payload
+    // would read as `null → org` — a switch that never happened — and close a
+    // sheet opened during the load. `hasOrgsData` is "the answer is on screen",
+    // which is the only point where a change can be compared.
+    if (!hasOrgsData) return;
+    const previous = previousOrgId.current;
+    previousOrgId.current = activeOrgId;
+    if (previous === undefined || previous === activeOrgId || !openMobile) return;
+    setOpenMobile(false);
+  }, [activeOrgId, hasOrgsData, openMobile, setOpenMobile]);
 
   if (isLoading || !user) {
     return (
