@@ -71,13 +71,10 @@ async function openRegister(page: Page): Promise<void> {
   ).toBeVisible();
 }
 
-/** Step 1: correct name, e-mail and account type (student). */
+/** Step 1: correct name and e-mail. Sign-up asks for no persona (ADR-0016 §4.5). */
 async function fillIdentity(page: Page): Promise<void> {
   await page.locator('#name').fill('Jan Kowalski');
   await page.locator('#email').fill(registrationEmail());
-  await page.getByRole('combobox').click();
-  await page.getByRole('option', { name: /Uczniem/ }).click();
-  await expect(page.getByRole('combobox')).toContainText('Uczniem');
 }
 
 /** The validation message that belongs to the password field (not a toast). */

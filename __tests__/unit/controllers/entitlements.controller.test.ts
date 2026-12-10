@@ -12,7 +12,12 @@ vi.mock('@studiq/server/lib/entitlements', () => ({
   resolveEntitlements: vi.fn(),
 }));
 
+vi.mock('@studiq/server/services/usage-overview.service', () => ({
+  usageOverviewService: { overview: vi.fn() },
+}));
+
 import { resolveEntitlements } from '@studiq/server/lib/entitlements';
+import { usageOverviewService } from '@studiq/server/services/usage-overview.service';
 
 const mockCtx: RequestContext = {
   traceId: 'test',
@@ -54,6 +59,41 @@ describe('EntitlementsController', () => {
     vi.clearAllMocks();
     controller = new EntitlementsController();
     vi.mocked(resolveEntitlements).mockResolvedValue(RESOLVED);
+  });
+
+  describe('myUsage', () => {
+    it('answers the usage rows of the overview service', async () => {
+      const rows = [
+        {
+          key: 'max_decks' as const,
+          scope: 'user' as const,
+          used: 3,
+          limit: 10,
+          source: 'personal' as const,
+          resetsAt: null,
+        },
+      ];
+      vi.mocked(usageOverviewService.overview).mockResolvedValue({ success: true, data: rows });
+
+      const response = await controller.myUsage(mockCtx);
+
+      expect(usageOverviewService.overview).toHaveBeenCalledWith(mockCtx);
+      expect(response.success).toBe(true);
+      expect(response.statusCode).toBe(200);
+      expect(dataOf(response)).toEqual(rows);
+    });
+
+    it('maps a failure of the overview service to its error code', async () => {
+      vi.mocked(usageOverviewService.overview).mockResolvedValue({
+        success: false,
+        error: 'FORBIDDEN',
+      });
+
+      const response = await controller.myUsage(mockCtx);
+
+      expect(response.success).toBe(false);
+      expect(response.success ? undefined : response.error).toBe('FORBIDDEN');
+    });
   });
 
   describe('myEntitlements', () => {
