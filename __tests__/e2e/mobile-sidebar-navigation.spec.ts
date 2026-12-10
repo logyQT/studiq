@@ -7,6 +7,8 @@ import { t } from '#test/e2e/utils';
  * navigates, and the sheet must be gone before the destination answers the next
  * tap — otherwise the page renders behind the scrim. It must also survive an
  * open that changes nothing, or the trigger would open and close in one frame.
+ * A scope switch is the other way out: it can land on the area it was made from,
+ * so no pathname changes to report it (#1889).
  *
  * `hasTouch` is what `page.tap()` needs, so every step taps the way a finger
  * does instead of clicking.
@@ -23,6 +25,31 @@ function sheet(page: Page) {
 async function openSheet(page: Page) {
   await page.locator('[data-slot="sidebar-trigger"]').tap();
   await expect(sheet(page)).toBeVisible();
+}
+
+/**
+ * The org switcher's trigger: the first header button, which is the element that
+ * owns the active org (#1889).
+ */
+function orgSwitcher(page: Page) {
+  return sheet(page).locator('[data-sidebar="header"] [data-sidebar="menu-button"]').first();
+}
+
+/**
+ * The two orgs the seeded manager belongs to (`supabase/seeds/01_seed.sql`). The
+ * manager holds a staff role in both, so each switch resolves to `/manage` — the
+ * page the switch was made from, which is why no pathname change reports it.
+ */
+const MANAGER_ORGS = ['WSB Merito', 'UE Wrocław'];
+
+async function managerOrgToSwitchTo(page: Page): Promise<string> {
+  const text = await orgSwitcher(page).innerText();
+  const active = MANAGER_ORGS.find((name) => text.includes(name));
+  const other = MANAGER_ORGS.find((name) => name !== active);
+  if (!active || !other) {
+    throw new Error(`the org switcher names no seeded org, so nothing can be switched: "${text}"`);
+  }
+  return other;
 }
 
 /**
@@ -160,4 +187,64 @@ test('a destination tapped on /manage closes the sheet and answers the next tap'
   await expect(row).toBeVisible();
   await row.getByRole('combobox').tap();
   await expect(page.getByRole('listbox')).toBeVisible();
+});
+
+test('a switch to the personal workspace on /app closes the sheet', async ({ page, loginAs }) => {
+  await loginAs('student');
+  await expect(page).toHaveURL(/\/app$/);
+  await openSheet(page);
+
+  await orgSwitcher(page).tap();
+  await page.getByRole('menuitem', { name: t('DashboardLayout.personal_workspace') }).tap();
+
+  // The personal workspace pushes `/app`, the page already on screen, so the
+  // pathname changes nothing and only the switch itself can close the sheet.
+  await expect(sheet(page)).toBeHidden();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+
+  // Reopening starts from the id now in force, so the switch behind it is not
+  // read a second time.
+  await openSheet(page);
+  await expect(orgSwitcher(page)).toContainText(t('DashboardLayout.personal_workspace'));
+});
+
+test('a switch between two orgs that both land on /manage closes the sheet', async ({ page }) => {
+  await loginDemoManager(page);
+  await openSheet(page);
+
+  const otherOrg = await managerOrgToSwitchTo(page);
+  await orgSwitcher(page).tap();
+  await page.getByRole('menuitem', { name: new RegExp(otherOrg) }).tap();
+
+  // Both orgs resolve to `/manage`, so this is the reported repro: the sheet
+  // covered the overview of the org it had just switched to.
+  await expect(sheet(page)).toBeHidden();
+  expect(new URL(page.url()).pathname).toBe('/manage');
+
+  await openSheet(page);
+  await expect(orgSwitcher(page)).toContainText(otherOrg);
+  await page.waitForTimeout(500);
+  await expect(sheet(page)).toBeVisible();
+});
+
+test('opening the org switcher and dismissing it without a switch keeps the sheet open', async ({
+  page,
+  loginAs,
+}) => {
+  await loginAs('student');
+  await openSheet(page);
+
+  // A beat past the open animation: an effect that closed whenever it ran has
+  // dismissed the sheet here, so the menu below would have no sheet to open in.
+  await page.waitForTimeout(500);
+  await expect(sheet(page)).toBeVisible();
+
+  await orgSwitcher(page).tap();
+  await expect(page.getByRole('menu')).toBeVisible();
+  // Escape closes the menu only. The id underneath it did not change, which is
+  // not a switch, so the sheet stays.
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
+
+  await expect(sheet(page)).toBeVisible();
 });
