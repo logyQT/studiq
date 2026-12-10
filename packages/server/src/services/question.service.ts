@@ -1,9 +1,12 @@
+import { countOwned } from '@studiq/server/lib/usage-counters';
+import { readQuestionUsage } from '@studiq/server/lib/question-usage';
+import type { QuestionUsage } from '@studiq/server/models/question-usage.model';
 import type { RequestContext } from '@studiq/authz';
 import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
 import { recordExposure } from '@studiq/server/lib/exposure-ledger';
 import { wrapService } from '@studiq/server/lib/observability';
 import { sameOrgId } from '@studiq/server/lib/org-id';
-import { applyAccessFilter, ownScopedQuery } from '@studiq/server/lib/query-list';
+import { applyAccessFilter } from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
 import {
   canReadQuestionKey,
@@ -12,7 +15,7 @@ import {
   type QuestionKeyResource,
   withAnswerKey,
 } from '@studiq/server/lib/question-keys';
-import { copiedContent, DEFAULT_COPY_LABEL } from '@studiq/server/lib/question-copy';
+import { copiedContent, copiedOptions, DEFAULT_COPY_LABEL } from '@studiq/server/lib/question-copy';
 import { questionTextIssues } from '@studiq/server/lib/question-explanation';
 import { OPTION_READER_COLUMNS } from '@studiq/server/lib/question-view';
 import { sealedIdFilter, sealFor } from '@studiq/server/lib/question-seal';
@@ -127,7 +130,7 @@ export class QuestionService {
   ): Promise<ServiceResult<unknown>> {
     const supabase = await this.clientFactory();
 
-    const questionCount = await this.countOwned(supabase, ctx);
+    const questionCount = await countOwned(supabase, ctx, 'questions');
     await limitsResolver.checkLimit(ctx, 'max_questions', questionCount);
 
     // Before the insert: a refused topic must not leave a question behind (#1541).
@@ -462,6 +465,35 @@ export class QuestionService {
     });
   }
 
+  /**
+   * Usage of the items whose answer key the caller may read. It is a staff view: a learner must
+   * not learn that an item is on an assessment, so any other id is left out.
+   */
+  async usage(
+    ids: string[],
+    ctx: RequestContext,
+  ): Promise<ServiceResult<Record<string, QuestionUsage>>> {
+    const supabase = await this.clientFactory();
+    const { data, error } = await supabase
+      .from('questions')
+      .select('id, created_by, organization_id')
+      .in('id', ids)
+      .neq('status', 'deleted');
+    if (error) return toDbFailure(error);
+
+    const allowed = dbRows(data).filter(
+      (question) =>
+        (!question.organization_id || sameOrgId(question.organization_id, ctx.activeOrgId)) &&
+        canReadQuestionKey(ctx, question),
+    );
+    const usage = await readQuestionUsage(
+      allowed.map((question) => question.id),
+      ctx,
+    );
+    if (isFailure(usage)) return usage;
+    return success(Object.fromEntries(usage.data));
+  }
+
   async update(
     id: string,
     data: UpdateQuestionInput,
@@ -631,7 +663,11 @@ export class QuestionService {
     if (!bank) return failure('NOT_FOUND');
     await check(ctx, Permission.QUESTION_BANK_UPDATE, bank);
 
-    await limitsResolver.checkLimit(ctx, 'max_questions', await this.countOwned(supabase, ctx));
+    await limitsResolver.checkLimit(
+      ctx,
+      'max_questions',
+      await countOwned(supabase, ctx, 'questions'),
+    );
 
     const key = (await readQuestionKeys([source.id])).get(source.id);
     if (!key) return failure('NOT_FOUND');
@@ -640,7 +676,6 @@ export class QuestionService {
     const readable = await readableTopicIds(supabase, topicIds, ctx);
     if (isFailure(readable)) return readable;
 
-    const correct = new Set(key.correctOptionIds);
     const { data: copyId, error: copyError } = await supabase.rpc('create_question_with_options', {
       p_question: {
         type: source.type,
@@ -651,13 +686,7 @@ export class QuestionService {
         visibility: source.visibility,
         bank_id: source.bank_id,
       },
-      p_options: dbRows(source.question_answers).map((option) => ({
-        content: option.content,
-        is_correct: correct.has(option.id),
-        order_index: option.order_index,
-        match_group: option.match_group,
-        match_side: option.match_side,
-      })),
+      p_options: copiedOptions(dbRows(source.question_answers), key.correctOptionIds),
       p_topic_ids: topicIds.filter((topicId) => readable.data.has(topicId)),
     });
     if (copyError) return toDbFailure(copyError);
@@ -747,31 +776,6 @@ export class QuestionService {
     const seal = await sealFor(ctx);
     if (isFailure(seal)) return seal;
     return seal.data.ids.has(id) ? failure('NOT_FOUND') : null;
-  }
-
-  /**
-   * Count the caller's questions for the limit check (#233): inside an org the
-   * count is scoped to content owned by the caller **in that org**, so
-   * personal-space questions never consume the org plan's capacity. Outside an
-   * org the count is the caller's personal (`organization_id IS NULL`) content,
-   * so org content never consumes the personal plan's capacity (#1710).
-   */
-  private async countOwned(
-    supabase: SupabaseClient<Database>,
-    ctx: RequestContext,
-  ): Promise<number> {
-    const query = ownScopedQuery(
-      supabase
-        .from('questions')
-        // A `*` projection needs SELECT on every column, including the revoked `model_answer`
-        // (#1173); the count only needs a column the reader may see.
-        .select('id', { count: 'exact', head: true })
-        .neq('status', 'deleted'),
-      ctx,
-    );
-
-    const { count } = await query;
-    return count ?? 0;
   }
 }
 export const questionService = wrapService(new QuestionService(createClient), 'question.service');

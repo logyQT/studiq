@@ -443,9 +443,8 @@ it has a surface.
 
 > **The catalog is open.** A new entitlement key ships when its surface does:
 > catalog metadata, a flag row, and the plan entitlements that should carry it.
-> `documents` is the known future key — it is on the roadmap but has no surface
-> in the app today, so its correct state in v1 is **absent**, not gated and not
-> permanently deleted. Re-adding it is data (catalog + flag + plan/seed rows),
+> `documents` is the known future key — it has no surface in the app today and no roadmap row,
+> so its correct state in v1 is **absent**, not gated and not permanently deleted. Re-adding it is data (catalog + flag + plan/seed rows),
 > not a resolver change.
 >
 > **Checklists:** [extendability.md](../plans/extendability.md) — adding and

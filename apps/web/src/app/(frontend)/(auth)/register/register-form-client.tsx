@@ -3,34 +3,8 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { APP_ERRORS } from '@studiq/server/lib/errors';
 import { type RegisterInput, RegisterSchema } from '@studiq/server/models/auth.model';
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-  Item,
-  ItemContent,
-  ItemDescription,
-  ItemTitle,
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@studiq/ui';
-import {
-  ArrowRight,
-  Building2,
-  ChevronRight,
-  GraduationCap,
-  Loader2,
-  Lock,
-  Mail,
-  User,
-} from 'lucide-react';
+import { Form } from '@studiq/ui';
+import { ArrowRight, ChevronRight, Loader2, Lock, Mail, User } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
@@ -39,9 +13,6 @@ import { toast } from 'sonner';
 import { CtaButton } from '@/components/marketing/ui/cta-button';
 import { AuthField } from '@/components/shared/auth-field';
 import { FOCUS_RING } from '@/components/shared/focus-ring';
-// `CONTROL_RADIUS` spells the token's value out because `cn` cannot collapse the
-// marketing name against the kit's `rounded-md`, which would then win the cascade.
-import { CONTROL_RADIUS } from '@/components/shared/preference-controls';
 import { ApiError, apiPost } from '@/lib/api';
 import { translateErrorCode } from '@/lib/error-messages';
 import { cn } from '@/lib/utils';
@@ -161,80 +132,6 @@ export function RegisterForm({
               // No `type="email"`: native validation would pre-empt the Zod message.
               autoComplete="email"
               disabled={isLoading}
-            />
-            <FormField
-              control={form.control}
-              name="accountType"
-              render={({ field, fieldState }) => (
-                <FormItem>
-                  <FormLabel>{t('account_type_label')}</FormLabel>
-                  <FormControl>
-                    <Select onValueChange={field.onChange} defaultValue={field.value}>
-                      <SelectTrigger
-                        className={cn(
-                          'w-full',
-                          CONTROL_RADIUS,
-                          fieldState.error && 'border-destructive focus-visible:ring-destructive',
-                        )}
-                        /*
-                         * `FormControl` wraps the Radix Root, which drops the `id` it
-                         * supplies, so the visible label's `for` reaches no element and
-                         * the combobox would be named by its placeholder. Same string,
-                         * carried as the name.
-                         */
-                        aria-label={t('account_type_label')}
-                        aria-invalid={!!fieldState.error}
-                      >
-                        <SelectValue placeholder={t('account_type_placeholder')} />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value="student" className="py-3">
-                            <Item size="sm" className="w-full p-0">
-                              <ItemContent className="gap-0">
-                                <ItemTitle className="flex items-center gap-2 font-sans">
-                                  <User className="size-4" />
-                                  {t('account_type_student')}
-                                </ItemTitle>
-                                <ItemDescription className="text-xs font-normal">
-                                  {t('account_type_student_desc')}
-                                </ItemDescription>
-                              </ItemContent>
-                            </Item>
-                          </SelectItem>
-                          <SelectItem value="educator" className="py-3">
-                            <Item size="sm" className="w-full p-0">
-                              <ItemContent className="gap-0">
-                                <ItemTitle className="flex items-center gap-2 font-sans">
-                                  <GraduationCap className="size-4" />
-                                  {t('account_type_teacher')}
-                                </ItemTitle>
-                                <ItemDescription className="text-xs font-normal">
-                                  {t('account_type_teacher_desc')}
-                                </ItemDescription>
-                              </ItemContent>
-                            </Item>
-                          </SelectItem>
-                          <SelectItem value="manager" className="py-3">
-                            <Item size="sm" className="w-full p-0">
-                              <ItemContent className="gap-0">
-                                <ItemTitle className="flex items-center gap-2 font-sans">
-                                  <Building2 className="size-4" />
-                                  {t('account_type_manager')}
-                                </ItemTitle>
-                                <ItemDescription className="text-xs font-normal">
-                                  {t('account_type_manager_desc')}
-                                </ItemDescription>
-                              </ItemContent>
-                            </Item>
-                          </SelectItem>
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
             />
             <AuthField
               control={form.control}

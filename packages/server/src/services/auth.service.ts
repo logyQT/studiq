@@ -75,10 +75,9 @@ export class AuthService {
 
     const supabase = await this.clientFactory();
 
-    const metadata: Record<string, unknown> = {
-      name: data.name,
-      account_type: data.accountType,
-    };
+    // Sign-up writes no persona (ADR-0016 §4.5): the trigger leaves the account
+    // untyped, and the type arrives at setup or from an invitation at accept.
+    const metadata: Record<string, unknown> = { name: data.name };
     // Only present on the invite flow, so a plain registration stays identical.
     if (inviteToken) metadata.invite_token = inviteToken;
     // In the account, not in the browser: the activation link is often opened on another device.
@@ -87,7 +86,7 @@ export class AuthService {
       log('Registration with a sign-up intent', { 'signup.intent': data.intent });
     }
 
-    const { data: signUpData, error } = await supabase.auth.signUp({
+    const { error } = await supabase.auth.signUp({
       email: data.email,
       password: data.password,
       options: {
@@ -103,31 +102,6 @@ export class AuthService {
       if (isExistingEmail(error)) return success(undefined);
 
       return failure('INTERNAL_SERVER');
-    }
-
-    // The trigger no longer trusts the client-supplied user metadata
-    // (ADR-0016 §4.5), so the persona this route validated is written through
-    // the service role, and the trigger types the row from the claim. The
-    // trigger never retypes an account that already has a persona, so the route
-    // must not either: GoTrue answers a confirmed existing address with an
-    // error, but resends to an unconfirmed one and returns the existing user
-    // with its identities, so the persona already on the account is the
-    // reliable signal, not the identities list alone.
-    const created = signUpData.user;
-    const alreadyTyped = typeof created?.app_metadata.account_type === 'string';
-    if (created && (created.identities?.length ?? 0) > 0 && !alreadyTyped) {
-      const { error: typeError } = await this.createAdminClient().auth.admin.updateUserById(
-        created.id,
-        { app_metadata: { ...created.app_metadata, account_type: data.accountType } },
-      );
-
-      if (typeError) {
-        warn('auth.register: account-type write failed', {
-          'user.id': created.id,
-          'error.code': typeError.code ?? 'unknown',
-        });
-        return failure('INTERNAL_SERVER');
-      }
     }
 
     return success(undefined);
