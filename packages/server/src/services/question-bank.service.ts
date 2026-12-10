@@ -19,6 +19,7 @@ import type {
 } from '@studiq/server/models/question-bank.model';
 import {
   applyAccessFilter,
+  ownScopedQuery,
   EMPTY_PAGE,
   listFilters,
   pageParams,
@@ -457,18 +458,18 @@ export class QuestionBankService {
   /**
    * Count the caller's banks for the limit check (#233): inside an org the count
    * is scoped to content owned by the caller **in that org**, so personal-space
-   * banks never consume the org plan's capacity.
+   * banks never consume the org plan's capacity. Outside an org the count is the
+   * caller's personal (`organization_id IS NULL`) banks, so org banks never
+   * consume the personal plan's capacity (#1710).
    */
   private async countOwned(
     supabase: SupabaseClient<Database>,
     ctx: RequestContext,
   ): Promise<number> {
-    let query = supabase
-      .from('question_banks')
-      .select('*', { count: 'exact', head: true })
-      .eq('created_by', ctx.userId);
-
-    if (ctx.activeOrgId) query = query.eq('organization_id', ctx.activeOrgId);
+    const query = ownScopedQuery(
+      supabase.from('question_banks').select('*', { count: 'exact', head: true }),
+      ctx,
+    );
 
     const { count } = await query;
     return count ?? 0;

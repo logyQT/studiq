@@ -22,18 +22,26 @@ export function RenewInvitationButton({
   const t = useTranslations('InvitationRenewal');
   const locale = useLocale();
   const coolingDown = isInvitationCoolingDown(expiresAt);
+  // `aria-disabled`, not `disabled`: the control stays focusable, so the tooltip that states
+  // the reason opens for the keyboard as well as the pointer.
+  const blocked = busy || coolingDown;
   const button = (
-    <Button variant="ghost" size="sm" onClick={onRenew} disabled={busy || coolingDown}>
+    <Button
+      variant="ghost"
+      size="sm"
+      aria-disabled={blocked || undefined}
+      className={blocked ? 'cursor-not-allowed opacity-50' : undefined}
+      onClick={() => {
+        if (!blocked) onRenew();
+      }}
+    >
       {t('action')}
     </Button>
   );
   if (!coolingDown) return button;
   return (
     <Tooltip>
-      {/* A disabled button takes no pointer events, so the span carries the tooltip. */}
-      <TooltipTrigger asChild>
-        <span className="inline-block">{button}</span>
-      </TooltipTrigger>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
       <TooltipContent>
         {t('cooldown', {
           time: formatDateTime(invitationRenewableAt(expiresAt).toISOString(), locale),

@@ -39,7 +39,10 @@ export function AppShell({
             `bg-paper-grain` through the flat paint. A positioned, stacked header is
             its own layer, which is why the marketing navbar never showed this.
           */}
-          <header className="print:hidden sticky top-0 z-10 shrink-0 border-b bg-background pt-[var(--safe-top)] transition-[width,height] ease-linear">
+          <header
+            data-top-bar="app"
+            className="print:hidden sticky top-0 z-10 shrink-0 border-b bg-background pt-[var(--safe-top)] transition-[width,height] duration-[140ms]"
+          >
             <div className="flex h-14 items-center gap-2 group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
               <div className="flex items-center gap-2 px-4">
                 <SidebarTrigger className="-ml-1" />

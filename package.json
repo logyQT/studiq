@@ -18,6 +18,7 @@
     "review:static": "bun scripts/review-static.ts",
     "review:changed": "bun scripts/check-changed-static.ts",
     "mutate": "bun scripts/mutate.ts",
+    "mutation:diff": "bun scripts/mutate-diff.ts",
     "check:lockfile-age": "bun scripts/check-lockfile-age.ts",
     "env:check": "varlock load --agent",
     "env:check:quiet": "varlock load --agent >/dev/null 2>&1",

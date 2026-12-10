@@ -481,10 +481,11 @@ export default function InvitationsPage() {
                   return (
                     <TableRow key={inv.id}>
                       <TableCell>
-                        {!inv.isAccepted && !isInvitationCoolingDown(inv.expiresAt) && (
+                        {!inv.isAccepted && (
                           <input
                             type="checkbox"
                             className="rounded"
+                            disabled={isInvitationCoolingDown(inv.expiresAt)}
                             aria-label={tRenew('select', { email: inv.email })}
                             checked={renewal.selected.includes(inv.id)}
                             onChange={() => renewal.toggle(inv.id)}

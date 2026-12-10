@@ -121,6 +121,16 @@ export async function qaDbNow(): Promise<Date> {
  */
 export async function resetFirstRunTenant(userId: string, createdBefore?: Date): Promise<void> {
   const db = createQaSupabase();
+  // Slice 4 writes `setup_completed_at` on the finalize packet, so a retry must
+  // clear the completion fact as well as the membership the previous attempt
+  // created; otherwise `/setup` opens on Done instead of the first-run step.
+  const { error: profileError } = await db
+    .from('profiles')
+    .update({ setup_completed_at: null })
+    .eq('id', userId);
+  if (profileError)
+    throw new Error(`resetFirstRunTenant: clear completion: ${profileError.message}`);
+
   const { data: memberships, error } = await db
     .from('org_members')
     .select('organization_id, joined_at')

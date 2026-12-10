@@ -82,7 +82,7 @@ export function GeneratedCards({
                       'absolute top-1.5 right-1.5 rounded-md p-1 transition-colors',
                       isRemoved
                         ? 'bg-green-500/10 text-green-500 hover:text-green-600'
-                        : 'text-muted-foreground/40 opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100',
+                        : 'text-muted-foreground/40 hover-capable:opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100',
                     )}
                     title={isRemoved ? toggleLabels.keep : toggleLabels.remove}
                   >

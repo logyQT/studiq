@@ -18,7 +18,7 @@ export function CramDeckCard({ deck, onStart, t }: CramDeckCardProps) {
 
   return (
     <Card
-      className="group cursor-pointer flex flex-col h-full overflow-hidden transition-all duration-300 ease-out sm:hover:-translate-y-1 sm:hover:shadow-lg sm:hover:border-primary/40 max-sm:py-0 min-w-0 p-0"
+      className="group cursor-pointer flex flex-col h-full overflow-hidden transition-[box-shadow,border-color] sm:hover:shadow-lg sm:hover:border-primary/40 max-sm:py-0 min-w-0 p-0"
       onClick={onStart}
     >
       {/* Mobile: Compact row */}

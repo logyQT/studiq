@@ -997,6 +997,8 @@ export class InvitationService {
     const rows = new Map(dbRows(data).map((row) => [row.id, row]));
 
     const expiresAt = expiryFromNow();
+    // A row is renewable when its own cooldown (`invitationRenewableAt`) has passed: the stored
+    // expiry is then below the expiry that a send right now minus the cooldown would carry.
     const sentBefore = new Date(expiresAt.getTime() - INVITATION_RENEW_COOLDOWN_MINUTES * 60_000);
     const result: RenewInvitationsResult = { renewed: [], skipped: [] };
     const jobs: InviteMailJob[] = [];

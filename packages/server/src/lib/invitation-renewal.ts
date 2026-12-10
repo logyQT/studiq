@@ -2,20 +2,23 @@ export const INVITATION_TTL_DAYS = 7;
 /** One renewal per invitation in this window, so the action cannot flood an address. */
 export const INVITATION_RENEW_COOLDOWN_MINUTES = 10;
 
-/** The expiry of an invitation that is sent at `from`. */
+const DAY_MS = 86_400_000;
+
+/**
+ * The expiry of an invitation that is sent at `from`. Absolute time, not calendar days: the
+ * browser reads this value back to decide the cooldown, and a calendar day differs between
+ * time zones across a DST change (#1322).
+ */
 export function invitationExpiryFrom(from: Date): Date {
-  const expiresAt = new Date(from);
-  expiresAt.setDate(expiresAt.getDate() + INVITATION_TTL_DAYS);
-  return expiresAt;
+  return new Date(from.getTime() + INVITATION_TTL_DAYS * DAY_MS);
 }
 
 /**
  * The first moment at which a renewal is accepted. The expiry also records the last send, so the
  * cooldown reads from it: the server and the invitation table use this one predicate (#1322).
+ * Pure instant arithmetic, so the server and a browser in any zone agree to the millisecond.
  */
 export function invitationRenewableAt(expiresAt: Date | string): Date {
-  const renewableAt = new Date(expiresAt);
-  renewableAt.setDate(renewableAt.getDate() - INVITATION_TTL_DAYS);
-  renewableAt.setMinutes(renewableAt.getMinutes() + INVITATION_RENEW_COOLDOWN_MINUTES);
-  return renewableAt;
+  const sentAt = new Date(expiresAt).getTime() - INVITATION_TTL_DAYS * DAY_MS;
+  return new Date(sentAt + INVITATION_RENEW_COOLDOWN_MINUTES * 60_000);
 }

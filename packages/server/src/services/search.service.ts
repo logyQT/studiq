@@ -2,23 +2,83 @@ import { AccountType, type RequestContext } from '@studiq/authz';
 import { accessibleFilter, Permission } from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
-import { type ServiceResult, success } from '@studiq/server/lib/service-result';
+import { isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
-import type { SearchResult } from '@studiq/server/models/search.model';
+import type {
+  DeckSearchResult,
+  FlashcardSearchResult,
+  SearchResult,
+  SearchType,
+} from '@studiq/server/models/search.model';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
+
+function basePathOf(ctx: RequestContext): '/edu' | '/app' {
+  return ctx.accountType === AccountType.EDUCATOR ? '/edu' : '/app';
+}
 
 export class SearchService {
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
 
-  async search(q: string, ctx: RequestContext, limit = 10): Promise<ServiceResult<SearchResult[]>> {
+  /** Decks come first. Each type has its own limit. */
+  async search(
+    q: string,
+    ctx: RequestContext,
+    limit = 10,
+    types: SearchType[] = ['deck', 'flashcard'],
+  ): Promise<ServiceResult<SearchResult[]>> {
     const supabase = await this.clientFactory();
 
     const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
     if (isImpossibleFilter(filter)) return success([]);
 
+    const [cards, decks] = await Promise.all([
+      types.includes('flashcard') ? this.searchFlashcards(supabase, q, ctx, filter, limit) : null,
+      types.includes('deck') ? this.searchDecks(supabase, q, ctx, filter, limit) : null,
+    ]);
+    if (cards && isFailure(cards)) return cards;
+    if (decks && isFailure(decks)) return decks;
+
+    return success([...(decks?.data ?? []), ...(cards?.data ?? [])]);
+  }
+
+  private async searchDecks(
+    supabase: SupabaseClient<Database>,
+    q: string,
+    ctx: RequestContext,
+    filter: Awaited<ReturnType<typeof accessibleFilter>>,
+    limit: number,
+  ): Promise<ServiceResult<DeckSearchResult[]>> {
+    const { data, error } = await supabase.rpc('search_decks', {
+      search_query: q,
+      result_limit: Math.min(limit, 3),
+      p_user_id: ctx.userId,
+      p_organization_id: filter.organization_id_null ? undefined : (ctx.activeOrgId ?? undefined),
+    });
+    if (error) return toDbFailure(error);
+
+    return success(
+      dbRows(data).map((row) => ({
+        type: 'deck',
+        id: row.id,
+        title: row.name,
+        cardCount: row.card_count,
+        shared: row.shared,
+        href: `${basePathOf(ctx)}/flashcards/${row.id}`,
+        rank: row.rank,
+      })),
+    );
+  }
+
+  private async searchFlashcards(
+    supabase: SupabaseClient<Database>,
+    q: string,
+    ctx: RequestContext,
+    filter: Awaited<ReturnType<typeof accessibleFilter>>,
+    limit: number,
+  ): Promise<ServiceResult<FlashcardSearchResult[]>> {
     // `search_flashcards` reads a NULL `p_organization_id` as "any org", so the
     // personal scope's `organization_id IS NULL` conjunct travels as its own
     // flag (#1711). Without it the answer also holds org rows the caller
@@ -46,9 +106,9 @@ export class SearchService {
     const rows = dbRows(data);
     if (rows.length === 0) return success([]);
 
-    const basePath = ctx.accountType === AccountType.EDUCATOR ? '/edu' : '/app';
+    const basePath = basePathOf(ctx);
 
-    const grouped = new Map<string, SearchResult>();
+    const grouped = new Map<string, FlashcardSearchResult>();
 
     for (const row of rows) {
       const existing = grouped.get(row.id);
