@@ -14,7 +14,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const updateSession = vi.fn();
 
-vi.mock('@studiq/server/lib/supabase/session', () => ({ updateSession }));
+vi.mock('@studiq/server/lib/supabase/session', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@studiq/server/lib/supabase/session')>();
+  return { ...actual, updateSession };
+});
 
 const { proxy } = await import('@/proxy');
 
