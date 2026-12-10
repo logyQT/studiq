@@ -120,7 +120,8 @@ async function readStoredSession(request: NextRequest): Promise<StoredSession | 
   const key = authCookieKey(request);
   if (!key) return null;
 
-  const combined = await combineChunks(key, (name) => request.cookies.get(name)?.value ?? null);
+  // `retrieveChunk` accepts `undefined`, so the raw lookup needs no fallback.
+  const combined = await combineChunks(key, (name) => request.cookies.get(name)?.value);
   // `=== null` rather than `!combined`: an empty value is a cookie that exists and
   // is not a session, which is a different answer from no value at all.
   if (combined === null) return null;
