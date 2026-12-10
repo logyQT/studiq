@@ -20,7 +20,8 @@ interface SetupJoinFormProps {
   isSubmitting: boolean;
   error: SetupSubmitError | null;
   onSubmit: (token: string) => Promise<unknown>;
-  onBack: () => void;
+  /** Absent when there is no earlier step to return to, e.g. an untyped invitee. */
+  onBack?: () => void;
   onClearError: () => void;
 }
 
@@ -114,9 +115,10 @@ export function SetupJoinForm({
 
   const invalid = verification === 'invalid' || error?.kind === 'invalid-code';
   const used = verification === 'used' || error?.kind === 'already-used';
+  const classInvite = error?.kind === 'class-invite';
   const serverError = error !== null && (error.kind === 'server' || error.kind === 'org-full');
   const serverMessage = error?.kind === 'org-full' ? t('org_full') : t('server_error');
-  const describedBy = invalid || used ? 'setup-invite-error' : undefined;
+  const describedBy = invalid || used || classInvite ? 'setup-invite-error' : undefined;
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -197,6 +199,9 @@ export function SetupJoinForm({
         {invalid ? <SetupFormError id="setup-invite-error" message={t('invalid')} /> : null}
         {!invalid && used ? (
           <SetupFormError id="setup-invite-error" message={t('already_used')} />
+        ) : null}
+        {classInvite ? (
+          <SetupFormError id="setup-invite-error" message={t('class_invite')} />
         ) : null}
         {serverError ? <SetupFormError message={serverMessage} /> : null}
 

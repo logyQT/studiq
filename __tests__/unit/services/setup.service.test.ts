@@ -56,7 +56,10 @@ describe('SetupService.finalize — the key is claimed before the action (ADR-00
     createForUser: ReturnType<typeof vi.fn>;
     joinOrganizationForUser: ReturnType<typeof vi.fn>;
   };
-  let invitations: { acceptInvitationForUser: ReturnType<typeof vi.fn> };
+  let invitations: {
+    acceptInvitationForUser: ReturnType<typeof vi.fn>;
+    targetAccountTypeForToken: ReturnType<typeof vi.fn>;
+  };
   let service: SetupService;
 
   beforeEach(() => {
@@ -76,6 +79,7 @@ describe('SetupService.finalize — the key is claimed before the action (ADR-00
       acceptInvitationForUser: vi
         .fn()
         .mockResolvedValue({ success: true, data: { id: 'org-joined' } }),
+      targetAccountTypeForToken: vi.fn().mockResolvedValue({ success: true, data: null }),
     };
     service = new SetupService(
       // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- partial collaborators are the subject of the test
@@ -290,5 +294,124 @@ describe('SetupService.finalize — the key is claimed before the action (ADR-00
       data: { destination: '/edu', organizationId: 'org-joined' },
     });
     expect(invitations.acceptInvitationForUser).toHaveBeenCalledOnce();
+  });
+});
+
+describe('SetupService.finalize — an untyped join is typed from the invitation row (ADR-0016 §4.5)', () => {
+  const UNTYPED_JOIN = {
+    action: 'join' as const,
+    join: { token: '85ffeb378fd48ec4974c9f12a610a1bc' },
+    idempotencyKey: 'key-12345678',
+  };
+
+  let mock: ReturnType<typeof mockSupabaseClient>;
+  let accountTypes: {
+    setAccountType: ReturnType<typeof vi.fn>;
+    refreshSession: ReturnType<typeof vi.fn>;
+  };
+  let organizations: {
+    createForUser: ReturnType<typeof vi.fn>;
+    joinOrganizationForUser: ReturnType<typeof vi.fn>;
+  };
+  let invitations: {
+    acceptInvitationForUser: ReturnType<typeof vi.fn>;
+    targetAccountTypeForToken: ReturnType<typeof vi.fn>;
+  };
+  let service: SetupService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mock = mockSupabaseClient();
+    accountTypes = {
+      setAccountType: vi
+        .fn()
+        .mockResolvedValue({ success: true, data: { accountType: 'educator' } }),
+      refreshSession: vi.fn().mockResolvedValue({ success: true, data: null }),
+    };
+    organizations = {
+      createForUser: vi.fn().mockResolvedValue({ success: true, data: { id: 'org-1' } }),
+      joinOrganizationForUser: vi.fn().mockResolvedValue({ success: true, data: {} }),
+    };
+    invitations = {
+      acceptInvitationForUser: vi
+        .fn()
+        .mockResolvedValue({ success: true, data: { id: 'org-joined' } }),
+      targetAccountTypeForToken: vi.fn().mockResolvedValue({ success: true, data: 'educator' }),
+    };
+    service = new SetupService(
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- partial collaborators are the subject of the test
+      accountTypes as never,
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- partial collaborators are the subject of the test
+      organizations as never,
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- partial collaborators are the subject of the test
+      invitations as never,
+      () => mock,
+      () => Promise.resolve(),
+    );
+  });
+
+  it('reads the persona from the invitation and writes it in the same packet', async () => {
+    const claim = chain(row({ action: 'join', destination: '/edu', account_type: 'educator' }));
+    mock.from
+      .mockReturnValueOnce(claim)
+      .mockReturnValueOnce(chain(null))
+      .mockReturnValueOnce(
+        chain(row({ status: 'complete', action: 'join', organization_id: 'org-joined' })),
+      )
+      .mockReturnValueOnce(chain(null));
+
+    const result = await service.finalize('user-1', UNTYPED_JOIN);
+
+    expect(result).toEqual({
+      success: true,
+      data: { destination: '/edu', organizationId: 'org-joined' },
+    });
+    expect(invitations.targetAccountTypeForToken).toHaveBeenCalledWith(
+      '85ffeb378fd48ec4974c9f12a610a1bc',
+    );
+    // The invitation row, not the request body, decides the stored persona.
+    expect(claim.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ account_type: 'educator', destination: '/edu' }),
+    );
+    expect(accountTypes.setAccountType).toHaveBeenCalledWith({
+      accountType: 'educator',
+      mode: 'complete',
+    });
+    expect(invitations.acceptInvitationForUser).toHaveBeenCalledWith(
+      'user-1',
+      '85ffeb378fd48ec4974c9f12a610a1bc',
+    );
+  });
+
+  it('refuses a class invitation before any write: it names no persona', async () => {
+    invitations.targetAccountTypeForToken.mockResolvedValue({ success: true, data: null });
+
+    const result = await service.finalize('user-1', UNTYPED_JOIN);
+
+    expect(result).toEqual({ success: false, error: 'UNPROCESSABLE_ENTITY' });
+    expect(mock.from).not.toHaveBeenCalled();
+    expect(accountTypes.setAccountType).not.toHaveBeenCalled();
+    expect(invitations.acceptInvitationForUser).not.toHaveBeenCalled();
+  });
+
+  it('answers the token’s own code when the invitation is spent or unknown', async () => {
+    invitations.targetAccountTypeForToken.mockResolvedValue({ success: false, error: 'GONE' });
+
+    const result = await service.finalize('user-1', UNTYPED_JOIN);
+
+    expect(result).toEqual({ success: false, error: 'GONE' });
+    expect(mock.from).not.toHaveBeenCalled();
+  });
+
+  it('does not ask the invitation when the packet carries the caller’s claim', async () => {
+    mock.from
+      .mockReturnValueOnce(chain(row()))
+      .mockReturnValueOnce(chain(null))
+      .mockReturnValueOnce(chain(row({ status: 'complete', organization_id: 'org-1' })))
+      .mockReturnValueOnce(chain(null));
+
+    await service.finalize('user-1', INPUT);
+
+    expect(invitations.targetAccountTypeForToken).not.toHaveBeenCalled();
   });
 });

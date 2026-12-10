@@ -99,15 +99,20 @@ export function useSetupFlow() {
   const idempotencyRef = useRef<{ action: SetupAction; key: string } | null>(null);
 
   // The claim always wins: a locally chosen persona cannot outrank a typed
-  // account. Only an untyped caller has a local choice at all.
-  const effectivePersona = claim ?? chosenPersona;
-  const isLocalChoice = claim === null && chosenPersona !== null;
+  // account. A locally chosen persona covers an untyped caller before its write.
+  // The profile row answers only a completed first run, whose marker is the same
+  // read: the accept typed this caller from the invitation, and the row is what
+  // says so before the refreshed claim lands (ADR-0016 §4.3, §4.6).
+  const serverCompletedAt = stateQuery.data?.setupCompletedAt ?? null;
   // The server's marker is the completion fact; the local value only covers the
   // window before `/setup/state` reports the row the finalize packet just wrote.
   const setupCompletedAt = resolveCompletionFact({
-    serverCompletedAt: stateQuery.data?.setupCompletedAt ?? null,
+    serverCompletedAt,
     localCompletedAt: completedAt,
   });
+  const rowPersona = setupCompletedAt ? (stateQuery.data?.accountType ?? null) : null;
+  const effectivePersona = claim ?? chosenPersona ?? rowPersona;
+  const isLocalChoice = claim === null && chosenPersona !== null;
   // A completion fact outranks the org read: a returning (or just-finished) run
   // is Done even when that read is still settling or failed (ADR-0016 §4.1).
   const completed = setupCompletedAt !== null;
@@ -129,10 +134,10 @@ export function useSetupFlow() {
         isPending: isLocalChoice || completed ? false : stateQuery.isPending || orgsPending,
         isFetching: isLocalChoice || completed ? false : stateQuery.isFetching || orgsFetching,
         isError: isLocalChoice || completed ? false : stateQuery.isError || orgsError,
-        // The untyped join branch needs a persona to send, because the finalize
-        // packet carries it; until setup types an account, an untyped caller
-        // chooses a role first. The token is kept and the join action follows.
-        intent: effectivePersona ? intent : null,
+        // The untyped join branch of the resolver is the invite handoff: the
+        // accept writes the persona from the invitation row, so the token is
+        // enough and no local persona is needed (ADR-0016 §4.1, §4.5).
+        intent,
         token,
         pendingAction: pendingAction ?? (intent === 'join' ? 'join' : null),
         setupCompletedAt,
@@ -243,7 +248,10 @@ export function useSetupFlow() {
 
   const submit = useCallback(
     async (action: SetupAction, payload: { token?: string; name?: string }) => {
-      if (!effectivePersona) return false;
+      // An untyped caller sends no persona on a join: the invitation row answers
+      // it, and the schema refuses its absence on every other action.
+      const personaFromInvitation = action === 'join' && Boolean(payload.token);
+      if (!effectivePersona && !personaFromInvitation) return false;
 
       const keyForAction =
         idempotencyRef.current?.action === action
@@ -256,7 +264,7 @@ export function useSetupFlow() {
 
       try {
         const response = await apiPost<SetupFinalizeResponse>('/api/v1/setup/finalize', {
-          accountType: effectivePersona,
+          ...(effectivePersona ? { accountType: effectivePersona } : {}),
           action,
           ...(payload.token ? { join: { token: payload.token } } : {}),
           ...(payload.name ? { create: { name: payload.name } } : {}),
@@ -269,19 +277,6 @@ export function useSetupFlow() {
         setChosenPersona(effectivePersona);
         setFormOpen(false);
 
-        if (claim === null && !personaCompletedRef.current) {
-          personaCompletedRef.current = true;
-          emit('setup.persona_completed', { persona: effectivePersona });
-        }
-
-        if (!completedRef.current) {
-          completedRef.current = true;
-          emit('setup.completed', {
-            action,
-            persona: effectivePersona,
-          });
-        }
-
         // The response is the destination; the resolver will produce the same
         // one from the persona for a returning visit with no response.
         await queryClient.invalidateQueries({ queryKey: ['orgs'], refetchType: 'all' });
@@ -290,6 +285,26 @@ export function useSetupFlow() {
         // session already has the server's completion fact.
         await queryClient.invalidateQueries({ queryKey: ['setup-state'] });
         void refresh();
+
+        // The persona this packet wrote: the claim's or the local pick's, and for
+        // an untyped accept the type the state read now reports (ADR-0016 §4.11).
+        const writtenPersona =
+          effectivePersona ??
+          queryClient.getQueryData<SetupStateResponse>(['setup-state'])?.accountType ??
+          null;
+
+        if (claim === null && writtenPersona && !personaCompletedRef.current) {
+          personaCompletedRef.current = true;
+          emit('setup.persona_completed', { persona: writtenPersona });
+        }
+
+        if (!completedRef.current) {
+          completedRef.current = true;
+          emit('setup.completed', {
+            action,
+            ...(writtenPersona ? { persona: writtenPersona } : {}),
+          });
+        }
 
         // A finished accept spends the token: keeping `?intent=join&token=…` in
         // the URL reopens the join form for a completion the profile already

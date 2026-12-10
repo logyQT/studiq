@@ -376,6 +376,7 @@
       "role_in_space": "Role in the space",
       "invalid": "This code is invalid or has expired. Check the code and try again.",
       "already_used": "This invitation was already used or has expired. Ask for a new link.",
+      "class_invite": "This invitation is for a class. Only a person who already belongs to that space can join it.",
       "submit": "Join",
       "server_error": "We could not join. Try again.",
       "retry": "Try again",

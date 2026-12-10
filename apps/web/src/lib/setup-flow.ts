@@ -2,7 +2,8 @@ import { normalizeInviteToken } from '@studiq/server/lib/invite-token';
 import type { SetupAction } from '@/lib/setup';
 import { ApiError } from '@/lib/api';
 
-export type SetupSubmitErrorKind = 'invalid-code' | 'already-used' | 'org-full' | 'server';
+export type SetupSubmitErrorKind =
+  'invalid-code' | 'already-used' | 'class-invite' | 'org-full' | 'server';
 
 export interface SetupSubmitError {
   kind: SetupSubmitErrorKind;
@@ -29,6 +30,10 @@ export function validateCreateName(name: string): 'empty' | null {
  * expired, which is a different instruction from "the code is wrong". Collapsing
  * the two sent a retry after a successful accept back to the same field with a
  * message that said nothing about the token being used up (#1877).
+ *
+ * `UNPROCESSABLE_ENTITY` on a join is the class-invitation refusal: the token is
+ * valid and no retry will help, so it must not read as a transient fault. Every
+ * other 422 is a malformed packet the shell does not build.
  */
 export function classifySetupError(error: unknown): SetupSubmitError {
   if (error instanceof ApiError) {
@@ -37,6 +42,9 @@ export function classifySetupError(error: unknown): SetupSubmitError {
     }
     if (error.code === 'NOT_FOUND') {
       return { kind: 'invalid-code', code: error.code };
+    }
+    if (error.code === 'UNPROCESSABLE_ENTITY') {
+      return { kind: 'class-invite', code: error.code };
     }
     if (error.code === 'USAGE_LIMIT_EXCEEDED') {
       return { kind: 'org-full', code: error.code };

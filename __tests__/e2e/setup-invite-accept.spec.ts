@@ -91,6 +91,23 @@ async function createAccount(
 }
 
 /**
+ * A confirmed account with no persona anywhere: no claim and no
+ * `user_metadata.account_type`. This is the caller the invitation must type
+ * (ADR-0016 §4.5), and the state the proxy gates to `/setup`.
+ */
+async function createUntypedAccount(email: string): Promise<string> {
+  const db = createSeedDb();
+  const { data, error } = await db.auth.admin.createUser({
+    email,
+    password: PASSWORD,
+    email_confirm: true,
+    user_metadata: { name: email, email_verified: true },
+  });
+  if (error) throw new Error(`create ${email}: ${error.message}`);
+  return data.user.id;
+}
+
+/**
  * Sign in through the real API, then write the active-org hint the app writes
  * when it resolves a dashboard. The setup shell does not need it; the invitation
  * endpoints scope the caller's membership to it.
@@ -391,5 +408,110 @@ test.describe('#1877 — accept an invitation through the UI', () => {
     await expect(strangerPage.locator('#setup-invite-code')).toHaveValue(token);
 
     await stranger.close();
+  });
+
+  /**
+   * ADR-0016 §4.1/§4.5: an untyped caller carrying an invitation goes to the
+   * join action with `persona: null`, and the accept writes the persona from the
+   * invitation row. The person chooses nothing the invitation already knows, so
+   * the type cards must not appear at any point of the flow.
+   */
+  test('an untyped account joins an educator invitation without choosing a persona', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    const tenant = await seedInviteTenant(testInfo);
+    const tag = Date.now().toString(36);
+    const inviteeEmail = `e2e+${tag}+untyped-teacher@test.local`;
+    const inviteeId = await createUntypedAccount(inviteeEmail);
+
+    await signIn(page, tenant.managerEmail, tenant.orgId);
+    const token = await createOrgInvite(page, inviteeEmail, tenant.roleIds.teacher);
+
+    const invitee = await browser.newContext();
+    const inviteePage = await invitee.newPage();
+    await signIn(inviteePage, inviteeEmail);
+
+    // The link the invitation e-mail carries, not the intent URL: the handoff
+    // must keep the token and reach the join step on its own.
+    await inviteePage.goto(`/join?token=${encodeURIComponent(token)}`);
+    await expect(inviteePage).toHaveURL(/\/setup\?intent=join&token=/);
+    await expect(inviteePage.locator('#setup-invite-code')).toHaveValue(token);
+    await expect(
+      inviteePage.getByRole('heading', { level: 1, name: t('Setup.type.title') }),
+    ).toHaveCount(0);
+
+    const response = inviteePage.waitForResponse(
+      (res) =>
+        res.request().method() === 'POST' &&
+        new URL(res.url()).pathname === '/api/v1/setup/finalize',
+    );
+    await inviteePage.getByRole('button', { name: t('Setup.join.submit') }).click();
+    expect((await response).status()).toBe(200);
+
+    await expect(
+      inviteePage.getByRole('heading', { level: 1, name: t('Setup.done.title') }),
+    ).toBeVisible();
+    await expect(
+      inviteePage.getByRole('button', { name: t('Setup.done.educator_button') }),
+    ).toBeVisible();
+    await expect(
+      inviteePage.getByRole('heading', { level: 1, name: t('Setup.type.title') }),
+    ).toHaveCount(0);
+
+    expect(await claimedAccountType(inviteePage.request)).toBe('educator');
+    expect(await profileRow(inviteeId)).toMatchObject({
+      account_type: 'educator',
+      personal_plan_key: 'free',
+    });
+
+    await invitee.close();
+  });
+
+  test('an untyped account joins a member invitation as the student it names', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    const tenant = await seedInviteTenant(testInfo);
+    const tag = Date.now().toString(36);
+    const inviteeEmail = `e2e+${tag}+untyped-member@test.local`;
+    const inviteeId = await createUntypedAccount(inviteeEmail);
+
+    await signIn(page, tenant.managerEmail, tenant.orgId);
+    const token = await createOrgInvite(page, inviteeEmail, tenant.roleIds.member);
+
+    const invitee = await browser.newContext();
+    const inviteePage = await invitee.newPage();
+    await signIn(inviteePage, inviteeEmail);
+
+    await inviteePage.goto(`/join?token=${encodeURIComponent(token)}`);
+    await expect(inviteePage).toHaveURL(/\/setup\?intent=join&token=/);
+    await expect(inviteePage.locator('#setup-invite-code')).toHaveValue(token);
+    await expect(
+      inviteePage.getByRole('heading', { level: 1, name: t('Setup.type.title') }),
+    ).toHaveCount(0);
+
+    const response = inviteePage.waitForResponse(
+      (res) =>
+        res.request().method() === 'POST' &&
+        new URL(res.url()).pathname === '/api/v1/setup/finalize',
+    );
+    await inviteePage.getByRole('button', { name: t('Setup.join.submit') }).click();
+    expect((await response).status()).toBe(200);
+
+    await expect(
+      inviteePage.getByRole('heading', { level: 1, name: t('Setup.done.title') }),
+    ).toBeVisible();
+    await expect(
+      inviteePage.getByRole('button', { name: t('Setup.done.student_button') }),
+    ).toBeVisible();
+
+    expect(await claimedAccountType(inviteePage.request)).toBe('student');
+    expect(await profileRow(inviteeId)).toMatchObject({
+      account_type: 'student',
+      personal_plan_key: 'free',
+    });
+
+    await invitee.close();
   });
 });

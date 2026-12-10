@@ -1,4 +1,5 @@
 import { AccountType, type RequestContext, type SessionContext } from '@studiq/authz';
+import { isAccountType } from '@studiq/server/lib/authz';
 import { groupInOrg, type GroupInOrgRow } from '@studiq/server/lib/group-in-org';
 import { normalizeInviteToken } from '@studiq/server/lib/invite-token';
 import { error as logError, log, warn } from '@studiq/server/lib/log';
@@ -89,6 +90,8 @@ interface LoadedInvite {
   groupName: string | null;
   /** Organization the target group belongs to — must match `organizationId`. */
   groupOrganizationId: string | null;
+  /** The persona the invitation types an untyped caller into (ADR-0016 §4.5). */
+  targetAccountType: AccountType | null;
 }
 
 export class InvitationService {
@@ -187,7 +190,7 @@ export class InvitationService {
     const { data, error } = await supabase
       .from('invitations')
       .select(
-        'email, inviter_id, is_accepted, expires_at, organization_id, target_org_role_id, group_id, target_group_role, organizations!inner(name), org_roles!inner(name, organization_id), groups(name, organization_id)',
+        'email, inviter_id, is_accepted, expires_at, organization_id, target_org_role_id, target_account_type, group_id, target_group_role, organizations!inner(name), org_roles!inner(name, organization_id), groups(name, organization_id)',
       )
       .eq('token', token)
       .maybeSingle();
@@ -208,6 +211,7 @@ export class InvitationService {
       targetGroupRole: data.target_group_role ?? null,
       groupName: data.groups?.name ?? null,
       groupOrganizationId: data.groups?.organization_id ?? null,
+      targetAccountType: isAccountType(data.target_account_type) ? data.target_account_type : null,
     };
   }
 
@@ -227,6 +231,25 @@ export class InvitationService {
       invite.roleOrganizationId === invite.organizationId &&
       (invite.groupId === null || invite.groupOrganizationId === invite.organizationId)
     );
+  }
+
+  /**
+   * A token read for its live row, behind every gate a caller must pass before
+   * the row's contents mean anything: it names an existing invitation, that
+   * invitation is usable, and the inviter may still grant what it grants.
+   */
+  private async resolveUsableInvite(
+    token: string,
+  ): Promise<ServiceResult<LoadedInvite & { organizationId: string }, 'NOT_FOUND' | 'GONE'>> {
+    const inviteToken = normalizeInviteToken(token);
+    if (!inviteToken) return failure('NOT_FOUND');
+
+    const invite = await this.loadInvite(inviteToken);
+    if (!invite) return failure('NOT_FOUND');
+    if (!this.isInviteUsable(invite)) return failure('GONE');
+    if (!(await this.isInviteAuthorized(invite))) return failure('GONE');
+
+    return success(invite);
   }
 
   /**
@@ -753,13 +776,9 @@ export class InvitationService {
   > {
     // The join screens ask for a „kod”, but „Kopiuj link” copies a URL. Accept
     // either: both surfaces converge here, and a link is never sent to the DB.
-    const inviteToken = normalizeInviteToken(token);
-    if (!inviteToken) return failure('NOT_FOUND');
-
-    const invite = await this.loadInvite(inviteToken);
-    if (!invite) return failure('NOT_FOUND');
-    if (!this.isInviteUsable(invite)) return failure('GONE');
-    if (!(await this.isInviteAuthorized(invite))) return failure('GONE');
+    const resolved = await this.resolveUsableInvite(token);
+    if (isFailure(resolved)) return resolved;
+    const invite = resolved.data;
 
     // `inviterId` deliberately stays server-side: the public preview only needs
     // the org/role names — and, for a class invite, the class name/role of the
@@ -782,6 +801,24 @@ export class InvitationService {
     token: string,
   ): Promise<ServiceResult<{ id: string; name: string; orgRoleId: string }>> {
     return this.acceptInvitationForUser(ctx.userId, token);
+  }
+
+  /**
+   * The persona an invitation types an untyped caller into (ADR-0016 §4.5).
+   *
+   * The setup packet carries no `accountType` when an untyped caller joins, so
+   * the row is the one source of the type. The usability and authority gates of
+   * the accept run first, or a spent token would type from a row the accept then
+   * refuses. `null` is a class invitation: it never types an account, and the
+   * caller answers that with a bounded refusal.
+   */
+  async targetAccountTypeForToken(
+    token: string,
+  ): Promise<ServiceResult<AccountType | null, 'NOT_FOUND' | 'GONE'>> {
+    const resolved = await this.resolveUsableInvite(token);
+    if (isFailure(resolved)) return resolved;
+
+    return success(resolved.data.targetAccountType);
   }
 
   /**

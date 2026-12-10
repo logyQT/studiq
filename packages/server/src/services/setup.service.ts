@@ -113,7 +113,10 @@ export class SetupService {
       OrganizationService,
       'createForUser' | 'joinOrganizationForUser'
     > = organizationService,
-    private invitations: Pick<InvitationService, 'acceptInvitationForUser'> = invitationService,
+    private invitations: Pick<
+      InvitationService,
+      'acceptInvitationForUser' | 'targetAccountTypeForToken'
+    > = invitationService,
     private createAdminClient: () => SupabaseClient<Database> = createServiceClient,
     private wait: (ms: number) => Promise<void> = (ms) =>
       new Promise((resolve) => setTimeout(resolve, ms)),
@@ -123,7 +126,16 @@ export class SetupService {
     userId: string,
     input: FinalizeSetupInput,
   ): Promise<ServiceResult<FinalizeSetupResult>> {
-    if (!ALLOWED_ACTIONS[input.accountType].includes(input.action)) {
+    // ADR-0016 §4.5: an untyped caller joining from an invitation is typed by
+    // the invitation row, never by the request body. The schema allows the
+    // absent persona only on that path, so the row is the only source left.
+    const resolved: ServiceResult<AccountType> = input.accountType
+      ? success(input.accountType)
+      : await this.invitationAccountType(input);
+    if (isFailure(resolved)) return resolved;
+    const accountType = resolved.data;
+
+    if (!ALLOWED_ACTIONS[accountType].includes(input.action)) {
       // Same code as the direct `POST /api/v1/organization` gate. Nothing is
       // written: no row, no persona, no marker.
       return failure('FORBIDDEN');
@@ -136,8 +148,8 @@ export class SetupService {
       .insert({
         user_id: userId,
         idempotency_key: input.idempotencyKey,
-        destination: DESTINATION_BY_PERSONA[input.accountType],
-        account_type: input.accountType,
+        destination: DESTINATION_BY_PERSONA[accountType],
+        account_type: accountType,
         action: input.action,
         status: 'pending',
         // The lease compares this value, so the claim sets it on the same clock
@@ -194,6 +206,22 @@ export class SetupService {
     }
 
     return this.run(admin, userId, input, row);
+  }
+
+  /**
+   * The persona the packet's invitation names (ADR-0016 §4.5). Called only when
+   * the caller sent none: a typed caller keeps the claim it sent. A class
+   * invitation names no persona and never types an account, so an untyped caller
+   * cannot accept one — that answers `UNPROCESSABLE_ENTITY`, not a server fault.
+   */
+  private async invitationAccountType(
+    input: FinalizeSetupInput,
+  ): Promise<ServiceResult<AccountType>> {
+    const derived = await this.invitations.targetAccountTypeForToken(input.join?.token ?? '');
+    if (isFailure(derived)) return failure(derived.error);
+    if (!derived.data) return failure('UNPROCESSABLE_ENTITY');
+
+    return success(derived.data);
   }
 
   /** The done screen's bootstrap: the row's persona and the completion fact. */

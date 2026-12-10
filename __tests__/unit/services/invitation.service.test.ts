@@ -95,6 +95,7 @@ function inviteRow(overrides: Record<string, unknown> = {}) {
     is_accepted: false,
     organization_id: 'uni-1',
     target_org_role_id: 'role-member',
+    target_account_type: 'student',
     group_id: null,
     target_group_role: null,
     groups: null,
@@ -1212,6 +1213,67 @@ describe('InvitationService', () => {
       expect(result.success).toBe(false);
       expect(result.error).toBe('GONE');
       expect(mock.rpc).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('targetAccountTypeForToken', () => {
+    // ADR-0016 §4.5 (#1877): an untyped caller joining from an invitation is
+    // typed from the row, so the setup packet asks the row for its persona
+    // instead of trusting a request body.
+    beforeEach(() => {
+      mock.rpc.mockResolvedValue({ data: true, error: null });
+    });
+
+    it('answers the persona the invitation carries', async () => {
+      mock.from.mockReturnValueOnce(qb(inviteRow({ target_account_type: 'educator' })));
+
+      const result = await service.targetAccountTypeForToken('valid-token');
+
+      expect(result).toEqual({ success: true, data: 'educator' });
+    });
+
+    it('answers null for a class invitation, which never types an account', async () => {
+      mock.from.mockReturnValueOnce(
+        qb(
+          inviteRow({
+            target_account_type: null,
+            group_id: 'group-1',
+            target_group_role: 'member',
+            groups: { name: 'Class 1A', organization_id: 'uni-1' },
+          }),
+        ),
+      );
+
+      const result = await service.targetAccountTypeForToken('class-token');
+
+      expect(result).toEqual({ success: true, data: null });
+    });
+
+    it('answers GONE for a spent token, the same code the accept uses', async () => {
+      mock.from.mockReturnValueOnce(qb(inviteRow({ is_accepted: true })));
+
+      const result = await service.targetAccountTypeForToken('spent-token');
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('GONE');
+    });
+
+    it('answers NOT_FOUND without querying a value that carries no token', async () => {
+      const result = await service.targetAccountTypeForToken('http://localhost:3012/join');
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('NOT_FOUND');
+      expect(mock.from).not.toHaveBeenCalled();
+    });
+
+    it('answers GONE when the inviter may no longer assign the role', async () => {
+      mock.from.mockReturnValueOnce(qb(inviteRow()));
+      mock.rpc.mockResolvedValue({ data: false, error: null });
+
+      const result = await service.targetAccountTypeForToken('demoted-inviter');
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('GONE');
     });
   });
 
