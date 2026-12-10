@@ -1488,6 +1488,18 @@
     "group_membership_failed": "Failed to update group memberships",
     "no_results_subject": "members"
   },
+  "QuestionUsage": {
+    "title": "Used in",
+    "empty": "Not used in any quiz or assignment",
+    "quizzes": "{count, plural, one {# quiz} other {# quizzes}}",
+    "assignments": "{count, plural, one {# assignment} other {# assignments}}",
+    "hidden": "{count, plural, one {+# owned by another teacher} other {+# owned by other teachers}}",
+    "status_draft": "draft",
+    "status_published": "published",
+    "status_closed": "closed",
+    "impact_quizzes": "This question will be removed from {count, plural, one {# quiz} other {# quizzes}} ({names}). You cannot create assignments from {count, plural, one {this quiz} other {these quizzes}} until you edit {count, plural, one {it} other {them}}.",
+    "impact_assignments": "Published assignments keep their copy."
+  },
   "ReviewForecast": {
     "title": "Coming up",
     "range": "Next {days} days",

@@ -1,4 +1,6 @@
 import { countOwned } from '@studiq/server/lib/usage-counters';
+import { readQuestionUsage } from '@studiq/server/lib/question-usage';
+import type { QuestionUsage } from '@studiq/server/models/question-usage.model';
 import type { RequestContext } from '@studiq/authz';
 import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
 import { recordExposure } from '@studiq/server/lib/exposure-ledger';
@@ -461,6 +463,35 @@ export class QuestionService {
         groupIds: event.group_ids,
       })),
     });
+  }
+
+  /**
+   * Usage of the items whose answer key the caller may read. It is a staff view: a learner must
+   * not learn that an item is on an assessment, so any other id is left out.
+   */
+  async usage(
+    ids: string[],
+    ctx: RequestContext,
+  ): Promise<ServiceResult<Record<string, QuestionUsage>>> {
+    const supabase = await this.clientFactory();
+    const { data, error } = await supabase
+      .from('questions')
+      .select('id, created_by, organization_id')
+      .in('id', ids)
+      .neq('status', 'deleted');
+    if (error) return toDbFailure(error);
+
+    const allowed = dbRows(data).filter(
+      (question) =>
+        (!question.organization_id || sameOrgId(question.organization_id, ctx.activeOrgId)) &&
+        canReadQuestionKey(ctx, question),
+    );
+    const usage = await readQuestionUsage(
+      allowed.map((question) => question.id),
+      ctx,
+    );
+    if (isFailure(usage)) return usage;
+    return success(Object.fromEntries(usage.data));
   }
 
   async update(
