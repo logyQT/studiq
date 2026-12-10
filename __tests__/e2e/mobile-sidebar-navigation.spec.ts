@@ -69,6 +69,40 @@ test('the sheet survives an open that changes nothing', async ({ page, loginAs }
   await expect(sheet(page)).toBeVisible();
 });
 
+test('a tap on the current page item closes the sheet and keeps the URL', async ({
+  page,
+  loginAs,
+}) => {
+  await loginAs('student');
+  await openSheet(page);
+
+  // `/app` is already the destination, so this tap changes no pathname. Only the
+  // tap itself can close the sheet, or the tap reads as broken.
+  await sheet(page).locator('[data-nav-id="app.overview"]').tap();
+
+  await expect(sheet(page)).toBeHidden();
+  await expect(page).toHaveURL(/\/app$/);
+});
+
+test('a tap on a control that is not a link keeps the sheet open', async ({ page, loginAs }) => {
+  await loginAs('student');
+  await openSheet(page);
+
+  // The user menu is a button in the sheet footer. It opens its own drawer, and
+  // that drawer is not a destination, so the sheet must stay underneath it.
+  const userMenu = sheet(page).locator('[data-sidebar="footer"] [data-sidebar="menu-button"]');
+  await expect(userMenu).toBeEnabled();
+  await userMenu.tap();
+
+  // A beat past the close animation: a handler that closed on every tap has
+  // dismissed the sheet by now, while the exit transition still showed it.
+  await page.waitForTimeout(500);
+  await expect(sheet(page)).toBeVisible();
+  // The drawer proves the tap registered: without it, a tap that missed would
+  // pass this test the same way.
+  await expect(page.locator('[data-slot="drawer-content"]')).toBeVisible();
+});
+
 test('a navigation while the sheet is closed does not dismiss the next open', async ({
   page,
   loginAs,

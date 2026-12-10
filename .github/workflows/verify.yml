@@ -94,6 +94,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       app: ${{ steps.diff.outputs.app }}
+      mutation_surface: ${{ steps.diff.outputs.mutation_surface }}
       qa_shards: ${{ steps.diff.outputs.qa_shards }}
       ai_suite: ${{ steps.diff.outputs.ai_suite }}
       payments: ${{ steps.diff.outputs.payments }}
@@ -111,6 +112,12 @@ jobs:
           set -euo pipefail
           base="${BASE_REF:-${MERGE_BASE_REF#refs/heads/}}"
           echo "app=true" >> "$GITHUB_OUTPUT"
+          # The mutation gate reads product code only (packages/server/src,
+          # apps/web/src/lib). A diff that touches neither surface has nothing to
+          # mutate, so the job is skipped — unless the sampler, its parser or its
+          # own test changed: that PR must run the gate's unit tests in CI even
+          # though it samples no product line.
+          echo "mutation_surface=false" >> "$GITHUB_OUTPUT"
           # The Stripe sandbox job is never required and is gated on the
           # repository variable as well; this only narrows a PR to the payment
           # surface it can actually change. Schedule/dispatch runs it. The
@@ -140,6 +147,9 @@ jobs:
             # must run the suite it edits, and so must a code/lockfile change.
             if ! grep -qvE '^(qa/|__tests__/qa/|__tests__/admin/|docs/|apps/admin/|\.agents/)|\.md$|^skills-lock\.json$' <<< "$changed"; then
               echo "app=false" >> "$GITHUB_OUTPUT"
+            fi
+            if grep -qE '^(packages/server/src/|apps/web/src/lib/|scripts/mutate\.ts|scripts/mutate-diff\.ts|scripts/lib/flags\.ts|scripts/lib/test-title-filter\.ts|__tests__/unit/scripts/mutate-diff\.test\.ts)' <<< "$changed"; then
+              echo "mutation_surface=true" >> "$GITHUB_OUTPUT"
             fi
           fi
           python3 - "$base" <<'PY' >> "$GITHUB_OUTPUT"
@@ -474,6 +484,81 @@ jobs:
             bun-ubuntu-24.04-
       - run: bun install --frozen-lockfile
       - run: bun run test:unit
+
+  # Mutation gate: break a sampled added line once and fail when no test
+  # notices. It catches the one class no other gate sees — a guard the suite
+  # passes with and without — and it is **not** a required context: a required
+  # check is the operator's step. Plan and roll-out: docs/plans/mutation-ci.md.
+  #
+  # Bounded twice: `--max 25` mutants (files ordered by `sha256(pr|file)`, then
+  # guard-shaped lines first within a file, ties on `sha256(pr|file|line)`, so one
+  # PR and base always sample the same lines) and 60 s per mutant. A timeout is an
+  # ERROR, never a pass, and a row the 720 s cap cut before it ran fails the run
+  # too. A skipped job reports success, like every other leg.
+  mutation:
+    needs: [scope]
+    if: >-
+      github.event_name == 'pull_request' &&
+      needs.scope.outputs.app == 'true' &&
+      needs.scope.outputs.mutation_surface == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The PR's own head, not the merge ref a pull_request run checks out by
+          # default: the sampled lines must be the lines the PR adds.
+          ref: ${{ github.event.pull_request.head.sha }}
+          # The diff is three-dot: a shallow clone has no merge base.
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm install -g bun@${{ env.BUN_VERSION }}
+      - name: Restore bun install cache
+        id: bun-cache-mutation
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-ubuntu-24.04-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-ubuntu-24.04-
+      - run: bun install --frozen-lockfile
+      - name: Mutation gate
+        # `--json` keeps stdout as NDJSON (the artifact) and sends progress to
+        # stderr, where the job log already is. The summary is appended on both
+        # outcomes: a red run has to publish the table that explains it.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set +e
+          bun run mutation:diff -- \
+            --base "$BASE_SHA" \
+            --head HEAD \
+            --pr "$PR_NUMBER" \
+            --max 25 \
+            --summary "$RUNNER_TEMP/mutation-summary.md" \
+            --json > "$RUNNER_TEMP/mutation.ndjson"
+          code=$?
+          # The summary is written before the exit code is honoured, so the
+          # table survives a red gate; a precondition failure writes none.
+          if [ -f "$RUNNER_TEMP/mutation-summary.md" ]; then
+            cat "$RUNNER_TEMP/mutation-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$code"
+      - name: Upload the mutation report
+        # The NDJSON is the machine record of what was sampled and what each
+        # mutant did, so a survivor can be re-run without guessing.
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutation-report
+          path: |
+            ${{ runner.temp }}/mutation.ndjson
+            ${{ runner.temp }}/mutation-summary.md
+          retention-days: 7
+          if-no-files-found: ignore
 
   integration:
     needs: [scope]
