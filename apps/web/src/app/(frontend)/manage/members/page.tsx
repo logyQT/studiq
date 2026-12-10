@@ -39,8 +39,10 @@ import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
+import { usePermission } from '@/hooks/use-permission';
 import { apiDelete, apiGet, apiPut } from '@/lib/api';
 import { formatDate } from '@/lib/datetime';
+import { resolveMemberActions } from '@/lib/member-actions';
 import { loadMembersDirectory } from '@/lib/members-directory';
 import { SrLabel } from '@/components/shared/sr-label';
 import { MemberExportButton } from '@/components/manage/member-export-button';
@@ -88,6 +90,7 @@ export default function MembersPage() {
   const t = useTranslations('ManageMembersPage');
   const locale = useLocale();
   const { user } = useAuth();
+  const permission = usePermission();
   const [members, setMembers] = useState<Member[]>([]);
   const [orgGroups, setOrgGroups] = useState<OrgGroup[]>([]);
   const [roles, setRoles] = useState<OrgRole[]>([]);
@@ -142,6 +145,12 @@ export default function MembersPage() {
     visibleCount: filtered.length,
     query: search,
     activeFilters: filterRole !== 'all' ? 1 : 0,
+  });
+
+  const memberActions = resolveMemberActions({
+    canManageMembers: permission('org.member.manage'),
+    canManageGroupMembers: permission('group.member.manage'),
+    groupsReadable,
   });
 
   function openManageDialog(member: Member) {
@@ -337,34 +346,38 @@ export default function MembersPage() {
                     <span className="text-xs text-muted-foreground">{t('self_label')}</span>
                   ) : (
                     <div className="flex justify-end gap-2">
-                      {groupsReadable && (
+                      {memberActions.canManageGroups && (
                         <Button variant="ghost" size="sm" onClick={() => openManageDialog(m)}>
                           {t('manage_groups')}
                         </Button>
                       )}
-                      <Select
-                        value={m.orgRoleId}
-                        onValueChange={(orgRoleId) => {
-                          if (orgRoleId === m.orgRoleId) return;
-                          setChangingRole({ id: m.id, orgRoleId });
-                        }}
-                      >
-                        <SelectTrigger className="w-36 h-8">
-                          <Shield className="mr-1 h-3 w-3" />
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {roles.map((r) => (
-                            <SelectItem key={r.id} value={r.id}>
-                              {r.displayName ?? r.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Button variant="ghost" size="icon" onClick={() => setRemoveId(m.id)}>
-                        <UserMinus className="h-4 w-4 text-destructive" />
-                        <SrLabel k="remove_member" values={{ name: m.full_name || m.email }} />
-                      </Button>
+                      {memberActions.canChangeRole && (
+                        <Select
+                          value={m.orgRoleId}
+                          onValueChange={(orgRoleId) => {
+                            if (orgRoleId === m.orgRoleId) return;
+                            setChangingRole({ id: m.id, orgRoleId });
+                          }}
+                        >
+                          <SelectTrigger className="w-36 h-8">
+                            <Shield className="mr-1 h-3 w-3" />
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {roles.map((r) => (
+                              <SelectItem key={r.id} value={r.id}>
+                                {r.displayName ?? r.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                      {memberActions.canRemove && (
+                        <Button variant="ghost" size="icon" onClick={() => setRemoveId(m.id)}>
+                          <UserMinus className="h-4 w-4 text-destructive" />
+                          <SrLabel k="remove_member" values={{ name: m.full_name || m.email }} />
+                        </Button>
+                      )}
                     </div>
                   )}
                 </TableCell>
