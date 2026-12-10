@@ -2,10 +2,12 @@ import { AccountType, LIMIT_KEYS, type LimitKey, LIMITS, type RequestContext } f
 import { wrapService } from '@studiq/server/lib/observability';
 import { type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
+import { dbTotal } from '@studiq/server/lib/supabase/rows';
 import {
   countOwned,
   countQuizAttemptsToday,
   nextUtcDayStart,
+  type OwnedTable,
 } from '@studiq/server/lib/usage-counters';
 import type { UsageRow } from '@studiq/server/models/usage.model';
 import { entitlementResolver } from '@studiq/server/services/entitlement.resolver';
@@ -24,13 +26,15 @@ export class UsageOverviewService {
     const { limits, limitSources } = await entitlementResolver.resolveEntitlements(ctx);
 
     const orgCount = async (table: 'groups' | 'org_members'): Promise<Reading> => {
+      const orgId = ctx.activeOrgId;
+      if (orgId === null) return { used: 0 };
       const { count } = await supabase
         .from(table)
         .select('organization_id', { count: 'exact', head: true })
-        .eq('organization_id', ctx.activeOrgId ?? '');
-      return { used: count ?? 0 };
+        .eq('organization_id', orgId);
+      return { used: dbTotal(count) };
     };
-    const owned = async (table: Parameters<typeof countOwned>[2]): Promise<Reading> => ({
+    const owned = async (table: OwnedTable): Promise<Reading> => ({
       used: await countOwned(supabase, ctx, table),
     });
 
@@ -54,10 +58,11 @@ export class UsageOverviewService {
     const rows = await Promise.all(
       LIMIT_KEYS.map(async (key) => {
         const { scope } = LIMITS[key];
-        const limit = limits[key] ?? 0;
         const source = limitSources[key];
+        const limit = limits[key];
+        // A missing record entry and `0` both mean "no capacity": no row.
+        if (!source || !limit) return [];
         // The capacity of the organisation is the concern of its managers.
-        if (!source || limit === 0) return [];
         if (scope === 'org' && ctx.accountType !== AccountType.MANAGER) return [];
         const { used, resetsAt = null } = await readers[key]();
         return [{ key, scope, used, limit, source, resetsAt }];

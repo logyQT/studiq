@@ -1,5 +1,6 @@
 import type { RequestContext } from '@studiq/authz';
 import { ownScopedQuery } from '@studiq/server/lib/query-list';
+import { dbTotal } from '@studiq/server/lib/supabase/rows';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
@@ -8,7 +9,7 @@ import type { Database } from '../types/database';
  * read the same function, so the number on screen is the number that blocks.
  */
 
-type OwnedTable = 'flashcards' | 'flashcard_decks' | 'questions' | 'question_banks';
+export type OwnedTable = 'flashcards' | 'flashcard_decks' | 'questions' | 'question_banks';
 
 /**
  * Content rows of the caller. Inside an org only that org's rows count, so personal content
@@ -21,14 +22,14 @@ export async function countOwned(
   ctx: RequestContext,
   table: OwnedTable,
 ): Promise<number> {
+  // `id` and not `*`: `*` needs SELECT on the revoked `model_answer` column (#1173).
   const query =
     table === 'questions'
-      ? // `id` and not `*`: `*` needs SELECT on the revoked `model_answer` column (#1173).
-        supabase.from(table).select('id', { count: 'exact', head: true }).neq('status', 'deleted')
+      ? supabase.from(table).select('id', { count: 'exact', head: true }).neq('status', 'deleted')
       : supabase.from(table).select('*', { count: 'exact', head: true });
 
   const { count } = await ownScopedQuery(query, ctx);
-  return count ?? 0;
+  return dbTotal(count);
 }
 
 /** Start of the current UTC day: the window of the daily practice-quiz quota. */
@@ -53,5 +54,5 @@ export async function countQuizAttemptsToday(
     .eq('user_id', ctx.userId)
     .eq('is_assignment_attempt', false)
     .gte('started_at', utcDayStart().toISOString());
-  return count ?? 0;
+  return dbTotal(count);
 }

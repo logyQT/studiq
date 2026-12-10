@@ -245,6 +245,36 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
     expect(limits.max_flashcards).toBe(0);
   });
 
+  it('row 6c: no plan at all leaves every user key at 0 and names no source', async () => {
+    mockResolverTables(mock, {});
+
+    const { limits, limitSources } = await resolver.resolveEntitlements(baseCtx);
+
+    // A caller with no plan has no candidate layer, so the composed value is
+    // the "blocked" 0 — never 1 and never unlimited.
+    expect(limits.max_flashcards).toBe(0);
+    expect(limits.max_questions).toBe(0);
+    expect(limitSources.max_flashcards).toBeUndefined();
+  });
+
+  it('an organisation with no plan grants no org capacity and names no org source', async () => {
+    mockResolverTables(mock, {
+      orgPlan: null, // the membership row embeds no plan
+      roleProfile: 'learner',
+      personalPlanKey: 'free',
+      planLimits: { free: PERSONAL_LIMITS },
+    });
+
+    const { limits, limitSources } = await resolver.resolveEntitlements(memberCtx());
+
+    // Org-scope capacity comes from the verified org's plan only; a missing plan
+    // is 0, and a 0 is not an org-granted limit.
+    expect(limits.max_students).toBe(0);
+    expect(limits.max_groups).toBe(0);
+    expect(limitSources.max_students).toBeUndefined();
+    expect(limitSources.max_groups).toBeUndefined();
+  });
+
   it('ships every catalog limit key, so a quota-0 key is explainable from one payload', async () => {
     mockResolverTables(mock, { personalPlanKey: 'free', planLimits: { free: {} } });
 
