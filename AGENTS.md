@@ -732,9 +732,10 @@ Next.js 16 uses `proxy.ts` — **do NOT rename it to `middleware.ts`**:
 
 Rules live in `packages/server/src/config/routes.config.ts` (`routeRules`) — evaluated in order, for UI paths only: the proxy returns for `/api/*` before `routeRules` is consulted, so an API rule could never run and none is declared.
 
-1. If the user is logged in and `redirectIfAuthenticated` matches → redirect to the neutral `/dashboard` landing (never an area: which area is home is the active org's permissions, which the proxy cannot read)
+1. If the user is logged in and `redirectIfAuthenticated` matches → redirect to the neutral `/dashboard` landing (never an area: which area is home is the active org's permissions, which the proxy cannot read); an untyped session goes to `/setup`, the one gated product route it may reach
 2. If `requireAuth` + no session → redirect to `/login?next=…`
-3. If `allowedAccountTypes` + account type mismatch → redirect to `/dashboard` (only the onboarding exceptions declare a persona: `/setup/org` MANAGER, `/setup` EDUCATOR)
+3. If the session has no account type and the rule does not opt in with `allowUntyped` → redirect to `/setup` (ADR-0016 §4.2: untyped is a first-class gated state, and the predicate is per rule, never a catch-all — a path with no rule passes as a public page, which is how `/join` forwards its token)
+4. If `allowedAccountTypes` + account type mismatch → redirect to `/dashboard` (only the onboarding exceptions declare a persona: `/setup/org` MANAGER, `/setup` EDUCATOR)
 
 API auth is per handler. `withAuth()` (a claim-bearing caller) or `withSession()` (a proven user with no claim, ADR-0016 §4.2) in the route file is the only gate — the proxy skips `/api/*`; the handlers that are deliberately open are declared in `PUBLIC_API` in the same `routes.config.ts`, and `__tests__/unit/proxy/api-auth-inventory.test.ts` fails on an undeclared open handler, on a declaration that no longer matches a route, or on a route rule that claims an API path. `subscription-plans` is the public pricing catalogue (`listPublic`/`getByKey`, no session). `stripe/webhook` is public because Stripe cannot send a session (signature-verified under the `stripe` driver); the mock driver still authenticates the caller itself (`withAuth`) and must keep doing so. A new route outside the declared set is public unless it calls `withAuth()` or `withSession()`.
 

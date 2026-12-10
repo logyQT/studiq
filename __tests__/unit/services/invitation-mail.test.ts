@@ -111,14 +111,14 @@ describe('InvitationService e-mail delivery', () => {
   function singleInsert(org: string) {
     request.from
       .mockReturnValueOnce(qb({ organization_id: org }))
-      .mockReturnValueOnce(qb({ id: 'member' }))
+      .mockReturnValueOnce(qb({ id: 'member', name: 'member' }))
       .mockReturnValueOnce(qb({ id: 'inv-1', token: TOKEN }));
   }
 
   function bulkInsert(org: string, rows: Array<{ id: string; token: string; email: string }>) {
     request.from
       .mockReturnValueOnce(qb({ organization_id: org }))
-      .mockReturnValueOnce(qb([{ id: 'member' }]))
+      .mockReturnValueOnce(qb([{ id: 'member', name: 'member' }]))
       .mockReturnValueOnce(qb(rows));
   }
 
