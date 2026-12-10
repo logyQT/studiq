@@ -190,8 +190,9 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
   }
 
   // The bare intent keeps the opt-in "join another space" surface (ADR-0016
-  // §4.1); a usable token carries the same meaning, whatever the intent says.
-  if (input.intent === 'join' || input.inviteTokenState === 'usable') {
+  // §4.1). A usable token reaches it too: every invitation link forwards here
+  // with `intent=join`, and a fresh token is exactly what that intent acts on.
+  if (input.intent === 'join') {
     return {
       ...meta,
       step: 'action',
