@@ -105,8 +105,18 @@ export function ReviewForecastCard({ goal }: { goal: number }) {
                   {goal > 0 && (
                     <ReferenceLine y={goal} ifOverflow="extendDomain" strokeDasharray="4 4" />
                   )}
-                  <Bar dataKey="overdue" stackId="day" fill="var(--color-overdue)" />
-                  <Bar dataKey="due" stackId="day" fill="var(--color-due)" />
+                  <Bar
+                    dataKey="overdue"
+                    stackId="day"
+                    fill="var(--color-overdue)"
+                    isAnimationActive={false}
+                  />
+                  <Bar
+                    dataKey="due"
+                    stackId="day"
+                    fill="var(--color-due)"
+                    isAnimationActive={false}
+                  />
                 </BarChart>
               </ResponsiveContainer>
             </ChartContainer>

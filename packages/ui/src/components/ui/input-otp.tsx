@@ -52,7 +52,10 @@ function InputOTPSlot({
       {char}
       {hasFakeCaret && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className="animate-caret-blink bg-foreground h-4 w-px duration-1000" />
+          {/* The caret blink is the platform text convention, not decoration: a static
+              caret reads as a field that stopped taking input. Motion-sensitive users
+              get the same caret, unblinking. */}
+          <div className="animate-caret-blink bg-foreground h-4 w-px motion-reduce:animate-none" />
         </div>
       )}
     </div>
