@@ -49,14 +49,12 @@ async function createDeck(page: Page): Promise<string> {
   return id;
 }
 
-test.describe('touch (375 px)', () => {
+test.describe('touch', () => {
   test.use({ viewport: { width: 375, height: 812 }, hasTouch: true });
 
   test('a tap on a sidebar row leaves no hover background', async ({ page }) => {
     await signIn(page, 'student');
     await page.goto('/app');
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
     expect(await media(page), 'the context reports a non-hovering coarse pointer').toEqual({
       noHover: true,
       canHover: false,
