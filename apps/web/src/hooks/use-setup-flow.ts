@@ -53,8 +53,12 @@ function readClaim(user: { app_metadata: Record<string, unknown> } | null): Acco
  *
  * `router.replace` schedules its URL write, so a reload between the committed
  * packet and that write still captured `?intent=join&token=<spent>` and rebuilt
- * the join step from it (#1877, D-R2-1). `history.replaceState` lands the URL
- * before the first `await`; the caller keeps the router in step separately.
+ * the join step from it (#1877, D-R2-1). This call is the whole URL write: the
+ * step renders from state, and a soft navigation to the same route would fetch
+ * an RSC payload the Done step does not need. A client navigation in this window
+ * is not free — a reload that aborts that fetch makes the router fall back to a
+ * document navigation, which cancels the reload the caller just asked for
+ * (#1880, Firefox `NS_BINDING_ABORTED`).
  */
 function dropHandoffFromUrl(): void {
   window.history.replaceState(window.history.state, '', '/setup');
@@ -358,7 +362,6 @@ export function useSetupFlow() {
           // The URL is part of the handoff: drop it here, before the first
           // `await`, so a reload in this window cannot rebuild the spent step.
           dropHandoffFromUrl();
-          router.replace('/setup');
         }
 
         // The response is the destination; the resolver will produce the same
@@ -399,7 +402,7 @@ export function useSetupFlow() {
         setIsSubmitting(false);
       }
     },
-    [claim, effectivePersona, emit, intent, queryClient, refresh, router, token],
+    [claim, effectivePersona, emit, intent, queryClient, refresh, token],
   );
 
   const submitJoin = useCallback(
