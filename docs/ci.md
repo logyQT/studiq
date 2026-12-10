@@ -500,6 +500,11 @@ commit before checking — uncommitted work is invisible to it.
 always means over budget; the `XS`/`S`/`M` boundaries are absolute (10/50/200),
 so `size/L` only appears when the limit is above 200.
 
+A PR whose diff adds, changes or deletes a `supabase/migrations/*.sql` file also
+gets `db:migration`, and loses it when no migration is left in the diff.
+Migration SQL stays inside the reviewable-line budget: it is production SQL that
+needs a careful read.
+
 No push or label starts a review. Normal PRs use the repo-owned
 `studiq-review` skill (`.agents/skills/studiq-review/SKILL.md`), which verifies
 claims in the code, docs and running app. For an over-budget (`size/XL`) or

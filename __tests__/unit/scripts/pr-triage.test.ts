@@ -28,8 +28,14 @@ interface Output {
   testLines: number;
   docLines: number;
   excludedLines: number;
+  migrations: string[];
   bucket: string;
   label: {
+    name: string;
+    color: string;
+    description: string;
+  };
+  migrationLabel: {
     name: string;
     color: string;
     description: string;
@@ -69,6 +75,10 @@ function isLabel(value: unknown): value is Output['label'] {
   );
 }
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry: unknown) => typeof entry === 'string');
+}
+
 function isOutput(value: unknown): value is Output {
   return (
     typeof value === 'object' &&
@@ -81,10 +91,14 @@ function isOutput(value: unknown): value is Output {
     typeof value.docLines === 'number' &&
     'excludedLines' in value &&
     typeof value.excludedLines === 'number' &&
+    'migrations' in value &&
+    isStringArray(value.migrations) &&
     'bucket' in value &&
     typeof value.bucket === 'string' &&
     'label' in value &&
     isLabel(value.label) &&
+    'migrationLabel' in value &&
+    isLabel(value.migrationLabel) &&
     'overLimit' in value &&
     typeof value.overLimit === 'boolean'
   );
@@ -236,6 +250,33 @@ describe('scripts/pr-triage', () => {
       color: 'b60205',
       description: 'Over the 100-line review budget',
     });
+  });
+
+  it('flags a PR that adds a migration', () => {
+    const repo = makeRepo();
+    write(repo, 'supabase/migrations/20261210120000_add_widgets.sql', lines(3));
+    write(repo, 'apps/web/src/feature.ts', lines(2));
+    commit(repo);
+
+    const output = run(repo, ['--base', 'HEAD~1', '--json']);
+
+    expect(output.migrations).toEqual(['supabase/migrations/20261210120000_add_widgets.sql']);
+    expect(output.migrationLabel).toEqual({
+      name: 'db:migration',
+      color: '5319e7',
+      description: 'Adds or changes a Supabase migration',
+    });
+    // Migrations are production SQL, so they stay inside the size budget.
+    expect(output.total).toBe(5);
+  });
+
+  it('reports no migration for SQL outside the migrations directory', () => {
+    const repo = makeRepo();
+    write(repo, 'supabase/seeds/widgets.sql', lines(3));
+    write(repo, 'supabase/migrations/README.md', lines(3));
+    commit(repo);
+
+    expect(run(repo, ['--base', 'HEAD~1', '--json']).migrations).toEqual([]);
   });
 
   it('exits 2 when a flag is present without a value', () => {
