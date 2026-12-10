@@ -25,6 +25,7 @@ import { useOrgs } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
 import { apiPost } from '@/lib/api';
 import { questionKeys } from '@/lib/query-keys';
+import { type BulkBank, questionBulkAccess } from '@/lib/question-bulk-access';
 
 type Translator = ReturnType<typeof useTranslations>;
 type OpenDialog = 'delete' | 'topics' | 'copy' | null;
@@ -32,8 +33,9 @@ type TopicOperation = 'add' | 'remove';
 
 interface QuestionBulkProps {
   bankId: string;
-  /** The selected ids of the current page. */
-  selectedIds: string[];
+  /** The selected questions of the current page. */
+  selected: Array<{ id: string; created_by: string }>;
+  bank: BulkBank | undefined;
   onClearSelection: () => void;
   topics: Topic[];
   t: Translator;
@@ -45,12 +47,15 @@ interface QuestionBulkProps {
  */
 export function QuestionBulk({
   bankId,
-  selectedIds,
+  selected,
+  bank: currentBank,
   onClearSelection,
   topics,
   t,
 }: QuestionBulkProps) {
   const permission = usePermission();
+  const selectedIds = selected.map((question) => question.id);
+  const can = questionBulkAccess(selected, currentBank, permission);
   const queryClient = useQueryClient();
   const { activeOrg } = useOrgs();
   const [dialog, setDialog] = useState<OpenDialog>(null);
@@ -61,7 +66,7 @@ export function QuestionBulk({
 
   const { data: banksPage } = useApiQuery<{ items: QuestionBank[] }>({
     queryKey: [...questionKeys.banks.all, 'copy-targets', activeOrg?.id ?? null],
-    url: '/api/v1/questions/banks?limit=500',
+    url: '/api/v1/questions/banks?limit=100',
     enabled: dialog === 'copy',
     staleTime: 0,
   });
@@ -114,17 +119,17 @@ export function QuestionBulk({
   return (
     <>
       <BulkActionBar selectedCount={selectedIds.length} onClearSelection={onClearSelection}>
-        {permission('question.create') && (
+        {can.copy && (
           <Button variant="outline" size="sm" onClick={() => setDialog('copy')}>
             <Copy className="mr-1.5 h-4 w-4" /> {t('bulk_copy')}
           </Button>
         )}
-        {permission('question.update') && (
+        {can.topics && (
           <Button variant="outline" size="sm" onClick={() => setDialog('topics')}>
             <Tag className="mr-1.5 h-4 w-4" /> {t('bulk_topics')}
           </Button>
         )}
-        {permission('question.delete') && (
+        {can.delete && (
           <Button variant="destructive" size="sm" onClick={() => setDialog('delete')}>
             <Trash2 className="mr-1.5 h-4 w-4" /> {t('common_delete')}
           </Button>

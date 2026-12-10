@@ -34,7 +34,8 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *   banks are personal). „Utwórz” answers the toast „Bank pytań utworzony” and the
  *   card shows „Mój bank”, „0 pytań” and „Zarządzaj”.
  * - „Zarządzaj” opens `/app/questions/<bankId>`; the bank detail offers „Utwórz
- *   pytanie” and the table headers Pytanie / Typ / Tematy / Odpowiedzi / Akcje.
+ *   pytanie” and the table headers Pytanie / Typ / Tematy / Odpowiedzi / Akcje (plus a leading
+ *   checkbox column since #1333).
  * - The create dialog offers „Wielokrotny wybór”, „Prawda / Fałsz”, „Otwarta
  *   odpowiedź”; saving answers „Pytanie utworzone”.
  * - The P/F switch seeds the two editable options „Prawda” / „Fałsz” immediately
