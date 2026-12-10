@@ -1,4 +1,10 @@
-import { classifySetupError, normaliseInviteInput, validateCreateName } from '@/lib/setup-flow';
+import {
+  classifySetupError,
+  clearsInviteHandoff,
+  normaliseInviteInput,
+  resolveCompletionFact,
+  validateCreateName,
+} from '@/lib/setup-flow';
 import { ApiError } from '@/lib/api';
 import { describe, expect, it } from 'vitest';
 
@@ -34,14 +40,17 @@ describe('validateCreateName', () => {
 });
 
 describe('classifySetupError — inline mapping, never a toast', () => {
-  it('maps a refused invitation to the invalid-code field block', () => {
-    expect(classifySetupError(new ApiError('GONE', 410))).toEqual({
-      kind: 'invalid-code',
-      code: 'GONE',
-    });
+  it('maps an unknown code to the invalid-code field block', () => {
     expect(classifySetupError(new ApiError('NOT_FOUND', 404))).toEqual({
       kind: 'invalid-code',
       code: 'NOT_FOUND',
+    });
+  });
+
+  it('maps a spent token to its own already-used block', () => {
+    expect(classifySetupError(new ApiError('GONE', 410))).toEqual({
+      kind: 'already-used',
+      code: 'GONE',
     });
   });
 
@@ -58,5 +67,48 @@ describe('classifySetupError — inline mapping, never a toast', () => {
       code: 'INTERNAL_SERVER',
     });
     expect(classifySetupError(new Error('offline'))).toEqual({ kind: 'server', code: null });
+  });
+});
+
+describe('clearsInviteHandoff — a spent handoff stops describing a pending join', () => {
+  const TOKEN = '0123456789abcdef0123456789abcdef';
+
+  it('clears the handoff of a finished join that arrived with a token', () => {
+    expect(clearsInviteHandoff({ action: 'join', intent: 'join', token: TOKEN })).toBe(true);
+  });
+
+  it('keeps the handoff when nothing accepted an invitation', () => {
+    expect(clearsInviteHandoff({ action: 'create', intent: 'join', token: TOKEN })).toBe(false);
+    expect(clearsInviteHandoff({ action: 'skip', intent: 'join', token: TOKEN })).toBe(false);
+    expect(clearsInviteHandoff({ action: 'join', intent: null, token: TOKEN })).toBe(false);
+  });
+
+  it('keeps a bare intent=join visit, whose form is the asked-for step', () => {
+    expect(clearsInviteHandoff({ action: 'join', intent: 'join', token: null })).toBe(false);
+    expect(clearsInviteHandoff({ action: 'join', intent: 'join', token: '' })).toBe(false);
+  });
+});
+
+describe('resolveCompletionFact — the profile marker outranks a local flag', () => {
+  it('reads the server marker when the profile carries one', () => {
+    expect(
+      resolveCompletionFact({
+        serverCompletedAt: '2026-12-10T11:00:00.000Z',
+        localCompletedAt: '2026-12-10T11:00:05.000Z',
+      }),
+    ).toBe('2026-12-10T11:00:00.000Z');
+  });
+
+  it('keeps the local fact only until the read lands', () => {
+    expect(
+      resolveCompletionFact({
+        serverCompletedAt: null,
+        localCompletedAt: '2026-12-10T11:00:05.000Z',
+      }),
+    ).toBe('2026-12-10T11:00:05.000Z');
+  });
+
+  it('answers null when neither holds a completion', () => {
+    expect(resolveCompletionFact({ serverCompletedAt: null, localCompletedAt: null })).toBeNull();
   });
 });

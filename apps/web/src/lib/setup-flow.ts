@@ -1,7 +1,8 @@
 import { normalizeInviteToken } from '@studiq/server/lib/invite-token';
+import type { SetupAction } from '@/lib/setup';
 import { ApiError } from '@/lib/api';
 
-export type SetupSubmitErrorKind = 'invalid-code' | 'org-full' | 'server';
+export type SetupSubmitErrorKind = 'invalid-code' | 'already-used' | 'org-full' | 'server';
 
 export interface SetupSubmitError {
   kind: SetupSubmitErrorKind;
@@ -23,10 +24,18 @@ export function validateCreateName(name: string): 'empty' | null {
  * Maps an API failure to the one inline block the form shows. An invitation
  * failure is a field problem; a seat or server failure is a retry above the
  * primary; neither may be reported as a toast.
+ *
+ * `GONE` is its own answer: the server has seen this token and it is spent or
+ * expired, which is a different instruction from "the code is wrong". Collapsing
+ * the two sent a retry after a successful accept back to the same field with a
+ * message that said nothing about the token being used up (#1877).
  */
 export function classifySetupError(error: unknown): SetupSubmitError {
   if (error instanceof ApiError) {
-    if (error.code === 'NOT_FOUND' || error.code === 'GONE') {
+    if (error.code === 'GONE') {
+      return { kind: 'already-used', code: error.code };
+    }
+    if (error.code === 'NOT_FOUND') {
       return { kind: 'invalid-code', code: error.code };
     }
     if (error.code === 'USAGE_LIMIT_EXCEEDED') {
@@ -35,6 +44,41 @@ export function classifySetupError(error: unknown): SetupSubmitError {
     return { kind: 'server', code: error.code };
   }
   return { kind: 'server', code: null };
+}
+
+/**
+ * Whether a finished packet leaves the invite handoff that opened the form.
+ *
+ * A successful accept spends the token, so the URL must stop describing a
+ * pending join: `?intent=join` outranks the completion fact by design (ADR-0016
+ * §4.1 keeps it above `done` for the opt-in "join another space" surface), and
+ * left in place it reopens the join form on a spent token (#1877). A failed
+ * packet keeps the handoff so the token and the reason stay visible.
+ */
+export function clearsInviteHandoff(input: {
+  action: SetupAction;
+  intent: 'join' | null;
+  token: string | null;
+}): boolean {
+  return (
+    input.action === 'join' &&
+    input.intent === 'join' &&
+    typeof input.token === 'string' &&
+    input.token.length > 0
+  );
+}
+
+/**
+ * The completion fact, server first. `profiles.setup_completed_at` is written by
+ * the finalize packet and reported by `/setup/state`; the local value only
+ * covers a read that has not landed yet, so a remount or a reload keeps the
+ * answer the profile already holds (ADR-0016 §4.6).
+ */
+export function resolveCompletionFact(input: {
+  serverCompletedAt: string | null;
+  localCompletedAt: string | null;
+}): string | null {
+  return input.serverCompletedAt ?? input.localCompletedAt;
 }
 
 /**

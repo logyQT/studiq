@@ -8,7 +8,12 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { useOrgs } from '@/hooks/use-orgs';
 import { apiGet, apiPost } from '@/lib/api';
 import { invalidateAuthority } from '@/lib/query-cache';
-import { classifySetupError, type SetupSubmitError } from '@/lib/setup-flow';
+import {
+  classifySetupError,
+  clearsInviteHandoff,
+  resolveCompletionFact,
+  type SetupSubmitError,
+} from '@/lib/setup-flow';
 import {
   resolveDoneDestination,
   resolveSetupProgress,
@@ -97,7 +102,12 @@ export function useSetupFlow() {
   // account. Only an untyped caller has a local choice at all.
   const effectivePersona = claim ?? chosenPersona;
   const isLocalChoice = claim === null && chosenPersona !== null;
-  const setupCompletedAt = completedAt ?? stateQuery.data?.setupCompletedAt ?? null;
+  // The server's marker is the completion fact; the local value only covers the
+  // window before `/setup/state` reports the row the finalize packet just wrote.
+  const setupCompletedAt = resolveCompletionFact({
+    serverCompletedAt: stateQuery.data?.setupCompletedAt ?? null,
+    localCompletedAt: completedAt,
+  });
   // A completion fact outranks the org read: a returning (or just-finished) run
   // is Done even when that read is still settling or failed (ADR-0016 §4.1).
   const completed = setupCompletedAt !== null;
@@ -276,7 +286,15 @@ export function useSetupFlow() {
         // one from the persona for a returning visit with no response.
         await queryClient.invalidateQueries({ queryKey: ['orgs'], refetchType: 'all' });
         invalidateAuthority(queryClient, { refetchPartitioned: false });
+        // Read the marker back before the route settles, so a remount inside the
+        // session already has the server's completion fact.
+        await queryClient.invalidateQueries({ queryKey: ['setup-state'] });
         void refresh();
+
+        // A finished accept spends the token: keeping `?intent=join&token=…` in
+        // the URL reopens the join form for a completion the profile already
+        // records (#1877).
+        if (clearsInviteHandoff({ action, intent, token })) router.replace('/setup');
 
         return response;
       } catch (error) {
@@ -286,7 +304,7 @@ export function useSetupFlow() {
         setIsSubmitting(false);
       }
     },
-    [claim, effectivePersona, emit, queryClient, refresh],
+    [claim, effectivePersona, emit, intent, queryClient, refresh, router, token],
   );
 
   const submitJoin = useCallback(

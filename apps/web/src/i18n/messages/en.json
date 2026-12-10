@@ -375,6 +375,7 @@
       "invited_email": "Invitation for:",
       "role_in_space": "Role in the space",
       "invalid": "This code is invalid or has expired. Check the code and try again.",
+      "already_used": "This invitation was already used or has expired. Ask for a new link.",
       "submit": "Join",
       "server_error": "We could not join. Try again.",
       "retry": "Try again",

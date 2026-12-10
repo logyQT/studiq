@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { SetupFormActions, SetupFormError } from '@/components/setup/setup-form-parts';
 import { useFocusOnMount } from '@/hooks/use-focus-on-mount';
 import { apiGet } from '@/lib/api';
-import { normaliseInviteInput, type SetupSubmitError } from '@/lib/setup-flow';
+import { classifySetupError, normaliseInviteInput, type SetupSubmitError } from '@/lib/setup-flow';
 
 interface InvitationPreview {
   email: string;
@@ -24,7 +24,7 @@ interface SetupJoinFormProps {
   onClearError: () => void;
 }
 
-type Verification = 'idle' | 'checking' | 'valid' | 'invalid';
+type Verification = 'idle' | 'checking' | 'valid' | 'invalid' | 'used';
 
 function initials(name: string): string {
   return name
@@ -75,10 +75,14 @@ export function SetupJoinForm({
           setVerification('valid');
           return undefined;
         })
-        .catch(() => {
+        .catch((previewError: unknown) => {
           if (cancelled) return;
           setPreview(null);
-          setVerification('invalid');
+          // The preview and the accept answer the same `GONE` for a spent token,
+          // so the field says so before the press rather than after it (#1877).
+          setVerification(
+            classifySetupError(previewError).kind === 'already-used' ? 'used' : 'invalid',
+          );
         });
     }, 500);
 
@@ -109,8 +113,10 @@ export function SetupJoinForm({
   }
 
   const invalid = verification === 'invalid' || error?.kind === 'invalid-code';
+  const used = verification === 'used' || error?.kind === 'already-used';
   const serverError = error !== null && (error.kind === 'server' || error.kind === 'org-full');
   const serverMessage = error?.kind === 'org-full' ? t('org_full') : t('server_error');
+  const describedBy = invalid || used ? 'setup-invite-error' : undefined;
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -143,8 +149,8 @@ export function SetupJoinForm({
             value={value}
             onChange={(event) => handleChange(event.target.value)}
             placeholder={t('placeholder')}
-            aria-invalid={invalid}
-            aria-describedby={invalid ? 'setup-invite-error' : undefined}
+            aria-invalid={invalid || used}
+            aria-describedby={describedBy}
             autoComplete="off"
             spellCheck={false}
             className={`h-11 w-full rounded border bg-card px-3 font-mono text-[0.9375rem] tracking-[0.08em] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
@@ -189,6 +195,9 @@ export function SetupJoinForm({
         ) : null}
 
         {invalid ? <SetupFormError id="setup-invite-error" message={t('invalid')} /> : null}
+        {!invalid && used ? (
+          <SetupFormError id="setup-invite-error" message={t('already_used')} />
+        ) : null}
         {serverError ? <SetupFormError message={serverMessage} /> : null}
 
         <SetupFormActions

@@ -408,6 +408,7 @@
       "invited_email": "Zaproszenie dla:",
       "role_in_space": "Rola w przestrzeni",
       "invalid": "Ten kod jest nieprawidłowy albo wygasł. Sprawdź kod i spróbuj ponownie.",
+      "already_used": "To zaproszenie zostało już użyte albo wygasło. Poproś o nowy link.",
       "submit": "Dołącz",
       "server_error": "Nie udało się dołączyć. Spróbuj ponownie.",
       "retry": "Spróbuj ponownie",
