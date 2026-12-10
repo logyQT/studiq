@@ -47,6 +47,19 @@ function readClaim(user: { app_metadata: Record<string, unknown> } | null): Acco
 }
 
 /**
+ * Drop the invite handoff from the address bar in this task, not in a scheduled
+ * navigation.
+ *
+ * `router.replace` schedules its URL write, so a reload between the committed
+ * packet and that write still captured `?intent=join&token=<spent>` and rebuilt
+ * the join step from it (#1877, D-R2-1). `history.replaceState` lands the URL
+ * before the first `await`; the caller keeps the router in step separately.
+ */
+function dropHandoffFromUrl(): void {
+  window.history.replaceState(window.history.state, '', '/setup');
+}
+
+/**
  * The shell's state and its one write.
  *
  * The step is never stored: `resolveSetupState` derives it from the claim (or
@@ -184,6 +197,15 @@ export function useSetupFlow() {
 
   const progress: SetupProgress | null = resolveSetupProgress(state);
 
+  // A reload into a spent token from an old tab has no packet to clear the URL:
+  // the completed first run outranks the handoff, so the address bar follows the
+  // step on screen and a second reload lands on a clean `/setup` (#1877, D-R2-1).
+  useEffect(() => {
+    if (state.step !== 'done' || !token) return;
+    setHandoff({ intent: null, token: null });
+    dropHandoffFromUrl();
+  }, [state.step, token]);
+
   const emit = useCallback((event: string, extra?: Record<string, string>) => {
     void apiPost('/api/v1/setup/events', { event, ...extra }).catch(() => undefined);
   }, []);
@@ -304,6 +326,9 @@ export function useSetupFlow() {
         setFormOpen(false);
         if (clearsInviteHandoff({ action, intent, token })) {
           setHandoff({ intent: null, token: null });
+          // The URL is part of the handoff: drop it here, before the first
+          // `await`, so a reload in this window cannot rebuild the spent step.
+          dropHandoffFromUrl();
           router.replace('/setup');
         }
 

@@ -122,8 +122,10 @@ function actionsFor(persona: AccountType): SetupAction[] {
  * a member who asked to join another space must see the join action. That intent
  * is the live handoff only: the shell drops it the moment its packet commits, so
  * a finished join renders Done and never re-paints the step it already left. A
- * set `setupCompletedAt` answers `done` even with no membership: completion is a
- * first-run fact, not a count of organizations.
+ * token still in the URL does not reopen a completed run; the marker the accept
+ * wrote wins, so a reload inside the accept window lands on Done (#1877,
+ * D-R2-1). A set `setupCompletedAt` answers `done` even with no membership:
+ * completion is a first-run fact, not a count of organizations.
  *
  * A deliberate student skip counts as completion: slice 4 writes
  * `setup_completed_at` in the same finalize packet, so a repeat visit answers
@@ -155,6 +157,15 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
 
   if (input.isPending || input.isFetching) return { ...meta, step: 'loading' };
   if (input.isError) return { ...meta, step: 'error', reason: 'orgs' };
+
+  // A completed first run outranks a token still in the URL: the accept that
+  // spent it wrote the marker in the same write, so a reload inside the response
+  // window (or in an old tab) must land on Done, never on the join step for a
+  // token nothing can accept (#1877, D-R2-1). The bare intent keeps the opt-in
+  // "join another space" surface below (ADR-0016 §4.1).
+  if (input.setupCompletedAt != null && hasToken(input.token)) {
+    return { ...meta, step: 'done', destination: DESTINATION_BY_PERSONA[input.accountType] };
+  }
 
   if (input.intent === 'join') {
     return {

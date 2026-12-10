@@ -240,6 +240,32 @@ describe('resolveSetupState', () => {
       ).toMatchObject({ step: 'action', persona: AccountType.EDUCATOR, actions: ['join'] });
     });
 
+    it('answers Done for a completed run whose URL still carries a token', () => {
+      expect(
+        resolveSetupState(
+          input({
+            accountType: AccountType.EDUCATOR,
+            orgsCount: 1,
+            setupCompletedAt: '2026-12-10T11:00:00Z',
+            intent: 'join',
+            token: 'spent-token',
+          }),
+        ),
+      ).toMatchObject({ step: 'done', destination: '/edu' });
+    });
+
+    it('keeps the join action for an incomplete account carrying a spent token', () => {
+      expect(
+        resolveSetupState(
+          input({
+            accountType: AccountType.STUDENT,
+            intent: 'join',
+            token: 'spent-token',
+          }),
+        ),
+      ).toMatchObject({ step: 'action', actions: ['join'] });
+    });
+
     it('preselects the create action passed by the institution transition', () => {
       expect(
         resolveSetupState(input({ accountType: AccountType.MANAGER, pendingAction: 'create' })),

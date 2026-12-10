@@ -42,7 +42,9 @@ async function seedInviteTenant(info: {
   project: { name: string };
 }): Promise<InviteTenant> {
   const db = createSeedDb();
-  const tag = `${shortHash(`${info.title}:${info.project.name}`)}${Date.now().toString(36)}`;
+  // `--repeat-each` runs two copies of one test at the same time with the same
+  // title and project, so the clock alone can hand both copies the same key.
+  const tag = `${shortHash(`${info.title}:${info.project.name}`)}${Date.now().toString(36)}${crypto.randomUUID().slice(0, 6)}`;
   const key = `setup-invite-accept:${tag}`;
 
   const manager = buildAccount(key, 'manager', 'manager', {
@@ -243,6 +245,20 @@ async function failStateRead(page: Page): Promise<void> {
   );
 }
 
+/**
+ * Let the accept reach the server, then hold its response. `route.fetch()`
+ * resolves only after the server answered, so the commit is already written when
+ * the test reloads; only the delivery of that answer is late.
+ */
+async function holdFinalizeResponse(page: Page): Promise<void> {
+  await page.route('**/api/v1/setup/finalize', async (route) => {
+    const response = await route.fetch();
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    // A reload during the hold aborts this request; the commit still stands.
+    await route.fulfill({ response }).catch(() => undefined);
+  });
+}
+
 test.describe('#1877 — accept an invitation through the UI', () => {
   test('an educator invitation lands on Done with the educator destination', async ({
     page,
@@ -398,6 +414,115 @@ test.describe('#1877 — accept an invitation through the UI', () => {
 
     await inviteePage.goto('/setup');
     await expect(done).toBeVisible();
+
+    await invitee.close();
+  });
+
+  /**
+   * D-R2-1 — a reload inside the accept window must land on Done.
+   *
+   * The accept is committed, the response is held and the document reloads at
+   * 0.4 s: the reloaded page carries the spent token in its URL and an access
+   * token that predates the write, so `/setup/state` is the only source that says
+   * the run is complete. That fact outranks the handoff, and the URL follows, so
+   * a second reload is clean too.
+   */
+  test('a reload while the accept response is held lands on Done', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    const tenant = await seedInviteTenant(testInfo);
+    const tag = Date.now().toString(36);
+    const inviteeEmail = `e2e+${tag}+reload-window@test.local`;
+    const inviteeId = await createUntypedAccount(inviteeEmail);
+
+    await signIn(page, tenant.managerEmail, tenant.orgId);
+    const token = await createOrgInvite(page, inviteeEmail, tenant.roleIds.teacher);
+
+    const invitee = await browser.newContext();
+    const inviteePage = await invitee.newPage();
+    await signIn(inviteePage, inviteeEmail);
+
+    await inviteePage.goto(`/join?token=${encodeURIComponent(token)}`);
+    await expect(inviteePage.locator('#setup-invite-code')).toHaveValue(token);
+
+    await holdFinalizeResponse(inviteePage);
+
+    const request = inviteePage.waitForRequest(
+      (req) => req.method() === 'POST' && new URL(req.url()).pathname === '/api/v1/setup/finalize',
+    );
+    await inviteePage.getByRole('button', { name: t('Setup.join.submit') }).click();
+    await request;
+
+    // The operator's window: the server has committed, the document has not.
+    await inviteePage.waitForTimeout(400);
+    await inviteePage.reload();
+
+    const done = inviteePage.getByRole('heading', { level: 1, name: t('Setup.done.title') });
+    await expect(done).toBeVisible();
+    await expect(
+      inviteePage.getByRole('button', { name: t('Setup.done.educator_button') }),
+    ).toBeVisible();
+    // Neither the join form nor a disabled spent-token primary is the screen.
+    await expect(inviteePage.locator('#setup-invite-code')).toHaveCount(0);
+    await expect(inviteePage.getByRole('button', { name: t('Setup.join.submit') })).toHaveCount(0);
+    await expect(inviteePage).toHaveURL(/\/setup$/);
+
+    // Done is a server fact, and the address bar no longer carries the token.
+    await inviteePage.reload();
+    await expect(done).toBeVisible();
+    await expect(inviteePage.locator('#setup-invite-code')).toHaveCount(0);
+
+    expect(await claimedAccountType(inviteePage.request)).toBe('educator');
+    expect(await profileRow(inviteeId)).toMatchObject({
+      account_type: 'educator',
+      personal_plan_key: 'free',
+    });
+
+    await invitee.close();
+  });
+
+  /**
+   * D-R2-1, the belt: a tab that never saw the response still holds the old
+   * handoff URL. The account is completed, so its reload renders Done and drops
+   * the token, whatever that URL still says.
+   */
+  test('a second tab holding the spent handoff reloads to Done', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    const tenant = await seedInviteTenant(testInfo);
+    const tag = Date.now().toString(36);
+    const inviteeEmail = `e2e+${tag}+stale-tab@test.local`;
+    await createAccount(inviteeEmail, 'educator');
+
+    await signIn(page, tenant.managerEmail, tenant.orgId);
+    const token = await createOrgInvite(page, inviteeEmail, tenant.roleIds.teacher);
+
+    const invitee = await browser.newContext();
+    const inviteePage = await invitee.newPage();
+    await signIn(inviteePage, inviteeEmail);
+
+    // The old tab, opened at the handoff while the token was still unspent.
+    const stale = await invitee.newPage();
+    await stale.goto(`/setup?intent=join&token=${encodeURIComponent(token)}`);
+    await expect(stale.locator('#setup-invite-code')).toHaveValue(token);
+
+    expect(await acceptInvitation(inviteePage, token)).toBe(200);
+    await expect(
+      inviteePage.getByRole('heading', { level: 1, name: t('Setup.done.title') }),
+    ).toBeVisible();
+
+    await stale.reload();
+
+    await expect(
+      stale.getByRole('heading', { level: 1, name: t('Setup.done.title') }),
+    ).toBeVisible();
+    await expect(stale.locator('#setup-invite-code')).toHaveCount(0);
+    await expect(stale.getByRole('button', { name: t('Setup.join.submit') })).toHaveCount(0);
+    // The spent token's message is the state this tab must leave behind.
+    await expect(stale.getByText(t('Setup.join.already_used'))).toHaveCount(0);
+    await expect(stale).toHaveURL(/\/setup$/);
 
     await invitee.close();
   });
