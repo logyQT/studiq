@@ -81,6 +81,7 @@ function chain(data: unknown, options: { count?: number; error?: unknown } = {})
   const c: QueryChain = {
     select: vi.fn(() => c),
     eq: vi.fn(() => c),
+    is: vi.fn(() => c),
     neq: vi.fn(() => c),
     maybeSingle: terminal,
     single: terminal,

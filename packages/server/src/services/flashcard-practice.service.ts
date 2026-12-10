@@ -29,7 +29,10 @@ import type {
   LearningState,
   Rating,
 } from '@studiq/server/models/flashcard-spaced-repetition.model';
-import { flashcardSpacedRepetitionService } from '@studiq/server/services/flashcard-spaced-repetition.service';
+import {
+  flashcardSpacedRepetitionService,
+  LEECH_REST_DAYS,
+} from '@studiq/server/services/flashcard-spaced-repetition.service';
 import type { UpdateStudySettingsInput } from '@studiq/server/models/study-settings.model';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isRecord, readColumn } from '@studiq/server/lib/record';
@@ -135,9 +138,6 @@ type ReviewStateRow = {
   leech_stage: number;
   leech_rest_until: string | null;
 };
-
-/** Leeches rest 7 days after the threshold lapse, then 30 days, then suspend. */
-const LEECH_REST_DAYS = [7, 30] as const;
 
 /**
  * One `flashcard_review_state` row as the table returns it; `getStatsAll` reads

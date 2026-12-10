@@ -4,6 +4,9 @@ import type {
   Rating,
 } from '@studiq/server/models/flashcard-spaced-repetition.model';
 
+/** Leeches rest 7 days after the threshold lapse, then 30 days, then suspend. */
+export const LEECH_REST_DAYS = [7, 30] as const;
+
 function scheduleMinutes(delayMinutes: number): Date {
   return new Date(Date.now() + delayMinutes * 60 * 1000);
 }

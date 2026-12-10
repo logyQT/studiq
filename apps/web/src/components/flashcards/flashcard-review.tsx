@@ -170,17 +170,16 @@ export function FlashcardReview({
                     x: direction === 'left' ? -200 : 80,
                     opacity: 0,
                     transformOrigin: direction === 'left' ? 'left center' : 'right center',
-                    transition: { duration: direction === 'left' ? 0.2 : 0.15, ease: 'easeIn' },
+                    transition: {
+                      duration: direction === 'left' ? 0.2 : 0.15,
+                      ease: [0.2, 0, 0, 1],
+                    },
                   },
           }}
           initial="initial"
           animate="animate"
           exit="exit"
-          transition={{
-            type: 'spring',
-            stiffness: 300,
-            damping: 25,
-          }}
+          transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
         >
           <FlashcardFlip
             ref={cardRef}

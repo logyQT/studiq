@@ -39,6 +39,12 @@ shell, YAML and SQL checks were only in CodeRabbit.
    The buckets hold one invariant: over budget is always `size/XL`. The
    `XS`/`S`/`M` boundaries are absolute (10/50/200), so `L` only appears when
    the limit is above 200.
+
+   > **Amended 2026-12-10.** The same job also adds `db:migration` when the diff
+   > touches a `supabase/migrations/*.sql` file, and removes it when no
+   > migration is left. A schema change needs its own signal even inside the
+   > size budget; migration lines still count against that budget.
+
 4. **`scripts/pr` applies the same size label at creation.**
 
    > **Amended 2026-11-25 (#1386).** `scripts/pr` applies no label. The workflow

@@ -329,6 +329,99 @@
     "done_message": "Your classroom has been created.",
     "go_to_dashboard": "Go to dashboard"
   },
+  "Setup": {
+    "rail": {
+      "aria": "Setup context",
+      "status_type": "Account created. 2 steps left.",
+      "status_action": "Last step: set up your <mark>space</mark>.",
+      "status_error": "We could not load.",
+      "note_type": "First you choose a role. Then you set up your space.",
+      "note_student": "You learn. The space is personal and a class is optional.",
+      "note_educator": "You teach. You run your own class.",
+      "note_manager": "You manage an institution. Plans are bought per space.",
+      "note_join": "You are joining an existing space. You will get access to its material and tools.",
+      "role_label": "Your role",
+      "role_student": "I learn",
+      "role_educator": "I teach classes",
+      "role_manager": "I manage an institution",
+      "sign_out": "Sign out"
+    },
+    "type": {
+      "title": "Choose how you use StudiQ.",
+      "student_title": "I learn",
+      "student_desc": "Your own personal space. Joining a class is optional.",
+      "educator_title": "I teach classes",
+      "educator_desc": "Your own space with your first class inside. You run it and teach the class.",
+      "institution": "I manage an institution",
+      "institution_desc": "Your own space. Plans are bought per space."
+    },
+    "action": {
+      "student_title": "Start with a class, or go straight to studying.",
+      "student_lede": "Join a class if you have an invitation. You can also start on your own.",
+      "staff_title": "Set up your space.",
+      "staff_lede": "Start your own space, or join an existing one.",
+      "join_title": "Join a class",
+      "join_desc": "You have a code or an invite link. You will see the details before you join.",
+      "create_title": "Create your space",
+      "create_educator_desc": "Your own space with your first class inside. You run it and teach the class.",
+      "create_manager_title": "Create a space",
+      "create_manager_desc": "The school, faculty or team you run.",
+      "selected": "Selected",
+      "back": "Back",
+      "next": "Next",
+      "skip": "Skip",
+      "join_later": "You can join later.",
+      "have_invite": "Have an invitation to an existing space?",
+      "join_short": "Join"
+    },
+    "join": {
+      "title": "Have an invitation?",
+      "label": "Invitation code or link",
+      "placeholder": "e.g. 7K2M-4QPX",
+      "normalising": "Reading the code from the link…",
+      "valid": "The invitation is valid.",
+      "invited_email": "Invitation for:",
+      "role_in_space": "Role in the space",
+      "invalid": "This code is invalid or has expired. Check the code and try again.",
+      "submit": "Join",
+      "server_error": "We could not join. Try again.",
+      "retry": "Try again",
+      "org_full": "This space has reached its member limit. The code is valid — ask the administrator to free a seat.",
+      "checking": "Checking the code…"
+    },
+    "create": {
+      "educator_title": "Name your first class.",
+      "educator_lede": "Your space will be created with this class inside.",
+      "educator_label": "Class name",
+      "educator_placeholder": "e.g. Mathematics 2B",
+      "manager_title": "Name your space.",
+      "manager_lede": "The school, faculty or team you run.",
+      "manager_label": "Space name",
+      "manager_placeholder": "e.g. Faculty of Mathematics",
+      "invite_hint": "You can invite people later from your space.",
+      "empty_name_class": "Enter a class name.",
+      "empty_name_space": "Enter a space name.",
+      "submit": "Create and enter",
+      "server_error": "We could not create the space. Try again.",
+      "retry": "Try again"
+    },
+    "done": {
+      "title": "Done. You're set.",
+      "student_lede": "Your personal space is ready.",
+      "educator_lede": "Your space with your class is ready.",
+      "manager_lede": "Your space is ready.",
+      "student_button": "Go to studying",
+      "educator_button": "Go to teaching",
+      "manager_button": "Open management",
+      "role_note": "You can change your role in account settings."
+    },
+    "errors": {
+      "load_title": "We could not load your spaces.",
+      "load_body": "Try again in a moment. If the error returns, sign out and sign in again.",
+      "try_again": "Try again",
+      "sign_out": "Sign out"
+    }
+  },
   "Onboarding": {
     "classroom_title": "Set up your classroom",
     "classroom_desc": "Start by creating your classroom or joining an existing organization.",
@@ -1400,6 +1493,23 @@
     "group_membership_failed": "Failed to update group memberships",
     "no_results_subject": "members"
   },
+  "ReviewForecast": {
+    "title": "Coming up",
+    "range": "Next {days} days",
+    "empty": "Nothing scheduled. Add or study new cards to build your queue.",
+    "tomorrow": "Tomorrow: {count}",
+    "next_week": "Next 7 days: {count}",
+    "average": "Daily average: {count}",
+    "overdue": "Overdue",
+    "due": "Due",
+    "new_cards": "Plus up to {count, plural, one {# new card} other {# new cards}} per day."
+  },
+  "Search": {
+    "decks": "Decks",
+    "cards": "{count, plural, one {# card} other {# cards}}",
+    "shared": "shared with groups",
+    "personal": "personal"
+  },
   "ManageInvitationsPage": {
     "title": "Invitations",
     "card_title": "Invite members",
@@ -2401,7 +2511,7 @@
     "teaching_dashboard_desc": "Group progress, test results and the questions the group gets wrong most often, in one view.",
     "org_title": "Organization",
     "org_lede": "A university or a company: seats, roles and reports in one place.",
-    "org_contact_link": "Talk to us about a rollout",
+    "org_contact_link": "Create a space",
     "org_structure_title": "Organization hierarchy",
     "org_structure_desc": "The organization and its groups in one place. Material is assigned to a group, not to the whole institution.",
     "org_invites_title": "Bulk invites",
@@ -2530,9 +2640,12 @@
   },
   "AppFlashcardSessionPage": {
     "rating_hint_less_than_minute": "<1 min",
+    "rating_hint_suspended": "Paused",
     "rating_hint_minutes": "{count} min",
     "rating_hint_days": "{count} d",
     "rating_hint_months": "{count} mo",
+    "undo": "Undo",
+    "rating_saved": "Card rated",
     "no_flashcards_found": "No flashcards found for the selected topics",
     "load_failed": "Failed to load flashcards",
     "no_flashcards_available": "No flashcards available",

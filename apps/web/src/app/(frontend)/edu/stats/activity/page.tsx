@@ -284,6 +284,7 @@ export default function TeacherActivityPage() {
                     dataKey="reviews"
                     fill="var(--color-reviews)"
                     radius={[4, 4, 0, 0]}
+                    isAnimationActive={false}
                   />
                   <Line
                     yAxisId="right"
@@ -291,6 +292,7 @@ export default function TeacherActivityPage() {
                     stroke="var(--color-activeStudents)"
                     strokeWidth={2}
                     dot={{ r: 3, fill: 'var(--color-activeStudents)' }}
+                    isAnimationActive={false}
                   />
                 </ComposedChart>
               </ChartContainer>

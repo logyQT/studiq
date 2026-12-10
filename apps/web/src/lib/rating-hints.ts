@@ -1,9 +1,13 @@
 import type { Rating } from '@studiq/server/models/flashcard-spaced-repetition.model';
-import { flashcardSpacedRepetitionService } from '@studiq/server/services/flashcard-spaced-repetition.service';
+import {
+  flashcardSpacedRepetitionService,
+  LEECH_REST_DAYS,
+} from '@studiq/server/services/flashcard-spaced-repetition.service';
 
 /** What a rating does to a card, in the unit the button shows (#1336). */
 export type RatingHint =
   | { kind: 'less_than_minute' }
+  | { kind: 'suspended' }
   | { kind: 'minutes' | 'days' | 'months'; count: number; approximate: boolean };
 
 /** A review interval from this many days is shown in months. */
@@ -17,6 +21,7 @@ export interface HintCardState {
   intervalValue?: unknown;
   repetitions?: unknown;
   sm2LapseCount?: unknown;
+  leechStage?: unknown;
 }
 
 export interface HintSettings {
@@ -70,6 +75,19 @@ export function ratingHints(
       lapseCount: numberOr(state?.sm2LapseCount, 0),
       leechThreshold: settings.leechThreshold,
     });
+    // A new lapse at the threshold moves the leech ladder (`upsertReviewState`): the card then
+    // rests 7 days, 30 days, or is suspended, whatever the learning step says.
+    const lapseCount = numberOr(state?.sm2LapseCount, 0);
+    if (result.lapseCount > lapseCount && result.lapseCount >= settings.leechThreshold) {
+      const stage = Math.min(numberOr(state?.leechStage, 0) + 1, 3);
+      if (stage === 3) return { kind: 'suspended' };
+      const rest = LEECH_REST_DAYS[stage - 1] ?? LEECH_REST_DAYS[0];
+      return {
+        kind: rest >= MONTH_FROM_DAYS ? 'months' : 'days',
+        count: rest >= MONTH_FROM_DAYS ? Math.round(rest / MONTH_FROM_DAYS) : rest,
+        approximate: false,
+      };
+    }
     return toHint(result.newInterval, result.intervalUnit);
   };
   return { 1: hintFor(1), 2: hintFor(2), 3: hintFor(3), 4: hintFor(4) };
@@ -79,10 +97,22 @@ export function ratingHints(
 export function formatRatingHint(
   hint: RatingHint,
   t: (
-    key: 'less_than_minute' | 'minutes' | 'days' | 'months',
+    key: 'less_than_minute' | 'minutes' | 'days' | 'months' | 'suspended',
     values?: { count: number },
   ) => string,
 ): string {
-  if (hint.kind === 'less_than_minute') return t('less_than_minute');
+  if (hint.kind === 'less_than_minute' || hint.kind === 'suspended') return t(hint.kind);
   return `${hint.approximate ? '~' : ''}${t(hint.kind, { count: hint.count })}`;
+}
+
+/**
+ * The settings the buttons may show hints from, or null: never in cram, which does not touch
+ * the schedule (#617), and never when the student switched the hints off or the settings have
+ * not loaded.
+ */
+export function hintSettingsFor<S extends HintSettings & { showRatingHints: boolean }>(
+  isCram: boolean,
+  settings: S | undefined,
+): S | null {
+  return !isCram && settings?.showRatingHints ? settings : null;
 }

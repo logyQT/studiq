@@ -23,12 +23,13 @@ import { expect, loadTenant, loginAs, test } from '#test/qa/fixtures/tenant';
 
 const TENANT = loadTenant('ONB-01');
 
-const CHOOSER = {
-  title: 'Witaj w StudiQ',
-  description: 'Skonfiguruj swoją klasę, aby rozpocząć.',
-  join: 'Dołącz do istniejącej organizacji',
-  create: 'Utwórz własną klasę',
-  back: 'Wróć',
+const ACTION = {
+  title: 'Przygotuj swoją przestrzeń.',
+  next: 'Dalej',
+  join: 'Dołącz',
+  createForm: 'Nazwij swoją pierwszą klasę.',
+  joinForm: 'Masz zaproszenie?',
+  back: 'Wstecz',
 } as const;
 
 /**
@@ -44,11 +45,11 @@ async function expectNoOrganizations(page: Page): Promise<void> {
   expect(body.data.orgs, 'the fixture educator must belong to no organization').toEqual([]);
 }
 
-function chooserHeading(page: Page) {
-  return page.getByRole('heading', { level: 1, name: CHOOSER.title });
+function actionHeading(page: Page) {
+  return page.getByRole('heading', { level: 1, name: ACTION.title });
 }
 
-test('an educator without an organization lands on the /setup chooser right after login', async ({
+test('an educator without an organization lands on the /setup action step right after login', async ({
   page,
 }) => {
   await loginAs(page, TENANT, 'teacher', { locale: 'pl', waitFor: /\/setup$/ });
@@ -61,10 +62,9 @@ test('an educator without an organization lands on the /setup chooser right afte
   await page.goto('/login');
 
   await expect(page).toHaveURL(/\/setup$/, { timeout: 20_000 });
-  await expect(chooserHeading(page)).toBeVisible();
-  await expect(page.getByText(CHOOSER.description)).toBeVisible();
-  await expect(page.getByRole('button', { name: new RegExp(CHOOSER.join) })).toBeVisible();
-  await expect(page.getByRole('button', { name: new RegExp(CHOOSER.create) })).toBeVisible();
+  await expect(actionHeading(page)).toBeVisible();
+  await expect(page.getByRole('button', { name: ACTION.next, exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: ACTION.join, exact: true })).toBeVisible();
 });
 
 test('/edu redirects an educator without an organization back to /setup', async ({ page }) => {
@@ -74,30 +74,26 @@ test('/edu redirects an educator without an organization back to /setup', async 
   await page.goto('/edu');
 
   await expect(page).toHaveURL(/\/setup$/, { timeout: 20_000 });
-  await expect(chooserHeading(page)).toBeVisible();
-  // The bounce must leave the chooser usable, not just rewrite the URL.
-  await expect(page.getByRole('button', { name: new RegExp(CHOOSER.join) })).toBeVisible();
+  await expect(actionHeading(page)).toBeVisible();
+  // The bounce must leave the action step usable, not just rewrite the URL.
+  await expect(page.getByRole('button', { name: ACTION.next, exact: true })).toBeVisible();
 });
 
-test('both chooser options open their setup page and the header returns to the chooser', async ({
-  page,
-}) => {
+test('both actions open their form and Previous returns to the action step', async ({ page }) => {
   await loginAs(page, TENANT, 'teacher', { locale: 'pl', waitFor: /\/setup$/ });
   await expectNoOrganizations(page);
   await page.goto('/setup');
-  await expect(chooserHeading(page)).toBeVisible();
+  await expect(actionHeading(page)).toBeVisible();
 
-  await page.getByRole('button', { name: new RegExp(CHOOSER.join) }).click();
-  await expect(page).toHaveURL(/\/setup\/join$/);
+  await page.getByRole('button', { name: ACTION.next, exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: ACTION.createForm })).toBeVisible();
 
-  await page.getByRole('link', { name: CHOOSER.back }).click();
-  await expect(page).toHaveURL(/\/setup$/);
-  await expect(chooserHeading(page)).toBeVisible();
+  await page.getByRole('button', { name: ACTION.back, exact: true }).click();
+  await expect(actionHeading(page)).toBeVisible();
 
-  await page.getByRole('button', { name: new RegExp(CHOOSER.create) }).click();
-  await expect(page).toHaveURL(/\/setup\/classroom$/);
+  await page.getByRole('button', { name: ACTION.join, exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: ACTION.joinForm })).toBeVisible();
 
-  await page.getByRole('link', { name: CHOOSER.back }).click();
-  await expect(page).toHaveURL(/\/setup$/);
-  await expect(chooserHeading(page)).toBeVisible();
+  await page.getByRole('button', { name: ACTION.back, exact: true }).click();
+  await expect(actionHeading(page)).toBeVisible();
 });
