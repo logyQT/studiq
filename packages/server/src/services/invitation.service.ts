@@ -1,4 +1,5 @@
-import { type RequestContext, type SessionContext } from '@studiq/authz';
+import { AccountType, type RequestContext, type SessionContext } from '@studiq/authz';
+import { isAccountType } from '@studiq/server/lib/authz';
 import { groupInOrg, type GroupInOrgRow } from '@studiq/server/lib/group-in-org';
 import { normalizeInviteToken } from '@studiq/server/lib/invite-token';
 import { error as logError, log, warn } from '@studiq/server/lib/log';
@@ -12,20 +13,60 @@ import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
-import type { CreateInviteInput } from '@studiq/server/models/invitation.model';
+import type { CreateInviteInput, UpdateInviteInput } from '@studiq/server/models/invitation.model';
 import { limitsResolver } from '@studiq/server/services/limits';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 import type { ZodIssue } from 'zod';
+import {
+  invitationExpiryFrom,
+  invitationRenewableAt,
+  invitationRenewalCutoff,
+} from '@studiq/server/lib/invitation-renewal';
 import {
   type Notifier,
   noopNotifier,
   notificationService,
 } from '@studiq/server/services/notification.service';
 
+function expiryFromNow(): Date {
+  return invitationExpiryFrom(new Date());
+}
+
+export interface RenewInvitationsResult {
+  renewed: Array<{ id: string; expiresAt: string }>;
+  skipped: Array<{ id: string; reason: 'NOT_FOUND' | 'FORBIDDEN' | 'CONFLICT' }>;
+}
+
 /** The one place the copyable registration link is built, so link and code cannot drift. */
 function buildInviteLink(baseUrl: string, token: string): string {
   return `${baseUrl}/join?token=${token}`;
+}
+
+/**
+ * The persona a target role invites when the inviter names none (ADR-0016
+ * §4.5). The role name is the only signal a row carries: `teacher` and `admin`
+ * are staff, `member` is a learner. A custom role says nothing, so its
+ * invitation must name the type explicitly — `null` here is the refusal.
+ */
+const ACCOUNT_TYPE_BY_ROLE_NAME: Readonly<Record<string, AccountType>> = {
+  teacher: AccountType.EDUCATOR,
+  admin: AccountType.EDUCATOR,
+  member: AccountType.STUDENT,
+};
+
+/**
+ * The value when it is defined, the fallback when it is not. A persona is a
+ * non-empty `AccountType`, so `??` and `||` answer the same thing here and no
+ * test can tell one from the other; the explicit check keeps the difference
+ * observable.
+ */
+function firstDefined<T>(value: T | undefined, fallback: T): T {
+  return value === undefined ? fallback : value;
+}
+
+function defaultAccountTypeForRole(roleName: string): AccountType | null {
+  return firstDefined(ACCOUNT_TYPE_BY_ROLE_NAME[roleName], null);
 }
 
 /**
@@ -73,6 +114,8 @@ interface LoadedInvite {
   groupName: string | null;
   /** Organization the target group belongs to — must match `organizationId`. */
   groupOrganizationId: string | null;
+  /** The persona the invitation types an untyped caller into (ADR-0016 §4.5). */
+  targetAccountType: AccountType | null;
 }
 
 export class InvitationService {
@@ -86,13 +129,13 @@ export class InvitationService {
   ) {}
 
   /**
-   * Best-effort e-mail delivery of freshly created invitations (#604). It never
+   * Best-effort e-mail delivery of new and renewed invitations (#604). It never
    * throws and never touches the rows or the links the caller already holds, so a
    * missing mailer, a bad config, the rate limit or a provider outage all degrade
    * to the #313 copy-link fallback. One audit log line per message, no address.
    *
-   * Idempotency: this runs once, right after the INSERT, and nothing retries it,
-   * so a row is mailed at most once.
+   * Idempotency: this runs once after the INSERT or the renewal that asked for it,
+   * and nothing retries it.
    */
   private async sendInvitationMails(
     ctx: RequestContext,
@@ -171,7 +214,7 @@ export class InvitationService {
     const { data, error } = await supabase
       .from('invitations')
       .select(
-        'email, inviter_id, is_accepted, expires_at, organization_id, target_org_role_id, group_id, target_group_role, organizations!inner(name), org_roles!inner(name, organization_id), groups(name, organization_id)',
+        'email, inviter_id, is_accepted, expires_at, organization_id, target_org_role_id, target_account_type, group_id, target_group_role, organizations!inner(name), org_roles!inner(name, organization_id), groups(name, organization_id)',
       )
       .eq('token', token)
       .maybeSingle();
@@ -192,6 +235,7 @@ export class InvitationService {
       targetGroupRole: data.target_group_role ?? null,
       groupName: data.groups?.name ?? null,
       groupOrganizationId: data.groups?.organization_id ?? null,
+      targetAccountType: isAccountType(data.target_account_type) ? data.target_account_type : null,
     };
   }
 
@@ -211,6 +255,25 @@ export class InvitationService {
       invite.roleOrganizationId === invite.organizationId &&
       (invite.groupId === null || invite.groupOrganizationId === invite.organizationId)
     );
+  }
+
+  /**
+   * A token read for its live row, behind every gate a caller must pass before
+   * the row's contents mean anything: it names an existing invitation, that
+   * invitation is usable, and the inviter may still grant what it grants.
+   */
+  private async resolveUsableInvite(
+    token: string,
+  ): Promise<ServiceResult<LoadedInvite & { organizationId: string }, 'NOT_FOUND' | 'GONE'>> {
+    const inviteToken = normalizeInviteToken(token);
+    if (!inviteToken) return failure('NOT_FOUND');
+
+    const invite = await this.loadInvite(inviteToken);
+    if (!invite) return failure('NOT_FOUND');
+    if (!this.isInviteUsable(invite)) return failure('GONE');
+    if (!(await this.isInviteAuthorized(invite))) return failure('GONE');
+
+    return success(invite);
   }
 
   /**
@@ -315,22 +378,25 @@ export class InvitationService {
     return success({ userId: member.user_id });
   }
 
-  /** An invite may only grant a role that belongs to the target organization. */
-  private async assertRoleBelongsToOrganization(
+  /**
+   * An invite may only grant a role that belongs to the target organization.
+   * The name comes back too: it is the default persona's only signal (§4.5).
+   */
+  private async loadOrgRole(
     supabase: SupabaseClient<Database>,
     organizationId: string,
     orgRoleId: string,
-  ): Promise<ServiceResult<void>> {
+  ): Promise<ServiceResult<{ name: string }>> {
     const { data, error } = await supabase
       .from('org_roles')
-      .select('id')
+      .select('id, name')
       .eq('id', orgRoleId)
       .eq('organization_id', organizationId)
       .maybeSingle();
 
     if (error) return toDbFailure(error);
     if (!data) return failure('FORBIDDEN');
-    return success(undefined);
+    return success({ name: data.name });
   }
 
   /**
@@ -398,7 +464,9 @@ export class InvitationService {
    * re-checks `group.invite` on its group, because that — not an org-role
    * grant — is what authorizes a class invite (ADR-0015 §4.3, D7).
    */
-  private async isInviteAuthorized(invite: LoadedInvite): Promise<boolean> {
+  private async isInviteAuthorized(
+    invite: Pick<LoadedInvite, 'inviterId' | 'groupId' | 'targetOrgRoleId'>,
+  ): Promise<boolean> {
     if (!invite.inviterId) return false;
 
     const authority = invite.groupId
@@ -427,11 +495,7 @@ export class InvitationService {
     const targetOrg = await this.resolveTargetOrganization(supabase, ctx, data.organizationId);
     if (!targetOrg.success) return targetOrg;
 
-    const roleCheck = await this.assertRoleBelongsToOrganization(
-      supabase,
-      targetOrg.data,
-      data.targetOrgRoleId,
-    );
+    const roleCheck = await this.loadOrgRole(supabase, targetOrg.data, data.targetOrgRoleId);
     if (!roleCheck.success) return roleCheck;
 
     const isClassInvite = data.groupId !== undefined;
@@ -457,8 +521,28 @@ export class InvitationService {
       if (!authority.success) return authority;
     }
 
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7);
+    // A class invite never creates an account, so it names no persona (the
+    // schema already rejected an explicit one); an org invite always writes
+    // one, from the explicit choice or the target role (§4.5). Resolved after
+    // the authority checks so a caller who may not grant the role still gets
+    // the permission answer, not a validation one.
+    const targetAccountType = isClassInvite
+      ? null
+      : firstDefined(data.targetAccountType, defaultAccountTypeForRole(roleCheck.data.name));
+
+    if (!isClassInvite && !targetAccountType) {
+      // A custom role carries no persona signal, so the inviter must name one.
+      // Refusing here keeps the row from landing with a null type.
+      return failure('UNPROCESSABLE_ENTITY', [
+        {
+          code: 'custom',
+          message: ValidationErrorCode.INVALID_INPUT,
+          path: ['targetAccountType'],
+        },
+      ]);
+    }
+
+    const expiresAt = expiryFromNow();
 
     // The link is the only delivery path for an invitation (#313, e-mail is
     // #604), so a missing public origin must fail before the row is written —
@@ -475,9 +559,11 @@ export class InvitationService {
         organization_id: targetOrg.data,
         inviter_id: ctx.userId,
         expires_at: expiresAt.toISOString(),
-        // A class invite carries the class target; the pair CHECK on the table
-        // rejects a half-set pair, and the schema already did.
-        ...(isClassInvite ? { group_id: data.groupId, target_group_role: data.groupRole } : {}),
+        // An org invite carries the persona its invitee becomes; a class invite
+        // leaves the column to its null default (the pair CHECK enforces it).
+        ...(isClassInvite
+          ? { group_id: data.groupId, target_group_role: data.groupRole }
+          : { target_account_type: targetAccountType }),
       })
       .select('id, token')
       .single();
@@ -574,24 +660,46 @@ export class InvitationService {
     const roleIds = [...new Set(invitations.map((invite) => invite.targetOrgRoleId))];
     const { data: orgRoles, error: roleError } = await supabase
       .from('org_roles')
-      .select('id')
+      .select('id, name')
       .eq('organization_id', organizationId)
       .in('id', roleIds);
 
     if (roleError) return toDbFailure(roleError);
 
-    const foundRoleIds = new Set(dbRows(orgRoles).map((role) => role.id));
+    const roleNameById = new Map(dbRows(orgRoles).map((role) => [role.id, role.name] as const));
     const roleIssues: ZodIssue[] = [];
+    const typeIssues: ZodIssue[] = [];
+    const targetTypes: Array<AccountType | null> = [];
+
     invitations.forEach((invite, index) => {
-      if (!foundRoleIds.has(invite.targetOrgRoleId)) {
+      if (!roleNameById.has(invite.targetOrgRoleId)) {
         roleIssues.push({
           code: 'custom',
           message: ValidationErrorCode.INVALID_ROLE,
           path: ['invitations', index, 'targetOrgRoleId'],
         });
+        targetTypes.push(null);
+        return;
+      }
+
+      const targetAccountType = firstDefined(
+        invite.targetAccountType,
+        defaultAccountTypeForRole(roleNameById.get(invite.targetOrgRoleId)!),
+      );
+      targetTypes.push(targetAccountType);
+
+      if (!targetAccountType) {
+        // A custom role carries no persona signal; the batch names one or is
+        // refused before any row is written (all-or-nothing, like a bad role).
+        typeIssues.push({
+          code: 'custom',
+          message: ValidationErrorCode.INVALID_INPUT,
+          path: ['invitations', index, 'targetAccountType'],
+        });
       }
     });
     if (roleIssues.length > 0) return failure('UNPROCESSABLE_ENTITY', roleIssues);
+    if (typeIssues.length > 0) return failure('UNPROCESSABLE_ENTITY', typeIssues);
 
     // Grant authority for every distinct target role, before any write. RLS
     // enforces the same predicate on INSERT, but the endpoint must not depend on
@@ -599,20 +707,20 @@ export class InvitationService {
     const authority = await this.assertCanAssignRoles(ctx, roleIds);
     if (!authority.success) return authority;
 
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7);
+    const expiresAt = expiryFromNow();
 
     // One statement = one transaction: per-row RLS still applies, so a denied
     // role fails the whole insert and leaves zero rows behind.
     const { data: created, error: insertError } = await supabase
       .from('invitations')
       .insert(
-        invitations.map((invite) => ({
+        invitations.map((invite, index) => ({
           email: invite.email,
           target_org_role_id: invite.targetOrgRoleId,
           organization_id: organizationId,
           inviter_id: ctx.userId,
           expires_at: expiresAt.toISOString(),
+          target_account_type: firstDefined(targetTypes[index], null),
         })),
       )
       .select('id, token, email');
@@ -693,13 +801,9 @@ export class InvitationService {
   > {
     // The join screens ask for a „kod”, but „Kopiuj link” copies a URL. Accept
     // either: both surfaces converge here, and a link is never sent to the DB.
-    const inviteToken = normalizeInviteToken(token);
-    if (!inviteToken) return failure('NOT_FOUND');
-
-    const invite = await this.loadInvite(inviteToken);
-    if (!invite) return failure('NOT_FOUND');
-    if (!this.isInviteUsable(invite)) return failure('GONE');
-    if (!(await this.isInviteAuthorized(invite))) return failure('GONE');
+    const resolved = await this.resolveUsableInvite(token);
+    if (isFailure(resolved)) return resolved;
+    const invite = resolved.data;
 
     // `inviterId` deliberately stays server-side: the public preview only needs
     // the org/role names — and, for a class invite, the class name/role of the
@@ -725,6 +829,24 @@ export class InvitationService {
   }
 
   /**
+   * The persona an invitation types an untyped caller into (ADR-0016 §4.5).
+   *
+   * The setup packet carries no `accountType` when an untyped caller joins, so
+   * the row is the one source of the type. The usability and authority gates of
+   * the accept run first, or a spent token would type from a row the accept then
+   * refuses. `null` is a class invitation: it never types an account, and the
+   * caller answers that with a bounded refusal.
+   */
+  async targetAccountTypeForToken(
+    token: string,
+  ): Promise<ServiceResult<AccountType | null, 'NOT_FOUND' | 'GONE'>> {
+    const resolved = await this.resolveUsableInvite(token);
+    if (isFailure(resolved)) return resolved;
+
+    return success(resolved.data.targetAccountType);
+  }
+
+  /**
    * Same accept flow, addressed by user id instead of a `RequestContext`. Used by
    * the activation callback, where the user is proven by the OTP but there is no
    * `withAuth()` context yet (#311). Every authorization check below still runs:
@@ -742,24 +864,20 @@ export class InvitationService {
     // (#182) is still enforced below, in the same order as before.
     const supabase = this.createAdminClient();
 
-    // Preview and claim must normalise identically, or a pasted link would
-    // preview and then match zero rows on the single-use claim.
+    // Preview and claim share one gate: the token must name a live, unused,
+    // internally consistent invitation, and the INVITER must still be allowed to
+    // grant the target role (#191 B1/B6). A forged token answers `NOT_FOUND` or
+    // `GONE`, never a 500, so it cannot probe the inviter's role.
+    const resolved = await this.resolveUsableInvite(token);
+    if (isFailure(resolved)) return resolved;
+    const invite = resolved.data;
+
+    // The RPC must match the row the gate just read, so it takes the same
+    // normalised code the preview computes.
     const inviteToken = normalizeInviteToken(token);
     if (!inviteToken) return failure('NOT_FOUND');
 
-    const invite = await this.loadInvite(inviteToken);
-    if (!invite) return failure('NOT_FOUND');
-    if (!this.isInviteUsable(invite)) return failure('GONE');
-
-    // A demoted inviter (or one who never had `org.invitation.manage`) cannot promote
-    // the acceptor. service_role may call the internal helper directly; any
-    // error is treated as an invalid invitation rather than a 500 so a forged
-    // token cannot probe the inviter's role.
-    if (!(await this.isInviteAuthorized(invite))) return failure('GONE');
-
-    // Narrowed by isInviteUsable(); re-checked for TypeScript.
     const organizationId = invite.organizationId;
-    if (!organizationId) return failure('GONE');
 
     // The accepting user is not a member yet, and org_members has RLS, so a
     // user-scoped count would always see 0 rows and never hit the limit. The
@@ -826,6 +944,8 @@ export class InvitationService {
         orgRoleName: string;
         isAccepted: boolean | null;
         expiresAt: string;
+        /** The first instant at which the server accepts a renewal of this row. */
+        renewableAt: string;
         createdAt: string;
       }>
     >
@@ -864,6 +984,7 @@ export class InvitationService {
           orgRoleName: inv.org_roles.name,
           isAccepted: inv.is_accepted,
           expiresAt: inv.expires_at,
+          renewableAt: invitationRenewableAt(inv.expires_at).toISOString(),
           createdAt: inv.created_at,
         };
       }),
@@ -882,7 +1003,9 @@ export class InvitationService {
   private async loadPendingInvitation(
     ctx: RequestContext,
     id: string,
-  ): Promise<ServiceResult<{ supabase: SupabaseClient<Database>; orgId: string }>> {
+  ): Promise<
+    ServiceResult<{ supabase: SupabaseClient<Database>; orgId: string; groupId: string | null }>
+  > {
     if (!ctx.activeOrgId || !ctx.orgRoleId) return failure('FORBIDDEN');
     const orgId = ctx.activeOrgId;
 
@@ -890,7 +1013,7 @@ export class InvitationService {
 
     const { data: invite, error } = await supabase
       .from('invitations')
-      .select('id, is_accepted')
+      .select('id, is_accepted, group_id')
       .eq('id', id)
       .eq('organization_id', ctx.activeOrgId)
       .maybeSingle();
@@ -899,34 +1022,62 @@ export class InvitationService {
     if (!invite) return failure('NOT_FOUND');
     if (invite.is_accepted) return failure('FORBIDDEN');
 
-    return success({ supabase, orgId });
+    return success({ supabase, orgId, groupId: invite.group_id });
   }
 
   async updateInvitation(
     ctx: RequestContext,
     id: string,
-    data: { targetOrgRoleId?: string },
+    data: UpdateInviteInput,
   ): Promise<ServiceResult<void>> {
     const pending = await this.loadPendingInvitation(ctx, id);
     if (isFailure(pending)) return pending;
-    const { supabase, orgId } = pending.data;
+    const { supabase, orgId, groupId } = pending.data;
+
+    // A class invite targets an existing account (its invitee already has a
+    // persona), so the pair CHECK refuses a type on it; refuse it here first.
+    if (groupId !== null && data.targetAccountType !== undefined) {
+      return failure('UNPROCESSABLE_ENTITY', [
+        {
+          code: 'custom',
+          message: ValidationErrorCode.INVALID_INPUT,
+          path: ['targetAccountType'],
+        },
+      ]);
+    }
 
     const updateData: Database['public']['Tables']['invitations']['Update'] = {};
 
     if (data.targetOrgRoleId) {
       // A role from another organization would let the acceptor inherit that
       // tenant's permission scopes — reject it before the update.
-      const { data: role, error: roleError } = await supabase
-        .from('org_roles')
-        .select('id')
-        .eq('id', data.targetOrgRoleId)
-        .eq('organization_id', orgId)
-        .maybeSingle();
-
-      if (roleError) return toDbFailure(roleError);
-      if (!role) return failure('UNPROCESSABLE_ENTITY');
+      const role = await this.loadOrgRole(supabase, orgId, data.targetOrgRoleId);
+      if (!role.success) {
+        return role.error === 'FORBIDDEN' ? failure('UNPROCESSABLE_ENTITY') : role;
+      }
 
       updateData.target_org_role_id = data.targetOrgRoleId;
+
+      if (groupId === null) {
+        // A role edit derives the new persona unless the caller named one, so
+        // the pair can never disagree after the update (§4.5).
+        const derived = firstDefined(
+          data.targetAccountType,
+          defaultAccountTypeForRole(role.data.name),
+        );
+        if (!derived) {
+          return failure('UNPROCESSABLE_ENTITY', [
+            {
+              code: 'custom',
+              message: ValidationErrorCode.INVALID_INPUT,
+              path: ['targetAccountType'],
+            },
+          ]);
+        }
+        updateData.target_account_type = derived;
+      }
+    } else if (data.targetAccountType !== undefined) {
+      updateData.target_account_type = data.targetAccountType;
     }
 
     if (Object.keys(updateData).length === 0) return success(undefined);
@@ -954,6 +1105,82 @@ export class InvitationService {
     if (error) return toDbFailure(error);
 
     return success(undefined);
+  }
+
+  /**
+   * Gives pending invitations a new expiry and mails them again (#1322). The token
+   * stays, so a link that was already shared works again. A foreign id and an
+   * unknown id are the same NOT_FOUND, as in `loadPendingInvitation`.
+   *
+   * The expiry also records the last send: an expiry that is nearly a full TTL
+   * away means that the message left within the cooldown.
+   */
+  async renewInvitations(
+    ctx: RequestContext,
+    ids: string[],
+    locale?: MailLocale,
+  ): Promise<ServiceResult<RenewInvitationsResult>> {
+    if (!ctx.activeOrgId || !ctx.orgRoleId) return failure('FORBIDDEN');
+    const orgId = ctx.activeOrgId;
+    const baseUrl = process.env.NEXT_PUBLIC_SITE_URL;
+    if (!baseUrl) return failure('INTERNAL_SERVER');
+
+    const supabase = await this.clientFactory();
+    const { data, error } = await supabase
+      .from('invitations')
+      .select('id, email, token, is_accepted, inviter_id, group_id, target_org_role_id')
+      .eq('organization_id', orgId)
+      .in('id', ids);
+    if (error) return toDbFailure(error);
+    const rows = new Map(dbRows(data).map((row) => [row.id, row]));
+
+    // One instant for the new expiry and the write's cutoff: a row sent at this
+    // moment is above the cutoff, so the cooldown refuses it (#1322).
+    const now = new Date();
+    const expiresAt = invitationExpiryFrom(now);
+    const sentBefore = invitationRenewalCutoff(now);
+    const result: RenewInvitationsResult = { renewed: [], skipped: [] };
+    const jobs: InviteMailJob[] = [];
+
+    for (const id of new Set(ids)) {
+      const row = rows.get(id);
+      if (!row) {
+        result.skipped.push({ id, reason: 'NOT_FOUND' });
+        continue;
+      }
+      // An invitation whose inviter lost the authority stays dead at accept time.
+      const authorized =
+        !row.is_accepted &&
+        (await this.isInviteAuthorized({
+          inviterId: row.inviter_id,
+          groupId: row.group_id,
+          targetOrgRoleId: row.target_org_role_id,
+        }));
+      if (!authorized) {
+        result.skipped.push({ id, reason: 'FORBIDDEN' });
+        continue;
+      }
+      // The condition is part of the write, so two requests cannot both renew.
+      const updated = await supabase
+        .from('invitations')
+        .update({ expires_at: expiresAt.toISOString() })
+        .eq('id', id)
+        .eq('organization_id', orgId)
+        .eq('is_accepted', false)
+        .lt('expires_at', sentBefore.toISOString())
+        .select('id');
+      if (updated.error) return toDbFailure(updated.error);
+      if (dbRows(updated.data).length === 0) {
+        result.skipped.push({ id, reason: 'CONFLICT' });
+        continue;
+      }
+      result.renewed.push({ id, expiresAt: expiresAt.toISOString() });
+      jobs.push({ invitationId: id, email: row.email, token: row.token, locale });
+    }
+
+    await this.sendInvitationMails(ctx, orgId, baseUrl, expiresAt, jobs);
+
+    return success(result);
   }
 }
 export const invitationService = wrapService(

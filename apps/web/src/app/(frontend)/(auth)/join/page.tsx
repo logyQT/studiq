@@ -25,6 +25,7 @@ import { useTranslations } from 'next-intl';
 import { Suspense, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { ApiError, apiGet, apiPost } from '@/lib/api';
 import { translateErrorCode } from '@/lib/error-messages';
 
@@ -66,6 +67,7 @@ function JoinContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const token = searchParams.get('token');
+  const { user, isLoading: authLoading } = useAuth();
 
   const [isVerifying, setIsVerifying] = useState(true);
 
@@ -75,7 +77,6 @@ function JoinContent() {
       name: '',
       email: '',
       password: '',
-      accountType: 'student',
     },
   });
 
@@ -84,6 +85,18 @@ function JoinContent() {
       router.replace('/register');
       return;
     }
+
+    // A signed-in visitor cannot register again, and a signed-in wrong account
+    // must not lose the invitation: hand the token to the setup join step
+    // (ADR-0016 §4.5).
+    if (!authLoading && user) {
+      router.replace(`/setup?intent=join&token=${encodeURIComponent(token)}`);
+      return;
+    }
+
+    // The claim is unknown until `/auth/me` answers; holding here keeps the
+    // signup form from flashing in front of a signed-in visitor.
+    if (authLoading) return;
 
     async function verifyToken() {
       try {
@@ -106,7 +119,7 @@ function JoinContent() {
     }
 
     void verifyToken();
-  }, [token, router, form, t, tErr]);
+  }, [token, router, form, t, tErr, user, authLoading]);
 
   async function onSubmit(values: RegisterInput) {
     try {

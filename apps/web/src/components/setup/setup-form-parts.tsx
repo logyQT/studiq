@@ -15,7 +15,8 @@ interface SetupFormActionsProps {
   disabled?: boolean;
   /** Why the confirm cannot run yet; shown on the disabled control (never hidden). */
   disabledReason?: string;
-  onBack: () => void;
+  /** Absent when there is no earlier step, e.g. an untyped invitee's only step. */
+  onBack?: () => void;
 }
 
 /**
@@ -24,6 +25,9 @@ interface SetupFormActionsProps {
  * A disabled confirm keeps a reason and stays reachable: the trigger is a
  * focusable wrapper around the disabled button, so the tooltip is not a pointer
  * -only affordance (AGENTS.md, disabled versus hidden).
+ *
+ * Back is absent when the caller has no earlier step: the control could never
+ * do anything, and the row stays balanced with a spacer.
  */
 export function SetupFormActions({
   backLabel,
@@ -55,9 +59,13 @@ export function SetupFormActions({
 
   return (
     <div className="flex items-center justify-between gap-3">
-      <button type="button" onClick={onBack} className={QUIET_BUTTON}>
-        {backLabel}
-      </button>
+      {onBack ? (
+        <button type="button" onClick={onBack} className={QUIET_BUTTON}>
+          {backLabel}
+        </button>
+      ) : (
+        <span />
+      )}
       {disabled && disabledReason ? (
         <Tooltip>
           <TooltipTrigger asChild>{blockedButton}</TooltipTrigger>

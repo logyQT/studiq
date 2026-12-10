@@ -31,7 +31,13 @@ const tag = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 // state. 2b-3's own file can no longer be replayed on a 2b-5 database — it
 // ends with a guard that pins the PRE-2b-5 invitations SELECT (the legacy
 // helper), which 2b-5 replaced — so the replay list is the newest file only.
-const MIGRATIONS = ['supabase/migrations/20261120170000_class_invites.sql'];
+// The newest file that writes the invitations policies AND the accept RPC: a
+// reset applies both in this order, so a replay that stops at 2b-5 leaves an
+// older `accept_org_invitation` behind (#1877).
+const MIGRATIONS = [
+  'supabase/migrations/20261120170000_class_invites.sql',
+  'supabase/migrations/20261209203223_invitation_target_account_type.sql',
+];
 
 const localDatabaseUrl = (() => {
   const raw = process.env.SUPABASE_DB_URL;

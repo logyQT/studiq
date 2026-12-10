@@ -108,4 +108,26 @@ test.describe('Join an organization — invitee supplies their name (#309)', () 
 
     await page.waitForURL(/\/login$/);
   });
+
+  // ADR-0016 §4.5: a signed-in visitor cannot register again, and the token must
+  // not be dropped on the way. `/join?token=…` hands it to the setup join step.
+  test('a signed-in visitor is forwarded to the setup join step with the token intact', async ({
+    page,
+  }) => {
+    await loginAsManager(page);
+
+    const invitedEmail = `join-forward-${Date.now()}@example.com`;
+    const token = await createInviteToken(page, invitedEmail);
+
+    await page.goto(`/join?token=${token}`);
+
+    await expect(page).toHaveURL(new RegExp(`/setup\\?intent=join&token=${token}$`), {
+      timeout: 15_000,
+    });
+
+    // The join form is the step, and the token reaches its field unchanged.
+    const codeInput = page.locator('#setup-invite-code');
+    await expect(codeInput).toBeVisible();
+    await expect(codeInput).toHaveValue(token);
+  });
 });
