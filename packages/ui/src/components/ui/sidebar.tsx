@@ -166,6 +166,21 @@ function Sidebar({
     if (navigated && openMobile) setOpenMobile(false);
   }, [pathname, openMobile, setOpenMobile]);
 
+  // A tap on the item of the page you are already on changes no pathname, so the
+  // effect above leaves the sheet in place and the tap reads as broken. A tap on
+  // a link closes the sheet too, including the area rows, which are links. A tap
+  // on a control that is not a link (the user menu) keeps it open.
+  const closeOnLinkTap = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!openMobile) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const link = target.closest('a[href]');
+    // An overlay opened from the sheet is portalled: React bubbles its events
+    // here while its links live outside this node, and the overlay closes itself.
+    if (!link || !event.currentTarget.contains(link)) return;
+    setOpenMobile(false);
+  };
+
   if (collapsible === 'none') {
     return (
       <div
@@ -188,6 +203,7 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
+          onClick={closeOnLinkTap}
           className="bg-sidebar text-sidebar-foreground w-(--sidebar-width) p-0 pt-[var(--safe-top,0px)] [&>button]:hidden"
           style={cssVars({ '--sidebar-width': SIDEBAR_WIDTH_MOBILE })}
           side={side}

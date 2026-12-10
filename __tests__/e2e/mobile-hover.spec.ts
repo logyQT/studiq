@@ -52,7 +52,7 @@ async function createDeck(page: Page): Promise<string> {
 test.describe('touch', () => {
   test.use({ viewport: { width: 375, height: 812 }, hasTouch: true });
 
-  test('a tap on a sidebar row leaves no hover background', async ({ page }) => {
+  test('hovering a sidebar row paints nothing where nothing can hover', async ({ page }) => {
     await signIn(page, 'student');
     await page.goto('/app');
     expect(await media(page), 'the context reports a non-hovering coarse pointer').toEqual({
@@ -70,23 +70,16 @@ test.describe('touch', () => {
     await expect(row).toBeVisible();
     const rest = await row.evaluate(background);
 
-    // The tap is the phone's own input event. Cancelling the click keeps the
-    // route (and the row) in place so the style can be read afterwards.
-    await row.evaluate((element) =>
-      element.addEventListener('click', (event) => event.preventDefault(), {
-        capture: true,
-        once: true,
-      }),
+    // The row is a link, and since #1888 a tap on a link closes the sheet, so a
+    // tap would detach the element mid-read. Hovering sets `:hover` without
+    // navigating, which is the property this guards: the rule is gated, so a
+    // stuck `:hover` on a touch screen paints nothing.
+    await row.hover();
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
     );
-    await row.tap();
 
-    // `:active` is the press, and it is meant to tint; wait for it to end.
-    await expect
-      .poll(() => row.evaluate((element) => element.matches(':active')), {
-        message: 'the press ends',
-      })
-      .toBe(false);
-    expect(await row.evaluate(background), 'the tap left no hover tint behind').toBe(rest);
+    expect(await row.evaluate(background), 'the hover rule is gated away').toBe(rest);
   });
 
   test('a deck card menu stays visible where nothing can hover', async ({ page }) => {
