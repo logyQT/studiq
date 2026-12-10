@@ -128,9 +128,8 @@ Roadmap-backed, so all of it is sellable. Status column is the roadmap's, not th
 | AI question generation, in-chat practice and save to a bank                     | 4A              | ✅                                                                     |
 | Notes agent and tutor mode                                                      | 4A              | ✅                                                                     |
 | `/summary`, `/quiz`, `/explain` commands                                        | 4A              | ✅                                                                     |
-| Document support                                                                | 3C (#653)       | 📋 ships before launch                                                 |
 | Question bank polish                                                            | 3B (#651, #652) | 📋 ships before launch                                                 |
-| Teacher dashboard                                                               | 3D (#654)       | 📋 ships before launch                                                 |
+| Teacher dashboard                                                               | 3C (#654)       | 📋 ships before launch                                                 |
 | Advanced statistics: study time, mastery, retention                             | 5C (#657)       | 📋 ships before launch                                                 |
 | Global admin statistics                                                         | 7 (#663)        | 📋 ships before launch                                                 |
 | Polish and English                                                              | 0               | ✅                                                                     |

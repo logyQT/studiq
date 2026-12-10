@@ -19,17 +19,17 @@ StudiQ is delivered as a course project. **The scope is this roadmap and nothing
 
 ## Status at a glance
 
-| Phase | Topic                         | Status                                                                                                     |
-| ----- | ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| 0     | Foundation                    | ✅                                                                                                         |
-| 1     | Org hierarchy — groups        | ✅                                                                                                         |
-| 2     | Resource sharing & visibility | ✅                                                                                                         |
-| 3     | Teacher tools                 | 🏗️ quiz builder + assignments done; question-bank import and teacher dashboard partly done; documents open |
-| 4     | AI integration                | ✅ chat, generation from text, tutor mode and commands done; no further AI work in scope                   |
-| 5     | Student experience            | 🏗️ stats, SRS basics and dashboard done; daily goal and extra stats partly done                            |
-| 6     | Subscription gating           | ✅ gating + seats + Stripe driver done; live activation is post-project (no company, no budget)            |
-| 7     | Admin dashboard & analytics   | ✅                                                                                                         |
-| 8     | Polish & launch               | 🏗️ branding, SEO, notifications, empty states, shortcuts done; manager checklist partly open               |
+| Phase | Topic                         | Status                                                                                          |
+| ----- | ----------------------------- | ----------------------------------------------------------------------------------------------- |
+| 0     | Foundation                    | ✅                                                                                              |
+| 1     | Org hierarchy — groups        | ✅                                                                                              |
+| 2     | Resource sharing & visibility | ✅                                                                                              |
+| 3     | Teacher tools                 | 🏗️ quiz builder + assignments done; question-bank import and teacher dashboard partly done      |
+| 4     | AI integration                | ✅ chat, generation from text, tutor mode and commands done; no further AI work in scope        |
+| 5     | Student experience            | 🏗️ stats, SRS basics and dashboard done; daily goal and extra stats partly done                 |
+| 6     | Subscription gating           | ✅ gating + seats + Stripe driver done; live activation is post-project (no company, no budget) |
+| 7     | Admin dashboard & analytics   | ✅                                                                                              |
+| 8     | Polish & launch               | 🏗️ branding, SEO, notifications, empty states, shortcuts done; manager checklist partly open    |
 
 Terminology: the roadmap was written when organizations were called universities. The code now uses **organizations** (`organizations`, `org_members`, `org_roles`), **groups** and **plans / features / limits**; the old `university_*` names no longer exist.
 
@@ -95,13 +95,7 @@ Implemented with a `visibility` column (`personal | group`) plus junction tables
 | Server-side pagination + search | ✅     | [#651](https://github.com/logyQT/studiq/issues/651)                                                                                                                                                                             |
 | CSV / JSON import and export    | 🏗️     | [#652](https://github.com/logyQT/studiq/issues/652): export and import ship on the bank screen. Missing: a single-transaction import; today separate writes are undone by a delete that can fail and keeps newly created topics |
 
-### Subphase 3C: Documents 📋
-
-| Item                                    | Status | Notes                                                                                                                                 |
-| --------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Documents library (upload, list, share) | 📋     | [#653](https://github.com/logyQT/studiq/issues/653); `documents` re-enters as catalog + flag + plan rows when its surface ships (D22) |
-
-### Subphase 3D: Teacher Dashboard 🏗️
+### Subphase 3C: Teacher Dashboard 🏗️
 
 | Item                                                        | Status | Notes                                                                                                                                                        |
 | ----------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |

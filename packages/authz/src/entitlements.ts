@@ -25,9 +25,8 @@ export type Entitlement = {
  * Declaration order is the `/me/entitlements` payload order (`EntitlementResolver`
  * emits it), so it is kept stable across the catalog rename: adding a key appends.
  *
- * `documents` is absent in v1 (phase 1c): it has no surface, and ADR §5.1 keeps
- * it out of the catalog until it does. Phase 5 has no surface to gate;
- * `documents` stays absent until its surface ships (D22).
+ * `documents` is absent in v1: it has no surface and no roadmap row, and
+ * ADR §5.1 keeps it out of the catalog until it does.
  */
 export const ENTITLEMENTS = {
   'ai.chat': {
@@ -107,8 +106,8 @@ export function isEntitlementProfile(value: string): value is EntitlementProfile
 
 /**
  * The fixed Member set (ADR-0015 §5.3): always intersected with the org plan
- * ceiling, so a plan change needs no prune job. `documents` joins only when its
- * surface ships (§5.1); it is absent in v1 for exactly that reason.
+ * ceiling, so a plan change needs no prune job. `documents` joins only when a
+ * surface for it exists; it is absent in v1 for exactly that reason.
  */
 export const LEARNER_ENTITLEMENTS: readonly EntitlementKey[] = [
   'flashcards',
