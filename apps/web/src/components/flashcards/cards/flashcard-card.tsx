@@ -181,7 +181,7 @@ export const FlashcardCard = memo(function FlashcardCardContent({
   return (
     <Card
       id={`fc-${fc.id}`}
-      className="group relative cursor-pointer transition-shadow duration-300 sm:min-h-28 sm:hover:shadow-lg max-sm:py-0"
+      className="group relative cursor-pointer transition-shadow sm:min-h-28 sm:hover:shadow-lg max-sm:py-0"
       onClick={() => {
         if (selectable) {
           onToggleSelect?.(fc.id);

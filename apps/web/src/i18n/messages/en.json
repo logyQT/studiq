@@ -1504,6 +1504,12 @@
     "due": "Due",
     "new_cards": "Plus up to {count, plural, one {# new card} other {# new cards}} per day."
   },
+  "Search": {
+    "decks": "Decks",
+    "cards": "{count, plural, one {# card} other {# cards}}",
+    "shared": "shared with groups",
+    "personal": "personal"
+  },
   "ManageInvitationsPage": {
     "title": "Invitations",
     "card_title": "Invite members",

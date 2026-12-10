@@ -97,7 +97,7 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
 | File                               | Trigger                                                | Role                                                          |
 | ---------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------- |
 | `.github/workflows/verify.yml`     | every PR, nightly 03:00 UTC, manual                    | The gate: `scope` router → `checks` + unit/integration/QA/e2e |
-| `.github/workflows/pr-triage.yml`  | PR opened/synchronize/reopened/ready/labeled/unlabeled | Size label; optional budget gate                              |
+| `.github/workflows/pr-triage.yml`  | PR opened/synchronize/reopened/ready/labeled/unlabeled | Size and migration labels; optional budget gate               |
 | `.github/workflows/pr-text.yml`    | PR opened/edited/reopened/synchronize                  | Fails a title or body that names a location on this machine   |
 | `.github/workflows/cache-warm.yml` | push to `main`, manual                                 | Refreshes bun/Playwright/Next caches; not a gate              |
 
@@ -499,6 +499,11 @@ commit before checking — uncommitted work is invisible to it.
 `pr-triage` labels every PR `size/*` from its budgeted line count. `size/XL`
 always means over budget; the `XS`/`S`/`M` boundaries are absolute (10/50/200),
 so `size/L` only appears when the limit is above 200.
+
+A PR whose diff adds, changes or deletes a `supabase/migrations/*.sql` file also
+gets `db:migration`, and loses it when no migration is left in the diff.
+Migration SQL stays inside the reviewable-line budget: it is production SQL that
+needs a careful read.
 
 No push or label starts a review. Normal PRs use the repo-owned
 `studiq-review` skill (`.agents/skills/studiq-review/SKILL.md`), which verifies
