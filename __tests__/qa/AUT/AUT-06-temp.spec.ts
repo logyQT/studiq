@@ -170,7 +170,7 @@ test.describe('AUT-06 — an unconfirmed account cannot log in', () => {
 
     // The activation mail proves the account exists and still awaits
     // confirmation — the case's "link nieużyty" prerequisite. It is never opened.
-    const mail = await waitForDefaultAuthPath(email, 'signup', '/login', 60_000);
+    const mail = await waitForDefaultAuthPath(email, 'signup', '/setup', 60_000);
     expect(mail.messageCount, `exactly one message for ${email}`).toBe(1);
     expect(mail.tokenHash, 'token_hash in the link').toBeTruthy();
     expect(mail.type, 'confirmation link type').toBe('signup');

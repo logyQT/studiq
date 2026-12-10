@@ -27,12 +27,10 @@ test.skip(process.env.STUDIQ_STACK_MODE !== '1', 'temporary stack-mode variant')
  * suffix therefore means fresh addresses on every run, while ids stay
  * deterministic; the seeded bare account itself is never signed in.
  *
- * The acceptance points are the intended post-login destinations — `/login` 307s
- * a signed-in visitor to the neutral `/dashboard`, whose landing then resolves
- * educator → `/setup` (ONB-01) or manager → `/setup/org` (ONB-04) — and the
- * account type in the issued token. Activation uses the confirmation mail read
- * from the shared stack's mail catcher (read-only, filtered to this run's own
- * address).
+ * The acceptance points are the intended post-login destination — `/login` 307s
+ * a signed-in visitor with no claim to `/setup` (ADR-0016 §4.2) — and the account
+ * type in the issued token. Activation uses the confirmation mail read from the
+ * shared stack's mail catcher (read-only, filtered to this run's own address).
  *
  * Polish copy is asserted because the case quotes the Polish UI; the fixture pins
  * `NEXT_LOCALE=pl` so a locale cookie from an earlier case cannot change it.
@@ -106,7 +104,7 @@ async function registerAccount(page: Page, registration: Registration): Promise<
 
 /** Step 3: the emailed confirmation link, rebuilt against the app under test. */
 async function confirmationPath(email: string): Promise<string> {
-  const mail = await waitForDefaultAuthPath(email, 'signup', '/login');
+  const mail = await waitForDefaultAuthPath(email, 'signup', '/setup');
   expect(mail.tokenHash, 'token_hash in the confirmation link').toBeTruthy();
   expect(mail.type, 'confirmation link type').toBe('signup');
   return mail.path;
@@ -140,9 +138,9 @@ async function signIn(page: Page, email: string, destination: RegExp): Promise<v
 /** Activation proves the address and leaves the account untyped (ADR-0016 §4.5). */
 async function activateUntyped(userPage: Page, email: string): Promise<void> {
   await userPage.goto(await confirmationPath(email));
-  // `/login` sends a signed-in visitor to the neutral landing, which waits on the
-  // untyped caller's 401 authority reads.
-  await expect(userPage).toHaveURL(/\/dashboard$/, { timeout: 20_000 });
+  // The confirmation link lands on `/setup`: a signed-in account with no claim
+  // reaches only the first-run screen (ADR-0016 §4.2).
+  await expect(userPage).toHaveURL(/\/setup$/, { timeout: 20_000 });
 
   const me = await json<{ data?: { user?: { email?: string } | null } }>(
     await userPage.request.get('/api/v1/auth/me'),
@@ -198,7 +196,7 @@ test('an educator registers, activates and chooses the educator persona on /setu
     // --- Step 3: log in on the activated account ---------------------------
     const logout = await userPage.request.post('/api/v1/auth/logout');
     expect(logout.ok(), 'POST /api/v1/auth/logout').toBe(true);
-    await signIn(userPage, email, /\/dashboard$/);
+    await signIn(userPage, email, /\/setup$/);
     await openTypeStep(userPage);
   } finally {
     await context.close();
@@ -235,7 +233,7 @@ test('a manager registers, activates and chooses the institution persona on /set
     // --- Step 3: log in on the activated account ---------------------------
     const logout = await userPage.request.post('/api/v1/auth/logout');
     expect(logout.ok(), 'POST /api/v1/auth/logout').toBe(true);
-    await signIn(userPage, email, /\/dashboard$/);
+    await signIn(userPage, email, /\/setup$/);
     await openTypeStep(userPage);
   } finally {
     await context.close();

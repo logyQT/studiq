@@ -117,7 +117,7 @@ test.describe('AUT-01 — student registration', () => {
     await expect(backToLogin).toHaveAttribute('href', '/login');
 
     // Expected result 2: exactly one confirmation message with one link.
-    const mail = await waitForDefaultAuthPath(email, 'signup', '/login', 60_000);
+    const mail = await waitForDefaultAuthPath(email, 'signup', '/setup', 60_000);
     expect(mail.messageCount, `exactly one message for ${email}`).toBe(1);
     expect(mail.tokenHash, 'token_hash in the confirmation link').toBeTruthy();
     expect(mail.type, 'confirmation link type').toBe('signup');
@@ -127,9 +127,9 @@ test.describe('AUT-01 — student registration', () => {
 
     // Expected result 3: the link proves the address and establishes a session
     // without an error. The account is untyped after sign-up (ADR-0016 §4.5), so
-    // the persona is chosen on the first-run screen, not at registration.
+    // the first-run screen is the only landing page.
     await expect(page).not.toHaveURL(/[?&]error=/);
-    await page.waitForURL(/\/dashboard$/, { timeout: 20_000 });
+    await page.waitForURL(/\/setup$/, { timeout: 20_000 });
 
     const meResponse = await page.request.get('/api/v1/auth/me');
     expect(meResponse.ok(), 'GET /api/v1/auth/me after activation').toBe(true);
