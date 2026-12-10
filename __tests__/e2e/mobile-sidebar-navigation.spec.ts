@@ -88,14 +88,19 @@ test('a tap on a control that is not a link keeps the sheet open', async ({ page
   await loginAs('student');
   await openSheet(page);
 
-  // The org menu is a button in the sheet header. It opens its own overlay, and
-  // that overlay is not a destination, so the sheet must stay underneath it.
-  const orgSwitcher = sheet(page).locator('[data-sidebar="header"] [data-sidebar="menu-button"]');
-  await expect(orgSwitcher).toBeEnabled();
-  await orgSwitcher.tap();
+  // The user menu is a button in the sheet footer. It opens its own drawer, and
+  // that drawer is not a destination, so the sheet must stay underneath it.
+  const userMenu = sheet(page).locator('[data-sidebar="footer"] [data-sidebar="menu-button"]');
+  await expect(userMenu).toBeEnabled();
+  await userMenu.tap();
 
-  await expect(page.getByRole('menu')).toBeVisible();
+  // A beat past the close animation: a handler that closed on every tap has
+  // dismissed the sheet by now, while the exit transition still showed it.
+  await page.waitForTimeout(500);
   await expect(sheet(page)).toBeVisible();
+  // The drawer proves the tap registered: without it, a tap that missed would
+  // pass this test the same way.
+  await expect(page.locator('[data-slot="drawer-content"]')).toBeVisible();
 });
 
 test('a navigation while the sheet is closed does not dismiss the next open', async ({
