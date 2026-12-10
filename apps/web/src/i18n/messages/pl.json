@@ -359,6 +359,7 @@
       "aria": "Kontekst konfiguracji",
       "status_type": "Konto utworzone. Zostały 2 kroki.",
       "status_action": "Ostatni krok: przygotuj swoją <mark>przestrzeń</mark>.",
+      "status_join": "Ostatni krok: dołącz do istniejącej <mark>przestrzeni</mark>.",
       "status_error": "Nie udało się wczytać.",
       "note_type": "Najpierw wybierasz rolę. Potem przygotowujesz przestrzeń.",
       "note_student": "Uczysz się. Przestrzeń jest osobista, a klasa jest opcjonalna.",

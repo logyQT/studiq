@@ -39,8 +39,9 @@ $$;
 -- unambiguous mapping is applied (`teacher`/`admin` → educator, `member` →
 -- student). `admin` is deliberately included: the persona a role invites is the
 -- role's shape, and an org admin who must be a manager can be edited later.
--- A custom role name says nothing, so its row stays null and the accept falls
--- back to the type step (ADR-0016 §4.5).
+-- A custom role name says nothing, so its row stays null — and a null row types
+-- nobody: the accept refuses it with a bounded 422 before any write
+-- (ADR-0016 §4.1, §4.5).
 -- ==========================================================
 update public.invitations i
 set target_account_type = case r.name

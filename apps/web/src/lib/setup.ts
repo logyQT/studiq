@@ -79,6 +79,25 @@ const DESTINATION_BY_PERSONA: Record<AccountType, SetupDestination> = {
   [AccountType.MANAGER]: '/manage',
 };
 
+const PERSONA_BY_DESTINATION: Record<SetupDestination, AccountType> = {
+  '/app': AccountType.STUDENT,
+  '/edu': AccountType.EDUCATOR,
+  '/manage': AccountType.MANAGER,
+};
+
+/**
+ * The persona the finalize response wrote. The destination is derived from the
+ * persona server-side (`DESTINATION_BY_PERSONA`), so it is the same answer even
+ * when the follow-up `/setup/state` read has not landed — or failed. Without it
+ * an untyped accept has no persona source at all, and the shell would fall back
+ * to the type step for a run the profile already finished (ADR-0016 §4.1).
+ */
+export function resolvePersonaFromDestination(
+  destination: SetupDestination | null,
+): AccountType | null {
+  return destination ? PERSONA_BY_DESTINATION[destination] : null;
+}
+
 /** An invitation is usable only with a non-empty token; `?intent=join` alone is not. */
 function hasToken(token: string | null | undefined): boolean {
   return typeof token === 'string' && token.length > 0;
@@ -100,8 +119,10 @@ function actionsFor(persona: AccountType): SetupAction[] {
  * A typed caller waits on the settled list (`!isPending && !isFetching`, the
  * rule from #305), then treats a failed read as `error` — never as an empty
  * list, which is the historical defect. `?intent=join` outranks `done` because
- * a member who asked to join another space must see the join action. A set
- * `setupCompletedAt` answers `done` even with no membership: completion is a
+ * a member who asked to join another space must see the join action. That intent
+ * is the live handoff only: the shell drops it the moment its packet commits, so
+ * a finished join renders Done and never re-paints the step it already left. A
+ * set `setupCompletedAt` answers `done` even with no membership: completion is a
  * first-run fact, not a count of organizations.
  *
  * A deliberate student skip counts as completion: slice 4 writes

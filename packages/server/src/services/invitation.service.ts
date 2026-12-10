@@ -839,24 +839,20 @@ export class InvitationService {
     // (#182) is still enforced below, in the same order as before.
     const supabase = this.createAdminClient();
 
-    // Preview and claim must normalise identically, or a pasted link would
-    // preview and then match zero rows on the single-use claim.
+    // Preview and claim share one gate: the token must name a live, unused,
+    // internally consistent invitation, and the INVITER must still be allowed to
+    // grant the target role (#191 B1/B6). A forged token answers `NOT_FOUND` or
+    // `GONE`, never a 500, so it cannot probe the inviter's role.
+    const resolved = await this.resolveUsableInvite(token);
+    if (isFailure(resolved)) return resolved;
+    const invite = resolved.data;
+
+    // The RPC must match the row the gate just read, so it takes the same
+    // normalised code the preview computes.
     const inviteToken = normalizeInviteToken(token);
     if (!inviteToken) return failure('NOT_FOUND');
 
-    const invite = await this.loadInvite(inviteToken);
-    if (!invite) return failure('NOT_FOUND');
-    if (!this.isInviteUsable(invite)) return failure('GONE');
-
-    // A demoted inviter (or one who never had `org.invitation.manage`) cannot promote
-    // the acceptor. service_role may call the internal helper directly; any
-    // error is treated as an invalid invitation rather than a 500 so a forged
-    // token cannot probe the inviter's role.
-    if (!(await this.isInviteAuthorized(invite))) return failure('GONE');
-
-    // Narrowed by isInviteUsable(); re-checked for TypeScript.
     const organizationId = invite.organizationId;
-    if (!organizationId) return failure('GONE');
 
     // The accepting user is not a member yet, and org_members has RLS, so a
     // user-scoped count would always see 0 rows and never hit the limit. The

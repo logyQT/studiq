@@ -118,11 +118,22 @@ export function SetupJoinForm({
   const classInvite = error?.kind === 'class-invite';
   const serverError = error !== null && (error.kind === 'server' || error.kind === 'org-full');
   const serverMessage = error?.kind === 'org-full' ? t('org_full') : t('server_error');
-  const describedBy = invalid || used || classInvite ? 'setup-invite-error' : undefined;
+  const describedBy =
+    [
+      invalid || used || classInvite ? 'setup-invite-error' : null,
+      verification === 'valid' ? 'setup-invite-valid' : null,
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined;
+
+  // A spent code cannot succeed on a second press: the control stays visible,
+  // disabled, and carries the reason instead of re-asking the server.
+  const blockedReason =
+    verification === 'checking' ? t('checking') : used ? t('already_used') : undefined;
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (verification === 'checking') return;
+    if (verification === 'checking' || used) return;
     if (!token) {
       setVerification('invalid');
       return;
@@ -167,8 +178,15 @@ export function SetupJoinForm({
           ) : null}
         </div>
 
+        {/* The debounce result is the one outcome with no alert block: the field
+            announces it without a focus change. */}
+        <output className="sr-only">{verification === 'valid' ? t('valid') : ''}</output>
+
         {verification === 'valid' && preview ? (
-          <div className="flex flex-col gap-3.5 rounded-lg border bg-card p-4">
+          <div
+            id="setup-invite-valid"
+            className="flex flex-col gap-3.5 rounded-lg border bg-card p-4"
+          >
             <p className="flex items-center gap-1.5 text-[0.8125rem] font-semibold text-success">
               <CheckCircle2 aria-hidden className="size-4" />
               {t('valid')}
@@ -211,8 +229,8 @@ export function SetupJoinForm({
             error?.kind === 'server' || error?.kind === 'org-full' ? t('retry') : t('submit')
           }
           submitting={isSubmitting}
-          disabled={verification === 'checking'}
-          disabledReason={verification === 'checking' ? t('checking') : undefined}
+          disabled={blockedReason !== undefined}
+          disabledReason={blockedReason}
           onBack={onBack}
         />
       </form>

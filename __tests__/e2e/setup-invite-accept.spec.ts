@@ -216,6 +216,29 @@ async function acceptInvitation(page: Page, token: string): Promise<number> {
   return (await response).status();
 }
 
+/**
+ * Hold the post-accept `/setup/state` read for longer than the transition should
+ * take. The shell must not wait for it: a Done that waits is the window in which
+ * the step it left paints again (M1).
+ */
+async function holdStateRead(page: Page): Promise<void> {
+  await page.route('**/api/v1/setup/state', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    await route.continue();
+  });
+}
+
+/** Answer the post-accept `/setup/state` read with a failure (M3). */
+async function failStateRead(page: Page): Promise<void> {
+  await page.route('**/api/v1/setup/state', (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ success: false, error: 'INTERNAL_SERVER' }),
+    }),
+  );
+}
+
 test.describe('#1877 — accept an invitation through the UI', () => {
   test('an educator invitation lands on Done with the educator destination', async ({
     page,
@@ -356,6 +379,12 @@ test.describe('#1877 — accept an invitation through the UI', () => {
     expect(await acceptInvitation(inviteePage, token)).toBe(200);
     const done = inviteePage.getByRole('heading', { level: 1, name: t('Setup.done.title') });
     await expect(done).toBeVisible();
+
+    // Done paints before the two refetches and the URL replace (M1). The
+    // handoff is dropped from that URL, so wait for the app's own navigation
+    // before a full document load: a reload of the spent handoff would reopen
+    // the join step, which is the state this case exists to leave behind.
+    await expect(inviteePage).toHaveURL(/\/setup$/);
 
     // The completion fact is server state: a full document load must resolve the
     // same answer, whatever the shell kept in memory.
@@ -509,6 +538,231 @@ test.describe('#1877 — accept an invitation through the UI', () => {
     expect(await claimedAccountType(inviteePage.request)).toBe('student');
     expect(await profileRow(inviteeId)).toMatchObject({
       account_type: 'student',
+      personal_plan_key: 'free',
+    });
+
+    await invitee.close();
+  });
+
+  /**
+   * ADR-0016 §4.5 and #1877: a persona picked on the type step is a local choice,
+   * and an invitation names its own. On the clickable path — card, action step,
+   * paste — the pick must not reach the accept as the persona, or a member
+   * invitation would finalize as the picked educator.
+   */
+  test('a card picked before the paste loses to the persona the invitation names', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    const tenant = await seedInviteTenant(testInfo);
+    const tag = Date.now().toString(36);
+    const inviteeEmail = `e2e+${tag}+picked-card@test.local`;
+    const inviteeId = await createUntypedAccount(inviteeEmail);
+
+    await signIn(page, tenant.managerEmail, tenant.orgId);
+    const token = await createOrgInvite(page, inviteeEmail, tenant.roleIds.member);
+
+    const invitee = await browser.newContext();
+    const inviteePage = await invitee.newPage();
+    await signIn(inviteePage, inviteeEmail);
+
+    // The clickable path, not the intent URL: the type step, the educator card,
+    // the join form under the action step, the code pasted by hand.
+    await inviteePage.goto('/setup');
+    await inviteePage.getByRole('button', { name: t('Setup.type.educator_title') }).click();
+    await inviteePage.getByRole('button', { name: t('Setup.action.join_short') }).click();
+    await inviteePage.locator('#setup-invite-code').fill(token);
+
+    const response = inviteePage.waitForResponse(
+      (res) =>
+        res.request().method() === 'POST' &&
+        new URL(res.url()).pathname === '/api/v1/setup/finalize',
+    );
+    await inviteePage.getByRole('button', { name: t('Setup.join.submit') }).click();
+    expect((await response).status()).toBe(200);
+
+    await expect(
+      inviteePage.getByRole('heading', { level: 1, name: t('Setup.done.title') }),
+    ).toBeVisible();
+    // The invitation names a member: the Done screen is the student's, not the
+    // educator's the card picked.
+    await expect(
+      inviteePage.getByRole('button', { name: t('Setup.done.student_button') }),
+    ).toBeVisible();
+
+    expect(await claimedAccountType(inviteePage.request)).toBe('student');
+    expect(await profileRow(inviteeId)).toMatchObject({
+      account_type: 'student',
+      personal_plan_key: 'free',
+    });
+
+    await invitee.close();
+  });
+
+  /**
+   * The other half of the same path (#1877): a class invitation names no
+   * persona, so it types nobody. The refusal must come before any write, and the
+   * code must stay usable — a spent token for a row nothing accepted is the
+   * defect the invitee's body persona used to cause.
+   */
+  test('a class code pasted after a card pick is refused and stays unspent', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    const tenant = await seedInviteTenant(testInfo);
+    const tag = Date.now().toString(36);
+    const inviteeEmail = `e2e+${tag}+picked-class@test.local`;
+    const inviteeId = await createUntypedAccount(inviteeEmail);
+    const db = createSeedDb();
+    const { error } = await db.from('org_members').insert({
+      organization_id: tenant.orgId,
+      user_id: inviteeId,
+      org_role_id: tenant.roleIds.member,
+    });
+    if (error) throw new Error(`org membership: ${error.message}`);
+
+    await signIn(page, tenant.managerEmail, tenant.orgId);
+    const token = await createClassInvite(
+      page,
+      inviteeEmail,
+      tenant.roleIds.member,
+      tenant.groupId,
+    );
+
+    const invitee = await browser.newContext();
+    const inviteePage = await invitee.newPage();
+    await signIn(inviteePage, inviteeEmail);
+
+    await inviteePage.goto('/setup');
+    await inviteePage.getByRole('button', { name: t('Setup.type.educator_title') }).click();
+    await inviteePage.getByRole('button', { name: t('Setup.action.join_short') }).click();
+    await inviteePage.locator('#setup-invite-code').fill(token);
+
+    const response = inviteePage.waitForResponse(
+      (res) =>
+        res.request().method() === 'POST' &&
+        new URL(res.url()).pathname === '/api/v1/setup/finalize',
+    );
+    await inviteePage.getByRole('button', { name: t('Setup.join.submit') }).click();
+    expect((await response).status()).toBe(422);
+
+    await expect(inviteePage.getByRole('alert').first()).toContainText(
+      t('Setup.join.class_invite'),
+    );
+    await expect(inviteePage.locator('#setup-invite-code')).toHaveValue(token);
+    await expect(
+      inviteePage.getByRole('heading', { level: 1, name: t('Setup.done.title') }),
+    ).toHaveCount(0);
+
+    // Nothing was written: the account is still untyped and the code unspent.
+    expect(await profileRow(inviteeId)).toMatchObject({ account_type: null });
+    const { data: unspent } = await db
+      .from('invitations')
+      .select('is_accepted')
+      .eq('token', token)
+      .single();
+    expect(unspent?.is_accepted).toBe(false);
+
+    await invitee.close();
+  });
+
+  /**
+   * M1 — the step between Confirm and Done must never paint again. The handoff is
+   * cleared before the first `await`, so the answer does not wait for two
+   * refetches; holding the state read makes the old window impossible to miss.
+   */
+  test('Done replaces the join step before the state read lands', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    const tenant = await seedInviteTenant(testInfo);
+    const tag = Date.now().toString(36);
+    const inviteeEmail = `e2e+${tag}+no-repaint@test.local`;
+    await createAccount(inviteeEmail, 'educator');
+
+    await signIn(page, tenant.managerEmail, tenant.orgId);
+    const token = await createOrgInvite(page, inviteeEmail, tenant.roleIds.teacher);
+
+    const invitee = await browser.newContext();
+    const inviteePage = await invitee.newPage();
+    await signIn(inviteePage, inviteeEmail);
+
+    await inviteePage.goto(`/join?token=${encodeURIComponent(token)}`);
+    await expect(inviteePage.locator('#setup-invite-code')).toHaveValue(token);
+
+    // Installed after the page settled: the initial read already answered.
+    await holdStateRead(inviteePage);
+
+    const response = inviteePage.waitForResponse(
+      (res) =>
+        res.request().method() === 'POST' &&
+        new URL(res.url()).pathname === '/api/v1/setup/finalize',
+    );
+    await inviteePage.getByRole('button', { name: t('Setup.join.submit') }).click();
+    expect((await response).status()).toBe(200);
+
+    const done = inviteePage.getByRole('heading', { level: 1, name: t('Setup.done.title') });
+    // Faster than the held read: the transition cannot be waiting on it.
+    await expect(done).toBeVisible({ timeout: 1_500 });
+    // The action card and the form are both gone, and stay gone.
+    await expect(inviteePage.locator('button[aria-pressed]')).toHaveCount(0);
+    await expect(inviteePage.locator('#setup-invite-code')).toHaveCount(0);
+    await inviteePage.waitForTimeout(2_000);
+    await expect(done).toBeVisible();
+    await expect(inviteePage.locator('button[aria-pressed]')).toHaveCount(0);
+
+    await invitee.close();
+  });
+
+  /**
+   * M3 — a failed state read after the accept must not send the caller back to
+   * the type step. The response carries the destination, which names the persona,
+   * so the completion stands on its own.
+   */
+  test('a failed state read after the accept keeps the Done step', async ({
+    page,
+    browser,
+  }, testInfo) => {
+    const tenant = await seedInviteTenant(testInfo);
+    const tag = Date.now().toString(36);
+    const inviteeEmail = `e2e+${tag}+read-failed@test.local`;
+    const inviteeId = await createUntypedAccount(inviteeEmail);
+
+    await signIn(page, tenant.managerEmail, tenant.orgId);
+    const token = await createOrgInvite(page, inviteeEmail, tenant.roleIds.teacher);
+
+    const invitee = await browser.newContext();
+    const inviteePage = await invitee.newPage();
+    await signIn(inviteePage, inviteeEmail);
+
+    await inviteePage.goto(`/join?token=${encodeURIComponent(token)}`);
+    await expect(inviteePage.locator('#setup-invite-code')).toHaveValue(token);
+
+    await failStateRead(inviteePage);
+
+    const response = inviteePage.waitForResponse(
+      (res) =>
+        res.request().method() === 'POST' &&
+        new URL(res.url()).pathname === '/api/v1/setup/finalize',
+    );
+    await inviteePage.getByRole('button', { name: t('Setup.join.submit') }).click();
+    expect((await response).status()).toBe(200);
+
+    const done = inviteePage.getByRole('heading', { level: 1, name: t('Setup.done.title') });
+    await expect(done).toBeVisible();
+    await expect(
+      inviteePage.getByRole('button', { name: t('Setup.done.educator_button') }),
+    ).toBeVisible();
+
+    // Past the failed read and its retries: still Done, never the type step.
+    await inviteePage.waitForTimeout(2_500);
+    await expect(done).toBeVisible();
+    await expect(
+      inviteePage.getByRole('heading', { level: 1, name: t('Setup.type.title') }),
+    ).toHaveCount(0);
+    expect(await claimedAccountType(inviteePage.request)).toBe('educator');
+    expect(await profileRow(inviteeId)).toMatchObject({
+      account_type: 'educator',
       personal_plan_key: 'free',
     });
 

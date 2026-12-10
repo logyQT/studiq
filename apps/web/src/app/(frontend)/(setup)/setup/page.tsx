@@ -57,14 +57,17 @@ function SetupShell() {
 
   // Only the type and action steps carry a first-run sentence. While the claim
   // is unknown the loading block is the one live region; on a failed read the
-  // rail states the failure beside the alert block.
+  // rail states the failure beside the alert block. The join step is not "set
+  // up your space": the caller joins a space that already exists (#1877).
   const status =
     state.step === 'loading' || state.step === 'done'
       ? null
       : state.step === 'error'
         ? t('rail.status_error')
         : state.step === 'action'
-          ? t.rich('rail.status_action', { mark })
+          ? isJoinForm
+            ? t.rich('rail.status_join', { mark })
+            : t.rich('rail.status_action', { mark })
           : t('rail.status_type');
 
   const selected =

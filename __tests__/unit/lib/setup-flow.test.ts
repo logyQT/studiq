@@ -61,6 +61,13 @@ describe('classifySetupError — inline mapping, never a toast', () => {
     });
   });
 
+  it('maps the class-invitation refusal to its own instruction', () => {
+    expect(classifySetupError(new ApiError('UNPROCESSABLE_ENTITY', 422))).toEqual({
+      kind: 'class-invite',
+      code: 'UNPROCESSABLE_ENTITY',
+    });
+  });
+
   it('maps every other failure to the server block', () => {
     expect(classifySetupError(new ApiError('INTERNAL_SERVER', 500))).toEqual({
       kind: 'server',

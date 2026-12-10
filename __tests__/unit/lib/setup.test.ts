@@ -2,6 +2,7 @@ import { AccountType } from '@studiq/authz';
 import { describe, expect, it } from 'vitest';
 import {
   resolveDoneDestination,
+  resolvePersonaFromDestination,
   resolveSetupProgress,
   resolveSetupState,
   SETUP_PROGRESS_TOTAL,
@@ -361,6 +362,28 @@ describe('resolveDoneDestination', () => {
         resolveSetupState(input({ accountType: AccountType.STUDENT })),
       ),
     ).toBeNull();
+  });
+});
+
+describe('resolvePersonaFromDestination', () => {
+  it('reads the persona back from the destination the finalize packet answered', () => {
+    expect(resolvePersonaFromDestination('/app')).toBe(AccountType.STUDENT);
+    expect(resolvePersonaFromDestination('/edu')).toBe(AccountType.EDUCATOR);
+    expect(resolvePersonaFromDestination('/manage')).toBe(AccountType.MANAGER);
+  });
+
+  it('answers null before a response lands', () => {
+    expect(resolvePersonaFromDestination(null)).toBeNull();
+  });
+
+  it('round-trips with the resolver’s own destination for every persona', () => {
+    for (const persona of [AccountType.STUDENT, AccountType.EDUCATOR, AccountType.MANAGER]) {
+      const destination = resolveDoneDestination(
+        null,
+        resolveSetupState(input({ accountType: persona, orgsCount: 1 })),
+      );
+      expect(resolvePersonaFromDestination(destination)).toBe(persona);
+    }
   });
 });
 

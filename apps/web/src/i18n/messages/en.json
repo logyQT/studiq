@@ -326,6 +326,7 @@
       "aria": "Setup context",
       "status_type": "Account created. 2 steps left.",
       "status_action": "Last step: set up your <mark>space</mark>.",
+      "status_join": "Last step: join an existing <mark>space</mark>.",
       "status_error": "We could not load.",
       "note_type": "First you choose a role. Then you set up your space.",
       "note_student": "You learn. The space is personal and a class is optional.",
