@@ -1,71 +1,208 @@
 'use client';
 
-import { Button, Skeleton } from '@studiq/ui';
-import { useRouter } from 'next/navigation';
+import { AccountType } from '@studiq/authz';
+import { AlertCircle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import { useEffect } from 'react';
-import { useOrgs } from '@/hooks/use-orgs';
-import { resolveSetupGate } from '@/lib/onboarding';
+import { Suspense, type ReactNode } from 'react';
+import { SetupActionStep } from '@/components/setup/setup-action-step';
+import { SetupCreateForm } from '@/components/setup/setup-create-form';
+import { SetupDone } from '@/components/setup/setup-done';
+import { SetupJoinForm } from '@/components/setup/setup-join-form';
+import { SetupRail } from '@/components/setup/setup-rail';
+import { SetupTypeStep } from '@/components/setup/setup-type-step';
+import { useSetupFlow } from '@/hooks/use-setup-flow';
 
-export default function SetupLandingPage() {
-  const t = useTranslations('SetupPage');
-  const router = useRouter();
-  const { orgs, isPending, isFetching } = useOrgs();
-  const gate = resolveSetupGate({ orgsCount: orgs.length, isPending, isFetching });
+function mark(chunks: ReactNode) {
+  return <span className="font-semibold text-primary">{chunks}</span>;
+}
 
-  useEffect(() => {
-    if (gate !== 'dashboard') return;
-    // replace(), not push(): /setup must not stay in history, so "back" cannot
-    // re-open the first-run chooser (same rule as setup/org). The landing picks
-    // the area from the org just joined, which is not the outgoing shell's.
-    router.replace('/dashboard');
-  }, [gate, router]);
+export default function SetupPage() {
+  return (
+    <Suspense fallback={<SetupShellSkeleton />}>
+      <SetupShell />
+    </Suspense>
+  );
+}
 
-  // The chooser is first-run only: render it only once the org list has
-  // settled empty. While settling, keep the layout footprint so the redirect
-  // is one stable paint and "Welcome to StudiQ" is never shown to an
-  // already-onboarded user.
-  if (gate !== 'onboarding') return <ChooserSkeleton />;
+function SetupShell() {
+  const t = useTranslations('Setup');
+  const flow = useSetupFlow();
+  const { state, persona, progress } = flow;
+
+  const isJoinForm = flow.formOpen && flow.selectedAction === 'join';
+  const note = (() => {
+    if (state.step === 'type') return t('rail.note_type');
+    if (state.step === 'action') {
+      if (isJoinForm) return t('rail.note_join');
+      if (persona === AccountType.STUDENT) return t('rail.note_student');
+      if (persona === AccountType.EDUCATOR) return t('rail.note_educator');
+      if (persona === AccountType.MANAGER) return t('rail.note_manager');
+      return '';
+    }
+    return '';
+  })();
+
+  const roleLabel =
+    persona === AccountType.STUDENT
+      ? t('rail.role_student')
+      : persona === AccountType.EDUCATOR
+        ? t('rail.role_educator')
+        : persona === AccountType.MANAGER
+          ? t('rail.role_manager')
+          : null;
+
+  // Only the type and action steps carry a first-run sentence. While the claim
+  // is unknown the loading block is the one live region; on a failed read the
+  // rail states the failure beside the alert block.
+  const status =
+    state.step === 'loading' || state.step === 'done'
+      ? null
+      : state.step === 'error'
+        ? t('rail.status_error')
+        : state.step === 'action'
+          ? t.rich('rail.status_action', { mark })
+          : t('rail.status_type');
+
+  const selected =
+    flow.selectedAction ??
+    (state.step === 'action'
+      ? (state.pendingAction ?? (persona === AccountType.MANAGER ? 'create' : null))
+      : null);
 
   return (
-    <div className="max-w-lg mx-auto space-y-4">
-      <h1 className="text-2xl font-bold">{t('title')}</h1>
-      <p className="text-muted-foreground">{t('desc')}</p>
-      <div className="pt-4 space-y-3">
-        <Button
-          variant="outline"
-          className="w-full justify-start h-auto p-5 text-left"
-          onClick={() => router.push('/setup/join')}
-        >
-          <div>
-            <div className="font-medium">{t('join_option')}</div>
-            <div className="text-sm text-muted-foreground">{t('join_option_desc')}</div>
+    <div className="min-h-svh bg-paper-grain text-foreground">
+      <div className="grid min-h-svh lg:grid-cols-[380px_1fr]">
+        <SetupRail
+          status={status}
+          note={note}
+          progress={progress}
+          role={state.step === 'done' && roleLabel ? roleLabel : undefined}
+          onSignOut={() => {
+            void flow.signOut();
+          }}
+        />
+
+        <main className="flex items-start px-4 py-10 lg:items-center lg:px-12 lg:py-14">
+          <div className="mx-auto w-full max-w-[640px]">
+            {state.step === 'loading' ? <SetupLoading /> : null}
+
+            {state.step === 'error' ? (
+              <div className="flex flex-col items-start gap-5" role="alert">
+                <span
+                  aria-hidden="true"
+                  className="grid size-11 place-items-center rounded-full bg-destructive/10 text-destructive"
+                >
+                  <AlertCircle className="size-5" />
+                </span>
+                <h1 className="text-2xl font-semibold tracking-tight lg:text-3xl">
+                  {t('errors.load_title')}
+                </h1>
+                <p className="max-w-[54ch] leading-relaxed text-muted-foreground">
+                  {t('errors.load_body')}
+                </p>
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={() => flow.retry()}
+                    className="inline-flex min-h-11 items-center justify-center rounded bg-primary px-5 text-[0.9375rem] font-semibold text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  >
+                    {t('errors.try_again')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void flow.signOut();
+                    }}
+                    className="inline-flex min-h-11 items-center justify-center rounded border border-input px-5 text-[0.9375rem] font-semibold hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  >
+                    {t('errors.sign_out')}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {state.step === 'type' ? (
+              <SetupTypeStep
+                onSelectPersona={flow.selectPersona}
+                onSelectInstitution={flow.selectInstitution}
+              />
+            ) : null}
+
+            {state.step === 'action' && persona ? (
+              <SetupActionStep
+                persona={persona}
+                actions={state.actions}
+                selectedAction={selected}
+                formOpen={flow.formOpen}
+                canGoBack={flow.claim === null}
+                onSelectAction={flow.chooseAction}
+                onNext={flow.next}
+                onBack={flow.back}
+                onSkip={() => {
+                  void flow.skip();
+                }}
+              >
+                {isJoinForm ? (
+                  <SetupJoinForm
+                    initialToken={flow.intentToken ?? undefined}
+                    isSubmitting={flow.isSubmitting}
+                    error={flow.submitError}
+                    onSubmit={flow.submitJoin}
+                    onBack={flow.back}
+                    onClearError={flow.clearError}
+                  />
+                ) : null}
+                {flow.formOpen && flow.selectedAction === 'create' ? (
+                  <SetupCreateForm
+                    persona={persona}
+                    isSubmitting={flow.isSubmitting}
+                    error={flow.submitError}
+                    onSubmit={flow.submitCreate}
+                    onBack={flow.back}
+                    onClearError={flow.clearError}
+                  />
+                ) : null}
+              </SetupActionStep>
+            ) : null}
+
+            {state.step === 'done' && persona ? (
+              <SetupDone persona={persona} onGo={flow.goToDestination} />
+            ) : null}
           </div>
-        </Button>
-        <Button
-          variant="outline"
-          className="w-full justify-start h-auto p-5 text-left"
-          onClick={() => router.push('/setup/classroom')}
-        >
-          <div>
-            <div className="font-medium">{t('create_option')}</div>
-            <div className="text-sm text-muted-foreground">{t('create_option_desc')}</div>
-          </div>
-        </Button>
+        </main>
       </div>
     </div>
   );
 }
 
-/** Matches the chooser footprint: title, description and two option rows. */
-function ChooserSkeleton() {
+function SetupLoading() {
+  const t = useTranslations('Setup');
+
   return (
-    <div className="max-w-lg mx-auto space-y-4" aria-hidden>
-      <Skeleton className="h-8 w-56" />
-      <Skeleton className="h-4 w-full" />
-      <div className="pt-4 space-y-3">
-        <Skeleton className="h-[74px] w-full rounded-lg" />
-        <Skeleton className="h-[74px] w-full rounded-lg" />
+    <output
+      className="block w-full max-w-[560px] space-y-4"
+      aria-busy="true"
+      aria-label={t('common_loading')}
+    >
+      <span className="block h-8 w-3/4 animate-pulse rounded bg-muted" />
+      <span className="block h-4 w-full animate-pulse rounded bg-muted" />
+      <span className="block h-24 w-full animate-pulse rounded-lg bg-muted" />
+    </output>
+  );
+}
+
+function SetupShellSkeleton() {
+  return (
+    <div className="min-h-svh bg-paper-grain">
+      <div className="grid min-h-svh lg:grid-cols-[380px_1fr]">
+        <div className="border-b-2 border-primary bg-muted p-4 lg:border-b-0 lg:border-r-2 lg:p-7">
+          <div className="h-6 w-28 animate-pulse rounded bg-secondary" />
+        </div>
+        <div className="flex items-center px-4 py-10 lg:px-12 lg:py-14">
+          <div className="mx-auto w-full max-w-[640px]">
+            <SetupLoading />
+          </div>
+        </div>
       </div>
     </div>
   );

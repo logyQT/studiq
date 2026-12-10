@@ -2269,6 +2269,51 @@ export type Database = {
           },
         ];
       };
+      setup_finalizations: {
+        Row: {
+          account_type: string;
+          action: string;
+          created_at: string;
+          destination: string;
+          idempotency_key: string;
+          organization_id: string | null;
+          status: string;
+          updated_at: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          account_type: string;
+          action: string;
+          created_at?: string;
+          destination: string;
+          idempotency_key: string;
+          organization_id?: string | null;
+          status?: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          account_type?: string;
+          action?: string;
+          created_at?: string;
+          destination?: string;
+          idempotency_key?: string;
+          organization_id?: string | null;
+          status?: string;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'setup_finalizations_organization_id_fkey';
+            columns: ['organization_id'];
+            isOneToOne: false;
+            referencedRelation: 'organizations';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       stripe_prices: {
         Row: {
           active: boolean;
@@ -3129,6 +3174,20 @@ export type Database = {
         };
         Returns: Json;
       };
+      get_review_forecast: {
+        Args: {
+          p_created_by?: string;
+          p_days: number;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_user_id: string;
+        };
+        Returns: {
+          day: string;
+          due: number;
+          overdue: number;
+        }[];
+      };
       get_student_insights: { Args: { p_days?: number; p_user_id: string }; Returns: Json };
       get_teacher_activity_feed: {
         Args: { p_limit?: number; p_organization_id: string; p_user_id: string };
@@ -3139,7 +3198,12 @@ export type Database = {
         Returns: Json;
       };
       get_teacher_problematic_questions: {
-        Args: { p_bank_id?: string; p_organization_id?: string; p_user_id: string };
+        Args: {
+          p_bank_id?: string;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_user_id: string;
+        };
         Returns: Json;
       };
       get_teacher_stats: {

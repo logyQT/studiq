@@ -60,6 +60,20 @@ function holdsAny(permissions: PermissionMap | undefined, keys: readonly Permiss
 }
 
 /**
+ * Whether the permission map holds an area's identity keys — `/manage` from the
+ * nine `org.*` keys, `/edu` from the three class-management keys, and `/app`
+ * for every caller.
+ *
+ * `resolveDashboardArea` reads this predicate, so the landing's answer and the
+ * resume gate's answer come from one key list instead of two copies.
+ */
+export function isAreaPermitted(area: DashboardArea, permissions?: PermissionMap): boolean {
+  if (area === '/manage') return holdsAny(permissions, MANAGER_AREA_KEYS);
+  if (area === '/edu') return holdsAny(permissions, EDUCATOR_AREA_KEYS);
+  return true;
+}
+
+/**
  * The dashboard area for a permission map — the one place the shell decides
  * which of `/manage`, `/edu` or `/app` is home (ADR-0015 §7.1, R40).
  *
@@ -70,8 +84,8 @@ function holdsAny(permissions: PermissionMap | undefined, keys: readonly Permiss
  * and since 6c it is correct for a caller without an org.
  */
 export function resolveDashboardArea(permissions?: PermissionMap): DashboardArea {
-  if (holdsAny(permissions, MANAGER_AREA_KEYS)) return '/manage';
-  if (holdsAny(permissions, EDUCATOR_AREA_KEYS)) return '/edu';
+  if (isAreaPermitted('/manage', permissions)) return '/manage';
+  if (isAreaPermitted('/edu', permissions)) return '/edu';
   return '/app';
 }
 
