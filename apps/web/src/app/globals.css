@@ -28,6 +28,27 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * The other half of a hover reveal. `hover:` hides the style where nothing can
+ * hover; a control that appears ON hover needs the inverse — visible where
+ * nothing can hover — and Tailwind has no `hover: hover` variant, only
+ * `pointer-coarse`/`pointer-fine`. So `hover-capable:` is the one place a
+ * component asks "can this pointer hover at all?".
+ *
+ * `hover:` itself is not redefined here. Tailwind 4.3.5 already emits every
+ * `hover:` and `group-hover:` rule inside `@media (hover: hover)`, and the
+ * production build gates them the same way; a local copy would be a second
+ * source of truth for a rule the compiler already owns.
+ *
+ * The condition is `hover` alone, not `hover and pointer: fine`. `pointer`
+ * measures the device, not its ability to hover, and the two do not imply each
+ * other: `fine` can only remove hover from a device that reports `hover: hover`
+ * with a coarse pointer, and it adds no protection, because a hybrid laptop
+ * reports `pointer: fine` and can still be tapped. Only `hover` answers the
+ * question this variant asks.
+ */
+@custom-variant hover-capable (@media (hover: hover));
+
 :root {
   /*
    * Org brand accent (issue #108). Defaults to --primary so apps render
@@ -322,6 +343,19 @@
     scrollbar-color: var(--muted-foreground) transparent;
   }
 
+  /*
+   * The entry and exit layers (Radix, vaul, sonner) read `--tw-ease`, and
+   * Tailwind v4 declares `@property --tw-ease { inherits: false }`: a value on
+   * `:root` never reaches the element. Setting it on every element puts the one
+   * curve on those layers too; an explicit `ease-*` utility still overrides it.
+   */
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    --tw-ease: cubic-bezier(0.2, 0, 0, 1);
+  }
+
   /* iOS Safari ignores the viewport's `user-scalable=no`, so the meta tag alone
      still lets a pinch through. Panning stays available; pinch and double-tap
      zoom do not, because a zoomed page clips the fixed rows of the study and
@@ -598,6 +632,29 @@ body:has([data-top-bar='app']):has([data-collapsible='icon']) {
   --toast-offset-top: calc(var(--safe-top) + 3rem + 1px + 1.5rem);
 }
 
+/*
+ * A slow opacity loop reads as "starting" without a spinner, and it stays CSS-only
+ * so the splash paints before any script runs.
+ */
+@keyframes splash-fade {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@utility animate-splash {
+  animation: splash-fade 1.8s ease-in-out infinite;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    opacity: 0.85;
+  }
+}
+
 /* Toast styling */
 [data-sonner-toaster] {
   --normal-bg: var(--popover);
@@ -636,6 +693,41 @@ body:has([data-top-bar='app']):has([data-collapsible='icon']) {
 
 [data-sonner-toaster] [data-sonner-toast][data-type='info'] [data-icon] {
   color: var(--info);
+}
+
+/*
+ * The motion ceiling (DESIGN.md: 140ms hover/press, 220ms entrance, 320ms hard
+ * limit). vaul drives the drawer twice: `transition: transform .5s` inline for the
+ * drag, and a `slideFromBottom` keyframe animation for the entry. Overriding only
+ * the transition left every drawer sliding in for 500ms, so both are pinned here,
+ * and the overlay's fade with them.
+ */
+[data-vaul-drawer],
+[data-vaul-overlay] {
+  transition-duration: 220ms !important;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1) !important;
+  animation-duration: 220ms !important;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1) !important;
+}
+
+/*
+ * Radix, vaul and sonner own the entry and exit animations of their layers, so
+ * a reduced-motion visitor could not opt out of their slide and zoom. Collapse
+ * those layers to their final state instead: the opacity change stays, and the
+ * duration stays just above zero so `animationend` still fires and the presence
+ * wrapper still unmounts a closing layer. The spinner is not in this set: a
+ * frozen `Loader2` reads as a control that stopped.
+ */
+@media (prefers-reduced-motion: reduce) {
+  [data-state='open'],
+  [data-state='closed'],
+  [data-vaul-drawer],
+  [data-vaul-overlay],
+  [data-sonner-toast] {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Strip the dashboard chrome for print (the assignment print view); screen

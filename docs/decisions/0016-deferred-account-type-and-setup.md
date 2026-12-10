@@ -263,6 +263,30 @@ Order matters; the gate runs before every account-type redirect.
 `POST /api/v1/setup/account-type`, session-only guard (a user, no permission and
 no `account_type` requirement), body `{ accountType, mode }`:
 
+> **Amendment (slice 4, 2026-12-08): the write happens at the confirm.** The
+> type step writes nothing. The client holds the persona, and the form's primary
+> button sends one packet to `POST /api/v1/setup/finalize`
+> (`{ accountType, action, join?, create?, idempotencyKey }`). That route writes
+> the persona through `set_account_type_self(mode: 'complete')` first, then the
+> action, then `profiles.setup_completed_at`, and refreshes the session once. A
+> stored key makes a replay return the first answer and create no second space.
+> `POST /api/v1/setup/account-type` remains the settings write. Because the type
+> step writes nothing, Previous can return to it without undoing a write.
+
+The finalize route claims the idempotency key before it writes anything: it
+inserts a `pending` row unique on `(user_id, idempotency_key)`, and a second
+packet with the same key reads that row instead of running the action. The row
+stores the created organization id as soon as the space exists and is marked
+`complete` with the answer; a handled failure marks it `failed` so the same key
+resumes. A `pending` row carries a 60 s lease in `updated_at`: a retry takes the
+row over once the lease expires, so a dead owner cannot make its key answer `409`
+for ever, and a live owner refreshes the lease as it writes. The takeover
+resumes from the stored organization id, so a retry of a create whose space
+already exists repairs its membership and keeps the first space name.
+The persona write is therefore not the only possible leftover: a space can exist
+before its membership is written. The retry repairs that membership rather than
+creating a second space, and the route never claims atomicity across the writes.
+
 - `mode: 'complete'` is the onboarding path: only while the profile is untyped;
   the same value is `200`, a different value (another tab) is `409` and the
   client re-reads state.
@@ -314,8 +338,8 @@ declaration (or require the gate to be the returned expression) while adding the
 category, or the public branch stays a blind spot and an undeclared branch cannot
 be reported.
 
-The setup-events route from §4.11 and `POST /api/v1/setup/complete` use the same
-guard and the same category.
+The setup-events and setup-state routes from §4.11 and the finalize route use the
+same guard and the same category.
 
 ### 4.4 The held plan
 
@@ -391,18 +415,36 @@ While `account_type IS NULL`:
 ```
 /setup
   <SetupProgress />      partly filled at the persona step; remaining-step copy
-  <SetupTypeStep />      two cards + institution link; writes the persona; no back
+  <SetupTypeStep />      two cards + institution link; writes nothing
   <SetupActionStep />    join | create | skip, from the persona/state table
   <SetupJoinForm />      code or link → preview → accept; every persona
-  <SetupCreateForm />    name → optional invites (educator) → create
+  <SetupCreateForm />    name only → create
   <SetupDone />          confirmation (today's "Gotowe!") → persona's destination
 ```
 
-| Persona  | Join                          | Create                                     | Skip        |
-| -------- | ----------------------------- | ------------------------------------------ | ----------- |
-| student  | `/setup` → accept → `/app`    | not offered (API refuses)                  | `/app`      |
-| educator | `/setup` → accept → `/edu`    | classroom copy + optional invites → `/edu` | not offered |
-| manager  | `/setup` → accept → `/manage` | organization copy → `/manage`              | not offered |
+> **Amendment (slice 4, 2026-12-08): there is no review step, and the form's
+> primary button is the confirm.** The type step writes nothing: choosing a card
+> selects the persona locally and opens the action step, and the step has **no
+> Next button**. The action step's Next opens the join or create form, whose
+> primary button sends the one finalize packet — "Utwórz i wejdź" (create),
+> "Dołącz" (join) — or the quiet "Pomiń" for a student's skip. Previous is
+> offered only to an untyped first run, where it returns to the type step; a
+> typed visit must not reach the type step, so it shows no Previous at all.
+> Nothing is written before the confirm. Invites leave onboarding: the create
+> form asks only for the class/space name and one quiet line says invites can be
+> sent later from the space. The manager role line everywhere it is named — the
+> Done rail included — is "Zarządzam instytucją" / "I manage an institution".
+
+| Persona  | Join                          | Create                             | Skip        |
+| -------- | ----------------------------- | ---------------------------------- | ----------- |
+| student  | `/setup` → accept → `/app`    | not offered (API refuses)          | `/app`      |
+| educator | `/setup` → accept → `/edu`    | space name only → `/edu`           | not offered |
+| manager  | `/setup` → accept → `/manage` | organization name only → `/manage` | not offered |
+
+The finalize route enforces this matrix itself, before it claims the key: a
+student's `create` and an educator's or manager's `skip` answer `FORBIDDEN`,
+the same code `POST /api/v1/organization` gives the same session. There is no
+solo-space exception in this slice.
 
 **The manager is not a peer card.** The screen shows two cards (student,
 educator) plus a secondary "I run an institution" link. The link is a transition,
@@ -417,14 +459,17 @@ separate billing decision.
 
 Card content is part of the decision, not the implementation. Required content:
 
-| Choice           | Promise (Polish first)              | Consequence shown                                                           | Destination |
-| ---------------- | ----------------------------------- | --------------------------------------------------------------------------- | ----------- |
-| Student card     | "Uczę się" / "I learn"              | personal space; joining a class is optional                                 | `/app`      |
-| Educator card    | "Uczę" / "I teach"                  | your own space with your first class inside; you run it and teach the class | `/edu`      |
-| Institution link | "Prowadzę instytucję" / "I run one" | your own space; plans are bought per space                                  | `/manage`   |
+| Choice           | Promise (Polish first)                             | Consequence shown                                                           | Destination |
+| ---------------- | -------------------------------------------------- | --------------------------------------------------------------------------- | ----------- |
+| Student card     | "Uczę się" / "I learn"                             | personal space; joining a class is optional                                 | `/app`      |
+| Educator card    | "Prowadzę zajęcia" / "I teach classes"             | your own space with your first class inside; you run it and teach the class | `/edu`      |
+| Institution link | "Zarządzam instytucją" / "I manage an institution" | your own space; plans are bought per space                                  | `/manage`   |
 
-Every card also says the choice is changeable later (while no paid personal plan
-is active, per §4.12), and the screen has no preselection. **The copy never says
+The screen has no preselection. The change-later line is not on the cards: one
+quiet line appears on Done only — "Rolę możesz zmienić w ustawieniach konta."
+(Slice 4 relabelled the educator card to "Prowadzę zajęcia" and the institution
+link to "Zarządzam instytucją", so the choice and the confirmation use one verb
+for the same persona.) **The copy never says
 "organization", "Admin" or the plan name.** Internally the space is an
 organization on the free `launch` plan, the creator is its Admin and the class's
 `teacher`, and personal portable keys still carry (§0); the teacher sees a space
@@ -475,50 +520,56 @@ teacher. That is the outcome the copy and the checklist steps serve.
   last rendered count rather than resetting.
 - **No bar for a member using `?intent=join`, an untyped caller carrying an
   invitation, any invited account, or any account with `setup_completed_at` set.**
-  A failed type write keeps the persona step at one third; it does not advance to
-  a phantom step 2, and a retry does not reset.
+  A failed finalize keeps the action step at two thirds; it does not advance to
+  a phantom done step, and a retry does not reset.
 - No guilt state: an optional skip is a normal choice, not an incomplete step in
   red.
 
 ### 4.7 Mutation and invalidation ownership
 
-`useSetupFlow()` is the only caller of the writes and the only place that
-invalidates:
+`useSetupFlow()` is the only caller of the write and the only place that
+invalidates. Nothing is written before the confirm:
 
-1. `setType` → account-type endpoint (server refresh) → `AuthProvider.refresh()`
-   → recompute state.
-2. `acceptInvite` → `POST /invites/accept` (sets `active_org_id`; if the caller
-   was untyped it also writes the persona and refreshes the session cookies) →
-   invalidate `['orgs']` with `refetchType: 'all'`, permissions, features,
-   question reports → resolve from the **response** (org id/role) or
-   `getQueryData(['orgs'])`.
-3. `createOrg` → `POST /organization` (sets `active_org_id`) → same invalidations
-   → same destination rule. The educator body then posts `/invites/bulk` if rows
-   were added.
-4. `completeSetup` → `POST /api/v1/setup/complete` (session guard, idempotent)
-   writes `profiles.setup_completed_at` on the done transition (a deliberate skip
-   counts) and emits `setup.completed` → the bar disappears for every later visit.
+1. The persona, the action and its payload stay in client state through the type
+   and action steps. A step change is navigation only.
+2. The form's primary button sends **one** packet to
+   `POST /api/v1/setup/finalize`:
+   `{ accountType, action, join?: { token }, create?: { name }, idempotencyKey }`.
+3. The route claims the idempotency key **before any write**. A `pending` row
+   decides the winner; a replay returns the stored answer. The action then runs
+   (accept the invitation or create the space), its organization id is stored on
+   the row as soon as it exists, and the row is marked `complete` before the
+   completion marker, which is the last write. A failure marks the row `failed`;
+   the same key resumes: an accepted invitation with an existing membership is
+   success, and a created space gets its missing membership repaired.
+4. One session refresh at the end, through the request client and `setAll`; a
+   refresh failure is `503` and the client keeps every entered value.
+5. The response's `destination` is what Done renders and navigates to; the
+   resolver's persona map is only the fallback for a returning visit with no
+   response. On success the hook invalidates `['orgs']` with
+   `refetchType: 'all'`, the permission and entitlement partitions, question
+   reports, and calls `AuthProvider.refresh()`.
 
 The destination is computed from data, never from `orgs.length` in the closure —
 that is the #305/#310 shape. Navigation is `router.replace`, so `/setup` never
-stays in history. An untyped session's `/me/orgs` 401 is cached, so the type write
-must also invalidate `['orgs']` after the refresh.
+stays in history. An untyped session's `/me/orgs` 401 is cached, so the finalize
+success must also invalidate `['orgs']`.
 
-Two tabs: the `complete` mode's `409` makes the losing tab re-read state; the
-create path has no server idempotency, so two live submits can create two orgs
-(today's behaviour). The shell disables in-flight submits; a server key is a
-follow-up, not invented here.
+Two tabs: the second packet with the same key either sees the committed answer or
+answers `409` with a retry; it never creates a second space. The client keeps one
+key per action until the packet succeeds, so a retry after a server failure
+reuses it.
 
 ### 4.8 Error and empty states
 
-| Surface                         | States                                                                          | Recovery                                                                  |
-| ------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| orgs load                       | loading / error / empty                                                         | `error` shows retry and never offers create/join; `empty` is a real empty |
-| invite                          | idle / verifying / valid / invalid / expired / seat limit / submitting / failed | reuse today's `invite_invalid` / `org_full` copy; keep the token visible  |
-| create                          | idle / submitting / failed / done                                               | keep the org name on failure; disable in flight                           |
-| type write                      | submitting / 409 (other tab) / 503 (refresh failed)                             | 409 re-reads state; 503 shows retry + sign-out                            |
-| acceptance failed at activation | token + reason                                                                  | `/setup?intent=join&token=…` with the reason and retry                    |
-| invite for another e-mail       | preview shows the invited address                                               | sign out / switch account from the shell, then reopen the link            |
+| Surface                         | States                                                                          | Recovery                                                                                     |
+| ------------------------------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| orgs load                       | loading / error / empty                                                         | `error` shows retry and never offers create/join; `empty` is a real empty                    |
+| invite                          | idle / verifying / valid / invalid / expired / seat limit / submitting / failed | reuse today's `invite_invalid` / `org_full` copy; keep the token visible                     |
+| create                          | idle / submitting / failed / done                                               | keep the org name on failure; disable in flight                                              |
+| finalize                        | submitting / 409 (another packet owns the key) / 503 (refresh failed)           | 409 shows the retry block above the button and keeps every value; 503 shows retry + sign-out |
+| acceptance failed at activation | token + reason                                                                  | `/setup?intent=join&token=…` with the reason and retry                                       |
+| invite for another e-mail       | preview shows the invited address                                               | sign out / switch account from the shell, then reopen the link                               |
 
 A failed claim still has the token: it remains in `user_metadata.invite_token` and
 `/auth/me` returns it, and the callback rewrites `next` to
@@ -716,13 +767,13 @@ rewrites.
 11. Events: the session-only route rejects no session, an unknown event is
     `422`, and no log record contains the invite token.
 12. Progress: at the persona step `completed = 1` (sign-up counted) and at the
-    action step `completed = 2`; a failed type write stays at 1 and does not
-    become a phantom step 2; `origin !== 'first-run'` and a set
+    action step `completed = 2`; a failed finalize stays at 2 and does not
+    become a phantom done step; `origin !== 'first-run'` and a set
     `setup_completed_at` return no progress; the visible and status copy contains
     no `X/Y`, `%`, or "step X of Y"; the checklist has no count.
 13. Accept guard: no session is `401`; an untyped accept is allowed and writes
     the persona from the row; a typed accept still works.
-14. Claim/row: after the type write and after activation typing, a typed request
+14. Claim/row: after the finalize write and after activation typing, a typed request
     using the same cookie jar passes an RLS-backed read; `/auth/me` reports
     `claimedAccountType`; a stale cookie produces the refresh state, not a false
     staff read.

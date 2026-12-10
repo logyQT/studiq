@@ -11,6 +11,7 @@ import {
 } from '#test/integration/helpers';
 import { createNextRequest } from '#test/integration/test-utils';
 import { POST as createFlashcardPost } from '@/app/(backend)/api/v1/flashcards/route';
+import { POST as createQuestionBankPost } from '@/app/(backend)/api/v1/questions/banks/route';
 
 const suiteId = crypto.randomUUID().slice(0, 8);
 
@@ -18,14 +19,23 @@ const suiteId = crypto.randomUUID().slice(0, 8);
 // caller's content **in that org**. Personal-space cards must not consume the
 // org plan's per-member capacity — otherwise joining an org would retroactively
 // charge a member for personal content created before they joined.
+//
+// The mirror (#1710): outside an org the limit counts only the caller's
+// personal (`organization_id IS NULL`) content, so org content never consumes
+// the personal plan's capacity either.
 const CARD_LIMIT = 1;
+const BANK_LIMIT = 1;
 
 interface ApiResponse {
   status: number;
   body: { success?: boolean; data?: unknown; error?: string };
 }
 
-async function postCard(front: string, orgId: string, deckId: string): Promise<ApiResponse> {
+async function postCard(
+  front: string,
+  deckId: string,
+  cookies: Record<string, string> | undefined,
+): Promise<ApiResponse> {
   const req = createNextRequest(
     'http://localhost/api/v1/flashcards',
     {
@@ -33,9 +43,26 @@ async function postCard(front: string, orgId: string, deckId: string): Promise<A
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ front, back: 'A', deckId: deckId }),
     },
-    { active_org_id: orgId },
+    cookies,
   );
   const response = await createFlashcardPost(req);
+  return { status: response.status, body: await json<ApiResponse['body']>(response) };
+}
+
+async function postBank(
+  name: string,
+  cookies: Record<string, string> | undefined,
+): Promise<ApiResponse> {
+  const req = createNextRequest(
+    'http://localhost/api/v1/questions/banks',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    },
+    cookies,
+  );
+  const response = await createQuestionBankPost(req);
   return { status: response.status, body: await json<ApiResponse['body']>(response) };
 }
 
@@ -67,7 +94,8 @@ describe(`Org-context limit count scope`, () => {
       ...USER_LIMIT_KEYS.map((key) => ({
         plan_key: orgPlanKey,
         limit_key: key,
-        limit_value: key === 'max_flashcards' ? CARD_LIMIT : 100,
+        limit_value:
+          key === 'max_flashcards' ? CARD_LIMIT : key === 'max_question_banks' ? BANK_LIMIT : 100,
       })),
       ...ORG_LIMIT_KEYS.map((key) => ({
         plan_key: orgPlanKey,
@@ -149,6 +177,7 @@ describe(`Org-context limit count scope`, () => {
       .eq('id', fixture.user.id);
     await service.from('flashcards').delete().eq('created_by', fixture.user.id);
     await service.from('flashcard_decks').delete().eq('created_by', fixture.user.id);
+    await service.from('question_banks').delete().eq('created_by', fixture.user.id);
     if (fixture.orgId) await cleanupOrganizationDeep(fixture.orgId);
     await service.from('plan_limits').delete().eq('plan_key', orgPlanKey);
     await service.from('subscription_plans').delete().eq('key', orgPlanKey);
@@ -172,16 +201,68 @@ describe(`Org-context limit count scope`, () => {
     expect(await countFor(fixture.orgId)).toBe(0);
 
     // CARD_LIMIT = 1: the personal card must not consume the slot.
-    const first = await postCard(`org-a-${suiteId}`, fixture.orgId!, orgDeckId);
+    const first = await postCard(`org-a-${suiteId}`, orgDeckId, {
+      active_org_id: fixture.orgId!,
+    });
     expect(first.status).toBe(201);
 
     // The limit then applies to org-owned content.
-    const second = await postCard(`org-b-${suiteId}`, fixture.orgId!, orgDeckId);
+    const second = await postCard(`org-b-${suiteId}`, orgDeckId, {
+      active_org_id: fixture.orgId!,
+    });
     expect(second.status).toBe(429);
     expect(second.body.success).toBe(false);
     expect(second.body.error).toBe('USAGE_LIMIT_EXCEEDED');
 
     expect(await countFor(fixture.orgId)).toBe(CARD_LIMIT);
     expect(await countFor(null)).toBe(1);
+  });
+
+  it('does not count org-space cards against the personal plan capacity (#1710)', async () => {
+    // Mirror of the #233 case: one org-owned card, no personal cards.
+    await service.from('flashcards').delete().eq('created_by', fixture.user.id);
+    const { error } = await service.from('flashcards').insert({
+      front: `org-only-${suiteId}`,
+      back: 'A',
+      created_by: fixture.user.id,
+      organization_id: fixture.orgId,
+      deck_id: orgDeckId,
+    });
+    if (error) throw new Error(`[count-scope] org card create failed: ${error.message}`);
+
+    expect(await countFor(null)).toBe(0);
+    expect(await countFor(fixture.orgId)).toBe(1);
+
+    // CARD_LIMIT = 1: the org card must not consume the personal slot.
+    const first = await postCard(`personal-a-${suiteId}`, personalDeckId, undefined);
+    expect(first.status).toBe(201);
+
+    // The limit then applies to personal content.
+    const second = await postCard(`personal-b-${suiteId}`, personalDeckId, undefined);
+    expect(second.status).toBe(429);
+    expect(second.body.success).toBe(false);
+    expect(second.body.error).toBe('USAGE_LIMIT_EXCEEDED');
+
+    expect(await countFor(null)).toBe(CARD_LIMIT);
+    expect(await countFor(fixture.orgId)).toBe(1);
+  });
+
+  it('does not count org-space banks against the personal plan capacity (#1710)', async () => {
+    // Banks are the second countOwned site; one org-owned bank, no personal banks.
+    const { error } = await service.from('question_banks').insert({
+      name: `org-bank-${suiteId}`,
+      created_by: fixture.user.id,
+      organization_id: fixture.orgId,
+    });
+    if (error) throw new Error(`[count-scope] org bank create failed: ${error.message}`);
+
+    // BANK_LIMIT = 1: the org bank must not consume the personal slot.
+    const first = await postBank(`personal-bank-a-${suiteId}`, undefined);
+    expect(first.status).toBe(201);
+
+    const second = await postBank(`personal-bank-b-${suiteId}`, undefined);
+    expect(second.status).toBe(429);
+    expect(second.body.success).toBe(false);
+    expect(second.body.error).toBe('USAGE_LIMIT_EXCEEDED');
   });
 });

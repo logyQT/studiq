@@ -49,61 +49,58 @@ test.describe('ONB-02 — teacher creates a class without invitations', () => {
     await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
     await expectNeutralLandingRedirect(page);
 
-    const chooserTitle = page.getByRole('heading', { level: 1, name: 'Witaj w StudiQ' });
-    await expect(chooserTitle).toBeVisible();
-    const joinOption = page.getByRole('button', { name: /Dołącz do istniejącej organizacji/ });
-    const createOption = page.getByRole('button', { name: /Utwórz własną klasę/ });
-    await expect(joinOption).toBeVisible();
-    await expect(createOption).toBeVisible();
+    const actionTitle = page.getByRole('heading', {
+      level: 1,
+      name: 'Przygotuj swoją przestrzeń.',
+    });
+    await expect(actionTitle).toBeVisible();
+    const next = page.getByRole('button', { name: 'Dalej', exact: true });
+    await expect(next).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Dołącz', exact: true })).toBeVisible();
 
-    // ONB-01: a direct /edu visit must bounce back to the first-run chooser.
+    // ONB-01: a direct /edu visit must bounce back to the first-run action step.
     await page.goto('/edu');
     await expect(page).toHaveURL(/\/setup$/, { timeout: 15_000 });
-    await expect(chooserTitle).toBeVisible();
+    await expect(actionTitle).toBeVisible();
 
-    // --- Step 1: „Utwórz własną klasę” ------------------------------------
-    await createOption.click();
-    await expect(page).toHaveURL(/\/setup\/classroom$/);
+    // --- Step 1: „Dalej” opens the create form ----------------------------
+    await next.click();
     await expect(
-      page.getByRole('heading', { level: 1, name: 'Skonfiguruj swoją klasę' }),
+      page.getByRole('heading', { level: 1, name: 'Nazwij swoją pierwszą klasę.' }),
     ).toBeVisible();
 
-    // --- Step 2: name the class and check the live preview ----------------
+    // --- Step 2: name the class -------------------------------------------
     await page.getByLabel('Nazwa klasy').fill(ORG_NAME);
 
-    const preview = page
-      .locator('[data-slot="card"]')
-      .filter({ has: page.getByText('Podgląd klasy', { exact: true }) });
-    await expect(preview).toBeVisible();
-    await expect(preview.getByText(ORG_NAME, { exact: true })).toBeVisible();
-    await expect(preview.getByText('1 członków', { exact: true })).toBeVisible();
-    await expect(preview.getByText('Ty', { exact: true })).toBeVisible();
-    await expect(preview.getByText('(Admin)', { exact: true })).toBeVisible();
-
-    // The case is explicitly "bez zaproszeń": no invite row is added.
+    // The case is explicitly "bez zaproszeń": no invite row is offered.
     await expect(page.locator('input[type="email"]')).toHaveCount(0);
 
     const createResponse = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
-        new URL(response.url()).pathname === '/api/v1/organization',
+        new URL(response.url()).pathname === '/api/v1/setup/finalize',
     );
-    await page.getByRole('button', { name: 'Utwórz klasę', exact: true }).click();
+    await page.getByRole('button', { name: 'Utwórz i wejdź', exact: true }).click();
 
     const created = await createResponse;
-    expect(created.status(), 'POST /api/v1/organization').toBe(201);
-    const createdBody = await json<{ data?: { id?: string; name?: string } }>(created);
-    expect(createdBody.data?.name).toBe(ORG_NAME);
-    const orgId = createdBody.data?.id;
+    expect(created.status(), 'POST /api/v1/setup/finalize').toBe(200);
+    const createdBody = await json<{
+      data?: { destination?: string; organizationId?: string };
+    }>(created);
+    expect(createdBody.data?.destination).toBe('/edu');
+    const orgId = createdBody.data?.organizationId;
     expect(orgId, 'created organization id').toBeTruthy();
 
-    // The class exists before the next step: „Gotowe! Twoja klasa została
-    // utworzona.” replaces the form.
-    await expect(page.getByRole('heading', { name: 'Gotowe!' })).toBeVisible();
-    await expect(page.getByText('Twoja klasa została utworzona.', { exact: true })).toBeVisible();
+    // The confirmation replaces the form.
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Gotowe. Miłej pracy.' }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('Twoja przestrzeń z klasą jest gotowa.', { exact: true }),
+    ).toBeVisible();
 
-    // --- Step 3: „Przejdź do panelu” → /edu -------------------------------
-    await page.getByRole('button', { name: 'Przejdź do panelu', exact: true }).click();
+    // --- Step 3: „Przejdź do prowadzenia” → /edu --------------------------
+    await page.getByRole('button', { name: 'Przejdź do prowadzenia', exact: true }).click();
     await expect(page).toHaveURL(/\/edu(\/|$)/, { timeout: 15_000 });
     await expect(page.getByText('Panel Nauczyciela', { exact: true })).toBeVisible();
 
@@ -131,7 +128,7 @@ test.describe('ONB-02 — teacher creates a class without invitations', () => {
     // Regression #305: the dashboard must not bounce back to /setup after the
     // org cache is refreshed.
     await expect(page).not.toHaveURL(/\/setup/);
-    await expect(page.getByRole('heading', { name: 'Witaj w StudiQ' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Gotowe. Miłej pracy.' })).toHaveCount(0);
 
     expect(pageErrors, 'uncaught page errors').toEqual([]);
   });

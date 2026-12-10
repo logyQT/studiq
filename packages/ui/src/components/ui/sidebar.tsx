@@ -4,6 +4,7 @@ import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { PanelLeftIcon } from 'lucide-react';
 import { motion } from 'motion/react';
+import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import * as React from 'react';
 import { cn, cssVars } from '../../utils';
@@ -151,6 +152,35 @@ function Sidebar({
   const { isMobile, state, open, openMobile, setOpenMobile } = useSidebar();
   const t = useTranslations('Common');
 
+  // A tap inside the sheet navigates, and the sheet would otherwise sit over the
+  // page it asked for. The pathname covers every link, a later one, back/forward
+  // and programmatic navigation. The ref keeps the previous value so an open
+  // (state changes, pathname does not) closes nothing; it is written even while
+  // the sheet is closed, so the next open is not compared against a stale path.
+  // `openMobile` keeps a navigation over a closed sheet from re-rendering.
+  const pathname = usePathname();
+  const previousPathname = React.useRef(pathname);
+  React.useEffect(() => {
+    const navigated = previousPathname.current !== pathname;
+    previousPathname.current = pathname;
+    if (navigated && openMobile) setOpenMobile(false);
+  }, [pathname, openMobile, setOpenMobile]);
+
+  // A tap on the item of the page you are already on changes no pathname, so the
+  // effect above leaves the sheet in place and the tap reads as broken. A tap on
+  // a link closes the sheet too, including the area rows, which are links. A tap
+  // on a control that is not a link (the user menu) keeps it open.
+  const closeOnLinkTap = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!openMobile) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const link = target.closest('a[href]');
+    // An overlay opened from the sheet is portalled: React bubbles its events
+    // here while its links live outside this node, and the overlay closes itself.
+    if (!link || !event.currentTarget.contains(link)) return;
+    setOpenMobile(false);
+  };
+
   if (collapsible === 'none') {
     return (
       <div
@@ -173,6 +203,7 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
+          onClick={closeOnLinkTap}
           className="bg-sidebar text-sidebar-foreground w-(--sidebar-width) p-0 pt-[var(--safe-top,0px)] [&>button]:hidden"
           style={cssVars({ '--sidebar-width': SIDEBAR_WIDTH_MOBILE })}
           side={side}
@@ -207,7 +238,7 @@ function Sidebar({
         data-slot="sidebar-container"
         style={{ width: open ? SIDEBAR_WIDTH : SIDEBAR_WIDTH_ICON }}
         animate={{ width: open ? SIDEBAR_WIDTH : SIDEBAR_WIDTH_ICON }}
-        transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+        transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
         className={cn(
           'fixed inset-y-0 z-10 hidden h-full md:flex left-0',
           variant === 'floating' || variant === 'inset'
@@ -224,7 +255,7 @@ function Sidebar({
         key="default-container"
         data-slot="sidebar-container"
         className={cn(
-          'fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-100 ease-linear md:flex',
+          'fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-[140ms] md:flex',
           side === 'left'
             ? 'left-0 group-data-[collapsible=offcanvas]:-left-(--sidebar-width)'
             : 'right-0 group-data-[collapsible=offcanvas]:-right-(--sidebar-width)',
@@ -253,7 +284,7 @@ function Sidebar({
       <div
         data-slot="sidebar-gap"
         className={cn(
-          'relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear',
+          'relative w-(--sidebar-width) bg-transparent transition-[width] duration-[140ms]',
           'group-data-[collapsible=offcanvas]:w-0',
           'group-data-[collapsible=icon]:w-(--sidebar-width-icon)',
           'group-data-[side=right]:rotate-180',
@@ -301,7 +332,7 @@ function SidebarRail({ className, ...props }: React.ComponentProps<'button'>) {
       onClick={toggleSidebar}
       title={t('common_toggle_sidebar')}
       className={cn(
-        'hover:after:bg-sidebar-border absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 sm:flex',
+        'hover:after:bg-sidebar-border absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 sm:flex',
         'in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize',
         '[[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize',
         'hover:group-data-[collapsible=offcanvas]:bg-sidebar group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full',
@@ -413,7 +444,7 @@ function SidebarGroupLabel({
       data-slot="sidebar-group-label"
       data-sidebar="group-label"
       className={cn(
-        'text-sidebar-foreground/70 ring-sidebar-ring flex h-8 shrink-0 items-center rounded-md px-2 text-xs font-medium outline-hidden transition-[margin,opacity] duration-200 ease-linear focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0',
+        'text-sidebar-foreground/70 ring-sidebar-ring flex h-8 shrink-0 items-center rounded-md px-2 text-xs font-medium outline-hidden transition-[margin,opacity] duration-[140ms] focus-visible:ring-2 [&>svg]:size-4 [&>svg]:shrink-0',
         // In icon mode the label is invisible but its box is pulled up over the
         // control above it. It must not take that control's pointer events.
         'group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0',
@@ -576,7 +607,7 @@ function SidebarMenuAction({
         'peer-data-[size=lg]/menu-button:top-2.5',
         'group-data-[collapsible=icon]:hidden',
         showOnHover &&
-          'peer-data-[active=true]/menu-button:text-sidebar-accent-foreground group-focus-within/menu-item:opacity-100 group-hover/menu-item:opacity-100 data-[state=open]:opacity-100 md:opacity-0',
+          'peer-data-[active=true]/menu-button:text-sidebar-accent-foreground group-focus-within/menu-item:opacity-100 group-hover/menu-item:opacity-100 data-[state=open]:opacity-100 md:hover-capable:opacity-0',
         className,
       )}
       {...props}
