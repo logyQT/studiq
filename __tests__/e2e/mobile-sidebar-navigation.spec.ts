@@ -69,6 +69,35 @@ test('the sheet survives an open that changes nothing', async ({ page, loginAs }
   await expect(sheet(page)).toBeVisible();
 });
 
+test('a tap on the current page item closes the sheet and keeps the URL', async ({
+  page,
+  loginAs,
+}) => {
+  await loginAs('student');
+  await openSheet(page);
+
+  // `/app` is already the destination, so this tap changes no pathname. Only the
+  // tap itself can close the sheet, or the tap reads as broken.
+  await sheet(page).locator('[data-nav-id="app.overview"]').tap();
+
+  await expect(sheet(page)).toBeHidden();
+  await expect(page).toHaveURL(/\/app$/);
+});
+
+test('a tap on a control that is not a link keeps the sheet open', async ({ page, loginAs }) => {
+  await loginAs('student');
+  await openSheet(page);
+
+  // The org menu is a button in the sheet header. It opens its own overlay, and
+  // that overlay is not a destination, so the sheet must stay underneath it.
+  const orgSwitcher = sheet(page).locator('[data-sidebar="header"] [data-sidebar="menu-button"]');
+  await expect(orgSwitcher).toBeEnabled();
+  await orgSwitcher.tap();
+
+  await expect(page.getByRole('menu')).toBeVisible();
+  await expect(sheet(page)).toBeVisible();
+});
+
 test('a navigation while the sheet is closed does not dismiss the next open', async ({
   page,
   loginAs,
