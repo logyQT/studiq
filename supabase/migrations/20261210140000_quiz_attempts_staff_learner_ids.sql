@@ -8,31 +8,19 @@
 -- PostgreSQL ran it again for every attempt: at 1,200 members and 2,897
 -- attempts that is millions of row visits for one read.
 --
--- The peer join now lives in `rls_caller_staff_learner_ids()`: a STABLE,
--- SECURITY DEFINER function with no arguments, thus one InitPlan per statement.
--- It answers the same set the join did — the learners who share an organisation
--- with the caller, where the caller's role holds stats.read, assignment.read or
--- assignment.update at group scope or wider — so the per-organisation
--- correlation and the cross-organisation refusal do not change.
+-- The peer join now lives in `rls_caller_staff_learner_ids()`: STABLE, SECURITY
+-- DEFINER, no arguments, so one InitPlan per statement. It applies the same
+-- predicate — shared organisation, staff key at group scope or wider — so the
+-- cross-organisation refusal does not change.
 --
--- The attributed branch keeps its per-row `rls_caller_covers_permission` calls:
--- they depend on the row's organisation, are indexed lookups, and the existing
--- test `quiz-attempts-staff-scope` pins their result.
+-- DEFINER widens the read deliberately: the inline join ran under org_members
+-- RLS, which needs an organisation-management key, so a role holding only
+-- assignment.read@group saw its own attempts only. The 5e-1 header describes
+-- the cohort read; the helper restores it, and `quiz-attempts-staff-scope` pins
+-- the read-only case. Granted to authenticated and service_role only.
 --
--- The helper is SECURITY DEFINER, as rls_caller_org_ids() and
--- rls_caller_org_user_ids() are, so it reads the membership tables at owner
--- level. This is a deliberate widening, and it restores the 5e-1 design: a
--- custom role that holds assignment.read@group but no organisation-management
--- key (org.member.manage and friends) could not read peer rows of org_members,
--- so the old inline join returned only the caller's own attempts. The 5e-1
--- header says a caller who shares an organisation and holds stats.read,
--- assignment.read or assignment.update at group-or-wider scope reads the
--- cohort; the helper now does that. `quiz-attempts-staff-scope` pins the
--- read-only role case next to the grader, the Member and the cross-org case.
---
--- The function takes no arguments, is granted to authenticated and
--- service_role only, and answers user ids only for the caller's own
--- organisations, where the caller's role holds one of those keys.
+-- The attributed branch keeps its per-row `rls_caller_covers_permission` calls
+-- (indexed lookups that depend on the row's organisation).
 -- ==========================================================
 
 CREATE OR REPLACE FUNCTION public.rls_caller_staff_learner_ids()
