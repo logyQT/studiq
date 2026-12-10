@@ -111,12 +111,9 @@ async function addMembership(userId: string, orgId: string, roleId: string): Pro
  * finished. The packet is the product's own (a deliberate student skip counts as
  * completion, slice 4), so the row carries the marker a real finished run writes.
  */
-async function completeSetup(
-  page: Page,
-  accountType: 'student' | 'educator' | 'manager' = 'student',
-): Promise<void> {
+async function completeSetup(page: Page): Promise<void> {
   const response = await page.request.post('/api/v1/setup/finalize', {
-    data: { action: 'skip', accountType, idempotencyKey: crypto.randomUUID() },
+    data: { action: 'skip', accountType: 'student', idempotencyKey: crypto.randomUUID() },
   });
   if (!response.ok()) {
     throw new Error(`complete setup: ${response.status()} ${await response.text()}`);
