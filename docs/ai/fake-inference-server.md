@@ -355,5 +355,5 @@ issues.
    `__tests__/qa/AI/`; the first draft said `qa/`, which is the markdown case corpus.
 4. **Parallelism** — one worker is enough for 22 tests. If the suite grows, scope `reset` and the
    journal by case (`?case=STU-48`) instead of raising the worker count.
-5. **The new AI epics** (#658-#661 and their parts #1147-#1157) each add a fixture and a spec;
-   none needs an engine change unless it needs a fault this list does not have.
+5. **The AI epics** (#658-#661 and their parts #1147-#1157) each added a fixture and a spec;
+   none needed an engine change unless it needed a fault this list does not have.

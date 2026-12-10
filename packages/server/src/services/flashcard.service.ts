@@ -1,15 +1,10 @@
+import { countOwned } from '@studiq/server/lib/usage-counters';
 import type { RequestContext } from '@studiq/authz';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
 import { error as logError } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
-import {
-  applyAccessFilter,
-  ownScopedQuery,
-  pageParams,
-  pageQuery,
-  readPage,
-} from '@studiq/server/lib/query-list';
+import { applyAccessFilter, pageParams, pageQuery, readPage } from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
@@ -61,7 +56,7 @@ export class FlashcardService {
     ctx: RequestContext,
     adding = 1,
   ): Promise<void> {
-    const owned = await this.countOwned(supabase, ctx);
+    const owned = await countOwned(supabase, ctx, 'flashcards');
     await limitsResolver.checkLimit(ctx, 'max_flashcards', owned, adding);
   }
 
@@ -688,26 +683,6 @@ export class FlashcardService {
     if (!deck) return failure('NOT_FOUND');
     await check(ctx, Permission.DECK_UPDATE, deck);
     return success(deck);
-  }
-
-  /**
-   * Count the caller's cards for the limit check (#233): inside an org the count
-   * is scoped to content owned by the caller **in that org**, so personal-space
-   * cards (and cards from other orgs) never consume the org plan's capacity.
-   * Outside an org the count is the caller's personal (`organization_id IS NULL`)
-   * cards, so org cards never consume the personal plan's capacity (#1710).
-   */
-  private async countOwned(
-    supabase: SupabaseClient<Database>,
-    ctx: RequestContext,
-  ): Promise<number> {
-    const query = ownScopedQuery(
-      supabase.from('flashcards').select('*', { count: 'exact', head: true }),
-      ctx,
-    );
-
-    const { count } = await query;
-    return count ?? 0;
   }
 }
 export const flashcardService = wrapService(
