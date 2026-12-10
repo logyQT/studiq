@@ -163,3 +163,81 @@ describe('hintSettingsFor (#1336)', () => {
     expect(hintSettingsFor(false, undefined)).toBeNull();
   });
 });
+
+describe('rating hints read a card row that is incomplete or wrong (#1336)', () => {
+  const review = {
+    learningState: 'review',
+    learningStep: 0,
+    easinessFactor: 2.5,
+    intervalValue: 0,
+    repetitions: 5,
+    sm2LapseCount: 0,
+  };
+  // A state with one field replaced by a value that is not a finite number.
+  const bad = [undefined, null, 'x', Number.NaN, Number.POSITIVE_INFINITY];
+
+  it.each(bad)('falls back to the defaults of a fresh row for %s', (value) => {
+    const expected = ratingHints(review, settings);
+    const fields = ['easinessFactor', 'intervalValue', 'learningStep', 'sm2LapseCount'] as const;
+
+    for (const field of fields) {
+      expect(ratingHints({ ...review, [field]: value }, settings)).toEqual(expected);
+    }
+  });
+
+  it('reads a missing repetition count as zero, so a first review lasts a day', () => {
+    const hints = ratingHints({ learningState: 'review', easinessFactor: 2.5 }, settings);
+
+    expect(hints[3]).toEqual({ kind: 'days', count: 1, approximate: false });
+  });
+
+  it('reads a missing lapse count as zero and a missing step as the first step', () => {
+    const lapses = { ...settings, leechThreshold: 2 };
+    expect(ratingHints({ learningState: 'review', repetitions: 3 }, lapses)[1]).toEqual({
+      kind: 'less_than_minute',
+    });
+    expect(ratingHints({ learningState: 'learning' }, settings)[3]).toEqual({
+      kind: 'minutes',
+      count: 10,
+      approximate: false,
+    });
+  });
+
+  it('reads a missing easiness as 2.5', () => {
+    const hints = ratingHints(
+      { learningState: 'review', intervalValue: 10, repetitions: 4 },
+      settings,
+    );
+
+    expect(hints[3]).toEqual({ kind: 'days', count: 25, approximate: true });
+  });
+
+  it('keeps a real number, zero included, instead of the default', () => {
+    const hints = ratingHints({ ...review, easinessFactor: 1.3, intervalValue: 10 }, settings);
+
+    expect(hints[3]).toEqual({ kind: 'days', count: 13, approximate: true });
+    expect(ratingHints({ ...review, repetitions: 0 }, settings)[3]).toEqual({
+      kind: 'days',
+      count: 1,
+      approximate: false,
+    });
+  });
+});
+
+/** A translator that shows the key and the count it was given. */
+const t = (key: string, values?: { count: number }) => (values ? `${key}:${values.count}` : key);
+
+describe('formatRatingHint (#1336)', () => {
+  it('prints the unit and the count', () => {
+    expect(formatRatingHint({ kind: 'minutes', count: 10, approximate: false }, t)).toBe(
+      'minutes:10',
+    );
+    expect(formatRatingHint({ kind: 'days', count: 1, approximate: false }, t)).toBe('days:1');
+  });
+
+  it('marks an approximate interval with a tilde, and only that', () => {
+    expect(formatRatingHint({ kind: 'months', count: 3, approximate: true }, t)).toBe('~months:3');
+    expect(formatRatingHint({ kind: 'days', count: 15, approximate: true }, t)).toBe('~days:15');
+    expect(formatRatingHint({ kind: 'less_than_minute' }, t)).toBe('less_than_minute');
+  });
+});
