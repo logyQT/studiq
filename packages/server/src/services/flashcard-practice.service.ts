@@ -24,14 +24,11 @@ import {
   type StateBreakdown,
   StateBreakdownSchema,
 } from '@studiq/server/models/flashcard-practice.model';
-import type {
-  IntervalUnit,
-  LearningState,
-  Rating,
-} from '@studiq/server/models/flashcard-spaced-repetition.model';
+import type { IntervalUnit, Rating } from '@studiq/server/models/flashcard-spaced-repetition.model';
 import {
   flashcardSpacedRepetitionService,
   LEECH_REST_DAYS,
+  toLearningState,
 } from '@studiq/server/services/flashcard-spaced-repetition.service';
 import type { UpdateStudySettingsInput } from '@studiq/server/models/study-settings.model';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -61,20 +58,6 @@ function topicName(topic: unknown): string | undefined {
 /** Sort text of a column value: scalars stringify, anything else sorts as empty. */
 function sortText(value: unknown): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
-}
-
-/** Narrow a free-form `text` column to the SRS learning-state union. */
-function toLearningState(value: string): LearningState {
-  switch (value) {
-    case 'new':
-    case 'learning':
-    case 'review':
-    case 'relearning':
-      return value;
-    // `calculateNextReview` falls through to `handleReview` for unknown values.
-    default:
-      return 'review';
-  }
 }
 
 /**
@@ -468,7 +451,7 @@ export class FlashcardPracticeService {
     const rating = toRating(confidenceLevel ?? 3);
 
     const result = flashcardSpacedRepetitionService.calculateNextReview({
-      learningState: toLearningState(existing?.learning_state ?? 'new'),
+      learningState: toLearningState(existing?.learning_state),
       currentStep: existing?.learning_step ?? 0,
       learningSteps: settings.learning_steps,
       rating,

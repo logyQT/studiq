@@ -2,6 +2,7 @@ import type { Rating } from '@studiq/server/models/flashcard-spaced-repetition.m
 import {
   flashcardSpacedRepetitionService,
   LEECH_REST_DAYS,
+  toLearningState,
 } from '@studiq/server/services/flashcard-spaced-repetition.service';
 
 /** What a rating does to a card, in the unit the button shows (#1336). */
@@ -28,8 +29,6 @@ export interface HintSettings {
   learningSteps: number[];
   leechThreshold: number;
 }
-
-const LEARNING_STATES = ['new', 'learning', 'review', 'relearning'] as const;
 
 function numberOr(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
@@ -61,8 +60,7 @@ export function ratingHints(
   state: HintCardState | null,
   settings: HintSettings,
 ): Record<Rating, RatingHint> {
-  const learningState =
-    LEARNING_STATES.find((candidate) => candidate === state?.learningState) ?? 'new';
+  const learningState = toLearningState(state?.learningState);
   const lapseCount = numberOr(state?.sm2LapseCount, 0);
   const hintFor = (rating: Rating): RatingHint => {
     const result = flashcardSpacedRepetitionService.calculateNextReview({

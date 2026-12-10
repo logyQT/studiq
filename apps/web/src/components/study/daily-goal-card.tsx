@@ -45,7 +45,7 @@ const SETTINGS_URL = '/api/v1/flashcards/practice/settings';
 export function DailyGoalCard() {
   const t = useTranslations('StudyGoal');
   const queryClient = useQueryClient();
-  const settingsKey = [...flashcardKeys.all, 'practice', 'settings'];
+  const settingsKey = flashcardKeys.practice.settings;
 
   // The headline says how much was studied today, which is exactly what changes right after a
   // session, so the shared (never-stale) settings query is refetched whenever the card mounts.

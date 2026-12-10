@@ -103,10 +103,16 @@ describe('rating hints (#1336)', () => {
     }
   });
 
-  it('falls back to a new card for a state it does not know', () => {
+  it('treats a state it does not know as a review card, as the scheduler does', () => {
+    // `calculateNextReview` handles an unknown state as a review card, so the hint must too.
     expect(ratingHints({ learningState: 'mystery' }, settings)).toEqual(
-      ratingHints(null, settings),
+      ratingHints({ learningState: 'review' }, settings),
     );
+    expect(ratingHints({ learningState: 'mystery' }, settings)[3].kind).toBe('days');
+  });
+
+  it('treats a card with no state at all as new', () => {
+    expect(ratingHints({}, settings)).toEqual(ratingHints(null, settings));
   });
 
   describe('a lapse that reaches the leech threshold', () => {

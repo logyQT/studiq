@@ -22,6 +22,8 @@ export const flashcardKeys = {
     all: ['flashcards', 'practice'] as const,
     dueBreakdown: ['flashcards', 'practice', 'dueBreakdown'] as const,
     states: ['flashcards', 'practice', 'states'] as const,
+    /** `GET`/`PUT /api/v1/flashcards/practice/settings` — the daily goal, new cards, hints. */
+    settings: ['flashcards', 'practice', 'settings'] as const,
   },
   /**
    * Everything a deck suspend / restore changes: the deck lists and the study statistics built

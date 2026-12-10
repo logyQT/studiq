@@ -366,7 +366,7 @@ export default function SessionClient(props: SessionClientProps) {
     leechThreshold: number;
     showRatingHints: boolean;
   }>({
-    queryKey: [...flashcardKeys.practice.all, 'settings'],
+    queryKey: flashcardKeys.practice.settings,
     url: '/api/v1/flashcards/practice/settings',
     enabled: !isCram,
   });
