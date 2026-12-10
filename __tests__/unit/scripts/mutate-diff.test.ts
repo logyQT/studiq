@@ -215,9 +215,14 @@ describe('sampleMutants', () => {
 
   it('keys each candidate by the pull request and the line, not its position', () => {
     const first = candidate('packages/server/src/lib/a.ts', 4);
-    expect(sampleKey(1872, first)).toBe(sampleKey(1872, first));
-    expect(sampleKey(1872, first)).not.toBe(sampleKey(1873, first));
-    expect(sampleKey(0, first)).not.toBe(sampleKey(1872, first));
+    const sameLine = candidate('packages/server/src/lib/a.ts', 4);
+    const key = sampleKey(1872, first);
+
+    // The same inputs of a separately built candidate: the key is a function of
+    // the PR, the file and the line, not of the object identity.
+    expect(sampleKey(1872, sameLine)).toBe(key);
+    expect(sampleKey(1873, first)).not.toBe(key);
+    expect(sampleKey(1872, candidate('packages/server/src/lib/a.ts', 9))).not.toBe(key);
   });
 
   it('caps at --max, and --max 0 samples nothing', () => {
