@@ -25,8 +25,8 @@
  * Usage:
  *   bun scripts/mutate.ts --file <path> --find <exact text> --replace <text> \
  *                         --test <test file> (--name "<exact title>" | --name-regex <pattern>) \
- *                         [--all] [--json] [--keep]
- *   bun scripts/mutate.ts --spec <mutations.json> [--json]
+ *                         [--all] [--json] [--keep] [--fail-on-survived]
+ *   bun scripts/mutate.ts --spec <mutations.json> [--json] [--fail-on-survived]
  *
  * `--name` is the test's exact title. vitest treats `-t` as a regex, so the
  * title is escaped and anchored before it reaches vitest: a title with
@@ -47,10 +47,19 @@
  * the whole table); a row whose `--find` is malformed does, because the table is
  * wrong.
  *
+ * `--fail-on-survived` changes one thing only: a run whose rows are all
+ * `SURVIVED` exits 1 instead of 0. `ERROR` already exits 1, and `KILLED` is
+ * never a failure, so the flag cannot turn a proof of a broken test into a pass.
+ *
  * `--json` writes one NDJSON line per mutation on stdout and nothing else:
  *   {"file":"…","find":"…","test":"…","title":"…","outcome":"KILLED|SURVIVED|ERROR","executed":<n>,"detail":"…"}
  *
- * Exit: 0 = no ERROR, 1 = at least one ERROR, 2 = usage/precondition failure.
+ * Exit: 0 = no ERROR (and no SURVIVED with --fail-on-survived), 1 = at least
+ * one ERROR or SURVIVED, 2 = usage/precondition failure.
+ *
+ * `scripts/mutate-diff.ts` imports `planMutation`/`runMutation` from here and
+ * runs a whole test file per mutant, so there is one mutation implementation:
+ * this one.
  */
 import {
   existsSync,
@@ -62,30 +71,50 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { parseFlags } from './lib/flags';
 import { exactTitleFilter } from './lib/test-title-filter';
 
 const CWD = process.cwd();
 /** The worktree with symlinks resolved, so a link cannot smuggle a path out. */
 const REAL_CWD = realpathSync(CWD);
-/** One hung mutation must not hang a review; a test-level timeout usually fires first. */
-const RUN_TIMEOUT_MS = 180_000;
+/**
+ * One hung mutation must not hang a review; a test-level timeout usually fires
+ * first. The diff runner passes a lower budget, because it runs a table.
+ */
+export const RUN_TIMEOUT_MS = 180_000;
 const DETAIL_LIMIT = 240;
 
-type Outcome = 'KILLED' | 'SURVIVED' | 'ERROR';
+export type Outcome = 'KILLED' | 'SURVIVED' | 'ERROR';
+export interface Counts {
+  KILLED: number;
+  SURVIVED: number;
+  ERROR: number;
+}
 
 /** How the one named test is selected: its exact title, or a raw `-t` pattern. */
-type Selector = { exact: string } | { regex: string };
+export type Selector = { exact: string } | { regex: string };
 
-interface Mutation {
+/**
+ * What a mutation is read against. The CLI names one test by title; the diff
+ * runner runs a whole covering test file, because a line-level mutant has no
+ * test title to name.
+ */
+export type TestSelection = { kind: 'title'; title: string; filter: string } | { kind: 'file' };
+
+/** What one mutation changes; the CLI adds its test selector, a diff row does not have one. */
+export interface PlannedMutation {
   file: string;
   find: string;
   replace: string;
   test: string;
-  selector: Selector;
   all: boolean;
 }
 
-interface Report {
+export interface Mutation extends PlannedMutation {
+  selector: Selector;
+}
+
+export interface Report {
   file: string;
   find: string;
   test: string;
@@ -93,6 +122,17 @@ interface Report {
   outcome: Outcome;
   executed: number;
   detail: string;
+}
+
+export interface MutationResult {
+  report: Report;
+  reverted: boolean;
+}
+
+export interface RunOptions {
+  keep?: boolean;
+  /** Wall-clock budget for one vitest run. */
+  timeoutMs?: number;
 }
 
 /** The subset of vitest's JSON reporter this tool trusts. */
@@ -108,7 +148,7 @@ interface VitestReport {
   }>;
 }
 
-interface RunResult {
+export interface RunResult {
   report: VitestReport | null;
   executed: number;
   failed: number;
@@ -124,8 +164,8 @@ const HELP = `mutate — break one line, run one named test, revert
 
   bun scripts/mutate.ts --file <path> --find <exact text> --replace <text> \\
                         --test <test file> (--name "<exact title>" | --name-regex <pattern>) \\
-                        [--all] [--json] [--keep]
-  bun scripts/mutate.ts --spec <mutations.json> [--json]
+                        [--all] [--json] [--keep] [--fail-on-survived]
+  bun scripts/mutate.ts --spec <mutations.json> [--json] [--fail-on-survived]
 
   --find must match exactly once in the file, or pass --all.
   --name is the test title: regex metacharacters are literal. It matches the
@@ -136,12 +176,18 @@ const HELP = `mutate — break one line, run one named test, revert
   The mutated file must be tracked by git: a mutation needs a pre-image to revert.
   After a KILLED the test is re-run unmutated; a red re-run is ERROR (a flake).
   In --spec mode a row that comes back ERROR does not stop the table.
-  Exit: 0 = no ERROR, 1 = at least one ERROR, 2 = usage/precondition.
+  --fail-on-survived exits 1 when every row survived: the caller asked for a
+  proof, and a test that cannot fail is not one.
+  Exit: 0 = no ERROR, 1 = at least one ERROR or SURVIVED, 2 = usage/precondition.
 `;
 
-const flags = parseArgs(process.argv.slice(2));
-const json = flags.boolean.has('--json');
-const keep = flags.boolean.has('--keep');
+/** The CLI's parsed state, set by `main` so an import cannot parse a host's argv. */
+let flags: { values: Map<string, string>; boolean: Set<string> } = {
+  values: new Map(),
+  boolean: new Set(),
+};
+let json = false;
+let failOnSurvived = false;
 
 /** Progress goes to stdout normally, and to stderr in `--json` mode so stdout stays NDJSON. */
 function say(line: string): void {
@@ -151,46 +197,6 @@ function say(line: string): void {
 function usage(message: string): never {
   process.stderr.write(`mutate: ${message}\n`);
   process.exit(2);
-}
-
-function parseArgs(argv: string[]): { values: Map<string, string>; boolean: Set<string> } {
-  const values = new Map<string, string>();
-  const boolean = new Set<string>();
-  const takesValue = new Set([
-    '--file',
-    '--find',
-    '--replace',
-    '--test',
-    '--name',
-    '--name-regex',
-    '--spec',
-  ]);
-  const switches = new Set(['--json', '--keep', '--all']);
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index] ?? '';
-    if (arg === '--help' || arg === '-h') {
-      process.stdout.write(HELP);
-      process.exit(0);
-    }
-    const eq = arg.indexOf('=');
-    const flag = eq > 0 ? arg.slice(0, eq) : arg;
-    if (switches.has(flag)) {
-      if (eq > 0) usage(`${flag} does not take a value`);
-      boolean.add(flag);
-      continue;
-    }
-    if (!takesValue.has(flag)) usage(`unknown argument '${arg}'`);
-    if (eq > 0) {
-      values.set(flag, arg.slice(eq + 1));
-      continue;
-    }
-    // An empty value is legal for --replace (delete the snippet); a missing one is not.
-    const next = argv[index + 1];
-    if (next === undefined || next.startsWith('--')) usage(`${flag} needs a value`);
-    values.set(flag, next);
-    index += 1;
-  }
-  return { values, boolean };
 }
 
 function required(name: string): string {
@@ -283,16 +289,23 @@ function firstLine(text: string): string {
   return line.length > DETAIL_LIMIT ? `${line.slice(0, DETAIL_LIMIT)}…` : line;
 }
 
-function runTest(bin: string, test: string, filter: string): RunResult {
+function runTest(
+  bin: string,
+  test: string,
+  selection: TestSelection,
+  timeoutMs: number,
+): RunResult {
   const dir = mkdtempSync(join(tmpdir(), 'studiq-mutate-'));
   const out = join(dir, 'vitest.json');
+  // A file selection runs every test in the file; there is no title to filter on.
+  const filter = selection.kind === 'title' ? ['-t', selection.filter] : [];
   try {
     const result = Bun.spawnSync({
-      cmd: [bin, 'run', test, '-t', filter, '--reporter=json', `--outputFile=${out}`],
+      cmd: [bin, 'run', test, ...filter, '--reporter=json', `--outputFile=${out}`],
       cwd: CWD,
       stdout: 'pipe',
       stderr: 'pipe',
-      timeout: RUN_TIMEOUT_MS,
+      timeout: timeoutMs,
       killSignal: 'SIGKILL',
     });
     const empty: RunResult = {
@@ -310,7 +323,7 @@ function runTest(bin: string, test: string, filter: string): RunResult {
       return {
         ...empty,
         note: timedOut
-          ? `vitest did not finish within ${RUN_TIMEOUT_MS}ms`
+          ? `vitest did not finish within ${timeoutMs}ms`
           : `vitest wrote no JSON report (exit ${result.exitCode ?? 'signal'})${stderr ? `: ${firstLine(stderr)}` : ''}`,
       };
     }
@@ -344,12 +357,13 @@ function runTest(bin: string, test: string, filter: string): RunResult {
 }
 
 /** A baseline that cannot name one passing test makes every outcome meaningless. */
-function baselineError(result: RunResult, name: string, test: string): string | null {
+function baselineError(result: RunResult, selection: TestSelection, test: string): string | null {
   if (!result.report) return result.note || 'vitest produced no report';
   if (result.executed === 0) {
-    return `${name ? `no test matched "${name}" in ${test}` : `no test matched in ${test}`} (0 executed, ${result.skipped} skipped)`;
+    return `no test matched "${selectionName(selection)}" in ${test} (0 executed, ${result.skipped} skipped)`;
   }
-  if (result.executed > 1) {
+  // A title must name exactly one test; a file selection is the whole file.
+  if (selection.kind === 'title' && result.executed > 1) {
     return `the name matched ${result.executed} tests in ${test}; pass the exact full title`;
   }
   if (result.failed > 0)
@@ -357,9 +371,14 @@ function baselineError(result: RunResult, name: string, test: string): string | 
   return null;
 }
 
-function classify(
+/** What the selection is called in a message. */
+function selectionName(selection: TestSelection): string {
+  return selection.kind === 'title' ? selection.title : 'the whole file';
+}
+
+export function classify(
   result: RunResult,
-  name: string,
+  selection: TestSelection,
   test: string,
 ): { outcome: Outcome; detail: string } {
   if (!result.report) {
@@ -368,20 +387,20 @@ function classify(
   if (result.executed === 0) {
     const reason =
       result.total === 0
-        ? `no test matched "${name}" in ${test}: the suite produced no executable test after the mutation`
+        ? `no test matched "${selectionName(selection)}" in ${test}: the suite produced no executable test after the mutation`
         : `all ${result.skipped} matched tests were skipped after the mutation`;
     return { outcome: 'ERROR', detail: `${reason}; an error is never proof` };
   }
-  if (result.executed > 1) {
+  if (selection.kind === 'title' && result.executed > 1) {
     return {
       outcome: 'ERROR',
       detail: `the name matched ${result.executed} tests in ${test}; the kill cannot be attributed`,
     };
   }
   if (result.failed > 0) {
-    return { outcome: 'KILLED', detail: result.failure ?? 'the named test failed' };
+    return { outcome: 'KILLED', detail: result.failure ?? 'a covering test failed' };
   }
-  return { outcome: 'SURVIVED', detail: 'the named test passed with the mutation applied' };
+  return { outcome: 'SURVIVED', detail: 'the covering tests passed with the mutation applied' };
 }
 
 function relativeToCwd(file: string): string {
@@ -454,14 +473,15 @@ function assertNotATest(rel: string): void {
   }
 }
 
-interface Planned {
-  mutation: Mutation;
+export interface Planned extends PlannedMutation {
   /** Worktree-relative path of the mutated file. */
   rel: string;
   /** Absolute path written to; never derived by string slicing. */
   abs: string;
   /** Worktree-relative test path. */
   test: string;
+  /** The part of that test file this mutation is read against. */
+  selection: TestSelection;
 }
 
 /**
@@ -471,10 +491,13 @@ interface Planned {
  * One confirm run catches this class only: a periodic (green/red) flake still
  * needs the reviewer to re-run the kill.
  */
-function confirmFlake(result: RunResult, test: string): string | null {
+function confirmFlake(result: RunResult, selection: TestSelection, test: string): string | null {
   if (!result.report) return result.note || 'the unmutated re-run produced no report';
-  if (result.executed !== 1) {
+  if (selection.kind === 'title' && result.executed !== 1) {
     return `the unmutated re-run executed ${result.executed} tests in ${test}, not one`;
+  }
+  if (selection.kind === 'file' && result.executed === 0) {
+    return `the unmutated re-run executed no test in ${test}`;
   }
   if (result.failed > 0) {
     return `the test fails without the mutation (${result.failure ?? 'no message'})`;
@@ -482,11 +505,12 @@ function confirmFlake(result: RunResult, test: string): string | null {
   return null;
 }
 
-function mutate(bin: string, planned: Planned): { report: Report; reverted: boolean } {
-  const { rel, abs, test, mutation } = planned;
-  const title = selectorTitle(mutation.selector);
-  const filter = selectorFilter(mutation.selector);
-  const base = { file: rel, find: mutation.find, test, title };
+function mutate(bin: string, planned: Planned, options: RunOptions): MutationResult {
+  const { rel, abs, test, selection } = planned;
+  const title = selection.kind === 'title' ? selection.title : test;
+  const keep = options.keep === true;
+  const timeoutMs = options.timeoutMs ?? RUN_TIMEOUT_MS;
+  const base = { file: rel, find: planned.find, test, title };
   const report = (outcome: Outcome, executed: number, detail: string): Report => ({
     ...base,
     outcome,
@@ -499,9 +523,9 @@ function mutate(bin: string, planned: Planned): { report: Report; reverted: bool
   });
 
   const original = readFileSync(abs, 'utf8');
-  const occurrences = countOccurrences(original, mutation.find);
+  const occurrences = countOccurrences(original, planned.find);
   if (occurrences === 0) usage(`--find matched 0 times in ${rel}: nothing was mutated`);
-  if (occurrences > 1 && !mutation.all) {
+  if (occurrences > 1 && !planned.all) {
     usage(
       `--find matched ${occurrences} times in ${rel}: pass a larger exact snippet, or --all to mutate every occurrence`,
     );
@@ -510,15 +534,15 @@ function mutate(bin: string, planned: Planned): { report: Report; reverted: bool
   // The mutated run can only be read against a green baseline: a test that was
   // already red would "kill" every mutant, and a title that matches nothing
   // would "survive" all of them.
-  const before = runTest(bin, test, filter);
-  const blocker = baselineError(before, title, test);
+  const before = runTest(bin, test, selection, timeoutMs);
+  const blocker = baselineError(before, selection, test);
   if (blocker) return error(before.executed, `baseline: ${blocker}; an error is never proof`);
 
-  writeFileSync(abs, original.split(mutation.find).join(mutation.replace));
+  writeFileSync(abs, original.split(planned.find).join(planned.replace));
   let after: RunResult | null = null;
   let revertFailure: string | null = null;
   try {
-    after = runTest(bin, test, filter);
+    after = runTest(bin, test, selection, timeoutMs);
   } finally {
     if (keep) {
       process.stderr.write(
@@ -544,7 +568,7 @@ function mutate(bin: string, planned: Planned): { report: Report; reverted: bool
   if (after === null)
     return error(0, 'the mutated run produced no result; an error is never proof');
 
-  const { outcome, detail } = classify(after, title, test);
+  const { outcome, detail } = classify(after, selection, test);
   if (outcome !== 'KILLED')
     return { report: report(outcome, after.executed, detail), reverted: !keep };
   if (keep) {
@@ -558,8 +582,8 @@ function mutate(bin: string, planned: Planned): { report: Report; reverted: bool
     };
   }
 
-  const confirm = runTest(bin, test, filter);
-  const flake = confirmFlake(confirm, test);
+  const confirm = runTest(bin, test, selection, timeoutMs);
+  const flake = confirmFlake(confirm, selection, test);
   if (flake) return error(confirm.executed, `flake suspected: ${flake}; an error is never proof`);
   return { report: report('KILLED', after.executed, detail), reverted: true };
 }
@@ -616,7 +640,72 @@ function selectorOfSpec(
   return hasName ? { exact: field('name') } : { regex: field('nameRegex') };
 }
 
+/**
+ * The CLI's test selection for one mutation: the title or pattern it names.
+ */
+function selectionFromSelector(selector: Selector): TestSelection {
+  return { kind: 'title', title: selectorTitle(selector), filter: selectorFilter(selector) };
+}
+
+/**
+ * Resolve one mutation against the worktree, or leave with exit 2. Only called
+ * by the CLI; `mutate-diff.ts` validates its own rows first, because a diff run
+ * must never exit in the middle of a table.
+ */
+export function planMutation(mutation: PlannedMutation, selection: TestSelection): Planned {
+  if (mutation.find === mutation.replace) {
+    usage('--find and --replace are identical: that is not a mutation');
+  }
+  const file = locate(mutation.file);
+  const test = locate(mutation.test);
+  if (!existsSync(file.abs)) usage(`no such file: ${mutation.file}`);
+  if (!existsSync(test.abs)) usage(`no such test file: ${mutation.test}`);
+  assertNotATest(file.rel);
+  requireTracked(file.rel);
+  // A tracked symlink can still point at an ignored file: the path is in the
+  // index, but the bytes `writeFileSync` touches are not, so `git checkout`
+  // restores the link and the mutation outlives a clean `git status`.
+  if (file.real !== file.rel) requireTracked(file.real, `'${file.rel}'`);
+  return { ...mutation, rel: file.rel, abs: file.abs, test: test.rel, selection };
+}
+
+/** Break one planned mutation, run its test, revert. The one implementation. */
+export function runMutation(planned: Planned, options: RunOptions = {}): MutationResult {
+  return mutate(vitestBin(), planned, options);
+}
+
+/** A table may only start on a clean tree: the revert is the method's proof. */
+export function requireCleanWorktree(stage = 'before the first mutation'): void {
+  requireClean(stage);
+}
+
+export function outcomeCounts(reports: readonly Report[]): Counts {
+  const counts: Counts = { KILLED: 0, SURVIVED: 0, ERROR: 0 };
+  for (const report of reports) counts[report.outcome] += 1;
+  return counts;
+}
+
+/**
+ * The one exit rule: a table is green when nothing errored, and with
+ * `--fail-on-survived` also when nothing survived. `KILLED` is never a failure.
+ */
+export function exitCode(counts: Counts, failOnSurvived = false): number {
+  if (counts.ERROR > 0) return 1;
+  if (failOnSurvived && counts.SURVIVED > 0) return 1;
+  return 0;
+}
+
 function main(): void {
+  flags = parseFlags(process.argv.slice(2), {
+    label: 'mutate',
+    // An empty value is legal for --replace (delete the snippet); a missing one is not.
+    takesValue: ['--file', '--find', '--replace', '--test', '--name', '--name-regex', '--spec'],
+    switches: ['--json', '--keep', '--all', '--fail-on-survived'],
+    help: HELP,
+  });
+  json = flags.boolean.has('--json');
+  failOnSurvived = flags.boolean.has('--fail-on-survived');
+  const keep = flags.boolean.has('--keep');
   if (keep && flags.values.has('--spec')) {
     usage('--keep cannot be combined with --spec: a kept mutation would poison the next one');
   }
@@ -634,36 +723,21 @@ function main(): void {
         },
       ];
 
-  const planned: Planned[] = mutations.map((mutation) => {
-    if (mutation.find === mutation.replace) {
-      usage('--find and --replace are identical: that is not a mutation');
-    }
-    const file = locate(mutation.file);
-    const test = locate(mutation.test);
-    if (!existsSync(file.abs)) usage(`no such file: ${mutation.file}`);
-    if (!existsSync(test.abs)) usage(`no such test file: ${mutation.test}`);
-    assertNotATest(file.rel);
-    requireTracked(file.rel);
-    // A tracked symlink can still point at an ignored file: the path is in the
-    // index, but the bytes `writeFileSync` touches are not, so `git checkout`
-    // restores the link and the mutation outlives a clean `git status`.
-    if (file.real !== file.rel) requireTracked(file.real, `'${file.rel}'`);
-    return { mutation, rel: file.rel, abs: file.abs, test: test.rel };
-  });
+  const planned: Planned[] = mutations.map((mutation) =>
+    planMutation(mutation, selectionFromSelector(mutation.selector)),
+  );
 
-  requireClean('before the first mutation');
-  const bin = vitestBin();
+  requireCleanWorktree();
   const reports: Report[] = [];
 
   for (const [index, row] of planned.entries()) {
-    const { mutation, rel, test } = row;
-    const selector = mutation.selector;
+    const { rel, test, selection } = row;
     say(`\n[${index + 1}/${planned.length}] ${rel}`);
-    say(`  find:    ${mutation.find.split('\n')[0]}`);
-    say(`  replace: ${mutation.replace.split('\n')[0]}`);
+    say(`  find:    ${row.find.split('\n')[0]}`);
+    say(`  replace: ${row.replace.split('\n')[0]}`);
     say(`  test:    ${test}`);
-    say(`  ${'exact' in selector ? 'title' : 'pattern'}:   ${selectorTitle(selector)}`);
-    const result = mutate(bin, row);
+    if (selection.kind === 'title') say(`  title:   ${selection.title}`);
+    const result = runMutation(row, { keep });
     const { report } = result;
     reports.push(report);
     if (json) {
@@ -682,9 +756,9 @@ function main(): void {
       for (const rest of remaining) {
         const skipped: Report = {
           file: rest.rel,
-          find: rest.mutation.find,
+          find: rest.find,
           test: rest.test,
-          title: selectorTitle(rest.mutation.selector),
+          title: rest.selection.kind === 'title' ? rest.selection.title : rest.test,
           outcome: 'ERROR',
           executed: 0,
           detail: 'not run: a previous row left the worktree dirty',
@@ -697,12 +771,15 @@ function main(): void {
     }
   }
 
-  const counts = { KILLED: 0, SURVIVED: 0, ERROR: 0 };
-  for (const report of reports) counts[report.outcome] += 1;
+  const counts = outcomeCounts(reports);
   say(
     `\n${reports.length} mutation(s): ${counts.KILLED} KILLED, ${counts.SURVIVED} SURVIVED, ${counts.ERROR} ERROR`,
   );
-  if (counts.ERROR > 0) process.exit(1);
+  const code = exitCode(counts, failOnSurvived);
+  if (code !== 0) process.exit(code);
 }
 
-main();
+// Importable for tests and for `mutate-diff.ts` without running the CLI.
+if (import.meta.main) {
+  main();
+}
