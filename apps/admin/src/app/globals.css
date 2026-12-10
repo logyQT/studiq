@@ -13,6 +13,14 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * `packages/ui` carries `hover-capable:` call sites, and this app compiles the
+ * same package. Without this declaration Tailwind drops the class silently, so
+ * the reveal would be hidden here and visible in the product app. `dark` is
+ * duplicated for the same reason.
+ */
+@custom-variant hover-capable (@media (hover: hover));
+
 /* ── Light mode ─────────────────────────────────────────────────────────── */
 :root {
   --primary: oklch(0.546 0.245 265);
