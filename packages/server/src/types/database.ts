@@ -3038,6 +3038,10 @@ export type Database = {
         Args: { p_options: Json; p_question: Json; p_topic_ids: string[] };
         Returns: string;
       };
+      create_questions_with_options: {
+        Args: { p_items: Json };
+        Returns: string[];
+      };
       create_quiz_with_questions: {
         Args: {
           p_description: string;
