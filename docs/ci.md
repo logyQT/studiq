@@ -287,26 +287,35 @@ A test can be green with and without the line it claims to guard. The suite
 covers the line, the assertion runs, and the value it checks is not the value the
 mutation changes — so an unpinned authorship filter, permission gate or
 `SECURITY INVOKER` posture merges unnoticed. The `mutation` job deletes that
-step from the review: it breaks each added product line one way and reports
-whether any test noticed.
+step from the review: it breaks a sampled added line one way and reports whether
+any covering test noticed.
 
 `scripts/mutate-diff.ts` (package script `mutation:diff`) reads
 `git diff --unified=0 <base>...<head>` for `packages/server/src/**` and
 `apps/web/src/lib/**`, applies a fixed operator table to the added lines, and
 samples them per file: every changed file gets one mutant before any file gets a
-second, a dropped row filter and then a comparison on a condition rank first
-within a file, and ties break on `sha256(pr|file|line)`. The first `--max` (25)
-run; a diff with more changed files than `--max` reports how many files it could
-not reach.
-Each mutant runs the first unit test that reaches the module through the static
-import graph, with a 60 s budget; `scripts/mutate.ts` does the break, the run and
-the revert, so there is one mutation implementation.
+second, a dropped row filter and then a condition line rank first within a file,
+and ties break on `sha256(pr|file|line)`. The first `--max` (25) run; a diff with
+more changed files than `--max` reports how many files it could not reach, and
+`--max` must exceed the changed-file count for the run to cover the diff.
 
-The job fails on a `SURVIVED` row (every covering test passed with the line
-broken) and on an `ERROR` row (a timeout, no report, a failed revert) — an error
-is never a pass. `UNCOVERED` (no unit test reaches the module) is reported and
-does not fail in v1. A skipped job — a docs, admin or QA-only PR — reports
-success, the same shape as every other leg.
+A row breaks the sampled occurrence alone. Its text grows with the neighbouring
+lines until it occurs once in the file, so a line that also stands elsewhere
+cannot borrow a kill from a copy nobody sampled: `KILLED` means the tests pin
+that line. The operator table covers token swaps, a dropped row filter from a
+builder chain, and a one-line negated guard whose condition becomes `false`
+(`if (!(await can(ctx, P.X))) return …;` — the shape #1719 added).
+
+Each mutant runs **every** unit test that reaches the module through the static
+import graph, in one vitest invocation, with a 60 s budget; `scripts/mutate.ts`
+does the break, the run and the revert, so there is one mutation implementation.
+A `SURVIVED` therefore means every covering test passed with the line broken.
+
+The job fails on a `SURVIVED` row, on an `ERROR` row (a timeout, no report, a
+failed revert) and on a row the 12-minute cap cut before it ran — an error is
+never a pass, and neither is a row nobody judged. `UNCOVERED` (no unit test
+reaches the module) is reported and does not fail in v1. A skipped job — a docs,
+admin or QA-only PR — reports success, the same shape as every other leg.
 
 The job writes the NDJSON rows and a markdown table: the artifact
 `mutation-report` holds both, and the table is appended to the run's step summary.
@@ -318,8 +327,8 @@ the gate has earned it. Plan, operator table and roll-out:
 bun run mutation:diff -- --base origin/main --head HEAD --max 5
 ```
 
-Exit `0` clean, `1` a survivor or an error, `2` bad usage or a precondition such
-as a dirty worktree.
+Exit `0` clean, `1` a survivor, an error or an unjudged row, `2` bad usage or a
+precondition such as a dirty worktree.
 
 ## Flaky tests
 

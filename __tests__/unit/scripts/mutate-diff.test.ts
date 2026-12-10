@@ -12,11 +12,18 @@ import { describe, expect, it } from 'vitest';
 import {
   type AddedLine,
   type Candidate,
+  type DiffOutcome,
   type ImportGraph,
-  coveringTest,
+  type Row,
+  contextualFind,
+  coveringTests,
   droppableCall,
+  exitFor,
   isScanned,
   isSkippedLine,
+  markdown,
+  negatedGuard,
+  notJudged,
   numericLiteral,
   operatorFor,
   parseAddedLines,
@@ -27,7 +34,7 @@ import {
   samplePlan,
   specifierBase,
 } from '#root/scripts/mutate-diff';
-import { classify, exitCode, type RunResult } from '#root/scripts/mutate';
+import { classify, countOccurrences, exitCode, type RunResult } from '#root/scripts/mutate';
 
 describe('isSkippedLine', () => {
   it('drops comments, imports and type-only lines', () => {
@@ -122,6 +129,33 @@ describe('operatorFor', () => {
     });
   });
 
+  it('falsifies the condition of a one-line negated guard', () => {
+    // The shape a permission gate added in #1719 takes: a negated call and an
+    // early return, on the one line. No token swap can reach it.
+    expect(
+      one(
+        "    if (!(await can(ctx, Permission.QUIZ_READ))) return controllerResponse.error('FORBIDDEN');",
+      ),
+    ).toEqual({
+      operator: 'negated-guard-false',
+      replace: "    if (false) return controllerResponse.error('FORBIDDEN');",
+    });
+    expect(one("    if (!ctx.activeOrgId) return failure('FORBIDDEN');")?.operator).toBe(
+      'negated-guard-false',
+    );
+    expect(one("    } else if (!sealed) throw new AppError('FORBIDDEN');")?.replace).toBe(
+      "    } else if (false) throw new AppError('FORBIDDEN');",
+    );
+  });
+
+  it('leaves a guard the operators already reach, and a split condition, alone', () => {
+    // A block guard's own `return …;` stands on a line `return-to-null` breaks.
+    expect(negatedGuard('    if (!parsed.success) {')).toBeNull();
+    // Not negated: the permission gate shape is the negated early return.
+    expect(negatedGuard('    if (error) return toDbFailure(error);')).toBeNull();
+    expect(negatedGuard('    if (')).toBeNull();
+  });
+
   it('replaces a numeric plus with minus', () => {
     expect(one('  const span = (end) + 1;')?.replace).toBe('  const span = (end) - 1;');
     expect(one('  total += 1;')?.replace).toBe('  total -= 1;');
@@ -193,6 +227,44 @@ const candidate = (file: string, line: number): Candidate => ({
   operator: 'eq-to-neq',
   find: 'x',
   replace: 'y',
+});
+
+describe('contextualFind', () => {
+  // The same three-line block stands twice, as it does in question.controller.ts.
+  const LINES = [
+    '  const first = parse(a);',
+    '    if (!parsed.success) {',
+    "      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);",
+    '    }',
+    '  const second = parse(b);',
+    '    if (!parsed.success) {',
+    "      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);",
+    '    }',
+  ];
+  const source = LINES.join('\n');
+
+  it('keeps a line that already occurs once on its own', () => {
+    expect(contextualFind(LINES, 0, '  const first = load(a);')).toEqual({
+      find: '  const first = parse(a);',
+      replace: '  const first = load(a);',
+    });
+  });
+
+  it('addresses the sampled copy of a repeated line, never both', () => {
+    const block = contextualFind(LINES, 5, '    if (false) {');
+
+    // The one property that makes a KILLED mean "the tests pin this line": the
+    // replacement lands in one place, and it is the sampled one.
+    expect(countOccurrences(source, block.find)).toBe(1);
+    expect(block.replace).toBe(
+      [
+        '  const second = parse(b);',
+        '    if (false) {',
+        "      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);",
+      ].join('\n'),
+    );
+    expect(block.find).not.toBe(contextualFind(LINES, 1, '    if (false) {').find);
+  });
 });
 
 describe('sampleMutants', () => {
@@ -310,9 +382,9 @@ const graph = (map: Record<string, string[]>): ImportGraph => {
   return { importers };
 };
 
-describe('coveringTest', () => {
+describe('coveringTests', () => {
   it('finds a unit test through an intermediate module', () => {
-    const witness = coveringTest(
+    const witness = coveringTests(
       'packages/server/src/lib/question-batch.ts',
       graph({
         'packages/server/src/lib/question-batch.ts': [
@@ -324,11 +396,47 @@ describe('coveringTest', () => {
       }),
     );
 
-    expect(witness).toEqual({ test: '__tests__/unit/lib/question-batch.test.ts', reason: '' });
+    expect(witness).toEqual({ tests: ['__tests__/unit/lib/question-batch.test.ts'], reason: '' });
+  });
+
+  it('returns every unit test that reaches the module, not the first', () => {
+    // One file can pass while another pins the line: a survivor judged by the
+    // first file alone is not a survivor.
+    const witness = coveringTests(
+      'packages/server/src/lib/x.ts',
+      graph({
+        'packages/server/src/lib/x.ts': [
+          '__tests__/unit/controllers/question.controller.test.ts',
+          '__tests__/unit/lib/question-batch.test.ts',
+        ],
+      }),
+    );
+
+    expect(witness.tests).toEqual([
+      '__tests__/unit/controllers/question.controller.test.ts',
+      '__tests__/unit/lib/question-batch.test.ts',
+    ]);
+  });
+
+  it('accepts a .spec.ts and a .test.tsx witness', () => {
+    const witness = coveringTests(
+      'packages/server/src/lib/x.ts',
+      graph({
+        'packages/server/src/lib/x.ts': [
+          '__tests__/unit/lib/x.spec.ts',
+          '__tests__/unit/mobile/x.test.tsx',
+        ],
+      }),
+    );
+
+    expect(witness.tests).toEqual([
+      '__tests__/unit/lib/x.spec.ts',
+      '__tests__/unit/mobile/x.test.tsx',
+    ]);
   });
 
   it('prefers a unit test over an integration test that also reaches the module', () => {
-    const witness = coveringTest(
+    const witness = coveringTests(
       'packages/server/src/lib/x.ts',
       graph({
         'packages/server/src/lib/x.ts': [
@@ -338,26 +446,26 @@ describe('coveringTest', () => {
       }),
     );
 
-    expect(witness.test).toBe('__tests__/unit/x.test.ts');
+    expect(witness.tests).toEqual(['__tests__/unit/x.test.ts']);
   });
 
   it('reports an integration-only module as uncovered, with the reason', () => {
-    const witness = coveringTest(
+    const witness = coveringTests(
       'packages/server/src/lib/y.ts',
       graph({ 'packages/server/src/lib/y.ts': ['__tests__/integration/y.test.ts'] }),
     );
 
-    expect(witness.test).toBeNull();
+    expect(witness.tests).toEqual([]);
     expect(witness.reason).toMatch(/only an integration test reaches it/);
   });
 
   it('reports a module no test imports as uncovered', () => {
-    const witness = coveringTest(
+    const witness = coveringTests(
       'packages/server/src/lib/z.ts',
       graph({ 'packages/server/src/lib/z.ts': ['packages/server/src/lib/w.ts'] }),
     );
 
-    expect(witness.test).toBeNull();
+    expect(witness.tests).toEqual([]);
     expect(witness.reason).toBe('no test imports this module');
   });
 });
@@ -383,7 +491,7 @@ const SOME_REPORT = {
   testResults: [],
 };
 
-const file = { kind: 'file' } as const;
+const file = { kind: 'files', files: ['t.test.ts'] } as const;
 const title = { kind: 'title', title: 'a title', filter: '^a title$' } as const;
 
 describe('classify', () => {
@@ -443,5 +551,83 @@ describe('exitCode', () => {
 
   it('never fails a table where every mutant was killed', () => {
     expect(exitCode({ KILLED: 5, SURVIVED: 0, ERROR: 0 }, true)).toBe(0);
+  });
+});
+
+/** A full tally, so a test names only the outcomes it is about. */
+const counts = (over: Partial<Record<DiffOutcome, number>>): Record<DiffOutcome, number> => ({
+  KILLED: 0,
+  SURVIVED: 0,
+  ERROR: 0,
+  UNCOVERED: 0,
+  SKIPPED: 0,
+  ...over,
+});
+
+describe('exitFor', () => {
+  it('fails a run that cut rows before judging them', () => {
+    // A cap-truncated run is a blind spot: the rows it never reached cannot be
+    // green, or a heavy witness turns the job green without judging anything.
+    expect(exitFor(counts({ KILLED: 24, SKIPPED: 1 }))).toBe(1);
+  });
+
+  it('passes only a fully judged run with no survivor and no error', () => {
+    expect(exitFor(counts({ KILLED: 25 }))).toBe(0);
+    expect(exitFor(counts({ UNCOVERED: 3 }))).toBe(0);
+    expect(exitFor(counts({ KILLED: 24, SURVIVED: 1 }))).toBe(1);
+    expect(exitFor(counts({ KILLED: 24, ERROR: 1 }))).toBe(1);
+  });
+});
+
+/** A judged row, and a plan with one file, for the report's own tests. */
+const row = (over: Partial<Row>): Row => ({
+  file: 'packages/server/src/lib/a.ts',
+  line: 4,
+  operator: 'eq-to-neq',
+  find: 'x',
+  replace: 'y',
+  test: '__tests__/unit/a.test.ts',
+  outcome: 'KILLED',
+  executed: 1,
+  detail: 'expected 1 to be 2',
+  ...over,
+});
+
+const sampleReport = (rows: readonly Row[], candidates = 2) => ({
+  base: 'a'.repeat(40),
+  head: 'b'.repeat(40),
+  pr: 1,
+  max: 25,
+  candidates,
+  plan: { files: 1, dropped: 0, perFile: new Map([['packages/server/src/lib/a.ts', 2]]) },
+  rows,
+});
+
+describe('notJudged and markdown', () => {
+  it('names the rows a truncated run never judged, with the count and the reason', () => {
+    const seen = notJudged([
+      row({}),
+      row({ line: 9, outcome: 'SKIPPED', detail: 'not run: the 720s cap was reached' }),
+    ]);
+    const text = markdown(
+      sampleReport([
+        row({}),
+        row({ line: 9, outcome: 'SKIPPED', detail: 'not run: the 720s cap was reached' }),
+      ]),
+    );
+
+    expect(seen).toEqual({ count: 1, reasons: ['not run: the 720s cap was reached'] });
+    expect(text).toContain('**1 row not judged** — not run: the 720s cap was reached.');
+    expect(text).toContain('A truncated run fails.');
+  });
+
+  it('claims no result on a run that sampled nothing', () => {
+    const text = markdown({
+      ...sampleReport([], 0),
+      plan: { files: 0, dropped: 0, perFile: new Map() },
+    });
+
+    expect(text).toContain('No candidate on this diff.');
+    expect(text).not.toContain('Every sampled mutant was killed.');
   });
 });

@@ -23,19 +23,27 @@ the test that reaches it, and reports the result:
 | `UNCOVERED` | no unit test reaches the module, so there is nothing to run        |
 | `SKIPPED`   | the run cap was reached, or a previous row left the worktree dirty |
 
-Only `SURVIVED` and `ERROR` fail a run. `UNCOVERED` is reported and does not fail
-in v1: a module with no unit test is a coverage gap, and a gate that fails on it
-would demand a test for every helper before it can check the code that is there.
-`ERROR` is never a pass: a mutant the harness could not judge is a blind spot, not
-a proof.
+Only `SURVIVED`, `ERROR` and `SKIPPED` fail a run. `UNCOVERED` is reported and
+does not fail in v1: a module with no unit test is a coverage gap, and a gate that
+fails on it would demand a test for every helper before it can check the code that
+is there. `ERROR` is never a pass, and neither is a `SKIPPED` row: a mutant the
+harness could not judge is a blind spot, not a proof. The cap therefore fails
+closed — the summary names how many rows were not judged and why.
 
 `UNCOVERED` and `SURVIVED` are different answers, and the difference is where the
 work is:
 
 - `UNCOVERED` — no unit test imports the module. Add a test, or accept the gap.
-- `SURVIVED` — a unit test imports the module and still passes after the break.
-  The test exercises the module but not this line, which is the defect the gate
-  exists for.
+- `SURVIVED` — every unit test that imports the module still passes after the
+  break. The tests exercise the module but not this line, which is the defect the
+  gate exists for.
+
+`UNCOVERED` is also the gate's known bypass. Delete the unit test that imports a
+module and its lines become `UNCOVERED`, which passes; a survivor becomes a gap
+nobody has to fix. The per-PR gate cannot close that on its own: it reads the
+import graph of the tree the PR ships. The declared-table layer (layer 1) is the
+fix — a PR that touches a guard quotes its own mutation row, and the row names
+the test it runs, so deleting that test leaves the row red.
 
 ## Three layers
 
@@ -66,11 +74,16 @@ work is:
 | `--max`               | 25       | sampled mutants per run                               |
 | `--pr`                | 0        | the number in the sample key; CI passes the PR number |
 | `--timeout`           | 60 s     | one vitest run; a timeout is `ERROR`                  |
-| `--cap`               | 12 min   | the whole run; remaining rows become `SKIPPED`        |
+| `--cap`               | 12 min   | the whole run; remaining rows are `SKIPPED` and fail  |
 | job `timeout-minutes` | 20       | install, sample and report, with headroom             |
 
 Scope is fixed in the script: added lines under `packages/server/src/**` and
 `apps/web/src/lib/**`, never `*.test.*`, `*.spec.*` or `__tests__/**`.
+
+The budget rule is `--max` > the number of changed production files, and larger
+still for a diff whose guards sit deep in a big file. When `--max` is below the
+file count, the run takes the lowest file keys, prints the dropped-file count and
+says so in the summary; the diff is then only partly covered.
 
 The sample is deterministic and **per file**: every changed production file
 gets one mutant before any file gets a second, so a 35-line file cannot spend the
@@ -91,13 +104,14 @@ rounds and the fourth file takes 16 of the slots — enough to reach its guard a
 rank 12 of 35.
 
 Measured on the reference PR (#1872, base `745f4a5`, head `587612b1`): 382 added
-product lines, 44 candidates, all 44 sampled in 82 s. A run over a merged HEAD
-(the same PR plus everything `main` added since its base) has 207 candidates, and
-the 25-sample takes ~45 s.
+product lines, 44 candidates in 4 files, and the 25-row run takes 52 s here. A
+run over a merged HEAD (the same PR plus everything `main` added since its base)
+has 207 candidates, and the 25-sample takes ~45 s.
 
 ## Operators
 
-Operators are token swaps on one line, never generated text:
+Operators are token swaps or one structural rewrite on one line, never generated
+text:
 
 - `&&` ↔ `||`
 - `>=` → `>`, `<=` → `<`
@@ -110,8 +124,13 @@ Operators are token swaps on one line, never generated text:
 - a dropped row filter from a builder chain (`.eq`, `.neq`, `.in`, `.is`,
   `.not`, `.or`, `.filter`, `.match`, `.like`, `.ilike`, `.contains`,
   `.containedBy`, `.overlaps`, `.gt`, `.gte`, `.lt`, `.lte`)
+- a one-line negated guard whose condition becomes `false` —
+  `if (!(await can(ctx, Permission.QUIZ_READ))) return …;` becomes
+  `if (false) return …;`. This is the permission-gate shape #1719 added, and no
+  token swap reaches it. A block guard is left alone: its own `return …;` stands
+  on a line the `return-to-null` operator already breaks.
 
-The last one is the operator the wave needed: the authorship filter at
+The dropped row filter is the operator the wave needed: the authorship filter at
 `packages/server/src/lib/question-batch.ts:56` is a `.eq('created_by', ctx.userId)`
 line, and no token swap can reach it. Dropping a row filter is still a structural
 change — the query loses a scope — not a random edit.
@@ -119,31 +138,40 @@ change — the query loses a scope — not a random edit.
 A line offers one mutant: the table is ordered, so a line with `&&` and `>=` gets
 the conjunction. That keeps the sample key `(file, line)` unique.
 
+A row mutates the sampled occurrence alone. The line's text grows with the
+neighbouring lines until it occurs once in the file, so a line that also stands in
+an older function cannot borrow that function's test: a `KILLED` means the tests
+pin the sampled line. A line whose block was already unique keeps its one-line
+mutation.
+
 ## Witness selection
 
-The covering test comes from a static import graph over `packages/server/src`,
+The covering tests come from a static import graph over `packages/server/src`,
 `packages/authz/src`, `packages/ui/src`, `apps/web/src` and `__tests__`, resolved
 through the repo aliases (`@studiq/*`, `@/`, `@admin/*`, `#test/*`, `#root/*` and
-relative specifiers). The witness is the first unit test in path order that
-reaches the module, transitively.
+relative specifiers). Every unit test in path order that reaches the module,
+transitively, is a witness; they run in one vitest invocation per mutant, so the
+cost stays at the three runs a kill already pays.
 
 Two deliberate choices:
 
 - **Over-broad is safe, under-broad is not.** An unrelated unit test cannot fail
   on an unrelated mutant, so a distant witness costs time and nothing else. A
-  missing witness turns a real defect into `UNCOVERED`.
+  missing witness turns a real defect into `UNCOVERED`, and one witness alone
+  turns a pinned line into a fictional `SURVIVED`.
 - **Integration tests are not witnesses in v1.** They need a live database, and
   this job must run on a bare runner. A module only an integration test reaches is
-  `UNCOVERED`, with that reason in the row.
+  `UNCOVERED`, with that reason in the row. The witness filter accepts
+  `.test.ts`, `.test.tsx`, `.spec.ts` and `.spec.tsx` under `__tests__/unit`.
 
 ## Roll-out
 
 1. **Now.** The `mutation` job runs on pull requests that touch the scanned
-   surface, fails on `SURVIVED` and `ERROR`, publishes the NDJSON artifact and the
-   step summary. It is not a required context.
+   surface, fails on `SURVIVED`, `ERROR` and `SKIPPED`, publishes the NDJSON
+   artifact and the step summary. It is not a required context.
 2. **After a stable week.** Read the survivor rate. A high rate is expected at
-   first: the reference PR reports 43 of 44 candidates `SURVIVED`, which is the
-   honest state of its added lines, not a sampler fault.
+   first: the reference PR's 25-row run reports 19 `SURVIVED` and 6 `KILLED`,
+   which is the honest state of its added lines, not a sampler fault.
 3. **Then the ledger.** Some survivors are equivalent mutants — a `return null;`
    that the type system already forbids, a bound no input can reach. Record them
    in a ledger with the reason, keyed by `(file, line, operator)`, and skip a row
@@ -171,3 +199,6 @@ Exit `0` clean, `1` a `SURVIVED` or `ERROR` row, `2` bad usage or a precondition
 - The equivalent-mutant ledger.
 - The declared-table extractor (turning a PR body's table into `--spec` input).
 - Integration tests as witnesses.
+- SQL, so a `SECURITY INVOKER` posture in `supabase/migrations/**` is never
+  sampled. That is out of the scanned prefixes by design (a migration needs a
+  database to judge), and the declared table cannot reach it either.

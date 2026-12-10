@@ -72,9 +72,14 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseFlags } from './lib/flags';
 import { exactTitleFilter } from './lib/test-title-filter';
 
-const CWD = process.cwd();
-/** The worktree with symlinks resolved, so a link cannot smuggle a path out. */
-const REAL_CWD = realpathSync(CWD);
+/**
+ * The worktree as the caller sees it now, not at import time: the diff runner
+ * changes directory to the worktree root after it imports this module.
+ */
+function cwd(): string {
+  return process.cwd();
+}
+
 /** One hung mutation must not hang a review; the diff runner passes a lower budget. */
 export const RUN_TIMEOUT_MS = 180_000;
 const DETAIL_LIMIT = 240;
@@ -89,8 +94,12 @@ export interface Counts {
 /** How the one named test is selected: its exact title, or a raw `-t` pattern. */
 export type Selector = { exact: string } | { regex: string };
 
-/** The CLI names one test by title; the diff runner runs a whole covering file. */
-export type TestSelection = { kind: 'title'; title: string; filter: string } | { kind: 'file' };
+/**
+ * The CLI names one test by title; the diff runner runs every covering file in
+ * one invocation, so a `SURVIVED` means all of them passed.
+ */
+export type TestSelection =
+  { kind: 'title'; title: string; filter: string } | { kind: 'files'; files: string[] };
 
 export interface PlannedMutation {
   file: string;
@@ -166,7 +175,7 @@ const HELP = `mutate — break one line, run one named test, revert
   The mutated file must be tracked by git: a mutation needs a pre-image to revert.
   After a KILLED the test is re-run unmutated; a red re-run is ERROR (a flake).
   In --spec mode a row that comes back ERROR does not stop the table.
-  --fail-on-survived exits 1 when every row survived: the caller asked for a
+  --fail-on-survived exits 1 when any row survived: the caller asked for a
   proof, and a test that cannot fail is not one.
   Exit: 0 = no ERROR, 1 = at least one ERROR or SURVIVED, 2 = usage/precondition.
 `;
@@ -226,7 +235,7 @@ function selectorFromFlags(): Selector {
 function git(args: string[]): { code: number; out: string; err: string } {
   const result = Bun.spawnSync({
     cmd: ['git', ...args],
-    cwd: CWD,
+    cwd: cwd(),
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -253,7 +262,7 @@ function requireClean(stage: string): void {
   );
 }
 
-function countOccurrences(haystack: string, needle: string): number {
+export function countOccurrences(haystack: string, needle: string): number {
   let count = 0;
   let index = haystack.indexOf(needle);
   while (index !== -1) {
@@ -264,7 +273,7 @@ function countOccurrences(haystack: string, needle: string): number {
 }
 
 function vitestBin(): string {
-  let dir = CWD;
+  let dir = cwd();
   for (;;) {
     const candidate = join(dir, 'node_modules', '.bin', 'vitest');
     if (existsSync(candidate)) return candidate;
@@ -281,18 +290,18 @@ function firstLine(text: string): string {
 
 function runTest(
   bin: string,
-  test: string,
+  files: readonly string[],
   selection: TestSelection,
   timeoutMs: number,
 ): RunResult {
   const dir = mkdtempSync(join(tmpdir(), 'studiq-mutate-'));
   const out = join(dir, 'vitest.json');
-  // A file selection runs every test in the file; there is no title to filter on.
+  // A file selection runs every test in every file; there is no title to filter on.
   const filter = selection.kind === 'title' ? ['-t', selection.filter] : [];
   try {
     const result = Bun.spawnSync({
-      cmd: [bin, 'run', test, ...filter, '--reporter=json', `--outputFile=${out}`],
-      cwd: CWD,
+      cmd: [bin, 'run', ...files, ...filter, '--reporter=json', `--outputFile=${out}`],
+      cwd: cwd(),
       stdout: 'pipe',
       stderr: 'pipe',
       timeout: timeoutMs,
@@ -352,7 +361,7 @@ function baselineError(result: RunResult, selection: TestSelection, test: string
   if (result.executed === 0) {
     return `no test matched "${selectionName(selection)}" in ${test} (0 executed, ${result.skipped} skipped)`;
   }
-  // A title must name exactly one test; a file selection is the whole file.
+  // A title must name exactly one test; a file selection is every test in the files.
   if (selection.kind === 'title' && result.executed > 1) {
     return `the name matched ${result.executed} tests in ${test}; pass the exact full title`;
   }
@@ -363,7 +372,7 @@ function baselineError(result: RunResult, selection: TestSelection, test: string
 
 /** What the selection is called in a message. */
 function selectionName(selection: TestSelection): string {
-  return selection.kind === 'title' ? selection.title : 'the whole file';
+  return selection.kind === 'title' ? selection.title : 'the covering tests';
 }
 
 export function classify(
@@ -394,7 +403,7 @@ export function classify(
 }
 
 function relativeToCwd(file: string): string {
-  const rel = relative(CWD, resolve(CWD, file));
+  const rel = relative(cwd(), resolve(cwd(), file));
   if (outside(rel)) usage(`'${file}' is outside the worktree; the revert runs here`);
   return rel;
 }
@@ -405,17 +414,17 @@ function outside(rel: string): boolean {
 }
 
 /**
- * The only path this tool may write. Lexical containment is not enough — the
- * previous version sliced `CWD.length + 1`, so `../<cwd-basename>-probe/x`
- * lost its `../` and read as inside — and a symlink can point out even when the
- * lexical path is inside, so the real path is checked too. `real` is the path
- * `writeFileSync` will actually touch.
+ * The only path this tool may write. Lexical containment is not enough — a
+ * `../<cwd-basename>-probe/x` path can lose its `../` in string slicing and read
+ * as inside — and a symlink can point out even when the lexical path is inside,
+ * so the real path is checked too. `real` is the path `writeFileSync` will
+ * actually touch.
  */
 function locate(file: string): { rel: string; abs: string; real: string } {
   const rel = relativeToCwd(file);
-  const abs = resolve(CWD, file);
+  const abs = resolve(cwd(), file);
   const exists = existsSync(abs);
-  const real = exists ? relative(REAL_CWD, realpathSync(abs)) : rel;
+  const real = exists ? relative(realpathSync(cwd()), realpathSync(abs)) : rel;
   if (outside(real)) {
     usage(`'${file}' resolves outside the worktree; the revert runs here`);
   }
@@ -463,14 +472,15 @@ function assertNotATest(rel: string): void {
   }
 }
 
+/** The worktree-relative test files one mutation runs, in one vitest invocation. */
 export interface Planned extends PlannedMutation {
   /** Worktree-relative path of the mutated file. */
   rel: string;
   /** Absolute path written to; never derived by string slicing. */
   abs: string;
-  /** Worktree-relative test path. */
-  test: string;
-  /** The part of that test file this mutation is read against. */
+  /** Worktree-relative test paths. */
+  files: string[];
+  /** The part of those files this mutation is read against. */
   selection: TestSelection;
 }
 
@@ -486,7 +496,7 @@ function confirmFlake(result: RunResult, selection: TestSelection, test: string)
   if (selection.kind === 'title' && result.executed !== 1) {
     return `the unmutated re-run executed ${result.executed} tests in ${test}, not one`;
   }
-  if (selection.kind === 'file' && result.executed === 0) {
+  if (selection.kind === 'files' && result.executed === 0) {
     return `the unmutated re-run executed no test in ${test}`;
   }
   if (result.failed > 0) {
@@ -496,7 +506,7 @@ function confirmFlake(result: RunResult, selection: TestSelection, test: string)
 }
 
 function mutate(bin: string, planned: Planned, options: RunOptions): MutationResult {
-  const { rel, abs, test, selection } = planned;
+  const { rel, abs, test, files, selection } = planned;
   const title = selection.kind === 'title' ? selection.title : test;
   const keep = options.keep === true;
   const timeoutMs = options.timeoutMs ?? RUN_TIMEOUT_MS;
@@ -524,7 +534,7 @@ function mutate(bin: string, planned: Planned, options: RunOptions): MutationRes
   // The mutated run can only be read against a green baseline: a test that was
   // already red would "kill" every mutant, and a title that matches nothing
   // would "survive" all of them.
-  const before = runTest(bin, test, selection, timeoutMs);
+  const before = runTest(bin, files, selection, timeoutMs);
   const blocker = baselineError(before, selection, test);
   if (blocker) return error(before.executed, `baseline: ${blocker}; an error is never proof`);
 
@@ -532,7 +542,7 @@ function mutate(bin: string, planned: Planned, options: RunOptions): MutationRes
   let after: RunResult | null = null;
   let revertFailure: string | null = null;
   try {
-    after = runTest(bin, test, selection, timeoutMs);
+    after = runTest(bin, files, selection, timeoutMs);
   } finally {
     if (keep) {
       process.stderr.write(
@@ -572,7 +582,7 @@ function mutate(bin: string, planned: Planned, options: RunOptions): MutationRes
     };
   }
 
-  const confirm = runTest(bin, test, selection, timeoutMs);
+  const confirm = runTest(bin, files, selection, timeoutMs);
   const flake = confirmFlake(confirm, selection, test);
   if (flake) return error(confirm.executed, `flake suspected: ${flake}; an error is never proof`);
   return { report: report('KILLED', after.executed, detail), reverted: true };
@@ -581,7 +591,7 @@ function mutate(bin: string, planned: Planned, options: RunOptions): MutationRes
 function loadSpec(path: string): Mutation[] {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(resolve(CWD, path), 'utf8'));
+    parsed = JSON.parse(readFileSync(resolve(cwd(), path), 'utf8'));
   } catch (error) {
     usage(
       `cannot read the spec at ${path}: ${error instanceof Error ? error.message : String(error)}`,
@@ -638,25 +648,38 @@ function selectionFromSelector(selector: Selector): TestSelection {
 }
 
 /**
- * Resolve one mutation against the worktree, or leave with exit 2. Only called
- * by the CLI; `mutate-diff.ts` validates its own rows first, because a diff run
- * must never exit in the middle of a table.
+ * Resolve one mutation against the worktree, or leave with exit 2: an identical
+ * find and replace, a path outside the worktree, a file git cannot restore, or a
+ * test path that does not exist. The diff runner checks attribution before it
+ * gets here, but a path failure still ends the run: a table cannot be resumed.
  */
 export function planMutation(mutation: PlannedMutation, selection: TestSelection): Planned {
   if (mutation.find === mutation.replace) {
     usage('--find and --replace are identical: that is not a mutation');
   }
   const file = locate(mutation.file);
-  const test = locate(mutation.test);
   if (!existsSync(file.abs)) usage(`no such file: ${mutation.file}`);
-  if (!existsSync(test.abs)) usage(`no such test file: ${mutation.test}`);
   assertNotATest(file.rel);
   requireTracked(file.rel);
   // A tracked symlink can still point at an ignored file: the path is in the
   // index, but the bytes `writeFileSync` touches are not, so `git checkout`
   // restores the link and the mutation outlives a clean `git status`.
   if (file.real !== file.rel) requireTracked(file.real, `'${file.rel}'`);
-  return { ...mutation, rel: file.rel, abs: file.abs, test: test.rel, selection };
+  const named = selection.kind === 'files' ? selection.files : [mutation.test];
+  const files = named.map((path) => {
+    const entry = locate(path);
+    if (!existsSync(entry.abs)) usage(`no such test file: ${path}`);
+    return entry.rel;
+  });
+  const resolved: TestSelection = selection.kind === 'files' ? { kind: 'files', files } : selection;
+  return {
+    ...mutation,
+    rel: file.rel,
+    abs: file.abs,
+    test: files.join(', '),
+    files,
+    selection: resolved,
+  };
 }
 
 /** Break one planned mutation, run its test, revert. The one implementation. */

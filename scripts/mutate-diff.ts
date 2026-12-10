@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Mutation gate over a pull-request diff: break each added product line once,
+ * Mutation gate over a pull-request diff: break a sampled added line once,
  * run the unit test that reaches it, and fail when nothing notices.
  *
  * The engine is `scripts/mutate.ts`; this file only decides *what* to break and
@@ -8,20 +8,25 @@
  * authorization guard that the suite passes with and without (an authorship
  * filter, a permission check) — because those merge green.
  *
- * Three limits keep a row honest. Operators are token swaps, never generated
- * text. The witness is the first unit test that reaches the module through the
- * static import graph: over-broad is safe, under-broad is not, and an
- * integration test is out because it needs a database a bare runner does not
- * have. The run is a deterministic sample, not a sweep: one mutant from every
- * changed file before any file gets a second, guard-shaped lines first within a
- * file. A module no unit test reaches is `UNCOVERED`: reported, not a failure.
+ * Four limits keep a row honest. Operators are token swaps or one structural
+ * swap, never generated text. A row breaks the sampled occurrence alone: its
+ * `find` grows with the neighbouring lines until it occurs once in the file, so
+ * a repeated line cannot borrow a kill from a copy nobody sampled. The witnesses
+ * are every unit test that reaches the module, run in one invocation: a
+ * `SURVIVED` means all of them passed. An integration test is out because it
+ * needs a database a bare runner does not have. The run is a deterministic
+ * sample, not a sweep: one mutant from every changed file before any file gets a
+ * second, guard-shaped lines first within a file. A module no unit test reaches
+ * is `UNCOVERED`: reported, not a failure. A row the cap cut before it ran fails
+ * the run: an unjudged row is a blind spot, not a pass.
  *
  * Usage:
  *   bun scripts/mutate-diff.ts --base <ref> [--head <ref=HEAD>] [--max <n=25>]
  *                              [--pr <number>] [--json] [--summary <file>]
  *                              [--timeout <seconds=60>] [--cap <seconds=720>]
  *
- * Exit: 0 = no SURVIVED and no ERROR, 1 = either, 2 = usage/precondition.
+ * Exit: 0 = every sampled row was judged and nothing survived, 1 = a survivor,
+ * an error or a row the cap never judged, 2 = usage/precondition.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -29,10 +34,9 @@ import { type Dirent, existsSync, readdirSync, readFileSync, writeFileSync } fro
 import { dirname, join, resolve, sep } from 'node:path';
 import { parseFlags } from './lib/flags';
 import {
-  type Counts,
   type PlannedMutation,
   type Report,
-  exitCode,
+  countOccurrences,
   planMutation,
   requireCleanWorktree,
   runMutation,
@@ -60,6 +64,7 @@ export interface Candidate {
   file: string;
   line: number;
   operator: string;
+  /** The exact text replaced; it occurs once in the file (see `contextualFind`). */
   find: string;
   replace: string;
 }
@@ -172,6 +177,39 @@ const swap = (text: string, token: string, replacement: string): string | null =
   text.includes(token) ? text.replace(token, replacement) : null;
 
 /**
+ * A one-line negated guard that returns or throws, with its condition replaced
+ * by `false` so the guard never fires: `if (!(await can(ctx, P.X))) return …;`.
+ * It is the shape a permission gate takes when #1719 adds it, and no token swap
+ * can reach the condition. A block form is left alone — its own `return …;`
+ * stands on a line the `return-to-null` operator already breaks.
+ */
+export function negatedGuard(line: string): string | null {
+  const head = /^\s*(?:\}\s*)?(?:else\s+)?if\s*\(/.exec(line);
+  if (head === null) return null;
+  const open = head[0].length - 1;
+  if (
+    !line
+      .slice(open + 1)
+      .trimStart()
+      .startsWith('!')
+  )
+    return null;
+  let depth = 0;
+  for (let index = open; index < line.length; index += 1) {
+    if (line[index] === '(') depth += 1;
+    else if (line[index] === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        const rest = line.slice(index + 1).trimStart();
+        if (!/^(return|throw)\b/.test(rest)) return null;
+        return `${line.slice(0, open + 1)}false${line.slice(index)}`;
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * The one break this line offers, in table order, so a line yields one mutant
  * and the sample key `(file, line)` stays unique.
  */
@@ -206,6 +244,9 @@ export function operatorFor(line: string, next: string | undefined): Swap | null
     ['true-to-false', swap(line, 'true', 'false')],
     ['false-to-true', swap(line, 'false', 'true')],
     ['drop-chain-call', droppableCall(line, next)],
+    // Last: a line that also carries a token keeps its token swap, so the rows
+    // a reviewer already read do not change operator under them.
+    ['negated-guard-false', negatedGuard(line)],
   ];
   for (const [operator, replace] of swaps) {
     if (replace !== null && replace !== line) return { operator, replace };
@@ -324,32 +365,32 @@ function reachable(module: string, graph: ImportGraph): string[] {
 }
 
 /**
- * The first unit test that reaches `module`, by path order so one tree always
- * picks the same witness. An integration test is named, never used: see the
- * header.
+ * Every unit test that reaches `module`, in path order so one tree always picks
+ * the same witnesses. An integration test is named, never used: see the header.
  */
-export function coveringTest(
-  module: string,
-  graph: ImportGraph,
-): { test: string | null; reason: string } {
+export interface Witnesses {
+  tests: string[];
+  reason: string;
+}
+
+/** A test file this gate may run: `.test`/`.spec`, `.ts`/`.tsx`. */
+const UNIT_SUFFIX = /\.(test|spec)\.tsx?$/;
+
+export function coveringTests(module: string, graph: ImportGraph): Witnesses {
   const reached = reachable(module, graph);
-  const witness = reached.find(
-    (file) => file.startsWith(WITNESS_PREFIX) && file.endsWith('.test.ts'),
-  );
-  if (witness !== undefined) return { test: witness, reason: '' };
+  const unit = reached.filter((file) => file.startsWith(WITNESS_PREFIX) && UNIT_SUFFIX.test(file));
+  if (unit.length > 0) return { tests: unit, reason: '' };
   const integration = reached.find((file) => file.startsWith('__tests__/integration/'));
   if (integration !== undefined) {
     return {
-      test: null,
+      tests: [],
       reason: `only an integration test reaches it (${integration}); v1 runs unit tests`,
     };
   }
-  const test = reached.find(
-    (file) => SOURCE_FILE.test(file.slice(0, -'.ts'.length)) && /\.(test|spec)\.ts$/.test(file),
-  );
+  const test = reached.find((file) => UNIT_SUFFIX.test(file));
   return test === undefined
-    ? { test: null, reason: 'no test imports this module' }
-    : { test: null, reason: `only ${test} reaches it; v1 runs unit tests` };
+    ? { tests: [], reason: 'no test imports this module' }
+    : { tests: [], reason: `only ${test} reaches it; v1 runs unit tests` };
 }
 
 /* ── diff ──────────────────────────────────────────────────────────────────── */
@@ -384,6 +425,31 @@ export function isScanned(file: string): boolean {
 }
 
 /**
+ * The exact text a mutant replaces: the sampled line alone when that text is
+ * unique, otherwise the smallest block of neighbouring lines that is. A
+ * repeated line can therefore not stand for a copy nobody sampled, which is the
+ * difference between "the tests pin this line" and "a test pinned its twin".
+ */
+export function contextualFind(
+  lines: readonly string[],
+  index: number,
+  mutated: string,
+): { find: string; replace: string } {
+  const whole = lines.join('\n');
+  let span = 0;
+  const block = (): string[] => {
+    const start = Math.max(0, index - span);
+    return lines.slice(start, Math.min(lines.length - 1, index + span) + 1);
+  };
+  // The whole file is one block that occurs once, so the loop always ends.
+  while (countOccurrences(whole, block().join('\n')) !== 1) span += 1;
+  const text = block();
+  const replaced = [...text];
+  replaced[index - Math.max(0, index - span)] = mutated;
+  return { find: text.join('\n'), replace: replaced.join('\n') };
+}
+
+/**
  * One candidate per added line, from the operators. The text comes from the
  * file, so a hunk that only moves a line is not mistaken for the added line.
  */
@@ -395,9 +461,11 @@ export function candidates(diff: string, linesOf: (file: string) => string[] | n
     if (!cache.has(added.file)) cache.set(added.file, linesOf(added.file));
     const lines = cache.get(added.file) ?? null;
     const text = lines?.[added.line - 1];
-    if (text === undefined) continue;
-    const swap = isSkippedLine(text) ? null : operatorFor(text, lines?.[added.line]);
-    if (swap !== null) out.push({ file: added.file, line: added.line, ...swap, find: text });
+    if (lines === null || text === undefined) continue;
+    const swap = isSkippedLine(text) ? null : operatorFor(text, lines[added.line]);
+    if (swap === null) continue;
+    const block = contextualFind(lines, added.line - 1, swap.replace);
+    out.push({ file: added.file, line: added.line, operator: swap.operator, ...block });
   }
   return out;
 }
@@ -419,7 +487,7 @@ export function fileKey(pr: number, file: string): string {
 }
 
 const GUARD_CONTEXT = /if \(|&&|\|\||\?|\.eq\(|\.in\(|\.lt\(|\.gt\(|\.filter\(/;
-const BOOLEAN_OPERATORS = new Set([
+const CONDITION_OPERATORS = new Set([
   'and-to-or',
   'or-to-and',
   'gte-to-gt',
@@ -429,6 +497,7 @@ const BOOLEAN_OPERATORS = new Set([
   'nullish-to-or',
   'true-to-false',
   'false-to-true',
+  'negated-guard-false',
 ]);
 
 /**
@@ -439,7 +508,7 @@ const BOOLEAN_OPERATORS = new Set([
  */
 export function guardTier(candidate: Candidate): number {
   if (candidate.operator === 'drop-chain-call') return 0;
-  if (BOOLEAN_OPERATORS.has(candidate.operator) && GUARD_CONTEXT.test(candidate.find)) return 1;
+  if (CONDITION_OPERATORS.has(candidate.operator) && GUARD_CONTEXT.test(candidate.find)) return 1;
   return 2;
 }
 
@@ -519,6 +588,24 @@ export function tally(rows: readonly Row[]): Record<DiffOutcome, number> {
   return counts;
 }
 
+/** The rows the run never judged, with every reason the rows give. */
+export function notJudged(rows: readonly Row[]): { count: number; reasons: string[] } {
+  const skipped = rows.filter((row) => row.outcome === 'SKIPPED');
+  return {
+    count: skipped.length,
+    reasons: [...new Set(skipped.map((row) => row.detail))].sort(),
+  };
+}
+
+/**
+ * The run's exit: `SURVIVED` and `ERROR` fail, and so does a row the cap cut
+ * before it ran — a row nobody judged is a blind spot, not a pass. `UNCOVERED`
+ * is reported and passes in v1.
+ */
+export function exitFor(counts: Record<DiffOutcome, number>): number {
+  return counts.SURVIVED > 0 || counts.ERROR > 0 || counts.SKIPPED > 0 ? 1 : 0;
+}
+
 /** The markdown a CI step appends to the step summary. */
 export function markdown(summary: {
   base: string;
@@ -530,18 +617,25 @@ export function markdown(summary: {
   rows: readonly Row[];
 }): string {
   const counts = tally(summary.rows);
+  const unrun = notJudged(summary.rows);
   const { plan } = summary;
   const lines = [
     `### Mutation gate (\`${summary.base.slice(0, 12)}…${summary.head.slice(0, 12)}\`)`,
     '',
-    `${summary.candidates} candidate${summary.candidates === 1 ? '' : 's'} in ${plan.files} file${plan.files === 1 ? '' : 's'}; ${summary.rows.length} sampled, one per file before any second (pr ${summary.pr}, max ${summary.max}).`,
+    `${summary.candidates} candidate${summary.candidates === 1 ? '' : 's'} in ${plan.files} file${plan.files === 1 ? '' : 's'}; ${summary.rows.length} row${summary.rows.length === 1 ? '' : 's'}, one per file before any second (pr ${summary.pr}, max ${summary.max}).`,
     '',
     `**${counts.KILLED} killed · ${counts.SURVIVED} survived · ${counts.ERROR} error · ${counts.UNCOVERED} uncovered · ${counts.SKIPPED} skipped**`,
     '',
   ];
   if (plan.dropped > 0) {
     lines.push(
-      `${plan.dropped} file${plan.dropped === 1 ? '' : 's'} sampled none: \`--max\` is below the number of changed files.`,
+      `${plan.dropped} file${plan.dropped === 1 ? '' : 's'} sampled none: \`--max\` is below the number of changed files, so this run does not cover the diff.`,
+      '',
+    );
+  }
+  if (unrun.count > 0) {
+    lines.push(
+      `**${unrun.count} row${unrun.count === 1 ? '' : 's'} not judged** — ${unrun.reasons.join('; ')}. A truncated run fails.`,
       '',
     );
   }
@@ -552,7 +646,12 @@ export function markdown(summary: {
     '',
   );
   const open = summary.rows.filter((row) => row.outcome !== 'KILLED');
-  if (open.length === 0) return `${lines.join('\n')}Every sampled mutant was killed.\n`;
+  if (open.length === 0) {
+    lines.push(
+      summary.rows.length === 0 ? 'No candidate on this diff.' : 'Every sampled mutant was killed.',
+    );
+    return `${lines.join('\n')}\n`;
+  }
   lines.push(
     '| outcome | location | operator | test | detail |',
     '| --- | --- | --- | --- | --- |',
@@ -578,7 +677,7 @@ interface Args {
   capMs: number;
 }
 
-const HELP = `mutate-diff — break each added line once, run its unit test, report
+const HELP = `mutate-diff — break a sampled added line once, run every covering test, report
 
   bun scripts/mutate-diff.ts --base <ref> [--head <ref=HEAD>] [--max <n=25>]
                              [--pr <number>] [--json] [--summary <file>]
@@ -586,8 +685,11 @@ const HELP = `mutate-diff — break each added line once, run its unit test, rep
 
   --base is the PR's base commit: the diff is \`git diff --unified=0 <base>...<head>\`.
   --max caps the sampled mutants; the sample is ordered by sha256(pr|file|line).
+  --cap bounds the whole run: a row it cuts is not judged, and a run with an
+  unjudged row exits 1.
   --json writes one NDJSON row per mutant on stdout; progress goes to stderr.
-  Exit: 0 = no SURVIVED and no ERROR, 1 = either, 2 = usage/precondition.
+  Exit: 0 = every sampled row was judged and nothing survived, 1 = a survivor, an
+  error or an unjudged row, 2 = usage/precondition.
 `;
 
 function fail(message: string): never {
@@ -635,6 +737,9 @@ function main(): void {
   const args = parseArgs(process.argv.slice(2));
   const root = git(['rev-parse', '--show-toplevel']).trim();
   process.chdir(root);
+  // Resolve the head once: a three-dot diff and the summary both name a commit,
+  // and `HEAD` is not one.
+  const head = git(['rev-parse', args.head]).trim();
   const say = (line: string): void => {
     (args.json ? process.stderr : process.stdout).write(`${line}\n`);
   };
@@ -643,7 +748,7 @@ function main(): void {
     'diff',
     '--unified=0',
     '--no-renames',
-    `${args.base}...${args.head}`,
+    `${args.base}...${head}`,
     '--',
     ...SCANNED_PREFIXES,
   ]);
@@ -657,7 +762,7 @@ function main(): void {
   const plan = samplePlan(all, args.pr, args.max);
   const { sampled } = plan;
   say(
-    `${all.length} candidate${all.length === 1 ? '' : 's'} in ${plan.files} file${plan.files === 1 ? '' : 's'} (${args.base}...${args.head})`,
+    `${all.length} candidate${all.length === 1 ? '' : 's'} in ${plan.files} file${plan.files === 1 ? '' : 's'} (${args.base}...${head})`,
   );
   say(
     `sampled ${sampled.length} of ${all.length} by sha256(pr|file), guard-shaped lines first (pr ${args.pr}, max ${args.max})`,
@@ -688,8 +793,8 @@ function main(): void {
       say(`${location} SKIPPED — run cap`);
       continue;
     }
-    const witness = coveringTest(candidate.file, graph);
-    if (witness.test === null) {
+    const witness = coveringTests(candidate.file, graph);
+    if (witness.tests.length === 0) {
       rows.push({
         ...candidate,
         test: null,
@@ -700,13 +805,27 @@ function main(): void {
       say(`${location} UNCOVERED — ${witness.reason}`);
       continue;
     }
-    const planned: PlannedMutation = { ...candidate, test: witness.test, all: true };
-    const { report } = runMutation(planMutation(planned, { kind: 'file' }), {
+    const test = witness.tests.join(', ');
+    // A row may only claim the sampled line. `contextualFind` makes the text
+    // unique, and this check keeps a future edit from reporting KILLED for a
+    // find that names several places.
+    const occurrences = countOccurrences(
+      readFileSync(join(root, candidate.file), 'utf8'),
+      candidate.find,
+    );
+    if (occurrences !== 1) {
+      const detail = `the find occurs ${occurrences} times in the file; the mutant cannot be attributed to the sampled line`;
+      rows.push({ ...candidate, test, outcome: 'ERROR', executed: 0, detail });
+      say(`${location} ERROR — ${detail}`);
+      continue;
+    }
+    const planned: PlannedMutation = { ...candidate, test, all: false };
+    const { report } = runMutation(planMutation(planned, { kind: 'files', files: witness.tests }), {
       timeoutMs: args.timeoutMs,
     });
     rows.push({
       ...candidate,
-      test: witness.test,
+      test,
       outcome: report.outcome,
       executed: report.executed,
       detail: report.detail,
@@ -729,18 +848,21 @@ function main(): void {
   }
 
   const counts = tally(rows);
-  const failed: Counts = { KILLED: counts.KILLED, SURVIVED: counts.SURVIVED, ERROR: counts.ERROR };
+  const unrun = notJudged(rows);
   say(
-    `\n${all.length} candidates in ${plan.files} file(s), ${rows.length} sampled (${plan.dropped} file(s) dropped): ${counts.KILLED} KILLED, ${counts.SURVIVED} SURVIVED, ${counts.ERROR} ERROR, ${counts.UNCOVERED} UNCOVERED, ${counts.SKIPPED} skipped`,
+    `\n${all.length} candidates in ${plan.files} file(s), ${rows.length} rows (${plan.dropped} file(s) dropped): ${counts.KILLED} KILLED, ${counts.SURVIVED} SURVIVED, ${counts.ERROR} ERROR, ${counts.UNCOVERED} UNCOVERED, ${counts.SKIPPED} skipped`,
   );
+  if (unrun.count > 0) {
+    say(`${unrun.count} row(s) not judged: ${unrun.reasons.join('; ')} — a truncated run fails`);
+  }
   if (args.summary !== null) {
     writeFileSync(
       resolve(root, args.summary),
-      markdown({ ...args, candidates: all.length, plan, rows }),
+      markdown({ ...args, head, candidates: all.length, plan, rows }),
     );
   }
   if (args.json) for (const row of rows) process.stdout.write(`${JSON.stringify(row)}\n`);
-  const code = exitCode(failed, true);
+  const code = exitFor(counts);
   if (code !== 0) process.exit(code);
 }
 

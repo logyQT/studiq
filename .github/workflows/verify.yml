@@ -114,8 +114,9 @@ jobs:
           echo "app=true" >> "$GITHUB_OUTPUT"
           # The mutation gate reads product code only (packages/server/src,
           # apps/web/src/lib). A diff that touches neither surface has nothing to
-          # mutate, so the job is skipped — unless the sampler itself changed,
-          # because a change to the gate has to exercise the gate.
+          # mutate, so the job is skipped — unless the sampler, its parser or its
+          # own test changed: that PR must run the gate's unit tests in CI even
+          # though it samples no product line.
           echo "mutation_surface=false" >> "$GITHUB_OUTPUT"
           # The Stripe sandbox job is never required and is gated on the
           # repository variable as well; this only narrows a PR to the payment
@@ -147,7 +148,7 @@ jobs:
             if ! grep -qvE '^(qa/|__tests__/qa/|__tests__/admin/|docs/|apps/admin/|\.agents/)|\.md$|^skills-lock\.json$' <<< "$changed"; then
               echo "app=false" >> "$GITHUB_OUTPUT"
             fi
-            if grep -qE '^(packages/server/src/|apps/web/src/lib/|scripts/mutate\.ts|scripts/mutate-diff\.ts|scripts/lib/flags\.ts)' <<< "$changed"; then
+            if grep -qE '^(packages/server/src/|apps/web/src/lib/|scripts/mutate\.ts|scripts/mutate-diff\.ts|scripts/lib/flags\.ts|scripts/lib/test-title-filter\.ts|__tests__/unit/scripts/mutate-diff\.test\.ts)' <<< "$changed"; then
               echo "mutation_surface=true" >> "$GITHUB_OUTPUT"
             fi
           fi
@@ -484,14 +485,16 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run test:unit
 
-  # Mutation gate: break each added product line once and fail when no test
+  # Mutation gate: break a sampled added line once and fail when no test
   # notices. It catches the one class no other gate sees — a guard the suite
   # passes with and without — and it is **not** a required context: a required
   # check is the operator's step. Plan and roll-out: docs/plans/mutation-ci.md.
   #
-  # Bounded twice: `--max 25` mutants (sampled by `sha256(pr|file|line)`, so one
-  # PR and base always sample the same lines) and 60 s per mutant. A timeout is
-  # an ERROR, never a pass. A skipped job reports success, like every other leg.
+  # Bounded twice: `--max 25` mutants (files ordered by `sha256(pr|file)`, then
+  # guard-shaped lines first within a file, ties on `sha256(pr|file|line)`, so one
+  # PR and base always sample the same lines) and 60 s per mutant. A timeout is an
+  # ERROR, never a pass, and a row the 720 s cap cut before it ran fails the run
+  # too. A skipped job reports success, like every other leg.
   mutation:
     needs: [scope]
     if: >-
@@ -503,6 +506,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # The PR's own head, not the merge ref a pull_request run checks out by
+          # default: the sampled lines must be the lines the PR adds.
+          ref: ${{ github.event.pull_request.head.sha }}
           # The diff is three-dot: a shallow clone has no merge base.
           fetch-depth: 0
       - uses: actions/setup-node@v7
