@@ -78,6 +78,11 @@ export function ManageOnboardingChecklist() {
   });
 
   if (!orgId || dismissedNow.includes(orgId) || readDismissed(orgId)) return null;
+  // A failed read is not knowledge: "0/3" would be a false answer, so the card stays out.
+  const failed = [members, groups, invites, pools, assignments, organization].some(
+    (query) => query.isError,
+  );
+  if (failed) return null;
   // One render with every step known: a step that appears late would shift the card.
   const ready =
     !entitlementsPending &&

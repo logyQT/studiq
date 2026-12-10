@@ -96,7 +96,8 @@ export function OnboardingChecklist() {
     return () => controller.abort();
   }, [isStaff, orgs]);
 
-  if (dismissed || orgs.length === 0) return null;
+  // The steps are the teacher's: a manager has the card of /manage, not this one (#1328).
+  if (dismissed || orgs.length === 0 || !isStaff) return null;
 
   const items: ChecklistItem[] = [
     { key: 'content', labelKey: 'create_content', href: '/edu/flashcards', done: hasContent },

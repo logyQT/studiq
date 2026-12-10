@@ -1,4 +1,5 @@
 import { manageChecklistSteps, type ManageChecklistInput } from '@/lib/manage-checklist';
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const fresh: ManageChecklistInput = {
@@ -55,5 +56,19 @@ describe('manager getting-started steps (#1328)', () => {
   it('links every step to a manage page', () => {
     const steps = manageChecklistSteps({ ...fresh, seatPoolCount: 1, canBrand: true });
     expect(steps.every((step) => step.href.startsWith('/manage/'))).toBe(true);
+  });
+});
+
+describe('the two checklists never share a role (#1328)', () => {
+  it('keeps the teacher card off /edu for anyone who is not an educator', () => {
+    const source = readFileSync('apps/web/src/components/edu/onboarding-checklist.tsx', 'utf8');
+
+    expect(source).toMatch(/orgs\.length === 0 \|\| !isStaff\) return null/);
+  });
+
+  it('shows no manager card while a read has failed', () => {
+    const source = readFileSync('apps/web/src/components/manage/onboarding-checklist.tsx', 'utf8');
+
+    expect(source).toMatch(/query\.isError[\s\S]*if \(failed\) return null/);
   });
 });
