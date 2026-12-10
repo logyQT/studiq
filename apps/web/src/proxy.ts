@@ -2,7 +2,7 @@ import { AccountType } from '@studiq/authz';
 import { routeRules } from '@studiq/server/config/routes.config';
 import { authGuard } from '@studiq/server/guards/auth.guard';
 import { roleGuard } from '@studiq/server/guards/role.guard';
-import { updateSession } from '@studiq/server/lib/supabase/session';
+import { decideSession, updateSession } from '@studiq/server/lib/supabase/session';
 import { type NextRequest, NextResponse } from 'next/server';
 import { toSafeInternalPath } from '@/lib/safe-redirect';
 
@@ -40,7 +40,16 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const { user, response: supabaseResponse } = await updateSession(request);
+  // A navigation's RSC fetch is decided from the cookie; only a document load or
+  // a token at expiry pays the Supabase round trip (#1890).
+  const decision = await decideSession(request);
+  const { user, response: supabaseResponse } =
+    decision.mode === 'refresh'
+      ? await updateSession(request)
+      : {
+          user: decision.user,
+          response: NextResponse.next({ request: { headers: request.headers } }),
+        };
   const path = request.nextUrl.pathname;
 
   const matchedRule = routeRules.find((rule) => rule.matcher.test(path));
