@@ -1,9 +1,10 @@
+import { countOwned } from '@studiq/server/lib/usage-counters';
 import type { RequestContext } from '@studiq/authz';
 import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
 import { recordExposure } from '@studiq/server/lib/exposure-ledger';
 import { wrapService } from '@studiq/server/lib/observability';
 import { sameOrgId } from '@studiq/server/lib/org-id';
-import { applyAccessFilter, ownScopedQuery } from '@studiq/server/lib/query-list';
+import { applyAccessFilter } from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
 import {
   canReadQuestionKey,
@@ -127,7 +128,7 @@ export class QuestionService {
   ): Promise<ServiceResult<unknown>> {
     const supabase = await this.clientFactory();
 
-    const questionCount = await this.countOwned(supabase, ctx);
+    const questionCount = await countOwned(supabase, ctx, 'questions');
     await limitsResolver.checkLimit(ctx, 'max_questions', questionCount);
 
     // Before the insert: a refused topic must not leave a question behind (#1541).
@@ -631,7 +632,11 @@ export class QuestionService {
     if (!bank) return failure('NOT_FOUND');
     await check(ctx, Permission.QUESTION_BANK_UPDATE, bank);
 
-    await limitsResolver.checkLimit(ctx, 'max_questions', await this.countOwned(supabase, ctx));
+    await limitsResolver.checkLimit(
+      ctx,
+      'max_questions',
+      await countOwned(supabase, ctx, 'questions'),
+    );
 
     const key = (await readQuestionKeys([source.id])).get(source.id);
     if (!key) return failure('NOT_FOUND');
@@ -740,31 +745,6 @@ export class QuestionService {
     const seal = await sealFor(ctx);
     if (isFailure(seal)) return seal;
     return seal.data.ids.has(id) ? failure('NOT_FOUND') : null;
-  }
-
-  /**
-   * Count the caller's questions for the limit check (#233): inside an org the
-   * count is scoped to content owned by the caller **in that org**, so
-   * personal-space questions never consume the org plan's capacity. Outside an
-   * org the count is the caller's personal (`organization_id IS NULL`) content,
-   * so org content never consumes the personal plan's capacity (#1710).
-   */
-  private async countOwned(
-    supabase: SupabaseClient<Database>,
-    ctx: RequestContext,
-  ): Promise<number> {
-    const query = ownScopedQuery(
-      supabase
-        .from('questions')
-        // A `*` projection needs SELECT on every column, including the revoked `model_answer`
-        // (#1173); the count only needs a column the reader may see.
-        .select('id', { count: 'exact', head: true })
-        .neq('status', 'deleted'),
-      ctx,
-    );
-
-    const { count } = await query;
-    return count ?? 0;
   }
 }
 export const questionService = wrapService(new QuestionService(createClient), 'question.service');
