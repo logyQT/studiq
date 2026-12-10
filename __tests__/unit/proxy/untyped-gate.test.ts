@@ -13,8 +13,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const updateSession = vi.fn();
+const decideSession = vi.fn();
 
-vi.mock('@studiq/server/lib/supabase/session', () => ({ updateSession }));
+vi.mock('@studiq/server/lib/supabase/session', () => ({ updateSession, decideSession }));
 
 const { proxy } = await import('@/proxy');
 
@@ -52,6 +53,11 @@ async function call(path: string) {
 
 beforeEach(() => {
   updateSession.mockReset();
+  decideSession.mockReset();
+  // Each case decides the rules after the session read, so it takes the
+  // authoritative refresh; the local read has its own witness in
+  // session-refresh.test.ts.
+  decideSession.mockResolvedValue({ mode: 'refresh', user: null });
 });
 
 function ruleFor(path: string) {
@@ -82,6 +88,19 @@ describe('proxy — the untyped gate (ADR-0016 §4.2)', () => {
     const { cookie } = await call('/app');
 
     expect(cookie).toBe('v1');
+  });
+
+  // The gate reads the user from whichever session read the request took, so a
+  // navigation decided from the cookie reaches the same answer without the
+  // Supabase round trip.
+  it('gates a navigation decided from the cookie, with no round trip', async () => {
+    decideSession.mockResolvedValue({ mode: 'local', user: { id: 'user-1', app_metadata: {} } });
+
+    const { status, location } = await call('/app');
+
+    expect(status).toBe(307);
+    expect(location).toBe('http://localhost/setup');
+    expect(updateSession).not.toHaveBeenCalled();
   });
 
   // The claim is narrowed by the server's own predicate, so an unknown value is
