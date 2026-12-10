@@ -126,7 +126,7 @@ describe('invalidateAfterWrite (#699)', () => {
       topicKeys.all,
       flashcardKeys.all,
       flashcardKeys.decks.all,
-      flashcardKeys.decks.detail('id'),
+      flashcardKeys.decks.detail('id', null),
       ...flashcardKeys.afterDeckSuspend,
       questionKeys.all,
       questionKeys.banks.all,

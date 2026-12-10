@@ -27,6 +27,7 @@ import { useAiChat } from '@/hooks/use-ai-chat';
 import { useApiQuery } from '@/hooks/use-api';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useEntitlements } from '@/hooks/use-entitlements';
+import { useOrgs } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
 import { useScrollToBottom } from '@/hooks/use-scroll-to-bottom';
 import { flashcardKeys } from '@/lib/query-keys';
@@ -100,8 +101,9 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
     plan?.seatAiTokenLimit != null &&
     usage?.member.month.limit === plan.seatAiTokenLimit;
   const canManageSeats = permission('org.seat.manage');
+  const { activeOrg } = useOrgs();
   const { data: deck } = useApiQuery<Deck>({
-    queryKey: flashcardKeys.decks.detail(validDeckId ?? ''),
+    queryKey: flashcardKeys.decks.detail(validDeckId ?? '', activeOrg?.id ?? null),
     url: validDeckId ? `/api/v1/flashcards/decks/${validDeckId}` : '',
     // A locked page must not fetch a deck it can never use (same rule as the
     // usage query in `useAiChat`).

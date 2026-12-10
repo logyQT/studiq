@@ -111,6 +111,7 @@ export function DeckDetailScreen({
   const tErr = useTranslations('Errors');
   const entitlement = useEntitlement();
   const { activeOrg, isPending: orgsPending } = useOrgs();
+  const deckDetailKey = flashcardKeys.decks.detail(deckId, activeOrg?.id ?? null);
   const { user } = useAuth();
   // The header's agent entry is the phone fallback for the toolbar button.
   const isPhone = useMediaQuery(BELOW_SM_QUERY);
@@ -165,7 +166,7 @@ export function DeckDetailScreen({
     enabled: !orgsPending,
   });
   const { data: currentDeck, isLoading: decksLoading } = useApiQuery<Deck>({
-    queryKey: flashcardKeys.decks.detail(deckId),
+    queryKey: deckDetailKey,
     url: `/api/v1/flashcards/decks/${deckId}`,
     enabled: !!deckId,
   });
@@ -227,23 +228,24 @@ export function DeckDetailScreen({
       visibility?: 'personal' | 'group';
       groupIds?: string[];
     }) => apiPut<Deck>(`/api/v1/flashcards/decks/${id}`, data),
-    invalidateKeys: [flashcardKeys.decks.all, flashcardKeys.decks.detail(deckId)],
+    invalidateKeys: [flashcardKeys.decks.all, deckDetailKey],
     onMutate: async ({ id: _id, ...data }) => {
-      const detailKey = flashcardKeys.decks.detail(deckId);
       await queryClient.cancelQueries({ queryKey: flashcardKeys.decks.all });
+      // The key is captured here so a rollback lands in the scope the write was made in.
+      const detailKey = deckDetailKey;
       await queryClient.cancelQueries({ queryKey: detailKey });
       const prev = queryClient.getQueryData<Deck>(detailKey);
       queryClient.setQueryData<Deck>(detailKey, (old) => (old ? { ...old, ...data } : old));
-      return { previous: prev };
+      return { previous: prev, detailKey };
     },
     onError: (_err, _vars, ctx) => {
-      queryClient.setQueryData(flashcardKeys.decks.detail(deckId), ctx?.previous);
+      if (ctx) queryClient.setQueryData(ctx.detailKey, ctx.previous);
     },
   });
   const toggleSuspendMutation = useApiMutation({
     mutationFn: (suspended: boolean) =>
       apiPut<Deck>(`/api/v1/flashcards/decks/${deckId}`, { suspended }),
-    invalidateKeys: [...flashcardKeys.afterDeckSuspend, flashcardKeys.decks.detail(deckId)],
+    invalidateKeys: [...flashcardKeys.afterDeckSuspend, deckDetailKey],
     onError: () => toast.error(t('save_failed')),
   });
 
@@ -255,16 +257,17 @@ export function DeckDetailScreen({
 
   const deleteDeck = useApiMutation({
     mutationFn: (id: string) => apiDelete(`/api/v1/flashcards/decks/${id}`),
-    invalidateKeys: [flashcardKeys.decks.all, flashcardKeys.decks.detail(deckId)],
-    onMutate: async (id) => {
+    invalidateKeys: [flashcardKeys.decks.all, deckDetailKey],
+    onMutate: async () => {
+      const detailKey = deckDetailKey;
       await queryClient.cancelQueries({ queryKey: flashcardKeys.decks.all });
-      await queryClient.cancelQueries({ queryKey: flashcardKeys.decks.detail(id) });
-      const prev = queryClient.getQueryData<Deck>(flashcardKeys.decks.detail(id));
-      return { previous: prev };
+      await queryClient.cancelQueries({ queryKey: detailKey });
+      const prev = queryClient.getQueryData<Deck>(detailKey);
+      return { previous: prev, detailKey };
     },
     onError: (_err, _id, ctx) => {
       if (ctx?.previous) {
-        queryClient.setQueryData(flashcardKeys.decks.detail(_id), ctx.previous);
+        queryClient.setQueryData(ctx.detailKey, ctx.previous);
       }
     },
   });
