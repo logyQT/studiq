@@ -424,13 +424,13 @@ test.describe('Question bank transfer', () => {
     });
     await expect(questionRow(page, MCQ.content)).toContainText(t('QuestionBankDetail.mcq'));
     await expect(questionRow(page, MCQ.content)).toContainText(TOPIC);
-    await expect(questionRow(page, MCQ.content).getByRole('cell').nth(3)).toHaveText(
+    await expect(questionRow(page, MCQ.content).getByRole('cell').nth(4)).toHaveText(
       String(MCQ.answers.length),
     );
     await expect(questionRow(page, TF.content)).toContainText(
       t('QuestionBankDetail.true_false_label'),
     );
-    await expect(questionRow(page, OPEN.content).getByRole('cell').nth(3)).toHaveText('0');
+    await expect(questionRow(page, OPEN.content).getByRole('cell').nth(4)).toHaveText('0');
 
     // The answer key survives: third option is still the right one, order and explanation too.
     const editor = await openQuestionEditor(page, MCQ.content);
@@ -489,7 +489,7 @@ test.describe('Question bank transfer', () => {
     });
     for (const question of ROUND_TRIP_QUESTIONS) {
       await expect(questionRow(page, question.content)).toHaveCount(1);
-      await expect(questionRow(page, question.content).getByRole('cell').nth(3)).toHaveText(
+      await expect(questionRow(page, question.content).getByRole('cell').nth(4)).toHaveText(
         String(question.answers.length),
       );
     }

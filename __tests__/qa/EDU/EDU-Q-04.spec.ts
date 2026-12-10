@@ -289,9 +289,9 @@ test.describe('@case:EDU-Q-04 @area:EDU @prio:P2 open answer question', () => {
     const row = questionRow(page, QUESTION_CONTENT);
     await expect(row, 'the new question is the bank’s only row').toHaveCount(1);
     const cells = row.locator('td');
-    await expect(cells.nth(0)).toHaveText(QUESTION_CONTENT);
-    await expect(cells.nth(1), 'the type badge reads „Otwarte”').toHaveText(COPY.openBadge);
-    await expect(cells.nth(3), 'an open question stores zero answers').toHaveText('0');
+    await expect(cells.nth(1)).toHaveText(QUESTION_CONTENT);
+    await expect(cells.nth(2), 'the type badge reads „Otwarte”').toHaveText(COPY.openBadge);
+    await expect(cells.nth(4), 'an open question stores zero answers').toHaveText('0');
 
     const questions = await listQuestions(page, bankId);
     const created = questions.find((question) => question.content === QUESTION_CONTENT);

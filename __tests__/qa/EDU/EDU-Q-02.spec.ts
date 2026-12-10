@@ -322,10 +322,10 @@ test.describe('@case:EDU-Q-02 @area:EDU @prio:P1 multiple-choice question', () =
     // --- Expected result: the table row ----------------------------------------
     await expect(questionRow(page), 'exactly one row for the new question').toHaveCount(1);
     const cells = questionRow(page).locator('td');
-    await expect(cells.nth(0), 'Pytanie').toHaveText(QUESTION_CONTENT);
-    await expect(cells.nth(1), 'Typ').toHaveText(COPY.typeBadge);
-    await expect(cells.nth(2), 'Tematy').toHaveText(TOPIC_NAME);
-    await expect(cells.nth(3), 'Odpowiedzi').toHaveText(String(ANSWERS.length));
+    await expect(cells.nth(1), 'Pytanie').toHaveText(QUESTION_CONTENT);
+    await expect(cells.nth(2), 'Typ').toHaveText(COPY.typeBadge);
+    await expect(cells.nth(3), 'Tematy').toHaveText(TOPIC_NAME);
+    await expect(cells.nth(4), 'Odpowiedzi').toHaveText(String(ANSWERS.length));
 
     // --- Expected result: the stored question and its single correct answer ----
     const stored = await expectApi<StoredQuestion[]>(

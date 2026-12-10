@@ -39,7 +39,8 @@ own tenant and never the legacy accounts.
 ## Observed during the suite walk (shared app 3010 / DB 54421, worker qa-env-2, pl)
 
 - The bank detail (`/edu/questions/<bankId>`) shows the bank name, the „Utwórz
-  pytanie” button and the table columns Pytanie / Typ / Tematy / Odpowiedzi / Akcje;
+  pytanie” button and the table columns Pytanie / Typ / Tematy / Odpowiedzi / Akcje, preceded by a checkbox column
+  (bulk select, #1333) in a bank the caller can edit;
   an empty bank reads „Brak pytań w tym banku. Utwórz swoje pierwsze pytanie!”.
 - „Utwórz pytanie” opens the dialog „Utwórz pytanie” / „Dodaj nowe pytanie do tego
   banku”. Its fields: „Typ pytania” („Wielokrotny wybór” / „Prawda / Fałsz” /

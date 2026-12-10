@@ -66,6 +66,16 @@ describe('bank detail wiring', () => {
     expect(screen).toMatch(/canDelete=\{\(q\) =>\s*access\.allowQuestionAction/);
   });
 
+  it('offers row selection only where the bank can be edited', () => {
+    expect(screen).toMatch(/selection=\{\s*access\.canCreateQuestion\s*\?/);
+  });
+
+  it('drops the selection whenever the page, the filters or the bank change', () => {
+    expect(screen).toMatch(
+      /clearSelection\(\);\s*\}, \[bankId, page, debouncedSearch, typeFilter, sortBy, sortOrder, clearSelection\]\)/,
+    );
+  });
+
   it('labels the card action of a bank that cannot be edited as a preview', () => {
     expect(card).toContain("t('view_bank')");
   });
