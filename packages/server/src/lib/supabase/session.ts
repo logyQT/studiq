@@ -1,11 +1,15 @@
 import { combineChunks, createServerClient, stringFromBase64URL } from '@supabase/ssr';
-import {
-  NEXT_RSC_UNION_QUERY,
-  NEXT_ROUTER_PREFETCH_HEADER,
-  NEXT_ROUTER_SEGMENT_PREFETCH_HEADER,
-  RSC_HEADER,
-} from 'next/dist/client/components/app-router-headers';
 import { type NextRequest, NextResponse } from 'next/server';
+
+/*
+ * Next's own names for the navigation markers, as literals: this package does not
+ * depend on `next`, and importing `next/dist/...` from here couples a shared
+ * package to a private module path. `Headers.get` is case-insensitive.
+ */
+const RSC_HEADER = 'rsc';
+const NEXT_ROUTER_PREFETCH_HEADER = 'next-router-prefetch';
+const NEXT_ROUTER_SEGMENT_PREFETCH_HEADER = 'next-router-segment-prefetch';
+const NEXT_RSC_UNION_QUERY = '_rsc';
 
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({
@@ -68,8 +72,10 @@ export type SessionDecision = {
 };
 
 /**
- * Refresh a little before the access token expires, so a navigation cannot carry
- * a token that dies during the transition. Auth-js itself refreshes within 90 s.
+ * Refresh this long before the access token expires, so a navigation cannot carry
+ * a token that dies during the transition. It is the token's own `expires_at`
+ * that decides, not auth-js's own 90 s pre-refresh, which only governs when the
+ * library renews during a call it already makes.
  */
 export const SESSION_REFRESH_MARGIN_MS = 60_000;
 
