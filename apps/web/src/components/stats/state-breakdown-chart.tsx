@@ -69,6 +69,7 @@ export function StateBreakdownChart({ states }: StateBreakdownChartProps) {
           outerRadius={100}
           paddingAngle={2}
           dataKey="value"
+          isAnimationActive={false}
         >
           {data.map((entry, index) => (
             <Cell key={index} fill={entry.fill} />

@@ -578,7 +578,7 @@ export function EditQuizClient() {
       </DndContext>
 
       <div
-        className="fixed bottom-0 right-0 z-[5] border-t bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/60 transition-[left] duration-200 ease-linear"
+        className="fixed bottom-0 right-0 z-[5] border-t bg-background/95 backdrop-blur supports-backdrop-filter:bg-background/60 transition-[left] duration-[140ms]"
         style={{ left: isMobile ? 0 : `var(--sidebar-${sidebarOpen ? 'width' : 'width-icon'})` }}
       >
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3">

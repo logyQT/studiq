@@ -57,7 +57,7 @@ const COPY = {
   optionStudent: /^Uczniem/,
   optionEducator: /^Nauczycielem/,
   optionManager: /^Menedżerem/,
-  setupTitle: 'Witaj w StudiQ',
+  setupTitle: 'Przygotuj swoją przestrzeń.',
   setupOrgTitle: 'Skonfiguruj swoją organizację',
 } as const;
 
@@ -222,7 +222,7 @@ test('an educator registers, activates and lands on /setup with account_type edu
     await expectNeutralLandingRedirect(userPage);
 
     // Expected: the educator token carries account_type=educator, and the
-    // first-run chooser is what the login lands on.
+    // first-run action step is what the login lands on.
     expect(await tokenClaims(context)).toEqual({ email, accountType: 'educator' });
     await expect(userPage.locator('html')).toHaveAttribute('lang', 'pl');
     await expect(userPage.getByRole('heading', { level: 1, name: COPY.setupTitle })).toBeVisible();
@@ -279,7 +279,7 @@ test('a manager registers, activates and lands on /setup/org with account_type m
 
     // Adjacent regression: the manager is kept out of the educator dashboard.
     await userPage.goto('/edu');
-    await expect(userPage).toHaveURL(/\/setup\/org$/, { timeout: 20_000 });
+    await expect(userPage).toHaveURL(/\/setup$/, { timeout: 20_000 });
   } finally {
     await context.close();
   }

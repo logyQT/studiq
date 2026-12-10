@@ -133,13 +133,19 @@ describe('proxy — ?next= deep link (#458)', () => {
 });
 
 describe('proxy — the onboarding persona exceptions (ADR-0015 §7, §7.1)', () => {
-  // `/setup/org` (MANAGER) and `/setup` (EDUCATOR) are the only rules that still
-  // name an account type — the declared onboarding exceptions. Everything else
-  // is auth-only, and a denial lands on `/dashboard`, never on an area: which
-  // area is home is the active org's permissions, which the proxy cannot read.
-  it('bounces a manager from /setup to the landing page, not to /manage', async () => {
+  // `/setup` is auth-only since slice 4: an untyped account must reach it, so
+  // it names no persona. The legacy subroutes keep their declared exceptions
+  // until slice 8, and a denial lands on `/dashboard`, never on an area.
+  it('lets a manager open /setup', async () => {
     signedIn(AccountType.MANAGER);
     const { status, location } = await call('/setup');
+    expect(status).toBe(200);
+    expect(location).toBeNull();
+  });
+
+  it('still restricts /setup/join to an educator', async () => {
+    signedIn(AccountType.STUDENT);
+    const { status, location } = await call('/setup/join');
     expect(status).toBe(307);
     expect(location).toBe('http://localhost/dashboard');
   });

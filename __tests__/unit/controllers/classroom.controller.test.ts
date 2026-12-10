@@ -4,16 +4,11 @@ import { ClassroomService } from '@studiq/server/services/classroom.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 function createMockService() {
-  // Only `create` is exercised; the client factory only has to satisfy the
-  // constructor's type.
-  return Object.assign(
-    new ClassroomService(() => {
-      throw new Error('unused');
-    }),
-    {
-      create: vi.fn(),
-    },
-  );
+  // Only `create` is exercised; the constructor's dependency only has to
+  // satisfy the type.
+  return Object.assign(new ClassroomService({ createAndJoinForUser: vi.fn() }), {
+    create: vi.fn(),
+  });
 }
 
 let mockService: ReturnType<typeof createMockService>;

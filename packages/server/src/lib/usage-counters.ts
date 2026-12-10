@@ -1,4 +1,5 @@
 import type { RequestContext } from '@studiq/authz';
+import { ownScopedQuery } from '@studiq/server/lib/query-list';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
@@ -10,32 +11,23 @@ import type { Database } from '../types/database';
 type OwnedTable = 'flashcards' | 'flashcard_decks' | 'questions' | 'question_banks';
 
 /**
- * Content rows of the caller. Scoped to the active org when one is set, so personal content
- * never uses the capacity of an org plan (#233). A deleted question does not count.
+ * Content rows of the caller. Inside an org only that org's rows count, so personal content
+ * never uses the capacity of an org plan (#233); outside an org only the personal
+ * (`organization_id IS NULL`) rows count, so org content never uses the personal plan (#1710).
+ * A deleted question does not count.
  */
 export async function countOwned(
   supabase: SupabaseClient<Database>,
   ctx: RequestContext,
   table: OwnedTable,
 ): Promise<number> {
-  if (table === 'questions') {
-    // `id` and not `*`: `*` needs SELECT on the revoked `model_answer` column (#1173).
-    let questions = supabase
-      .from(table)
-      .select('id', { count: 'exact', head: true })
-      .eq('created_by', ctx.userId)
-      .neq('status', 'deleted');
-    if (ctx.activeOrgId) questions = questions.eq('organization_id', ctx.activeOrgId);
-    return (await questions).count ?? 0;
-  }
+  const query =
+    table === 'questions'
+      ? // `id` and not `*`: `*` needs SELECT on the revoked `model_answer` column (#1173).
+        supabase.from(table).select('id', { count: 'exact', head: true }).neq('status', 'deleted')
+      : supabase.from(table).select('*', { count: 'exact', head: true });
 
-  let query = supabase
-    .from(table)
-    .select('*', { count: 'exact', head: true })
-    .eq('created_by', ctx.userId);
-  if (ctx.activeOrgId) query = query.eq('organization_id', ctx.activeOrgId);
-
-  const { count } = await query;
+  const { count } = await ownScopedQuery(query, ctx);
   return count ?? 0;
 }
 
