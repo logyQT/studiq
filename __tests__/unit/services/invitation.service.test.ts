@@ -1055,6 +1055,30 @@ describe('InvitationService', () => {
       expect(result.success).toBe(true);
       expect(list.eq).toHaveBeenCalledWith('organization_id', 'org-a');
     });
+
+    it('sends each row the server deadline for its renewal', async () => {
+      mock.from.mockReturnValueOnce(qb({ organization_id: 'org-a' }));
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            id: 'inv-1',
+            email: 'ola@example.com',
+            target_org_role_id: 'role-1',
+            is_accepted: false,
+            // Sent 2026-10-24T00:00Z: the cooldown opens ten minutes later.
+            expires_at: '2026-10-31T00:00:00.000Z',
+            created_at: '2026-10-24T00:00:00.000Z',
+            org_roles: { name: 'Member' },
+          },
+        ]),
+      );
+
+      const result = await service.listInvitations({ ...managerCtx, activeOrgId: 'org-a' });
+
+      expect(result).toMatchObject({
+        data: [{ id: 'inv-1', renewableAt: '2026-10-24T00:10:00.000Z' }],
+      });
+    });
   });
 
   describe('getInvitationByToken', () => {

@@ -1482,6 +1482,16 @@
     "impact_quizzes": "To pytanie zniknie z {count, plural, one {# quizu} other {# quizów}} ({names}). Nie utworzysz zadań z {count, plural, one {tego quizu} other {tych quizów}} bez wcześniejszej edycji.",
     "impact_assignments": "Opublikowane zadania zachowają swoją kopię."
   },
+  "InvitationRenewal": {
+    "cooldown": "Wysłane przed chwilą. Można ponowić o {time}.",
+    "action": "Odnów",
+    "selected": "Odnów zaznaczone ({count})",
+    "select": "Zaznacz zaproszenie dla {email}",
+    "expires_on": "Wygasa {date}",
+    "done": "{count, plural, one {Zaproszenie odnowione i wysłane ponownie} few {# zaproszenia odnowione i wysłane ponownie} other {Odnowione i wysłane ponownie zaproszenia: #}}",
+    "skipped": "{count, plural, one {Nie odnowiono # zaproszenia.} other {Nie odnowiono zaproszeń: #.}} Powód: wysyłka mniej niż 10 minut temu albo zaproszenia nie da się już przyjąć.",
+    "failed": "Nie udało się odnowić. Zaproszenie wysłano mniej niż 10 minut temu albo nie da się go już przyjąć."
+  },
   "ReviewForecast": {
     "title": "Nadchodzące",
     "range": "Następne {days} dni",

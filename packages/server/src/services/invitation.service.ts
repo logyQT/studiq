@@ -19,10 +19,24 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 import type { ZodIssue } from 'zod';
 import {
+  invitationExpiryFrom,
+  invitationRenewableAt,
+  invitationRenewalCutoff,
+} from '@studiq/server/lib/invitation-renewal';
+import {
   type Notifier,
   noopNotifier,
   notificationService,
 } from '@studiq/server/services/notification.service';
+
+function expiryFromNow(): Date {
+  return invitationExpiryFrom(new Date());
+}
+
+export interface RenewInvitationsResult {
+  renewed: Array<{ id: string; expiresAt: string }>;
+  skipped: Array<{ id: string; reason: 'NOT_FOUND' | 'FORBIDDEN' | 'CONFLICT' }>;
+}
 
 /** The one place the copyable registration link is built, so link and code cannot drift. */
 function buildInviteLink(baseUrl: string, token: string): string {
@@ -115,13 +129,13 @@ export class InvitationService {
   ) {}
 
   /**
-   * Best-effort e-mail delivery of freshly created invitations (#604). It never
+   * Best-effort e-mail delivery of new and renewed invitations (#604). It never
    * throws and never touches the rows or the links the caller already holds, so a
    * missing mailer, a bad config, the rate limit or a provider outage all degrade
    * to the #313 copy-link fallback. One audit log line per message, no address.
    *
-   * Idempotency: this runs once, right after the INSERT, and nothing retries it,
-   * so a row is mailed at most once.
+   * Idempotency: this runs once after the INSERT or the renewal that asked for it,
+   * and nothing retries it.
    */
   private async sendInvitationMails(
     ctx: RequestContext,
@@ -450,7 +464,9 @@ export class InvitationService {
    * re-checks `group.invite` on its group, because that — not an org-role
    * grant — is what authorizes a class invite (ADR-0015 §4.3, D7).
    */
-  private async isInviteAuthorized(invite: LoadedInvite): Promise<boolean> {
+  private async isInviteAuthorized(
+    invite: Pick<LoadedInvite, 'inviterId' | 'groupId' | 'targetOrgRoleId'>,
+  ): Promise<boolean> {
     if (!invite.inviterId) return false;
 
     const authority = invite.groupId
@@ -526,8 +542,7 @@ export class InvitationService {
       ]);
     }
 
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7);
+    const expiresAt = expiryFromNow();
 
     // The link is the only delivery path for an invitation (#313, e-mail is
     // #604), so a missing public origin must fail before the row is written —
@@ -692,8 +707,7 @@ export class InvitationService {
     const authority = await this.assertCanAssignRoles(ctx, roleIds);
     if (!authority.success) return authority;
 
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 7);
+    const expiresAt = expiryFromNow();
 
     // One statement = one transaction: per-row RLS still applies, so a denied
     // role fails the whole insert and leaves zero rows behind.
@@ -930,6 +944,8 @@ export class InvitationService {
         orgRoleName: string;
         isAccepted: boolean | null;
         expiresAt: string;
+        /** The first instant at which the server accepts a renewal of this row. */
+        renewableAt: string;
         createdAt: string;
       }>
     >
@@ -968,6 +984,7 @@ export class InvitationService {
           orgRoleName: inv.org_roles.name,
           isAccepted: inv.is_accepted,
           expiresAt: inv.expires_at,
+          renewableAt: invitationRenewableAt(inv.expires_at).toISOString(),
           createdAt: inv.created_at,
         };
       }),
@@ -1088,6 +1105,82 @@ export class InvitationService {
     if (error) return toDbFailure(error);
 
     return success(undefined);
+  }
+
+  /**
+   * Gives pending invitations a new expiry and mails them again (#1322). The token
+   * stays, so a link that was already shared works again. A foreign id and an
+   * unknown id are the same NOT_FOUND, as in `loadPendingInvitation`.
+   *
+   * The expiry also records the last send: an expiry that is nearly a full TTL
+   * away means that the message left within the cooldown.
+   */
+  async renewInvitations(
+    ctx: RequestContext,
+    ids: string[],
+    locale?: MailLocale,
+  ): Promise<ServiceResult<RenewInvitationsResult>> {
+    if (!ctx.activeOrgId || !ctx.orgRoleId) return failure('FORBIDDEN');
+    const orgId = ctx.activeOrgId;
+    const baseUrl = process.env.NEXT_PUBLIC_SITE_URL;
+    if (!baseUrl) return failure('INTERNAL_SERVER');
+
+    const supabase = await this.clientFactory();
+    const { data, error } = await supabase
+      .from('invitations')
+      .select('id, email, token, is_accepted, inviter_id, group_id, target_org_role_id')
+      .eq('organization_id', orgId)
+      .in('id', ids);
+    if (error) return toDbFailure(error);
+    const rows = new Map(dbRows(data).map((row) => [row.id, row]));
+
+    // One instant for the new expiry and the write's cutoff: a row sent at this
+    // moment is above the cutoff, so the cooldown refuses it (#1322).
+    const now = new Date();
+    const expiresAt = invitationExpiryFrom(now);
+    const sentBefore = invitationRenewalCutoff(now);
+    const result: RenewInvitationsResult = { renewed: [], skipped: [] };
+    const jobs: InviteMailJob[] = [];
+
+    for (const id of new Set(ids)) {
+      const row = rows.get(id);
+      if (!row) {
+        result.skipped.push({ id, reason: 'NOT_FOUND' });
+        continue;
+      }
+      // An invitation whose inviter lost the authority stays dead at accept time.
+      const authorized =
+        !row.is_accepted &&
+        (await this.isInviteAuthorized({
+          inviterId: row.inviter_id,
+          groupId: row.group_id,
+          targetOrgRoleId: row.target_org_role_id,
+        }));
+      if (!authorized) {
+        result.skipped.push({ id, reason: 'FORBIDDEN' });
+        continue;
+      }
+      // The condition is part of the write, so two requests cannot both renew.
+      const updated = await supabase
+        .from('invitations')
+        .update({ expires_at: expiresAt.toISOString() })
+        .eq('id', id)
+        .eq('organization_id', orgId)
+        .eq('is_accepted', false)
+        .lt('expires_at', sentBefore.toISOString())
+        .select('id');
+      if (updated.error) return toDbFailure(updated.error);
+      if (dbRows(updated.data).length === 0) {
+        result.skipped.push({ id, reason: 'CONFLICT' });
+        continue;
+      }
+      result.renewed.push({ id, expiresAt: expiresAt.toISOString() });
+      jobs.push({ invitationId: id, email: row.email, token: row.token, locale });
+    }
+
+    await this.sendInvitationMails(ctx, orgId, baseUrl, expiresAt, jobs);
+
+    return success(result);
   }
 }
 export const invitationService = wrapService(
