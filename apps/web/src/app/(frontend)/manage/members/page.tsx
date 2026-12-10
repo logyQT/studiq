@@ -39,9 +39,11 @@ import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
+import { usePermission } from '@/hooks/use-permission';
 import { apiDelete, apiGet, apiPut } from '@/lib/api';
-import { isArrayOf } from '@/lib/unknown-value';
 import { formatDate } from '@/lib/datetime';
+import { resolveMemberActions } from '@/lib/member-actions';
+import { loadMembersDirectory } from '@/lib/members-directory';
 import { SrLabel } from '@/components/shared/sr-label';
 import { MemberExportButton } from '@/components/manage/member-export-button';
 import { EmptyState, ErrorState, NoResultsState } from '@/components/shared/empty-state';
@@ -88,9 +90,11 @@ export default function MembersPage() {
   const t = useTranslations('ManageMembersPage');
   const locale = useLocale();
   const { user } = useAuth();
+  const permission = usePermission();
   const [members, setMembers] = useState<Member[]>([]);
   const [orgGroups, setOrgGroups] = useState<OrgGroup[]>([]);
   const [roles, setRoles] = useState<OrgRole[]>([]);
+  const [groupsReadable, setGroupsReadable] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [search, setSearch] = useState('');
@@ -106,16 +110,18 @@ export default function MembersPage() {
     setLoading(true);
     setLoadError(false);
     try {
-      const [memberRows, groupRows, roleRows] = await Promise.all([
-        apiGet<unknown>('/api/v1/organization/members'),
-        apiGet<unknown>('/api/v1/organization/groups'),
-        apiGet<unknown>('/api/v1/organization/roles'),
-      ]);
-      setMembers(isArrayOf<Member>(memberRows) ? memberRows : []);
-      setOrgGroups(isArrayOf<OrgGroup>(groupRows) ? groupRows : []);
-      setRoles(isArrayOf<OrgRole>(roleRows) ? roleRows : []);
+      const directory = await loadMembersDirectory<Member, OrgGroup, OrgRole>(apiGet<unknown>);
+      setMembers(directory.members);
+      setOrgGroups(directory.groups);
+      setRoles(directory.roles);
+      setGroupsReadable(directory.groupsReadable);
     } catch {
-      // A failed list is an error with a retry, never "no members".
+      // A failed read is an error with a retry, never the previous org's roster
+      // and never "no members".
+      setMembers([]);
+      setOrgGroups([]);
+      setRoles([]);
+      setGroupsReadable(false);
       setLoadError(true);
     } finally {
       setLoading(false);
@@ -139,6 +145,12 @@ export default function MembersPage() {
     visibleCount: filtered.length,
     query: search,
     activeFilters: filterRole !== 'all' ? 1 : 0,
+  });
+
+  const memberActions = resolveMemberActions({
+    canManageMembers: permission('org.member.manage'),
+    canManageGroupMembers: permission('group.member.manage'),
+    groupsReadable,
   });
 
   function openManageDialog(member: Member) {
@@ -289,7 +301,7 @@ export default function MembersPage() {
             <TableRow>
               <TableHead>{t('col_member')}</TableHead>
               <TableHead>{t('col_role')}</TableHead>
-              <TableHead>{t('col_groups')}</TableHead>
+              {groupsReadable && <TableHead>{t('col_groups')}</TableHead>}
               <TableHead>{t('col_joined')}</TableHead>
               <TableHead className="text-right">{t('col_actions')}</TableHead>
             </TableRow>
@@ -311,19 +323,21 @@ export default function MembersPage() {
                     {roles.find((r) => r.name === m.orgRoleName)?.displayName ?? m.orgRoleName}
                   </span>
                 </TableCell>
-                <TableCell>
-                  <div className="flex flex-wrap gap-1">
-                    {m.groups.length > 0 ? (
-                      m.groups.map((g) => (
-                        <Badge key={g.id} variant="outline" className="text-xs">
-                          {g.name}
-                        </Badge>
-                      ))
-                    ) : (
-                      <span className="text-xs text-muted-foreground">—</span>
-                    )}
-                  </div>
-                </TableCell>
+                {groupsReadable && (
+                  <TableCell>
+                    <div className="flex flex-wrap gap-1">
+                      {m.groups.length > 0 ? (
+                        m.groups.map((g) => (
+                          <Badge key={g.id} variant="outline" className="text-xs">
+                            {g.name}
+                          </Badge>
+                        ))
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
+                    </div>
+                  </TableCell>
+                )}
                 <TableCell className="text-sm text-muted-foreground">
                   {formatDate(m.created_at, locale)}
                 </TableCell>
@@ -332,32 +346,38 @@ export default function MembersPage() {
                     <span className="text-xs text-muted-foreground">{t('self_label')}</span>
                   ) : (
                     <div className="flex justify-end gap-2">
-                      <Button variant="ghost" size="sm" onClick={() => openManageDialog(m)}>
-                        {t('manage_groups')}
-                      </Button>
-                      <Select
-                        value={m.orgRoleId}
-                        onValueChange={(orgRoleId) => {
-                          if (orgRoleId === m.orgRoleId) return;
-                          setChangingRole({ id: m.id, orgRoleId });
-                        }}
-                      >
-                        <SelectTrigger className="w-36 h-8">
-                          <Shield className="mr-1 h-3 w-3" />
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {roles.map((r) => (
-                            <SelectItem key={r.id} value={r.id}>
-                              {r.displayName ?? r.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <Button variant="ghost" size="icon" onClick={() => setRemoveId(m.id)}>
-                        <UserMinus className="h-4 w-4 text-destructive" />
-                        <SrLabel k="remove_member" values={{ name: m.full_name || m.email }} />
-                      </Button>
+                      {memberActions.canManageGroups && (
+                        <Button variant="ghost" size="sm" onClick={() => openManageDialog(m)}>
+                          {t('manage_groups')}
+                        </Button>
+                      )}
+                      {memberActions.canChangeRole && (
+                        <Select
+                          value={m.orgRoleId}
+                          onValueChange={(orgRoleId) => {
+                            if (orgRoleId === m.orgRoleId) return;
+                            setChangingRole({ id: m.id, orgRoleId });
+                          }}
+                        >
+                          <SelectTrigger className="w-36 h-8">
+                            <Shield className="mr-1 h-3 w-3" />
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {roles.map((r) => (
+                              <SelectItem key={r.id} value={r.id}>
+                                {r.displayName ?? r.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
+                      {memberActions.canRemove && (
+                        <Button variant="ghost" size="icon" onClick={() => setRemoveId(m.id)}>
+                          <UserMinus className="h-4 w-4 text-destructive" />
+                          <SrLabel k="remove_member" values={{ name: m.full_name || m.email }} />
+                        </Button>
+                      )}
                     </div>
                   )}
                 </TableCell>
@@ -365,7 +385,7 @@ export default function MembersPage() {
             ))}
             {filtered.length === 0 && (
               <TableRow>
-                <TableCell colSpan={5} className="p-0">
+                <TableCell colSpan={groupsReadable ? 5 : 4} className="p-0">
                   {loadError ? (
                     <ErrorState compact onRetry={load} />
                   ) : emptyView.kind === 'no-results' ? (
