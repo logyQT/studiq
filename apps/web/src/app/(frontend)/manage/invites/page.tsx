@@ -35,10 +35,8 @@ import { Copy, Mail, Plus, X } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
-import {
-  isInvitationCoolingDown,
-  RenewInvitationButton,
-} from '@/components/manage/renew-invitation-button';
+import { RenewInvitationButton } from '@/components/manage/renew-invitation-button';
+import { useRenewalClock } from '@/hooks/use-renewal-clock';
 import { useRenewInvitations } from '@/hooks/use-renew-invitations';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
@@ -93,6 +91,8 @@ interface Invitation {
   orgRoleName: string;
   isAccepted: boolean;
   expiresAt: string;
+  /** The first instant at which the server accepts a renewal, computed there. */
+  renewableAt: string;
   createdAt: string;
 }
 
@@ -110,6 +110,10 @@ export default function InvitationsPage() {
   const [showAccepted, setShowAccepted] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  // The server sends each row's deadline, so cooling is an absolute comparison and
+  // the page re-renders when the nearest one passes (#1322).
+  const now = useRenewalClock(invitations.map((inv) => inv.renewableAt));
+  const isCoolingDown = (inv: Invitation) => new Date(inv.renewableAt).getTime() > now;
 
   const loadRoles = useCallback(() => {
     void apiGet<unknown>('/api/v1/organization/roles')
@@ -246,7 +250,7 @@ export default function InvitationsPage() {
   );
   const renewal = useRenewInvitations(
     filteredInvitations
-      .filter((inv) => !inv.isAccepted && !isInvitationCoolingDown(inv.expiresAt))
+      .filter((inv) => !inv.isAccepted && !isCoolingDown(inv))
       .map((inv) => inv.id),
     fetchInvitations,
   );
@@ -485,7 +489,7 @@ export default function InvitationsPage() {
                           <input
                             type="checkbox"
                             className="rounded"
-                            disabled={isInvitationCoolingDown(inv.expiresAt)}
+                            disabled={isCoolingDown(inv)}
                             aria-label={tRenew('select', { email: inv.email })}
                             checked={renewal.selected.includes(inv.id)}
                             onChange={() => renewal.toggle(inv.id)}
@@ -531,7 +535,8 @@ export default function InvitationsPage() {
                       <TableCell className="text-right">
                         {!inv.isAccepted && (
                           <RenewInvitationButton
-                            expiresAt={inv.expiresAt}
+                            renewableAt={inv.renewableAt}
+                            coolingDown={isCoolingDown(inv)}
                             busy={renewal.renewing}
                             onRenew={() => renewal.renewOne(inv.id)}
                           />

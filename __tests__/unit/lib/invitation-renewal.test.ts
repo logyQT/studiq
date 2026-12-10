@@ -2,6 +2,7 @@ import {
   INVITATION_RENEW_COOLDOWN_MINUTES,
   invitationExpiryFrom,
   invitationRenewableAt,
+  invitationRenewalCutoff,
 } from '@studiq/server/lib/invitation-renewal';
 import { describe, expect, it } from 'vitest';
 
@@ -22,6 +23,13 @@ describe('invitation renewal window (#1322)', () => {
   it('reads a string and a date alike', () => {
     const expiry = invitationExpiryFrom(sentAt);
     expect(invitationRenewableAt(expiry.toISOString())).toEqual(invitationRenewableAt(expiry));
+  });
+
+  // The write in the service narrows the rows with the cutoff, and the list sends
+  // the deadline to the browser. Both are one rule only while this holds.
+  it('places the write cutoff exactly at the instant the deadline arrives', () => {
+    const cutoff = invitationRenewalCutoff(sentAt);
+    expect(invitationRenewableAt(cutoff).getTime()).toBe(sentAt.getTime());
   });
 
   it('is the same instant in every time zone, across a DST change', () => {

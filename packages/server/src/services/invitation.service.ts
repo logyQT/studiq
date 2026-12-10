@@ -18,8 +18,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 import type { ZodIssue } from 'zod';
 import {
-  INVITATION_RENEW_COOLDOWN_MINUTES,
   invitationExpiryFrom,
+  invitationRenewableAt,
+  invitationRenewalCutoff,
 } from '@studiq/server/lib/invitation-renewal';
 import {
   type Notifier,
@@ -839,6 +840,8 @@ export class InvitationService {
         orgRoleName: string;
         isAccepted: boolean | null;
         expiresAt: string;
+        /** The first instant at which the server accepts a renewal of this row. */
+        renewableAt: string;
         createdAt: string;
       }>
     >
@@ -877,6 +880,9 @@ export class InvitationService {
           orgRoleName: inv.org_roles.name,
           isAccepted: inv.is_accepted,
           expiresAt: inv.expires_at,
+          // The renewal cooldown is the server's expression, sent as an instant: a
+          // browser in any zone compares it directly instead of rebuilding it (#1322).
+          renewableAt: invitationRenewableAt(inv.expires_at).toISOString(),
           createdAt: inv.created_at,
         };
       }),
@@ -997,9 +1003,9 @@ export class InvitationService {
     const rows = new Map(dbRows(data).map((row) => [row.id, row]));
 
     const expiresAt = expiryFromNow();
-    // A row is renewable when its own cooldown (`invitationRenewableAt`) has passed: the stored
-    // expiry is then below the expiry that a send right now minus the cooldown would carry.
-    const sentBefore = new Date(expiresAt.getTime() - INVITATION_RENEW_COOLDOWN_MINUTES * 60_000);
+    // An invitation is renewable once `invitationRenewableAt` has passed: the write
+    // accepts the row when its stored expiry is below the same instant's inverse.
+    const sentBefore = invitationRenewalCutoff(expiresAt);
     const result: RenewInvitationsResult = { renewed: [], skipped: [] };
     const jobs: InviteMailJob[] = [];
 

@@ -22,3 +22,14 @@ export function invitationRenewableAt(expiresAt: Date | string): Date {
   const sentAt = new Date(expiresAt).getTime() - INVITATION_TTL_DAYS * DAY_MS;
   return new Date(sentAt + INVITATION_RENEW_COOLDOWN_MINUTES * 60_000);
 }
+
+/**
+ * The stored expiry below which a renewal at `now` is accepted: the inverse of
+ * `invitationRenewableAt`, so the write's condition and the deadline the list
+ * sends to the browser are the same rule (#1322).
+ */
+export function invitationRenewalCutoff(now: Date): Date {
+  return new Date(
+    now.getTime() + INVITATION_TTL_DAYS * DAY_MS - INVITATION_RENEW_COOLDOWN_MINUTES * 60_000,
+  );
+}

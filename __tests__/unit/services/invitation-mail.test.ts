@@ -1,4 +1,5 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
+import { invitationRenewalCutoff } from '@studiq/server/lib/invitation-renewal';
 import { error as logError, log, warn } from '@studiq/server/lib/log';
 import type { Mailer } from '@studiq/server/lib/mailer/mailer';
 import {
@@ -297,11 +298,12 @@ const expiresAtOf = (send: Mock<Mailer['sendInvitation']>) =>
 function renewalSetup(rows: ReturnType<typeof pendingRow>[], renewable: string[][]) {
   vi.clearAllMocks();
   vi.stubEnv('NEXT_PUBLIC_SITE_URL', SITE);
+  const read = qb(rows);
   const writes = renewable.map((ids) => {
     const write = qb(ids.map((id) => ({ id })));
     return Object.assign(write, { update: vi.fn(() => write), lt: vi.fn(() => write) });
   });
-  const from = vi.fn().mockReturnValueOnce(qb(rows));
+  const from = vi.fn().mockReturnValueOnce(read);
   for (const write of writes) from.mockReturnValueOnce(write);
   const admin = {
     rpc: vi.fn().mockResolvedValue({ data: true, error: null }),
@@ -314,16 +316,28 @@ function renewalSetup(rows: ReturnType<typeof pendingRow>[], renewable: string[]
     () => ({ sendInvitation }),
   );
   const ctx = { ...ctxFor('org-renew'), orgRoleId: 'role-admin' };
-  return { service, ctx, writes, sendInvitation, admin };
+  return { service, ctx, read, writes, sendInvitation, admin, from };
 }
 
 describe('InvitationService.renewInvitations (#1322)', () => {
   it('extends only the expiry and mails the link of the same token', async () => {
-    const { service, ctx, writes, sendInvitation } = renewalSetup([pendingRow('a')], [['a']]);
+    const { service, ctx, read, writes, sendInvitation } = renewalSetup([pendingRow('a')], [['a']]);
 
     const result = await service.renewInvitations(ctx, ['a'], 'en');
 
+    // The row is read from this organisation only, and only for the ids asked for.
+    expect(read.eq.mock.calls).toEqual([['organization_id', 'org-renew']]);
+    expect(read.in.mock.calls).toEqual([['id', ['a']]]);
     expect(writes[0]!.update.mock.calls).toEqual([[{ expires_at: expiresAtOf(sendInvitation) }]]);
+    // The cooldown is part of the write, on the same instant the list reports.
+    expect(writes[0]!.eq.mock.calls).toEqual([
+      ['id', 'a'],
+      ['organization_id', 'org-renew'],
+      ['is_accepted', false],
+    ]);
+    expect(writes[0]!.lt.mock.calls).toEqual([
+      ['expires_at', invitationRenewalCutoff(new Date(expiresAtOf(sendInvitation))).toISOString()],
+    ]);
     const mail = firstCall(sendInvitation)[0];
     expect(mail.joinUrl).toBe(`${SITE}/join?token=${TOKEN}`);
     const days = (mail.expiresAt.getTime() - Date.now()) / 86_400_000;
@@ -335,13 +349,14 @@ describe('InvitationService.renewInvitations (#1322)', () => {
   });
 
   it('splits a batch into renewed and skipped rows with their reasons', async () => {
-    const { service, ctx, sendInvitation } = renewalSetup(
+    const { service, ctx, read, sendInvitation } = renewalSetup(
       [pendingRow('fresh'), pendingRow('used', true), pendingRow('old')],
       [[], ['old']],
     );
 
     const result = await service.renewInvitations(ctx, ['fresh', 'used', 'foreign', 'old']);
 
+    expect(read.in.mock.calls).toEqual([['id', ['fresh', 'used', 'foreign', 'old']]]);
     expect(result).toMatchObject({
       success: true,
       data: {
@@ -372,5 +387,27 @@ describe('InvitationService.renewInvitations (#1322)', () => {
     const result = await service.renewInvitations(ctx, ['a']);
 
     expect(result).toMatchObject({ data: { renewed: [{ id: 'a' }], skipped: [] } });
+  });
+
+  it.each([
+    ['no active organisation', { activeOrgId: null }],
+    ['no organisation role', { orgRoleId: null }],
+  ])('refuses a caller with %s before reading a row', async (_label, override) => {
+    const { service, ctx, from } = renewalSetup([pendingRow('a')], []);
+
+    const result = await service.renewInvitations({ ...ctx, ...override }, ['a']);
+
+    expect(result).toEqual({ success: false, error: 'FORBIDDEN' });
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it('refuses to renew without a site URL, before reading a row', async () => {
+    const { service, ctx, from } = renewalSetup([pendingRow('a')], []);
+    vi.stubEnv('NEXT_PUBLIC_SITE_URL', '');
+
+    const result = await service.renewInvitations(ctx, ['a']);
+
+    expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+    expect(from).not.toHaveBeenCalled();
   });
 });
