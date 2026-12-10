@@ -727,7 +727,7 @@ Use the right client for the context — there is **no browser-side Supabase cli
 
 Next.js 16 uses `proxy.ts` — **do NOT rename it to `middleware.ts`**:
 
-- `apps/web/src/proxy.ts` — main app: for non-API paths it refreshes the Supabase session, then applies `routeRules`. Every `/api/*` request returns early — before the session refresh and before any rule is evaluated — so `withAuth()` in the route file is the authoritative (and only) API authentication gate.
+- `apps/web/src/proxy.ts` — main app: for non-API paths it reads the session, then applies `routeRules`. A document load, a server action and a token at or near expiry take the authoritative `updateSession` refresh (`supabase.auth.getUser()`, one Supabase round trip); an RSC or prefetch request is decided from the session cookie alone (`decideSession`), so a navigation does not pay that round trip (#1890). Every `/api/*` request returns early — before the session read and before any rule is evaluated — so `withAuth()` in the route file is the authoritative (and only) API authentication gate.
 - `apps/admin` has **no `proxy.ts`** and no app-level auth, and it is **not deployed**. Its API routes are not `withAuth`-protected. Do not expose it; deployment is blocked until the ADR-0009 blockers clear. See `docs/decisions/0009-admin-is-internal-not-deployed.md`.
 
 Rules live in `packages/server/src/config/routes.config.ts` (`routeRules`) — evaluated in order, for UI paths only: the proxy returns for `/api/*` before `routeRules` is consulted, so an API rule could never run and none is declared.
