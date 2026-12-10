@@ -1,3 +1,4 @@
+import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import * as supabaseModule from '@studiq/server/lib/supabase/server';
 import type { Database } from '@studiq/server/types/database';
@@ -51,6 +52,41 @@ function mockActivation(user: { id: string; user_metadata: Record<string, unknow
     });
     return Promise.resolve(client);
   });
+}
+
+/**
+ * The app's own session client over an in-memory cookie jar, the stand-in for
+ * `next/headers` cookies. Two clients over one jar are two consecutive requests:
+ * whatever the first wrote, the second reads.
+ */
+function cookieClient(jar: Map<string, string>) {
+  return createServerClient<Database>(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll: () => [...jar].map(([name, value]) => ({ name, value })),
+        setAll: (cookies) => {
+          for (const { name, value } of cookies) jar.set(name, value);
+        },
+      },
+    },
+  );
+}
+
+/** The persona a session token carries, as `withAuth` and the proxy read it. */
+function tokenAccountType(accessToken: string): string | null {
+  const payload = accessToken.split('.')[1];
+  if (!payload) throw new Error('session access token has no payload');
+
+  const claims: unknown = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  if (typeof claims !== 'object' || claims === null) return null;
+
+  const appMetadata = (claims as { app_metadata?: unknown }).app_metadata;
+  if (typeof appMetadata !== 'object' || appMetadata === null) return null;
+
+  const accountType = (appMetadata as { account_type?: unknown }).account_type;
+  return typeof accountType === 'string' ? accountType : null;
 }
 
 async function profileByEmail(email: string): Promise<{ id: string } | null> {
@@ -213,6 +249,65 @@ describe(`Invite-link registration`, () => {
     expect(orgsRes.status).toBe(200);
     const joined = orgsBody.data.orgs.find((org) => org.id === orgId);
     expect(joined?.orgRoleName).toBe('member');
+  });
+
+  // ADR-0016 §4.3 / #1877: the accept types the row and the app metadata after
+  // `verifyOtp` minted the token, so the callback must refresh before it
+  // redirects. The next request's cookies are what the proxy gate reads.
+  it('leaves a cookie whose claim carries the invitation type', async () => {
+    const email = uniqueEmail('claim');
+    const token = await invite(email);
+
+    const registerRes = await register({
+      name: 'Invitee Claim',
+      email,
+      password: 'TestPass123',
+      inviteToken: token,
+    });
+    expect(registerRes.status).toBe(202);
+
+    const profile = await profileByEmail(email);
+    expect(profile).toBeTruthy();
+
+    // Prove the address as the confirmation link does, then take the session the
+    // browser holds at activation. `verifyOtp` is the only mocked call: the
+    // mailbox round-trip is what the QA suite covers.
+    const supabase = createServiceClient();
+    const { error: confirmError } = await supabase.auth.admin.updateUserById(profile!.id, {
+      email_confirm: true,
+    });
+    if (confirmError) throw new Error(`confirm failed: ${confirmError.message}`);
+    const { data: authUser } = await supabase.auth.admin.getUserById(profile!.id);
+
+    const jar = new Map<string, string>();
+    const activationClient = cookieClient(jar);
+    const { error: signInError } = await activationClient.auth.signInWithPassword({
+      email,
+      password: 'TestPass123',
+    });
+    expect(signInError).toBeNull();
+
+    // The pre-activation token carries no persona: that stale claim is what sent
+    // the invitee to `/setup` instead of `/app`.
+    const { data: beforeSession } = await activationClient.auth.getSession();
+    expect(tokenAccountType(beforeSession.session!.access_token)).toBeNull();
+
+    Object.assign(activationClient.auth, {
+      verifyOtp: () =>
+        Promise.resolve({ data: { user: authUser.user, session: null }, error: null }),
+    });
+    vi.mocked(supabaseModule.createClient).mockResolvedValue(activationClient);
+
+    const callbackRes = await callbackGet(
+      createNextRequest(
+        'http://localhost/api/v1/auth/callback?token_hash=fake&type=signup&next=/login',
+      ),
+    );
+    expect(callbackRes.status).toBe(307);
+
+    const nextRequest = cookieClient(jar);
+    const { data: nextSession } = await nextRequest.auth.getSession();
+    expect(tokenAccountType(nextSession.session!.access_token)).toBe('student');
   });
 
   it('rejects a token issued to a different address and creates no account', async () => {

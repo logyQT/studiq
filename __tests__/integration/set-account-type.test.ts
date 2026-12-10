@@ -579,7 +579,9 @@ describe('POST /api/v1/organization/invites/accept', () => {
 
   // ADR-0016 §4.2: the accept surface is session-only, so an account with no
   // claim can join. A claim check put back on this path turns the test red.
-  it('lets an untyped account accept a live invitation', async () => {
+  // §4.5 (#1877): the invitation row types the caller in the same write, and a
+  // forged `user_metadata.account_type` stays ignored.
+  it('lets an untyped account accept a live invitation and types it from the row', async () => {
     const inviter = await createTypedUser('inviter', 'manager');
     const organization = await seedOrganization(`set-type-invite-${suiteId}`);
     const organizationId = organization.org.id;
@@ -590,7 +592,17 @@ describe('POST /api/v1/organization/invites/accept', () => {
       orgRoleId: organization.adminRoleId,
     });
 
-    const invitee = await createUntypedUser('invitee');
+    // The invitee declares `manager` in user metadata, as a forged client would.
+    const email = `set-type-forged-${suiteId}-${Date.now()}@example.com`;
+    const { data: created, error: createdError } = await service.auth.admin.createUser({
+      email,
+      password: PASSWORD,
+      email_confirm: true,
+      user_metadata: { name: 'Forged Invitee', account_type: 'manager' },
+    });
+    if (createdError) throw new Error(`createUser failed: ${createdError.message}`);
+    const invitee = { id: created.user.id, email, password: PASSWORD };
+    createdUserIds.push(invitee.id);
 
     mockUser({ id: inviter.id, role: 'manager' });
     const inviteResponse = await invitePost(
@@ -635,6 +647,13 @@ describe('POST /api/v1/organization/invites/accept', () => {
       .eq('user_id', invitee.id)
       .maybeSingle();
     expect(membership?.org_role_id).toBe(organization.memberRoleId);
+
+    // The member role invites a student; the forged metadata changed nothing.
+    expect(await values(invitee.id)).toEqual({
+      accountType: 'student',
+      plan: 'free',
+      claim: 'student',
+    });
   });
 });
 

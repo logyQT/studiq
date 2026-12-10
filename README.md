@@ -8,7 +8,7 @@ Quiz, flashcard and course-management platform for students, teachers and univer
 
 - Role-based auth for students, educators and managers
 - Quizzes with attempt tracking and review
-- SM-2 spaced-repetition flashcards, with AI generation from PDFs
+- SM-2 spaced-repetition flashcards, with AI generation from your text
 - Student and teacher dashboards: due cards, per-deck and per-topic stats
 - University, membership and invitation management
 - Polish and English UI via next-intl

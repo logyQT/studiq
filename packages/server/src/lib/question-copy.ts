@@ -15,3 +15,30 @@ export function copiedContent(label: string, content: string): string {
   const room = QUESTION_CONTENT_MAX_LENGTH - label.length - 1;
   return `${label} ${content.slice(0, Math.max(0, room))}`;
 }
+
+/** The options of a copy: the same text and order, `is_correct` from the key that was read. */
+export function copiedOptions(
+  options: ReadonlyArray<{
+    id: string;
+    content: string;
+    order_index: number;
+    match_group: string | null;
+    match_side: string | null;
+  }>,
+  correctOptionIds: Iterable<string>,
+): Array<{
+  content: string;
+  is_correct: boolean;
+  order_index: number;
+  match_group: string | null;
+  match_side: string | null;
+}> {
+  const correct = new Set(correctOptionIds);
+  return options.map((option) => ({
+    content: option.content,
+    is_correct: correct.has(option.id),
+    order_index: option.order_index,
+    match_group: option.match_group,
+    match_side: option.match_side,
+  }));
+}

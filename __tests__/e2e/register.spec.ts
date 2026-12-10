@@ -10,7 +10,6 @@ const submitButton = t('RegisterPage.register_button');
 const successHeading = t('RegisterPage.success_header');
 const successDesc = t('RegisterPage.success_description');
 const activationHint = t('RegisterPage.activation_instructions');
-const accountTypeStudent = t('RegisterPage.account_type_student');
 
 const errNameRequired = t('Errors.ERROR_NAME_REQUIRED');
 const errEmailRequired = t('Errors.ERROR_EMAIL_REQUIRED');
@@ -40,9 +39,10 @@ test.describe('Registration Flow', () => {
     await expect(nameInput).toHaveValue('Jan Kowalski');
     await page.getByLabel(emailLabel).fill(uniqueEmail);
     await page.getByLabel(passwordLabel).fill('StrongPassword1');
-    // Account type is required (the combobox stays `[invalid]` otherwise).
-    await page.getByRole('combobox').click();
-    await page.getByRole('option', { name: accountTypeStudent }).click();
+
+    // ADR-0016 §4.5: sign-up asks for name, e-mail and password only, so no
+    // persona control exists on this page any more.
+    await expect(page.getByRole('combobox')).toHaveCount(0);
 
     await page.getByRole('button', { name: submitButton }).click();
 
@@ -71,8 +71,6 @@ test.describe('Registration Flow', () => {
       await expect(nameInput).toHaveValue(name);
       await page.getByLabel(emailLabel).fill(`${tag}_${Date.now()}@example.com`);
       await page.getByLabel(passwordLabel).fill('StrongPassword1');
-      await page.getByRole('combobox').click();
-      await page.getByRole('option', { name: accountTypeStudent }).click();
 
       await page.getByRole('button', { name: submitButton }).click();
 
@@ -93,8 +91,6 @@ test.describe('Registration Flow', () => {
     await expect(nameInput).toHaveValue('Jan Testowy');
     await page.getByLabel(emailLabel).fill('student1@dev.local');
     await page.getByLabel(passwordLabel).fill('Passw0rd123!');
-    await page.getByRole('combobox').click();
-    await page.getByRole('option', { name: accountTypeStudent }).click();
 
     await page.getByRole('button', { name: submitButton }).click();
 
