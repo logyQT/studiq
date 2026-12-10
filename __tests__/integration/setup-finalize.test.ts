@@ -347,6 +347,271 @@ describe('POST /api/v1/setup/finalize', () => {
     expect(await memberships(student.id)).toHaveLength(1);
   });
 
+  it('types an untyped caller from the invitation row when the packet carries no persona', async () => {
+    const fixture = await before({ role: 'manager', org: true });
+    createdOrgIds.push(fixture.orgId!);
+    const invitee = await createUntypedUser('invited');
+
+    mockUser(fixture.user);
+    const { data: teacherRole } = await service
+      .from('org_roles')
+      .select('id')
+      .eq('organization_id', fixture.orgId!)
+      .eq('name', 'teacher')
+      .single();
+
+    const inviteResponse = await invitePost(
+      createNextRequest(
+        'http://localhost/api/v1/organization/invites',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: invitee.email,
+            targetOrgRoleId: teacherRole!.id,
+          }),
+        },
+        { active_org_id: fixture.orgId! },
+      ),
+    );
+    expect(inviteResponse.status).toBe(201);
+
+    const { data: invite } = await service
+      .from('invitations')
+      .select('token, target_account_type')
+      .eq('email', invitee.email)
+      .eq('organization_id', fixture.orgId!)
+      .single();
+    expect(invite?.target_account_type).toBe('educator');
+
+    await signInClientFor(invitee);
+    // The untyped session carries no claim, and the packet states none either:
+    // the invitation row is the only place the persona can come from.
+    const response = await finalize({
+      action: 'join',
+      join: { token: invite!.token },
+      idempotencyKey: `untyped-join-${suiteId}-key`,
+    });
+    const body = await json<{ data: { destination: string; organizationId: string } }>(response);
+
+    expect(response.status).toBe(200);
+    expect(body.data.destination).toBe('/edu');
+    expect(body.data.organizationId).toBe(fixture.orgId);
+
+    const row = await profile(invitee.id);
+    expect(row?.account_type).toBe('educator');
+    expect(row?.personal_plan_key).toBe('free');
+    expect(row?.setup_completed_at).toBeTruthy();
+    expect(await memberships(invitee.id)).toHaveLength(1);
+  });
+
+  it('ignores a body persona on a join: the invitation row decides', async () => {
+    // The clickable path the client builds after a local pick: the packet carries
+    // the picked persona and the invitation names another one. The row wins, the
+    // body is ignored rather than refused (ADR-0016 §4.5, #1877).
+    const fixture = await before({ role: 'manager', org: true });
+    createdOrgIds.push(fixture.orgId!);
+    const invitee = await createUntypedUser('body-type');
+
+    mockUser(fixture.user);
+    const { data: teacherRole } = await service
+      .from('org_roles')
+      .select('id')
+      .eq('organization_id', fixture.orgId!)
+      .eq('name', 'teacher')
+      .single();
+
+    const inviteResponse = await invitePost(
+      createNextRequest(
+        'http://localhost/api/v1/organization/invites',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: invitee.email,
+            targetOrgRoleId: teacherRole!.id,
+          }),
+        },
+        { active_org_id: fixture.orgId! },
+      ),
+    );
+    expect(inviteResponse.status).toBe(201);
+
+    const { data: invite } = await service
+      .from('invitations')
+      .select('token, target_account_type')
+      .eq('email', invitee.email)
+      .eq('organization_id', fixture.orgId!)
+      .single();
+    expect(invite?.target_account_type).toBe('educator');
+
+    await signInClientFor(invitee);
+    const response = await finalize({
+      accountType: 'manager',
+      action: 'join',
+      join: { token: invite!.token },
+      idempotencyKey: `body-type-${suiteId}-key`,
+    });
+    const body = await json<{ data: { destination: string; organizationId: string } }>(response);
+
+    expect(response.status).toBe(200);
+    expect(body.data.destination).toBe('/edu');
+    expect(body.data.organizationId).toBe(fixture.orgId);
+
+    const row = await profile(invitee.id);
+    expect(row?.account_type).toBe('educator');
+    expect(row?.personal_plan_key).toBe('free');
+  });
+
+  it('replays an identical untyped join after the token is spent', async () => {
+    // The retry the key exists for: a lost response, a double click, a 503 on the
+    // session refresh. The stored answer must come back before the (spent) token
+    // is resolved, or a committed join reads as an expired invitation (#1877).
+    const fixture = await before({ role: 'manager', org: true });
+    createdOrgIds.push(fixture.orgId!);
+    const invitee = await createUntypedUser('replay');
+
+    mockUser(fixture.user);
+    const { data: memberRole } = await service
+      .from('org_roles')
+      .select('id')
+      .eq('organization_id', fixture.orgId!)
+      .eq('name', 'member')
+      .single();
+
+    const inviteResponse = await invitePost(
+      createNextRequest(
+        'http://localhost/api/v1/organization/invites',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: invitee.email,
+            targetOrgRoleId: memberRole!.id,
+          }),
+        },
+        { active_org_id: fixture.orgId! },
+      ),
+    );
+    expect(inviteResponse.status).toBe(201);
+
+    const { data: invite } = await service
+      .from('invitations')
+      .select('token')
+      .eq('email', invitee.email)
+      .eq('organization_id', fixture.orgId!)
+      .single();
+
+    await signInClientFor(invitee);
+    const packet = {
+      action: 'join',
+      join: { token: invite!.token },
+      idempotencyKey: `replay-${suiteId}-key`,
+    };
+
+    const first = await finalize(packet);
+    const firstBody = await json<{ data: { destination: string; organizationId: string } }>(first);
+    expect(first.status).toBe(200);
+    expect(firstBody.data.destination).toBe('/app');
+
+    const { data: spent } = await service
+      .from('invitations')
+      .select('is_accepted')
+      .eq('token', invite!.token)
+      .single();
+    expect(spent?.is_accepted).toBe(true);
+
+    const replay = await finalize(packet);
+    const replayBody = await json<{ data: { destination: string; organizationId: string } }>(
+      replay,
+    );
+
+    expect(replay.status).toBe(200);
+    expect(replayBody.data).toEqual(firstBody.data);
+    expect(await memberships(invitee.id)).toHaveLength(1);
+  });
+
+  it('refuses a class invitation for an untyped caller and writes nothing', async () => {
+    const fixture = await before({ role: 'manager', org: true });
+    createdOrgIds.push(fixture.orgId!);
+    const invitee = await createUntypedUser('class-invited');
+
+    const { data: memberRole } = await service
+      .from('org_roles')
+      .select('id')
+      .eq('organization_id', fixture.orgId!)
+      .eq('name', 'member')
+      .single();
+    const group = await defaultGroupFor(fixture.orgId!);
+    expect(group?.id).toBeTruthy();
+
+    // D7: a class invitation targets an existing member only, so the untyped
+    // caller must already belong to the space before the invitation exists.
+    const { error: membershipError } = await service.from('org_members').insert({
+      organization_id: fixture.orgId!,
+      user_id: invitee.id,
+      org_role_id: memberRole!.id,
+    });
+    if (membershipError) throw new Error(`org membership: ${membershipError.message}`);
+
+    mockUser(fixture.user);
+    const inviteResponse = await invitePost(
+      createNextRequest(
+        'http://localhost/api/v1/organization/invites',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: invitee.email,
+            targetOrgRoleId: memberRole!.id,
+            groupId: group!.id,
+            groupRole: 'member',
+          }),
+        },
+        { active_org_id: fixture.orgId! },
+      ),
+    );
+    expect(inviteResponse.status).toBe(201);
+
+    const { data: invite } = await service
+      .from('invitations')
+      .select('token, target_account_type')
+      .eq('email', invitee.email)
+      .eq('organization_id', fixture.orgId!)
+      .single();
+    expect(invite?.target_account_type).toBeNull();
+
+    await signInClientFor(invitee);
+    const response = await finalize({
+      action: 'join',
+      join: { token: invite!.token },
+      idempotencyKey: `class-join-${suiteId}-key`,
+    });
+
+    // A class invitation types nobody: the caller is refused before any write,
+    // not sent to the type step and not answered with a server fault.
+    expect(response.status).toBe(422);
+    expect((await profile(invitee.id))?.account_type).toBeNull();
+    expect((await profile(invitee.id))?.setup_completed_at).toBeNull();
+    // The class membership the fixture wrote is the only one: the refusal added
+    // no organization, no role and no marker.
+    expect(await memberships(invitee.id)).toHaveLength(1);
+
+    const { data: stored } = await service
+      .from('setup_finalizations')
+      .select('idempotency_key')
+      .eq('user_id', invitee.id);
+    expect(stored ?? []).toHaveLength(0);
+
+    // The refusal happens before any write, so the class token is still usable.
+    const { data: unspent } = await service
+      .from('invitations')
+      .select('is_accepted')
+      .eq('token', invite!.token)
+      .single();
+    expect(unspent?.is_accepted).toBe(false);
+  });
+
   it('refuses a student create with the direct route’s code and writes no marker', async () => {
     const student = await createTestUser({ role: 'student' });
     createdUserIds.push(student.id);

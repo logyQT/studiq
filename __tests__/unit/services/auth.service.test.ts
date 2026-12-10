@@ -83,12 +83,7 @@ describe('AuthService', () => {
       expect(mock.auth.signUp).toHaveBeenCalledWith({
         email: 'john@example.com',
         password: 'SecurePass1',
-        options: {
-          data: {
-            name: 'John Doe',
-            account_type: undefined,
-          },
-        },
+        options: { data: { name: 'John Doe' } },
       });
     });
 
@@ -109,14 +104,13 @@ describe('AuthService', () => {
       expect(result.success).toBe(true);
     });
 
-    // ADR-0016 §4.5: the trigger no longer trusts the client-supplied type, so
-    // the route writes the persona it validated through the service role.
-    it('writes the validated persona through the service role for a new account', async () => {
-      const userId = '00000000-0000-0000-0000-0000000000aa';
+    // ADR-0016 §4.5 / #1877: sign-up writes no persona. The trigger leaves the
+    // account untyped, and the type arrives at setup or from an invitation.
+    it('writes no persona and calls no admin API', async () => {
       mock.auth.signUp.mockResolvedValueOnce({
         data: {
           user: {
-            id: userId,
+            id: '00000000-0000-0000-0000-0000000000aa',
             identities: [{ id: 'identity-1' }],
             app_metadata: { provider: 'email' },
           },
@@ -124,7 +118,7 @@ describe('AuthService', () => {
         error: null,
       });
       const admin = mockSupabaseClient();
-      const updateUserById = vi.fn().mockResolvedValue({ data: { user: null }, error: null });
+      const updateUserById = vi.fn();
       Object.assign(admin.auth, { admin: { updateUserById } });
       const typedService = new AuthService(
         () => Promise.resolve(mock),
@@ -136,78 +130,12 @@ describe('AuthService', () => {
         name: 'John Doe',
         email: 'john@example.com',
         password: 'SecurePass1',
-        accountType: 'educator',
       });
 
       expect(result.success).toBe(true);
-      // The write merges the current claim object; the admin panel does the
-      // same, and a bare replacement would drop `provider`/`providers`.
-      expect(updateUserById).toHaveBeenCalledWith(userId, {
-        app_metadata: { provider: 'email', account_type: 'educator' },
-      });
-    });
-
-    it('does not retype an existing address (empty identities)', async () => {
-      mock.auth.signUp.mockResolvedValueOnce({
-        data: {
-          user: {
-            id: '00000000-0000-0000-0000-0000000000bb',
-            identities: [],
-            app_metadata: {},
-          },
-        },
-        error: null,
-      });
-      const admin = mockSupabaseClient();
-      const updateUserById = vi.fn().mockResolvedValue({ data: { user: null }, error: null });
-      Object.assign(admin.auth, { admin: { updateUserById } });
-      const typedService = new AuthService(
-        () => Promise.resolve(mock),
-        undefined,
-        () => admin,
-      );
-
-      const result = await typedService.register({
-        name: 'John Doe',
-        email: 'taken@example.com',
-        password: 'SecurePass1',
-        accountType: 'manager',
-      });
-
-      expect(result.success).toBe(true);
-      expect(updateUserById).not.toHaveBeenCalled();
-    });
-
-    // Real GoTrue resends to an unconfirmed address and returns the existing
-    // user *with* its identities, so the identities list alone does not guard.
-    it('does not retype an existing unconfirmed address (identities present)', async () => {
-      mock.auth.signUp.mockResolvedValueOnce({
-        data: {
-          user: {
-            id: '00000000-0000-0000-0000-0000000000cc',
-            identities: [{ id: 'identity-1' }],
-            app_metadata: { account_type: 'student', provider: 'email' },
-          },
-        },
-        error: null,
-      });
-      const admin = mockSupabaseClient();
-      const updateUserById = vi.fn().mockResolvedValue({ data: { user: null }, error: null });
-      Object.assign(admin.auth, { admin: { updateUserById } });
-      const typedService = new AuthService(
-        () => Promise.resolve(mock),
-        undefined,
-        () => admin,
-      );
-
-      const result = await typedService.register({
-        name: 'John Doe',
-        email: 'unconfirmed@example.com',
-        password: 'SecurePass1',
-        accountType: 'manager',
-      });
-
-      expect(result.success).toBe(true);
+      // No account type in the metadata the trigger reads, and no service-role
+      // write: an untyped account is the intended result.
+      expect(firstCall(mock.auth.signUp)[0].options.data).toEqual({ name: 'John Doe' });
       expect(updateUserById).not.toHaveBeenCalled();
     });
 
@@ -270,7 +198,6 @@ describe('AuthService', () => {
       name: 'John Doe',
       email: 'invitee@example.com',
       password: 'SecurePass1',
-      accountType: 'student' as const,
     };
 
     const preview = {
@@ -296,7 +223,7 @@ describe('AuthService', () => {
       expect(mock.auth.signUp).toHaveBeenCalledWith({
         email: 'invitee@example.com',
         password: 'SecurePass1',
-        options: { data: { name: 'John Doe', account_type: 'student' } },
+        options: { data: { name: 'John Doe' } },
       });
       expect(firstCall(mock.auth.signUp)[0].options.data).not.toHaveProperty('invite_token');
     });
@@ -315,7 +242,7 @@ describe('AuthService', () => {
         email: 'invitee@example.com',
         password: 'SecurePass1',
         options: {
-          data: { name: 'John Doe', account_type: 'student', invite_token: 'tok-1' },
+          data: { name: 'John Doe', invite_token: 'tok-1' },
         },
       });
     });

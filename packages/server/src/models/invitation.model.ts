@@ -1,7 +1,17 @@
-import { GROUP_ROLES } from '@studiq/authz';
+import { AccountType, GROUP_ROLES } from '@studiq/authz';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
 import { OptionalLocaleSchema } from './locale.model';
+
+/**
+ * The persona an org invitation grants its invitee (ADR-0016 §4.5). Optional in
+ * the request: the service derives the default from the target role and refuses
+ * a row it cannot resolve. A class invitation never sets it.
+ */
+const TargetAccountTypeSchema = z.enum(
+  [AccountType.STUDENT, AccountType.EDUCATOR, AccountType.MANAGER],
+  { error: ValidationErrorCode.INVALID_INPUT },
+);
 
 /**
  * The class target of an invitation (ADR-0015 §4.3/§10, D7): `groupId` names the
@@ -27,6 +37,10 @@ export const CreateInviteSchema = registry.register(
       // It may only select an org the caller is a member of (enforced in
       // InvitationService); it can never override the caller's tenant.
       organizationId: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
+      // The persona the invitee becomes. Omitted means "derive it from the
+      // target role"; a class invite may never carry one (its invitee already
+      // has an account), which the service refuses before the row is written.
+      targetAccountType: TargetAccountTypeSchema.optional(),
       // Language of the invitation e-mail (#604). The invitee has no account yet, so the
       // inviter's UI language is the best signal; omitted means Polish.
       locale: OptionalLocaleSchema,
@@ -41,6 +55,15 @@ export const CreateInviteSchema = registry.register(
           code: 'custom',
           message: ValidationErrorCode.INVALID_INPUT,
           path: [value.groupId === undefined ? 'groupId' : 'groupRole'],
+        });
+      }
+      // A class invite targets an existing account, so it names no persona;
+      // the same pair rule as the two class fields.
+      if (value.groupId !== undefined && value.targetAccountType !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          message: ValidationErrorCode.INVALID_INPUT,
+          path: ['targetAccountType'],
         });
       }
     }),
@@ -68,6 +91,27 @@ export const UpdateInviteSchema = registry.register(
   'UpdateInviteRequest',
   z.object({
     targetOrgRoleId: z.string().uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
+    // A role change re-derives the persona unless this names one explicitly, so
+    // a pending invitation never ends up with a role and a type that disagree.
+    targetAccountType: TargetAccountTypeSchema.optional(),
+  }),
+);
+
+export const RenewInviteSchema = registry.register(
+  'RenewInviteRequest',
+  z.object({ locale: OptionalLocaleSchema }),
+);
+
+export const MAX_RENEW_BATCH = 100;
+
+export const RenewInvitesSchema = registry.register(
+  'RenewInvitesRequest',
+  z.object({
+    ids: z
+      .array(z.uuid({ error: ValidationErrorCode.UUID_INVALID }))
+      .min(1, { error: ValidationErrorCode.TOO_FEW })
+      .max(MAX_RENEW_BATCH, { error: ValidationErrorCode.TOO_LONG }),
+    locale: OptionalLocaleSchema,
   }),
 );
 
@@ -85,4 +129,5 @@ export const AcceptInviteSchema = registry.register(
 );
 
 export type CreateInviteInput = z.infer<typeof CreateInviteSchema>;
+export type UpdateInviteInput = z.infer<typeof UpdateInviteSchema>;
 export type InvitationListQuery = z.infer<typeof InvitationListQuerySchema>;

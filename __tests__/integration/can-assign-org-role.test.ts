@@ -250,7 +250,10 @@ describe('can_assign_org_role — §4.4 grant-only-what-you-hold (phase 5b)', ()
       mockUser(capUser);
       const email = `covered-${tag}@example.com`;
 
-      const res = await invitePost(postInvite({ email, targetOrgRoleId: coveredRoleId }, orgId));
+      const res = await invitePost(
+        // A custom role names no persona, so the inviter names one (#1877).
+        postInvite({ email, targetOrgRoleId: coveredRoleId, targetAccountType: 'student' }, orgId),
+      );
       const created = await json<InviteCreatedBody>(res);
 
       expect(res.status).toBe(201);
@@ -292,7 +295,11 @@ describe('can_assign_org_role — §4.4 grant-only-what-you-hold (phase 5b)', ()
 
       const email2 = `admin-grants-2-${tag}@example.com`;
       const res2 = await invitePost(
-        postInvite({ email: email2, targetOrgRoleId: uncoveredRoleId }, orgId),
+        // A custom role names no persona, so the inviter names one (#1877).
+        postInvite(
+          { email: email2, targetOrgRoleId: uncoveredRoleId, targetAccountType: 'student' },
+          orgId,
+        ),
       );
       expect(res2.status).toBe(201);
     });

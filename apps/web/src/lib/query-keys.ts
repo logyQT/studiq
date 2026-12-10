@@ -111,6 +111,10 @@ export const groupKeys = {
 export const organizationKeys = {
   all: ['organization'] as const,
   members: (orgId?: string) => ['organization', orgId, 'members'] as const,
+  groups: (orgId?: string) => ['organization', orgId, 'groups'] as const,
+  pendingInvites: (orgId?: string) => ['organization', orgId, 'invites', 'pending'] as const,
+  seatPools: (orgId?: string) => ['organization', orgId, 'seats', 'pools'] as const,
+  seatAssignments: (orgId?: string) => ['organization', orgId, 'seats', 'assignments'] as const,
 };
 
 export const questionReportKeys = {

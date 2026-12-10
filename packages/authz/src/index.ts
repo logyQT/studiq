@@ -76,4 +76,4 @@ export {
 export { GROUP_ROLES, type GroupRole, isGroupRole } from './lib/request-context';
 export type { ActiveScope, RequestContext, SessionContext } from './lib/request-context';
 // ── Types ───────────────────────────────────────────────────────────────────
-export { AccountType, type Nullable } from './types';
+export { AccountType, isAccountType, type Nullable } from './types';
