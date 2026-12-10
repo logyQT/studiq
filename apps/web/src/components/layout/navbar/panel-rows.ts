@@ -39,8 +39,7 @@ export const PANEL_ROW_ICON = 'size-5 shrink-0 text-muted-foreground';
  * The trailing arrow, on rows that navigate and only those. A destructive row
  * or a toggle does something else, so it carries no arrow.
  */
-export const PANEL_ROW_ARROW =
-  'size-5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 motion-reduce:translate-x-0';
+export const PANEL_ROW_ARROW = 'size-5 shrink-0 text-muted-foreground';
 
 /**
  * The list owns every boundary. `divide-y` paints exactly one 1px line between

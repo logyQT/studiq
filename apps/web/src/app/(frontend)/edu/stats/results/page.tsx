@@ -154,7 +154,7 @@ export default function StatsResultsPage() {
                   <span className="w-16 text-sm font-medium text-right">{t(labelKey)}</span>
                   <div className="flex-1 h-5 bg-muted rounded-full overflow-hidden">
                     <div
-                      className={`h-full ${color} transition-all duration-500 rounded-full`}
+                      className={`h-full ${color} transition-all duration-[220ms] rounded-full`}
                       style={{
                         width: `${(count / diffTotal) * 100}%`,
                       }}

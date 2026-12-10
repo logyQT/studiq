@@ -1,7 +1,7 @@
 import { Permission, scopeCovers, type RequestContext } from '@studiq/authz';
 import { wrapService } from '@studiq/server/lib/observability';
 import { sameOrgId } from '@studiq/server/lib/org-id';
-import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
+import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { createServiceClient } from '@studiq/server/lib/supabase/service';
@@ -25,6 +25,22 @@ export class OrganizationService {
   ) {}
 
   async create(ctx: RequestContext, data: CreateOrganizationInput) {
+    return this.createForUser(ctx.userId, data);
+  }
+
+  /**
+   * Same provisioning, addressed by user id. The first-run finalize route has
+   * only a `SessionContext` (a proven user, no persona) and must create the
+   * space before the refreshed claim is available, so it cannot build a
+   * `RequestContext`. Nothing below reads the context beyond the user id.
+   */
+  /**
+   * The organization, its default group and the creator as that group's teacher.
+   * A failure deletes the organization, so this step never leaves a space with
+   * no membership: the first-run retry then creates a fresh one instead of
+   * adopting an orphan (R1).
+   */
+  async createForUser(userId: string, data: CreateOrganizationInput) {
     const supabase = this.createAdminClient();
 
     const { data: organization, error } = await supabase
@@ -44,21 +60,30 @@ export class OrganizationService {
       description: null,
       is_default: true,
     });
-    if (ge) return toDbFailure(ge);
+    if (ge) {
+      await supabase.from('organizations').delete().eq('id', newOrg.id);
+      return toDbFailure(ge);
+    }
 
-    const { data: defaultGroup } = await supabase
+    const { data: defaultGroup, error: groupError } = await supabase
       .from('groups')
       .select('id')
       .eq('organization_id', newOrg.id)
       .eq('is_default', true)
       .single();
-    if (defaultGroup) {
-      const { error: me } = await supabase.from('group_members').insert({
-        group_id: defaultGroup.id,
-        user_id: ctx.userId,
-        role: 'teacher',
-      });
-      if (me) return toDbFailure(me);
+    if (groupError) {
+      await supabase.from('organizations').delete().eq('id', newOrg.id);
+      return toDbFailure(groupError);
+    }
+
+    const { error: me } = await supabase.from('group_members').insert({
+      group_id: defaultGroup.id,
+      user_id: userId,
+      role: 'teacher',
+    });
+    if (me) {
+      await supabase.from('organizations').delete().eq('id', newOrg.id);
+      return toDbFailure(me);
     }
 
     return success(newOrg);
@@ -68,53 +93,78 @@ export class OrganizationService {
     ctx: RequestContext,
     data: CreateOrganizationInput,
   ): Promise<ServiceResult<Record<string, unknown>>> {
-    const base = await this.create(ctx, data);
+    return this.createAndJoinForUser(ctx.userId, data);
+  }
+
+  /** `createAndJoin` for a caller the route knows only by id (first-run finalize). */
+  async createAndJoinForUser(
+    userId: string,
+    data: CreateOrganizationInput,
+  ): Promise<ServiceResult<Record<string, unknown>>> {
+    const base = await this.createForUser(userId, data);
     if (!base.success) return base;
 
     const org = base.data;
+    const joined = await this.joinOrganizationForUser(userId, org.id);
+
+    if (isFailure(joined)) {
+      // The direct create path is all or nothing: a role read or membership
+      // insert failure removes the space it just made.
+      const supabase = this.createAdminClient();
+      await supabase.from('organizations').delete().eq('id', org.id);
+      return joined;
+    }
+
+    return success({ ...org, ...joined.data });
+  }
+
+  /**
+   * The rest of provisioning for an organization that already exists: the
+   * system roles and the creator's admin membership. It is idempotent on
+   * `org_members`, so a first-run retry repairs a half-provisioned space
+   * instead of creating a second one (R1). It does not delete the organization
+   * on failure; the caller owns that decision.
+   */
+  async joinOrganizationForUser(
+    userId: string,
+    organizationId: string,
+  ): Promise<ServiceResult<Record<string, unknown>>> {
     const supabase = this.createAdminClient();
 
     const { data: roles, error: rolesError } = await supabase
       .from('org_roles')
       .select('id, name')
-      .eq('organization_id', org.id)
+      .eq('organization_id', organizationId)
       .eq('is_system', true);
 
-    if (rolesError) {
-      await supabase.from('organizations').delete().eq('id', org.id);
-      return failure('INTERNAL_SERVER');
-    }
+    if (rolesError) return failure('INTERNAL_SERVER');
 
     const systemRoles = dbRows(roles);
     const adminRole = systemRoles.find((r) => r.name === 'admin');
     const teacherRole = systemRoles.find((r) => r.name === 'teacher');
     const memberRole = systemRoles.find((r) => r.name === 'member');
 
-    if (!adminRole || !teacherRole || !memberRole) {
-      await supabase.from('organizations').delete().eq('id', org.id);
-      return failure('INTERNAL_SERVER');
-    }
+    if (!adminRole || !teacherRole || !memberRole) return failure('INTERNAL_SERVER');
 
-    const { error: memberError } = await supabase.from('org_members').insert({
-      organization_id: org.id,
-      user_id: ctx.userId,
-      org_role_id: adminRole.id,
-    });
+    const { error: memberError } = await supabase.from('org_members').upsert(
+      {
+        organization_id: organizationId,
+        user_id: userId,
+        org_role_id: adminRole.id,
+      },
+      { onConflict: 'organization_id,user_id' },
+    );
 
-    if (memberError) {
-      await supabase.from('organizations').delete().eq('id', org.id);
-      return toDbFailure(memberError);
-    }
+    if (memberError) return toDbFailure(memberError);
 
     const { data: defaultGroup } = await supabase
       .from('groups')
       .select('id')
-      .eq('organization_id', org.id)
+      .eq('organization_id', organizationId)
       .eq('is_default', true)
       .maybeSingle();
 
     return success({
-      ...org,
       adminRoleId: adminRole.id,
       teacherRoleId: teacherRole.id,
       memberRoleId: memberRole.id,

@@ -38,6 +38,7 @@ type ChainResult = { data: unknown; count?: number; error: null };
 interface FakeQueryBuilder<T> {
   select: Mock;
   eq: Mock;
+  is: Mock;
   in: Mock;
   or: Mock;
   order: Mock;
@@ -60,6 +61,7 @@ function chain(result: unknown, count?: number): FakeQueryBuilder<ChainResult> {
   const c: FakeQueryBuilder<ChainResult> = {
     select: vi.fn(),
     eq: vi.fn(),
+    is: vi.fn(),
     in: vi.fn(),
     or: vi.fn(),
     order: vi.fn(),
@@ -76,6 +78,7 @@ function chain(result: unknown, count?: number): FakeQueryBuilder<ChainResult> {
   for (const method of [
     c.select,
     c.eq,
+    c.is,
     c.in,
     c.or,
     c.order,
@@ -178,7 +181,7 @@ describe('FlashcardService', () => {
       expect(countChain.eq).toHaveBeenCalledWith('organization_id', 'uni-1');
     });
 
-    it('does not filter the count by org outside an org context (#233)', async () => {
+    it("counts only the caller's personal rows outside an org context (#1710)", async () => {
       const countChain = chain([], 0);
       mock.from.mockReturnValueOnce(countChain);
       mock.from.mockReturnValue(chain({ id: 'fc-1' }));
@@ -187,6 +190,8 @@ describe('FlashcardService', () => {
 
       expect(countChain.eq).toHaveBeenCalledWith('created_by', ctx.userId);
       expect(countChain.eq).not.toHaveBeenCalledWith('organization_id', expect.anything());
+      // The personal scope is the NULL branch, not an omitted filter (#1710).
+      expect(countChain.is).toHaveBeenCalledWith('organization_id', null);
     });
 
     it('returns INTERNAL_SERVER when insert fails', async () => {

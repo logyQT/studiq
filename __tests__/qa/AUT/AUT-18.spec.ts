@@ -7,10 +7,10 @@ import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
  *
  * Contract (ADR-0015 §7.1 + §14.1): the area URLs are auth-only, so `/app`,
  * `/edu` and `/edu/assignments` load for the manager as they do for anyone
- * signed in — a link is navigation and the API is the boundary. `/setup` is the
- * declared educator exception and still redirects: now to the neutral
- * `/dashboard` landing, which resolves `/manage` from the manager's active org.
- * `/setup/org` remains manager-only and is opened as a real page.
+ * signed in — a link is navigation and the API is the boundary. `/setup` is
+ * auth-only since slice 4, so the manager gets the page and the confirmation
+ * (the manager already belongs to an organization). `/setup/org` remains
+ * manager-only and is opened as a real page.
  *
  * Prerequisite (reconciled with the tenant seeder): the case was written against
  * the legacy manual seed (`manager@dev.local`, `pass`). The suite never signs in
@@ -52,8 +52,8 @@ const MANAGE = { path: '/manage', title: 'Zarządzanie Uczelnią' } as const;
 /** Step 1 — the area routes owned by the other account types. */
 const AREA_ROUTES = ['/app', '/edu', '/edu/assignments'] as const;
 
-/** Step 1 — the educator-only onboarding route. */
-const EDUCATOR_SETUP = '/setup';
+/** Step 1 — the auth-only onboarding route. */
+const SETUP = '/setup';
 
 /** Step 2 — the manager-only onboarding route. */
 const ORG_SETUP = {
@@ -86,26 +86,22 @@ async function expectAreaLoads(page: Page, path: string): Promise<void> {
   await expect(page.locator('[data-slot="sidebar"]')).toHaveCount(1);
 }
 
-/** Assert the manager is denied `/setup` and the neutral landing resolves `/manage`. */
-async function expectLandingResolvesToManage(page: Page): Promise<void> {
-  const response = await page.request.get(EDUCATOR_SETUP, { maxRedirects: 0 });
-  expect(response.status(), `GET ${EDUCATOR_SETUP} must redirect, not render`).toBe(307);
-  expect(redirectPath(response), `Location of GET ${EDUCATOR_SETUP}`).toBe('/dashboard');
+/** Assert the manager gets `/setup` and the confirmation, not the action step. */
+async function expectSetupConfirmation(page: Page): Promise<void> {
+  const response = await page.request.get(SETUP, { maxRedirects: 0 });
+  expect(response.status(), `GET ${SETUP} must render, not redirect`).toBe(200);
 
-  await page.goto(EDUCATOR_SETUP);
-  await expect(page, `browser after GET ${EDUCATOR_SETUP}`).toHaveURL(
-    new RegExp(`${MANAGE.path}$`),
-    // The landing waits for `/me/orgs` and the active org's permissions.
-    { timeout: 15_000 },
-  );
+  await page.goto(SETUP);
+  expect(new URL(page.url()).pathname, `browser after GET ${SETUP}`).toBe('/setup');
   await expect(
-    page.locator('[data-slot="breadcrumb-page"]', { hasText: MANAGE.title }),
-    'the manager dashboard rendered after the landing',
+    page.getByRole('heading', { level: 1, name: 'Gotowe. Miłej pracy.' }),
+    'the confirmation rendered for the manager',
   ).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Przygotuj swoją przestrzeń.' })).toHaveCount(0);
 }
 
 test.describe('AUT-18 — a manager on the routes of the other roles', () => {
-  test('the area routes load for the manager while /setup resolves to /manage', async ({
+  test('the area routes load for the manager while /setup shows the confirmation', async ({
     page,
   }) => {
     const tenant = loadTenant(CASE);
@@ -143,7 +139,7 @@ test.describe('AUT-18 — a manager on the routes of the other roles', () => {
       await expectAreaLoads(page, path);
     }
 
-    await expectLandingResolvesToManage(page);
+    await expectSetupConfirmation(page);
   });
 
   test('manager may open /setup/org and gets the organization form', async ({ page }) => {
@@ -187,9 +183,8 @@ test.describe('AUT-18 — a manager on the routes of the other roles', () => {
     await page.goto(ORG_SETUP.path);
     await expect(page).toHaveURL(/\/edu$/, { timeout: 15_000 });
 
-    // ...while the `/setup` catch-all still belongs to the educator, so the
-    // manager redirect above is not just "the whole setup area is closed".
-    const setup = await page.request.get(EDUCATOR_SETUP, { maxRedirects: 0 });
+    // ...while `/setup` itself stays open to every signed-in caller.
+    const setup = await page.request.get(SETUP, { maxRedirects: 0 });
     expect(setup.status(), 'GET /setup as an educator').toBe(200);
   });
 });

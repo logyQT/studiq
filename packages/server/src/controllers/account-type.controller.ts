@@ -3,7 +3,7 @@ import {
   controllerResponse,
 } from '@studiq/server/lib/controller-response';
 import { wrapService } from '@studiq/server/lib/observability';
-import { isFailure } from '@studiq/server/lib/service-result';
+import { withSessionRefresh } from '@studiq/server/lib/session-write';
 import { SetAccountTypeSchema } from '@studiq/server/models/account-type.model';
 import {
   type AccountTypeService,
@@ -33,17 +33,7 @@ export class AccountTypeController {
 
     const result = await this.service.setAccountType(parsed.data);
 
-    if (isFailure(result)) {
-      return controllerResponse.error(result.error);
-    }
-
-    const refreshed = await this.service.refreshSession();
-
-    if (isFailure(refreshed)) {
-      return controllerResponse.error(refreshed.error);
-    }
-
-    return controllerResponse.success(result.data);
+    return withSessionRefresh(result, () => this.service.refreshSession());
   }
 }
 

@@ -54,9 +54,10 @@ What each buyer replaces, and what they want:
 | Lecturer running a course  | Paper question lists, Moodle quiz module, Kahoot for review | One bank reused across groups, without retyping every term   |
 | Programme or faculty admin | Spreadsheets, shared logins, "who has access?" emails       | Seats, roles and per-group visibility they can audit         |
 
-Two conversion actions, not two funnels: `/register` for students and educators, `/contact`
-for institutions. `/contact` is today a static mailto page with no form, so it captures no
-lead. Treat institution outreach as a page problem with a known hole, not a solved path.
+One conversion action: `/register`, then `/setup`, for students, educators and
+institutions. The institution link in setup is self-serve, so a manager creates a space
+through the same path. `/contact` is the `campus` plan's CTA on pricing and billing, not an
+onboarding gate; it is still a static mailto page with no form, so it captures no lead.
 
 ## The job
 
