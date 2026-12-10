@@ -14,23 +14,47 @@ import { useEffect, useState } from 'react';
  */
 const CONTENT_GATE_DEADLINE_MS = 300;
 
+/** What the gate knows about one key: when it expired, and whether it was shown. */
+export interface GateMemory {
+  /** The key whose deadline ran out, or `null`. */
+  expiredFor: string | null;
+  /** The key whose content has been rendered at least once, or `null`. */
+  shownFor: string | null;
+}
+
+/**
+ * Whether the page may render content.
+ *
+ * Three ways in: nothing is pending, the key's deadline ran out, or this key has
+ * already shown content. The third is what keeps a refetch from blanking a page
+ * the user is reading — the first read can settle well inside the deadline, so
+ * `expiredFor` never gets set and only "it was shown" can answer (#1897).
+ */
+export function contentGateVisible(pending: boolean, key: string, memory: GateMemory): boolean {
+  return !pending || memory.expiredFor === key || memory.shownFor === key;
+}
+
 /**
  * `true` when the page may render its content: at once when nothing is pending,
- * and at the deadline when a read is still out.
+ * at the deadline when a read is still out, and always again once this key has
+ * shown content.
  *
- * `key` names the data the page is showing — the active org, in practice. The
- * deadline is spent once per key: a refetch on the same key never hides content
- * the user can already read, while a new key with no data (an org switch) closes
- * the gate again and earns its own deadline.
+ * `key` names the data the page is showing — the active org, in practice. A new
+ * key with no data (an org switch) closes the gate and earns its own deadline.
  */
 export function useContentGate(pending: boolean, key: string): boolean {
   const [expiredFor, setExpiredFor] = useState<string | null>(null);
+  const [shownFor, setShownFor] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!pending) return undefined;
-    const deadline = setTimeout(() => setExpiredFor(key), CONTENT_GATE_DEADLINE_MS);
-    return () => clearTimeout(deadline);
+    if (!pending) setShownFor(key);
   }, [pending, key]);
 
-  return !pending || expiredFor === key;
+  useEffect(() => {
+    if (!pending || shownFor === key) return undefined;
+    const deadline = setTimeout(() => setExpiredFor(key), CONTENT_GATE_DEADLINE_MS);
+    return () => clearTimeout(deadline);
+  }, [pending, key, shownFor]);
+
+  return contentGateVisible(pending, key, { expiredFor, shownFor });
 }
