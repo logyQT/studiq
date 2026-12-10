@@ -7,7 +7,11 @@ import {
   batchDeleteQuestions,
   batchQuestionTopics,
 } from '@studiq/server/lib/question-batch';
-import { QuestionBatchCopySchema } from '@studiq/server/models/question-batch.model';
+import {
+  QuestionBatchCopySchema,
+  QuestionBatchDeleteSchema,
+  QuestionBatchTopicsSchema,
+} from '@studiq/server/models/question-batch.model';
 import { addTopicLinks } from '@studiq/server/lib/topic-links';
 import { limitsResolver } from '@studiq/server/services/limits';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -128,6 +132,14 @@ describe('batchDeleteQuestions (#1333)', () => {
     expect(questions.eq).toHaveBeenCalledWith('organization_id', 'org-1');
     // The author is filtered twice: when the ids are read, and again in the update itself.
     expect(createdByFilters(questions)).toHaveLength(2);
+    // The ids are read (deduplicated), then the update names only the authored ones, and both
+    // leave a deleted row alone.
+    expect(questions.in).toHaveBeenNthCalledWith(1, 'id', ids);
+    expect(questions.in).toHaveBeenNthCalledWith(2, 'id', ['own-1', 'own-2']);
+    expect(questions.neq.mock.calls).toEqual([
+      ['status', 'deleted'],
+      ['status', 'deleted'],
+    ]);
   });
 
   it('writes nothing when the caller authors none of the items', async () => {
@@ -169,6 +181,22 @@ describe('batchQuestionTopics (#1333)', () => {
     );
     // Only the caller's own rows are read as targets; the topics write never sees another author.
     expect(createdByFilters(questions)).toEqual([['created_by', 'me']]);
+  });
+
+  it('reads the links it carries for the authored items and the unreadable topics only', async () => {
+    const links = table([{ question_id: 'own-1', topic_id: 't-x' }]);
+    const client = asSupabaseClient({
+      from: (name: string) => (name === 'questions' ? table([{ id: 'own-1' }]) : links),
+    });
+
+    await batchQuestionTopics(client, { ids, operation: 'add', topicIds: ['t-x'] }, ctx);
+    const carried = vi.mocked(assertTopicsLinkable).mock.calls[0]?.[3];
+    const read = await carried?.readLinks(['t-x']);
+
+    expect(carried?.itemIds).toEqual(['own-1']);
+    expect(links.in).toHaveBeenCalledWith('question_id', ['own-1']);
+    expect(links.in).toHaveBeenCalledWith('topic_id', ['t-x']);
+    expect(read).toEqual({ success: true, data: [{ itemId: 'own-1', topicId: 't-x' }] });
   });
 
   it('refuses the whole call, writing no link, when a topic cannot be linked', async () => {
@@ -238,13 +266,14 @@ describe('batchCopyQuestions (#1333)', () => {
     const rpc = vi.fn().mockResolvedValue({ data: created, error: null });
     const reads = table(readable.map((id) => ({ id })));
     const questions = table(sources);
+    const banks = table(bank);
     // The first read of `questions` is the source rows, the second the readable ids.
     const from = vi
       .fn()
       .mockImplementation((name: string) =>
-        name === 'question_banks' ? table(bank) : from.mock.calls.length === 2 ? questions : reads,
+        name === 'question_banks' ? banks : from.mock.calls.length === 2 ? questions : reads,
       );
-    return { client: asSupabaseClient({ from, rpc }), rpc };
+    return { client: asSupabaseClient({ from, rpc }), rpc, banks, questions };
   }
 
   const input = { ids: ['a', 'b', 'no-key'], targetBankId: bank.id };
@@ -332,6 +361,17 @@ describe('batchCopyQuestions (#1333)', () => {
     expect(copiedItems(rpc)).toHaveLength(1);
   });
 
+  it('reads the target bank by id and the sources by id, never a deleted one', async () => {
+    keys.readable = new Set(['a', 'b']);
+    const { client, banks, questions } = copyClient([source('a'), source('b')]);
+
+    await batchCopyQuestions(client, { ids: ['a', 'b', 'a'], targetBankId: bank.id }, ctx, 0);
+
+    expect(banks.eq).toHaveBeenCalledWith('id', 'bank-2');
+    expect(questions.in).toHaveBeenCalledWith('id', ['a', 'b']);
+    expect(questions.neq).toHaveBeenCalledWith('status', 'deleted');
+  });
+
   it('checks the question limit once for the number of copies', async () => {
     keys.readable = new Set(['a', 'b']);
     const { client } = copyClient([source('a'), source('b'), source('no-key')]);
@@ -393,5 +433,36 @@ describe('batchCopyQuestions (#1333)', () => {
         targetBankId: crypto.randomUUID(),
       }).success,
     ).toBe(false);
+  });
+});
+
+/** Whether a topic change with this many topic ids is a valid request. */
+const topicsAccepted = (count: number) =>
+  QuestionBatchTopicsSchema.safeParse({
+    ids: [crypto.randomUUID()],
+    operation: 'remove',
+    topicIds: Array.from({ length: count }, () => crypto.randomUUID()),
+  }).success;
+
+describe('the bounds of a bulk request (#1333)', () => {
+  const one = [crypto.randomUUID()];
+  const topic = crypto.randomUUID();
+
+  it('wants at least one id, whichever action', () => {
+    const bank = crypto.randomUUID();
+    expect(QuestionBatchDeleteSchema.safeParse({ ids: [] }).success).toBe(false);
+    expect(QuestionBatchDeleteSchema.safeParse({ ids: one }).success).toBe(true);
+    expect(QuestionBatchCopySchema.safeParse({ ids: [], targetBankId: bank }).success).toBe(false);
+    expect(QuestionBatchCopySchema.safeParse({ ids: one, targetBankId: bank }).success).toBe(true);
+    const topics = { operation: 'add', topicIds: [topic] };
+    expect(QuestionBatchTopicsSchema.safeParse({ ids: [], ...topics }).success).toBe(false);
+    expect(QuestionBatchTopicsSchema.safeParse({ ids: one, ...topics }).success).toBe(true);
+  });
+
+  it('takes between 1 and 50 topics', () => {
+    expect(topicsAccepted(0)).toBe(false);
+    expect(topicsAccepted(1)).toBe(true);
+    expect(topicsAccepted(50)).toBe(true);
+    expect(topicsAccepted(51)).toBe(false);
   });
 });

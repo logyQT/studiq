@@ -43,6 +43,9 @@ function createMockQuestionService() {
     exposureLedger: vi.fn(),
     studyReveal: vi.fn(),
     duplicate: vi.fn(),
+    batchDelete: vi.fn(),
+    batchTopics: vi.fn(),
+    batchCopy: vi.fn(),
   });
 }
 
@@ -464,6 +467,49 @@ describe('QuestionController', () => {
       mockService.studyReveal.mockResolvedValueOnce(failure('NOT_FOUND'));
 
       const response = await controller.studyReveal('q-1', {}, mockCtx);
+
+      expect(response).toEqual({ success: false, statusCode: 404, error: 'NOT_FOUND' });
+    });
+  });
+
+  describe('bulk actions (#1333)', () => {
+    const ids = [crypto.randomUUID()];
+    const bankId = crypto.randomUUID();
+    const topicId = crypto.randomUUID();
+    const actions = [
+      ['batchDelete', { ids }],
+      ['batchTopics', { ids, operation: 'add', topicIds: [topicId] }],
+      ['batchCopy', { ids, targetBankId: bankId }],
+    ] as const;
+
+    it.each(actions)('%s answers 422 for a malformed body, before the service', async (name) => {
+      const response = await controller[name]({ ids: ['not-a-uuid'] }, mockCtx);
+
+      expect(response).toMatchObject({
+        success: false,
+        statusCode: 422,
+        error: 'UNPROCESSABLE_ENTITY',
+      });
+      expect(mockService[name]).not.toHaveBeenCalled();
+    });
+
+    it.each(actions)(
+      '%s passes the parsed body and the caller to the service',
+      async (name, body) => {
+        const result = { done: ids, skipped: [] };
+        mockService[name].mockResolvedValueOnce(success(result));
+
+        const response = await controller[name](body, mockCtx);
+
+        expect(response).toEqual({ success: true, statusCode: 200, data: result });
+        expect(mockService[name]).toHaveBeenCalledWith(body, mockCtx);
+      },
+    );
+
+    it.each(actions)('%s keeps the error of a refused batch', async (name, body) => {
+      mockService[name].mockResolvedValueOnce(failure('NOT_FOUND'));
+
+      const response = await controller[name](body, mockCtx);
 
       expect(response).toEqual({ success: false, statusCode: 404, error: 'NOT_FOUND' });
     });
