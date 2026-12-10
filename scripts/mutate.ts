@@ -47,9 +47,8 @@
  * the whole table); a row whose `--find` is malformed does, because the table is
  * wrong.
  *
- * `--fail-on-survived` changes one thing only: a run whose rows are all
- * `SURVIVED` exits 1 instead of 0. `ERROR` already exits 1, and `KILLED` is
- * never a failure, so the flag cannot turn a proof of a broken test into a pass.
+ * `--fail-on-survived` makes a survivor exit 1. `ERROR` already does, and
+ * `KILLED` never fails, so the flag cannot turn a broken test into a pass.
  *
  * `--json` writes one NDJSON line per mutation on stdout and nothing else:
  *   {"file":"…","find":"…","test":"…","title":"…","outcome":"KILLED|SURVIVED|ERROR","executed":<n>,"detail":"…"}
@@ -57,9 +56,8 @@
  * Exit: 0 = no ERROR (and no SURVIVED with --fail-on-survived), 1 = at least
  * one ERROR or SURVIVED, 2 = usage/precondition failure.
  *
- * `scripts/mutate-diff.ts` imports `planMutation`/`runMutation` from here and
- * runs a whole test file per mutant, so there is one mutation implementation:
- * this one.
+ * `scripts/mutate-diff.ts` runs its table through `planMutation`/`runMutation`,
+ * so one file holds the mutation implementation.
  */
 import {
   existsSync,
@@ -77,10 +75,7 @@ import { exactTitleFilter } from './lib/test-title-filter';
 const CWD = process.cwd();
 /** The worktree with symlinks resolved, so a link cannot smuggle a path out. */
 const REAL_CWD = realpathSync(CWD);
-/**
- * One hung mutation must not hang a review; a test-level timeout usually fires
- * first. The diff runner passes a lower budget, because it runs a table.
- */
+/** One hung mutation must not hang a review; the diff runner passes a lower budget. */
 export const RUN_TIMEOUT_MS = 180_000;
 const DETAIL_LIMIT = 240;
 
@@ -94,14 +89,9 @@ export interface Counts {
 /** How the one named test is selected: its exact title, or a raw `-t` pattern. */
 export type Selector = { exact: string } | { regex: string };
 
-/**
- * What a mutation is read against. The CLI names one test by title; the diff
- * runner runs a whole covering test file, because a line-level mutant has no
- * test title to name.
- */
+/** The CLI names one test by title; the diff runner runs a whole covering file. */
 export type TestSelection = { kind: 'title'; title: string; filter: string } | { kind: 'file' };
 
-/** What one mutation changes; the CLI adds its test selector, a diff row does not have one. */
 export interface PlannedMutation {
   file: string;
   find: string;

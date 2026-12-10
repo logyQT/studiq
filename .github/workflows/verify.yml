@@ -483,20 +483,14 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run test:unit
 
-  # Mutation gate: break each added product line one way, run the unit test that
-  # reaches it, and fail when nothing notices. A test that cannot fail is the
-  # one review finding no other gate can see — the suite is green with and
-  # without the mutation — so the class is measured instead of remembered:
-  # `docs/plans/mutation-ci.md` records the three layers and the roll-out.
+  # Mutation gate: break each added product line once and fail when no test
+  # notices. It catches the one class no other gate sees — a guard the suite
+  # passes with and without — and it is **not** a required context: a required
+  # check is the operator's step. Plan and roll-out: docs/plans/mutation-ci.md.
   #
-  # Pull requests only, and only when the diff can reach the scanned surface
-  # (`packages/server/src`, `apps/web/src/lib`): a skipped job reports success,
-  # the same shape as every other leg. It is **not** a required context — a new
-  # required check is the operator's step, and the gate has to earn it first.
-  #
-  # The run is bounded twice: `--max 25` mutants (sampled by
-  # `sha256(pr|file|line)`, so the same PR and base sample the same lines) and a
-  # 60 s budget per mutant. A mutant that times out is an ERROR, never a pass.
+  # Bounded twice: `--max 25` mutants (sampled by `sha256(pr|file|line)`, so one
+  # PR and base always sample the same lines) and 60 s per mutant. A timeout is
+  # an ERROR, never a pass. A skipped job reports success, like every other leg.
   mutation:
     needs: [scope]
     if: >-
