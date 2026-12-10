@@ -14,6 +14,7 @@ import {
 } from '@/lib/dashboard-home';
 import { resolveNeedsOnboarding } from '@/lib/onboarding';
 import {
+  autoSelectSignal,
   claimAutoSelect,
   failAutoSelect,
   readAutoSelectStatus,
@@ -22,6 +23,7 @@ import {
   retryAutoSelect as rearmAutoSelect,
   settleAutoSelect,
   subscribeAutoSelect,
+  supersedeAutoSelect,
   syncAutoSelectUser,
 } from '@/lib/org-auto-select';
 import { fetchOrgs, type OrgsPayload, withActiveOrg } from '@/lib/orgs';
@@ -32,6 +34,8 @@ import { permissionKeys } from '@/lib/query-keys';
 type SwitchOrgVariables = ({ orgId: string } | { scope: 'personal' }) & {
   /** Explicit user-initiated switch → land on the new scope's shell. */
   navigate?: boolean;
+  /** Cancels the request: the first-org selection gives up on a silent connection (#1858). */
+  signal?: AbortSignal;
 };
 
 interface SwitchOrgAnswer {
@@ -75,6 +79,7 @@ export function useOrgs() {
       apiPost<SwitchOrgAnswer>(
         '/api/v1/me/orgs/switch',
         'scope' in variables ? { scope: variables.scope } : { orgId: variables.orgId },
+        { signal: variables.signal },
       ),
     onSuccess: async (answer, variables) => {
       const postedOrgId = 'orgId' in variables ? variables.orgId : null;
@@ -228,7 +233,7 @@ export function useOrgs() {
     if (!claimAutoSelect(userId)) return;
     // No `navigate`: right after login this runs while the user is being
     // routed to the `?next=` deep link, and a dashboard push would win (#458).
-    switchOrgMutation.mutate({ orgId: firstOrg.id });
+    switchOrgMutation.mutate({ orgId: firstOrg.id, signal: autoSelectSignal(userId) });
   }, [
     needsOnboarding,
     firstOrg,
@@ -274,8 +279,14 @@ export function useOrgs() {
     // (`!isPending && !isFetching`) so they never decide on stale data (#305).
     isFetching,
     needsOnboarding,
-    switchOrg: (orgId: string) => switchOrgMutation.mutate({ orgId, navigate: true }),
-    switchToPersonal: () => switchOrgMutation.mutate({ scope: 'personal', navigate: true }),
+    switchOrg: (orgId: string) => {
+      if (userId) supersedeAutoSelect(userId);
+      switchOrgMutation.mutate({ orgId, navigate: true });
+    },
+    switchToPersonal: () => {
+      if (userId) supersedeAutoSelect(userId);
+      switchOrgMutation.mutate({ scope: 'personal', navigate: true });
+    },
     isSwitching: switchOrgMutation.isPending,
     /**
      * The first-org auto-selection failed. The caller's active org is still
