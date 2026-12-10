@@ -1,6 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
-import { motion } from 'motion/react';
 import type { ReactNode } from 'react';
 import { cn } from '../../utils';
 import { CardContent } from './card';
@@ -81,11 +80,9 @@ export function StatCard({
   const isLoading = value === '...';
 
   return (
-    <motion.div
-      whileHover={{ y: -4 }}
-      transition={{ type: 'spring', stiffness: 300, damping: 20 }}
+    <div
       className={cn(
-        'bg-card text-card-foreground rounded-xl border py-6 shadow-sm relative overflow-hidden hover:shadow-lg transition-shadow duration-200',
+        'bg-card text-card-foreground rounded-xl border py-6 shadow-sm relative overflow-hidden hover:shadow-lg transition-shadow',
         styles.glow,
         styles.hoverBorder,
         className,
@@ -133,7 +130,7 @@ export function StatCard({
             <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
               <div
                 className={cn(
-                  'h-full rounded-full transition-all duration-700',
+                  'h-full rounded-full transition-all duration-[220ms]',
                   styles.progressColor,
                 )}
                 style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
@@ -142,6 +139,6 @@ export function StatCard({
           </div>
         )}
       </CardContent>
-    </motion.div>
+    </div>
   );
 }

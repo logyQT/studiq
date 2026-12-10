@@ -487,3 +487,26 @@ test('at 375 px tapping the overlay with a changed draft asks first', async ({ p
   await expectDrawerRestored(page, surface, field);
   await expectNoPageOverflow(page);
 });
+
+/**
+ * vaul drives the drawer twice: an inline `transition` for the drag and a
+ * `slideFromBottom` animation for the entry. Pinning only the transition left
+ * every drawer sliding in for 500 ms (the #1884 review), so this reads the
+ * animation the browser actually runs.
+ */
+test('at 390 px the drawer enters on the house curve, inside the ceiling', async ({ page }) => {
+  await signIn(page, 'student');
+  await openDeck(page);
+  await openCreateAt(page, 390, 844);
+
+  const entry = await page.locator('[data-vaul-drawer]').evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { duration: style.animationDuration, timing: style.animationTimingFunction };
+  });
+  const seconds = entry.duration.endsWith('ms')
+    ? Number.parseFloat(entry.duration) / 1000
+    : Number.parseFloat(entry.duration);
+
+  expect(seconds, `animation-duration was ${entry.duration}`).toBeLessThanOrEqual(0.32);
+  expect(entry.timing, 'the drawer runs the house curve').toBe('cubic-bezier(0.2, 0, 0, 1)');
+});
