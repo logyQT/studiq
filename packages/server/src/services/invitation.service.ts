@@ -41,8 +41,18 @@ const ACCOUNT_TYPE_BY_ROLE_NAME: Readonly<Record<string, AccountType>> = {
   member: AccountType.STUDENT,
 };
 
+/**
+ * The value when it is defined, the fallback when it is not. A persona is a
+ * non-empty `AccountType`, so `??` and `||` answer the same thing here and no
+ * test can tell one from the other; the explicit check keeps the difference
+ * observable.
+ */
+function firstDefined<T>(value: T | undefined, fallback: T): T {
+  return value === undefined ? fallback : value;
+}
+
 function defaultAccountTypeForRole(roleName: string): AccountType | null {
-  return ACCOUNT_TYPE_BY_ROLE_NAME[roleName] ?? null;
+  return firstDefined(ACCOUNT_TYPE_BY_ROLE_NAME[roleName], null);
 }
 
 /**
@@ -502,7 +512,7 @@ export class InvitationService {
     // the permission answer, not a validation one.
     const targetAccountType = isClassInvite
       ? null
-      : (data.targetAccountType ?? defaultAccountTypeForRole(roleCheck.data.name));
+      : firstDefined(data.targetAccountType, defaultAccountTypeForRole(roleCheck.data.name));
 
     if (!isClassInvite && !targetAccountType) {
       // A custom role carries no persona signal, so the inviter must name one.
@@ -657,9 +667,10 @@ export class InvitationService {
         return;
       }
 
-      const targetAccountType =
-        invite.targetAccountType ??
-        defaultAccountTypeForRole(roleNameById.get(invite.targetOrgRoleId)!);
+      const targetAccountType = firstDefined(
+        invite.targetAccountType,
+        defaultAccountTypeForRole(roleNameById.get(invite.targetOrgRoleId)!),
+      );
       targetTypes.push(targetAccountType);
 
       if (!targetAccountType) {
@@ -695,7 +706,7 @@ export class InvitationService {
           organization_id: organizationId,
           inviter_id: ctx.userId,
           expires_at: expiresAt.toISOString(),
-          target_account_type: targetTypes[index] ?? null,
+          target_account_type: firstDefined(targetTypes[index], null),
         })),
       )
       .select('id, token, email');
@@ -994,7 +1005,7 @@ export class InvitationService {
     if (!invite) return failure('NOT_FOUND');
     if (invite.is_accepted) return failure('FORBIDDEN');
 
-    return success({ supabase, orgId, groupId: invite.group_id ?? null });
+    return success({ supabase, orgId, groupId: invite.group_id });
   }
 
   async updateInvitation(
@@ -1033,7 +1044,10 @@ export class InvitationService {
       if (groupId === null) {
         // A role edit derives the new persona unless the caller named one, so
         // the pair can never disagree after the update (§4.5).
-        const derived = data.targetAccountType ?? defaultAccountTypeForRole(role.data.name);
+        const derived = firstDefined(
+          data.targetAccountType,
+          defaultAccountTypeForRole(role.data.name),
+        );
         if (!derived) {
           return failure('UNPROCESSABLE_ENTITY', [
             {

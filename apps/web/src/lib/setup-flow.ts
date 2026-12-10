@@ -86,7 +86,7 @@ export function resolveCompletionFact(input: {
   serverCompletedAt: string | null;
   localCompletedAt: string | null;
 }): string | null {
-  return input.serverCompletedAt ?? input.localCompletedAt;
+  return input.serverCompletedAt === null ? input.localCompletedAt : input.serverCompletedAt;
 }
 
 /**

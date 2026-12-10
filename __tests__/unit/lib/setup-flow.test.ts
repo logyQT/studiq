@@ -95,6 +95,10 @@ describe('clearsInviteHandoff — a spent handoff stops describing a pending joi
     expect(clearsInviteHandoff({ action: 'join', intent: 'join', token: null })).toBe(false);
     expect(clearsInviteHandoff({ action: 'join', intent: 'join', token: '' })).toBe(false);
   });
+
+  it('treats the shortest non-empty code as a real handoff', () => {
+    expect(clearsInviteHandoff({ action: 'join', intent: 'join', token: 'a' })).toBe(true);
+  });
 });
 
 describe('resolveInviteTokenState — the handoff token decides, not the marker', () => {

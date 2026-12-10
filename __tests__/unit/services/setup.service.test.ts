@@ -185,6 +185,74 @@ describe('SetupService.finalize — the stored key outranks every other read (AD
     expect(organizations.createForUser).not.toHaveBeenCalled();
   });
 
+  it('replays the row its bounded wait finds complete instead of answering CONFLICT', async () => {
+    mock.from
+      .mockReturnValueOnce(chain(row()))
+      .mockReturnValueOnce(chain(null))
+      .mockReturnValueOnce(chain(row({ status: 'complete', organization_id: 'org-won' })))
+      .mockReturnValueOnce(chain(null));
+
+    const result = await service.finalize('user-1', INPUT);
+
+    expect(result).toEqual({
+      success: true,
+      data: { destination: '/edu', organizationId: 'org-won' },
+    });
+    expect(organizations.createForUser).not.toHaveBeenCalled();
+  });
+
+  it('answers CONFLICT when a failed row is not resumed by this attempt', async () => {
+    // `claimRow` matched nothing: another packet took the failed row first.
+    mock.from
+      .mockReturnValueOnce(chain(row({ status: 'failed' })))
+      .mockReturnValueOnce(chain(null));
+
+    const result = await service.finalize('user-1', INPUT);
+
+    expect(result).toEqual({ success: false, error: 'CONFLICT' });
+    expect(accountTypes.setAccountType).not.toHaveBeenCalled();
+  });
+
+  it('recovers the row a racing insert could not write', async () => {
+    // The unique key answers 23505: the row exists now, so the loser reads it
+    // and answers from it instead of failing.
+    mock.from
+      .mockReturnValueOnce(chain(null))
+      .mockReturnValueOnce(chain(null, { code: '23505', message: 'duplicate key' }))
+      .mockReturnValueOnce(chain(row({ status: 'complete', organization_id: 'org-raced' })))
+      .mockReturnValueOnce(chain(null));
+
+    const result = await service.finalize('user-1', INPUT);
+
+    expect(result).toEqual({
+      success: true,
+      data: { destination: '/edu', organizationId: 'org-raced' },
+    });
+  });
+
+  it('answers INTERNAL_SERVER when the racing insert leaves no row to read', async () => {
+    mock.from
+      .mockReturnValueOnce(chain(null))
+      .mockReturnValueOnce(chain(null, { code: '23505', message: 'duplicate key' }))
+      .mockReturnValueOnce(chain(null));
+
+    const result = await service.finalize('user-1', INPUT);
+
+    expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+    expect(accountTypes.setAccountType).not.toHaveBeenCalled();
+  });
+
+  it('answers INTERNAL_SERVER when the claim stores no row', async () => {
+    // No error and no row is a server fault: `run` cannot be handed a row.
+    mock.from.mockReturnValueOnce(chain(null)).mockReturnValueOnce(chain(null));
+
+    const result = await service.finalize('user-1', INPUT);
+
+    expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+    expect(mock.from).toHaveBeenCalledTimes(2);
+    expect(accountTypes.setAccountType).not.toHaveBeenCalled();
+  });
+
   it('reclaims a pending row past its lease and resumes from the stored space', async () => {
     const reclaim = chain(row({ organization_id: 'org-existing' }));
     mock.from
@@ -458,9 +526,10 @@ describe('SetupService.finalize — a join with a token is typed by the server (
     // ADR says a mismatch is ignored, not refused (the old `CONFLICT`).
     invitations.targetAccountTypeForToken.mockResolvedValue({ success: true, data: 'student' });
     const claim = chain(row({ action: 'join', destination: '/edu', account_type: 'educator' }));
+    const profile = chain({ account_type: 'educator' });
     mock.from
       .mockReturnValueOnce(chain(null))
-      .mockReturnValueOnce(chain({ account_type: 'educator' }))
+      .mockReturnValueOnce(profile)
       .mockReturnValueOnce(claim)
       .mockReturnValueOnce(chain(null))
       .mockReturnValueOnce(
@@ -477,6 +546,8 @@ describe('SetupService.finalize — a join with a token is typed by the server (
       success: true,
       data: { destination: '/edu', organizationId: 'org-joined' },
     });
+    // The persona read is this caller's own row, never an unscoped first row.
+    expect(profile.eq).toHaveBeenCalledWith('id', 'user-1');
     expect(claim.insert).toHaveBeenCalledWith(
       expect.objectContaining({ account_type: 'educator', destination: '/edu' }),
     );
@@ -509,6 +580,37 @@ describe('SetupService.finalize — a join with a token is typed by the server (
     expect(result).toEqual({ success: false, error: 'GONE' });
     expect(mock.from).toHaveBeenCalledTimes(2);
     expect(accountTypes.setAccountType).not.toHaveBeenCalled();
+  });
+
+  it('keeps the packet persona when a non-join action carries a join token', async () => {
+    // The schema accepts a token on any action: a browser that kept the code
+    // from a link, and a person who then chose "create". Only `join` spends it.
+    const claim = chain(row({ action: 'create', destination: '/manage', account_type: 'manager' }));
+    mock.from
+      .mockReturnValueOnce(chain(null))
+      .mockReturnValueOnce(claim)
+      .mockReturnValueOnce(chain(null))
+      .mockReturnValueOnce(
+        chain(row({ status: 'complete', action: 'create', organization_id: 'org-1' })),
+      )
+      .mockReturnValueOnce(chain(null));
+
+    const result = await service.finalize('user-1', {
+      accountType: AccountType.MANAGER,
+      action: 'create',
+      create: { name: 'Sklep' },
+      join: { token: JOIN_TOKEN },
+      idempotencyKey: 'key-12345678',
+    });
+
+    expect(result).toEqual({
+      success: true,
+      data: { destination: '/manage', organizationId: 'org-1' },
+    });
+    expect(claim.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ account_type: 'manager', destination: '/manage' }),
+    );
+    expect(invitations.targetAccountTypeForToken).not.toHaveBeenCalled();
   });
 
   it('does not ask the invitation when no token travels', async () => {

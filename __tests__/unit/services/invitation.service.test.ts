@@ -754,6 +754,25 @@ describe('InvitationService', () => {
       vi.unstubAllEnvs();
     });
 
+    it('keeps a row’s explicit persona over its role default', async () => {
+      // The inviter's choice outranks the role signal: `admin` derives
+      // `educator`, and this row asks for `manager`.
+      const { insertQb } = bulkBuilders({
+        created: [{ id: 'inv-1', token: 'token-1', email: 'john@example.com' }],
+      });
+
+      vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'http://localhost:3000');
+
+      const result = await service.createInvitationsBulk({ ...managerCtx, activeOrgId: 'uni-1' }, [
+        { email: 'john@example.com', targetOrgRoleId: adminRole, targetAccountType: 'manager' },
+      ]);
+
+      expect(result.success).toBe(true);
+      expect(insertedRows(insertQb.insert)[0]?.target_account_type).toBe('manager');
+
+      vi.unstubAllEnvs();
+    });
+
     // ADR-0016 §4.5 / #1877: all-or-nothing, like a bad role — a row whose role
     // names no persona refuses the whole batch before anything is written.
     it('refuses a batch row whose role resolves no persona', async () => {
@@ -1873,6 +1892,29 @@ describe('InvitationService', () => {
       expect(refused.success).toBe(false);
       expect(refused.error).toBe('UNPROCESSABLE_ENTITY');
       expect(classFetch.update).not.toHaveBeenCalled();
+    });
+
+    it('keeps an explicit persona when a role edit names one too', async () => {
+      // A role edit re-derives the persona (member → student); the caller's own
+      // choice outranks that derivation.
+      const fetch = qb({ id: 'invite-1', is_accepted: false, group_id: null });
+      const roleLookup = qb({ id: 'role-member', name: 'member' });
+      const update = qb(null);
+      mock.from
+        .mockReturnValueOnce(fetch)
+        .mockReturnValueOnce(roleLookup)
+        .mockReturnValueOnce(update);
+
+      const result = await service.updateInvitation(scopedCtx, 'invite-1', {
+        targetOrgRoleId: 'role-member',
+        targetAccountType: 'manager',
+      });
+
+      expect(result.success).toBe(true);
+      expect(update.update).toHaveBeenCalledWith({
+        target_org_role_id: 'role-member',
+        target_account_type: 'manager',
+      });
     });
 
     it('does nothing when there is no field to update', async () => {
