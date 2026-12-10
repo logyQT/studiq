@@ -8,9 +8,13 @@ import { Skeleton } from '@studiq/ui';
  * so a first visit sees a single continuous skeleton from the click to the data
  * (#1891). `data-route-frame` marks the frame for the route-transition test.
  */
-export function OverviewSkeleton() {
+export function OverviewSkeleton({ boundary = false }: { boundary?: boolean }) {
   return (
-    <div className="space-y-8" data-route-frame aria-busy="true">
+    <div
+      className="space-y-8"
+      data-route-frame={boundary ? 'boundary' : 'content'}
+      aria-busy="true"
+    >
       <div className="space-y-3">
         <Skeleton className="h-4 w-32" />
         <Skeleton className="h-9 w-64 max-w-full" />

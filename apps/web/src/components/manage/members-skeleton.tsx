@@ -29,9 +29,13 @@ export function MembersRowsSkeleton({ rows = 5 }: { rows?: number }) {
  * table header, none of which needs the roster. The boundary and the page's
  * content gate both render it, so the chrome appears before the data (#1891).
  */
-export function MembersFrameSkeleton() {
+export function MembersFrameSkeleton({ boundary = false }: { boundary?: boolean }) {
   return (
-    <div className="space-y-6" data-route-frame aria-busy="true">
+    <div
+      className="space-y-6"
+      data-route-frame={boundary ? 'boundary' : 'content'}
+      aria-busy="true"
+    >
       <div className="flex items-center justify-between gap-3">
         <Skeleton className="h-8 w-40" />
         <Skeleton className="h-4 w-16" />

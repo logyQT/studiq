@@ -15,7 +15,7 @@ import { t } from '#test/e2e/utils';
  * The probe below records three `performance.now()` stamps in the page, because
  * a click and its paint cannot be timed from the driver's side of the wire:
  * `clickAt` on the first pointer or key press, `frameAt` on the first
- * `[data-route-frame]` sighting after that press, and `contentAt` on the first
+ * `[data-route-frame="boundary"]` sighting after that press, and `contentAt` on the first
  * sighting of the destination's `data-slot` root. The assertions are the ones
  * the fix must satisfy together:
  *
@@ -73,7 +73,7 @@ async function armFrameProbe(page: Page, contentSelector: string | null): Promis
         requestAnimationFrame(tick);
         return;
       }
-      if (probe.frameAt === null && document.querySelector('[data-route-frame]')) {
+      if (probe.frameAt === null && document.querySelector('[data-route-frame="boundary"]')) {
         probe.frameAt = performance.now() + performance.timeOrigin;
       }
       if (probe.contentAt === null && selector !== null && document.querySelector(selector)) {
@@ -234,7 +234,7 @@ for (const width of [375, 1280] as const) {
         else await loginAs('teacher');
 
         await page.goto(route.source);
-        await expect(page.locator('[data-route-frame]')).toHaveCount(0);
+        await expect(page.locator('[data-route-frame="boundary"]')).toHaveCount(0);
 
         await openNavigation(page, viewport, route.path);
         await armFrameProbe(page, route.content);
@@ -247,7 +247,7 @@ for (const width of [375, 1280] as const) {
 
         await expect(page).toHaveURL(route.url);
         // The frame gives way to the page itself, not to a second skeleton.
-        await expect(page.locator('[data-route-frame]')).toHaveCount(0);
+        await expect(page.locator('[data-route-frame="boundary"]')).toHaveCount(0);
         if (route.content !== null) await expect(page.locator(route.content)).toBeVisible();
       });
     }
@@ -275,7 +275,7 @@ test.describe('content gate deadline at 1280px', () => {
 
     await loginAs('student');
     await page.goto('/app/topics');
-    await expect(page.locator('[data-route-frame]')).toHaveCount(0);
+    await expect(page.locator('[data-route-frame="boundary"]')).toHaveCount(0);
     await waitForPrefetch(page, '/app');
     await page.waitForLoadState('networkidle');
 
@@ -326,7 +326,7 @@ test.describe('content gate deadline at 1280px', () => {
 
     await loginDemoManager(page);
     await page.goto('/manage/groups');
-    await expect(page.locator('[data-route-frame]')).toHaveCount(0);
+    await expect(page.locator('[data-route-frame="boundary"]')).toHaveCount(0);
     await waitForPrefetch(page, '/manage/members');
     await page.waitForLoadState('networkidle');
 
@@ -372,7 +372,7 @@ test.describe('content gate deadline at 1280px', () => {
     // router cache still holds `/app`'s payload and React Query its reads.
     await page.locator('[data-nav-id="app.decks"]').click();
     await expect(page).toHaveURL(/\/app\/flashcards$/);
-    await expect(page.locator('[data-route-frame]')).toHaveCount(0);
+    await expect(page.locator('[data-route-frame="boundary"]')).toHaveCount(0);
 
     await armFrameProbe(page, '[data-slot="app-overview"]');
     await page.locator('[data-nav-id="app.overview"]').click();

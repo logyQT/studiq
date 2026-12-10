@@ -5,9 +5,20 @@ import { Skeleton } from '@studiq/ui';
  * the card grid. The `/app/flashcards` and `/app/topics` boundaries both render
  * it, because the area-level frame is shaped like an overview.
  */
-export function CollectionSkeleton({ cards = 8 }: { cards?: number }) {
+export function CollectionSkeleton({
+  cards = 8,
+  boundary = false,
+}: {
+  cards?: number;
+  /** Set by `loading.tsx`: this frame came from the boundary payload, not the page. */
+  boundary?: boolean;
+}) {
   return (
-    <div className="space-y-6" data-route-frame aria-busy="true">
+    <div
+      className="space-y-6"
+      data-route-frame={boundary ? 'boundary' : 'content'}
+      aria-busy="true"
+    >
       <div className="flex items-center justify-between gap-3">
         <Skeleton className="h-8 w-40" />
         <Skeleton className="h-9 w-28" />

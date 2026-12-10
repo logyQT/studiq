@@ -1,5 +1,5 @@
 import { OverviewSkeleton } from '@/components/shared/overview-skeleton';
 
 export default function AppAreaLoading() {
-  return <OverviewSkeleton />;
+  return <OverviewSkeleton boundary />;
 }
