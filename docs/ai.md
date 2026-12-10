@@ -128,10 +128,9 @@ no bucket, no table, nothing to sweep.
 - `packages/server/src/lib/ai/material.ts` is the seam: `MaterialProcessor.toText(bytes)` returns
   `{ content, length }` or `{ error }`, and `MATERIAL_PROCESSORS` maps what the **bytes** are (`text`, `image`,
   `audio`) to a processor. The declared `Content-Type` is never used: an image named `notes.txt` is still an image
-  (`sniffMimeType`), and a name outside `.txt` / `.md` / `.markdown` is not read as text. Today only text has a
-  processor; an image or audio signature answers `UNSUPPORTED_TYPE` until vision (#1154) and transcription (#1156)
-  replace their entries. PDF and DOCX are out of scope (no extraction dependency), so the picker offers only the three
-  text types (`MATERIAL_ACCEPT`).
+  (`sniffMimeType`), and a name outside `.txt` / `.md` / `.markdown` is not read as text. Only text has a
+  processor; an image or audio signature answers `UNSUPPORTED_TYPE`. PDF and DOCX are out of scope (no
+  extraction dependency), so the picker offers only the three text types (`MATERIAL_ACCEPT`).
 - The client uploads first, then sends the message with the user's text and the material as two text parts
   (`materialPartText` in `lib/ai-material.ts`). The bubble shows the user's text and a file chip, not the material. An
   upload that fails throws before anything is sent: the composer puts the typed text back, the file stays attached,
