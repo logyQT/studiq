@@ -48,6 +48,8 @@ interface AnswerForm {
 }
 
 interface QuestionFormDialogProps {
+  /** Shown above the actions, e.g. where the edited item is used. */
+  details?: React.ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialValues: Question | null;
@@ -63,6 +65,7 @@ interface QuestionFormDialogProps {
 }
 
 export function QuestionFormDialog({
+  details,
   open,
   onOpenChange,
   initialValues,
@@ -337,6 +340,7 @@ export function QuestionFormDialog({
             {t('save_failed')}
           </p>
         )}
+        {details}
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
             {t('cancel')}
