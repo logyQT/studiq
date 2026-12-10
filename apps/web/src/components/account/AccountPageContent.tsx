@@ -140,7 +140,7 @@ export function AccountPageContent() {
               size={80}
               className="size-20 rounded-full"
             />
-            <div className="absolute inset-0 flex items-center justify-center rounded-full bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
+            <div className="absolute inset-0 flex items-center justify-center rounded-full bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
               <div className="flex flex-col items-center gap-1 text-white">
                 <PenLine className="size-5" />
                 <span className="text-[10px] font-medium">{t('update_avatar')}</span>

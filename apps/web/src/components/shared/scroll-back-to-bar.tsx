@@ -34,7 +34,7 @@ export function ScrollBackToBar({
           initial={{ opacity: 0, y: isBottomBar ? 10 : -10 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: isBottomBar ? 10 : -10 }}
-          transition={{ duration: 0.2 }}
+          transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
           className={`flex backdrop-blur-sm overflow-hidden pointer-events-none ${barClasses} ${className}`}
           style={style}
         >
@@ -43,7 +43,7 @@ export function ScrollBackToBar({
               initial={{ opacity: 0, scale: 0.8 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.8 }}
-              transition={{ duration: 0.15 }}
+              transition={{ duration: 0.14, ease: [0.2, 0, 0, 1] }}
               onClick={onClick}
               className="text-foreground/70 hover:text-foreground transition-colors pointer-events-auto"
             >

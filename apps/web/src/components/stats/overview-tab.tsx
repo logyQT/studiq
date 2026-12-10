@@ -12,6 +12,7 @@ import { AlertTriangle, Brain, CalendarDays, CheckCircle2, Target, TrendingUp } 
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { DailyActivityChart } from '@/components/stats/daily-activity-chart';
+import { ReviewForecastCard } from '@/components/stats/review-forecast-card';
 import { StateBreakdownChart } from '@/components/stats/state-breakdown-chart';
 import { WeakPointsList } from '@/components/stats/weak-points-list';
 import { PlanLockedCard } from '@/components/shared/plan-locked-card';
@@ -175,6 +176,8 @@ export function OverviewTab() {
             )}
           </CardContent>
         </Card>
+
+        <ReviewForecastCard goal={dailyGoal} />
 
         <Card>
           <CardHeader>
