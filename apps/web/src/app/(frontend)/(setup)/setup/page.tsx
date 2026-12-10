@@ -29,7 +29,11 @@ function SetupShell() {
   const flow = useSetupFlow();
   const { state, persona, progress } = flow;
 
-  const isJoinForm = flow.formOpen && flow.selectedAction === 'join';
+  // ADR-0016 §4.1: an untyped caller carrying a token has exactly one action —
+  // join — and the accept types it from the invitation row. There is no type
+  // card and no earlier step, so the form is the whole step.
+  const untypedJoin = state.step === 'action' && !persona;
+  const isJoinForm = untypedJoin || (flow.formOpen && flow.selectedAction === 'join');
   const note = (() => {
     if (state.step === 'type') return t('rail.note_type');
     if (state.step === 'action') {
@@ -53,14 +57,17 @@ function SetupShell() {
 
   // Only the type and action steps carry a first-run sentence. While the claim
   // is unknown the loading block is the one live region; on a failed read the
-  // rail states the failure beside the alert block.
+  // rail states the failure beside the alert block. The join step is not "set
+  // up your space": the caller joins a space that already exists (#1877).
   const status =
     state.step === 'loading' || state.step === 'done'
       ? null
       : state.step === 'error'
         ? t('rail.status_error')
         : state.step === 'action'
-          ? t.rich('rail.status_action', { mark })
+          ? isJoinForm
+            ? t.rich('rail.status_join', { mark })
+            : t.rich('rail.status_action', { mark })
           : t('rail.status_type');
 
   const selected =
@@ -128,41 +135,51 @@ function SetupShell() {
               />
             ) : null}
 
-            {state.step === 'action' && persona ? (
-              <SetupActionStep
-                persona={persona}
-                actions={state.actions}
-                selectedAction={selected}
-                formOpen={flow.formOpen}
-                canGoBack={flow.claim === null}
-                onSelectAction={flow.chooseAction}
-                onNext={flow.next}
-                onBack={flow.back}
-                onSkip={() => {
-                  void flow.skip();
-                }}
-              >
-                {isJoinForm ? (
-                  <SetupJoinForm
-                    initialToken={flow.intentToken ?? undefined}
-                    isSubmitting={flow.isSubmitting}
-                    error={flow.submitError}
-                    onSubmit={flow.submitJoin}
-                    onBack={flow.back}
-                    onClearError={flow.clearError}
-                  />
-                ) : null}
-                {flow.formOpen && flow.selectedAction === 'create' ? (
-                  <SetupCreateForm
-                    persona={persona}
-                    isSubmitting={flow.isSubmitting}
-                    error={flow.submitError}
-                    onSubmit={flow.submitCreate}
-                    onBack={flow.back}
-                    onClearError={flow.clearError}
-                  />
-                ) : null}
-              </SetupActionStep>
+            {state.step === 'action' ? (
+              persona ? (
+                <SetupActionStep
+                  persona={persona}
+                  actions={state.actions}
+                  selectedAction={selected}
+                  formOpen={flow.formOpen}
+                  canGoBack={flow.claim === null}
+                  onSelectAction={flow.chooseAction}
+                  onNext={flow.next}
+                  onBack={flow.back}
+                  onSkip={() => {
+                    void flow.skip();
+                  }}
+                >
+                  {isJoinForm ? (
+                    <SetupJoinForm
+                      initialToken={flow.intentToken ?? undefined}
+                      isSubmitting={flow.isSubmitting}
+                      error={flow.submitError}
+                      onSubmit={flow.submitJoin}
+                      onBack={flow.back}
+                      onClearError={flow.clearError}
+                    />
+                  ) : null}
+                  {flow.formOpen && flow.selectedAction === 'create' ? (
+                    <SetupCreateForm
+                      persona={persona}
+                      isSubmitting={flow.isSubmitting}
+                      error={flow.submitError}
+                      onSubmit={flow.submitCreate}
+                      onBack={flow.back}
+                      onClearError={flow.clearError}
+                    />
+                  ) : null}
+                </SetupActionStep>
+              ) : (
+                <SetupJoinForm
+                  initialToken={flow.intentToken ?? undefined}
+                  isSubmitting={flow.isSubmitting}
+                  error={flow.submitError}
+                  onSubmit={flow.submitJoin}
+                  onClearError={flow.clearError}
+                />
+              )
             ) : null}
 
             {state.step === 'done' && persona ? (

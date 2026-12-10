@@ -18,6 +18,18 @@ function callback(query: string) {
   return new NextRequest(`http://localhost/api/v1/auth/callback${query}`);
 }
 
+type CallbackClient = ReturnType<typeof mockSupabaseClient>;
+
+/** An activation that claims an invitation and therefore types the account. */
+function claimActivation(mock: CallbackClient) {
+  claimInvitation.mockResolvedValue({ orgId: 'org-1' });
+  mock.auth.verifyOtp.mockResolvedValue({
+    data: { user: { id: 'u1', user_metadata: { invite_token: 'tok' } }, session: null },
+    error: null,
+  });
+  mock.auth.refreshSession.mockResolvedValue({ data: { session: null }, error: null });
+}
+
 // #301: /auth/callback reports failures as a 3xx redirect, so the shared
 // 4xx/5xx logger never fires. Failures are logged explicitly (code/status only,
 // never the token) and every response carries a trace id.
@@ -69,5 +81,69 @@ describe('GET /api/v1/auth/callback (#301)', () => {
     expect(res.headers.get('location')).toBe('http://localhost/app');
     expect(res.headers.get('x-trace-id')).toMatch(/^[0-9a-f]{32}$/);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  describe('session refresh after activation typed the account (#1877)', () => {
+    it('refreshes the session so the redirect carries the new claim', async () => {
+      claimActivation(mock);
+
+      const res = await GET(callback('?token_hash=fake&type=signup&next=/login'));
+
+      expect(mock.auth.refreshSession).toHaveBeenCalledTimes(1);
+      expect(res.status).toBe(307);
+      expect(res.headers.get('location')).toBe('http://localhost/login');
+      expect(res.headers.get('set-cookie')).toContain('active_org_id=org-1');
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    // A plain registration claims nothing, so it keeps the untyped token the
+    // proxy sends to /setup; refreshing there would mint a token for nothing.
+    it('does not refresh a session that claimed no invitation', async () => {
+      claimInvitation.mockResolvedValue(null);
+      mock.auth.verifyOtp.mockResolvedValue({
+        data: { user: { id: 'u1', user_metadata: {} }, session: null },
+        error: null,
+      });
+
+      await GET(callback('?token_hash=fake&type=signup&next=/setup'));
+
+      expect(mock.auth.refreshSession).not.toHaveBeenCalled();
+    });
+
+    // Best-effort: the row is typed and the invitation consumed, so a failed
+    // refresh must not turn activation into a failure or lose the membership.
+    it('still redirects to the claimed organization when the refresh fails', async () => {
+      claimActivation(mock);
+      mock.auth.refreshSession.mockResolvedValue({
+        data: { session: null },
+        error: { code: 'refresh_token_not_found', status: 400 },
+      });
+
+      const res = await GET(callback('?token_hash=fake&type=signup&next=/login'));
+
+      expect(res.status).toBe(307);
+      expect(res.headers.get('location')).toBe('http://localhost/login');
+      expect(res.headers.get('set-cookie')).toContain('active_org_id=org-1');
+      expect(warn).toHaveBeenCalledWith(
+        'Auth callback session refresh failed',
+        expect.objectContaining({
+          'error.code': 'refresh_token_not_found',
+          'error.status': 400,
+        }),
+      );
+    });
+
+    it('still redirects when the refresh throws', async () => {
+      claimActivation(mock);
+      mock.auth.refreshSession.mockRejectedValue(new Error('network down'));
+
+      const res = await GET(callback('?token_hash=fake&type=signup&next=/login'));
+
+      expect(res.status).toBe(307);
+      expect(res.headers.get('location')).toBe('http://localhost/login');
+      expect(warn).toHaveBeenCalledWith('Auth callback session refresh failed', {
+        'error.code': 'UNKNOWN',
+      });
+    });
   });
 });

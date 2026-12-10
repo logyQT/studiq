@@ -727,14 +727,15 @@ Use the right client for the context — there is **no browser-side Supabase cli
 
 Next.js 16 uses `proxy.ts` — **do NOT rename it to `middleware.ts`**:
 
-- `apps/web/src/proxy.ts` — main app: for non-API paths it refreshes the Supabase session, then applies `routeRules`. Every `/api/*` request returns early — before the session refresh and before any rule is evaluated — so `withAuth()` in the route file is the authoritative (and only) API authentication gate.
+- `apps/web/src/proxy.ts` — main app: for non-API paths it reads the session, then applies `routeRules`. A document load, a server action and a token at or near expiry take the authoritative `updateSession` refresh (`supabase.auth.getUser()`, one Supabase round trip); an RSC or prefetch request is decided from the session cookie alone (`decideSession`), so a navigation does not pay that round trip (#1890). Every `/api/*` request returns early — before the session read and before any rule is evaluated — so `withAuth()` in the route file is the authoritative (and only) API authentication gate.
 - `apps/admin` has **no `proxy.ts`** and no app-level auth, and it is **not deployed**. Its API routes are not `withAuth`-protected. Do not expose it; deployment is blocked until the ADR-0009 blockers clear. See `docs/decisions/0009-admin-is-internal-not-deployed.md`.
 
 Rules live in `packages/server/src/config/routes.config.ts` (`routeRules`) — evaluated in order, for UI paths only: the proxy returns for `/api/*` before `routeRules` is consulted, so an API rule could never run and none is declared.
 
-1. If the user is logged in and `redirectIfAuthenticated` matches → redirect to the neutral `/dashboard` landing (never an area: which area is home is the active org's permissions, which the proxy cannot read)
+1. If the user is logged in and `redirectIfAuthenticated` matches → redirect to the neutral `/dashboard` landing (never an area: which area is home is the active org's permissions, which the proxy cannot read); an untyped session goes to `/setup`, the one gated product route it may reach
 2. If `requireAuth` + no session → redirect to `/login?next=…`
-3. If `allowedAccountTypes` + account type mismatch → redirect to `/dashboard` (only the onboarding exceptions declare a persona: `/setup/org` MANAGER, `/setup` EDUCATOR)
+3. If the session has no account type and the rule does not opt in with `allowUntyped` → redirect to `/setup` (ADR-0016 §4.2: untyped is a first-class gated state, and the predicate is per rule, never a catch-all — a path with no rule passes as a public page, which is how `/join` forwards its token)
+4. If `allowedAccountTypes` + account type mismatch → redirect to `/dashboard` (only the onboarding exceptions declare a persona: `/setup/org` MANAGER, `/setup` EDUCATOR)
 
 API auth is per handler. `withAuth()` (a claim-bearing caller) or `withSession()` (a proven user with no claim, ADR-0016 §4.2) in the route file is the only gate — the proxy skips `/api/*`; the handlers that are deliberately open are declared in `PUBLIC_API` in the same `routes.config.ts`, and `__tests__/unit/proxy/api-auth-inventory.test.ts` fails on an undeclared open handler, on a declaration that no longer matches a route, or on a route rule that claims an API path. `subscription-plans` is the public pricing catalogue (`listPublic`/`getByKey`, no session). `stripe/webhook` is public because Stripe cannot send a session (signature-verified under the `stripe` driver); the mock driver still authenticates the caller itself (`withAuth`) and must keep doing so. A new route outside the declared set is public unless it calls `withAuth()` or `withSession()`.
 

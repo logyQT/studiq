@@ -9,6 +9,17 @@ export type RouteRule = {
   allowedAccountTypes?: string[];
   /** If the user is ALREADY logged in, redirect them here (useful for /login, /register) */
   redirectIfAuthenticated?: string;
+  /**
+   * May an authenticated session with **no** account type reach this rule?
+   *
+   * ADR-0016 §4.2 makes untyped a first-class gated state: the proxy sends such
+   * a session to `/setup` unless the matched rule opts in here. This is
+   * deliberately per rule, never a catch-all — a new rule is unreachable by an
+   * untyped session until it says otherwise. A path with no rule at all passes
+   * as a public page (`/join`, `/pricing`, `/terms`), so only gated product
+   * routes carry the predicate.
+   */
+  allowUntyped?: boolean;
 };
 
 /**
@@ -43,9 +54,10 @@ export const routeRules: RouteRule[] = [
     allowedAccountTypes: [AccountType.MANAGER],
   },
   // Slice 4 widens `/setup` to `requireAuth` only, because an untyped account
-  // must reach it. The old subroutes keep their persona gate until slice 8
-  // deletes them; each is declared before the `/setup` rule so it is tested
-  // first.
+  // must reach it. It is also the only rule an untyped session may reach
+  // (`allowUntyped`, ADR-0016 §4.2); `/join` has no rule and passes as a public
+  // page. The old subroutes keep their persona gate until slice 8 deletes them;
+  // each is declared before the `/setup` rule so it is tested first.
   {
     matcher: /^\/setup\/join\/?$/,
     requireAuth: true,
@@ -59,6 +71,7 @@ export const routeRules: RouteRule[] = [
   {
     matcher: /^\/setup(\/.*)?$/,
     requireAuth: true,
+    allowUntyped: true,
   },
 
   // The post-checkout landing page calls authenticated billing endpoints and
