@@ -1,5 +1,10 @@
-import { manageChecklistSteps, type ManageChecklistInput } from '@/lib/manage-checklist';
-import { readFileSync } from 'node:fs';
+import {
+  type ChecklistRead,
+  manageChecklistSteps,
+  type ManageChecklistInput,
+  resolveManageChecklistState,
+  showsTeacherChecklist,
+} from '@/lib/manage-checklist';
 import { describe, expect, it } from 'vitest';
 
 const fresh: ManageChecklistInput = {
@@ -59,16 +64,61 @@ describe('manager getting-started steps (#1328)', () => {
   });
 });
 
-describe('the two checklists never share a role (#1328)', () => {
-  it('keeps the teacher card off /edu for anyone who is not an educator', () => {
-    const source = readFileSync('apps/web/src/components/edu/onboarding-checklist.tsx', 'utf8');
+const settled: ChecklistRead = { isPending: false, isError: false, isFetching: false };
 
-    expect(source).toMatch(/orgs\.length === 0 \|\| !isStaff\) return null/);
+const stateOf = (
+  reads: ChecklistRead[],
+  overrides: Partial<Parameters<typeof resolveManageChecklistState>[0]> = {},
+) =>
+  resolveManageChecklistState({
+    hasOrg: true,
+    dismissed: false,
+    entitlementsPending: false,
+    reads,
+    ...overrides,
   });
 
-  it('shows no manager card while a read has failed', () => {
-    const source = readFileSync('apps/web/src/components/manage/onboarding-checklist.tsx', 'utf8');
+describe('when the manager card may paint (#1328)', () => {
+  it('renders no card outside an organisation', () => {
+    expect(stateOf([settled], { hasOrg: false })).toBe('hidden');
+  });
 
-    expect(source).toMatch(/query\.isError[\s\S]*if \(failed\) return null/);
+  it('renders no card for an organisation the manager dismissed', () => {
+    expect(stateOf([settled], { dismissed: true })).toBe('hidden');
+  });
+
+  it('waits while a read has no answer yet', () => {
+    expect(stateOf([settled, { ...settled, isPending: true }])).toBe('loading');
+  });
+
+  it('waits for the entitlement set that decides whether the branding step exists', () => {
+    expect(stateOf([settled], { entitlementsPending: true })).toBe('loading');
+  });
+
+  it('waits for a refetch over a cached copy, so no step flips after the first paint', () => {
+    expect(stateOf([settled, { ...settled, isFetching: true }])).toBe('loading');
+  });
+
+  it('reads a failed step as unknown, never as an empty organisation', () => {
+    // `data ?? []` would paint "0/5" and drop a step the plan does offer.
+    expect(stateOf([settled, { ...settled, isError: true }])).toBe('hidden');
+  });
+
+  it('paints once every read that feeds a step has settled', () => {
+    expect(stateOf([settled, settled])).toBe('ready');
+  });
+});
+
+describe('who the two checklists belong to (#1328)', () => {
+  it('gives the /edu card to an educator', () => {
+    expect(showsTeacherChecklist('educator')).toBe(true);
+  });
+
+  it('keeps the /edu card off a manager, who has the /manage card instead', () => {
+    expect(showsTeacherChecklist('manager')).toBe(false);
+  });
+
+  it('keeps the /edu card off a caller with no account type', () => {
+    expect(showsTeacherChecklist(undefined)).toBe(false);
   });
 });

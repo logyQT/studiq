@@ -7,7 +7,11 @@ import { useApiQuery } from '@/hooks/use-api';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useEntitlements } from '@/hooks/use-entitlements';
 import { useOrgs } from '@/hooks/use-orgs';
-import { manageChecklistSteps } from '@/lib/manage-checklist';
+import {
+  type ChecklistRead,
+  manageChecklistSteps,
+  resolveManageChecklistState,
+} from '@/lib/manage-checklist';
 import { ORG_MEMBERS_URL } from '@/lib/nav-prefetch';
 import { organizationKeys } from '@/lib/query-keys';
 
@@ -25,19 +29,25 @@ function readDismissed(orgId: string): boolean {
   }
 }
 
-/** Every read below is fresh on each mount, so a step ticks when the manager comes back (#347). */
-const FRESH = { staleTime: 0 } as const;
+/**
+ * Every read is fresh on each mount, so a step ticks when the manager comes back (#347).
+ * A focus refetch is off: it would take the card off the page under a manager who only
+ * looked at another window, and the mount is the return the steps must follow.
+ */
+const FRESH = { staleTime: 0, refetchOnWindowFocus: false } as const;
 
 /** "Set up your organization": the getting-started card of the manager (#1328). */
 export function ManageOnboardingChecklist() {
   const t = useTranslations('ManageOnboarding');
   const { activeOrg } = useOrgs();
   const orgId = activeOrg?.id;
-  const enabled = !!orgId;
   const canBrand = useEntitlement()('branding');
   const { isPending: entitlementsPending } = useEntitlements();
   // The orgs dismissed in this session; the stored flag covers earlier sessions.
   const [dismissedNow, setDismissedNow] = useState<string[]>([]);
+  // The flag is per org, so it decides before the reads: a dismissed card opens no request.
+  const dismissed = !!orgId && (dismissedNow.includes(orgId) || readDismissed(orgId));
+  const enabled = !!orgId && !dismissed;
 
   const members = useApiQuery<RoleRow[]>({
     queryKey: organizationKeys.members(orgId),
@@ -77,22 +87,18 @@ export function ManageOnboardingChecklist() {
     ...FRESH,
   });
 
-  if (!orgId || dismissedNow.includes(orgId) || readDismissed(orgId)) return null;
-  // A failed read is not knowledge: "0/3" would be a false answer, so the card stays out.
-  const failed = [members, groups, invites, pools, assignments, organization].some(
-    (query) => query.isError,
-  );
-  if (failed) return null;
-  // One render with every step known: a step that appears late would shift the card.
-  const ready =
-    !entitlementsPending &&
-    !members.isPending &&
-    !groups.isPending &&
-    !invites.isPending &&
-    !pools.isPending &&
-    (poolCount === 0 || !assignments.isPending) &&
-    (!canBrand || !organization.isPending);
-  if (!ready) return null;
+  // A step the plan or the organisation does not offer has no read, and no read is not a wait.
+  const reads: ChecklistRead[] = [members, groups, invites, pools];
+  if (poolCount > 0) reads.push(assignments);
+  if (canBrand) reads.push(organization);
+
+  const state = resolveManageChecklistState({
+    hasOrg: !!orgId,
+    dismissed,
+    entitlementsPending,
+    reads,
+  });
+  if (state !== 'ready') return null;
 
   const items = manageChecklistSteps({
     members: members.data ?? [],
