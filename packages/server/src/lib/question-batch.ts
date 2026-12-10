@@ -245,12 +245,15 @@ export async function batchCopyQuestions(
   });
   if (copyError) return toDbFailure(copyError);
 
+  // The function answers in the order of `items`; the result follows `done`, the request order.
+  const createdBySource = new Map(copyable.map((source, index) => [source.id, created[index]]));
+  const result = outcome(
+    ids,
+    copyable.map((source) => source.id),
+    reason,
+  );
   return success({
-    ...outcome(
-      ids,
-      copyable.map((source) => source.id),
-      reason,
-    ),
-    created,
+    ...result,
+    created: result.done.flatMap((id) => createdBySource.get(id) ?? []),
   });
 }
