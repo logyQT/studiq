@@ -68,4 +68,18 @@ describe('questionBulkAccess', () => {
 
     expect(asked).toContainEqual(['question.delete', { createdBy: 'colleague', orgId: 'org-1' }]);
   });
+
+  it('asks without an organisation for a personal bank or one not yet loaded', () => {
+    const asked: Array<string | undefined> = [];
+    const record: PermissionChecker = (_key, resource) => {
+      if (resource) asked.push(resource.orgId);
+      return false;
+    };
+
+    questionBulkAccess([own], { created_by: 'me', organization_id: null }, record);
+    questionBulkAccess([own], undefined, record);
+
+    expect(asked).toHaveLength(4);
+    expect(asked.every((orgId) => orgId === undefined)).toBe(true);
+  });
 });

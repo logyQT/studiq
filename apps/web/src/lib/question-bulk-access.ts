@@ -16,7 +16,8 @@ export function questionBulkAccess(
   bank: BulkBank | undefined,
   permission: PermissionChecker,
 ) {
-  const orgId = bank?.organization_id ?? undefined;
+  // A personal bank has no organisation: the permission is then asked without one.
+  const orgId = bank?.organization_id === null ? undefined : bank?.organization_id;
   const every = (key: string) =>
     selected.length > 0 &&
     selected.every((q) => permission(key, { createdBy: q.created_by, orgId }));
