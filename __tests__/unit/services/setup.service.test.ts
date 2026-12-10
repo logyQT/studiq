@@ -253,6 +253,27 @@ describe('SetupService.finalize — the stored key outranks every other read (AD
     expect(accountTypes.setAccountType).not.toHaveBeenCalled();
   });
 
+  it('resumes the row a racing insert could not write', async () => {
+    // The unique key answered 23505 and the racing row is resumable, so this
+    // attempt takes it over and runs the action from the stored space.
+    mock.from
+      .mockReturnValueOnce(chain(null))
+      .mockReturnValueOnce(chain(null, { code: '23505', message: 'duplicate key' }))
+      .mockReturnValueOnce(chain(row({ status: 'failed' })))
+      .mockReturnValueOnce(chain(row({ status: 'pending' })))
+      .mockReturnValueOnce(chain(null))
+      .mockReturnValueOnce(chain(row({ status: 'complete', organization_id: 'org-1' })))
+      .mockReturnValueOnce(chain(null));
+
+    const result = await service.finalize('user-1', INPUT);
+
+    expect(result).toEqual({
+      success: true,
+      data: { destination: '/edu', organizationId: 'org-1' },
+    });
+    expect(organizations.createForUser).toHaveBeenCalledWith('user-1', { name: 'Matematyka 2B' });
+  });
+
   it('reclaims a pending row past its lease and resumes from the stored space', async () => {
     const reclaim = chain(row({ organization_id: 'org-existing' }));
     mock.from
