@@ -322,6 +322,19 @@
     scrollbar-color: var(--muted-foreground) transparent;
   }
 
+  /*
+   * The entry and exit layers (Radix, vaul, sonner) read `--tw-ease`, and
+   * Tailwind v4 declares `@property --tw-ease { inherits: false }`: a value on
+   * `:root` never reaches the element. Setting it on every element puts the one
+   * curve on those layers too; an explicit `ease-*` utility still overrides it.
+   */
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    --tw-ease: cubic-bezier(0.2, 0, 0, 1);
+  }
+
   /* iOS Safari ignores the viewport's `user-scalable=no`, so the meta tag alone
      still lets a pinch through. Panning stays available; pinch and double-tap
      zoom do not, because a zoomed page clips the fixed rows of the study and
@@ -659,6 +672,41 @@ body:has([data-top-bar='app']):has([data-collapsible='icon']) {
 
 [data-sonner-toaster] [data-sonner-toast][data-type='info'] [data-icon] {
   color: var(--info);
+}
+
+/*
+ * The motion ceiling (DESIGN.md: 140ms hover/press, 220ms entrance, 320ms hard
+ * limit). vaul drives the drawer twice: `transition: transform .5s` inline for the
+ * drag, and a `slideFromBottom` keyframe animation for the entry. Overriding only
+ * the transition left every drawer sliding in for 500ms, so both are pinned here,
+ * and the overlay's fade with them.
+ */
+[data-vaul-drawer],
+[data-vaul-overlay] {
+  transition-duration: 220ms !important;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1) !important;
+  animation-duration: 220ms !important;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1) !important;
+}
+
+/*
+ * Radix, vaul and sonner own the entry and exit animations of their layers, so
+ * a reduced-motion visitor could not opt out of their slide and zoom. Collapse
+ * those layers to their final state instead: the opacity change stays, and the
+ * duration stays just above zero so `animationend` still fires and the presence
+ * wrapper still unmounts a closing layer. The spinner is not in this set: a
+ * frozen `Loader2` reads as a control that stopped.
+ */
+@media (prefers-reduced-motion: reduce) {
+  [data-state='open'],
+  [data-state='closed'],
+  [data-vaul-drawer],
+  [data-vaul-overlay],
+  [data-sonner-toast] {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Strip the dashboard chrome for print (the assignment print view); screen
