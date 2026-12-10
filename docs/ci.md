@@ -103,9 +103,9 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
 
 ### `verify.yml` jobs
 
-- `scope` — diff router. Publishes `app`, `qa_shards` and `ai_suite`; docs-only,
-  `apps/admin`-only and QA-only PRs skip the jobs they cannot affect. `checks`
-  is deliberately ungated (ADR-0008).
+- `scope` — diff router. Publishes `app`, `mutation_surface`, `qa_shards` and
+  `ai_suite`; docs-only, `apps/admin`-only and QA-only PRs skip the jobs they
+  cannot affect. `checks` is deliberately ungated (ADR-0008).
 - `checks` — `format:check`, `lint`, `review:static --rules-only` (the ast-grep
   tautology rules and their tests), `env:check`, `env:scan`, `knip`,
   `typecheck:all`, `review:changed` (shellcheck, actionlint and squawk on the
@@ -113,6 +113,9 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
   then the duplication gate (PR: new clones vs the base branch; nightly:
   dashboard + trend report, see [Duplication](#duplication)).
 - `unit` / `integration` — gated on `scope.app`.
+- `mutation` — the mutation gate on pull requests that touch
+  `packages/server/src/**` or `apps/web/src/lib/**`. Not a required context; see
+  [Mutation gate](#mutation-gate).
 - `stripe-sandbox` — the dedicated Stripe test account (#1636). It runs only
   when `STRIPE_SANDBOX_ENABLED` is `true` and the run is scheduled/manual, the
   PR carries the `payments` label, or the diff touches the payment surface:
@@ -277,6 +280,42 @@ bun run review:changed -- --ref HEAD # uncommitted work
 ```
 
 Exit `0` clean, `1` findings, `2` bad usage or a tool that could not run.
+
+## Mutation gate
+
+A test can be green with and without the line it claims to guard. The suite
+covers the line, the assertion runs, and the value it checks is not the value the
+mutation changes — so an unpinned authorship filter, permission gate or
+`SECURITY INVOKER` posture merges unnoticed. The `mutation` job deletes that
+step from the review: it breaks each added product line one way and reports
+whether any test noticed.
+
+`scripts/mutate-diff.ts` (package script `mutation:diff`) reads
+`git diff --unified=0 <base>...<head>` for `packages/server/src/**` and
+`apps/web/src/lib/**`, applies a fixed operator table to the added lines, orders
+the candidates by `sha256("<pr>|<file>|<line>")` and runs the first `--max` (25).
+Each mutant runs the first unit test that reaches the module through the static
+import graph, with a 60 s budget; `scripts/mutate.ts` does the break, the run and
+the revert, so there is one mutation implementation.
+
+The job fails on a `SURVIVED` row (every covering test passed with the line
+broken) and on an `ERROR` row (a timeout, no report, a failed revert) — an error
+is never a pass. `UNCOVERED` (no unit test reaches the module) is reported and
+does not fail in v1. A skipped job — a docs, admin or QA-only PR — reports
+success, the same shape as every other leg.
+
+The job writes the NDJSON rows and a markdown table: the artifact
+`mutation-report` holds both, and the table is appended to the run's step summary.
+It is **not** a required context; the ruleset change is the operator's step once
+the gate has earned it. Plan, operator table and roll-out:
+[docs/plans/mutation-ci.md](plans/mutation-ci.md).
+
+```bash
+bun run mutation:diff -- --base origin/main --head HEAD --max 5
+```
+
+Exit `0` clean, `1` a survivor or an error, `2` bad usage or a precondition such
+as a dirty worktree.
 
 ## Flaky tests
 
