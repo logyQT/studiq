@@ -270,10 +270,14 @@ queue"); otherwise stop at `READY` and the author merges.
 
 ### 3.5 Merge
 
-Only in merge mode, only when all gates are green. Read the body first: a PR that
-ships the whole issue names `Closes #<n>` or `Fixes #<n>`; a slice names
-`Refs #<n>` and says what stays open. The merge is what closes the issue — a
-missing keyword leaves it open, and the next reader re-verifies shipped work.
+Only in merge mode, only when all gates are green. The same body check runs
+before a `READY` handoff, because the operator merges from there.
+
+The reviewer has matched the body's closing keyword to the scope; confirm one is
+there. Missing on our own PR: add it with `gh pr edit <pr> --body-file <file>` —
+`Closes #<n>` when the packet is the whole issue, `Refs #<n>` when it is a slice.
+An external author owns the body: merge, then close the issue with
+`gh issue close <n> --reason completed`.
 
 ```bash
 bun run stack:check -- <pr>        # a stack: bottom first
