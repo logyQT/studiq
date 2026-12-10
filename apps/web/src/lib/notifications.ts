@@ -77,6 +77,8 @@ export function notificationParams(
         count: typeof item.payload.count === 'number' ? item.payload.count : 0,
         banks: list(item.payload.bankNames),
         groups: list(item.payload.groupNames),
+        // A single-student target names no group: the sentence is left out, not printed empty.
+        hasGroups: list(item.payload.groupNames) === '' ? 'no' : 'yes',
         opensAt: text(item.payload.opensAt),
         closesAt: text(item.payload.closesAt),
         seal: item.payload.sealOrgWide === true ? 'org' : 'groups',

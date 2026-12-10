@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NOTIFICATION_TYPES } from '@studiq/server/models/notification.model';
+import { createTranslator } from 'next-intl';
 import { describe, expect, it } from 'vitest';
+import en from '@/i18n/messages/en.json';
+import pl from '@/i18n/messages/pl.json';
 import {
   notificationArea,
   notificationHref,
@@ -165,5 +168,45 @@ describe('messages', () => {
     ]) {
       expect(labels[key], `${locale}: ${key}`).toBeTruthy();
     }
+  });
+});
+
+describe('the reservation notice (#1329)', () => {
+  const payload = {
+    publisherName: 'Jan',
+    title: 'Test',
+    count: 2,
+    bankNames: ['Fizyka'],
+    opensAt: '2026-11-20',
+    closesAt: '2026-11-21',
+    sealOrgWide: false,
+  };
+  const render = (locale: 'en' | 'pl', groupNames: string[]) => {
+    const t = createTranslator({
+      locale,
+      messages: locale === 'en' ? en : pl,
+      namespace: 'Notifications',
+    });
+    return t(
+      'type_bank_items_reserved',
+      notificationParams({ type: 'bank_items_reserved', payload: { ...payload, groupNames } }),
+    );
+  };
+
+  it.each([
+    ['en', 'Groups: 8B'],
+    ['pl', 'Grupy: 8B'],
+  ] as const)('names the groups when there are some (%s)', (locale, sentence) => {
+    expect(render(locale, ['8B'])).toContain(sentence);
+  });
+
+  it.each([
+    ['en', 'Groups'],
+    ['pl', 'Grupy'],
+  ] as const)('leaves the group sentence out for an individual target (%s)', (locale, word) => {
+    const text = render(locale, []);
+
+    expect(text).not.toContain(word);
+    expect(text).not.toContain(': .');
   });
 });

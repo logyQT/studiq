@@ -524,7 +524,7 @@
     "type_assignment_graded": "Your assignment was graded: {title}",
     "type_report_message": "New message in a report from: {name}",
     "type_invitation_accepted": "Invitation accepted: {name}",
-    "type_bank_items_reserved": "{name} reserved {count, plural, one {# of your questions} other {# of your questions}} (bank: {banks}) for {title}. Groups: {groups}. Opens {opensAt}, closes {closesAt}.{seal, select, org { Sealed for the whole organisation.} other {}}"
+    "type_bank_items_reserved": "{name} reserved {count, plural, one {# of your questions} other {# of your questions}} (bank: {banks}) for {title}.{hasGroups, select, yes { Groups: {groups}.} other {}} Opens {opensAt}, closes {closesAt}.{seal, select, org { Sealed for the whole organisation.} other {}}"
   },
   "Breadcrumbs": {
     "difficulty": "Difficulty",
