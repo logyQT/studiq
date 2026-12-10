@@ -59,9 +59,8 @@ async function authoredIds(
 }
 
 /**
- * Soft delete of many items (#1171, #1333): one update, so it never half-applies. An item bound
- * to an assessment keeps its row, version and options. An item that the caller does not author,
- * or that is gone, is skipped.
+ * Soft delete of many items (#1171, #1333): one update, so it never half-applies. An item bound to
+ * an assessment keeps its row, version and options; one the caller does not author is skipped.
  */
 export async function batchDeleteQuestions(
   supabase: Db,

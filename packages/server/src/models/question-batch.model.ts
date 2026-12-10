@@ -35,7 +35,7 @@ export type QuestionBatchDeleteInput = z.infer<typeof QuestionBatchDeleteSchema>
 export type QuestionBatchTopicsInput = z.infer<typeof QuestionBatchTopicsSchema>;
 export type QuestionBatchCopyInput = z.infer<typeof QuestionBatchCopySchema>;
 
-/** Why an item was left out of a bulk action. A foreign and a missing item answer alike. */
+/** Why an item was left out: a foreign and a missing item answer alike. */
 export type QuestionBatchSkipReason = 'NOT_FOUND' | 'FORBIDDEN';
 
 export interface QuestionBatchResult {
