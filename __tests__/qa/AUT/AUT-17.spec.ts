@@ -59,8 +59,8 @@ const FOREIGN_NAV = {
 } as const;
 
 const UI = {
-  /** First-run chooser of `/setup` — must never be the teacher's landing state. */
-  setupTitle: 'Witaj w StudiQ',
+  /** `/setup` confirmation for an already-onboarded teacher. */
+  setupTitle: 'Gotowe. Miłej pracy.',
   loginTitle: 'Witaj ponownie',
 } as const;
 
@@ -185,7 +185,7 @@ test.describe('AUT-17 — a teacher on the routes of other roles', () => {
     ).toBeVisible();
   });
 
-  test('/setup is allowed for the teacher and returns to /edu when an org already exists', async ({
+  test('/setup is allowed for the teacher and shows the confirmation when an org already exists', async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -195,14 +195,11 @@ test.describe('AUT-17 — a teacher on the routes of other roles', () => {
     await signIn(page, 'teacher');
     await expectTenantSession(page, 'teacher');
 
-    // `/setup/org` is manager-only (asserted above), but `/setup` itself is the
-    // educator's route: the proxy answers 200 instead of the 307 the other one
-    // gets.
+    // `/setup/org` is manager-only (asserted above), but `/setup` itself is
+    // auth-only since slice 4, so the proxy answers 200 instead of a redirect.
     const setup = await page.request.get('/setup', { maxRedirects: 0 });
     expect(setup.status(), 'GET /setup is allowed for an educator').toBe(200);
 
-    // Why it then leaves `/setup`: the gate sends an already-onboarded caller to
-    // the landing, which resolves the area from the org's permissions.
     const orgs = await page.request.get('/api/v1/me/orgs');
     expect(orgs.ok(), 'GET /api/v1/me/orgs').toBe(true);
     const orgList = await json<{ data?: { orgs?: Array<{ id: string; name: string }> } }>(orgs);
@@ -210,17 +207,15 @@ test.describe('AUT-17 — a teacher on the routes of other roles', () => {
     expect(orgList.data?.orgs?.[0]?.id).toBe(tenant.org!.id);
     expect(orgList.data?.orgs?.[0]?.name).toBe(tenant.org!.name);
 
-    // The parenthetical of the case: an already-onboarded teacher is sent to the
-    // dashboard, not shown the first-run chooser.
+    // The parenthetical of the case: an already-onboarded teacher sees the
+    // confirmation, never the first-run action step.
     await page.goto('/setup');
-    await expect(page).toHaveURL(/\/edu$/, { timeout: 20_000 });
+    await expect(page).toHaveURL(/\/setup$/, { timeout: 20_000 });
     await expect(
-      page.locator('[data-slot="breadcrumb-page"]', { hasText: DASHBOARDS.teacher.marker }),
+      page.getByRole('heading', { level: 1, name: UI.setupTitle }),
+      'the first-run action step is not shown to a teacher who already has an organization',
     ).toBeVisible();
-    await expect(
-      page.getByText(UI.setupTitle, { exact: true }),
-      'the first-run chooser is not shown to a teacher who already has an organization',
-    ).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Przygotuj swoją przestrzeń.' })).toHaveCount(0);
   });
 });
 

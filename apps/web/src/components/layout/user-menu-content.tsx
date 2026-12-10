@@ -22,6 +22,7 @@ import { ThemeSwitch } from '@/components/shared/theme-switch/theme-switch';
 import { useAccountName } from '@/hooks/use-account-name';
 import { usePermissions } from '@/hooks/use-permissions';
 import { resolveDashboardArea } from '@/lib/dashboard-home';
+import { clearLastRoute } from '@/lib/last-route';
 import { OPEN_NOTIFICATIONS_EVENT } from '@/lib/notifications';
 import { OPEN_SHORTCUTS_EVENT } from '@/lib/shortcuts';
 import { cn } from '@/lib/utils';
@@ -62,7 +63,10 @@ const PLAIN_ITEM_CLASS =
 
 const DESTRUCTIVE_ITEM_CLASS = 'text-destructive hover:bg-destructive/10 hover:text-destructive';
 
-async function handleLogout() {
+async function handleLogout(userId: string | null) {
+  // A resumed route belongs to the session that recorded it. Clearing before the
+  // request means even a failed logout cannot hand it to the next visitor.
+  if (userId) clearLastRoute(userId);
   try {
     const res = await fetch('/api/v1/auth/logout', { method: 'POST' });
     if (!res.ok) throw new Error('Logout failed');
@@ -152,12 +156,13 @@ export function UserMenuLogout({
   onItemClick?: () => void;
 }) {
   const t = useTranslations('DashboardLayout');
+  const { user } = useAuth();
 
   return (
     <MenuEntry
       variant={variant}
       onSelect={() => {
-        void handleLogout();
+        void handleLogout(user?.id ?? null);
         onItemClick?.();
       }}
       destructive

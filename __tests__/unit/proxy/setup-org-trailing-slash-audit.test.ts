@@ -1,8 +1,8 @@
 /**
- * Audit: /setup/org trailing-slash hardening test.
+ * Audit: the /setup subroute order and trailing-slash hardening.
  *
- * After the fix, /setup/org/ should match the MANAGER-only rule,
- * not fall through to the EDUCATOR catch-all.
+ * Slice 4 widens `/setup` to auth-only; `/setup/org` stays ahead of it and the
+ * two legacy subroutes keep an explicit educator gate until slice 8.
  */
 
 import { routeRules } from '@studiq/server/config/routes.config';
@@ -31,18 +31,30 @@ describe('/setup/org trailing-slash hardening', () => {
     expect(ruleA?.matcher.source).toBe(ruleB?.matcher.source);
   });
 
-  it('/setup (without /org) still allows EDUCATOR', () => {
+  it('/setup (without /org) requires auth and names no persona', () => {
     const rule = matchRule('/setup');
-    expect(rule?.allowedAccountTypes).toEqual(['educator']);
+    expect(rule?.requireAuth).toBe(true);
+    expect(rule?.allowedAccountTypes).toBeUndefined();
   });
 
-  it('/setup/ (trailing slash) still allows EDUCATOR', () => {
+  it('/setup/ (trailing slash) also requires auth and names no persona', () => {
     const rule = matchRule('/setup/');
-    expect(rule?.allowedAccountTypes).toEqual(['educator']);
+    expect(rule?.requireAuth).toBe(true);
+    expect(rule?.allowedAccountTypes).toBeUndefined();
   });
 
-  it('/setup/anything still allows EDUCATOR', () => {
+  it('/setup/anything requires auth and names no persona', () => {
     const rule = matchRule('/setup/some-page');
-    expect(rule?.allowedAccountTypes).toEqual(['educator']);
+    expect(rule?.requireAuth).toBe(true);
+    expect(rule?.allowedAccountTypes).toBeUndefined();
   });
+
+  it.each(['/setup/join', '/setup/join/', '/setup/classroom', '/setup/classroom/'])(
+    '%s keeps the explicit educator gate',
+    (path) => {
+      const rule = matchRule(path);
+      expect(rule?.requireAuth).toBe(true);
+      expect(rule?.allowedAccountTypes).toEqual(['educator']);
+    },
+  );
 });

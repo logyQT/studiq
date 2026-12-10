@@ -21,7 +21,8 @@ export class SearchController {
       };
     }
 
-    const result = await this.service.search(parsed.data.q, ctx, parsed.data.limit);
+    const { q, limit, types } = parsed.data;
+    const result = await this.service.search(q, ctx, limit, types);
 
     if (isFailure(result)) return controllerResponse.error(result.error);
 

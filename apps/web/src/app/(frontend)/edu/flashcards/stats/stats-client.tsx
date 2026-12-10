@@ -140,7 +140,7 @@ export default function EduFlashcardStatsClient() {
                 <span className="w-16 text-sm font-medium text-right">{item.label}</span>
                 <div className="flex-1 h-5 bg-muted rounded-full overflow-hidden">
                   <div
-                    className={`h-full ${item.color} transition-all duration-500 rounded-full`}
+                    className={`h-full ${item.color} transition-all duration-[220ms] rounded-full`}
                     style={{
                       width: `${difficultyTotal > 0 ? (item.count / difficultyTotal) * 100 : 0}%`,
                     }}

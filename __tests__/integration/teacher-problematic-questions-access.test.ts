@@ -53,7 +53,7 @@ describe(`${FUNCTION_NAME} access (#1788)`, () => {
   let bankId = '';
   const banks: string[] = [];
 
-  async function createBank(organizationId: string) {
+  async function createBank(organizationId: string | null) {
     const bank = await service
       .from('question_banks')
       .insert({
@@ -86,7 +86,7 @@ describe(`${FUNCTION_NAME} access (#1788)`, () => {
     name: string,
     options: {
       author?: string;
-      questionOrg?: string;
+      questionOrg?: string | null;
       status?: 'deleted';
       bank?: string;
       answeredBy?: string;
@@ -101,7 +101,7 @@ describe(`${FUNCTION_NAME} access (#1788)`, () => {
         type: 'mcq',
         explanation: fixtureExplanation(name),
         created_by: options.author ?? people.teacher.user.id,
-        organization_id: options.questionOrg ?? orgId,
+        organization_id: options.questionOrg === undefined ? orgId : options.questionOrg,
         bank_id: options.bank ?? banks[options.questionOrg ? 2 : 1]!,
       })
       .select('id')
@@ -141,7 +141,7 @@ describe(`${FUNCTION_NAME} access (#1788)`, () => {
   async function ask(
     client: SupabaseClient<Database>,
     userId: string,
-    args: { p_organization_id?: string; p_bank_id?: string } = {},
+    args: { p_organization_id?: string; p_bank_id?: string; p_personal_only?: boolean } = {},
   ) {
     const { data, error } = await client.rpc(FUNCTION_NAME, { p_user_id: userId, ...args });
     expect(error).toBeNull();
@@ -168,10 +168,12 @@ describe(`${FUNCTION_NAME} access (#1788)`, () => {
     foreignOrgId = await seedOrg('foreign', account(people.foreign, 'teacher'), [
       account(people.outsider, 'member'),
     ]);
-    // The filtered bank, the bank of every other question, and one of the other organization.
+    // The filtered bank, the bank of every other question, one of the other
+    // organization, and the caller's personal bank (#1710).
     bankId = await createBank(orgId);
     await createBank(orgId);
     await createBank(foreignOrgId);
+    const personalBankId = await createBank(null);
 
     await seed('plain', { bank: bankId });
     await seed('practice', { stamp: null });
@@ -188,6 +190,7 @@ describe(`${FUNCTION_NAME} access (#1788)`, () => {
       answeredBy: people.author.user.id,
     });
     await seed('foreign-question', { author: people.foreign.user.id });
+    await seed('personal-question', { questionOrg: null, bank: personalBankId });
   });
 
   afterAll(async () => {
@@ -217,9 +220,24 @@ describe(`${FUNCTION_NAME} access (#1788)`, () => {
     expect(await ask(teacher, id)).toEqual([
       'other-org-attempt',
       'other-org-question',
+      'personal-question',
       'plain',
       'practice',
     ]);
+  });
+
+  // #1710: a NULL organization used to mean "every organization of the caller", so
+  // a personal call named org questions and counted org learners. `p_personal_only`
+  // is the explicit personal scope: no organisation, therefore no roster, therefore
+  // no problem list.
+  it('admits no learner and no org question in the personal scope (#1710)', async () => {
+    const teacher = await signIn(people.teacher);
+    const id = people.teacher.user.id;
+
+    expect(await ask(teacher, id, { p_personal_only: true })).toEqual([]);
+    // The same caller's personal question is reached only by the unfiltered call,
+    // whose documented behaviour is unchanged.
+    expect(await ask(teacher, id)).toContain('personal-question');
   });
 
   it('gives a member nothing, even for their own question', async () => {

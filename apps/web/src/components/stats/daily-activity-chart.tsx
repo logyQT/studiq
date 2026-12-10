@@ -83,8 +83,18 @@ export function DailyActivityChart({ data, goal, range, onRangeChange }: DailyAc
               />
             )}
             <Brush dataKey="date" height={30} stroke="var(--chart-1)" fill="var(--muted)" />
-            <Bar dataKey="reviews" fill="var(--color-reviews)" radius={[4, 4, 0, 0]} />
-            <Bar dataKey="correct" fill="var(--color-correct)" radius={[4, 4, 0, 0]} />
+            <Bar
+              dataKey="reviews"
+              fill="var(--color-reviews)"
+              radius={[4, 4, 0, 0]}
+              isAnimationActive={false}
+            />
+            <Bar
+              dataKey="correct"
+              fill="var(--color-correct)"
+              radius={[4, 4, 0, 0]}
+              isAnimationActive={false}
+            />
           </BarChart>
         </ResponsiveContainer>
       </ChartContainer>

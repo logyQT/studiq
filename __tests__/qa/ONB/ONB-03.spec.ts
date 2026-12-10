@@ -1,6 +1,7 @@
 import { request as apiRequest, type APIRequestContext, type Page } from '@playwright/test';
 import { expectNeutralLandingRedirect } from '#test/helpers/dashboard';
 import { json } from '#test/helpers/json';
+import { resetFirstRunTenant } from '#test/helpers/db-admin';
 import { qaAppUrl } from '#test/helpers/qa-pointer';
 import { expect, loadTenant, loginAs, test } from '#test/qa/fixtures/tenant';
 
@@ -143,6 +144,10 @@ test.beforeEach(resolveCaseAccounts);
 // and minting it in the per-attempt hook keeps that true regardless of how the
 // previous attempt ended.
 test.beforeEach(async () => {
+  // A retry starts from the first-run state: the previous attempt may have
+  // joined (and written the completion marker) before it failed.
+  await resetFirstRunTenant(INVITEE.id);
+
   const api = await managerApi();
   try {
     invite = await mintInvite(api, INVITEE.email, await teacherRoleId(api));
@@ -165,6 +170,10 @@ test.afterEach(async () => {
   } finally {
     await api.dispose();
   }
+
+  // The join writes `setup_completed_at`; clear it with the membership so the
+  // next test starts on the action step again.
+  await resetFirstRunTenant(INVITEE.id);
 });
 
 test.describe('@case:ONB-03 @area:ONB @prio:P2 join an organization by invite code', () => {
@@ -187,30 +196,24 @@ test.describe('@case:ONB-03 @area:ONB @prio:P2 join an organization by invite co
     await expectNeutralLandingRedirect(page);
 
     await page.goto('/setup');
-    await expect(page.getByRole('heading', { name: 'Witaj w StudiQ', exact: true })).toBeVisible();
     await expect(
-      page.getByRole('button', { name: /Dołącz do istniejącej organizacji/ }),
+      page.getByRole('heading', { level: 1, name: 'Przygotuj swoją przestrzeń.' }),
     ).toBeVisible();
-    await expect(page.getByRole('button', { name: /Utwórz własną klasę/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Dalej', exact: true })).toBeVisible();
 
-    // 1. "Dołącz do istniejącej organizacji"
-    await page.getByRole('button', { name: /Dołącz do istniejącej organizacji/ }).click();
-    await expect(page).toHaveURL(/\/setup\/join$/);
-    await expect(
-      page.getByRole('heading', { name: 'Dołącz do organizacji', exact: true }),
-    ).toBeVisible();
-    await expect(page.getByText('Kod zaproszenia', { exact: true })).toBeVisible();
+    // 1. "Dołącz" (the secondary action) opens the join form.
+    await page.getByRole('button', { name: 'Dołącz', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Masz zaproszenie?' })).toBeVisible();
+    await expect(page.getByText('Kod lub link zaproszenia', { exact: true })).toBeVisible();
 
     // 2. Paste the invite code from MGR-INV.
-    await page.locator('#invite-code').fill(invite.token);
+    await page.locator('#setup-invite-code').fill(invite.token);
 
-    // 3. Preview: "Zostałeś zaproszony do …", org name, role, join button.
-    const preview = page.locator('main [data-slot="card"]');
-    await expect(preview).toHaveCount(1);
-    await expect(page.getByText(/Zostałeś zaproszony do/i)).toBeVisible();
-    await expect(preview).toContainText(ORG.name);
-    await expect(preview.getByText('teacher', { exact: true })).toBeVisible();
-    const joinButton = page.getByRole('button', { name: 'Dołącz do organizacji', exact: true });
+    // 3. Preview: valid, the org name, the role, and the join button.
+    await expect(page.getByText('Zaproszenie jest ważne.', { exact: true })).toBeVisible();
+    await expect(page.locator('main').getByText(ORG.name, { exact: true })).toBeVisible();
+    await expect(page.getByText('teacher', { exact: true })).toBeVisible();
+    const joinButton = page.getByRole('button', { name: 'Dołącz', exact: true });
     await expect(joinButton).toBeVisible();
     await expect(joinButton).toBeEnabled();
 
@@ -219,7 +222,11 @@ test.describe('@case:ONB-03 @area:ONB @prio:P2 join an organization by invite co
 
     await joinButton.click();
 
-    // Accepted: the teacher dashboard, with the org in the switcher.
+    // Accepted: the confirmation, then the teaching destination.
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Gotowe. Miłej pracy.' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Przejdź do prowadzenia', exact: true }).click();
     await expect(page).toHaveURL(/\/edu$/);
     const switcher = page.locator(
       '[data-slot="sidebar-header"] button[data-sidebar="menu-button"]',
@@ -237,10 +244,12 @@ test.describe('@case:ONB-03 @area:ONB @prio:P2 join an organization by invite co
       isActive: true,
     });
 
-    // Onboarding is over: /setup sends the joined teacher back to the dashboard.
+    // Onboarding is over: /setup shows the confirmation, not the action step.
     await page.goto('/setup');
-    await expect(page).toHaveURL(/\/edu$/);
-    await expect(page.getByRole('heading', { name: 'Witaj w StudiQ', exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Gotowe. Miłej pracy.' }),
+    ).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Przygotuj swoją przestrzeń.' })).toHaveCount(0);
 
     expect(pageErrors, 'uncaught page errors').toEqual([]);
   });
@@ -257,27 +266,31 @@ test.describe('@case:ONB-03 @area:ONB @prio:P2 join an organization by invite co
     expect(await currentOrgs(page)).toEqual([]);
 
     // 4. Repeat with the invalid code "abc".
-    await page.goto('/setup/join');
+    await page.goto('/setup');
     await expect(
-      page.getByRole('heading', { name: 'Dołącz do organizacji', exact: true }),
+      page.getByRole('heading', { level: 1, name: 'Przygotuj swoją przestrzeń.' }),
     ).toBeVisible();
-    await page.locator('#invite-code').fill('abc');
+    await page.getByRole('button', { name: 'Dołącz', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Masz zaproszenie?' })).toBeVisible();
+    await page.locator('#setup-invite-code').fill('abc');
 
     await expect(
-      page.getByText('Ten kod zaproszenia jest nieprawidłowy lub wygasł.', { exact: true }),
+      page.getByText('Ten kod jest nieprawidłowy albo wygasł. Sprawdź kod i spróbuj ponownie.', {
+        exact: true,
+      }),
     ).toBeVisible();
 
-    // No organization preview and no way to join.
-    await expect(page.getByText(/Zostałeś zaproszony do/i)).toHaveCount(0);
-    await expect(
-      page.getByRole('button', { name: 'Dołącz do organizacji', exact: true }),
-    ).toHaveCount(0);
-    await expect(page.locator('main [data-slot="card"]')).toHaveCount(0);
+    // No organization preview and the field keeps its value.
+    await expect(page.getByText('Zaproszenie jest ważne.', { exact: true })).toHaveCount(0);
+    await expect(page.locator('#setup-invite-code')).toHaveValue('abc');
+    await expect(page.getByRole('button', { name: 'Dołącz', exact: true })).toBeVisible();
 
-    // The failed attempt changed nothing: still org-less, and still onboarding.
+    // The failed attempt changed nothing: still org-less, and still on the action step.
     expect(await currentOrgs(page)).toEqual([]);
     await page.goto('/setup');
-    await expect(page.getByRole('heading', { name: 'Witaj w StudiQ', exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Przygotuj swoją przestrzeń.' }),
+    ).toBeVisible();
 
     expect(pageErrors, 'uncaught page errors').toEqual([]);
   });
