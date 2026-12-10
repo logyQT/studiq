@@ -125,7 +125,8 @@ export async function batchQuestionTopics(
       itemIds,
       input.topicIds,
     );
-    return failed ?? result;
+    if (failed) return failed;
+    return result;
   }
 
   const { error } = await supabase
@@ -138,12 +139,11 @@ export async function batchQuestionTopics(
 
 /**
  * Copies many items into another bank (#1333). A copy carries the answer key, so only an item
- * whose key the caller may read is copied (`canReadQuestionKey`); one without it is `FORBIDDEN`,
- * and a sealed, deleted, unreadable or foreign-organisation item is `NOT_FOUND`. A copy is a new
- * item with a new id, no exposure ledger and no assessment binding, authored by the caller.
- *
- * Every check and every read comes before the write, and one function writes all the copies in
- * one transaction. The `max_questions` limit counts the copies, not the eligible items.
+ * whose key the caller may read is copied; one without it is `FORBIDDEN`, and a sealed, deleted,
+ * unreadable or foreign-organisation item is `NOT_FOUND`. The copy is a new item, authored by the
+ * caller, with no exposure ledger and no assessment binding.
+ * Every read comes before the write, and one function writes all copies in one transaction; the
+ * `max_questions` limit counts the copies, not the eligible items.
  */
 export async function batchCopyQuestions(
   supabase: Db,
@@ -214,23 +214,29 @@ export async function batchCopyQuestions(
   if (isFailure(topics)) return topics;
 
   const visibility = bank.visibility === 'group' ? 'group' : 'personal';
-  const items = copyable.map((source) => {
+  // The copies leave in the request order, so `created[i]` is already the copy of `done[i]`.
+  const ordered = ids.flatMap((id) => copyable.filter((source) => source.id === id));
+  const items = ordered.flatMap((source) => {
     const key = keys.get(source.id);
-    return {
-      question: {
-        type: source.type,
-        content: source.content,
-        explanation: key?.explanation ?? null,
-        model_answer: key?.modelAnswer ?? null,
-        organization_id: bank.organization_id,
-        visibility,
-        bank_id: bank.id,
+    // `copyable` holds only items whose key was read, so this never drops one.
+    if (!key) return [];
+    return [
+      {
+        question: {
+          type: source.type,
+          content: source.content,
+          explanation: key.explanation,
+          model_answer: key.modelAnswer,
+          organization_id: bank.organization_id,
+          visibility,
+          bank_id: bank.id,
+        },
+        options: copiedOptions(dbRows(source.question_answers), key.correctOptionIds),
+        topic_ids: source.question_topic_assignments
+          .map((link) => link.topic_id)
+          .filter((topicId) => topics.data.has(topicId)),
       },
-      options: copiedOptions(dbRows(source.question_answers), key?.correctOptionIds ?? []),
-      topic_ids: source.question_topic_assignments
-        .map((link) => link.topic_id)
-        .filter((topicId) => topics.data.has(topicId)),
-    };
+    ];
   });
 
   const { data: created, error: copyError } = await supabase.rpc('create_questions_with_options', {
@@ -238,12 +244,7 @@ export async function batchCopyQuestions(
   });
   if (copyError) return toDbFailure(copyError);
 
-  // The function answers in the order of `items`; the result follows `done`, the request order.
-  const createdBySource = new Map(copyable.map((source, index) => [source.id, created[index]]));
-  const done = copyable.map((source) => source.id);
+  const done = ordered.map((source) => source.id);
   const result = outcome(ids, done, reason);
-  return success({
-    ...result,
-    created: result.done.flatMap((id) => createdBySource.get(id) ?? []),
-  });
+  return success({ ...result, created });
 }

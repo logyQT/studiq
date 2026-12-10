@@ -327,11 +327,12 @@ describe('batchCopyQuestions (#1333)', () => {
     expect(check).toHaveBeenCalledWith(ctx, 'question_bank.update', bank);
   });
 
-  it('names each copy against the item it was made from, in the order of the request', async () => {
+  it('sends the copies in the request order, so `created[i]` is the copy of `done[i]`', async () => {
     keys.readable = new Set(['a', 'b']);
-    // The database answers a then b, the request names b then a.
-    const { client } = copyClient([source('a'), source('b')], {
-      created: ['new-a', 'new-b'],
+    // The database answers a then b; the request names b then a, and the function answers in
+    // the order of the items it received.
+    const { client, rpc } = copyClient([source('a'), source('b')], {
+      created: ['new-b', 'new-a'],
     });
 
     const result = await batchCopyQuestions(
@@ -341,6 +342,8 @@ describe('batchCopyQuestions (#1333)', () => {
       0,
     );
 
+    expect(copiedItems(rpc)[0]).toMatchObject({ question: { content: 'text-b' } });
+    expect(copiedItems(rpc)[1]).toMatchObject({ question: { content: 'text-a' } });
     expect(result.success && result.data).toMatchObject({
       done: ['b', 'a'],
       created: ['new-b', 'new-a'],
@@ -390,7 +393,7 @@ describe('batchCopyQuestions (#1333)', () => {
     keys.readable = new Set(['a', 'b']);
     // `b` passes the key check but its key cannot be read, so it is not copied.
     keys.missing = new Set(['b']);
-    const { client, rpc } = copyClient([source('a'), source('b')]);
+    const { client, rpc } = copyClient([source('a'), source('b')], { created: ['new-1'] });
 
     const result = await batchCopyQuestions(
       client,
