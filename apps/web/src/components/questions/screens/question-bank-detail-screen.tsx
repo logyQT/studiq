@@ -288,8 +288,10 @@ export function QuestionBankDetailScreen({
     );
   }
 
+  // The bulk bar is fixed to the viewport bottom: without room below the table it covers the
+  // pager, which is the control that changes the page (and so drops the selection).
   return (
-    <div className="space-y-6">
+    <div className={`space-y-6 ${selection.selectedIds.size > 0 ? 'pb-36' : ''}`}>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
         <div className="flex min-w-0 items-start gap-3 sm:flex-1 sm:items-center sm:gap-4">
           <Button variant="ghost" size="icon" asChild className="shrink-0">

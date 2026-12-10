@@ -25,6 +25,6 @@ export function questionBulkAccess(
     delete: every('question.delete'),
     topics: every('question.update'),
     // A copy carries the answer key: the rule of the key (bank update) and a new question.
-    copy: permission('question.create') && every('question_bank.update') && selected.length > 0,
+    copy: permission('question.create') && every('question_bank.update'),
   };
 }

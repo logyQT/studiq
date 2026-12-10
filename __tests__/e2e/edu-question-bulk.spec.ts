@@ -80,4 +80,44 @@ test.describe('bulk actions on questions', () => {
       .click();
     await expect.poll(() => countIn(page, sourceId)).toBe(4);
   });
+
+  test('clears the selection when the page or the search changes', async ({ page }) => {
+    await signIn(page, 'teacher');
+    // 26 rows: two pages at the screen's page size of 25.
+    const bankId = await seedBank(page, 'BulkReset', 26);
+    await page.goto(`/edu/questions/${bankId}`);
+
+    const bulkBar = page.getByRole('button', { name: t('QuestionBankDetail.bulk_topics') });
+    const boxes = page.getByRole('checkbox', { name: /^Select the question|^Zaznacz pytanie/ });
+
+    await boxes.first().check();
+    await expect(bulkBar).toBeVisible();
+
+    await page.getByRole('button', { name: t('QuestionBankDetail.next_page') }).click();
+    await expect(page.locator('tbody tr')).toHaveCount(1);
+    await expect(bulkBar, 'a selection belongs to the page that showed it').toBeHidden();
+
+    await boxes.first().check();
+    await expect(bulkBar).toBeVisible();
+
+    await page
+      .getByPlaceholder(t('QuestionBankDetail.search_placeholder'))
+      .fill('BulkReset question 1');
+    await expect(bulkBar, 'a selection belongs to the search that showed it').toBeHidden();
+  });
+
+  test('shows no selection column in a read-only bank', async ({ page, tenant }) => {
+    await signIn(page, 'student');
+    // The seeded Bank A belongs to the teacher and is shared with the student's group: readable,
+    // not editable, so the row authoring actions are absent and a selection has nothing to act on.
+    await page.goto(`/app/questions/${tenant.ids.bank}`);
+    await expect(
+      page.getByRole('note').filter({ hasText: t('QuestionBankDetail.read_only_notice') }),
+    ).toBeVisible();
+    await expect(page.locator('tbody tr')).toHaveCount(5);
+    await expect(
+      page.getByRole('checkbox'),
+      'a bank the caller cannot edit offers no selection',
+    ).toHaveCount(0);
+  });
 });
