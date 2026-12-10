@@ -308,15 +308,7 @@
     "join_title": "Dołącz do organizacji",
     "join_desc": "Uzupełnij swoje dane i ustaw hasło, aby aktywować konto.",
     "activate_account": "Aktywuj konto",
-    "invite_invalid": "Nieprawidłowy lub wygasły kod zaproszenia",
-    "account_type_label": "Jestem",
-    "account_type_placeholder": "Powiedz nam, kim jesteś",
-    "account_type_student": "Uczniem",
-    "account_type_student_desc": "Chcę się uczyć i ćwiczyć",
-    "account_type_teacher": "Nauczycielem",
-    "account_type_teacher_desc": "Chcę tworzyć treści i zarządzać klasami",
-    "account_type_manager": "Menedżerem",
-    "account_type_manager_desc": "Chcę zarządzać organizacjami i ustawieniami"
+    "invite_invalid": "Nieprawidłowy lub wygasły kod zaproszenia"
   },
   "SetupPage": {
     "back_to_dashboard": "Wróć do panelu",
@@ -367,11 +359,12 @@
       "aria": "Kontekst konfiguracji",
       "status_type": "Konto utworzone. Zostały 2 kroki.",
       "status_action": "Ostatni krok: przygotuj swoją <mark>przestrzeń</mark>.",
+      "status_join": "Ostatni krok: dołącz do istniejącej <mark>przestrzeni</mark>.",
       "status_error": "Nie udało się wczytać.",
       "note_type": "Najpierw wybierasz rolę. Potem przygotowujesz przestrzeń.",
       "note_student": "Uczysz się. Przestrzeń jest osobista, a klasa jest opcjonalna.",
       "note_educator": "Uczysz. Prowadzisz swoją klasę.",
-      "note_manager": "Zarządzasz instytucją. Plany kupuje się osobno dla każdej przestrzeni.",
+      "note_manager": "Zarządzasz instytucją.",
       "note_join": "Dołączasz do istniejącej przestrzeni. Dostaniesz dostęp do jej materiałów i narzędzi.",
       "role_label": "Twoja rola",
       "role_student": "Uczę się",
@@ -382,11 +375,11 @@
     "type": {
       "title": "Wybierz, jak korzystasz ze StudiQ.",
       "student_title": "Uczę się",
-      "student_desc": "Twoja przestrzeń osobista. Dołączenie do klasy jest opcjonalne.",
+      "student_desc": "Twoje materiały stają się fiszkami i quizami. Uczysz się w swoim tempie, klasa jest opcjonalna.",
       "educator_title": "Prowadzę zajęcia",
-      "educator_desc": "Twoja własna przestrzeń z pierwszą klasą w środku. Prowadzisz ją i uczysz klasę.",
+      "educator_desc": "Twoja klasa w jednym miejscu: bank pytań, fiszki, quizy i wyniki uczniów.",
       "institution": "Zarządzam instytucją",
-      "institution_desc": "Twoja własna przestrzeń. Plany kupuje się osobno dla każdej przestrzeni."
+      "institution_desc": "Cała instytucja w jednym miejscu: członkowie, role i dostęp."
     },
     "action": {
       "student_title": "Zacznij od klasy albo od razu przejdź do nauki.",
@@ -416,6 +409,8 @@
       "invited_email": "Zaproszenie dla:",
       "role_in_space": "Rola w przestrzeni",
       "invalid": "Ten kod jest nieprawidłowy albo wygasł. Sprawdź kod i spróbuj ponownie.",
+      "already_used": "To zaproszenie zostało już użyte albo wygasło. Poproś o nowy link.",
+      "class_invite": "To zaproszenie dotyczy klasy. Dołączyć może tylko osoba, która już należy do tej przestrzeni.",
       "submit": "Dołącz",
       "server_error": "Nie udało się dołączyć. Spróbuj ponownie.",
       "retry": "Spróbuj ponownie",
