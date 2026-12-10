@@ -113,8 +113,9 @@ jobs:
           base="${BASE_REF:-${MERGE_BASE_REF#refs/heads/}}"
           echo "app=true" >> "$GITHUB_OUTPUT"
           # The mutation gate reads product code only (packages/server/src,
-          # apps/web/src/lib). A diff that does not touch either surface has
-          # nothing to mutate, so the job is skipped rather than run empty.
+          # apps/web/src/lib). A diff that touches neither surface has nothing to
+          # mutate, so the job is skipped — unless the sampler itself changed,
+          # because a change to the gate has to exercise the gate.
           echo "mutation_surface=false" >> "$GITHUB_OUTPUT"
           # The Stripe sandbox job is never required and is gated on the
           # repository variable as well; this only narrows a PR to the payment
@@ -146,7 +147,7 @@ jobs:
             if ! grep -qvE '^(qa/|__tests__/qa/|__tests__/admin/|docs/|apps/admin/|\.agents/)|\.md$|^skills-lock\.json$' <<< "$changed"; then
               echo "app=false" >> "$GITHUB_OUTPUT"
             fi
-            if grep -qE '^(packages/server/src/|apps/web/src/lib/)' <<< "$changed"; then
+            if grep -qE '^(packages/server/src/|apps/web/src/lib/|scripts/mutate\.ts|scripts/mutate-diff\.ts|scripts/lib/flags\.ts)' <<< "$changed"; then
               echo "mutation_surface=true" >> "$GITHUB_OUTPUT"
             fi
           fi
