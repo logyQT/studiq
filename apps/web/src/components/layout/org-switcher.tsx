@@ -84,6 +84,7 @@ export function OrgSwitcher() {
     switchToPersonal,
     isSwitching,
     isLoading,
+    hasOrgsData,
   } = useOrgs();
   const router = useRouter();
   const { isMobile, openMobile, setOpenMobile } = useSidebar();
@@ -103,16 +104,17 @@ export function OrgSwitcher() {
   const activeOrgId = activeOrg?.id ?? null;
   const previousOrgId = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    // A cold load has no org yet: `activeOrg` is `null` until `/me/orgs`
-    // answers, so the payload landing would read as `null → org` and close a
-    // sheet the user opened while the page was still loading. Neither a
-    // baseline nor a close happens until the answer is in.
-    if (isLoading) return;
+    // Nothing is known before the first answer: `activeOrg` is `null` while the
+    // query loads AND while it is idle waiting for auth, so a landing payload
+    // would read as `null → org` — a switch that never happened — and close a
+    // sheet opened during the load. `hasOrgsData` is "the answer is on screen",
+    // which is the only point where a change can be compared.
+    if (!hasOrgsData) return;
     const previous = previousOrgId.current;
     previousOrgId.current = activeOrgId;
     if (previous === undefined || previous === activeOrgId || !openMobile) return;
     setOpenMobile(false);
-  }, [activeOrgId, isLoading, openMobile, setOpenMobile]);
+  }, [activeOrgId, hasOrgsData, openMobile, setOpenMobile]);
 
   if (isLoading || !user) {
     return (
