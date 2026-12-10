@@ -880,8 +880,6 @@ export class InvitationService {
           orgRoleName: inv.org_roles.name,
           isAccepted: inv.is_accepted,
           expiresAt: inv.expires_at,
-          // The renewal cooldown is the server's expression, sent as an instant: a
-          // browser in any zone compares it directly instead of rebuilding it (#1322).
           renewableAt: invitationRenewableAt(inv.expires_at).toISOString(),
           createdAt: inv.created_at,
         };

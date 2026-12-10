@@ -139,8 +139,7 @@ export class InvitationController {
   async renew(ctx: RequestContext, id: string, body: unknown): Promise<ControllerResponse> {
     await requirePermission(ctx, Permission.ORG_INVITATION_MANAGE);
 
-    // Every field is optional and the route reads the body as optional, so a bare
-    // `POST` renews in the default language instead of failing the parse (#1322).
+    // Every field is optional, so a bare `POST` renews in the default language.
     const parsed = RenewInviteSchema.safeParse(body ?? {});
     if (!parsed.success) {
       return controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);

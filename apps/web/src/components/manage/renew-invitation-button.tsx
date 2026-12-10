@@ -4,10 +4,7 @@ import { Button, Tooltip, TooltipContent, TooltipTrigger } from '@studiq/ui';
 import { useLocale, useTranslations } from 'next-intl';
 import { formatDateTime } from '@/lib/datetime';
 
-/**
- * `renewableAt` is the server's own deadline, so this control and the write agree
- * without rebuilding the cooldown in the browser's time zone (#1322).
- */
+/** `renewableAt` is the server's deadline, so this control never rebuilds the cooldown. */
 export function RenewInvitationButton({
   renewableAt,
   coolingDown,

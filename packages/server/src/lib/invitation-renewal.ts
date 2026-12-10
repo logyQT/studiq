@@ -25,8 +25,7 @@ export function invitationRenewableAt(expiresAt: Date | string): Date {
 
 /**
  * The stored expiry below which a renewal at `now` is accepted: the inverse of
- * `invitationRenewableAt`, so the write's condition and the deadline the list
- * sends to the browser are the same rule (#1322).
+ * `invitationRenewableAt`, so the write and the deadline the list sends are one rule.
  */
 export function invitationRenewalCutoff(now: Date): Date {
   return new Date(
