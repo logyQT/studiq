@@ -58,7 +58,7 @@ export function ContinueCard({ quiz, deck, isLoading, isError, onRetry }: Contin
                       </p>
                     </div>
                     <ArrowRight
-                      className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-1"
+                      className="h-4 w-4 shrink-0 text-muted-foreground"
                       aria-hidden="true"
                     />
                   </div>
@@ -85,7 +85,7 @@ export function ContinueCard({ quiz, deck, isLoading, isError, onRetry }: Contin
                     </p>
                   </div>
                   <ArrowRight
-                    className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-1"
+                    className="h-4 w-4 shrink-0 text-muted-foreground"
                     aria-hidden="true"
                   />
                 </div>
