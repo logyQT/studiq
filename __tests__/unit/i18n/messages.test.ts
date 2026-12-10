@@ -978,3 +978,17 @@ describe('language switcher copy (#634)', () => {
     expect(pl.DashboardLayout).not.toHaveProperty('language');
   });
 });
+
+/** #1323 — the count of references the caller cannot see reads right at one and at many. */
+describe('QuestionUsage.hidden', () => {
+  it.each([
+    ['en', 1, '+1 owned by another teacher'],
+    ['en', 2, '+2 owned by other teachers'],
+    ['pl', 1, '+1 innego nauczyciela'],
+    ['pl', 2, '+2 innych nauczycieli'],
+  ] as const)('%s with %i reads "%s"', (locale, count, expected) => {
+    const t = createTranslator({ locale, messages: locales[locale], namespace: 'QuestionUsage' });
+
+    expect(t('hidden', { count })).toBe(expected);
+  });
+});
