@@ -26,7 +26,13 @@ export function copiedOptions(
     match_side: string | null;
   }>,
   correctOptionIds: Iterable<string>,
-) {
+): Array<{
+  content: string;
+  is_correct: boolean;
+  order_index: number;
+  match_group: string | null;
+  match_side: string | null;
+}> {
   const correct = new Set(correctOptionIds);
   return options.map((option) => ({
     content: option.content,
