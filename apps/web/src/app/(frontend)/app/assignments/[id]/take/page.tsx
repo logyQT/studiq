@@ -179,7 +179,6 @@ export default function TakeAssignmentPage() {
             ...prev,
             [questionId]: [...(prev[questionId] ?? []), { url, name: file.name }],
           }));
-          toast.success(t('photo_attached', { name: file.name }));
         }
       } catch {
         toast.error(t('upload_failed'));

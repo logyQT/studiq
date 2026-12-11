@@ -38,8 +38,8 @@ import { FIXTURE_EXPLANATION, FIXTURE_MODEL_ANSWER } from '#test/helpers/questio
  *   addresses a question by its content.
  * - „Dalej” → „Wstecz” keeps the selected radio and the typed open answer.
  * - The open question has the placeholder „Wpisz swoją odpowiedź...”, the button
- *   „Prześlij zdjęcie”, the in-flight label „Przesyłanie...”, the toast
- *   „Dodano zdjęcie: <name>” and the thumbnail under „Dodane zdjęcia”.
+ *   „Prześlij zdjęcie”, the in-flight label „Przesyłanie...” and the thumbnail
+ *   under „Dodane zdjęcia”, which is the confirmation the upload landed.
  * - „Wyślij” submits and returns to `/app/assignments/<id>`, which shows
  *   „Ukończono” and (results on) „Wynik: 2/2” + „Zobacz podsumowanie” — the open
  *   question is ungraded and outside the denominator (#1173); the list then shows the
@@ -266,10 +266,6 @@ function getStudentAssignment(page: Page, assignmentId: string): Promise<Student
   );
 }
 
-function toast(page: Page, text: string): Locator {
-  return page.locator('[data-sonner-toast]').filter({ hasText: text }).last();
-}
-
 /** The question card's content line — the only `text-lg` paragraph on the take page. */
 function questionContent(page: Page): Locator {
   return page.locator('main p.text-lg.font-medium');
@@ -303,8 +299,40 @@ function attachedPhotos(page: Page): Locator {
 }
 
 /**
- * Attach one photo, asserting the in-flight label, the upload response, the success
- * toast and the thumbnail. The upload request is delayed so the transient
+ * Check the way out at phone width, right after a photo lands. A confirmation toast
+ * sits below the app bar, which at 375 px is exactly where this link is, so the
+ * student cannot leave the attempt until the toast clears.
+ */
+async function expectWayOutReachable(page: Page): Promise<void> {
+  const previous = page.viewportSize();
+  await page.setViewportSize({ width: 375, height: 667 });
+  const covered = await page.evaluate(async (label) => {
+    const link = [...document.querySelectorAll('a')].find(
+      (anchor) => anchor.textContent.trim() === label,
+    );
+    if (!link) return 'the way out is missing';
+    link.scrollIntoView({ block: 'nearest' });
+    // A toast animates in over a few hundred milliseconds, so a single sample can
+    // land before it arrives. Watch the point for 600 ms instead: the confirmation
+    // that used to appear here stayed for four seconds.
+    const until = Date.now() + 600;
+    while (Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const box = link.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      if (!hit || !(hit === link || link.contains(hit))) {
+        return `${hit?.tagName ?? 'nothing'} covers the way out`;
+      }
+    }
+    return null;
+  }, COPY.quit);
+  if (previous) await page.setViewportSize(previous);
+  expect(covered, 'nothing overlays the way out at phone width').toBeNull();
+}
+
+/**
+ * Attach one photo, asserting the in-flight label, the upload response and the
+ * thumbnail that confirms it. The upload request is delayed so the transient
  * „Przesyłanie...” state is observable deterministically.
  */
 async function attachPhoto(page: Page): Promise<void> {
@@ -340,10 +368,6 @@ async function attachPhoto(page: Page): Promise<void> {
   );
   await page.unroute(uploadPattern);
 
-  await expect(
-    toast(page, `Dodano zdjęcie: ${PHOTO_NAME}`),
-    'the „Dodano zdjęcie” toast',
-  ).toBeVisible();
   await expect(
     page.locator(`main img[alt="${PHOTO_NAME}"]`),
     'the uploaded photo renders as a thumbnail',
@@ -470,6 +494,7 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
       await expect(page.getByText(`${openPosition} / 3`, { exact: true })).toBeVisible();
     }
     await attachPhoto(page);
+    await expectWayOutReachable(page);
 
     // In-app leave and „Kontynuuj”: no reload, so a payload kept from before would show here.
     await page.getByRole('link', { name: COPY.quit }).click();

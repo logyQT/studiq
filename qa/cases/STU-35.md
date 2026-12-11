@@ -70,8 +70,9 @@ case's own tenant and never the legacy accounts.
 - The open question renders the textarea with placeholder „Wpisz swoją odpowiedź...”,
   the label „Prześlij zdjęcie (opcjonalnie)”, the button **„Prześlij zdjęcie”**, then
   the button label becomes **„Przesyłanie...”** while the upload request is in flight;
-  on success the toast „Dodano zdjęcie: <nazwa>” appears and a 64×64 thumbnail with the
-  file name is listed under `ul[aria-label="Dodane zdjęcia"]`.
+  on success a 64×64 thumbnail with the file name is listed under
+  `ul[aria-label="Dodane zdjęcia"]`, and no confirmation toast appears: at 375 px a
+  toast below the app bar covers „Wyjdź” for its four seconds.
 - A photo stays on the attempt after „Wyjdź” and „Kontynuuj”, listed as „Zapisane zdjęcie 1”, and
   the confirmation does not list its question as unanswered, also with no text (#1544).
 - The answers are saved while the attempt runs: after a reload every selection and the typed text
