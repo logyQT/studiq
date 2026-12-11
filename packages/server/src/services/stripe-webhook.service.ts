@@ -262,6 +262,26 @@ function firstQuantity(subscription: Stripe.Subscription): number {
   return typeof quantity === 'number' && quantity > 0 ? quantity : 1;
 }
 
+/**
+ * The provider fields one mirror write carries. A conflict retries only while
+ * this key still matches a fresh provider read, so a snapshot taken before a
+ * cancellation or price change can never overwrite the newer state.
+ */
+function mirrorSnapshotKey(subscription: Stripe.Subscription): string {
+  const period = periodDates(subscription);
+  return JSON.stringify({
+    status: subscription.status,
+    customer: objectId(subscription.customer),
+    priceId: firstPriceId(subscription),
+    quantity: firstQuantity(subscription),
+    periodStart: period.start,
+    periodEnd: period.end,
+    cancelAtPeriodEnd: subscription.cancel_at_period_end,
+    cancelAt: subscription.cancel_at,
+    canceledAt: subscription.canceled_at,
+  });
+}
+
 /** A pool Checkout Session carries our marker; a plan session does not. */
 function isSeatPoolMetadata(metadata: Stripe.Metadata | null | undefined): boolean {
   return metadata?.[METADATA_SEAT_POOL] === 'new';
@@ -2169,6 +2189,14 @@ export class StripeWebhookService {
         if (isFailure(attached)) throw new Error('checkout session attach failed');
       }
       return { outcome: 'settled', result: { ignored: true, stale: true } };
+    }
+
+    // The provider may have moved while this delivery raced. Retrying the
+    // snapshot held here would overwrite the newer state (for example a
+    // cancellation), so let Stripe retry the whole delivery to re-read it.
+    const current = await this.retrieveSubscription(subscription.id, null);
+    if (!current || mirrorSnapshotKey(current) !== mirrorSnapshotKey(subscription)) {
+      throw new MirrorSnapshotConflictError();
     }
 
     const retried = await this.applyMirrorWrite(input, upsertInput, fresh.data.snapshotGeneration);

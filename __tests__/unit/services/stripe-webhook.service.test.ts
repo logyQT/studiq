@@ -1213,6 +1213,31 @@ describe('StripeWebhookService', () => {
       expect(harness.repository.upsertSubscription).toHaveBeenCalledTimes(2);
     });
 
+    it('does not retry a snapshot the provider has moved past', async () => {
+      const harness = createHarness();
+      const event = makeEvent('customer.subscription.created', makeSubscription(), {
+        created: 1_700_000_700,
+      });
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValue(
+        success(makeMirror({ snapshotGeneration: 1, lastEventCreated: event.created })),
+      );
+      vi.mocked(harness.repository.upsertSubscription).mockResolvedValueOnce(
+        success({ outcome: 'conflict', generation: null }),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve)
+        .mockResolvedValueOnce(makeSubscription())
+        .mockResolvedValue(makeSubscription({ status: 'canceled', canceled_at: event.created }));
+
+      const result = await sign(harness, event);
+
+      // The re-read shows a cancellation after this delivery fetched its
+      // snapshot. Writing the older active snapshot would re-grant the plan.
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+      expect(harness.repository.upsertSubscription).toHaveBeenCalledTimes(1);
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+      expect(harness.entitlements.downgradeToFreeFenced).not.toHaveBeenCalled();
+    });
+
     it('returns a retryable 500 when the mirror disappears before the retry', async () => {
       const harness = createHarness();
       vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValue(success(null));
@@ -3576,6 +3601,63 @@ describe('StripeWebhookService', () => {
         userId: 'u-admin',
       });
       expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+    });
+
+    it('records a pool invoice payment when the mirror write is stale', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValueOnce(
+        success(
+          makeMirror({
+            planKey: 'ai_lite',
+            licencePoolId: 'pool-1',
+            quantity: 3,
+            organizationId: 'org-1',
+            userId: null,
+            purchaserUserId: 'u-admin',
+          }),
+        ),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+      vi.mocked(harness.repository.upsertSubscription).mockResolvedValueOnce(
+        success({ outcome: 'stale', generation: null }),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent('invoice.paid', makeInvoice({ id: 'in_pool_stale', amount_paid: 5997 })),
+      );
+
+      // A newer snapshot owns the mirror, but the money was taken, so the
+      // history row must still land.
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.payments).toHaveLength(1);
+      expect(harness.repository.payments[0]?.stripeInvoiceId).toBe('in_pool_stale');
+    });
+
+    it('records the first pool invoice payment when the mirror write is stale', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValueOnce(poolSubscription());
+      vi.mocked(harness.repository.upsertSubscription).mockResolvedValueOnce(
+        success({ outcome: 'stale', generation: null }),
+      );
+
+      const result = await sign(
+        harness,
+        makeEvent(
+          'invoice.paid',
+          makeInvoice({
+            id: 'in_first_pool_stale',
+            amount_paid: 5997,
+            parent: { subscription_details: { subscription: 'sub_1', metadata: POOL_METADATA } },
+          }),
+        ),
+      );
+
+      expect(result).toMatchObject({ success: true, data: { received: true } });
+      expect(harness.repository.upsertSeatPool).not.toHaveBeenCalled();
+      expect(harness.repository.payments).toHaveLength(1);
+      expect(harness.repository.payments[0]?.stripeInvoiceId).toBe('in_first_pool_stale');
     });
 
     it('syncs the pool and records the payment for a first invoice with no mirror yet', async () => {
