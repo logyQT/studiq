@@ -1,3 +1,4 @@
+import { z } from '@studiq/server/lib/zod';
 import type { Database } from '@studiq/server/types/database';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import postgres from 'postgres';
@@ -635,6 +636,26 @@ describe('create_questions_with_options (#1333)', () => {
     expect(error).toBeNull();
     expect(data).toHaveLength(1);
     expect(await questionsInBank()).toContain(data?.[0]);
+  });
+
+  it('gives every copied question an RFC 4122 id', async () => {
+    const { data, error } = await authorClient.rpc('create_questions_with_options', {
+      p_items: [
+        {
+          question: { ...batchItem().question, content: `dup-${suiteId}-rfc-a` },
+          options: [],
+          topic_ids: [],
+        },
+        {
+          question: { ...batchItem().question, content: `dup-${suiteId}-rfc-b` },
+          options: [],
+          topic_ids: [],
+        },
+      ],
+    });
+
+    expect(error).toBeNull();
+    for (const id of data ?? []) expect(z.uuid().safeParse(id).success, id).toBe(true);
   });
 
   it('keeps every item with its own options and topics', async () => {
