@@ -22,6 +22,8 @@ Oczekująca kartkówka z pytaniami MCQ, P/F i otwartym.
 
 - Rozpoczęcie tworzy próbę (strona /app/assignments/<id>/take?attemptId=…).
 - Odpowiedzi są zachowywane przy nawigacji; zdjęcie przesyła się („Przesyłanie…”) i pojawia się miniatura.
+- Błąd przesyłania pokazuje się w treści strony („Błąd przesyłania”), a nie nad „Wyjdź”: pasek toastów
+  leży w tym samym pasie co wiersz nagłówka strony, więc toast zasłaniałby wyjście.
 - „Wyślij” otwiera okno „Wysłać odpowiedzi?”. Przy brakach okno wymienia pytania bez odpowiedzi
   („Pytanie N” prowadzi do pytania; „Wróć” i „Wyślij mimo to”).
 - Po potwierdzeniu („Wyślij odpowiedzi”) przejście do podsumowania lub listy z oznaczeniem
@@ -70,9 +72,10 @@ case's own tenant and never the legacy accounts.
 - The open question renders the textarea with placeholder „Wpisz swoją odpowiedź...”,
   the label „Prześlij zdjęcie (opcjonalnie)”, the button **„Prześlij zdjęcie”**, then
   the button label becomes **„Przesyłanie...”** while the upload request is in flight;
-  on success a 64×64 thumbnail with the file name is listed under
-  `ul[aria-label="Dodane zdjęcia"]`, and no confirmation toast appears: at 375 px a
-  toast below the app bar covers „Wyjdź” for its four seconds.
+  a failure is reported in the flow as `role="alert"` „Błąd przesyłania” (cleared by the
+  next successful upload), and on success a 64×64 thumbnail with the file name is
+  listed under `ul[aria-label="Dodane zdjęcia"]` with no toast: the toast band is the
+  same strip as this page's header row, so a toast covers „Wyjdź” at every width.
 - A photo stays on the attempt after „Wyjdź” and „Kontynuuj”, listed as „Zapisane zdjęcie 1”, and
   the confirmation does not list its question as unanswered, also with no text (#1544).
 - The answers are saved while the attempt runs: after a reload every selection and the typed text

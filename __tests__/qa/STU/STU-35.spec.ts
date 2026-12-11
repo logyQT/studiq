@@ -72,6 +72,7 @@ const COPY = {
   savedPhoto: 'Zapisane zdjęcie 1',
   uploading: 'Przesyłanie...',
   uploadPhoto: 'Prześlij zdjęcie',
+  uploadFailed: 'Błąd przesyłania',
   answerPlaceholder: 'Wpisz swoją odpowiedź...',
   attachedPhotos: 'Dodane zdjęcia',
   completed: 'Ukończono',
@@ -299,42 +300,32 @@ function attachedPhotos(page: Page): Locator {
 }
 
 /**
- * Check the way out at phone width, right after a photo lands. A confirmation toast
- * sits below the app bar, which at 375 px is exactly where this link is, so the
- * student cannot leave the attempt until the toast clears.
+ * Watch the way out after an action that reports a result. The take page's header row
+ * sits in the strip the toast band occupies at every width — measured at 375 and
+ * 1280 px — so an overlay there takes the link for as long as the overlay lives.
  */
 async function expectWayOutReachable(page: Page): Promise<void> {
-  const previous = page.viewportSize();
-  await page.setViewportSize({ width: 375, height: 667 });
   const covered = await page.evaluate(async (label) => {
     const link = [...document.querySelectorAll('a')].find(
       (anchor) => anchor.textContent.trim() === label,
     );
     if (!link) return 'the way out is missing';
     link.scrollIntoView({ block: 'nearest' });
-    // A toast animates in over a few hundred milliseconds, so a single sample can
-    // land before it arrives. Watch the point for 600 ms instead: the confirmation
-    // that used to appear here stayed for four seconds.
+    // A toast animates in over a few hundred milliseconds, so one sample can land
+    // before it arrives. Watch the point for 600 ms instead.
     const until = Date.now() + 600;
     while (Date.now() < until) {
       await new Promise((resolve) => setTimeout(resolve, 100));
       const box = link.getBoundingClientRect();
       const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-      if (!hit || !(hit === link || link.contains(hit))) {
-        return `${hit?.tagName ?? 'nothing'} covers the way out`;
-      }
+      if (!hit) return 'nothing is at the way out centre';
+      if (!(hit === link || link.contains(hit))) return `${hit.tagName} covers the way out`;
     }
     return null;
   }, COPY.quit);
-  if (previous) await page.setViewportSize(previous);
-  expect(covered, 'nothing overlays the way out at phone width').toBeNull();
+  expect(covered, 'the way out stays reachable').toBeNull();
 }
 
-/**
- * Attach one photo, asserting the in-flight label, the upload response and the
- * thumbnail that confirms it. The upload request is delayed so the transient
- * „Przesyłanie...” state is observable deterministically.
- */
 async function attachPhoto(page: Page): Promise<void> {
   const uploadPattern = '**/api/v1/assignments/**/upload-image';
   await page.route(uploadPattern, async (route) => {
@@ -373,6 +364,29 @@ async function attachPhoto(page: Page): Promise<void> {
     'the uploaded photo renders as a thumbnail',
   ).toBeVisible();
   await expect(attachedPhotos(page), 'exactly one photo is attached').toHaveCount(1);
+  await expect(
+    page.getByRole('alert').filter({ hasText: COPY.uploadFailed }),
+    'the earlier failure message is gone',
+  ).toHaveCount(0);
+}
+
+/**
+ * Fail one upload and assert the message lands in the flow. A toast would sit on top
+ * of „Wyjdź”, which is why the page reports in place.
+ */
+async function failPhoto(page: Page): Promise<void> {
+  const uploadPattern = '**/api/v1/assignments/**/upload-image';
+  await page.route(uploadPattern, (route) => route.fulfill({ status: 500, body: '{}' }));
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: COPY.uploadPhoto, exact: true }).click(),
+  ]);
+  await chooser.setFiles({ name: PHOTO_NAME, mimeType: 'image/png', buffer: PHOTO });
+  await expect(
+    page.getByRole('alert').filter({ hasText: COPY.uploadFailed }),
+    'the failure is reported on the page',
+  ).toBeVisible();
+  await page.unroute(uploadPattern);
 }
 
 /** Assert that a question whose answer was already given still shows it. */
@@ -493,6 +507,8 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
       openPosition += 1;
       await expect(page.getByText(`${openPosition} / 3`, { exact: true })).toBeVisible();
     }
+    await failPhoto(page);
+    await expectWayOutReachable(page);
     await attachPhoto(page);
     await expectWayOutReachable(page);
 
