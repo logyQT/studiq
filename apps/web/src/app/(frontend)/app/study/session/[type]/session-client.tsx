@@ -644,17 +644,6 @@ export default function SessionClient(props: SessionClientProps) {
     undoRef.current = handleUndo;
   }, [handleUndo]);
 
-  // The toast lives only while its action can still restore the card.
-  useEffect(() => {
-    if (!undoStep || !undoAvailable) return undefined;
-    const id = toast(t('rating_saved'), {
-      action: { label: t('undo'), onClick: () => undoRef.current() },
-    });
-    return () => {
-      toast.dismiss(id);
-    };
-  }, [undoStep, undoAvailable, t]);
-
   const handleAnswer = useCallback(
     async (wasCorrect: boolean, confidenceLevel: number) => {
       if (processingRef.current) return;

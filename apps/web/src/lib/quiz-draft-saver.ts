@@ -5,6 +5,8 @@ export interface DraftSaverDeps {
   flush: (body: string) => void;
   /** The first failure of a streak, so a dead endpoint cannot repeat the message. */
   onFailure: () => void;
+  /** A save worked again after a failure: the failure message can go. */
+  onSaved?: () => void;
   delayMs: number;
 }
 
@@ -19,7 +21,7 @@ export interface DraftSaverDeps {
  * - A leave sends past the queue. It drops the saves that have not started, and repeats its
  *   body after one that has, which can otherwise arrive last.
  */
-export function createDraftSaver({ put, flush, onFailure, delayMs }: DraftSaverDeps) {
+export function createDraftSaver({ put, flush, onFailure, onSaved, delayMs }: DraftSaverDeps) {
   /** The body the server is known to hold; null while a newer save has no answer. */
   let confirmed: string | null = null;
   /** The last body handed to the queue; the server will have it unless the save fails. */
@@ -47,7 +49,9 @@ export function createDraftSaver({ put, flush, onFailure, delayMs }: DraftSaverD
         confirmed = body;
         if (pending === body) pending = null;
       }
+      const recovered = failing;
       failing = false;
+      if (recovered) onSaved?.();
     } catch {
       // After a stop the refusal is expected: the submission has completed the attempt.
       if (isStopped() || failing) return;
