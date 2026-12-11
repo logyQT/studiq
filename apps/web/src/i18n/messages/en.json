@@ -2667,7 +2667,6 @@
   },
   "AppFlashcardSessionPage": {
     "undo": "Undo",
-    "rating_saved": "Card rated",
     "no_flashcards_found": "No flashcards found for the selected topics",
     "load_failed": "Failed to load flashcards",
     "no_flashcards_available": "No flashcards available",
