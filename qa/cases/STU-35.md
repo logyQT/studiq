@@ -22,8 +22,9 @@ Oczekująca kartkówka z pytaniami MCQ, P/F i otwartym.
 
 - Rozpoczęcie tworzy próbę (strona /app/assignments/<id>/take?attemptId=…).
 - Odpowiedzi są zachowywane przy nawigacji; zdjęcie przesyła się („Przesyłanie…”) i pojawia się miniatura.
-- Błąd przesyłania pokazuje się w treści strony („Błąd przesyłania”), a nie nad „Wyjdź”: pasek toastów
-  leży w tym samym pasie co wiersz nagłówka strony, więc toast zasłaniałby wyjście.
+- Błąd przesyłania i błąd zapisu odpowiedzi pokazują się w treści strony („Błąd przesyłania”,
+  „Nie udało się zapisać odpowiedzi”), a nie nad „Wyjdź”: pasek toastów leży w tym samym pasie co
+  wiersz nagłówka strony, więc toast zasłaniałby wyjście. Komunikat znika, gdy nastąpi udany zapis.
 - „Wyślij” otwiera okno „Wysłać odpowiedzi?”. Przy brakach okno wymienia pytania bez odpowiedzi
   („Pytanie N” prowadzi do pytania; „Wróć” i „Wyślij mimo to”).
 - Po potwierdzeniu („Wyślij odpowiedzi”) przejście do podsumowania lub listy z oznaczeniem

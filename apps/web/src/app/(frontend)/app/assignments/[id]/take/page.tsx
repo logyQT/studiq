@@ -76,7 +76,9 @@ export default function TakeAssignmentPage() {
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
   // A message that belongs to this screen sits in the flow under the header row.
   // The toast band is the same strip as that row, so a toast here covers „Wyjdź”.
-  const [failure, setFailure] = useState<'upload_failed' | 'submit_failed' | null>(null);
+  const [failure, setFailure] = useState<'upload_failed' | 'submit_failed' | 'save_failed' | null>(
+    null,
+  );
   const autoSubmitted = useRef(false);
   const questionCard = useRef<HTMLDivElement>(null);
 
@@ -131,7 +133,9 @@ export default function TakeAssignmentPage() {
     attemptId: attemptId ?? '',
     questions: attempt?.questions,
     answers,
-    failureMessage: t('save_failed'),
+    onFailure: () => setFailure('save_failed'),
+    // The next save that works clears the advice to stay on the page.
+    onSaved: () => setFailure((current) => (current === 'save_failed' ? null : current)),
   });
 
   // „Kontynuuj” reopens the same attempt, so seed the inputs from whatever the
@@ -182,8 +186,8 @@ export default function TakeAssignmentPage() {
             ...prev,
             [questionId]: [...(prev[questionId] ?? []), { url, name: file.name }],
           }));
-          setFailure(null);
         }
+        setFailure(null);
       } catch {
         setFailure('upload_failed');
       } finally {
@@ -376,27 +380,25 @@ export default function TakeAssignmentPage() {
                   )}
                 </Button>
               </div>
-              {(photos[question.id]?.length ?? 0) > 0 && (
-                <ul
-                  className="flex flex-wrap gap-3"
-                  aria-label={t('attached_photos')}
-                  aria-live="polite"
-                >
-                  {photos[question.id]?.map((photo) => (
-                    <li key={photo.url} className="flex items-center gap-2 text-sm">
-                      <Image
-                        src={photo.url}
-                        alt={photo.name}
-                        width={64}
-                        height={64}
-                        unoptimized
-                        className="size-16 rounded-md border object-cover"
-                      />
-                      <span className="max-w-40 truncate text-muted-foreground">{photo.name}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <ul
+                className="flex flex-wrap gap-3"
+                aria-label={t('attached_photos')}
+                aria-live="polite"
+              >
+                {photos[question.id]?.map((photo) => (
+                  <li key={photo.url} className="flex items-center gap-2 text-sm">
+                    <Image
+                      src={photo.url}
+                      alt={photo.name}
+                      width={64}
+                      height={64}
+                      unoptimized
+                      className="size-16 rounded-md border object-cover"
+                    />
+                    <span className="max-w-40 truncate text-muted-foreground">{photo.name}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
           </div>
         )}

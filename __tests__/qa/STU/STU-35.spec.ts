@@ -73,6 +73,7 @@ const COPY = {
   uploading: 'Przesyłanie...',
   uploadPhoto: 'Prześlij zdjęcie',
   uploadFailed: 'Błąd przesyłania',
+  saveFailed: 'Nie udało się zapisać odpowiedzi',
   answerPlaceholder: 'Wpisz swoją odpowiedź...',
   attachedPhotos: 'Dodane zdjęcia',
   completed: 'Ukończono',
@@ -389,6 +390,25 @@ async function failPhoto(page: Page): Promise<void> {
   await page.unroute(uploadPattern);
 }
 
+/**
+ * Fail one autosave and assert the message lands in the flow. The saver fires 500 ms
+ * after a change, so a dead connection would otherwise put a toast over „Wyjdź”.
+ */
+async function failAutosave(page: Page, typed: string): Promise<void> {
+  const answersPattern = '**/api/v1/quiz/*/answers';
+  await page.route(answersPattern, (route) =>
+    route.request().method() === 'PUT'
+      ? route.fulfill({ status: 500, body: '{}' })
+      : route.continue(),
+  );
+  await openAnswerField(page).fill(`${typed} x`);
+  await expect(
+    page.getByRole('alert').filter({ hasText: COPY.saveFailed }),
+    'the save failure is reported on the page',
+  ).toBeVisible();
+  await page.unroute(answersPattern);
+}
+
 /** Assert that a question whose answer was already given still shows it. */
 async function expectAnswerKept(page: Page, content: string): Promise<void> {
   if (content === QUESTIONS.mcq.content) {
@@ -511,6 +531,16 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
     await expectWayOutReachable(page);
     await attachPhoto(page);
     await expectWayOutReachable(page);
+
+    // --- A dead connection reports in the flow, and the way out stays open ----
+    const typed = await openAnswerField(page).inputValue();
+    await failAutosave(page, typed);
+    await expectWayOutReachable(page);
+    await openAnswerField(page).fill(typed);
+    await expect(
+      page.getByRole('alert').filter({ hasText: COPY.saveFailed }),
+      'the next save that works clears the message',
+    ).toHaveCount(0);
 
     // In-app leave and „Kontynuuj”: no reload, so a payload kept from before would show here.
     await page.getByRole('link', { name: COPY.quit }).click();
