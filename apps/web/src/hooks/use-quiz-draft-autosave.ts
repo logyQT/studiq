@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { toast } from 'sonner';
 import { apiPut } from '@/lib/api';
 import { type DraftQuestion, toSaveAnswersPayload } from '@/lib/quiz-draft';
 import { createDraftSaver } from '@/lib/quiz-draft-saver';
@@ -19,19 +18,26 @@ export function useQuizDraftAutosave({
   attemptId,
   questions,
   answers,
-  failureMessage,
+  onFailure,
+  onSaved,
 }: {
   attemptId: string;
   questions: DraftQuestion[] | undefined;
   answers: Record<string, string | undefined>;
-  failureMessage: string;
+  onFailure: () => void;
+  onSaved?: () => void;
 }) {
-  const message = useRef(failureMessage);
-  message.current = failureMessage;
-  // Stable on purpose: a new saver would not know the restored state and would save nothing, so
-  // a language change must not make one.
+  // Read through refs on purpose: a new saver would not know the restored state and would save
+  // nothing, so a language change or a new callback must not make one.
+  const failure = useRef(onFailure);
+  failure.current = onFailure;
+  const saved = useRef(onSaved);
+  saved.current = onSaved;
   const reportFailure = useCallback(() => {
-    toast.error(message.current);
+    failure.current();
+  }, []);
+  const reportSaved = useCallback(() => {
+    saved.current?.();
   }, []);
 
   const saver = useMemo(() => {
@@ -52,8 +58,9 @@ export function useQuizDraftAutosave({
         }).catch(() => {});
       },
       onFailure: reportFailure,
+      onSaved: reportSaved,
     });
-  }, [attemptId, reportFailure]);
+  }, [attemptId, reportFailure, reportSaved]);
 
   useEffect(() => {
     if (questions) saver.change(draftBody(questions, answers));

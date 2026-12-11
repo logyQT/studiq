@@ -38,8 +38,8 @@ import { FIXTURE_EXPLANATION, FIXTURE_MODEL_ANSWER } from '#test/helpers/questio
  *   addresses a question by its content.
  * - „Dalej” → „Wstecz” keeps the selected radio and the typed open answer.
  * - The open question has the placeholder „Wpisz swoją odpowiedź...”, the button
- *   „Prześlij zdjęcie”, the in-flight label „Przesyłanie...”, the toast
- *   „Dodano zdjęcie: <name>” and the thumbnail under „Dodane zdjęcia”.
+ *   „Prześlij zdjęcie”, the in-flight label „Przesyłanie...” and the thumbnail
+ *   under „Dodane zdjęcia”, which is the confirmation the upload landed.
  * - „Wyślij” submits and returns to `/app/assignments/<id>`, which shows
  *   „Ukończono” and (results on) „Wynik: 2/2” + „Zobacz podsumowanie” — the open
  *   question is ungraded and outside the denominator (#1173); the list then shows the
@@ -72,6 +72,8 @@ const COPY = {
   savedPhoto: 'Zapisane zdjęcie 1',
   uploading: 'Przesyłanie...',
   uploadPhoto: 'Prześlij zdjęcie',
+  uploadFailed: 'Błąd przesyłania',
+  saveFailed: 'Nie udało się zapisać odpowiedzi',
   answerPlaceholder: 'Wpisz swoją odpowiedź...',
   attachedPhotos: 'Dodane zdjęcia',
   completed: 'Ukończono',
@@ -266,10 +268,6 @@ function getStudentAssignment(page: Page, assignmentId: string): Promise<Student
   );
 }
 
-function toast(page: Page, text: string): Locator {
-  return page.locator('[data-sonner-toast]').filter({ hasText: text }).last();
-}
-
 /** The question card's content line — the only `text-lg` paragraph on the take page. */
 function questionContent(page: Page): Locator {
   return page.locator('main p.text-lg.font-medium');
@@ -303,10 +301,32 @@ function attachedPhotos(page: Page): Locator {
 }
 
 /**
- * Attach one photo, asserting the in-flight label, the upload response, the success
- * toast and the thumbnail. The upload request is delayed so the transient
- * „Przesyłanie...” state is observable deterministically.
+ * Watch the way out after an action that reports a result. The take page's header row
+ * sits in the strip the toast band occupies at every width — measured at 375 and
+ * 1280 px — so an overlay there takes the link for as long as the overlay lives.
  */
+async function expectWayOutReachable(page: Page): Promise<void> {
+  const covered = await page.evaluate(async (label) => {
+    const link = [...document.querySelectorAll('a')].find(
+      (anchor) => anchor.textContent.trim() === label,
+    );
+    if (!link) return 'the way out is missing';
+    link.scrollIntoView({ block: 'nearest' });
+    // A toast animates in over a few hundred milliseconds, so one sample can land
+    // before it arrives. Watch the point for 600 ms instead.
+    const until = Date.now() + 600;
+    while (Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const box = link.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      if (!hit) return 'nothing is at the way out centre';
+      if (!(hit === link || link.contains(hit))) return `${hit.tagName} covers the way out`;
+    }
+    return null;
+  }, COPY.quit);
+  expect(covered, 'the way out stays reachable').toBeNull();
+}
+
 async function attachPhoto(page: Page): Promise<void> {
   const uploadPattern = '**/api/v1/assignments/**/upload-image';
   await page.route(uploadPattern, async (route) => {
@@ -341,14 +361,52 @@ async function attachPhoto(page: Page): Promise<void> {
   await page.unroute(uploadPattern);
 
   await expect(
-    toast(page, `Dodano zdjęcie: ${PHOTO_NAME}`),
-    'the „Dodano zdjęcie” toast',
-  ).toBeVisible();
-  await expect(
     page.locator(`main img[alt="${PHOTO_NAME}"]`),
     'the uploaded photo renders as a thumbnail',
   ).toBeVisible();
   await expect(attachedPhotos(page), 'exactly one photo is attached').toHaveCount(1);
+  await expect(
+    page.getByRole('alert').filter({ hasText: COPY.uploadFailed }),
+    'the earlier failure message is gone',
+  ).toHaveCount(0);
+}
+
+/**
+ * Fail one upload and assert the message lands in the flow. A toast would sit on top
+ * of „Wyjdź”, which is why the page reports in place.
+ */
+async function failPhoto(page: Page): Promise<void> {
+  const uploadPattern = '**/api/v1/assignments/**/upload-image';
+  await page.route(uploadPattern, (route) => route.fulfill({ status: 500, body: '{}' }));
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('button', { name: COPY.uploadPhoto, exact: true }).click(),
+  ]);
+  await chooser.setFiles({ name: PHOTO_NAME, mimeType: 'image/png', buffer: PHOTO });
+  await expect(
+    page.getByRole('alert').filter({ hasText: COPY.uploadFailed }),
+    'the failure is reported on the page',
+  ).toBeVisible();
+  await page.unroute(uploadPattern);
+}
+
+/**
+ * Fail one autosave and assert the message lands in the flow. The saver fires 500 ms
+ * after a change, so a dead connection would otherwise put a toast over „Wyjdź”.
+ */
+async function failAutosave(page: Page, typed: string): Promise<void> {
+  const answersPattern = '**/api/v1/quiz/*/answers';
+  await page.route(answersPattern, (route) =>
+    route.request().method() === 'PUT'
+      ? route.fulfill({ status: 500, body: '{}' })
+      : route.continue(),
+  );
+  await openAnswerField(page).fill(`${typed} x`);
+  await expect(
+    page.getByRole('alert').filter({ hasText: COPY.saveFailed }),
+    'the save failure is reported on the page',
+  ).toBeVisible();
+  await page.unroute(answersPattern);
 }
 
 /** Assert that a question whose answer was already given still shows it. */
@@ -469,7 +527,20 @@ test.describe('@case:STU-35 @area:STU @prio:P1 solve a quiz end to end', () => {
       openPosition += 1;
       await expect(page.getByText(`${openPosition} / 3`, { exact: true })).toBeVisible();
     }
+    await failPhoto(page);
+    await expectWayOutReachable(page);
     await attachPhoto(page);
+    await expectWayOutReachable(page);
+
+    // --- A dead connection reports in the flow, and the way out stays open ----
+    const typed = await openAnswerField(page).inputValue();
+    await failAutosave(page, typed);
+    await expectWayOutReachable(page);
+    await openAnswerField(page).fill(typed);
+    await expect(
+      page.getByRole('alert').filter({ hasText: COPY.saveFailed }),
+      'the next save that works clears the message',
+    ).toHaveCount(0);
 
     // In-app leave and „Kontynuuj”: no reload, so a payload kept from before would show here.
     await page.getByRole('link', { name: COPY.quit }).click();
