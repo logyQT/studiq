@@ -1,4 +1,5 @@
 import { dbRows } from '@studiq/server/lib/supabase/rows';
+import { z } from '@studiq/server/lib/zod';
 import type { Database } from '@studiq/server/types/database';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,7 +7,8 @@ import { json } from '#test/helpers/json';
 import { createSeedDb } from '#test/helpers/tenant-seed';
 import { type BeforeResult, before } from '#test/helpers/test-user';
 import { mockUser, useRealSupabase } from '#test/integration/helpers';
-import { createNextRequest } from '#test/integration/test-utils';
+import { createNextRequest, createNextRequestWithParams } from '#test/integration/test-utils';
+import { POST as batchPractice } from '@/app/(backend)/api/v1/flashcards/batch/[action]/route';
 import { POST as importPost } from '@/app/(backend)/api/v1/flashcards/import/csv/route';
 
 const suiteId = crypto.randomUUID().slice(0, 8);
@@ -239,6 +241,53 @@ describe('POST /api/v1/flashcards/import/csv (#888)', () => {
 
     expect(body.data).toMatchObject({ total: 120, imported: 120 });
     expect((await owned()).cards).toHaveLength(120);
+  });
+
+  it('gives every imported card an RFC 4122 id', async () => {
+    const cards = Array.from({ length: 20 }, (_, i) => ({ front: `rfc${i}`, back: 'a' }));
+
+    const { body } = await importCsv(cards);
+    expect(body.data).toMatchObject({ imported: 20 });
+
+    const { data } = await db.from('flashcards').select('id').eq('created_by', student.user.id);
+    const ids = dbRows(data).map((row) => ('id' in row ? row.id : ''));
+    expect(ids).toHaveLength(20);
+    // The API validates a card id with `z.uuid()`; an id it cannot validate is a
+    // card the client can never rate (the 422 in the practice batch).
+    for (const id of ids) expect(z.uuid().safeParse(id).success, id).toBe(true);
+  });
+
+  it('lets the student rate the cards it just imported', async () => {
+    const cards = Array.from({ length: 20 }, (_, i) => ({ front: `round${i}`, back: 'a' }));
+    await importCsv(cards);
+
+    const { data } = await db.from('flashcards').select('id').eq('created_by', student.user.id);
+    const ids = dbRows(data).map((row) => ('id' in row ? row.id : ''));
+
+    // The user journey that failed: the practice session sends back the ids the
+    // import returned, and the batch schema validates them with `z.uuid()`.
+    const { request, params } = createNextRequestWithParams(
+      'http://localhost/api/v1/flashcards/batch/practice',
+      { action: 'practice' },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'review',
+          items: ids.map((flashcardId) => ({
+            flashcardId,
+            wasCorrect: true,
+            confidenceLevel: 3,
+            sessionId: crypto.randomUUID(),
+          })),
+        }),
+      },
+    );
+    const response = await batchPractice(request, { params });
+
+    expect(response.status).toBe(200);
+    const body = await json<{ success: boolean; data: { results: unknown[] } }>(response);
+    expect(body.data.results).toHaveLength(20);
   });
 
   it('links every card to the topic of its own row', async () => {
