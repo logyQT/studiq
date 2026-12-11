@@ -241,6 +241,35 @@ describe('POST /api/v1/flashcards/import/csv (#888)', () => {
     expect((await owned()).cards).toHaveLength(120);
   });
 
+  it('links every card to the topic of its own row', async () => {
+    const cards = Array.from({ length: 100 }, (_, i) => ({
+      front: `q${i}`,
+      back: `a${i}`,
+      topic: `Topic ${i % 10}`,
+    }));
+
+    const { body } = await importCsv(cards);
+    expect(body.data).toMatchObject({ total: 100, imported: 100 });
+
+    const { data: topics } = await db
+      .from('topics')
+      .select('id, name')
+      .eq('created_by', student.user.id);
+    const counts = await Promise.all(
+      dbRows(topics).map(async (topic) => {
+        const { count } = await db
+          .from('flashcard_topic_assignments')
+          .select('flashcard_id', { count: 'exact', head: true })
+          .eq('topic_id', topic.id);
+        return { name: 'name' in topic ? topic.name : '', count };
+      }),
+    );
+
+    expect(counts.toSorted((a, b) => a.name.localeCompare(b.name))).toEqual(
+      Array.from({ length: 10 }, (_, i) => ({ name: `Topic ${i}`, count: 10 })),
+    );
+  });
+
   it('refuses the whole import past max_flashcards, before writing anything', async () => {
     await assignPlan(tightPlan);
     const cards = Array.from({ length: TIGHT_LIMIT + 1 }, (_, i) => ({
