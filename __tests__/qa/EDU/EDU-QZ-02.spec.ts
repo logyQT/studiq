@@ -283,8 +283,9 @@ test.describe('@case:EDU-QZ-02 @area:EDU @prio:P1 add questions to a quiz', () =
     await page.goto(`/edu/quizzes/${quiz.id}/edit`);
     await expect(page).toHaveURL(new RegExp(`/edu/quizzes/${quiz.id}/edit$`));
     await expect(
-      page.getByRole('heading', { level: 1, name: COPY.editorTitle, exact: true }),
+      page.getByRole('heading', { level: 1, name: QUIZ_NAME, exact: true }),
     ).toBeVisible();
+    await expect(page.locator('[data-slot="breadcrumb-page"]')).toHaveText(COPY.editorTitle);
 
     const panel = browserPanel(page);
     await expect(panel, 'the docked „Dodaj pytania” browser').toBeVisible();

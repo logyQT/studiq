@@ -42,7 +42,7 @@ Nauczyciel na darmowym planie (organizacja `launch`, plan osobisty `free`) — b
 ## Expected result
 
 - /edu/quizzes pokazuje kartę planu („Biblioteka testów” + przycisk „Zobacz plany”) zamiast
-  listy quizów i bez przycisku „Nowy quiz”; nagłówek „Quizy” zostaje.
+  listy quizów i bez przycisku „Nowy quiz”; breadcrumb „Quizy” zostaje.
 - `POST /api/v1/teacher/quizzes` → 403 `FORBIDDEN` (bramka entitlementu przed walidacją).
 - /edu/quizzes/new i /edu/quizzes/<id>/edit pokazują kartę planu zamiast formularza; strona
   szczegółów quizu nadal pokazuje quiz, ale bez przycisków „Edytuj” i „Usuń”.

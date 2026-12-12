@@ -34,6 +34,7 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { QuestionBrowser } from '@/app/(frontend)/edu/quizzes/[id]/edit/question-browser';
 import { QuizActionMenu } from '@/components/quizzes/quiz-action-menu';
+import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { PlanLockedCard } from '@/components/shared/plan-locked-card';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
@@ -429,7 +430,15 @@ export function EditQuizClient() {
   }
 
   if (!quiz) {
-    return <div className="p-6 text-center text-muted-foreground">{t('not_found')}</div>;
+    return (
+      <div className="space-y-6">
+        <EntityNotFound
+          titleKey="quiz_not_found"
+          descriptionKey="quiz_not_found_desc"
+          fallback={{ href: '/edu/quizzes', label: t('back_to_quizzes') }}
+        />
+      </div>
+    );
   }
 
   if (!canTemplates) {
@@ -457,18 +466,27 @@ export function EditQuizClient() {
         onDragCancel={() => setActiveDragItem(null)}
       >
         <div className="px-6 pb-20 max-w-7xl mx-auto scrollbar-gutter-stable">
-          <div className="mb-6 flex items-center justify-between gap-3">
-            <h1 className="text-2xl font-bold tracking-tight">{t('title')}</h1>
-            <QuizActionMenu
-              quiz={{ id, name, description }}
-              unsaved={hasUnsavedChanges}
-              canDelete={canTemplates}
-              onUpdated={(change) => {
-                if (change.name !== undefined) setName(change.name);
-                if (change.description !== undefined) setDescription(change.description);
-              }}
-              onDeleted={() => router.push('/edu/quizzes')}
-            />
+          <div className="mb-6 flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold tracking-tight break-words">
+                {name || t('title')}
+              </h1>
+              {description && (
+                <p className="mt-1 text-sm text-muted-foreground line-clamp-2">{description}</p>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <QuizActionMenu
+                quiz={{ id, name, description }}
+                unsaved={hasUnsavedChanges}
+                canDelete={canTemplates}
+                onUpdated={(change) => {
+                  if (change.name !== undefined) setName(change.name);
+                  if (change.description !== undefined) setDescription(change.description);
+                }}
+                onDeleted={() => router.push('/edu/quizzes')}
+              />
+            </div>
           </div>
 
           <div className="flex flex-col gap-6 lg:flex-row">
