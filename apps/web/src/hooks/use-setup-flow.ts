@@ -311,10 +311,16 @@ export function useSetupFlow() {
     [effectivePersona, emit],
   );
 
+  // The step's visible choice. A transition's preselection (the join intent, the
+  // institution link) outranks the persona's primary: a staff member who asked to
+  // join must not open the create form while the join card says it is selected.
+  const preselectedAction: SetupAction | null =
+    state.step === 'action' ? (state.pendingAction ?? null) : null;
+
   const next = useCallback(() => {
     const primary: SetupAction = effectivePersona === AccountType.STUDENT ? 'join' : 'create';
-    chooseAction(selectedAction ?? primary);
-  }, [chooseAction, effectivePersona, selectedAction]);
+    chooseAction(selectedAction ?? preselectedAction ?? primary);
+  }, [chooseAction, effectivePersona, preselectedAction, selectedAction]);
 
   const submit = useCallback(
     async (action: SetupAction, payload: { token?: string; name?: string }) => {
@@ -353,7 +359,9 @@ export function useSetupFlow() {
         setResponseDestination(response.destination);
         setChosenPersona(effectivePersona);
         setFormOpen(false);
-        if (clearsInviteHandoff({ action, intent, token })) {
+        // The accepted token can come from the URL handoff or from the form a
+        // bare `?intent=join` visit opens; both spend the intent, so both clear it.
+        if (clearsInviteHandoff({ action, intent, token: payload.token ?? token })) {
           setHandoff({ intent: null, token: null });
           // The token this packet just spent must not answer `usable` to a later
           // visit in this session, e.g. Back from Done.
