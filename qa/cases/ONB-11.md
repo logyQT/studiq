@@ -21,9 +21,13 @@
 
 - Krok 5 przenosi do zakresu osobistego; nagłówek przełącznika pokazuje
   „StudiQ” i „Osobiste” (znak StudiQ, nazwa i zakres), a nie nazwę organizacji.
+- Nagłówek menu to „Przestrzenie”. Pozycja „Osobiste” ma dwie linie — „StudiQ”
+  i „Osobiste” — i znacznik bieżącego zakresu.
 - Krok 6 pokazuje bank utworzony przed dołączeniem i jego pytanie.
 - Krok 7 pokazuje listę organizacji bez tego banku.
 - Konto menedżera nie ma pozycji „Osobiste” w przełączniku.
+- „Dołącz do klasy” jest widoczne w menu i otwiera ekran dołączania jednym
+  kliknięciem w obu zakresach.
 
 ## Suite seed — tenant model (reconciled)
 

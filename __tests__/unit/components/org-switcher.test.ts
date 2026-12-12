@@ -118,6 +118,14 @@ function triggerMarkup(markup: string): string {
   );
 }
 
+/** The menu's section header, from its own slot to the first separator. */
+function headerMarkup(markup: string): string {
+  return markup.slice(
+    markup.indexOf('data-slot="dropdown-menu-label"'),
+    markup.indexOf('data-slot="dropdown-menu-separator"'),
+  );
+}
+
 /** Each item's markup, from its opening tag to the next item's. */
 function itemMarkup(markup: string): string[] {
   return markup.split('<div data-slot="dropdown-menu-item"').slice(1);
@@ -183,6 +191,60 @@ describe('org switcher trigger', () => {
 });
 
 describe('org switcher menu', () => {
+  it.each(['en', 'pl'] as const)(
+    'names the menu with one header term in every state in %s',
+    (locale) => {
+      const expected = `>${messages[locale].DashboardLayout.spaces_label}<`;
+
+      expect(headerMarkup(render(locale))).toContain(expected);
+
+      state.orgs = [org('org-a', 'Alpha')];
+      expect(headerMarkup(render(locale))).toContain(expected);
+
+      state.orgs = [org('org-a', 'Alpha', true)];
+      state.activeOrg = state.orgs[0];
+      expect(headerMarkup(render(locale))).toContain(expected);
+    },
+  );
+
+  it('removes the unused no-organisation header key', () => {
+    expect(en.DashboardLayout).not.toHaveProperty('no_org');
+    expect(pl.DashboardLayout).not.toHaveProperty('no_org');
+  });
+
+  it('renders the Personal row as StudiQ over the personal name', () => {
+    state.orgs = [org('org-a', 'Alpha')];
+
+    const personal = itemWith(itemMarkup(render('en')), en.DashboardLayout.personal_workspace);
+
+    expect(personal).toBeDefined();
+    expect(personal).toContain(`>${en.DashboardLayout.standalone}<`);
+    expect(personal).toContain(`>${en.DashboardLayout.personal_workspace}<`);
+  });
+
+  it('gives an org row and the Personal row the same two-line body', () => {
+    state.orgs = [org('org-a', 'Alpha')];
+
+    const rows = itemMarkup(render('en'));
+    const orgRow = itemWith(rows, 'Alpha');
+    const personalRow = itemWith(rows, en.DashboardLayout.personal_workspace);
+
+    for (const row of [orgRow, personalRow]) {
+      expect(row).toBeDefined();
+      expect(row).toContain('truncate text-sm font-medium');
+      expect(row).toContain('truncate text-xs text-muted-foreground');
+    }
+  });
+
+  it('offers Join classroom in one click in both branches', () => {
+    state.orgs = [org('org-a', 'Alpha')];
+    expect(itemWith(itemMarkup(render('en')), en.DashboardLayout.join_org)).toBeDefined();
+
+    state.orgs = [org('org-a', 'Alpha', true)];
+    state.activeOrg = state.orgs[0];
+    expect(itemWith(itemMarkup(render('en')), en.DashboardLayout.join_org)).toBeDefined();
+  });
+
   it('checks the Personal row in personal scope and leaves every org row unchecked', () => {
     state.orgs = [org('org-a', 'Alpha'), org('org-b', 'Beta')];
 
