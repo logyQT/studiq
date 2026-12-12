@@ -83,7 +83,7 @@ export function AppShell({
           </div>
         </SidebarInset>
         <AppSearch />
-        <GlobalShortcuts />
+        <GlobalShortcuts space={space} />
       </SidebarProvider>
     </BreadcrumbProvider>
   );

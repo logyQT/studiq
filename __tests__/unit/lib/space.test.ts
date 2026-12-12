@@ -46,7 +46,13 @@ describe('readSpace', () => {
   });
 
   it('answers personal when the read fails', async () => {
-    membershipRead({ data: null, error: { code: '42501', message: 'permission denied' } });
+    // A non-empty row set proves nothing when the read also reported an error:
+    // without the error branch this mock answers `shared`, so the test pins the
+    // branch rather than `dbRows(null)`.
+    membershipRead({
+      data: [{ organization_id: 'org-1' }],
+      error: { code: '42501', message: 'permission denied' },
+    });
 
     await expect(readSpace()).resolves.toBe('personal');
   });

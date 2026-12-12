@@ -8,9 +8,10 @@ import type { Space } from '@/lib/nav-manifest';
  * The caller's space, read once per request from the caller's session.
  *
  * The read carries no user filter on purpose: the `org_members` SELECT policy
- * exposes the caller's own row and rows of the caller's organizations, so a
- * non-empty answer proves a membership and needs no `getUser()` round trip. A
- * caller with no membership reads zero rows.
+ * exposes the caller's own row, and same-org rows only to a caller holding one
+ * of the roster capabilities. Both branches need a membership, so a non-empty
+ * answer proves one and needs no `getUser()` round trip. A caller with no
+ * membership reads zero rows.
  *
  * Fail closed: an unreadable answer is `personal`, so a shared-space surface is
  * hidden and 404 rather than shown on a claim the server could not prove.

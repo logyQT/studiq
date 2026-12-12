@@ -469,11 +469,29 @@ describe('the visibility rule', () => {
   });
 
   it('keeps a shared-space entry for a member whatever the active scope', () => {
-    const gates: NavGates = { ...allowAll, space: 'shared' };
-    expect(idsOf('/app', gates)).toContain('app.assignments');
-    expect(idsOf('/app', gates)).toContain('app.reports');
-    expect(idsOf('/edu', gates)).toContain('edu.assignments');
-    expect(idsOf('/edu', gates)).toContain('edu.reports');
+    // A member in the personal scope holds no organization permission, so a
+    // checker that answers false for every key models that state. The space gate
+    // is the only gate of `app.assignments` and `app.reports`.
+    const memberWithoutOrgPermissions: NavGates = {
+      permission: () => false,
+      entitlement: () => false,
+      space: 'shared',
+    };
+    expect(idsOf('/app', memberWithoutOrgPermissions)).toContain('app.assignments');
+    expect(idsOf('/app', memberWithoutOrgPermissions)).toContain('app.reports');
+
+    // The personal-scope map (`PERSONAL_PERMISSION_KEYS`) keeps all four ids:
+    // the membership, never `activeScope`, decides.
+    const personalScope = permissionMap('personal');
+    const memberInPersonalScope: NavGates = {
+      permission: (key) => permissionScope(personalScope, key) !== null,
+      entitlement: () => false,
+      space: 'shared',
+    };
+    expect(idsOf('/app', memberInPersonalScope)).toContain('app.assignments');
+    expect(idsOf('/app', memberInPersonalScope)).toContain('app.reports');
+    expect(idsOf('/edu', memberInPersonalScope)).toContain('edu.assignments');
+    expect(idsOf('/edu', memberInPersonalScope)).toContain('edu.reports');
   });
 
   it('always shows an entry that declares no gate', () => {

@@ -489,6 +489,29 @@ export function activeNavId(pathname: string, items: readonly NavEntry[]): NavId
   return best?.id ?? null;
 }
 
+/**
+ * The "go to" shortcuts whose target a visible entry still covers, so the `?`
+ * dialog and the key handler never offer a surface the nav hides (#1932). The
+ * longest covering route decides, as in `activeNavId`: `/app/assignments`
+ * resolves to `app.assignments`, not to the always-visible `/app` entry above it.
+ */
+export function visibleShortcuts<T extends { href: string }>(
+  shortcuts: readonly T[],
+  gates: NavGates,
+): T[] {
+  return shortcuts.filter(({ href }) => {
+    const area = navArea(href);
+    if (!area) return false;
+    let best: NavEntry | null = null;
+    for (const entry of NAV_MANIFEST) {
+      if (navArea(entry.route) !== area) continue;
+      if (href !== entry.route && !href.startsWith(`${entry.route}/`)) continue;
+      if (!best || entry.route.length > best.route.length) best = entry;
+    }
+    return best !== null && canSeeItem(best, gates);
+  });
+}
+
 /** Resolve ids to entries. A missing id is a bug, not a state. */
 export function pickNav(ids: readonly NavId[]): readonly NavEntry[] {
   const byId = new Map<string, NavEntry>(NAV_MANIFEST.map((entry) => [entry.id, entry]));
