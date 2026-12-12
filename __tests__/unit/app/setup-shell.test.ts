@@ -214,7 +214,7 @@ describe('the session-refresh state', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['setup-state'] });
   });
 
-  it('keeps the refresh state on a failed refresh, with its error', async () => {
+  it('does not re-read the claim or the setup state when the refresh fails', async () => {
     api.claim = null;
     api.row = AccountType.EDUCATOR;
     render(createElement(Probe));
