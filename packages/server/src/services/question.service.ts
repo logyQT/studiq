@@ -13,6 +13,11 @@ import {
   withAnswerKey,
 } from '@studiq/server/lib/question-keys';
 import { copiedContent, copiedOptions, DEFAULT_COPY_LABEL } from '@studiq/server/lib/question-copy';
+import {
+  batchCopyQuestions,
+  batchDeleteQuestions,
+  batchQuestionTopics,
+} from '@studiq/server/lib/question-batch';
 import { questionTextIssues } from '@studiq/server/lib/question-explanation';
 import { OPTION_READER_COLUMNS } from '@studiq/server/lib/question-view';
 import { sealedIdFilter, sealFor } from '@studiq/server/lib/question-seal';
@@ -32,6 +37,13 @@ import type {
   StudyRevealInput,
   UpdateQuestionInput,
 } from '@studiq/server/models/question.model';
+import type {
+  QuestionBatchCopyInput,
+  QuestionBatchCopyResult,
+  QuestionBatchDeleteInput,
+  QuestionBatchResult,
+  QuestionBatchTopicsInput,
+} from '@studiq/server/models/question-batch.model';
 import { limitsResolver } from '@studiq/server/services/limits';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
@@ -684,6 +696,28 @@ export class QuestionService {
     if (!data || (Array.isArray(data) && data.length === 0)) return failure('FORBIDDEN');
 
     return success(undefined);
+  }
+
+  async batchDelete(
+    input: QuestionBatchDeleteInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<QuestionBatchResult>> {
+    return batchDeleteQuestions(await this.clientFactory(), input, ctx);
+  }
+
+  async batchTopics(
+    input: QuestionBatchTopicsInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<QuestionBatchResult>> {
+    return batchQuestionTopics(await this.clientFactory(), input, ctx);
+  }
+
+  async batchCopy(
+    input: QuestionBatchCopyInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<QuestionBatchCopyResult>> {
+    const supabase = await this.clientFactory();
+    return batchCopyQuestions(supabase, input, ctx, await this.countOwned(supabase, ctx));
   }
 
   /**
