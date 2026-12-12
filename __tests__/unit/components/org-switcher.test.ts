@@ -139,7 +139,7 @@ function itemWith(rows: string[], label: string): string | undefined {
 function menuSections(markup: string): string[] {
   return markup
     .slice(markup.indexOf('data-slot="dropdown-menu-content"'))
-    .split('data-slot="dropdown-menu-separator"')
+    .split(/<hr data-slot="dropdown-menu-separator"\s*\/>/)
     .slice(1, -1)
     .map((section) => section.replace(/<[^>]*>/g, '').trim());
 }
@@ -227,7 +227,7 @@ describe('org switcher menu', () => {
     const student = menuSections(render('en'));
 
     expect(student).toHaveLength(1);
-    expect(student[0]).not.toBe('');
+    expect(student[0]).toContain(en.DashboardLayout.personal_workspace);
 
     // A manager holds no Personal row, so only the Join divider survives.
     state.accountType = 'manager';
