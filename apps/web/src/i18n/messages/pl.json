@@ -2652,7 +2652,6 @@
   },
   "AppFlashcardSessionPage": {
     "undo": "Cofnij",
-    "rating_saved": "Karta oceniona",
     "no_flashcards_found": "Nie znaleziono fiszek dla wybranych tematów",
     "load_failed": "Nie udało się załadować fiszek",
     "no_flashcards_available": "Brak dostępnych fiszek",
@@ -3697,7 +3696,6 @@
     "upload_image": "Prześlij zdjęcie (opcjonalnie)",
     "uploading": "Przesyłanie...",
     "upload_photo": "Prześlij zdjęcie",
-    "photo_attached": "Dodano zdjęcie: {name}",
     "attached_photos": "Dodane zdjęcia",
     "submitting": "Wysyłanie...",
     "submit": "Wyślij",

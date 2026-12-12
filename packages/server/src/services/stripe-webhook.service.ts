@@ -22,6 +22,7 @@ import {
   type StripeWebhookRepository,
   type SubscriptionMirror,
   type SubscriptionSyncResult,
+  type SubscriptionUpsert,
   stripeWebhookRepository,
 } from '@studiq/server/lib/payment/stripe-webhook.repository';
 import { failure, isFailure, success, type ServiceResult } from '@studiq/server/lib/service-result';
@@ -133,6 +134,23 @@ interface SubscriptionSyncInput {
   forceDowngrade?: boolean;
 }
 
+/** The snapshot and fence one delivery writes to the subscription mirror. */
+interface MirrorWriteInput {
+  eventId: string | null;
+  subscription: Stripe.Subscription;
+  owner: ResolvedOwner;
+  billingCustomerId: string;
+  planKey: string;
+  priceId: string;
+  checkoutSessionId: string | null;
+  mirror: SubscriptionMirror | null;
+  expectedGeneration: number;
+  eventCreated: number;
+  licencePoolId: string | null;
+  quantity: number;
+  duplicate: { event: string; context: Record<string, string> };
+}
+
 /** The two paid changes that share one completion (#1610, #1511 PR5). */
 type PaidChangeScope = 'plan_change' | 'pool_tier';
 
@@ -242,6 +260,26 @@ function firstPriceId(subscription: Stripe.Subscription): string | null {
 function firstQuantity(subscription: Stripe.Subscription): number {
   const quantity = dbRows(subscription.items.data).at(0)?.quantity;
   return typeof quantity === 'number' && quantity > 0 ? quantity : 1;
+}
+
+/**
+ * The provider fields one mirror write carries. A conflict retries only while
+ * this key still matches a fresh provider read, so a snapshot taken before a
+ * cancellation or price change can never overwrite the newer state.
+ */
+function mirrorSnapshotKey(subscription: Stripe.Subscription): string {
+  const period = periodDates(subscription);
+  return JSON.stringify({
+    status: subscription.status,
+    customer: objectId(subscription.customer),
+    priceId: firstPriceId(subscription),
+    quantity: firstQuantity(subscription),
+    periodStart: period.start,
+    periodEnd: period.end,
+    cancelAtPeriodEnd: subscription.cancel_at_period_end,
+    cancelAt: subscription.cancel_at,
+    canceledAt: subscription.canceled_at,
+  });
 }
 
 /** A pool Checkout Session carries our marker; a plan session does not. */
@@ -2091,29 +2129,20 @@ export class StripeWebhookService {
    * Write one provider snapshot to the mirror and classify the result. The plan
    * and pool paths differ only in the pool columns and the duplicate log, so the
    * row shape, the freshness CAS and the settle rules live here once.
+   *
+   * A lost generation CAS re-reads the mirror and retries once on the fresh
+   * generation. A strictly newer event is reported stale instead; a retry that
+   * loses the same CAS is a real race and throws so the delivery retries.
    */
-  private async writeMirror(input: {
-    eventId: string | null;
-    subscription: Stripe.Subscription;
-    owner: ResolvedOwner;
-    billingCustomerId: string;
-    planKey: string;
-    priceId: string;
-    checkoutSessionId: string | null;
-    mirror: SubscriptionMirror | null;
-    expectedGeneration: number;
-    eventCreated: number;
-    licencePoolId: string | null;
-    quantity: number;
-    duplicate: { event: string; context: Record<string, string> };
-  }): Promise<
+  private async writeMirror(
+    input: MirrorWriteInput,
+  ): Promise<
     | { outcome: 'settled'; result: DispatchResult }
     | { outcome: 'applied'; snapshotGeneration: number }
   > {
     const { subscription, owner } = input;
     const period = periodDates(subscription);
-
-    const upsert = await this.repository.upsertSubscription({
+    const upsertInput = {
       stripeSubscriptionId: subscription.id,
       billingCustomerId: input.billingCustomerId,
       userId: owner.owner.type === 'user' ? owner.owner.userId : null,
@@ -2132,31 +2161,81 @@ export class StripeWebhookService {
       quantity: input.quantity,
       lastEventCreated: Math.max(input.mirror?.lastEventCreated ?? 0, input.eventCreated),
       eventCreated: input.eventCreated,
-      expectedGeneration: input.expectedGeneration,
       livemode: this.livemode,
-    });
+    };
 
-    const settled = await this.settleMirrorWrite(upsert, {
+    const first = await this.applyMirrorWrite(input, upsertInput, input.expectedGeneration);
+    if (first.outcome !== 'conflict') return first;
+
+    // The generation moved under this delivery. Re-read the mirror: a strictly
+    // newer event owns it and this snapshot is stale; otherwise this snapshot
+    // is still the newest, so apply it on the fresh generation instead of
+    // leaving a 500 for Stripe to retry.
+    const fresh = await this.repository.getSubscriptionByStripeId(subscription.id);
+    if (isFailure(fresh)) throw new Error('subscription mirror read failed');
+    if (!fresh.data) throw new Error('subscription mirror missing');
+    if (fresh.data.lastEventCreated > input.eventCreated) {
+      log('billing.webhook_stale_subscription', {
+        eventId: input.eventId,
+        subscriptionId: subscription.id,
+        eventCreated: input.eventCreated,
+        lastEventCreated: fresh.data.lastEventCreated,
+      });
+      if (input.checkoutSessionId) {
+        const attached = await this.repository.attachCheckoutSession(
+          subscription.id,
+          input.checkoutSessionId,
+        );
+        if (isFailure(attached)) throw new Error('checkout session attach failed');
+      }
+      return { outcome: 'settled', result: { ignored: true, stale: true } };
+    }
+
+    // The provider may have moved while this delivery raced. Retrying the
+    // snapshot held here would overwrite the newer state (for example a
+    // cancellation), so let Stripe retry the whole delivery to re-read it.
+    const current = await this.retrieveSubscription(subscription.id, null);
+    if (!current || mirrorSnapshotKey(current) !== mirrorSnapshotKey(subscription)) {
+      throw new MirrorSnapshotConflictError();
+    }
+
+    const retried = await this.applyMirrorWrite(input, upsertInput, fresh.data.snapshotGeneration);
+    if (retried.outcome === 'conflict') {
+      // The retry lost the same CAS again: a real race, not a stale duplicate,
+      // so let the delivery retry against the next snapshot.
+      throw new MirrorSnapshotConflictError();
+    }
+    return retried;
+  }
+
+  private async applyMirrorWrite(
+    input: MirrorWriteInput,
+    upsertInput: Omit<SubscriptionUpsert, 'expectedGeneration'>,
+    expectedGeneration: number,
+  ): Promise<
+    | { outcome: 'settled'; result: DispatchResult }
+    | { outcome: 'applied'; snapshotGeneration: number }
+    | { outcome: 'conflict' }
+  > {
+    const upsert = await this.repository.upsertSubscription({
+      ...upsertInput,
+      expectedGeneration,
+    });
+    return this.settleMirrorWrite(upsert, {
       eventId: input.eventId,
       eventCreated: input.eventCreated,
-      subscriptionId: subscription.id,
+      subscriptionId: input.subscription.id,
       checkoutSessionId: input.checkoutSessionId,
-      expectedGeneration: input.expectedGeneration,
+      expectedGeneration,
       duplicate: input.duplicate,
     });
-    if (settled) return { outcome: 'settled', result: settled };
-
-    if (!upsert.success || upsert.data.outcome !== 'applied') {
-      throw new Error('subscription mirror write failed');
-    }
-    if (upsert.data.generation === null) throw new Error('missing snapshot generation');
-    return { outcome: 'applied', snapshotGeneration: upsert.data.generation };
   }
 
   /**
-   * Classify a mirror write shared by the plan and pool paths. `null` means the
-   * snapshot owns the mirror; every other answer is the dispatch result to
-   * return. A conflict throws so the delivery retries against a newer snapshot.
+   * Classify a mirror write shared by the plan and pool paths. `applied` means
+   * the snapshot owns the mirror, `conflict` means the generation moved and the
+   * caller must re-read and retry once, and `settled` is the dispatch result to
+   * return.
    */
   private async settleMirrorWrite(
     result: ServiceResult<SubscriptionSyncResult>,
@@ -2168,7 +2247,11 @@ export class StripeWebhookService {
       expectedGeneration: number;
       duplicate: { event: string; context: Record<string, string> };
     },
-  ): Promise<DispatchResult | null> {
+  ): Promise<
+    | { outcome: 'settled'; result: DispatchResult }
+    | { outcome: 'applied'; snapshotGeneration: number }
+    | { outcome: 'conflict' }
+  > {
     if (isFailure(result)) {
       if (result.error === 'CONFLICT') {
         // The one-active-subscription partial index is the last line of defence
@@ -2177,7 +2260,7 @@ export class StripeWebhookService {
           subscriptionId: input.subscriptionId,
           ...input.duplicate.context,
         });
-        return { ignored: true };
+        return { outcome: 'settled', result: { ignored: true } };
       }
       throw new Error('subscription mirror write failed');
     }
@@ -2195,23 +2278,23 @@ export class StripeWebhookService {
         );
         if (isFailure(attached)) throw new Error('checkout session attach failed');
       }
-      return { ignored: true, stale: true };
+      return { outcome: 'settled', result: { ignored: true, stale: true } };
     }
 
     if (result.data.outcome === 'conflict') {
       // A concurrent writer changed the mirror after we read its generation.
       // This attempt may carry an older same-second snapshot, so never apply
-      // it. A subscription event retries against the newer snapshot;
-      // `onInvoicePaid` absorbs the typed error and still records the payment.
+      // it here. The caller re-reads and retries once on the fresh generation.
       logWarn('billing.webhook_snapshot_conflict', {
         eventId: input.eventId,
         subscriptionId: input.subscriptionId,
         expectedGeneration: input.expectedGeneration,
       });
-      throw new MirrorSnapshotConflictError();
+      return { outcome: 'conflict' };
     }
 
-    return null;
+    if (result.data.generation === null) throw new Error('missing snapshot generation');
+    return { outcome: 'applied', snapshotGeneration: result.data.generation };
   }
 
   /**

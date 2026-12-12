@@ -66,9 +66,11 @@ change not taken. The §8 slices are unblocked.
 5. **The persona is written through the service role only.** The trigger's
    `raw_user_meta_data` fallback is removed, because with the public anon key a
    client can otherwise self-declare `manager` at GoTrue signup.
-6. **The session is refreshed server-side after the write**, because the access
-   token is what Postgres RLS reads. There is no browser Supabase client, so the
-   refresh cannot be a `refreshSession()` call in the page.
+6. **The session is refreshed server-side after the write**, so the row, the token
+   claim and the session agree for product state and display (the onboarding path,
+   the default plan, what the shell shows). RLS does not read the claim: the account
+   type is product state, never an authorization input (§4.3). There is no browser
+   Supabase client, so the refresh cannot be a `refreshSession()` call in the page.
 7. **The held plan is `personal_plan_key IS NULL`**, not a `pending` catalogue
    row. The catalogue migration's default is removed, or
    `db reset` silently makes every untyped account a student with `base`.
@@ -145,7 +147,7 @@ where a new step cannot forget the guard or the invalidation.
 | Create API          | `POST /api/v1/organization` is `withAuth({ allowedAccountTypes: [EDUCATOR, MANAGER] })`.                                                                                 | A persona-free `/setup` UI cannot let a student create an org.                          |
 | Proxy               | `resolveAccountType()` coerces a missing claim to `student`; an untyped session is sent from `/login` to `/app` and passes `/app`'s rule.                                | The gate must be null-aware and run before the account-type redirect.                   |
 | `withAuth()`        | `401` without a valid claim.                                                                                                                                             | Keep unchanged; it is the real API gate.                                                |
-| Token               | In app code, every claim read is `supabase.auth.getUser()` and there is **no** browser Supabase client; RLS reads `auth.jwt()` in 10 policy sites.                       | Refresh the session server-side and set cookies; gate on the token claim, not the row.  |
+| Token               | In app code, every claim read is `supabase.auth.getUser()` and there is **no** browser Supabase client; no policy or function reads the account type from the claim.     | Refresh the session server-side and set cookies; the claim drives product state only.   |
 | Type trigger        | `handle_new_user()` prefers `app_metadata`, falls back to client-supplied `user_metadata`, raises when missing; `profiles.account_type` is `NOT NULL DEFAULT 'student'`. | Remove the fallback, allow untyped, drop the default.                                   |
 | Plan trigger        | Derives a personal key from the persona; `personal_plan_key` is nullable with no default since `20261126170000_plan_key_rename_manager_plan.sql`.                        | Null plan + drop the default in the plan-catalogue migration.                           |
 | Types               | `packages/server/src/types/database.ts` types `account_type` non-null.                                                                                                   | Regenerate in the schema slice, or null handling reads as dead code.                    |
@@ -312,7 +314,7 @@ One integration test asserts both wrappers produce the same three values.
 The endpoint then **refreshes the session server-side** (GoTrue refresh on the
 request client, new cookies written through `setAll`) and returns. The page calls
 `AuthProvider.refresh()` for the user object, but the cookie refresh is what makes
-RLS see the new claim; a `refreshSession()` call from the page is impossible
+the token carry the new claim; a `refreshSession()` call from the page is impossible
 because there is no browser client. If the refresh fails, the endpoint answers
 `503`; the shell shows retry + sign-out and does **not** advance.
 
@@ -320,13 +322,15 @@ Two paths still mint a token before the write, and both must close it:
 
 - **Activation** types the account after `verifyOtp` minted the token. The callback
   refreshes the session cookies before returning its redirect (it already owns a
-  redirect response), so the first post-activation request carries the claim RLS
-  reads.
+  redirect response), so the first post-activation request carries the claim the
+  proxy and the shell read for product state.
 - **`/auth/me`** reports the row from `getUser()`, which is fresh even when the
   cookie is stale. It returns the verified token claim beside the user
   (`claimedAccountType`); the shell gates on the claim, and a row/claim mismatch
   shows a session-refresh state instead of advancing. The row is never treated as
-  proof of the claim.
+  proof of the claim, and neither is an authorization input: `account_type` selects
+  the onboarding path, the default personal plan and what is displayed. What a caller
+  may read or write comes from entitlements and capabilities.
 
 Because the handler cannot call `withAuth()`,
 `__tests__/unit/proxy/api-auth-inventory.test.ts` needs a `SESSION_ONLY_API`

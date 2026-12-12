@@ -13,7 +13,9 @@ import { ActivityFeedCard } from '@/components/edu/dashboard/activity-feed-card'
 import { GroupPerformanceCard } from '@/components/edu/dashboard/group-performance-card';
 import { ProblemQuestionsCard } from '@/components/edu/dashboard/problem-questions-card';
 import { OnboardingChecklist } from '@/components/edu/onboarding-checklist';
+import { OverviewSkeleton } from '@/components/shared/overview-skeleton';
 import { useApiQuery } from '@/hooks/use-api';
+import { useContentGate } from '@/hooks/use-content-gate';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useEntitlements } from '@/hooks/use-entitlements';
 import { useOrgs } from '@/hooks/use-orgs';
@@ -90,8 +92,15 @@ export default function EduOverviewPage() {
   const students = groups?.totals.students;
   const completed = groups?.totals.completedAttempts;
 
+  // The three reads above are this page's whole content, and the insights feed is the slowest
+  // of them. The page appears whole once all three settle, and 300 ms later with each card's
+  // own placeholder if they have not (see `useContentGate`).
+  const ready = useContentGate(statsPending || groupsPending || feedPending, orgId ?? 'personal');
+
+  if (!ready) return <OverviewSkeleton />;
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-8" data-slot="edu-overview">
       <OnboardingChecklist />
 
       {/* Stat Cards */}
