@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Database lint gate: the Supabase advisor over a migrated schema, compared
- * with a committed baseline.
+ * Database lint gate: the Supabase advisor over a migrated schema.
  *
  * The advisor reports the shapes that made an RLS query slow
  * (`auth_rls_initplan`, `multiple_permissive_policies`), missing indexes, RLS
@@ -10,31 +9,30 @@
  * `supabase/lint/splinter.sql` at one commit: every rule below reads the
  * schema, so it matches a project with the same schema, not its statistics.
  *
- * `supabase/lint/baseline.json` records the debt the schema already carries. A
- * listed `cache_key` passes; an unlisted one fails, and so does a listed
- * finding whose `detail` moved. `--update` needs a `--reason` for each finding
- * it adds or rewrites, so a suppression is always a justified line in the diff.
+ * There is no baseline: any finding fails the gate. The schema is at zero. The
+ * five excluded rules cannot describe a migration (statistics, a catalogue, a
+ * per-table setting) except the last, whose findings are all deliberate and are
+ * pinned by `__tests__/integration/db-lint-definer-set.test.ts`.
  *
- * Usage: `bun scripts/db-lint.ts [--json] [--db <url>] [--allow-remote]`, or
- * `--update --reason "<why>"`. Exit: 0 clean, 1 new or changed, 2 could not run.
+ * Usage: `bun scripts/db-lint.ts [--json] [--db <url>] [--allow-remote]`.
+ * Exit: 0 clean, 1 findings, 2 could not run.
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SPLINTER_FILE = join(ROOT, 'supabase/lint/splinter.sql');
-const BASELINE_FILE = join(ROOT, 'supabase/lint/baseline.json');
-
-/** The upstream commit `supabase/lint/splinter.sql` was copied from. */
-export const SPLINTER_COMMIT = 'cc529aa9d3eeffd2e64576c7591e60b22abd205c';
 
 /**
- * Rules this gate does not run. Each reads a counter, a catalogue or a
+ * Rules this gate does not run. The first four read a counter, a catalogue or a
  * per-table maintenance setting instead of the schema, so on a fresh database
- * it describes the machine rather than the migration.
+ * they describe the machine rather than the migration. The last one is a
+ * deliberate design: every finding is a policy helper or an app RPC that must
+ * bypass RLS and be callable by `authenticated`. The guard test pins the exact
+ * set, so a new function still fails.
  */
 export const EXCLUDED_RULES: Readonly<Record<string, string>> = {
   unused_index: 'reads pg_stat_user_indexes, so every index on a fresh database is unused',
@@ -42,6 +40,9 @@ export const EXCLUDED_RULES: Readonly<Record<string, string>> = {
   extension_versions_outdated:
     'compares installed extensions with an upgrade catalogue, not the schema',
   autovacuum_disabled: 'a per-table maintenance setting, not a query or policy shape',
+  authenticated_security_definer_function_executable:
+    'every finding is a deliberate helper or RPC that must bypass RLS; pinned in ' +
+    '__tests__/integration/db-lint-definer-set.test.ts',
 };
 
 export interface RawFinding {
@@ -60,30 +61,13 @@ export interface Finding {
   remediation: string;
 }
 
-export type BaselineEntry = Pick<Finding, 'key' | 'rule' | 'level' | 'detail'> & {
-  reason: string;
-  since: string;
-};
-
-export interface Baseline {
-  schema: 1;
-  splinter: string;
-  note: string;
-  entries: BaselineEntry[];
+/** What the migrated-schema sentinel saw on the target database. */
+export interface SchemaProbe {
+  /** `to_regclass('public.profiles')`, or null when the table is absent. */
+  profiles: string | null;
+  /** Rows the database records in `supabase_migrations.schema_migrations`. */
+  migrations: number;
 }
-
-export interface Comparison {
-  added: Finding[];
-  changed: Array<{ finding: Finding; was: string }>;
-  stale: BaselineEntry[];
-  known: number;
-}
-
-const BASELINE_NOTE =
-  'Accepted linter findings. The 82 entries accepted when the gate landed ' +
-  '(2026-12-12, PR #1924) describe debt that predates it; a later entry records its own ' +
-  'reason. A key here passes the gate; a finding this file does not list fails it. ' +
-  'Regenerate with `bun run db:lint:update -- --reason "<why>"` and review the diff.';
 
 class GateError extends Error {}
 
@@ -103,89 +87,6 @@ export function toFindings(rows: RawFinding[]): Finding[] {
   return [...byKey.values()].sort((left, right) => left.key.localeCompare(right.key));
 }
 
-/**
- * What the baseline does not cover. **Added** means the key is absent.
- * **Changed** means the key is present and the detail moved — the same object
- * got worse without changing its identity. **Stale** means the baseline names
- * an object the schema no longer has; it reports and costs nothing.
- */
-export function compareFindings(findings: Finding[], baseline: Baseline): Comparison {
-  const entries = new Map(baseline.entries.map((entry) => [entry.key, entry]));
-  const current = new Set(findings.map((finding) => finding.key));
-  const added: Finding[] = [];
-  const changed: Comparison['changed'] = [];
-  for (const finding of findings) {
-    const entry = entries.get(finding.key);
-    if (entry === undefined) added.push(finding);
-    else if (entry.detail !== finding.detail) changed.push({ finding, was: entry.detail });
-  }
-  return {
-    added,
-    changed,
-    stale: baseline.entries.filter((entry) => !current.has(entry.key)),
-    known: findings.length - added.length - changed.length,
-  };
-}
-
-/**
- * Whether `--update` must be told why: an added key is new debt, and a changed
- * detail is the same key made worse, which a reviewer must accept too.
- */
-export function needsReason(comparison: Comparison): boolean {
-  return comparison.added.length > 0 || comparison.changed.length > 0;
-}
-
-/** The next baseline, sorted. An existing entry keeps its reason and date. */
-export function nextBaseline(
-  previous: Baseline,
-  findings: Finding[],
-  reason: string | undefined,
-  since: string,
-): Baseline {
-  const entries = new Map(previous.entries.map((entry) => [entry.key, entry]));
-  const next = findings.map((finding) => {
-    const prior = entries.get(finding.key);
-    return {
-      key: finding.key,
-      rule: finding.rule,
-      level: finding.level,
-      detail: finding.detail,
-      reason: prior?.reason ?? reason ?? '',
-      since: prior?.since ?? since,
-    };
-  });
-  return {
-    schema: 1,
-    splinter: SPLINTER_COMMIT,
-    note: BASELINE_NOTE,
-    entries: next.sort((left, right) => left.key.localeCompare(right.key)),
-  };
-}
-
-/** Parse and validate the committed baseline. */
-export function parseBaseline(text: string): Baseline {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    throw new GateError(`supabase/lint/baseline.json is not JSON: ${String(error)}`);
-  }
-  if (!parsed || typeof parsed !== 'object') {
-    throw new GateError('supabase/lint/baseline.json is not an object');
-  }
-  const value = parsed as Partial<Baseline>;
-  if (value.schema !== 1 || !Array.isArray(value.entries)) {
-    throw new GateError('supabase/lint/baseline.json has no schema 1 entry list');
-  }
-  if (value.splinter !== SPLINTER_COMMIT) {
-    throw new GateError(
-      `baseline.json was generated from splinter ${value.splinter ?? '(none)'} but the vendored ` +
-        `file is ${SPLINTER_COMMIT}; regenerate it with --update`,
-    );
-  }
-  return value as Baseline;
-}
-
 /** A URL this gate may read. A remote target needs an explicit opt-in. */
 export function assertLocalDatabase(url: string, allowRemote: boolean): void {
   if (allowRemote) return;
@@ -201,18 +102,9 @@ export function assertLocalDatabase(url: string, allowRemote: boolean): void {
   );
 }
 
-/** What the migrated-schema sentinel saw on the target database. */
-export interface SchemaProbe {
-  /** `to_regclass('public.profiles')`, or null when the table is absent. */
-  profiles: string | null;
-  /** Rows the database records in `supabase_migrations.schema_migrations`. */
-  migrations: number;
-}
-
 /**
- * Null when the target is the migrated schema. A database without it reports
- * every baseline entry as stale and no finding as new, so the gate would pass
- * without reading a schema at all.
+ * Null when the target is the migrated schema. A database without it can
+ * return an empty finding list, so the gate must refuse it instead of passing.
  */
 export function schemaSentinelFailure(probe: SchemaProbe): string | null {
   if (probe.profiles === null) return 'public.profiles is missing';
@@ -220,52 +112,18 @@ export function schemaSentinelFailure(probe: SchemaProbe): string | null {
   return null;
 }
 
-function section(title: string, rows: string[]): string[] {
-  return rows.length === 0 ? [] : ['', `${title} (${rows.length}):`, ...rows];
-}
-
-export function renderReport(comparison: Comparison, total: number): string {
-  const added = comparison.added.map(
-    (finding) =>
-      `  [${finding.rule}] ${finding.detail}\n    ${finding.key}\n    ${finding.remediation}`,
-  );
-  const changed = comparison.changed.map(
-    ({ finding, was }) =>
-      `  [${finding.rule}] ${finding.key}\n    was: ${was}\n    now: ${finding.detail}`,
-  );
-  const stale =
-    comparison.stale.length === 0
-      ? []
-      : [
-          '',
-          `${comparison.stale.length} stale baseline ` +
-            `${comparison.stale.length === 1 ? 'entry describes an object' : 'entries describe objects'} ` +
-            'that are gone; `--update` prunes them.',
-        ];
-  const remedy =
-    comparison.added.length === 0 && comparison.changed.length === 0
-      ? []
-      : [
-          '',
-          'Fix the finding, or record it with:',
-          '  bun run db:lint:update -- --reason "<why this is accepted>"',
-        ];
-  const header =
-    `db:lint  ${total} finding(s), ${comparison.known} known, ` +
-    `${comparison.added.length} new, ${comparison.changed.length} changed` +
-    (comparison.stale.length > 0 ? `, ${comparison.stale.length} stale` : '');
+export function renderReport(findings: Finding[]): string {
+  if (findings.length === 0) return 'db:lint  0 finding(s)';
   return [
-    header,
-    ...section('New findings the baseline does not record', added),
-    ...section('Baseline entries whose detail changed', changed),
-    ...stale,
-    ...remedy,
+    `db:lint  ${findings.length} finding(s) the gate does not allow:`,
+    ...findings.map(
+      (finding) =>
+        `  [${finding.rule}] ${finding.detail}\n    ${finding.key}\n    ${finding.remediation}`,
+    ),
   ].join('\n');
 }
 
 interface Options {
-  update: boolean;
-  reason: string | undefined;
   database: string | undefined;
   allowRemote: boolean;
   json: boolean;
@@ -283,30 +141,16 @@ function option(argv: string[], name: string): string | undefined {
 }
 
 export function parseArgs(argv: string[]): Options {
-  const known = new Set([
-    '--update',
-    '--reason',
-    '--db',
-    '--allow-remote',
-    '--json',
-    '--help',
-    '-h',
-  ]);
+  const known = new Set(['--db', '--allow-remote', '--json', '--help', '-h']);
   for (const arg of argv) {
     if (arg.startsWith('-') && !known.has(arg)) throw new GateError(`unknown option ${arg}`);
   }
-  const options: Options = {
-    update: argv.includes('--update'),
-    reason: option(argv, '--reason'),
+  return {
     database: option(argv, '--db'),
     allowRemote: argv.includes('--allow-remote'),
     json: argv.includes('--json'),
     help: argv.includes('--help') || argv.includes('-h'),
   };
-  if (options.reason !== undefined && !options.update) {
-    throw new GateError('--reason only applies with --update');
-  }
-  return options;
 }
 
 async function resolveDatabase(): Promise<string | undefined> {
@@ -381,20 +225,11 @@ async function main(): Promise<number> {
     return fail(error, wantsJson);
   }
   if (options.help) {
-    console.log('db:lint [--json] [--db <url>] [--allow-remote] | --update --reason "<why>"');
+    console.log('db:lint [--json] [--db <url>] [--allow-remote]');
     return 0;
   }
 
   try {
-    if (!existsSync(BASELINE_FILE) && !options.update) {
-      throw new GateError(
-        'supabase/lint/baseline.json is missing; record the current findings with ' +
-          '`bun run db:lint:update -- --reason "<why this is accepted>"`',
-      );
-    }
-    const previous = existsSync(BASELINE_FILE)
-      ? parseBaseline(readFileSync(BASELINE_FILE, 'utf8'))
-      : { schema: 1 as const, splinter: SPLINTER_COMMIT, note: BASELINE_NOTE, entries: [] };
     const database = options.database ?? (await resolveDatabase());
     if (!database) {
       throw new GateError(
@@ -404,51 +239,12 @@ async function main(): Promise<number> {
     assertLocalDatabase(database, options.allowRemote);
 
     const findings = toFindings(await runLint(database));
-    const comparison = compareFindings(findings, previous);
-
-    if (options.update) {
-      if (needsReason(comparison) && !options.reason) {
-        const rows = [
-          ...comparison.added.map(
-            (finding) => `  [${finding.rule}] ${finding.key}\n    ${finding.detail}`,
-          ),
-          ...comparison.changed.map(
-            ({ finding, was }) =>
-              `  [${finding.rule}] ${finding.key}\n    was: ${was}\n    now: ${finding.detail}`,
-          ),
-        ];
-        throw new GateError(
-          `${comparison.added.length} new and ${comparison.changed.length} changed ` +
-            `finding(s) need --reason:\n${rows.join('\n')}`,
-        );
-      }
-      const since = new Date().toISOString().slice(0, 10);
-      const next = nextBaseline(previous, findings, options.reason, since);
-      writeFileSync(BASELINE_FILE, `${JSON.stringify(next, null, 2)}\n`);
-      console.log(
-        `db:lint: baseline written: ${next.entries.length} entries ` +
-          `(${comparison.added.length} added, ${comparison.changed.length} rewritten, ` +
-          `${comparison.stale.length} pruned)`,
-      );
-      return 0;
-    }
-
     console.log(
       options.json
-        ? JSON.stringify(
-            {
-              total: findings.length,
-              known: comparison.known,
-              added: comparison.added,
-              changed: comparison.changed,
-              stale: comparison.stale.map((entry) => entry.key),
-            },
-            null,
-            2,
-          )
-        : renderReport(comparison, findings.length),
+        ? JSON.stringify({ total: findings.length, findings }, null, 2)
+        : renderReport(findings),
     );
-    return comparison.added.length > 0 || comparison.changed.length > 0 ? 1 : 0;
+    return findings.length > 0 ? 1 : 0;
   } catch (error) {
     return fail(error, wantsJson);
   }

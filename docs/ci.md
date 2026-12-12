@@ -288,9 +288,9 @@ Exit `0` clean, `1` findings, `2` bad usage or a tool that could not run.
 The Supabase database linter reports the shapes that made an RLS query slow:
 `auth_rls_initplan` (a policy calls `auth.uid()` per row) and
 `multiple_permissive_policies` (two policies run for one table, role and
-action). It also reports missing indexes, a public table without RLS, a
-`SECURITY DEFINER` function that `authenticated` can execute and a function
-whose `search_path` is mutable.
+action). It also reports missing indexes, a public table without RLS, a public
+bucket that allows listing, a `SECURITY DEFINER` function that `authenticated`
+can execute and a function whose `search_path` is mutable.
 
 The hosted dashboard runs this linter from `supabase/splinter`. The local CLI
 does not: `supabase db lint` runs `plpgsql_check` over function bodies only, and
@@ -307,39 +307,38 @@ that reads statistics, project configuration or a per-table maintenance setting
 outside the migrations. The vendored copy also moves only when it is re-vendored,
 so a newer hosted rule is not enforced until then.
 
-`supabase/lint/baseline.json` records the findings the schema already carries.
-A finding keyed by the linter's `cache_key` that the baseline lists passes. A
-finding the baseline does not list fails, and so does a listed finding whose
-`detail` moved — a table that gains a third permissive policy keeps its key and
-changes its detail. A baseline entry with no current finding is a stale entry:
-it reports and costs nothing, because the object it named is gone, and the next
-`--update` prunes it.
+The gate has no baseline: any finding fails. The schema is at zero, so a new
+finding is a direct failure, named by the linter's `cache_key` with the rule,
+the object and the remediation link. There is no `--update` and no committed
+suppression file.
 
-The gate runs four deterministic rules fewer than the linter. `unused_index`,
-`table_bloat`, `extension_versions_outdated` and `autovacuum_disabled` read a
-counter, a catalogue or a per-table maintenance setting instead of the schema,
-so on a freshly migrated database they describe the machine, not the migration.
-Each exclusion and its reason is in `EXCLUDED_RULES` in `scripts/db-lint.ts`.
+The gate runs five rules fewer than the linter. `unused_index`, `table_bloat`,
+`extension_versions_outdated` and `autovacuum_disabled` read a counter, a
+catalogue or a per-table maintenance setting instead of the schema, so on a
+freshly migrated database they describe the machine, not the migration. The
+fifth, `authenticated_security_definer_function_executable`, reports the
+deliberate policy helpers and app RPCs that must bypass RLS and be callable by
+`authenticated`; `__tests__/integration/db-lint-definer-set.test.ts` pins the
+exact 19 signatures, so a new one still fails. Each exclusion and its reason is
+in `EXCLUDED_RULES` in `scripts/db-lint.ts`.
 
 ```bash
-bun run db:lint                          # gate against this checkout's stack
-bun run db:lint -- --json                # machine output
-bun run db:lint:update -- --reason "…"   # record accepted debt
+bun run db:lint             # gate against this checkout's stack
+bun run db:lint -- --json   # machine output
 ```
 
-`--update` refuses a new finding or a changed detail without `--reason`, so
-every suppression is a justified line in the PR diff. A re-vendored linter
-refuses the old baseline until it is regenerated in the same change. `--db <url>`
-reads another database; a host that is not loopback also needs `--allow-remote`.
+`--db <url>` reads another database; a host that is not loopback also needs
+`--allow-remote`. The gate refuses a database that is not the migrated schema
+(`public.profiles` missing, or no applied migration), so a wrong URL cannot
+report green.
 
 The `integration` job runs `bun run db:lint` after the stack starts and before
 the suites, which inject triggers of their own. A docs-, QA- or admin-only PR
 skips the job and cannot change the schema. Decision record:
 [ADR-0020](decisions/0020-database-lint-baseline.md).
 
-Exit `0` clean, `1` new or changed findings, `2` could not run (bad usage, no
-database, a failed query, a missing baseline, or one generated from another
-linter commit).
+Exit `0` clean, `1` findings, `2` could not run (bad usage, no database, a failed
+query, or a target that is not the migrated schema).
 
 ## Mutation gate
 
