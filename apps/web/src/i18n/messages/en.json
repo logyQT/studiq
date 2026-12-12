@@ -1758,6 +1758,10 @@
     "invite_students": "Invite your students"
   },
   "AppOnboarding": {
+    "open_class_deck": "Open a deck from your class",
+    "first_review": "Finish your first review",
+    "check_assignments": "Check your assignments",
+    "optional": "Optional",
     "title": "Getting Started",
     "description": "Complete these steps to start learning",
     "all_done_title": "All set!",
@@ -2871,7 +2875,6 @@
     "keep_card": "Keep card",
     "cta_response_study": "I'd be happy to help! What subject or topic are you working on?",
     "cta_response_flashcards": "Great! What topic should the flashcards be about? You can describe the material or upload a file.",
-    "cta_response_default": "How can I help you study?",
     "disclaimer": "Artificial Inteligence can make mistakes. Always verify important information.",
     "command_menu_label": "Commands",
     "command_explain_description": "Explains a concept simply, with an example",

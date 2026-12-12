@@ -37,6 +37,10 @@ export function LearnContent() {
   const { data: dueCount, isLoading: countLoading } = useApiQuery<{ count: number }>({
     queryKey: [...flashcardKeys.practice.dueBreakdown, 'count'],
     url: '/api/v1/flashcards/practice/due/count',
+    // A finished or abandoned session changes the count. `useApiQuery` defaults to
+    // `Infinity`, which keeps the first answer for the whole tab session (#1913);
+    // the daily goal card already refetches on mount the same way.
+    staleTime: 0,
   });
   const { data: settings, isLoading: settingsLoading } = useApiQuery<StudySettings>({
     queryKey: [...flashcardKeys.all, 'practice', 'settings'],

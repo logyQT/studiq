@@ -34,7 +34,7 @@ function organizationNode(siteUrl: string): JsonLdNode {
     '@id': `${siteUrl}/#organization`,
     name: SITE_NAME,
     url: siteUrl,
-    logo: `${siteUrl}/apple-icon.png`,
+    logo: `${siteUrl}/icon-512.png`,
   };
 }
 
