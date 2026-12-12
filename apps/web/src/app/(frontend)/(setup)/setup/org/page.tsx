@@ -37,7 +37,7 @@ export default function OrgSetupPage() {
 
       // POST /api/v1/organization already set `active_org_id` for the creator, so the
       // org is active server-side; the client cache is the only stale piece. Refetch it
-      // *before* leaving this screen: `manage/layout.tsx` bounces back to /setup/org
+      // *before* leaving this screen: `manage/layout.tsx` bounces back to /setup
       // while `['orgs']` still holds the cached empty list.
       // `refetchType: 'all'` also refetches the inactive entry: a `useOrgs()`
       // observer (setup header/chooser) may or may not be mounted here, and the

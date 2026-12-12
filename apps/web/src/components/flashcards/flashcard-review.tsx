@@ -34,17 +34,11 @@ export interface FlashcardReviewProps {
   onFlip: () => void;
   ariaLabel: string;
   /**
-   * The reveal hint under the card. Hidden once the answer is up, or kept as an
-   * empty line when `reserveHint` is set.
+   * The reveal hint under the card. It keeps its line box on both sides of the
+   * flip: only its paint is hidden while the answer is up. Removing the line
+   * would move every line below it, and both callers stack more under the card.
    */
   hint: string;
-  /**
-   * Keep the hint's line box in the layout while the answer is up. The study
-   * session lets the card area grow into the freed line; the marketing band
-   * cannot, because the ledger below it would jump by the hint's height on
-   * every flip. Off by default, so the session's layout is unchanged.
-   */
-  reserveHint?: boolean;
   /** Caller-owned lines between the hint and the ratings: step, next review. */
   progress?: ReactNode;
   ratingLabels: FlashcardReviewRatingLabels;
@@ -58,8 +52,8 @@ export interface FlashcardReviewProps {
 }
 
 /**
- * The review card as the student faces it: the flip card, the reveal hint (or the
- * caller's progress lines) and the four rating buttons.
+ * The review card as the student faces it: the flip card, the reveal hint, the
+ * caller's progress lines and the four rating buttons.
  *
  * It is presentation only. The study session owns the queue, the scheduling and
  * the batch write, and the marketing page renders the same component from fixture
@@ -74,7 +68,6 @@ export function FlashcardReview({
   onFlip,
   ariaLabel,
   hint,
-  reserveHint = false,
   progress,
   ratingLabels,
   onRate,
@@ -216,11 +209,9 @@ export function FlashcardReview({
         </motion.div>
       </AnimatePresence>
 
-      {(!isFlipped || reserveHint) && (
-        <p className={cn('text-center text-sm text-muted-foreground', isFlipped && 'invisible')}>
-          {hint}
-        </p>
-      )}
+      <p className={cn('text-center text-sm text-muted-foreground', isFlipped && 'invisible')}>
+        {hint}
+      </p>
 
       {progress}
 

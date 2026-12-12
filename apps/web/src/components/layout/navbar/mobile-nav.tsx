@@ -50,15 +50,16 @@ interface MobileNavProps {
 const BAR = 'h-0.5 w-5 rounded-full bg-current transition motion-reduce:transition-none';
 
 /**
- * The two outer bars travel to the middle and cross. Tailwind v4 sets `translate`
- * and `rotate` as their own properties, so `transform: none` would not cancel
- * them: the reduced-motion reset names each one instead. With motion off the bars
- * stay a burger and only the middle one, which fades rather than moves, reacts.
+ * The two outer bars travel to the middle and cross.
+ *
+ * The open state is information, not decoration: a reduced-motion visitor still
+ * needs to see that this control closes the panel. So the bars keep their final
+ * position under `prefers-reduced-motion`; `BAR`'s `motion-reduce:transition-none`
+ * makes the change instant instead of animating it. Dropping the travel too
+ * would leave a two-bar equals sign where the X should be.
  */
-const BAR_OPEN_UP =
-  'translate-y-[7px] rotate-45 motion-reduce:translate-y-0 motion-reduce:rotate-0';
-const BAR_OPEN_DOWN =
-  '-translate-y-[7px] -rotate-45 motion-reduce:translate-y-0 motion-reduce:rotate-0';
+const BAR_OPEN_UP = 'translate-y-[7px] rotate-45';
+const BAR_OPEN_DOWN = '-translate-y-[7px] -rotate-45';
 
 const PANEL_ID = 'mobile-nav-panel';
 

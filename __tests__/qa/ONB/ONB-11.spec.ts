@@ -55,7 +55,7 @@ function bankCard(page: Page, name: string) {
 
 /** The page name the shell renders in the breadcrumb (the case's „Moje pytania”). */
 function pageTitle(page: Page, label: string) {
-  return page.getByRole('navigation', { name: 'breadcrumb' }).getByText(label, { exact: true });
+  return page.locator('nav[data-slot="breadcrumb"]').getByText(label, { exact: true });
 }
 
 async function createPersonalBank(

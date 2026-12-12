@@ -5,7 +5,7 @@ import { qaDbNow, resetFirstRunTenant } from '#test/helpers/db-admin';
 import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
 
 /**
- * ONB-04 — Manager bez organizacji → /setup/org.
+ * ONB-04 — Manager bez organizacji → /setup.
  *
  * Prerequisite: a signed-in manager who belongs to **no organization**. That is
  * the `bare` tenant profile with the manager account:
@@ -26,13 +26,16 @@ const CASE = 'ONB-04';
 const ORG_NAME = 'Test Uczelnia';
 
 const COPY = {
-  title: 'Skonfiguruj swoją organizację',
-  nameLabel: 'Nazwa organizacji',
-  create: 'Utwórz organizację',
+  staffTitle: 'Przygotuj swoją przestrzeń.',
+  nameLabel: 'Nazwa przestrzeni',
+  create: 'Utwórz i wejdź',
+  empty: 'Podaj nazwę przestrzeni.',
+  doneTitle: 'Gotowe. Miłej pracy.',
+  doneButton: 'Przejdź do zarządzania',
   admin: 'Admin',
 } as const;
 
-test('a manager without an organization creates it from /setup/org and lands on /manage', async ({
+test('a manager without an organization creates it from /setup and lands on /manage', async ({
   page,
 }) => {
   const tenant = loadTenant(CASE);
@@ -46,17 +49,17 @@ test('a manager without an organization creates it from /setup/org and lands on 
 
   // A retry replays this spec against the same seeded tenant, where the previous
   // attempt already created the organization. Put the manager back in its
-  // first-run state before logging in, otherwise `/login` skips `/setup/org`.
+  // first-run state before logging in, otherwise `/login` skips `/setup`.
   const attemptStarted = await qaDbNow();
   await resetFirstRunTenant(manager.id, attemptStarted);
 
   // --- Prerequisite: a manager with zero organizations, signed in -----------
   // `/login` 307s the manager to the neutral `/dashboard`; the landing sees the
-  // settled empty org list plus the declared MANAGER onboarding exception and
-  // replaces the URL with `/setup/org` (step 1: "po zalogowaniu obserwuj adres").
-  await loginAs(page, tenant, 'manager', { locale: 'pl', waitFor: /\/setup\/org/ });
+  // settled empty org list plus the declared manager onboarding exception and
+  // replaces the URL with `/setup` (step 1: "po zalogowaniu obserwuj adres").
+  await loginAs(page, tenant, 'manager', { locale: 'pl', waitFor: /\/setup$/ });
 
-  await expect(page).toHaveURL(/\/setup\/org$/, { timeout: 20_000 });
+  await expect(page).toHaveURL(/\/setup$/, { timeout: 20_000 });
   await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
 
   await expectNeutralLandingRedirect(page);
@@ -68,41 +71,52 @@ test('a manager without an organization creates it from /setup/org and lands on 
 
   // Adjacent regression: the dashboard itself is gated, not just `/login`.
   await page.goto('/manage');
-  await expect(page).toHaveURL(/\/setup\/org$/, { timeout: 20_000 });
-  await expect(page.locator('[data-slot="card-title"]')).toHaveText(COPY.title);
+  await expect(page).toHaveURL(/\/setup$/, { timeout: 20_000 });
+  await expect(page.getByRole('heading', { name: COPY.staffTitle })).toBeVisible();
 
-  // --- Step 2a: the create button is inactive for an empty name -------------
+  // The create action is preselected; its primary button opens the name form.
+  await page.getByRole('button', { name: 'Dalej', exact: true }).click();
+
+  // --- Step 2a: an empty name is a local error and sends nothing -------------
   const nameInput = page.getByLabel(COPY.nameLabel);
   const createButton = page.getByRole('button', { name: COPY.create, exact: true });
+  const packets: string[] = [];
+  page.on('request', (request) => {
+    if (
+      request.method() === 'POST' &&
+      new URL(request.url()).pathname === '/api/v1/setup/finalize'
+    ) {
+      packets.push(request.postData() ?? '');
+    }
+  });
 
   await expect(nameInput).toHaveValue('');
-  await expect(createButton).toBeDisabled();
-
-  // The disabled state follows the field, in both directions.
-  await nameInput.fill(ORG_NAME);
-  await expect(createButton).toBeEnabled();
-  await nameInput.fill('');
-  await expect(createButton).toBeDisabled();
+  await createButton.click();
+  await expect(page.getByText(COPY.empty)).toBeVisible();
+  expect(packets, 'an empty name sends no setup packet').toEqual([]);
 
   // --- Step 2b: name the organization and create it ------------------------
   await nameInput.fill(ORG_NAME);
-  await expect(createButton).toBeEnabled();
 
   const createResponse = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
-      new URL(response.url()).pathname === '/api/v1/organization',
+      new URL(response.url()).pathname === '/api/v1/setup/finalize',
   );
   await createButton.click();
 
   const created = await createResponse;
-  expect(created.status(), 'POST /api/v1/organization').toBe(201);
-  const createdBody = await json<{ data?: { id?: string; name?: string } }>(created);
-  expect(createdBody.data?.name).toBe(ORG_NAME);
-  const orgId = createdBody.data?.id;
+  expect(created.status(), 'POST /api/v1/setup/finalize').toBe(200);
+  const createdBody = await json<{
+    data?: { destination?: string; organizationId?: string };
+  }>(created);
+  expect(createdBody.data?.destination).toBe('/manage');
+  const orgId = createdBody.data?.organizationId;
   expect(orgId, 'created organization id').toBeTruthy();
 
-  // Expected: the setup screen leaves for the manager dashboard.
+  // Expected: Done, then the manager dashboard.
+  await expect(page.getByRole('heading', { name: COPY.doneTitle })).toBeVisible();
+  await page.getByRole('button', { name: COPY.doneButton, exact: true }).click();
   await expect(page).toHaveURL(/\/manage(\/|$)/, { timeout: 20_000 });
 
   // The org switcher shows the new organization with the creator's Admin role.
@@ -159,7 +173,7 @@ test('a manager without an organization creates it from /setup/org and lands on 
   await page.reload();
   await expect(page).toHaveURL(/\/manage(\/|$)/, { timeout: 20_000 });
   await expect(sidebar.getByText(ORG_NAME, { exact: true })).toBeVisible();
-  await expect(page.locator('[data-slot="card-title"]', { hasText: COPY.title })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: COPY.staffTitle })).toHaveCount(0);
 
   expect(pageErrors, 'uncaught page errors').toEqual([]);
 });

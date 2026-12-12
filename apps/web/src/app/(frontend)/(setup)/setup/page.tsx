@@ -9,6 +9,7 @@ import { SetupCreateForm } from '@/components/setup/setup-create-form';
 import { SetupDone } from '@/components/setup/setup-done';
 import { SetupJoinForm } from '@/components/setup/setup-join-form';
 import { SetupRail } from '@/components/setup/setup-rail';
+import { SetupRefresh } from '@/components/setup/setup-refresh';
 import { SetupTypeStep } from '@/components/setup/setup-type-step';
 import { useSetupFlow } from '@/hooks/use-setup-flow';
 
@@ -58,17 +59,20 @@ function SetupShell() {
   // Only the type and action steps carry a first-run sentence. While the claim
   // is unknown the loading block is the one live region; on a failed read the
   // rail states the failure beside the alert block. The join step is not "set
-  // up your space": the caller joins a space that already exists (#1877).
+  // up your space": the caller joins a space that already exists (#1877). The
+  // refresh state states its own repair, because the row already knows the persona.
   const status =
     state.step === 'loading' || state.step === 'done'
       ? null
       : state.step === 'error'
         ? t('rail.status_error')
-        : state.step === 'action'
-          ? isJoinForm
-            ? t.rich('rail.status_join', { mark })
-            : t.rich('rail.status_action', { mark })
-          : t('rail.status_type');
+        : state.step === 'refresh'
+          ? t('rail.status_refresh')
+          : state.step === 'action'
+            ? isJoinForm
+              ? t.rich('rail.status_join', { mark })
+              : t.rich('rail.status_action', { mark })
+            : t('rail.status_type');
 
   const selected =
     flow.selectedAction ??
@@ -132,6 +136,19 @@ function SetupShell() {
               <SetupTypeStep
                 onSelectPersona={flow.selectPersona}
                 onSelectInstitution={flow.selectInstitution}
+              />
+            ) : null}
+
+            {state.step === 'refresh' ? (
+              <SetupRefresh
+                isRefreshing={flow.isRefreshing}
+                failed={flow.refreshFailed}
+                onRefresh={() => {
+                  void flow.refreshClaim();
+                }}
+                onSignOut={() => {
+                  void flow.signOut();
+                }}
               />
             ) : null}
 

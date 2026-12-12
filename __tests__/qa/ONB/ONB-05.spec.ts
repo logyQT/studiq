@@ -98,18 +98,18 @@ test.describe('ONB-05 — student without an organization', () => {
     expect(pageErrors, 'no uncaught page error while rendering the standalone panel').toEqual([]);
   });
 
-  test('the „Dołącz do klasy” option opens the invitation-code screen', async ({ page }) => {
+  test('the „Dołącz do klasy” option opens the setup join step', async ({ page }) => {
     await signIn(page);
     await expectNoOrganizations(page);
 
     await switcherTrigger(page).click();
     await page.getByRole('menu').getByRole('menuitem', { name: UI.join }).click();
 
-    // The option must lead somewhere usable — the join screen a B2C student uses
-    // to redeem a class invitation.
-    await expect(page).toHaveURL(/\/app\/join$/);
-    await expect(page.getByRole('textbox', { name: 'Kod zaproszenia' })).toBeVisible();
+    // The option leads to the setup shell's join action; its primary button opens
+    // the code form a B2C student uses to redeem a class invitation.
+    await expect(page).toHaveURL(/\/setup\?intent=join$/);
+    await page.getByRole('button', { name: 'Dalej', exact: true }).click();
+    await expect(page.getByRole('textbox', { name: 'Kod lub link zaproszenia' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Dołącz', exact: true })).toBeVisible();
-    await expect(switcherTrigger(page)).toContainText(UI.standalone);
   });
 });
