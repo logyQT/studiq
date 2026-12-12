@@ -191,10 +191,17 @@ test.describe('@case:EDU-QZ-01 @area:EDU @prio:P2 create a quiz', () => {
       has: page.getByRole('heading', { name: QUIZ_NAME, exact: true }),
     });
     await expect(card, 'the created quiz is listed').toHaveCount(1);
-    await expect(card.getByText(QUIZ_NAME, { exact: true }).first()).toBeVisible();
+    // Both card frames are in the DOM; only one is visible at a given width.
+    await expect(
+      card.getByRole('heading', { name: QUIZ_NAME, exact: true }).filter({ visible: true }),
+    ).toBeVisible();
     await expect(card.getByText(QUIZ_DESCRIPTION, { exact: true })).toBeVisible();
-    await expect(card.getByText(COPY.zeroQuestions, { exact: true }).first()).toBeVisible();
-    await expect(card.getByText(COPY.lastUpdated, { exact: false }).first()).toBeVisible();
+    await expect(
+      card.getByText(COPY.zeroQuestions, { exact: true }).filter({ visible: true }),
+    ).toBeVisible();
+    await expect(
+      card.getByText(COPY.lastUpdated, { exact: false }).filter({ visible: true }),
+    ).toBeVisible();
 
     // The row opens the quiz page, as every collection row does.
     await card.getByText(QUIZ_DESCRIPTION, { exact: true }).click();
