@@ -19,14 +19,16 @@ import {
   failAutoSelect,
   readAutoSelectStatus,
   rearmSettledAutoSelect,
+  rearmSupersededAutoSelect,
   resetAutoSelect,
   retryAutoSelect as rearmAutoSelect,
   settleAutoSelect,
+  settleChosenAutoSelect,
   subscribeAutoSelect,
   supersedeAutoSelect,
   syncAutoSelectUser,
 } from '@/lib/org-auto-select';
-import { fetchOrgs, type OrgsPayload, withActiveOrg } from '@/lib/orgs';
+import { fetchOrgs, type OrgsPayload, type SwitchOrgAnswer, withActiveOrg } from '@/lib/orgs';
 import { fetchPermissions } from '@/lib/permissions';
 import { invalidateAuthority, invalidateScopeContent } from '@/lib/query-cache';
 import { permissionKeys } from '@/lib/query-keys';
@@ -37,11 +39,6 @@ type SwitchOrgVariables = ({ orgId: string } | { scope: 'personal' }) & {
   /** Cancels the request: the first-org selection gives up on a silent connection (#1858). */
   signal?: AbortSignal;
 };
-
-interface SwitchOrgAnswer {
-  scope: 'org' | 'personal';
-  orgId: string | null;
-}
 
 /**
  * The server render has no attempt: the effect that starts one never runs there.
@@ -88,11 +85,15 @@ export function useOrgs() {
       // A chosen personal scope is a destination, not an attempt: it reopens
       // the record so a later `unset` scope selects an org again, and it wins
       // over an auto-selection still in flight — that attempt's late answer is
-      // discarded by the record's `in-flight` guard (#1849, L1). Any other
-      // success is the selection made, so the guard must not post it a second
-      // time. A logout during the request leaves no user to record against.
+      // discarded by the record's `in-flight` guard (#1849, L1). An explicit
+      // organization choice settles the record it superseded, so a later
+      // `unset` scope re-arms it (#1849, M1). The implicit selection settles
+      // only while it is still in flight, so its late answer cannot reopen a
+      // record an explicit choice owns. A logout during the request leaves no
+      // user to record against.
       if (userId) {
         if (scope === 'personal') resetAutoSelect(userId);
+        else if (variables.navigate) settleChosenAutoSelect(userId);
         else settleAutoSelect(userId);
       }
       // The active scope is server state (the `active_org_id` / `active_scope`
@@ -168,7 +169,15 @@ export function useOrgs() {
       // stay latched: the switch already ran, so a refetch can never retry it.
       // Recording the failure here reaches every instance, so the gate that
       // offers the retry renders it wherever the caller lands.
-      if (variables.navigate) return;
+      //
+      // The explicit choice cancelled the auto-selection before it posted. If
+      // the choice fails, that cancelled attempt is the only way back to a
+      // scope, so reopen it and let the effect post again; a failure of the
+      // auto-selection itself keeps its own retry.
+      if (variables.navigate) {
+        if (userId) rearmSupersededAutoSelect(userId);
+        return;
+      }
       if (userId) failAutoSelect(userId);
     },
   });

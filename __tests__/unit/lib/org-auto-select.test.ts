@@ -8,9 +8,11 @@ import {
   failAutoSelect,
   readAutoSelectStatus,
   rearmSettledAutoSelect,
+  rearmSupersededAutoSelect,
   resetAutoSelect,
   retryAutoSelect,
   settleAutoSelect,
+  settleChosenAutoSelect,
   subscribeAutoSelect,
   supersedeAutoSelect,
   syncAutoSelectUser,
@@ -203,9 +205,14 @@ describe('a switch that never answers fails into the retry (#1858)', () => {
 
   it('does not time out an attempt that already answered', () => {
     claimAutoSelect(USER);
+    const signal = autoSelectSignal(USER);
     settleAutoSelect(USER);
 
+    // The claimed request keeps its controller for the deadline's whole window:
+    // dropping `endFlight(false)` from the settle would let that timer abort a
+    // request that already answered (SURVIVED proof, nit 3).
     vi.advanceTimersByTime(AUTO_SELECT_TIMEOUT_MS * 2);
+    expect(signal?.aborted).toBe(false);
     expect(readAutoSelectStatus(USER)).toBe('settled');
   });
 
@@ -258,27 +265,115 @@ describe('an explicit choice cancels the attempt in flight (#1852)', () => {
     vi.useRealTimers();
   });
 
-  it('aborts the request and counts the selection as made', () => {
+  it('aborts the request and marks the record superseded', () => {
     claimAutoSelect(USER);
     const signal = autoSelectSignal(USER);
 
     supersedeAutoSelect(USER);
 
     expect(signal?.aborted).toBe(true);
-    expect(readAutoSelectStatus(USER)).toBe('settled');
+    expect(readAutoSelectStatus(USER)).toBe('superseded');
     // The late answer of the cancelled attempt has no flight left to record.
     failAutoSelect(USER);
-    expect(readAutoSelectStatus(USER)).toBe('settled');
+    settleAutoSelect(USER);
+    expect(readAutoSelectStatus(USER)).toBe('superseded');
     // And the deadline of the cancelled attempt never fires.
     vi.advanceTimersByTime(AUTO_SELECT_TIMEOUT_MS);
-    expect(readAutoSelectStatus(USER)).toBe('settled');
+    expect(readAutoSelectStatus(USER)).toBe('superseded');
   });
 
-  it('leaves an attempt that is not in flight, and another user, alone', () => {
+  it('does not re-arm while the choice is in flight (#1902, finding 1)', () => {
+    claimAutoSelect(USER);
+    supersedeAutoSelect(USER);
+
+    // The choice cancels the attempt but the scope stays `unset` until the
+    // server answers. A `settled` record here would re-arm, and the effect
+    // would post the first org while the explicit choice is still out.
+    const live = {
+      activeScope: 'unset' as const,
+      orgsCount: 2,
+      activeOrgId: null,
+      orgsLoading: false,
+      record: readAutoSelectStatus(USER),
+    };
+    expect(shouldRearmSettledAutoSelect(live)).toBe(false);
+    rearmSettledAutoSelect(USER);
+    expect(claimAutoSelect(USER)).toBe(false);
+  });
+
+  it('settles a superseded record once the explicit choice succeeds (#1849, M1)', () => {
+    claimAutoSelect(USER);
+    supersedeAutoSelect(USER);
+
+    settleChosenAutoSelect(USER);
+
+    expect(readAutoSelectStatus(USER)).toBe('settled');
+    // A later `unset` scope is the lost-choice case, so it re-arms again.
+    expect(
+      shouldRearmSettledAutoSelect({
+        activeScope: 'unset',
+        orgsCount: 2,
+        activeOrgId: null,
+        orgsLoading: false,
+        record: readAutoSelectStatus(USER),
+      }),
+    ).toBe(true);
+  });
+
+  it('does not settle a record that belongs to another user', () => {
+    claimAutoSelect(USER);
+    supersedeAutoSelect(USER);
+
+    settleChosenAutoSelect('user-2');
+
+    expect(readAutoSelectStatus(USER)).toBe('superseded');
+  });
+
+  it('reopens the cancelled attempt when the explicit choice fails', () => {
+    claimAutoSelect(USER);
+    supersedeAutoSelect(USER);
+
+    rearmSupersededAutoSelect(USER);
+
+    expect(readAutoSelectStatus(USER)).toBe('idle');
+    expect(claimAutoSelect(USER)).toBe(true);
+  });
+
+  it('reopens only a superseded record', () => {
+    claimAutoSelect(USER);
+    settleAutoSelect(USER);
+    rearmSupersededAutoSelect(USER);
+    expect(readAutoSelectStatus(USER)).toBe('settled');
+
+    resetAutoSelect(USER);
+    claimAutoSelect(USER);
+    failAutoSelect(USER);
+    rearmSupersededAutoSelect(USER);
+    expect(readAutoSelectStatus(USER)).toBe('failed');
+    expect(claimAutoSelect(USER)).toBe(false);
+  });
+
+  it('keeps an idle record from claiming while the choice is in flight', () => {
+    // A cold load can reach the explicit choice before `/orgs` resolves, so the
+    // selection has not claimed yet. The choice still owns the `unset` scope.
+    syncAutoSelectUser(USER);
+    supersedeAutoSelect(USER);
+
+    expect(readAutoSelectStatus(USER)).toBe('superseded');
+    expect(claimAutoSelect(USER)).toBe(false);
+  });
+
+  it('leaves a settled or failed record alone', () => {
     claimAutoSelect(USER);
     settleAutoSelect(USER);
     supersedeAutoSelect(USER);
     expect(readAutoSelectStatus(USER)).toBe('settled');
+
+    syncAutoSelectUser(null);
+    claimAutoSelect(USER);
+    failAutoSelect(USER);
+    supersedeAutoSelect(USER);
+    expect(readAutoSelectStatus(USER)).toBe('failed');
 
     syncAutoSelectUser(null);
     claimAutoSelect(USER);
@@ -333,6 +428,13 @@ describe('the hook runs the selection through the shared record (#1850)', () => 
   it('gives the auto-selection a cancellable request and lets an explicit choice cancel it (#1858, #1852)', () => {
     expect(hook).toContain('signal: autoSelectSignal(userId)');
     expect(hook).toContain('{ signal: variables.signal }');
-    expect(hook.match(/supersedeAutoSelect\(userId\);/g)).toHaveLength(2);
+    // Every explicit entry point cancels the attempt before it posts. At least
+    // two, not exactly two: another caller is legitimate (#1902, nit 4).
+    expect(hook.match(/supersedeAutoSelect\(userId\);/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+  });
+
+  it('reopens a cancelled selection when the explicit choice fails (#1902, finding 1)', () => {
+    expect(hook).toContain('rearmSupersededAutoSelect(userId)');
+    expect(hook).toContain('settleChosenAutoSelect(userId)');
   });
 });

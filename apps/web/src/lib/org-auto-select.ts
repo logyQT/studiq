@@ -13,7 +13,7 @@
  * instances renders that gate.
  */
 
-export type AutoSelectStatus = 'idle' | 'in-flight' | 'settled' | 'failed';
+export type AutoSelectStatus = 'idle' | 'in-flight' | 'settled' | 'superseded' | 'failed';
 
 interface AutoSelectState {
   userId: string | null;
@@ -106,13 +106,51 @@ export function autoSelectSignal(userId: string): AbortSignal | undefined {
 /**
  * An explicit choice starts while the auto-selection is still out (#1852). The choice wins:
  * the attempt's request is cancelled so its answer cannot write the cookie or the cache
- * after the choice, and the record counts the selection as made by the caller. If the
- * choice then fails, the settled record with an `unset` scope re-arms by itself.
+ * after the choice.
+ *
+ * The record becomes `superseded`, not `settled`: the scope is still `unset`, so a `settled`
+ * record would satisfy `shouldRearmSettledAutoSelect` and the effect would post the
+ * first-org switch again while the explicit choice is in flight (#1902, finding 1). No
+ * effect re-arms `superseded`; only the choice's own outcome moves it on.
+ *
+ * An `idle` record is superseded too. The choice and the effect race for the same `unset`
+ * scope, and a cold load can reach the choice before `/orgs` resolves; starting from `idle`
+ * would let the effect claim afterwards and post the first org on top of the choice.
  */
 export function supersedeAutoSelect(userId: string): void {
-  if (state.userId !== userId || state.status !== 'in-flight') return;
-  endFlight(true);
+  if (state.userId !== userId) return;
+  if (state.status === 'in-flight') endFlight(true);
+  else if (state.status !== 'idle') return;
+  state = { userId, status: 'superseded' };
+  emit();
+}
+
+/**
+ * Record the caller's own choice as made. `supersedeAutoSelect` leaves the record
+ * `superseded`, which nothing re-arms; once the server confirms the choice the record
+ * must claim a successful selection again, so a later `unset` scope re-arms it
+ * (#1849, M1).
+ *
+ * Only the explicit switch's success calls this. The cancelled attempt's own late answer
+ * reaches `settleAutoSelect`, whose `in-flight` guard keeps a `superseded` record dropped.
+ */
+export function settleChosenAutoSelect(userId: string): void {
+  if (state.userId !== userId) return;
+  // `supersedeAutoSelect` already ended the flight, so there is none to clear.
   state = { userId, status: 'settled' };
+  emit();
+}
+
+/**
+ * The explicit choice failed after it cancelled the attempt in flight. Reopen the record
+ * so the first-org selection runs again: without a scope the gate has nothing to show,
+ * and a `superseded` record would leave it waiting on a flight nothing starts. A failure
+ * of the auto-selection itself has its own retry (`retryAutoSelect`) and is not reopened
+ * here (#1902, finding 1).
+ */
+export function rearmSupersededAutoSelect(userId: string): void {
+  if (state.userId !== userId || state.status !== 'superseded') return;
+  state = { userId, status: 'idle' };
   emit();
 }
 
