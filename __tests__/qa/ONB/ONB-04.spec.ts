@@ -49,7 +49,7 @@ test('a manager without an organization creates it from /setup and lands on /man
 
   // A retry replays this spec against the same seeded tenant, where the previous
   // attempt already created the organization. Put the manager back in its
-  // first-run state before logging in, otherwise `/login` skips `/setup/org`.
+  // first-run state before logging in, otherwise `/login` skips `/setup`.
   const attemptStarted = await qaDbNow();
   await resetFirstRunTenant(manager.id, attemptStarted);
 
