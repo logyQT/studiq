@@ -1,3 +1,4 @@
+import { z } from '@studiq/server/lib/zod';
 import type { Database } from '@studiq/server/types/database';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import postgres from 'postgres';
@@ -635,6 +636,74 @@ describe('create_questions_with_options (#1333)', () => {
     expect(error).toBeNull();
     expect(data).toHaveLength(1);
     expect(await questionsInBank()).toContain(data?.[0]);
+  });
+
+  it('gives every copied question an RFC 4122 id', async () => {
+    const { data, error } = await authorClient.rpc('create_questions_with_options', {
+      p_items: [
+        {
+          question: { ...batchItem().question, content: `dup-${suiteId}-rfc-a` },
+          options: [],
+          topic_ids: [],
+        },
+        {
+          question: { ...batchItem().question, content: `dup-${suiteId}-rfc-b` },
+          options: [],
+          topic_ids: [],
+        },
+      ],
+    });
+
+    expect(error).toBeNull();
+    for (const id of data ?? []) expect(z.uuid().safeParse(id).success, id).toBe(true);
+  });
+
+  it('keeps every item with its own options and topics', async () => {
+    const secondTopic = idOf(
+      await service
+        .from('topics')
+        .insert({
+          name: `dup-${suiteId}-second`,
+          created_by: author.user.id,
+          organization_id: orgId,
+          visibility: 'personal',
+        })
+        .select('id')
+        .single(),
+    );
+
+    const { data, error } = await authorClient.rpc('create_questions_with_options', {
+      p_items: [
+        {
+          question: { ...batchItem().question, content: `dup-${suiteId}-first` },
+          options: [{ content: 'first option', is_correct: true, order_index: 0 }],
+          topic_ids: [topicId],
+        },
+        {
+          question: { ...batchItem().question, content: `dup-${suiteId}-second` },
+          options: [{ content: 'second option', is_correct: false, order_index: 0 }],
+          topic_ids: [secondTopic],
+        },
+      ],
+    });
+
+    expect(error).toBeNull();
+    expect(data).toHaveLength(2);
+    const first = requiredAt(data, 0, 'first copy');
+    const second = requiredAt(data, 1, 'second copy');
+    expect((await optionsOf(first)).map((option) => option.content)).toEqual(['first option']);
+    expect((await optionsOf(second)).map((option) => option.content)).toEqual(['second option']);
+
+    const links = await service
+      .from('question_topic_assignments')
+      .select('question_id, topic_id')
+      .in('question_id', [first, second]);
+    expect(links.data?.toSorted((a, b) => a.question_id.localeCompare(b.question_id))).toEqual(
+      [
+        { question_id: first, topic_id: topicId },
+        { question_id: second, topic_id: secondTopic },
+      ].toSorted((a, b) => a.question_id.localeCompare(b.question_id)),
+    );
   });
 
   it.each<[string, unknown]>([
