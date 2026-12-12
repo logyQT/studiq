@@ -81,6 +81,10 @@ async function ask(transcript: { role: 'user' | 'assistant'; text: string; asked
     body,
     system: typeof system === 'string' ? system : '',
     lastUser: users.at(-1)?.content,
+    // The conversation as the model received it, system prompt and tool traffic aside.
+    history: sent.messages
+      .filter((message) => message.role === 'user' || message.role === 'assistant')
+      .map((message) => ({ role: message.role, content: message.content })),
     requests: llm.journal.list().length,
     // The tools the model was offered on the first request.
     toolNames: (sent.tools ?? []).map((tool) => tool.function.name).toSorted(),
@@ -208,6 +212,26 @@ describe('AI chat route: slash commands (#1150)', () => {
     ]);
 
     expect(result.system).toContain('osmosis');
+  });
+
+  it('gives the model the greeting chip turn as history (#1214)', async () => {
+    // The chip answered locally ("What topic should the flashcards be about?"), and the user
+    // answered with one word. That local turn is the only thing that says what the word is for,
+    // so it stays in the request: sending the answer alone would leave the model guessing.
+    const result = await ask([
+      { role: 'user', text: 'Create flashcards' },
+      { role: 'assistant', text: 'What topic should the flashcards be about?' },
+      { role: 'user', text: 'photosynthesis' },
+    ]);
+
+    expect(result.status).toBe(200);
+    expect(result.history).toEqual([
+      { role: 'user', content: 'Create flashcards' },
+      { role: 'assistant', content: 'What topic should the flashcards be about?' },
+      { role: 'user', content: 'photosynthesis' },
+    ]);
+    // A command governs its own turn only: the answer after the chip is an ordinary message.
+    expect(result.system).not.toContain('The user invoked');
   });
 
   it('forces the question tool on the first step of /quiz and lets the model choose after', async () => {

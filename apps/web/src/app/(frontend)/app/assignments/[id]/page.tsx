@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { BackLink } from '@/components/shared/back-link';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
+import { useMarkClassStep } from '@/hooks/use-class-steps';
 import { ApiError, apiPost } from '@/lib/api';
 import {
   type AttemptSummary,
@@ -46,6 +47,7 @@ export default function StudentAssignmentDetailPage() {
   const locale = useLocale();
 
   const [countdown, setCountdown] = useState('');
+  useMarkClassStep('assignments');
 
   const { data: assignment, isLoading } = useApiQuery<AssignmentDetail>({
     queryKey: studentAssignmentKeys.detail(id),
