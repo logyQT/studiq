@@ -251,7 +251,8 @@ URL (`STRIPE_SANDBOX_APP_URL`, else the repository's e2e resolution).
 Three linters no other gate runs read the file types CodeRabbit used to cover
 ([ADR-0012](decisions/0012-pr-size-budget.md)): shell scripts (`shellcheck`),
 workflow YAML (`actionlint`, which also runs `shellcheck` over each `run:`
-block) and migrations (`squawk`).
+block) and migrations (`squawk`). A fourth check reads the same changed
+migrations for the actor marker below.
 
 The scope is the branch's own change: the merge-base diff against the working
 tree, plus untracked files. A file the branch does not touch cannot block it, so
@@ -270,6 +271,19 @@ fail or mislead in any environment stay on: `ban-drop-database`,
 `ban-char-field`, `prefer-timestamp-tz`, transaction nesting, duplicate column
 assignments and the rest. The config reports nothing over the migrations on
 `main`, so a red run is new code.
+
+A changed migration that adds a `public` function is an API endpoint, so it
+needs an actor marker on the line above the `create [or replace] function
+public.`:
+
+```sql
+-- public-rpc: actor=auth.uid()
+-- public-rpc: target=<why the target is checked>
+-- public-rpc: no-actor=<why no user is involved>
+```
+
+A `private.` function needs none. The check reads only added lines, so history is
+not judged. The rule and its rationale are [ADR-0021](decisions/0021-function-actor-binding.md).
 
 The tools are pinned with the release asset's SHA-256 in
 `scripts/check-changed-static.ts` and installed on first use into `.dev/tools`
