@@ -364,8 +364,9 @@ are different tokens and the accessibility floor says which applies where:
   `--default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1)` in `@theme`. The kit
   currently ships `duration-200`, `duration-700` and `ease-linear` in places; marketing
   components use the tokens.
-- Everything respects `prefers-reduced-motion: reduce`, which drops transforms and keeps
-  opacity changes instant.
+- Everything respects `prefers-reduced-motion: reduce`, which drops decorative movement
+  and keeps changes instant. A transform that carries state, such as the burger's X,
+  snaps to its final form; dropping it would hide the state.
 
 ## Components
 

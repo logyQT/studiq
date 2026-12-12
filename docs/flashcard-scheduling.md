@@ -6,16 +6,16 @@
 
 Written for developers, reviewers and QA.
 
-| Mode     | Entry point                                                                                        | Server mode      |
-| -------- | -------------------------------------------------------------------------------------------------- | ---------------- |
-| `learn`  | `/app/study/learn` → `/app/study/session/review` when cards are due, else `/app/study/session/new` | `review`         |
-| `review` | `/app/study/session/review`                                                                        | `review`         |
-| `cram`   | `/app/study/cram` → `/app/study/session/cram`                                                      | `cram`           |
-| `quick`  | none                                                                                               | `quick` (unused) |
+| Mode     | Entry point                                                                                                                                               | Server mode      |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `learn`  | `/app/study/learn` offers the review entry when a card is due, and the new-card entry when the daily budget has room. Either entry starts its own session | `review`         |
+| `review` | `/app/study/session/review`                                                                                                                               | `review`         |
+| `cram`   | `/app/study/cram` → `/app/study/session/cram`                                                                                                             | `cram`           |
+| `quick`  | none                                                                                                                                                      | `quick` (unused) |
 
 `learn` and `review` share one server mode: `review` and `new` both map to
 `mode: 'review'` (`apps/web/src/app/(frontend)/app/study/session/[type]/session-client.tsx:55-59`;
-entry: `apps/web/src/components/study/learn-content.tsx:60-70`). The client sends only
+entry: `apps/web/src/components/study/learn-content.tsx:68`, `:72`). The client sends only
 `review` or `cram`; `quick` is accepted but unused
 (`packages/server/src/models/flashcard-practice.model.ts:82`; `session-client.tsx:435`).
 
