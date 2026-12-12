@@ -58,6 +58,7 @@ describe('quiz_attempts staff branch keys on capability, not persona (#1165, D-5
   let memberStudent: SupabaseClient<Database>;
   let educatorOnMember: SupabaseClient<Database>;
   let customGrader: SupabaseClient<Database>;
+  let reader: SupabaseClient<Database>;
   let outsider: SupabaseClient<Database>;
   let studentA: SupabaseClient<Database>;
   const userIds: string[] = [];
@@ -108,6 +109,29 @@ describe('quiz_attempts staff branch keys on capability, not persona (#1165, D-5
     });
     if (permissionError) throw new Error(`grader permission: ${permissionError.message}`);
     const graderId = await createUser('grader', 'student');
+
+    // A custom role whose only key is `assignment.read`@group. The 5e-1 design says this
+    // scope qualifies for the unattributed arm; the read-only role pins that it does.
+    const { data: readerRole, error: readerRoleError } = await service
+      .from('org_roles')
+      .insert({
+        organization_id: orgId,
+        name: `attempts-reader-${tag}`,
+        display_name: 'Reader',
+        is_system: false,
+      })
+      .select('id')
+      .single();
+    if (readerRoleError) throw new Error(`reader role: ${readerRoleError.message}`);
+    const { error: readerPermissionError } = await service.from('org_role_permissions').insert({
+      org_role_id: readerRole.id,
+      permission_key: 'assignment.read',
+      scope: 'group',
+    });
+    if (readerPermissionError)
+      throw new Error(`reader permission: ${readerPermissionError.message}`);
+    const readerId = await createUser('reader', 'student');
+    await seedOrgMembership({ organizationId: orgId, userId: readerId, orgRoleId: readerRole.id });
 
     await seedOrgMembership({ organizationId: orgId, userId: teacherId, orgRoleId: teacherRoleId });
     await seedOrgMembership({
@@ -201,6 +225,7 @@ describe('quiz_attempts staff branch keys on capability, not persona (#1165, D-5
     memberStudent = await signIn(`attempts-student-b-${tag}@dev.local`);
     educatorOnMember = await signIn(`attempts-educator-member-${tag}@dev.local`);
     customGrader = await signIn(`attempts-grader-${tag}@dev.local`);
+    reader = await signIn(`attempts-reader-${tag}@dev.local`);
     outsider = await signIn(`attempts-outsider-${tag}@dev.local`);
     studentA = await signIn(`attempts-student-a-${tag}@dev.local`);
   });
@@ -248,6 +273,11 @@ describe('quiz_attempts staff branch keys on capability, not persona (#1165, D-5
 
   it('lets a custom role holding assignment.update@organization read the cohort (no read key needed)', async () => {
     const rows = await attemptsOf(customGrader, studentAId);
+    expect(rows.map((row) => row.id).toSorted()).toEqual([attemptId, nullOrgAttemptId].toSorted());
+  });
+
+  it('lets a custom role holding only assignment.read@group read the cohort (the 5e-1 scope)', async () => {
+    const rows = await attemptsOf(reader, studentAId);
     expect(rows.map((row) => row.id).toSorted()).toEqual([attemptId, nullOrgAttemptId].toSorted());
   });
 
