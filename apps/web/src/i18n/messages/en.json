@@ -310,6 +310,7 @@
     "go_to_dashboard": "Go to dashboard"
   },
   "Setup": {
+    "title": "Setup",
     "rail": {
       "aria": "Setup context",
       "status_type": "Account created. 2 steps left.",

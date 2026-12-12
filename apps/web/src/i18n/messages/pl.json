@@ -361,6 +361,7 @@
     "go_to_dashboard": "Przejdź do panelu"
   },
   "Setup": {
+    "title": "Przygotowanie",
     "rail": {
       "aria": "Kontekst konfiguracji",
       "status_type": "Konto utworzone. Zostały 2 kroki.",

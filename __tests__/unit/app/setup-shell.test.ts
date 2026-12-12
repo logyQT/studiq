@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SetupPage from '@/app/(frontend)/(setup)/setup/page';
 import { SetupRefresh } from '@/components/setup/setup-refresh';
 import { useSetupFlow } from '@/hooks/use-setup-flow';
@@ -30,6 +30,8 @@ const api = vi.hoisted(() => ({
   claim: null as string | null,
   row: null as string | null,
   orgs: { isError: false },
+  // The URL the shell arrives with, e.g. `intent=join` from the org switcher.
+  search: '',
   // The session re-read the refresh control must trigger: a repaired cookie is
   // only an advance if the shell asks `/auth/me` again.
   refresh: vi.fn<() => Promise<void>>(),
@@ -66,7 +68,7 @@ vi.mock('@/hooks/use-orgs', () => ({
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(api.search),
 }));
 
 let captured: ReturnType<typeof useSetupFlow> | null = null;
@@ -101,6 +103,15 @@ function lastClient(): QueryClient {
   return renderedClient;
 }
 
+/** The action each `setup.action_selected` event reported, in order. */
+function chosenActions(): unknown[] {
+  return api.post.mock.calls.flatMap(([url, body]) => {
+    if (url !== '/api/v1/setup/events' || !isEvent(body, 'setup.action_selected')) return [];
+    if (typeof body !== 'object' || body === null || !('action' in body)) return [];
+    return [body.action];
+  });
+}
+
 const TYPED = { app_metadata: { account_type: AccountType.EDUCATOR } };
 
 beforeEach(() => {
@@ -115,9 +126,14 @@ beforeEach(() => {
   api.claim = AccountType.EDUCATOR;
   api.row = AccountType.EDUCATOR;
   api.orgs.isError = false;
+  api.search = '';
   api.refresh.mockResolvedValue(undefined);
   captured = null;
   renderedClient = null;
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('the rail status', () => {
@@ -167,6 +183,37 @@ describe('useSetupFlow', () => {
       persona: AccountType.STUDENT,
     });
     expect(captured?.claim).toBeNull();
+  });
+
+  it('takes the action a tokenless join intent preselects for staff', () => {
+    api.claim = AccountType.MANAGER;
+    api.row = AccountType.MANAGER;
+    api.search = 'intent=join';
+    render(createElement(Probe));
+
+    expect(captured?.state).toMatchObject({
+      step: 'action',
+      actions: ['join'],
+      pendingAction: 'join',
+    });
+    expect(captured?.selectedAction).toBeNull();
+
+    captured?.next();
+
+    expect(chosenActions()).toEqual(['join']);
+  });
+
+  it('drops a bare join intent when the form accepts a code', async () => {
+    api.claim = AccountType.MANAGER;
+    api.row = AccountType.MANAGER;
+    api.search = 'intent=join';
+    render(createElement(Probe));
+    const replaceState = vi.fn();
+    vi.stubGlobal('window', { history: { state: {}, replaceState } });
+
+    await captured?.submitJoin('CODE-1');
+
+    expect(replaceState).toHaveBeenCalledWith({}, '', '/setup');
   });
 
   it('emits setup.completed once across repeated confirms', async () => {
