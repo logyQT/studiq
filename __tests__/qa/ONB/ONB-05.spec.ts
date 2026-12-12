@@ -93,14 +93,15 @@ test.describe('ONB-05 — student without an organization', () => {
     await expect(menu).toBeVisible();
     await expect(menu.getByText(UI.spaces)).toBeVisible();
 
-    // The personal workspace is the current row: checked and marked current
-    // (case step: „StudiQ / Osobiste” ze znacznikiem), and the zero-membership
-    // menu draws one divider above it and one above Join — no empty band.
+    // The personal workspace is the first space and the current row: checked and
+    // marked current (case step: „StudiQ / Osobiste” ze znacznikiem). The menu
+    // draws one divider, above Join only — none above the Personal row.
     const personalItem = menu.getByRole('menuitem', { name: /StudiQ\s*Osobiste/ });
     await expect(personalItem).toBeVisible();
+    await expect(menu.getByRole('menuitem').first()).toHaveText(/StudiQ\s*Osobiste/);
     await expect(personalItem).toHaveAttribute('aria-current', 'true');
     await expect(personalItem.locator('.lucide-check')).toBeVisible();
-    await expect(menu.getByRole('separator')).toHaveCount(2);
+    await expect(menu.getByRole('separator')).toHaveCount(1);
 
     const joinItem = menu.getByRole('menuitem', { name: UI.join });
     await expect(joinItem).toBeVisible();

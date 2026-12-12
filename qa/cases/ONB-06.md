@@ -66,7 +66,8 @@ MGR-INV-01 manual flow. The automated case owns a seeded tenant instead:
 
 - An org-less student stays on `/app`; the standalone switcher shows „StudiQ /
   Osobiste”, and its menu holds the „Przestrzenie” header, the „StudiQ /
-  Osobiste” row and „Dołącz do klasy”. The latter opens `/app/join`.
+  Osobiste” row first, then one divider and „Dołącz do klasy”. The latter opens
+  `/app/join`.
 - `/app/join` is a single card: title „Dołącz do klasy”, description „Wpisz kod
   zaproszenia lub wklej link zaproszenia, aby dołączyć do klasy”, field „Kod
   zaproszenia” (`#token`) and the „Dołącz” submit button, which stays disabled

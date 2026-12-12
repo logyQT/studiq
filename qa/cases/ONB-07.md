@@ -49,9 +49,10 @@ the visible content', 'qa-shared')` plus a per-run suffix (`QA_RUN_SUFFIX`, othe
 ## Walk observations (shared app, pl)
 
 - The switcher lives at the top of the `/edu` sidebar: the trigger shows the active org
-  and its role (`Teacher`); the menu label is „Przestrzenie”, both memberships are listed
-  with `Teacher` and only the active one carries the check glyph, and a „StudiQ /
-  Osobiste” row follows them without the check.
+  and its role (`Teacher`); the menu label is „Przestrzenie”, the „StudiQ / Osobiste”
+  row comes first without the check, both memberships follow with `Teacher` and only
+  the active one carries the check glyph, and one divider separates the spaces from
+  „Dołącz do klasy”.
 - Choosing an org from any `/edu` page (dashboard, questions, flashcards, groups) closes
   the menu and pushes the area the **new** org's role resolves to — `/edu` for the
   teacher role, after the app has read `/me/permissions` under the new cookie

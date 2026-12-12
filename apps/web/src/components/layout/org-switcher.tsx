@@ -142,6 +142,16 @@ export function OrgSwitcher() {
 
   const spaceOptions = (
     <>
+      {canChoosePersonalScope(accountType) && (
+        <SpaceOption
+          icon={<BrandMark className="size-6" />}
+          title={t('standalone')}
+          subtitle={t('personal_workspace')}
+          active={personalActive}
+          disabled={isSwitching}
+          onSelect={() => switchToPersonal()}
+        />
+      )}
       {orgs.map((org) => {
         // Active org uses the plan-gated branding logo (same as the trigger);
         // other orgs fall back to the raw logo_url the orgs list carries.
@@ -158,19 +168,6 @@ export function OrgSwitcher() {
           />
         );
       })}
-      {canChoosePersonalScope(accountType) && (
-        <>
-          <DropdownMenuSeparator />
-          <SpaceOption
-            icon={<BrandMark className="size-6" />}
-            title={t('standalone')}
-            subtitle={t('personal_workspace')}
-            active={personalActive}
-            disabled={isSwitching}
-            onSelect={() => switchToPersonal()}
-          />
-        </>
-      )}
     </>
   );
 

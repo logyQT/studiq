@@ -65,7 +65,8 @@ więc nie wymaga wcześniejszego uruchomienia `scripts/qa-tenant.ts`.
 
 - Przełącznik organizacji to przycisk na górze sidebara (nazwa organizacji + rola pod
   nią). Menu ma nagłówek „Przestrzenie”, listę organizacji z rolą i znacznikiem ✓ przy
-  aktywnej; wybór organizacji od razu przełącza dane.
+  aktywnej (manager nie ma wiersza „Osobiste”), a jeden dzielnik stoi przed „Dołącz do
+  klasy”; wybór organizacji od razu przełącza dane.
 - Przełączenie z `/manage` nie zmienia trasy (zostaje `/manage`), a karty pulpitu i
   „Ostatni członkowie” od razu pokazują drugą organizację: „Łączna liczba członków” =
   3 / „Wykładowcy” = 1 / „Studenci” = 1 dla organizacji A oraz 2 / 0 / 1 dla organizacji

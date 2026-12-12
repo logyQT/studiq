@@ -135,13 +135,9 @@ function itemWith(rows: string[], label: string): string | undefined {
   return rows.find((row) => row.includes(`>${label}<`));
 }
 
-/** The visible text of each section between one separator and the next. */
-function menuSections(markup: string): string[] {
-  return markup
-    .slice(markup.indexOf('data-slot="dropdown-menu-content"'))
-    .split(/<hr data-slot="dropdown-menu-separator"\s*\/>/)
-    .slice(1, -1)
-    .map((section) => section.replace(/<[^>]*>/g, '').trim());
+/** How many dividers the menu draws. */
+function separatorCount(markup: string): number {
+  return markup.split('<hr data-slot="dropdown-menu-separator"').length - 1;
 }
 
 beforeEach(() => {
@@ -221,18 +217,40 @@ describe('org switcher menu', () => {
     expect(pl.DashboardLayout).not.toHaveProperty('no_org');
   });
 
-  it('leaves no empty band between separators in the zero-membership menu', () => {
-    // Label → separator → Personal → separator → Join. A separator after the
-    // label prints a second rule 8 px above the first, i.e. an empty section.
-    const student = menuSections(render('en'));
+  it.each(['en', 'pl'] as const)('lists the Personal row before every org row in %s', (locale) => {
+    const personal = `>${messages[locale].DashboardLayout.personal_workspace}<`;
 
-    expect(student).toHaveLength(1);
-    expect(student[0]).toContain(en.DashboardLayout.personal_workspace);
+    // Zero memberships: the Personal row is the first space.
+    expect(itemMarkup(render(locale))[0]).toContain(personal);
 
-    // A manager holds no Personal row, so only the Join divider survives.
+    // Memberships in personal scope: Personal first, the org rows after it.
+    state.orgs = [org('org-a', 'Alpha')];
+
+    const rows = itemMarkup(render(locale));
+    expect(rows[0]).toContain(personal);
+    expect(rows[1]).toContain('>Alpha<');
+  });
+
+  it('draws one divider, before Join, in every menu', () => {
+    state.orgs = [org('org-a', 'Alpha')];
+
+    const personalScope = render('en');
+    expect(separatorCount(personalScope)).toBe(1);
+    const [spaces, join] = personalScope.split('<hr data-slot="dropdown-menu-separator"');
+    expect(spaces).toContain(`>${en.DashboardLayout.personal_workspace}<`);
+    expect(spaces).toContain('>Alpha<');
+    expect(join).toContain(`>${en.DashboardLayout.join_org}<`);
+
+    state.orgs = [org('org-a', 'Alpha', true)];
+    state.activeOrg = state.orgs[0];
+    expect(separatorCount(render('en'))).toBe(1);
+
+    state.orgs = [];
+    state.activeOrg = null;
+    expect(separatorCount(render('en'))).toBe(1);
+
     state.accountType = 'manager';
-
-    expect(menuSections(render('en'))).toHaveLength(0);
+    expect(separatorCount(render('en'))).toBe(1);
   });
 
   it('renders the Personal row as StudiQ over the personal name', () => {

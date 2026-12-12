@@ -21,8 +21,9 @@
 
 - Krok 5 przenosi do zakresu osobistego; nagłówek przełącznika pokazuje
   „StudiQ” i „Osobiste” (znak StudiQ, nazwa i zakres), a nie nazwę organizacji.
-- Nagłówek menu to „Przestrzenie”. Pozycja „Osobiste” ma dwie linie — „StudiQ”
-  i „Osobiste” — i znacznik bieżącego zakresu.
+- Nagłówek menu to „Przestrzenie”. Pozycja „Osobiste” jest pierwsza na liście, ma
+  dwie linie — „StudiQ” i „Osobiste” — i znacznik bieżącego zakresu; jeden dzielnik
+  stoi dopiero przed „Dołącz do klasy”.
 - Krok 6 pokazuje bank utworzony przed dołączeniem i jego pytanie.
 - Krok 7 pokazuje listę organizacji bez tego banku.
 - Konto menedżera nie ma pozycji „Osobiste” w przełączniku.

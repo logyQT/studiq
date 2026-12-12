@@ -58,7 +58,9 @@ bun scripts/qa-tenant.ts ONB-05 --profile bare --role student --fresh
 - Góra paska bocznego to przełącznik organizacji w stanie samodzielnym: „StudiQ”
   z wierszem zakresu „Osobiste” pod spodem (brak nazwy organizacji i awatara).
 - Rozwinięcie otwiera menu z nagłówkiem „Przestrzenie”, pozycją „StudiQ /
-  Osobiste” ze znacznikiem bieżącego zakresu i pozycją „Dołącz do klasy”.
+  Osobiste” ze znacznikiem bieżącego zakresu jako **pierwszą** pozycją listy, a po
+  niej jedyną przegrodą i pozycją „Dołącz do klasy”. Nad wierszem „Osobiste” nie ma
+  przegrody.
 - „Dołącz do klasy” prowadzi do `/app/join`, gdzie widać kartę „Dołącz do klasy”:
   pole „Kod zaproszenia” (placeholder „Wklej kod lub link zaproszenia”) i przycisk
   „Dołącz”, nieaktywny przy pustym polu. Na tej stronie przełącznik nadal pokazuje
