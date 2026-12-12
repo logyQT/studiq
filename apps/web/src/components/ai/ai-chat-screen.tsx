@@ -16,6 +16,7 @@ import { ChatErrorAlert } from '@/components/ai/chat-error-alert';
 import { ChatHistory } from '@/components/ai/chat-history';
 import { aiGenerationStatus } from '@/lib/ai-generation-status';
 import { materialErrorKey } from '@/lib/ai-material';
+import { SUGGESTION_ACTIONS, type SuggestionKey } from '@/lib/ai-chat-suggestion';
 import { greetingName } from '@/lib/greeting-name';
 import type { DeckTarget } from '@/components/ai/flashcard-block';
 import { UsageBadge } from '@/components/ai/usage-badge';
@@ -27,6 +28,7 @@ import { useAiChat } from '@/hooks/use-ai-chat';
 import { useApiQuery } from '@/hooks/use-api';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useEntitlements } from '@/hooks/use-entitlements';
+import { useOrgs } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
 import { useScrollToBottom } from '@/hooks/use-scroll-to-bottom';
 import { flashcardKeys } from '@/lib/query-keys';
@@ -79,7 +81,6 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
   const permission = usePermission();
   const t = useTranslations('AiChatPage');
   const [file, setFile] = useState<File | null>(null);
-  const [activeContext, setActiveContext] = useState<string | null>(null);
   const { containerRef: scrollRef, handleScroll, isAtBottom, scrollToBottom } = useScrollToBottom();
 
   const isActive = messages.length > 0 || isStreaming;
@@ -100,8 +101,9 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
     plan?.seatAiTokenLimit != null &&
     usage?.member.month.limit === plan.seatAiTokenLimit;
   const canManageSeats = permission('org.seat.manage');
+  const { activeOrg } = useOrgs();
   const { data: deck } = useApiQuery<Deck>({
-    queryKey: flashcardKeys.decks.detail(validDeckId ?? ''),
+    queryKey: flashcardKeys.decks.detail(validDeckId ?? '', activeOrg?.id ?? null),
     url: validDeckId ? `/api/v1/flashcards/decks/${validDeckId}` : '',
     // A locked page must not fetch a deck it can never use (same rule as the
     // usage query in `useAiChat`).
@@ -129,33 +131,17 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
     router.replace(pathname, { scroll: false });
   }, [router, pathname]);
 
-  const handleSuggestion = (text: string) => {
-    // These two chips are real commands: they go to the model like a typed `/summary` or
-    // `/explain`, instead of a canned reply that promised a feature the chat did not have.
-    const commands: Record<string, string> = {
-      [t('suggestion_3')]: '/summary',
-      [t('suggestion_4')]: '/explain',
-    };
-    const command = commands[text];
-    if (command) {
-      void sendMessage(command);
+  const handleSuggestion = (key: SuggestionKey) => {
+    const action = SUGGESTION_ACTIONS[key];
+    if (action.kind === 'command') {
+      void sendMessage(action.command);
       return;
     }
-
-    const responses: Record<string, string> = {
-      [t('suggestion_1')]: t('cta_response_study'),
-      [t('suggestion_2')]: t('cta_response_flashcards'),
-    };
-    const contextMap: Record<string, string> = {
-      [t('suggestion_2')]: 'flashcards',
-    };
-    sendLocalResponse(text, responses[text] || t('cta_response_default'));
-    setActiveContext(contextMap[text] || null);
+    sendLocalResponse(t(key), t(action.replyKey));
   };
 
   const handleReset = useCallback(() => {
     clearChat();
-    setActiveContext(null);
     setFile(null);
   }, [clearChat]);
 
@@ -168,13 +154,12 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
 
   const handleSend = async (text: string, f?: File) => {
     try {
-      await sendMessage(text, f, activeContext ?? undefined);
+      await sendMessage(text, f);
     } catch (thrown) {
       // The composer puts the text back; the attachment stays so it can be swapped or removed.
       toast.error(t(materialErrorKey(thrown)));
       throw thrown;
     }
-    setActiveContext(null);
     setFile(null);
   };
 

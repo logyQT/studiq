@@ -68,7 +68,7 @@ export function KeyboardShortcutsPanel({
   }, [handleKeyDown]);
 
   return (
-    <div className="sticky bottom-0 flex justify-center">
+    <div className="sticky bottom-0 hidden justify-center pointer-fine:flex">
       <HoverCard open={open} onOpenChange={setOpen} openDelay={0} closeDelay={0}>
         <HoverCardTrigger asChild>
           {trigger === 'icon' ? (

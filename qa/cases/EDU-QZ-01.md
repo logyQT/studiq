@@ -66,11 +66,11 @@ TC.
   the name has a non-whitespace character and goes back to disabled when the name is cleared or
   contains only spaces.
 - Submitting a valid name stores the quiz in the active organization (the create request
-  `POST /api/v1/teacher/quizzes` → 201) and routes to `/edu/quizzes/<id>/edit`; the editor shows
-  „Edytuj quiz”, the breadcrumb „Quizy › <name> › Edytuj quiz”, the name and description
-  prefilled, and the empty state „Brak pytań” / „Dodaj pytania do tego quizu”.
-- The created quiz appears on `/edu/quizzes` with its description, „0 pytań” and „Ostatnia
-  aktualizacja: …”, linking to `/edu/quizzes/<id>`.
+  `POST /api/v1/teacher/quizzes` → 201) and routes to `/edu/quizzes/<id>/edit`; the editor title
+  is the quiz name, the breadcrumb is „Quizy › <name> › Edytuj quiz”, the name and description
+  are prefilled, and the empty state reads „Brak pytań” / „Dodaj pytania do tego quizu”.
+- The created quiz appears as a card on `/edu/quizzes` with its description, „0 pytań” and
+  „Ostatnia aktualizacja: …”; clicking the card opens `/edu/quizzes/<id>`.
 - The server rejects a blank name too: `POST /api/v1/teacher/quizzes { "name": "   " }` → 422
   `UNPROCESSABLE_ENTITY` with `VALIDATION_REQUIRED` on `name`, so the disabled button is backed
   by real validation and not only by the UI.

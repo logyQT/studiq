@@ -67,10 +67,9 @@ export async function generateMetadata(): Promise<Metadata> {
     description,
     keywords: ['fiszki', 'quizy', 'nauka', 'AI', 'studia', 'flashcards', 'quizzes', 'studying'],
     icons: {
-      icon: [
-        { url: '/icon-light-32x32.png', media: '(prefers-color-scheme: light)' },
-        { url: '/icon-dark-32x32.png', media: '(prefers-color-scheme: dark)' },
-      ],
+      // The SVG follows the colour scheme; `app/favicon.ico` is the fallback
+      // Next.js adds on its own.
+      icon: [{ url: '/icon.svg', type: 'image/svg+xml' }],
       apple: '/apple-icon.png',
     },
     openGraph: {
@@ -108,8 +107,8 @@ export const viewport: Viewport = {
   // full-height surface sits inside the device's rounded corner.
   viewportFit: 'cover',
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
-    { media: '(prefers-color-scheme: dark)', color: '#181818' },
+    { media: '(prefers-color-scheme: light)', color: '#FAF5EB' },
+    { media: '(prefers-color-scheme: dark)', color: '#050C1B' },
   ],
 };
 

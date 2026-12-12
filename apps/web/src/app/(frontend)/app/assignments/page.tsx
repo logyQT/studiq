@@ -10,11 +10,13 @@ import {
 import { EmptyState, ErrorState } from '@/components/shared/empty-state';
 import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { useApiQuery } from '@/hooks/use-api';
+import { useMarkClassStep } from '@/hooks/use-class-steps';
 import { studentAssignmentKeys } from '@/lib/query-keys';
 import { DEFAULT_STUDENT_ASSIGNMENT_SORT } from '@/lib/student-assignment-list';
 
 export default function StudentAssignmentsPage() {
   const t = useTranslations('AppAssignmentsPage');
+  useMarkClassStep('assignments');
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<string>(DEFAULT_STUDENT_ASSIGNMENT_SORT);
 

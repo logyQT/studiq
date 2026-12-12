@@ -75,9 +75,7 @@ test('inline edit renames the group and a reload keeps it', async ({ page, tenan
     page.locator('[data-sonner-toast]').filter({ hasText: 'Group updated' }),
   ).toBeVisible();
   await expect(page.getByRole('heading', { name: 'G1 renamed', level: 1 })).toBeVisible();
-  await expect(
-    page.getByRole('navigation', { name: 'breadcrumb' }).getByText('G1 renamed'),
-  ).toBeVisible();
+  await expect(page.locator('nav[data-slot="breadcrumb"]').getByText('G1 renamed')).toBeVisible();
   await expect(page.getByText('Renamed from the detail page')).toBeVisible();
 
   await page.reload();

@@ -525,7 +525,7 @@ describe('areaGateState', () => {
  * The landing answers onboarding first, then the permission-derived area, and
  * `null` while it cannot answer. The first-run branch matters because 6c gives a
  * caller without an org the personal keys: without it a first-run manager or
- * educator would resolve `/app` and the declared `/setup*` exception would be
+ * educator would resolve `/app` and the declared `/setup` exception would be
  * unreachable from `/login`.
  */
 describe('resolveLandingArea', () => {
@@ -638,11 +638,11 @@ describe('resolveLandingArea', () => {
       activeScope: 'unset' as const,
     };
 
-    it('sends a manager to /setup/org before the permission answer exists', () => {
-      expect(resolveLandingArea({ ...firstRun, accountType: 'manager' })).toBe('/setup/org');
+    it('sends a manager to /setup before the permission answer exists', () => {
+      expect(resolveLandingArea({ ...firstRun, accountType: 'manager' })).toBe('/setup');
     });
 
-    it('sends an educator to the /setup chooser', () => {
+    it('sends an educator to /setup', () => {
       expect(resolveLandingArea({ ...firstRun, accountType: 'educator' })).toBe('/setup');
     });
 
@@ -654,7 +654,7 @@ describe('resolveLandingArea', () => {
           accountType: 'manager',
           permissions: { orgId: null, permissions: personalPermissions() },
         }),
-      ).toBe('/setup/org');
+      ).toBe('/setup');
       expect(
         resolveLandingArea({
           ...firstRun,

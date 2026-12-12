@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SIDEBAR_KEYBOARD_SHORTCUT } from '@studiq/ui';
 import { describe, expect, it } from 'vitest';
+import { type NavGates, visibleShortcuts } from '@/lib/nav-manifest';
 import {
   createSequenceMatcher,
   deckIdFromPath,
@@ -23,6 +24,13 @@ import {
 const nav = NAV_SHORTCUTS.app;
 
 const read = (path: string) => readFileSync(path, 'utf8');
+
+/** Both checkers pass, so only the space decides. */
+const shortcutGates = (space: NavGates['space']): NavGates => ({
+  permission: () => true,
+  entitlement: () => true,
+  space,
+});
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -235,6 +243,57 @@ describe('NAV_SHORTCUTS', () => {
         expect(labels[labelKey], `${locale}: Shortcuts.nav.${labelKey}`).toBeTruthy();
       }
     }
+  });
+});
+
+describe('the shortcuts follow the nav visibility (#1932)', () => {
+  it('omits the assignments chord in the personal space and never fires it', () => {
+    const personal = visibleShortcuts(NAV_SHORTCUTS.app, shortcutGates('personal'));
+    expect(personal.map((s) => s.sequence)).not.toContain('g a');
+
+    const matcher = createSequenceMatcher(personal);
+    expect(matcher.press('g')).toBeNull();
+    expect(matcher.press('a')).toBeNull();
+  });
+
+  it('keeps the assignments chord for a member and navigates', () => {
+    const shared = visibleShortcuts(NAV_SHORTCUTS.app, shortcutGates('shared'));
+    expect(shared.map((s) => s.sequence)).toContain('g a');
+
+    const matcher = createSequenceMatcher(shared);
+    expect(matcher.press('g')).toBeNull();
+    expect(matcher.press('a')).toBe('/app/assignments');
+  });
+
+  it('drops a target outside every area in both spaces', () => {
+    // `/billing` is no dashboard area, so no entry can cover it in any space. The
+    // in-area chord stays, so the filter cannot pass by returning an empty list.
+    const shortcuts = [
+      { sequence: 'g b', href: '/billing', labelKey: 'billing' },
+      { sequence: 'g d', href: '/app/flashcards', labelKey: 'flashcards' },
+    ];
+    for (const space of ['personal', 'shared'] as const) {
+      expect(visibleShortcuts(shortcuts, shortcutGates(space)).map((s) => s.href)).toEqual([
+        '/app/flashcards',
+      ]);
+    }
+  });
+
+  it('keeps a target that no manifest entry hides', () => {
+    // `/edu/statistics` has no entry of its own; the area root covers it, so the
+    // longest-prefix rule must not drop it.
+    expect(
+      visibleShortcuts(NAV_SHORTCUTS.edu, shortcutGates('shared')).map((s) => s.sequence),
+    ).toContain('g t');
+  });
+
+  it('the shell passes the space and the dialog reads the filtered list', () => {
+    expect(read('apps/web/src/components/layout/AppShell.tsx')).toContain(
+      '<GlobalShortcuts space={space} />',
+    );
+    expect(read('apps/web/src/components/layout/global-shortcuts.tsx')).toContain(
+      'visibleShortcuts(areaShortcuts, { permission, entitlement, space })',
+    );
   });
 });
 
