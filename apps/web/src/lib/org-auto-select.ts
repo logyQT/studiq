@@ -20,8 +20,26 @@ interface AutoSelectState {
   status: AutoSelectStatus;
 }
 
+/**
+ * How long the first-org switch may stay unanswered before it counts as failed (#1858).
+ * `fetch` has no timeout of its own, so a connection that accepts and holds would leave
+ * the record `in-flight` for ever and the gate on a skeleton with no retry.
+ */
+export const AUTO_SELECT_TIMEOUT_MS = 15_000;
+
 let state: AutoSelectState = { userId: null, status: 'idle' };
 const listeners = new Set<() => void>();
+
+/** The request of the attempt in flight, and the timer that gives up on it. */
+let flight: { controller: AbortController; timer: ReturnType<typeof setTimeout> } | null = null;
+
+/** Stop watching the attempt; `abort` also cancels its request. */
+function endFlight(abort: boolean): void {
+  if (!flight) return;
+  clearTimeout(flight.timer);
+  if (abort) flight.controller.abort();
+  flight = null;
+}
 
 function emit(): void {
   for (const listener of listeners) listener();
@@ -49,6 +67,7 @@ export function readAutoSelectStatus(userId: string | null): AutoSelectStatus {
  */
 export function syncAutoSelectUser(userId: string | null): void {
   if (state.userId === userId) return;
+  endFlight(true);
   state = { userId, status: 'idle' };
   emit();
 }
@@ -59,11 +78,42 @@ export function syncAutoSelectUser(userId: string | null): void {
  * sibling's claim, so the claim itself is the single flight.
  */
 export function claimAutoSelect(userId: string): boolean {
-  if (state.userId !== userId) state = { userId, status: 'idle' };
+  if (state.userId !== userId) {
+    endFlight(true);
+    state = { userId, status: 'idle' };
+  }
   if (state.status !== 'idle') return false;
   state = { userId, status: 'in-flight' };
+  const controller = new AbortController();
+  // A silent connection is a failure like any other: the record reaches `failed`, which
+  // is the state the gate's retry reads. The abort frees the flight; it opens no second one.
+  const timer = setTimeout(() => {
+    controller.abort();
+    failAutoSelect(userId);
+  }, AUTO_SELECT_TIMEOUT_MS);
+  flight = { controller, timer };
   emit();
   return true;
+}
+
+/** The signal that cancels the attempt `userId` just claimed, or `undefined` if none is in flight. */
+export function autoSelectSignal(userId: string): AbortSignal | undefined {
+  return state.userId === userId && state.status === 'in-flight'
+    ? flight?.controller.signal
+    : undefined;
+}
+
+/**
+ * An explicit choice starts while the auto-selection is still out (#1852). The choice wins:
+ * the attempt's request is cancelled so its answer cannot write the cookie or the cache
+ * after the choice, and the record counts the selection as made by the caller. If the
+ * choice then fails, the settled record with an `unset` scope re-arms by itself.
+ */
+export function supersedeAutoSelect(userId: string): void {
+  if (state.userId !== userId || state.status !== 'in-flight') return;
+  endFlight(true);
+  state = { userId, status: 'settled' };
+  emit();
 }
 
 export function settleAutoSelect(userId: string): void {
@@ -71,12 +121,14 @@ export function settleAutoSelect(userId: string): void {
   // another user) has no attempt to record, so the late answer is dropped and
   // the caller's choice stands (#1849, L1).
   if (state.userId !== userId || state.status !== 'in-flight') return;
+  endFlight(false);
   state = { userId, status: 'settled' };
   emit();
 }
 
 export function failAutoSelect(userId: string): void {
   if (state.userId !== userId || state.status !== 'in-flight') return;
+  endFlight(true);
   state = { userId, status: 'failed' };
   emit();
 }
@@ -114,6 +166,7 @@ export function rearmSettledAutoSelect(userId: string): void {
  */
 export function resetAutoSelect(userId: string): void {
   if (state.userId !== userId || state.status === 'idle') return;
+  endFlight(true);
   state = { userId, status: 'idle' };
   emit();
 }
