@@ -96,7 +96,6 @@ export function FlashcardReviewPreview() {
         onFlip={() => setIsFlipped((flipped) => !flipped)}
         ariaLabel={t('flashcard_aria')}
         hint={t('click_hint', { action: t('reveal_answer') })}
-        reserveHint
         ratingLabels={{
           again: t('rating_again'),
           hard: t('rating_hard'),

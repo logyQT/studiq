@@ -145,7 +145,7 @@ export interface UseAiChatReturn {
   messages: ChatMessage[];
   usage: UsageInfo | null;
   isStreaming: boolean;
-  sendMessage: (text: string, file?: File, context?: string) => Promise<void>;
+  sendMessage: (text: string, file?: File) => Promise<void>;
   sendLocalResponse: (userText: string, assistantText: string) => void;
   clearChat: () => void;
   abort: () => void;
@@ -473,7 +473,7 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
   }, [uiMessages, status]);
 
   const handleSend = useCallback(
-    async (text: string, file?: File, _context?: string) => {
+    async (text: string, file?: File) => {
       if (!file) {
         await sendChatMessage({ text });
         return;

@@ -20,6 +20,8 @@
     "common_command_palette": "Paleta poleceń",
     "common_command_search": "Szukaj polecenia...",
     "common_command_suggestions": "Sugestie",
+    "common_breadcrumb": "Ścieżka nawigacji",
+    "common_notifications": "Powiadomienia",
     "common_add": "Dodaj",
     "common_adding": "Dodawanie...",
     "common_save": "Zapisz",
@@ -1748,6 +1750,10 @@
     "invite_students": "Zaproś studentów"
   },
   "AppOnboarding": {
+    "open_class_deck": "Otwórz talię swojej klasy",
+    "first_review": "Zrób pierwszą powtórkę",
+    "check_assignments": "Sprawdź swoje zadania",
+    "optional": "Opcjonalne",
     "title": "Pierwsze kroki",
     "description": "Wykonaj te kroki, aby rozpocząć naukę",
     "all_done_title": "Gotowe!",
@@ -2860,7 +2866,6 @@
     "keep_card": "Zachowaj kartę",
     "cta_response_study": "Chętnie pomogę! Nad jakim przedmiotem lub tematem pracujesz?",
     "cta_response_flashcards": "Świetnie! O czym mają być fiszki? Możesz opisać materiał lub przesłać plik.",
-    "cta_response_default": "Jak mogę pomóc Ci w nauce?",
     "disclaimer": "Sztuczna inteligencja może popełniać błędy. Zawsze weryfikuj ważne informacje.",
     "command_menu_label": "Komendy",
     "command_explain_description": "Wyjaśnia pojęcie prosto, z przykładem",

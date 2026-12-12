@@ -24,8 +24,8 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *
  * Acceptance points (confirmed on the shared app during the walk):
  * 1. Space flips the card front ⇄ back and flips back again (the session rotates
- *    the card to `rotateY(180deg)` and the „Kliknij, aby odkryć odpowiedź” hint is
- *    rendered only while the question side is up).
+ *    the card to `rotateY(180deg)`; the „Kliknij, aby odkryć odpowiedź” hint stays
+ *    in the layout on both sides and is only hidden while the answer is up).
  * 2. The four rating keys stay inert while the question side is up — no rating is
  *    recorded and the card does not advance.
  * 3. After the reveal, 1–4 rate the card and advance to the next one, with the
@@ -34,6 +34,8 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * 4. The session exposes a shortcuts panel (the keyboard icon, also Alt+K) that
  *    lists Space + 1–4 with their actions. The legacy toast (`shortcut_toast`) is
  *    not rendered; the case allows either ("toast … lub panel skrótów").
+ * 5. „Zakończ sesję” ends the session like an exhausted queue (#1914): the batch
+ *    flushes, the summary renders in place, and its back button returns to „Ucz się”.
  */
 
 const CASE = 'STU-06';
@@ -52,6 +54,8 @@ const COPY = {
   exitSession: 'Zakończ sesję',
   shortcutsTrigger: 'Skróty klawiszowe',
   flipAction: 'Odwróć fiszkę',
+  sessionComplete: 'Sesja zakończona!',
+  backToReview: 'Powrót do przeglądu',
 } as const;
 
 /** `correct_badge` — the case's 1–4 mapping is visible through it. */
@@ -201,8 +205,9 @@ async function cardTransform(page: Page): Promise<string> {
 
 /**
  * Assert the card is on the question side (`false`) or the answer side (`true`):
- * the 3D rotation is the flip itself, the hint is only rendered while the
- * question side is up. Both are polled so the spring animation can settle.
+ * the 3D rotation is the flip itself. The hint stays in the layout on both sides
+ * and only stops painting on the answer side, so the lines below it never move.
+ * Both are polled so the spring animation can settle.
  */
 async function expectFlipped(page: Page, flipped: boolean): Promise<void> {
   const hint = page.getByText(COPY.flipHint, { exact: true });
@@ -210,7 +215,10 @@ async function expectFlipped(page: Page, flipped: boolean): Promise<void> {
     await expect
       .poll(() => cardTransform(page), { message: 'card rotated to the answer' })
       .toBe(FLIPPED_TRANSFORM);
-    await expect(hint, 'the reveal hint is hidden once the answer is up').toHaveCount(0);
+    await expect(hint, 'the reveal hint stays in the layout once the answer is up').toHaveCount(1);
+    await expect(hint, 'the reveal hint is not painted once the answer is up').toBeHidden();
+    const height = await hint.evaluate((element) => element.getBoundingClientRect().height);
+    expect(height, 'the hidden hint still occupies its line box').toBeGreaterThan(0);
   } else {
     await expect
       .poll(() => cardTransform(page), { message: 'card back on the question' })
@@ -342,8 +350,23 @@ test.describe('@case:STU-06 @area:STU @prio:P2 study session keyboard shortcuts'
 
     // --- Step 5: the ratings reach the API with the case's mapping ---------
     // „Zakończ sesję” flushes the pending practice batch (the same write the
-    // 30 s interval would flush), so the payload is deterministic here.
+    // 30 s interval would flush) and ends the session like an exhausted queue:
+    // the summary appears in place, then its back button returns to „Ucz się”.
     await page.getByRole('button', { name: COPY.exitSession, exact: true }).click();
+
+    const summary = page.getByRole('dialog');
+    await expect(
+      summary.getByText(COPY.sessionComplete, { exact: true }),
+      'the early exit shows the session summary',
+    ).toBeVisible();
+    await expect(
+      summary.getByText(`${correct}/${total}`, { exact: true }),
+      'the summary reports the four ratings it just flushed',
+    ).toBeVisible();
+    await expect(page, 'the summary renders before any navigation').toHaveURL(
+      /\/app\/study\/session\/new/,
+    );
+    await summary.getByRole('button', { name: COPY.backToReview, exact: true }).click();
     await expect(page).toHaveURL(/\/app\/study(\/learn)?$/);
 
     const answers = batches.flatMap((batch) => batch.items);

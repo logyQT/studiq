@@ -1,5 +1,6 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import { useTheme } from 'next-themes';
 import { Toaster as Sonner, type ToasterProps } from 'sonner';
 import { cssVars } from '../../utils';
@@ -12,11 +13,13 @@ function isToasterTheme(value: unknown): value is ToasterTheme {
 
 const Toaster = ({ ...props }: ToasterProps) => {
   const { resolvedTheme } = useTheme();
+  const t = useTranslations('Common');
 
   return (
     <Sonner
       theme={isToasterTheme(resolvedTheme) ? resolvedTheme : 'system'}
       className="toaster group"
+      containerAriaLabel={t('common_notifications')}
       style={cssVars({
         '--normal-bg': 'var(--popover)',
         '--normal-text': 'var(--popover-foreground)',
