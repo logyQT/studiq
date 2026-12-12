@@ -64,7 +64,7 @@ więc nie wymaga wcześniejszego uruchomienia `scripts/qa-tenant.ts`.
 ## Observations (walk 2026-10-28, shared app :3010, worker qa-env-2)
 
 - Przełącznik organizacji to przycisk na górze sidebara (nazwa organizacji + rola pod
-  nią). Menu ma nagłówek „Organizacje”, listę organizacji z rolą i znacznikiem ✓ przy
+  nią). Menu ma nagłówek „Przestrzenie”, listę organizacji z rolą i znacznikiem ✓ przy
   aktywnej; wybór organizacji od razu przełącza dane.
 - Przełączenie z `/manage` nie zmienia trasy (zostaje `/manage`), a karty pulpitu i
   „Ostatni członkowie” od razu pokazują drugą organizację: „Łączna liczba członków” =

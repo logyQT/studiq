@@ -207,7 +207,6 @@ export function OrgSwitcher() {
               <DropdownMenuLabel className="text-xs text-muted-foreground">
                 {t('spaces_label')}
               </DropdownMenuLabel>
-              <DropdownMenuSeparator />
               {spaceOptions}
               <DropdownMenuSeparator />
               <DropdownMenuItem

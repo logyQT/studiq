@@ -135,6 +135,15 @@ function itemWith(rows: string[], label: string): string | undefined {
   return rows.find((row) => row.includes(`>${label}<`));
 }
 
+/** The visible text of each section between one separator and the next. */
+function menuSections(markup: string): string[] {
+  return markup
+    .slice(markup.indexOf('data-slot="dropdown-menu-content"'))
+    .split('data-slot="dropdown-menu-separator"')
+    .slice(1, -1)
+    .map((section) => section.replace(/<[^>]*>/g, '').trim());
+}
+
 beforeEach(() => {
   state.user = { id: 'user-1' };
   state.orgs = [];
@@ -210,6 +219,20 @@ describe('org switcher menu', () => {
   it('removes the unused no-organisation header key', () => {
     expect(en.DashboardLayout).not.toHaveProperty('no_org');
     expect(pl.DashboardLayout).not.toHaveProperty('no_org');
+  });
+
+  it('leaves no empty band between separators in the zero-membership menu', () => {
+    // Label → separator → Personal → separator → Join. A separator after the
+    // label prints a second rule 8 px above the first, i.e. an empty section.
+    const student = menuSections(render('en'));
+
+    expect(student).toHaveLength(1);
+    expect(student[0]).not.toBe('');
+
+    // A manager holds no Personal row, so only the Join divider survives.
+    state.accountType = 'manager';
+
+    expect(menuSections(render('en'))).toHaveLength(0);
   });
 
   it('renders the Personal row as StudiQ over the personal name', () => {

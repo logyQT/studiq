@@ -92,6 +92,14 @@ test.describe('ONB-05 — student without an organization', () => {
     const menu = page.getByRole('menu');
     await expect(menu).toBeVisible();
     await expect(menu.getByText(UI.spaces)).toBeVisible();
+
+    // The personal workspace is the current row: checked, and marked current,
+    // with one divider above it (case step: „StudiQ / Osobiste” ze znacznikiem).
+    const personalItem = menu.getByRole('menuitem', { name: /StudiQ\s*Osobiste/ });
+    await expect(personalItem).toBeVisible();
+    await expect(personalItem).toHaveAttribute('aria-current', 'true');
+    await expect(personalItem.locator('.lucide-check')).toBeVisible();
+
     const joinItem = menu.getByRole('menuitem', { name: UI.join });
     await expect(joinItem).toBeVisible();
 
