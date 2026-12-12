@@ -21,6 +21,7 @@ import { useState } from 'react';
 import { useApiQuery } from '@/hooks/use-api';
 import { newCardsProgress } from '@/lib/new-cards-progress';
 import { flashcardKeys } from '@/lib/query-keys';
+import { studyEntries } from '@/lib/study-entries';
 import { DailyGoalCard } from '@/components/study/daily-goal-card';
 
 interface StudySettings {
@@ -58,9 +59,7 @@ export function LearnContent() {
   const introducedToday = settings?.newCardsIntroduced ?? 0;
   const newProgress = newCardsProgress(introducedToday, newCardsPerDay);
 
-  const showDue = totalDue > 0;
-  const showNew = !showDue && remainingNew > 0;
-  const hasAnyCards = showDue || showNew;
+  const entries = studyEntries(totalDue, remainingNew);
 
   function startReview() {
     const params = new URLSearchParams();
@@ -93,100 +92,126 @@ export function LearnContent() {
             </div>
           </CardContent>
         </Card>
-      ) : hasAnyCards ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>{showDue ? t('review_title') : t('learn_title')}</CardTitle>
-            <CardDescription>{showDue ? t('review_desc') : t('learn_desc')}</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-6">
-            {showDue && (
-              <div className="flex items-center gap-3 rounded-lg border bg-primary/5 p-4">
-                <Brain className="size-8 text-primary" />
-                <div>
-                  <p className="text-2xl font-bold">{totalDue}</p>
-                  <p className="text-sm text-muted-foreground">
-                    {t('cards_due', { count: totalDue })}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {showNew && (
-              <div className="flex flex-col gap-3">
-                <div className="flex items-center gap-3 rounded-lg border bg-emerald-500/5 p-4">
-                  <Sparkles className="size-8 text-emerald-500" />
+      ) : entries.review || entries.learn ? (
+        <>
+          {entries.review && (
+            <Card>
+              <CardHeader>
+                <CardTitle>{t('review_title')}</CardTitle>
+                <CardDescription>{t('review_desc')}</CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-6">
+                <div className="flex items-center gap-3 rounded-lg border bg-primary/5 p-4">
+                  <Brain className="size-8 text-primary" />
                   <div>
-                    <p className="text-2xl font-bold">{remainingNew}</p>
+                    <p className="text-2xl font-bold">{totalDue}</p>
                     <p className="text-sm text-muted-foreground">
-                      {t('new_cards_available', { count: remainingNew })}
+                      {t('cards_due', { count: totalDue })}
                     </p>
                   </div>
                 </div>
+
                 <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-muted-foreground">
-                      {t('daily_progress', { introduced: introducedToday, total: newCardsPerDay })}
-                    </span>
-                    <span className="font-medium">{Math.round(newProgress)}%</span>
-                  </div>
-                  <Progress value={newProgress} />
-                </div>
-                {settings && settings.totalNewCards < settings.newCardsPerDay && (
-                  <p className="text-xs text-muted-foreground">
-                    {t('new_cards_hint', { count: settings.totalNewCards })}
+                  <Label>{t('mode')}</Label>
+                  <ToggleGroup
+                    type="single"
+                    value={studyMode}
+                    onValueChange={(v) => {
+                      if (v === 'endless' || v === 'limited') setStudyMode(v);
+                    }}
+                  >
+                    <ToggleGroupItem value="endless" className="flex-1">
+                      {t('mode_endless')}
+                    </ToggleGroupItem>
+                    <ToggleGroupItem value="limited" className="flex-1">
+                      {t('mode_limited')}
+                    </ToggleGroupItem>
+                  </ToggleGroup>
+                  <p className="text-sm text-muted-foreground">
+                    {studyMode === 'endless' ? t('mode_endless_desc') : t('mode_limited_desc')}
                   </p>
+                </div>
+
+                {studyMode === 'limited' && (
+                  <div className="flex flex-col gap-2">
+                    <Label>{t('target_count_label', { count: targetCount })}</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={targetCount}
+                      onChange={(e) =>
+                        setTargetCount(
+                          Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 1)),
+                        )
+                      }
+                      className="max-w-32"
+                    />
+                  </div>
                 )}
-              </div>
-            )}
 
-            {showDue && (
-              <div className="flex flex-col gap-2">
-                <Label>{t('mode')}</Label>
-                <ToggleGroup
-                  type="single"
-                  value={studyMode}
-                  onValueChange={(v) => {
-                    if (v === 'endless' || v === 'limited') setStudyMode(v);
-                  }}
-                >
-                  <ToggleGroupItem value="endless" className="flex-1">
-                    {t('mode_endless')}
-                  </ToggleGroupItem>
-                  <ToggleGroupItem value="limited" className="flex-1">
-                    {t('mode_limited')}
-                  </ToggleGroupItem>
-                </ToggleGroup>
-                <p className="text-sm text-muted-foreground">
-                  {studyMode === 'endless' ? t('mode_endless_desc') : t('mode_limited_desc')}
-                </p>
-              </div>
-            )}
+                <div className="flex justify-end">
+                  <Button onClick={startReview} size="lg">
+                    <Play data-icon="inline-start" />
+                    {t('start_review')}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
-            {studyMode === 'limited' && showDue && (
-              <div className="flex flex-col gap-2">
-                <Label>{t('target_count_label', { count: targetCount })}</Label>
-                <Input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={targetCount}
-                  onChange={(e) =>
-                    setTargetCount(Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 1)))
-                  }
-                  className="max-w-32"
-                />
-              </div>
-            )}
+          {entries.learn && (
+            <Card>
+              <CardHeader>
+                <CardTitle>{t('learn_title')}</CardTitle>
+                <CardDescription>{t('learn_desc')}</CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-6">
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center gap-3 rounded-lg border bg-emerald-500/5 p-4">
+                    <Sparkles className="size-8 text-emerald-500" />
+                    <div>
+                      <p className="text-2xl font-bold">{remainingNew}</p>
+                      <p className="text-sm text-muted-foreground">
+                        {t('new_cards_available', { count: remainingNew })}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-muted-foreground">
+                        {t('daily_progress', {
+                          introduced: introducedToday,
+                          total: newCardsPerDay,
+                        })}
+                      </span>
+                      <span className="font-medium">{Math.round(newProgress)}%</span>
+                    </div>
+                    <Progress value={newProgress} />
+                  </div>
+                  {settings && settings.totalNewCards < settings.newCardsPerDay && (
+                    <p className="text-xs text-muted-foreground">
+                      {t('new_cards_hint', { count: settings.totalNewCards })}
+                    </p>
+                  )}
+                </div>
 
-            <div className="flex justify-end">
-              <Button onClick={showDue ? startReview : startLearning} size="lg">
-                <Play data-icon="inline-start" />
-                {showDue ? t('start_review') : t('start_learning')}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+                <div className="flex justify-end">
+                  {/* Review is the time-sensitive entry, so it keeps the only filled
+                      control when both are offered; learn is the outline action then. */}
+                  <Button
+                    variant={entries.review ? 'outline' : 'default'}
+                    onClick={startLearning}
+                    size="lg"
+                  >
+                    <Play data-icon="inline-start" />
+                    {t('start_learning')}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </>
       ) : (
         <Card>
           <CardContent className="flex flex-col items-center gap-4 py-12">
