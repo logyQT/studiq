@@ -187,9 +187,9 @@ function orgSwitcher(page: Page) {
   return page.locator('[data-slot="sidebar-header"] button[data-sidebar="menu-button"]').first();
 }
 
-/** Sonner renders every toast inside this persistent live region. */
+/** Sonner renders every toast inside this persistent list. */
 function notifications(page: Page) {
-  return page.locator('section[aria-label^="Notifications"]');
+  return page.locator('[data-sonner-toaster]');
 }
 
 /** The inline, persistent twin of the toast (the toast alone is transient). */

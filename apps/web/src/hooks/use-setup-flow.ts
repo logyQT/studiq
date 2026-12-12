@@ -39,14 +39,6 @@ export interface SetupFinalizeResponse {
   organizationId: string | null;
 }
 
-function readClaim(user: { app_metadata: Record<string, unknown> } | null): AccountType | null {
-  const raw: unknown = user?.app_metadata.account_type;
-  if (raw === AccountType.STUDENT || raw === AccountType.EDUCATOR || raw === AccountType.MANAGER) {
-    return raw;
-  }
-  return null;
-}
-
 /**
  * Drop the invite handoff from the address bar in this task, not in a scheduled
  * navigation.
@@ -77,7 +69,7 @@ function dropHandoffFromUrl(): void {
  * and the idempotency key travel in one packet to `/api/v1/setup/finalize`.
  */
 export function useSetupFlow() {
-  const { user, refresh, isLoading: authLoading } = useAuth();
+  const { user, refresh, isLoading: authLoading, claimedAccountType } = useAuth();
   const {
     orgs,
     isPending: orgsPending,
@@ -89,7 +81,9 @@ export function useSetupFlow() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const claim = readClaim(user);
+  // The verified token claim is the only persona the shell may advance on; the
+  // row below is its counterpart for the mismatch check, never a substitute.
+  const claim = claimedAccountType;
 
   /**
    * The `/join?token=…` handoff, copied out of the URL once and held in state.
@@ -146,6 +140,8 @@ export function useSetupFlow() {
   const [responseDestination, setResponseDestination] = useState<SetupDestination | null>(null);
   const [submitError, setSubmitError] = useState<SetupSubmitError | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
 
   const startedRef = useRef(false);
   const personaCompletedRef = useRef(false);
@@ -154,9 +150,8 @@ export function useSetupFlow() {
 
   // The claim always wins: a locally chosen persona cannot outrank a typed
   // account. A locally chosen persona covers an untyped caller before its write.
-  // The profile row answers only a completed first run, whose marker is the same
-  // read: the accept typed this caller from the invitation, and the row is what
-  // says so before the refreshed claim lands (ADR-0016 §4.3, §4.6).
+  // The packet this tab just sent covers the window before the refreshed claim
+  // lands; the profile row never stands in for the claim (ADR-0016 §4.3, §4.6).
   const serverCompletedAt = stateQuery.data?.setupCompletedAt ?? null;
   // The server's marker is the completion fact; the local value only covers the
   // window before `/setup/state` reports the row the finalize packet just wrote.
@@ -164,12 +159,12 @@ export function useSetupFlow() {
     serverCompletedAt,
     localCompletedAt: completedAt,
   });
-  const rowPersona = setupCompletedAt ? (stateQuery.data?.accountType ?? null) : null;
+  const rowAccountType = stateQuery.data?.accountType ?? null;
   // The response is the write itself: it outranks the local pick (an invitation
   // names the persona, not the card the caller tapped) and survives a
   // `/setup/state` read that has not landed or failed (ADR-0016 §4.1).
   const responsePersona = resolvePersonaFromDestination(responseDestination);
-  const effectivePersona = claim ?? responsePersona ?? chosenPersona ?? rowPersona;
+  const effectivePersona = claim ?? responsePersona ?? chosenPersona;
   const isLocalChoice = claim === null && chosenPersona !== null;
   // A completion fact outranks the org read: a returning (or just-finished) run
   // is Done even when that read is still settling or failed (ADR-0016 §4.1).
@@ -186,9 +181,12 @@ export function useSetupFlow() {
       resolveSetupState({
         accountType: effectivePersona,
         isAuthPending: authLoading,
-        orgsCount: orgs.length,
+        rowAccountType,
         // An untyped caller cannot read `/me/orgs`; once a local persona is
-        // chosen, that 401 belongs to the untyped claim, not to this step.
+        // chosen, that 401 belongs to the untyped claim, not to this step. The
+        // row read is session-only, so it answers for every caller.
+        isRowPending: isLocalChoice || completed ? false : stateQuery.isPending,
+        orgsCount: orgs.length,
         isPending: isLocalChoice || completed ? false : stateQuery.isPending || orgsPending,
         isFetching: isLocalChoice || completed ? false : stateQuery.isFetching || orgsFetching,
         isError: isLocalChoice || completed ? false : stateQuery.isError || orgsError,
@@ -205,6 +203,7 @@ export function useSetupFlow() {
     [
       effectivePersona,
       authLoading,
+      rowAccountType,
       isLocalChoice,
       completed,
       orgs.length,
@@ -422,6 +421,27 @@ export function useSetupFlow() {
     }
   }, []);
 
+  /**
+   * The refresh state's one action (ADR-0016 §4.3). The route mints a token that
+   * carries the row's persona and writes the new cookie; the re-read after it is
+   * what lets the resolver advance to the step the row and claim now agree on.
+   * No persona is written: the account already holds it.
+   */
+  const refreshClaim = useCallback(async () => {
+    setIsRefreshing(true);
+    setRefreshFailed(false);
+    try {
+      await apiPost('/api/v1/setup/session/refresh', {});
+      await refresh();
+      await queryClient.invalidateQueries({ queryKey: ['setup-state'] });
+    } catch {
+      // `503` and any other failure keep the state recoverable: retry, or sign out.
+      setRefreshFailed(true);
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [queryClient, refresh]);
+
   const destination: SetupDestination | null = resolveDoneDestination(responseDestination, state);
 
   return {
@@ -445,6 +465,9 @@ export function useSetupFlow() {
     submitCreate,
     skip,
     signOut,
+    refreshClaim,
+    isRefreshing,
+    refreshFailed,
     retry: () => {
       void stateQuery.refetch();
       void refetchOrgs();

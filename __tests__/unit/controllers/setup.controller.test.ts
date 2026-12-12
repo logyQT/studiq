@@ -123,3 +123,20 @@ describe('SetupController.recordEvent', () => {
     expect(response).toMatchObject({ success: false, statusCode: 422 });
   });
 });
+
+describe('SetupController.refreshSession', () => {
+  it('refreshes the session once and answers success', async () => {
+    const response = await controller.refreshSession();
+
+    expect(response).toEqual({ success: true, statusCode: 200, data: null });
+    expect(service.refreshSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers 503 instead of success when the refresh fails', async () => {
+    service.refreshSession.mockResolvedValue({ success: false, error: 'SERVICE_UNAVAILABLE' });
+
+    const response = await controller.refreshSession();
+
+    expect(response).toMatchObject({ success: false, statusCode: 503 });
+  });
+});

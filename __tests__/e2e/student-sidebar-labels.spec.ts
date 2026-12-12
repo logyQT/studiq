@@ -47,7 +47,7 @@ test.describe('Student sidebar content labels', () => {
 
     await links.first().click();
     await page.waitForURL(/\/app\/flashcards$/);
-    await expect(page.getByRole('navigation', { name: 'breadcrumb' })).toContainText(
+    await expect(page.locator('nav[data-slot="breadcrumb"]')).toContainText(
       t('AppFlashcardDecksPage.title'),
     );
   });

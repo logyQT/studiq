@@ -17,6 +17,8 @@
     "common_command_palette": "Command palette",
     "common_command_search": "Search for a command to run...",
     "common_command_suggestions": "Suggestions",
+    "common_breadcrumb": "Breadcrumb",
+    "common_notifications": "Notifications",
     "none": "None",
     "dismiss": "Dismiss",
     "unauthorized": "Unauthorized — the admin API rejected this request.",
