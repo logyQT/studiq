@@ -66,13 +66,6 @@ export async function generateMetadata(): Promise<Metadata> {
     title,
     description,
     keywords: ['fiszki', 'quizy', 'nauka', 'AI', 'studia', 'flashcards', 'quizzes', 'studying'],
-    icons: {
-      icon: [
-        { url: '/icon-light-32x32.png', media: '(prefers-color-scheme: light)' },
-        { url: '/icon-dark-32x32.png', media: '(prefers-color-scheme: dark)' },
-      ],
-      apple: '/apple-icon.png',
-    },
     openGraph: {
       type: 'website',
       locale,
@@ -108,8 +101,8 @@ export const viewport: Viewport = {
   // full-height surface sits inside the device's rounded corner.
   viewportFit: 'cover',
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
-    { media: '(prefers-color-scheme: dark)', color: '#181818' },
+    { media: '(prefers-color-scheme: light)', color: '#FAF5EB' },
+    { media: '(prefers-color-scheme: dark)', color: '#050C1B' },
   ],
 };
 

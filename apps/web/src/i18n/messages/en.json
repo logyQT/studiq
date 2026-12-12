@@ -1500,6 +1500,16 @@
     "impact_quizzes": "This question will be removed from {count, plural, one {# quiz} other {# quizzes}} ({names}). You cannot create assignments from {count, plural, one {this quiz} other {these quizzes}} until you edit {count, plural, one {it} other {them}}.",
     "impact_assignments": "Published assignments keep their copy."
   },
+  "InvitationRenewal": {
+    "cooldown": "Sent just now. You can renew it at {time}.",
+    "action": "Renew",
+    "selected": "Renew selected ({count})",
+    "select": "Select the invitation for {email}",
+    "expires_on": "Expires on {date}",
+    "done": "{count, plural, one {Invitation renewed and sent again} other {# invitations renewed and sent again}}",
+    "skipped": "{count, plural, one {# invitation was not renewed.} other {# invitations were not renewed.}} It was sent less than 10 minutes ago or can no longer be accepted.",
+    "failed": "Could not renew. The invitation was sent less than 10 minutes ago or can no longer be accepted."
+  },
   "ReviewForecast": {
     "title": "Coming up",
     "range": "Next {days} days",
@@ -1748,6 +1758,10 @@
     "invite_students": "Invite your students"
   },
   "AppOnboarding": {
+    "open_class_deck": "Open a deck from your class",
+    "first_review": "Finish your first review",
+    "check_assignments": "Check your assignments",
+    "optional": "Optional",
     "title": "Getting Started",
     "description": "Complete these steps to start learning",
     "all_done_title": "All set!",
@@ -2657,7 +2671,6 @@
   },
   "AppFlashcardSessionPage": {
     "undo": "Undo",
-    "rating_saved": "Card rated",
     "no_flashcards_found": "No flashcards found for the selected topics",
     "load_failed": "Failed to load flashcards",
     "no_flashcards_available": "No flashcards available",
@@ -3702,7 +3715,6 @@
     "upload_image": "Upload Image (optional)",
     "uploading": "Uploading...",
     "upload_photo": "Upload Photo",
-    "photo_attached": "Photo attached: {name}",
     "attached_photos": "Attached photos",
     "submitting": "Submitting...",
     "submit": "Submit",
