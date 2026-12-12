@@ -2,13 +2,14 @@
 
 import { getGradientHex } from '@/lib/color-utils';
 
-export type CardGlyph = 'deck' | 'bank' | 'topic';
+export type CardGlyph = 'deck' | 'bank' | 'topic' | 'quiz';
 
 /** The glyph body; the bank glyph adds a lid and a middle band around it. */
 const GLYPH_PATH: Record<CardGlyph, string> = {
   deck: 'm6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2',
   bank: 'M3 5V19A9 3 0 0 0 21 19V5',
   topic: 'M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2z',
+  quiz: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
 };
 
 /** The two frames a card glyph sits in: the mobile row and the desktop item. */
