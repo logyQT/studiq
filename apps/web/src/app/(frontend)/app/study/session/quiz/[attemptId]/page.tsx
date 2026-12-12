@@ -66,7 +66,7 @@ export default function QuizTakingPage() {
     attemptId,
     questions: attempt?.questions,
     answers,
-    failureMessage: t('save_failed'),
+    onFailure: () => toast.error(t('save_failed')),
   });
 
   useEffect(() => {

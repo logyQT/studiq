@@ -8,9 +8,16 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { useOrgs } from '@/hooks/use-orgs';
 import { apiGet, apiPost } from '@/lib/api';
 import { invalidateAuthority } from '@/lib/query-cache';
-import { classifySetupError, type SetupSubmitError } from '@/lib/setup-flow';
+import {
+  classifySetupError,
+  clearsInviteHandoff,
+  resolveCompletionFact,
+  resolveInviteTokenState,
+  type SetupSubmitError,
+} from '@/lib/setup-flow';
 import {
   resolveDoneDestination,
+  resolvePersonaFromDestination,
   resolveSetupProgress,
   resolveSetupState,
   shouldEmitSetupStarted,
@@ -41,6 +48,23 @@ function readClaim(user: { app_metadata: Record<string, unknown> } | null): Acco
 }
 
 /**
+ * Drop the invite handoff from the address bar in this task, not in a scheduled
+ * navigation.
+ *
+ * `router.replace` schedules its URL write, so a reload between the committed
+ * packet and that write still captured `?intent=join&token=<spent>` and rebuilt
+ * the join step from it (#1877, D-R2-1). This call is the whole URL write: the
+ * step renders from state, and a soft navigation to the same route would fetch
+ * an RSC payload the Done step does not need. A client navigation in this window
+ * is not free — a reload that aborts that fetch makes the router fall back to a
+ * document navigation, which cancels the reload the caller just asked for
+ * (#1880, Firefox `NS_BINDING_ABORTED`).
+ */
+function dropHandoffFromUrl(): void {
+  window.history.replaceState(window.history.state, '', '/setup');
+}
+
+/**
  * The shell's state and its one write.
  *
  * The step is never stored: `resolveSetupState` derives it from the claim (or
@@ -64,10 +88,24 @@ export function useSetupFlow() {
   const queryClient = useQueryClient();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const intent = searchParams.get('intent') === 'join' ? 'join' : null;
-  const token = searchParams.get('token');
 
   const claim = readClaim(user);
+
+  /**
+   * The `/join?token=…` handoff, copied out of the URL once and held in state.
+   *
+   * A committed packet must stop describing a pending join before its first
+   * `await`: reading `?intent=join` on every render kept the intent alive while
+   * the two refetches below were in flight, so the action card (or the join form
+   * again) painted between Confirm and Done (#1877). A failed packet keeps the
+   * handoff, so the token and the reason stay on screen.
+   */
+  const [handoff, setHandoff] = useState<{ intent: 'join' | null; token: string | null }>(() => ({
+    intent: searchParams.get('intent') === 'join' ? 'join' : null,
+    token: searchParams.get('token'),
+  }));
+  const intent = handoff.intent;
+  const token = handoff.token;
 
   const stateQuery = useQuery<SetupStateResponse>({
     queryKey: ['setup-state'],
@@ -75,10 +113,35 @@ export function useSetupFlow() {
     enabled: !!user,
   });
 
+  /**
+   * The handoff token's own state, from the public preview the join form reads.
+   *
+   * The completion marker alone cannot say whether the token in the URL is the
+   * one an accept just spent or a fresh invitation: a completed account that
+   * opens a second org's link must reach the join action, and only a spent token
+   * lands on Done (#1877, R3-B1). `staleTime: 0` keeps the answer the token's
+   * own: a cached `usable` must not survive the accept another tab just wrote.
+   */
+  const invitePreview = useQuery({
+    queryKey: ['invite-token', token],
+    queryFn: () =>
+      apiGet<unknown>(`/api/v1/organization/invites?token=${encodeURIComponent(token ?? '')}`),
+    enabled: Boolean(token),
+    staleTime: 0,
+  });
+  const inviteTokenState = resolveInviteTokenState({
+    isSuccess: invitePreview.isSuccess,
+    error: invitePreview.error,
+  });
+
   const [chosenPersona, setChosenPersona] = useState<AccountType | null>(null);
   const [pendingAction, setPendingAction] = useState<SetupPendingAction | null>(null);
-  const [selectedAction, setSelectedAction] = useState<SetupAction | null>(null);
-  const [formOpen, setFormOpen] = useState(false);
+  const [selectedAction, setSelectedAction] = useState<SetupAction | null>(
+    intent === 'join' && token ? 'join' : null,
+  );
+  // `/join?token=…` forwards here with `intent=join&token=…`: the visitor asked to
+  // join, so the join form is the step, with the token already in its field.
+  const [formOpen, setFormOpen] = useState(intent === 'join' && Boolean(token));
   const [completedAt, setCompletedAt] = useState<string | null>(null);
   const [responseDestination, setResponseDestination] = useState<SetupDestination | null>(null);
   const [submitError, setSubmitError] = useState<SetupSubmitError | null>(null);
@@ -90,10 +153,24 @@ export function useSetupFlow() {
   const idempotencyRef = useRef<{ action: SetupAction; key: string } | null>(null);
 
   // The claim always wins: a locally chosen persona cannot outrank a typed
-  // account. Only an untyped caller has a local choice at all.
-  const effectivePersona = claim ?? chosenPersona;
+  // account. A locally chosen persona covers an untyped caller before its write.
+  // The profile row answers only a completed first run, whose marker is the same
+  // read: the accept typed this caller from the invitation, and the row is what
+  // says so before the refreshed claim lands (ADR-0016 §4.3, §4.6).
+  const serverCompletedAt = stateQuery.data?.setupCompletedAt ?? null;
+  // The server's marker is the completion fact; the local value only covers the
+  // window before `/setup/state` reports the row the finalize packet just wrote.
+  const setupCompletedAt = resolveCompletionFact({
+    serverCompletedAt,
+    localCompletedAt: completedAt,
+  });
+  const rowPersona = setupCompletedAt ? (stateQuery.data?.accountType ?? null) : null;
+  // The response is the write itself: it outranks the local pick (an invitation
+  // names the persona, not the card the caller tapped) and survives a
+  // `/setup/state` read that has not landed or failed (ADR-0016 §4.1).
+  const responsePersona = resolvePersonaFromDestination(responseDestination);
+  const effectivePersona = claim ?? responsePersona ?? chosenPersona ?? rowPersona;
   const isLocalChoice = claim === null && chosenPersona !== null;
-  const setupCompletedAt = completedAt ?? stateQuery.data?.setupCompletedAt ?? null;
   // A completion fact outranks the org read: a returning (or just-finished) run
   // is Done even when that read is still settling or failed (ADR-0016 §4.1).
   const completed = setupCompletedAt !== null;
@@ -115,11 +192,12 @@ export function useSetupFlow() {
         isPending: isLocalChoice || completed ? false : stateQuery.isPending || orgsPending,
         isFetching: isLocalChoice || completed ? false : stateQuery.isFetching || orgsFetching,
         isError: isLocalChoice || completed ? false : stateQuery.isError || orgsError,
-        // The untyped join branch needs a persona to send; until slice 5 types
-        // the account from the invitation, an untyped caller chooses a role
-        // first. The token is kept and the join action follows.
-        intent: effectivePersona ? intent : null,
+        // The untyped join branch of the resolver is the invite handoff: the
+        // accept writes the persona from the invitation row, so the token is
+        // enough and no local persona is needed (ADR-0016 §4.1, §4.5).
+        intent,
         token,
+        inviteTokenState,
         pendingAction: pendingAction ?? (intent === 'join' ? 'join' : null),
         setupCompletedAt,
         origin,
@@ -138,6 +216,7 @@ export function useSetupFlow() {
       orgsError,
       intent,
       token,
+      inviteTokenState,
       pendingAction,
       setupCompletedAt,
       origin,
@@ -145,6 +224,17 @@ export function useSetupFlow() {
   );
 
   const progress: SetupProgress | null = resolveSetupProgress(state);
+
+  // A reload into a spent token from an old tab has no packet to clear the URL.
+  // The clear is the completed answer's, and only a spent token produces it: an
+  // incomplete account keeps the handoff (the join step is where its bounded
+  // "already used" message belongs), and a usable token keeps the join step
+  // (#1877, D-R2-1, R3-B1).
+  useEffect(() => {
+    if (state.step !== 'done' || inviteTokenState !== 'spent' || !token) return;
+    setHandoff({ intent: null, token: null });
+    dropHandoffFromUrl();
+  }, [inviteTokenState, state.step, token]);
 
   const emit = useCallback((event: string, extra?: Record<string, string>) => {
     void apiPost('/api/v1/setup/events', { event, ...extra }).catch(() => undefined);
@@ -229,7 +319,10 @@ export function useSetupFlow() {
 
   const submit = useCallback(
     async (action: SetupAction, payload: { token?: string; name?: string }) => {
-      if (!effectivePersona) return false;
+      // An untyped caller sends no persona on a join: the invitation row answers
+      // it, and the schema refuses its absence on every other action.
+      const personaFromInvitation = action === 'join' && Boolean(payload.token);
+      if (!effectivePersona && !personaFromInvitation) return false;
 
       const keyForAction =
         idempotencyRef.current?.action === action
@@ -242,7 +335,11 @@ export function useSetupFlow() {
 
       try {
         const response = await apiPost<SetupFinalizeResponse>('/api/v1/setup/finalize', {
-          accountType: effectivePersona,
+          // A join carrying a token lets the server decide: the invitation row
+          // types an untyped caller, and a typed caller keeps the claim the
+          // profile holds. A local card picked on the type step must not
+          // outrank either (#1877, ADR-0016 §4.5).
+          ...(effectivePersona && !personaFromInvitation ? { accountType: effectivePersona } : {}),
           action,
           ...(payload.token ? { join: { token: payload.token } } : {}),
           ...(payload.name ? { create: { name: payload.name } } : {}),
@@ -250,29 +347,52 @@ export function useSetupFlow() {
         });
 
         idempotencyRef.current = null;
+        // The transition is marked before the first `await`: the two refetches
+        // below take a round trip each, and the step the caller just left must
+        // not paint while they are in flight (#1877).
         setCompletedAt(new Date().toISOString());
         setResponseDestination(response.destination);
         setChosenPersona(effectivePersona);
         setFormOpen(false);
-
-        if (claim === null && !personaCompletedRef.current) {
-          personaCompletedRef.current = true;
-          emit('setup.persona_completed', { persona: effectivePersona });
-        }
-
-        if (!completedRef.current) {
-          completedRef.current = true;
-          emit('setup.completed', {
-            action,
-            persona: effectivePersona,
-          });
+        if (clearsInviteHandoff({ action, intent, token })) {
+          setHandoff({ intent: null, token: null });
+          // The token this packet just spent must not answer `usable` to a later
+          // visit in this session, e.g. Back from Done.
+          queryClient.removeQueries({ queryKey: ['invite-token'] });
+          // The URL is part of the handoff: drop it here, before the first
+          // `await`, so a reload in this window cannot rebuild the spent step.
+          dropHandoffFromUrl();
         }
 
         // The response is the destination; the resolver will produce the same
         // one from the persona for a returning visit with no response.
         await queryClient.invalidateQueries({ queryKey: ['orgs'], refetchType: 'all' });
         invalidateAuthority(queryClient, { refetchPartitioned: false });
+        // Read the marker back before the route settles, so a remount inside the
+        // session already has the server's completion fact.
+        await queryClient.invalidateQueries({ queryKey: ['setup-state'] });
         void refresh();
+
+        // The persona this packet wrote: the claim's, the response's (an untyped
+        // accept, ADR-0016 §4.11) or the local pick's.
+        const writtenPersona =
+          claim ??
+          resolvePersonaFromDestination(response.destination) ??
+          queryClient.getQueryData<SetupStateResponse>(['setup-state'])?.accountType ??
+          null;
+
+        if (claim === null && writtenPersona && !personaCompletedRef.current) {
+          personaCompletedRef.current = true;
+          emit('setup.persona_completed', { persona: writtenPersona });
+        }
+
+        if (!completedRef.current) {
+          completedRef.current = true;
+          emit('setup.completed', {
+            action,
+            ...(writtenPersona ? { persona: writtenPersona } : {}),
+          });
+        }
 
         return response;
       } catch (error) {
@@ -282,7 +402,7 @@ export function useSetupFlow() {
         setIsSubmitting(false);
       }
     },
-    [claim, effectivePersona, emit, queryClient, refresh],
+    [claim, effectivePersona, emit, intent, queryClient, refresh, token],
   );
 
   const submitJoin = useCallback(

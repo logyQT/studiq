@@ -66,9 +66,11 @@ change not taken. The §8 slices are unblocked.
 5. **The persona is written through the service role only.** The trigger's
    `raw_user_meta_data` fallback is removed, because with the public anon key a
    client can otherwise self-declare `manager` at GoTrue signup.
-6. **The session is refreshed server-side after the write**, because the access
-   token is what Postgres RLS reads. There is no browser Supabase client, so the
-   refresh cannot be a `refreshSession()` call in the page.
+6. **The session is refreshed server-side after the write**, so the row, the token
+   claim and the session agree for product state and display (the onboarding path,
+   the default plan, what the shell shows). RLS does not read the claim: the account
+   type is product state, never an authorization input (§4.3). There is no browser
+   Supabase client, so the refresh cannot be a `refreshSession()` call in the page.
 7. **The held plan is `personal_plan_key IS NULL`**, not a `pending` catalogue
    row. The catalogue migration's default is removed, or
    `db reset` silently makes every untyped account a student with `base`.
@@ -145,7 +147,7 @@ where a new step cannot forget the guard or the invalidation.
 | Create API          | `POST /api/v1/organization` is `withAuth({ allowedAccountTypes: [EDUCATOR, MANAGER] })`.                                                                                 | A persona-free `/setup` UI cannot let a student create an org.                          |
 | Proxy               | `resolveAccountType()` coerces a missing claim to `student`; an untyped session is sent from `/login` to `/app` and passes `/app`'s rule.                                | The gate must be null-aware and run before the account-type redirect.                   |
 | `withAuth()`        | `401` without a valid claim.                                                                                                                                             | Keep unchanged; it is the real API gate.                                                |
-| Token               | In app code, every claim read is `supabase.auth.getUser()` and there is **no** browser Supabase client; RLS reads `auth.jwt()` in 10 policy sites.                       | Refresh the session server-side and set cookies; gate on the token claim, not the row.  |
+| Token               | In app code, every claim read is `supabase.auth.getUser()` and there is **no** browser Supabase client; no policy or function reads the account type from the claim.     | Refresh the session server-side and set cookies; the claim drives product state only.   |
 | Type trigger        | `handle_new_user()` prefers `app_metadata`, falls back to client-supplied `user_metadata`, raises when missing; `profiles.account_type` is `NOT NULL DEFAULT 'student'`. | Remove the fallback, allow untyped, drop the default.                                   |
 | Plan trigger        | Derives a personal key from the persona; `personal_plan_key` is nullable with no default since `20261126170000_plan_key_rename_manager_plan.sql`.                        | Null plan + drop the default in the plan-catalogue migration.                           |
 | Types               | `packages/server/src/types/database.ts` types `account_type` non-null.                                                                                                   | Regenerate in the schema slice, or null handling reads as dead code.                    |
@@ -217,9 +219,10 @@ action again, which is the point of an opt-in surface.
 An **untyped** caller with `intent=join` and a token goes to the join action, not
 the type step (`persona: null`, only the join action): the accept endpoint writes
 the persona from the invitation when the caller is still untyped, so an invited
-user never sees the type card on this path either. If the invitation predates
-`target_account_type` (null), the shell keeps the token and falls back to the type
-step before accepting.
+user never sees the type card on this path either. A row that names no persona —
+a class invitation, or a legacy org invitation the backfill could not type —
+never types anyone: the packet answers `422` before any write and the token stays
+unspent, so the caller can retry with a usable code.
 
 The route has no step segments. A step URL is a second place that must remember
 the guard, which is the defect this ADR removes. Deep links, if ever needed, must
@@ -311,7 +314,7 @@ One integration test asserts both wrappers produce the same three values.
 The endpoint then **refreshes the session server-side** (GoTrue refresh on the
 request client, new cookies written through `setAll`) and returns. The page calls
 `AuthProvider.refresh()` for the user object, but the cookie refresh is what makes
-RLS see the new claim; a `refreshSession()` call from the page is impossible
+the token carry the new claim; a `refreshSession()` call from the page is impossible
 because there is no browser client. If the refresh fails, the endpoint answers
 `503`; the shell shows retry + sign-out and does **not** advance.
 
@@ -319,13 +322,15 @@ Two paths still mint a token before the write, and both must close it:
 
 - **Activation** types the account after `verifyOtp` minted the token. The callback
   refreshes the session cookies before returning its redirect (it already owns a
-  redirect response), so the first post-activation request carries the claim RLS
-  reads.
+  redirect response), so the first post-activation request carries the claim the
+  proxy and the shell read for product state.
 - **`/auth/me`** reports the row from `getUser()`, which is fresh even when the
   cookie is stale. It returns the verified token claim beside the user
   (`claimedAccountType`); the shell gates on the claim, and a row/claim mismatch
   shows a session-refresh state instead of advancing. The row is never treated as
-  proof of the claim.
+  proof of the claim, and neither is an authorization input: `account_type` selects
+  the onboarding path, the default personal plan and what is displayed. What a caller
+  may read or write comes from entitlements and capabilities.
 
 Because the handler cannot call `withAuth()`,
 `__tests__/unit/proxy/api-auth-inventory.test.ts` needs a `SESSION_ONLY_API`
@@ -401,11 +406,16 @@ While `account_type IS NULL`:
   not treated as a generic registration link. Only org invitations create an
   account.
 - **An existing account** accepting an invitation keeps its persona; only the
-  membership and role are granted. A mismatch is ignored, not refused.
-- **Backfill**: pending rows have no intent. Derive only where unambiguous
-  (`teacher` → `educator`, `member` → `student`), leave `admin` org invites null
-  (they fall back to the type step), and require the column on new org rows. A
-  follow-up can tighten to `NOT NULL` once no nulls remain outside class invites.
+  membership and role are granted. A mismatch between the caller's persona and
+  the invitation is ignored, not refused — so the setup packet never takes the
+  persona from its own body when a token travels: the profile row answers a typed
+  caller and the invitation row answers an untyped one.
+- **Backfill**: pending rows have no intent. Derive only where the role name is
+  unambiguous (`teacher`/`admin` → `educator`, `member` → `student`), and require
+  the column on new org rows. A custom role name says nothing about the persona,
+  so its row stays null — and a null row types nobody: the accept answers `422`
+  before any write. A follow-up can tighten to `NOT NULL` once no nulls remain
+  outside class invites.
 - `/join?token=…` loses its type field; when already authenticated it forwards to
   `/setup?intent=join&token=…` so a signed-in wrong account does not drop the
   token, and `SetupJoinForm` consumes it.
@@ -459,11 +469,20 @@ separate billing decision.
 
 Card content is part of the decision, not the implementation. Required content:
 
-| Choice           | Promise (Polish first)                             | Consequence shown                                                           | Destination |
-| ---------------- | -------------------------------------------------- | --------------------------------------------------------------------------- | ----------- |
-| Student card     | "Uczę się" / "I learn"                             | personal space; joining a class is optional                                 | `/app`      |
-| Educator card    | "Prowadzę zajęcia" / "I teach classes"             | your own space with your first class inside; you run it and teach the class | `/edu`      |
-| Institution link | "Zarządzam instytucją" / "I manage an institution" | your own space; plans are bought per space                                  | `/manage`   |
+| Choice           | Promise (Polish first)                             | Consequence shown                                                                                | Destination |
+| ---------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ----------- |
+| Student card     | "Uczę się" / "I learn"                             | your material becomes flashcards and quizzes; you learn at your own pace and a class is optional | `/app`      |
+| Educator card    | "Prowadzę zajęcia" / "I teach classes"             | your class in one place: question bank, flashcards, quizzes and student results                  | `/edu`      |
+| Institution link | "Zarządzam instytucją" / "I manage an institution" | your whole institution in one place: members, roles and access                                   | `/manage`   |
+
+> **Amendment (slice 5, 2026-12-10): the consequence is now what the person
+> gets, not what the space costs.** Each card body states the promise in the
+> persona's own terms: material that becomes study, a class with its materials
+> and results, an institution with its members and roles. The manager link no
+> longer says that plans are bought per space — a deliberate deviation from this
+> table's earlier consequence, consistent with the paid-plan footnote the type
+> step no longer shows. Purchase copy stays on the pricing, billing and checkout
+> screens, and no onboarding screen names a plan or a price.
 
 The screen has no preselection. The change-later line is not on the cards: one
 quiet line appears on Done only — "Rolę możesz zmienić w ustawieniach konta."

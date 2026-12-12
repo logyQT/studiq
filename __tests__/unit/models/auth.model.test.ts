@@ -153,9 +153,22 @@ describe('RegisterSchema', () => {
       name: 'John Doe',
       email: 'john@example.com',
       password: 'SecurePass1',
-      accountType: 'student',
     });
     expect(result.success).toBe(true);
+  });
+
+  // ADR-0016 §4.5 / #1877: the payload carries no persona. A client that still
+  // sends one cannot make it survive validation, so nothing downstream can read
+  // a type the form no longer offers.
+  it('drops an account type a stale client still sends', () => {
+    const parsed = RegisterSchema.parse({
+      name: 'John Doe',
+      email: 'john@example.com',
+      password: 'SecurePass1',
+      accountType: 'manager',
+    });
+
+    expect(parsed).not.toHaveProperty('accountType');
   });
 
   it('fails with invalid email', () => {
@@ -175,7 +188,6 @@ describe('RegisterSchema', () => {
     const base = {
       email: 'john@example.com',
       password: 'SecurePass1',
-      accountType: 'student' as const,
     };
 
     const blank = RegisterSchema.safeParse({ ...base, name: '  ' });
@@ -195,7 +207,6 @@ describe('RegisterSchema', () => {
     const base = {
       email: 'john@example.com',
       password: 'SecurePass1',
-      accountType: 'student' as const,
     };
 
     for (const name of ['Anna-Maria Nowak', "Jan O'Brien", 'O’Brien']) {
@@ -208,7 +219,6 @@ describe('RegisterSchema', () => {
       name: 'John Doe',
       email: '',
       password: 'SecurePass1',
-      accountType: 'student',
     });
     expect(result.success).toBe(false);
     if (!result.success) {
@@ -222,7 +232,6 @@ describe('RegisterSchema', () => {
       name: 'John Doe',
       email: 'john@example.com',
       password: 'SecurePass1',
-      accountType: 'educator',
       inviteToken: 'some-token',
     });
     expect(result.success).toBe(true);
@@ -233,7 +242,6 @@ describe('RegisterSchema', () => {
       name: 'John Doe',
       email: 'john@example.com',
       password: 'SecurePass1',
-      accountType: 'student',
     });
     expect(result.success).toBe(true);
     if (result.success) expect(result.data.inviteToken).toBeUndefined();
@@ -244,7 +252,6 @@ describe('RegisterSchema', () => {
       name: 'John Doe',
       email: 'john@example.com',
       password: 'SecurePass1',
-      accountType: 'student',
       inviteToken: 42,
     });
     expect(result.success).toBe(false);
@@ -258,7 +265,6 @@ describe('RegisterSchema', () => {
       name: 'John Doe',
       email: 'john@example.com',
       password: 'SecurePass1',
-      accountType: 'student',
     };
 
     expect(RegisterSchema.safeParse({ ...base, inviteToken: '' }).success).toBe(false);

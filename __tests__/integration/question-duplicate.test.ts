@@ -1,3 +1,4 @@
+import { z } from '@studiq/server/lib/zod';
 import type { Database } from '@studiq/server/types/database';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import postgres from 'postgres';
@@ -542,7 +543,44 @@ const directPayload = () => ({
   p_topic_ids: [],
 });
 
+/** One item of `create_questions_with_options`: the question of `directPayload`, no options, no topics. */
+const batchItem = () => ({
+  question: directPayload().p_question,
+  options: [],
+  topic_ids: [],
+});
+
 describe('create_question_with_options (#1357)', () => {
+  it.each(['create_question_with_options', 'create_questions_with_options'])(
+    'keeps %s an invoker with an empty search_path, open to signed-in users only',
+    async (name) => {
+      const databaseUrl = process.env.SUPABASE_DB_URL;
+      if (!databaseUrl) throw new Error('SUPABASE_DB_URL is required; run through `env:run`.');
+      const sql = postgres(databaseUrl, { max: 1, onnotice: () => {} });
+      try {
+        const functions = await sql<
+          Array<{ definer: boolean; config: string[] | null; grantees: string[] }>
+        >`
+          select p.prosecdef as definer,
+                 p.proconfig as config,
+                 array(
+                   select case when a.grantee = 0 then 'PUBLIC' else a.grantee::regrole::text end
+                   from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                   where a.grantee <> p.proowner
+                   order by 1
+                 ) as grantees
+          from pg_proc p
+          where p.pronamespace = 'public'::regnamespace and p.proname = ${name}`;
+
+        expect(functions).toEqual([
+          { definer: false, config: ['search_path=""'], grantees: ['authenticated'] },
+        ]);
+      } finally {
+        await sql.end();
+      }
+    },
+  );
+
   it('writes the question as the caller, whatever the payload says about the author', async () => {
     const { data, error } = await authorClient.rpc('create_question_with_options', {
       ...directPayload(),
@@ -586,5 +624,102 @@ describe('create_question_with_options (#1357)', () => {
     const { error } = await authorClient.rpc('create_question_with_options', args as never);
 
     expect(error?.code).toBe('22023');
+  });
+});
+
+describe('create_questions_with_options (#1333)', () => {
+  it('writes an item that carries both arrays', async () => {
+    const { data, error } = await authorClient.rpc('create_questions_with_options', {
+      p_items: [batchItem()],
+    });
+
+    expect(error).toBeNull();
+    expect(data).toHaveLength(1);
+    expect(await questionsInBank()).toContain(data?.[0]);
+  });
+
+  it('gives every copied question an RFC 4122 id', async () => {
+    const { data, error } = await authorClient.rpc('create_questions_with_options', {
+      p_items: [
+        {
+          question: { ...batchItem().question, content: `dup-${suiteId}-rfc-a` },
+          options: [],
+          topic_ids: [],
+        },
+        {
+          question: { ...batchItem().question, content: `dup-${suiteId}-rfc-b` },
+          options: [],
+          topic_ids: [],
+        },
+      ],
+    });
+
+    expect(error).toBeNull();
+    for (const id of data ?? []) expect(z.uuid().safeParse(id).success, id).toBe(true);
+  });
+
+  it('keeps every item with its own options and topics', async () => {
+    const secondTopic = idOf(
+      await service
+        .from('topics')
+        .insert({
+          name: `dup-${suiteId}-second`,
+          created_by: author.user.id,
+          organization_id: orgId,
+          visibility: 'personal',
+        })
+        .select('id')
+        .single(),
+    );
+
+    const { data, error } = await authorClient.rpc('create_questions_with_options', {
+      p_items: [
+        {
+          question: { ...batchItem().question, content: `dup-${suiteId}-first` },
+          options: [{ content: 'first option', is_correct: true, order_index: 0 }],
+          topic_ids: [topicId],
+        },
+        {
+          question: { ...batchItem().question, content: `dup-${suiteId}-second` },
+          options: [{ content: 'second option', is_correct: false, order_index: 0 }],
+          topic_ids: [secondTopic],
+        },
+      ],
+    });
+
+    expect(error).toBeNull();
+    expect(data).toHaveLength(2);
+    const first = requiredAt(data, 0, 'first copy');
+    const second = requiredAt(data, 1, 'second copy');
+    expect((await optionsOf(first)).map((option) => option.content)).toEqual(['first option']);
+    expect((await optionsOf(second)).map((option) => option.content)).toEqual(['second option']);
+
+    const links = await service
+      .from('question_topic_assignments')
+      .select('question_id, topic_id')
+      .in('question_id', [first, second]);
+    expect(links.data?.toSorted((a, b) => a.question_id.localeCompare(b.question_id))).toEqual(
+      [
+        { question_id: first, topic_id: topicId },
+        { question_id: second, topic_id: secondTopic },
+      ].toSorted((a, b) => a.question_id.localeCompare(b.question_id)),
+    );
+  });
+
+  it.each<[string, unknown]>([
+    ['a payload that is not a list', { items: [batchItem()] }],
+    ['an item with no options key', { question: batchItem().question, topic_ids: [] }],
+    ['an item with no topic_ids key', { question: batchItem().question, options: [] }],
+    ['an item whose topic_ids is not a list', { ...batchItem(), topic_ids: {} }],
+  ])('refuses %s with 22023 and writes nothing', async (_label, pItems) => {
+    const inBank = await questionsInBank();
+
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- the generated type forbids the values under test
+    const { error } = await authorClient.rpc('create_questions_with_options', {
+      p_items: pItems,
+    } as never);
+
+    expect(error?.code).toBe('22023');
+    expect(await questionsInBank()).toEqual(inBank);
   });
 });

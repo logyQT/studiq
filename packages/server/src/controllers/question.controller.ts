@@ -1,3 +1,7 @@
+import {
+  QuestionUsageIdSchema,
+  QuestionUsageSchema,
+} from '@studiq/server/models/question-usage.model';
 import type { RequestContext } from '@studiq/authz';
 import { can, check, Permission } from '@studiq/server/lib/authz';
 import {
@@ -167,6 +171,34 @@ export class QuestionController {
     }
 
     return controllerResponse.success(question.data);
+  }
+
+  /** One item: an id that the caller may not audit is `FORBIDDEN`. */
+  async usage(id: string, ctx: RequestContext): Promise<ControllerResponse> {
+    const parsedId = QuestionUsageIdSchema.safeParse(id);
+    if (!parsedId.success) {
+      return controllerResponse.error('UNPROCESSABLE_ENTITY', parsedId.error.issues);
+    }
+    const result = await this.service.usage([id], ctx);
+    if (isFailure(result)) return controllerResponse.error(result.error);
+
+    const usage = result.data[id];
+    if (!usage) return controllerResponse.error('FORBIDDEN');
+    return controllerResponse.success(usage);
+  }
+
+  async usageOfMany(body: unknown, ctx: RequestContext): Promise<ControllerResponse> {
+    const parsed = QuestionUsageSchema.safeParse(body);
+    return parsed.success
+      ? this.respondWithUsage(parsed.data.ids, ctx)
+      : controllerResponse.error('UNPROCESSABLE_ENTITY', parsed.error.issues);
+  }
+
+  private async respondWithUsage(ids: string[], ctx: RequestContext): Promise<ControllerResponse> {
+    const result = await this.service.usage(ids, ctx);
+    return isFailure(result)
+      ? controllerResponse.error(result.error)
+      : controllerResponse.success(result.data);
   }
 
   async delete(id: string, ctx: RequestContext): Promise<ControllerResponse> {

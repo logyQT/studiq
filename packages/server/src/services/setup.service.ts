@@ -83,10 +83,12 @@ function toAction(value: string): SetupAction | null {
 /**
  * The one writer of a first-run packet (ADR-0016 §4.3, §4.7).
  *
- * The key is claimed **before** the action: a `pending` row (unique per user and
- * key) decides the winner, so two concurrent packets cannot both create a space.
- * The loser reads the row, waits briefly for the winner, then answers `409` with
- * a retry; a replayed key returns the stored answer and never repeats the action.
+ * The stored row of the key is read **before** anything else: a replayed key
+ * returns the answer the first attempt stored and never repeats the action. Only
+ * a key with no row resolves the persona and claims the key, and the `pending`
+ * row (unique per user and key) decides the winner, so two concurrent packets
+ * cannot both create a space. The loser reads the row, waits briefly for the
+ * winner, then answers `409` with a retry.
  *
  * A `pending` row carries a lease in `updated_at`. Once the lease expires the
  * owner is dead, so a retry takes the row over and resumes it from the stored
@@ -113,7 +115,10 @@ export class SetupService {
       OrganizationService,
       'createForUser' | 'joinOrganizationForUser'
     > = organizationService,
-    private invitations: Pick<InvitationService, 'acceptInvitationForUser'> = invitationService,
+    private invitations: Pick<
+      InvitationService,
+      'acceptInvitationForUser' | 'targetAccountTypeForToken'
+    > = invitationService,
     private createAdminClient: () => SupabaseClient<Database> = createServiceClient,
     private wait: (ms: number) => Promise<void> = (ms) =>
       new Promise((resolve) => setTimeout(resolve, ms)),
@@ -123,21 +128,40 @@ export class SetupService {
     userId: string,
     input: FinalizeSetupInput,
   ): Promise<ServiceResult<FinalizeSetupResult>> {
-    if (!ALLOWED_ACTIONS[input.accountType].includes(input.action)) {
+    const admin = this.createAdminClient();
+
+    // The stored answer of a committed key outranks every other read: a retry
+    // after a lost response must return what the first attempt stored, and
+    // resolving the invitation first turned that retry into `GONE` — a spent
+    // token is exactly what a successful accept leaves behind (#1877).
+    const stored = await this.readRow(admin, userId, input.idempotencyKey);
+    if (isFailure(stored)) return stored;
+
+    if (stored.data) {
+      const taken = await this.takeRow(admin, userId, input.idempotencyKey, stored.data);
+      if ('result' in taken) return taken.result;
+      return this.run(admin, userId, input, taken.row);
+    }
+
+    // The first attempt for this key: the persona is decided here, before the
+    // claim, so a refused packet writes nothing at all.
+    const resolved = await this.accountTypeFor(userId, admin, input);
+    if (isFailure(resolved)) return resolved;
+    const accountType = resolved.data;
+
+    if (!ALLOWED_ACTIONS[accountType].includes(input.action)) {
       // Same code as the direct `POST /api/v1/organization` gate. Nothing is
       // written: no row, no persona, no marker.
       return failure('FORBIDDEN');
     }
-
-    const admin = this.createAdminClient();
 
     const claim = await admin
       .from('setup_finalizations')
       .insert({
         user_id: userId,
         idempotency_key: input.idempotencyKey,
-        destination: DESTINATION_BY_PERSONA[input.accountType],
-        account_type: input.accountType,
+        destination: DESTINATION_BY_PERSONA[accountType],
+        account_type: accountType,
         action: input.action,
         status: 'pending',
         // The lease compares this value, so the claim sets it on the same clock
@@ -147,53 +171,105 @@ export class SetupService {
       .select(ROW_COLUMNS)
       .maybeSingle();
 
-    let row: FinalizationRow;
-
     if (claim.error) {
       if (claim.error.code !== UNIQUE_VIOLATION) return toDbFailure(claim.error);
 
-      const existing = await this.readRow(admin, userId, input.idempotencyKey);
-      if (isFailure(existing)) return existing;
-      if (!existing.data) return failure('INTERNAL_SERVER');
+      // A racing first attempt wrote the row between the read and the insert.
+      const raced = await this.readRow(admin, userId, input.idempotencyKey);
+      if (isFailure(raced)) return raced;
+      if (!raced.data) return failure('INTERNAL_SERVER');
 
-      if (existing.data.status === 'complete') {
-        return this.replay(admin, userId, existing.data);
-      }
-
-      if (existing.data.status === 'failed') {
-        const resumed = await this.claimRow(admin, userId, input.idempotencyKey, {
-          status: 'failed',
-        });
-        if (isFailure(resumed)) return resumed;
-        if (!resumed.data) return failure('CONFLICT');
-        row = resumed.data;
-      } else {
-        // A row whose owner died stays `pending`; take the lease over once it
-        // expires, then run the packet from the stored state exactly as a
-        // `failed` row resumes. A live owner keeps `updated_at` fresh enough
-        // that the takeover matches nothing, so the wait below stays the answer.
-        const reclaimed = await this.claimRow(admin, userId, input.idempotencyKey, {
-          status: 'pending',
-          updatedBefore: new Date(Date.now() - PENDING_LEASE_MS).toISOString(),
-        });
-        if (isFailure(reclaimed)) return reclaimed;
-        if (reclaimed.data) {
-          row = reclaimed.data;
-        } else {
-          const waited = await this.waitForCompletion(admin, userId, input.idempotencyKey);
-          if (isFailure(waited)) return waited;
-          if (waited.data?.status === 'complete') {
-            return this.replay(admin, userId, waited.data);
-          }
-          return failure('CONFLICT');
-        }
-      }
-    } else {
-      if (!claim.data) return failure('INTERNAL_SERVER');
-      row = claim.data;
+      const taken = await this.takeRow(admin, userId, input.idempotencyKey, raced.data);
+      if ('result' in taken) return taken.result;
+      return this.run(admin, userId, input, taken.row);
     }
 
-    return this.run(admin, userId, input, row);
+    if (!claim.data) return failure('INTERNAL_SERVER');
+    return this.run(admin, userId, input, claim.data);
+  }
+
+  /**
+   * The persona the packet acts as (ADR-0016 §4.1, §4.5).
+   *
+   * With an invitation in play the server decides, never the request body. A
+   * typed caller keeps the claim the profile holds — a mismatch with the
+   * invitation is ignored, not refused. An untyped caller is typed by the
+   * invitation row, and a row that names no persona (a class invitation) is
+   * refused before anything is written, so the token stays unspent. Every other
+   * action has no row to read: the packet's own choice is the persona.
+   */
+  private async accountTypeFor(
+    userId: string,
+    admin: SupabaseClient<Database>,
+    input: FinalizeSetupInput,
+  ): Promise<ServiceResult<AccountType>> {
+    const token = input.join?.token;
+
+    if (input.action === 'join' && token) {
+      const claim = await this.profileAccountType(admin, userId);
+      if (isFailure(claim)) return claim;
+      if (claim.data) return success(claim.data);
+
+      const derived = await this.invitations.targetAccountTypeForToken(token);
+      if (isFailure(derived)) return failure(derived.error);
+      if (!derived.data) return failure('UNPROCESSABLE_ENTITY');
+
+      return success(derived.data);
+    }
+
+    return input.accountType ? success(input.accountType) : failure('UNPROCESSABLE_ENTITY');
+  }
+
+  private async profileAccountType(
+    admin: SupabaseClient<Database>,
+    userId: string,
+  ): Promise<ServiceResult<AccountType | null>> {
+    const { data, error } = await admin
+      .from('profiles')
+      .select('account_type')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (error) return toDbFailure(error);
+    return success(data && isAccountType(data.account_type) ? data.account_type : null);
+  }
+
+  /**
+   * Take ownership of the row a key already has, or answer from it: a `complete`
+   * row replays, a `failed` row resumes, and a `pending` row is taken over only
+   * once its lease expired — otherwise the loser waits for the live owner and
+   * then answers `409`.
+   */
+  private async takeRow(
+    admin: SupabaseClient<Database>,
+    userId: string,
+    idempotencyKey: string,
+    row: FinalizationRow,
+  ): Promise<{ result: ServiceResult<FinalizeSetupResult> } | { row: FinalizationRow }> {
+    if (row.status === 'complete') {
+      return { result: await this.replay(admin, userId, row) };
+    }
+
+    if (row.status === 'failed') {
+      const resumed = await this.claimRow(admin, userId, idempotencyKey, { status: 'failed' });
+      if (isFailure(resumed)) return { result: resumed };
+      if (!resumed.data) return { result: failure('CONFLICT') };
+      return { row: resumed.data };
+    }
+
+    const reclaimed = await this.claimRow(admin, userId, idempotencyKey, {
+      status: 'pending',
+      updatedBefore: new Date(Date.now() - PENDING_LEASE_MS).toISOString(),
+    });
+    if (isFailure(reclaimed)) return { result: reclaimed };
+    if (reclaimed.data) return { row: reclaimed.data };
+
+    const waited = await this.waitForCompletion(admin, userId, idempotencyKey);
+    if (isFailure(waited)) return { result: waited };
+    if (waited.data?.status === 'complete') {
+      return { result: await this.replay(admin, userId, waited.data) };
+    }
+    return { result: failure('CONFLICT') };
   }
 
   /** The done screen's bootstrap: the row's persona and the completion fact. */

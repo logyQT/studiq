@@ -261,6 +261,8 @@ export default function SessionClient(props: SessionClientProps) {
   const pendingUpdatesRef = useRef<PendingRating[]>([]);
   const lastSeqRef = useRef(0);
   const highestSentRef = useRef(0);
+  /** One toast per failure streak: the flush retries every 30 s and on each answer. */
+  const saveFailedRef = useRef(false);
   const [undoStep, setUndoStep] = useState<UndoStep | null>(null);
   const hasFinalisedRef = useRef(false);
   /**
@@ -416,6 +418,7 @@ export default function SessionClient(props: SessionClientProps) {
         if (transitions.length > 0) {
           setLeechQueue((prev) => [...prev, ...transitions]);
         }
+        saveFailedRef.current = false;
         return true;
       } catch (err) {
         // A non-2xx is the common failure here; log the status `fetch` used to expose.
@@ -424,10 +427,17 @@ export default function SessionClient(props: SessionClientProps) {
           err instanceof ApiError ? err.status : err,
         );
         pendingUpdatesRef.current.unshift(...send);
+        // A failed flush leaves the rating only in memory: say so once, or the
+        // student finishes a session that the server never stored.
+        if (!saveFailedRef.current) {
+          saveFailedRef.current = true;
+          // The cram hand-off reports the same failure; one id keeps one toast.
+          toast.error(t('missed_save_failed'), { id: 'practice-save-failed' });
+        }
         return false;
       }
     },
-    [batchBody],
+    [batchBody, t],
   );
 
   const sendBatchUpdate = useCallback(
@@ -646,17 +656,6 @@ export default function SessionClient(props: SessionClientProps) {
     undoRef.current = handleUndo;
   }, [handleUndo]);
 
-  // The toast lives only while its action can still restore the card.
-  useEffect(() => {
-    if (!undoStep || !undoAvailable) return undefined;
-    const id = toast(t('rating_saved'), {
-      action: { label: t('undo'), onClick: () => undoRef.current() },
-    });
-    return () => {
-      toast.dismiss(id);
-    };
-  }, [undoStep, undoAvailable, t]);
-
   const handleAnswer = useCallback(
     async (wasCorrect: boolean, confidenceLevel: number) => {
       if (processingRef.current) return;
@@ -783,7 +782,7 @@ export default function SessionClient(props: SessionClientProps) {
   const handleCramMissed = useCallback(async () => {
     // Ratings still unsent belong to the review. A cram request would write none of them.
     if (!(await sendBatchUpdate())) {
-      toast.error(t('missed_save_failed'));
+      toast.error(t('missed_save_failed'), { id: 'practice-save-failed' });
       return;
     }
     setCards(missedToCram);

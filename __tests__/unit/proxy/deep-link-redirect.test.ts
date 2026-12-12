@@ -13,10 +13,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const updateSession = vi.fn();
+const decideSession = vi.fn();
 
 vi.mock('@studiq/server/lib/supabase/session', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@studiq/server/lib/supabase/session')>();
-  return { ...actual, updateSession };
+  return { ...actual, updateSession, decideSession };
 });
 
 const { proxy } = await import('@/proxy');
@@ -46,6 +47,11 @@ async function call(path: string, base = 'http://localhost') {
 
 beforeEach(() => {
   updateSession.mockReset();
+  decideSession.mockReset();
+  // Each case decides the rules after the session read, so it takes the
+  // authoritative refresh; the local read has its own witness in
+  // session-refresh.test.ts.
+  decideSession.mockResolvedValue({ mode: 'refresh', user: null });
 });
 
 describe('proxy — ?next= deep link (#458)', () => {

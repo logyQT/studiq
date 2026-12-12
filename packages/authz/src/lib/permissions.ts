@@ -420,7 +420,8 @@ export function isCatalogScope(value: string): value is CatalogScope {
 }
 
 export interface ResourceAccess {
-  createdBy: string;
+  /** `created_by` of the row: nullable, as `teacher_assignments.created_by` is. */
+  createdBy: string | null;
   orgId: string | null;
   activeOrgId: string | null;
 }
