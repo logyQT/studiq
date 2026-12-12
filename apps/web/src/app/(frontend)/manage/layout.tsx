@@ -11,7 +11,7 @@ export default function ManageLayout({ children }: { children: React.ReactNode }
 
   useEffect(() => {
     if (needsOnboarding) {
-      router.replace('/setup/org');
+      router.replace('/setup');
     }
   }, [needsOnboarding, router]);
 
