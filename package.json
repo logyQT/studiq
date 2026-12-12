@@ -17,6 +17,8 @@
     "lint:all": "bun run typecheck:all && bun run lint",
     "review:static": "bun scripts/review-static.ts",
     "review:changed": "bun scripts/check-changed-static.ts",
+    "db:lint": "bun scripts/db-lint.ts",
+    "db:lint:update": "bun scripts/db-lint.ts --update",
     "mutate": "bun scripts/mutate.ts",
     "mutation:diff": "bun scripts/mutate-diff.ts",
     "check:lockfile-age": "bun scripts/check-lockfile-age.ts",
