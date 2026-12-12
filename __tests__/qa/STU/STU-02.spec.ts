@@ -432,10 +432,9 @@ test.describe('@case:STU-02 @area:STU @prio:P2 student first-steps checklist', (
     const sessionFront = page.getByText(CARD_FRONT, { exact: true }).filter({ visible: true });
     await expect(sessionFront, 'the session shows this run’s card').toHaveCount(1);
     await sessionFront.click();
-    await expect(
-      page.getByText('Kliknij, aby odkryć odpowiedź'),
-      'the card is revealed after the click',
-    ).toHaveCount(0);
+    const revealHint = page.getByText('Kliknij, aby odkryć odpowiedź');
+    await expect(revealHint, 'the card is revealed after the click').toBeHidden();
+    await expect(revealHint, 'the hidden hint keeps its line box').toHaveCount(1);
     await expect(
       page.getByText(CARD_BACK, { exact: true }).filter({ visible: true }),
       'the revealed card shows its answer',
