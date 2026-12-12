@@ -31,10 +31,8 @@ import { loadTenant, loginAs, type QaRole, type QaTenant } from '#test/qa/fixtur
  * - `/join?token=…` is swept twice: the „Weryfikowanie zaproszenia...” skeleton
  *   (the verification request is held for 2 s with a route delay, the only way
  *   to observe that state) and the settled activation form;
- * - the breadcrumb landmark still carries `aria-label="breadcrumb"` and sonner's
- *   toast region still reads `aria-label="Notifications alt+T"`. Both are known,
- *   out of scope here and need their own change; the denylist below does not
- *   name them, so this spec neither freezes nor blesses them;
+ * - the breadcrumb landmark and sonner's toast region (#1579) read Polish and are
+ *   in the denylist below;
  * - `packages/ui` pagination still carries English accessible names („Go to
  *   previous page”). No swept screen renders it with the seeded data, and it is
  *   outside this case's denylist — recorded as an observation, not asserted.
@@ -58,7 +56,7 @@ const FOREIGN_ALPHABET =
   /[\u0370-\u03FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
 
 /**
- * The English copy this case found and #1532 / #1578 fixed. It is deliberately
+ * The English copy this case found and #1532 / #1578 / #1579 fixed. It is deliberately
  * narrow: a broad English dictionary would flag plan and product names the case
  * allows, and a reviewer could not tell a real leak from an allowed name.
  */
@@ -72,6 +70,8 @@ const ENGLISH_FRAGMENTS = [
   'Search for a command to run...',
   'Suggestions',
   'Verifying invitation',
+  'Breadcrumb',
+  'Notifications',
   '/month',
 ];
 

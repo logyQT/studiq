@@ -191,6 +191,41 @@ function invalidatedAfterSuspend(keys: readonly (readonly unknown[])[]) {
   return keys.map((key) => client.getQueryState([...key])?.isInvalidated);
 }
 
+describe('deck detail scope key (#1864)', () => {
+  const deckId = 'deck-1';
+
+  it('partitions one deck id by the active scope', () => {
+    expect(flashcardKeys.decks.detail(deckId, 'org-a')).not.toEqual(
+      flashcardKeys.decks.detail(deckId, 'org-b'),
+    );
+    expect(flashcardKeys.decks.detail(deckId, 'org-a')).not.toEqual(
+      flashcardKeys.decks.detail(deckId, null),
+    );
+    expect(flashcardKeys.decks.detail(deckId, null)).toEqual([
+      'flashcards',
+      'decks',
+      'detail',
+      'personal',
+      deckId,
+    ]);
+  });
+
+  it('treats only a null scope as personal, never an empty one', () => {
+    expect(flashcardKeys.decks.detail(deckId, '')).not.toEqual(
+      flashcardKeys.decks.detail(deckId, null),
+    );
+    expect(flashcardKeys.decks.detail(deckId, '')[3]).toBe('');
+  });
+
+  it('stays under the deck prefix, so one invalidation reaches every scope', () => {
+    const client = new QueryClient();
+    const keys = ['org-a', null].map((org) => flashcardKeys.decks.detail(deckId, org));
+    for (const key of keys) client.setQueryData(key, 'cached');
+    void client.invalidateQueries({ queryKey: flashcardKeys.decks.all });
+    expect(keys.map((key) => client.getQueryState(key)?.isInvalidated)).toEqual([true, true]);
+  });
+});
+
 describe('flashcardKeys.afterDeckSuspend (#365)', () => {
   const statsKeys = [
     [...flashcardKeys.all, 'practice', 'cards-stats', { state: 'all', sortBy: 'last_reviewed' }],

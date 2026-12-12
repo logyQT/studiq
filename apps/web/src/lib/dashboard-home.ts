@@ -11,8 +11,8 @@ import type { AutoSelectStatus } from '@/lib/org-auto-select';
 
 export type DashboardArea = '/edu' | '/manage' | '/app';
 
-/** What the landing may resolve: an area, or one of the two onboarding exceptions. */
-export type LandingArea = DashboardArea | '/setup' | '/setup/org';
+/** What the landing may resolve: an area, or the one onboarding destination. */
+export type LandingArea = DashboardArea | '/setup';
 
 /**
  * A permission map as `/api/v1/me/permissions` answers it: every key the
@@ -348,21 +348,11 @@ export interface LandingInput {
 }
 
 /**
- * Which first-run screen a settled, org-less staff account gets — the two
- * declared onboarding exceptions (ADR-0015 §7: `/setup/org` MANAGER, `/setup`
- * EDUCATOR). Read only after `resolveNeedsOnboarding` has said onboarding
- * applies, and never fed back into `resolveDashboardArea`.
- */
-function onboardingPath(accountType?: string | null): '/setup' | '/setup/org' {
-  return accountType === 'manager' ? '/setup/org' : '/setup';
-}
-
-/**
  * The landing's answer once it can be trusted, or `null` while it cannot.
  *
  * Onboarding comes before the permission answer: since 6c a caller without an org
  * holds the 24 personal keys, so `resolveDashboardArea` would answer `/app` for a
- * first-run manager or educator and the declared `/setup*` exception would never
+ * first-run manager or educator and the declared `/setup` exception would never
  * be reached from `/login`. A first-run learner is unaffected — it has no staff
  * persona, so the personal set still resolves `/app`.
  *
@@ -381,7 +371,7 @@ export function resolveLandingArea(input: LandingInput): LandingArea | null {
       accountType: input.accountType,
     })
   ) {
-    return onboardingPath(input.accountType);
+    return '/setup';
   }
 
   const permissions = input.permissions;

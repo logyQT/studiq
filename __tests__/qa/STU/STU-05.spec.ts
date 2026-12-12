@@ -35,7 +35,7 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *    „Nowa” state badge, the `correct/total poprawnych` progress counter, the
  *    „Kliknij, aby odkryć odpowiedź” hint and the four learning-mode rating labels
  *    („Nie pamiętam (reset)”, „Trudne (zostań)”, „Dobrze (dalej)”, „Łatwe (zakończ)”).
- * 2. Revealing the card removes the hint; each rating advances to the next card and
+ * 2. Revealing the card hides the hint; each rating advances to the next card and
  *    the counter moves (4 ratings used once each, in the case's order).
  * 3. Endless mode: exhausting the queue ends on „Sesja zakończona!” with
  *    correct/time/cards-per-minute, the „Wszystko powtórzone!” block plus „W tej
@@ -149,13 +149,14 @@ function summary(page: Page) {
   return page.getByRole('dialog');
 }
 
-/** Reveal the answer: the hint must be there first, and must be gone after the flip. */
+/** Reveal the answer: the hint is hidden after the flip and keeps its line box. */
 async function revealAnswer(page: Page): Promise<void> {
   const hint = page.getByText(UI.revealHint, { exact: true });
   await expect(hint).toBeVisible();
   await expect(card(page)).toHaveCount(1);
   await card(page).click();
-  await expect(hint).toHaveCount(0);
+  await expect(hint, 'the flip hides the hint').toBeHidden();
+  await expect(hint, 'the hidden hint keeps its line box').toHaveCount(1);
 }
 
 /**
