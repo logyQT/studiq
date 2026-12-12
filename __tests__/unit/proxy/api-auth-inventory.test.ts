@@ -103,6 +103,7 @@ const SESSION_ONLY_API: readonly string[] = [
   '/api/v1/setup/account-type',
   '/api/v1/setup/events',
   '/api/v1/setup/finalize',
+  '/api/v1/setup/session/refresh',
   '/api/v1/setup/state',
 ];
 

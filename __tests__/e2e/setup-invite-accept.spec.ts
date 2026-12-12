@@ -213,10 +213,8 @@ async function createClassInvite(
 async function claimedAccountType(request: APIRequestContext): Promise<unknown> {
   const response = await request.get('/api/v1/auth/me');
   expect(response.ok(), 'GET /api/v1/auth/me').toBe(true);
-  const body = await json<{ data?: { user?: { app_metadata?: { account_type?: unknown } } } }>(
-    response,
-  );
-  return body.data?.user?.app_metadata?.account_type;
+  const body = await json<{ data?: { claimedAccountType?: unknown } }>(response);
+  return body.data?.claimedAccountType;
 }
 
 async function profileRow(userId: string) {

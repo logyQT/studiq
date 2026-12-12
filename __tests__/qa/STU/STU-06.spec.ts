@@ -24,8 +24,8 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *
  * Acceptance points (confirmed on the shared app during the walk):
  * 1. Space flips the card front ⇄ back and flips back again (the session rotates
- *    the card to `rotateY(180deg)` and the „Kliknij, aby odkryć odpowiedź” hint is
- *    rendered only while the question side is up).
+ *    the card to `rotateY(180deg)`; the „Kliknij, aby odkryć odpowiedź” hint stays
+ *    in the layout on both sides and is only hidden while the answer is up).
  * 2. The four rating keys stay inert while the question side is up — no rating is
  *    recorded and the card does not advance.
  * 3. After the reveal, 1–4 rate the card and advance to the next one, with the
@@ -205,8 +205,9 @@ async function cardTransform(page: Page): Promise<string> {
 
 /**
  * Assert the card is on the question side (`false`) or the answer side (`true`):
- * the 3D rotation is the flip itself, the hint is only rendered while the
- * question side is up. Both are polled so the spring animation can settle.
+ * the 3D rotation is the flip itself. The hint stays in the layout on both sides
+ * and only stops painting on the answer side, so the lines below it never move.
+ * Both are polled so the spring animation can settle.
  */
 async function expectFlipped(page: Page, flipped: boolean): Promise<void> {
   const hint = page.getByText(COPY.flipHint, { exact: true });
@@ -214,7 +215,10 @@ async function expectFlipped(page: Page, flipped: boolean): Promise<void> {
     await expect
       .poll(() => cardTransform(page), { message: 'card rotated to the answer' })
       .toBe(FLIPPED_TRANSFORM);
-    await expect(hint, 'the reveal hint is hidden once the answer is up').toHaveCount(0);
+    await expect(hint, 'the reveal hint stays in the layout once the answer is up').toHaveCount(1);
+    await expect(hint, 'the reveal hint is not painted once the answer is up').toBeHidden();
+    const height = await hint.evaluate((element) => element.getBoundingClientRect().height);
+    expect(height, 'the hidden hint still occupies its line box').toBeGreaterThan(0);
   } else {
     await expect
       .poll(() => cardTransform(page), { message: 'card back on the question' })

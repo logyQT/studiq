@@ -64,7 +64,7 @@ const COPY = {
   payAndSwitch: 'Zapłać i zmień plan',
   summary: 'Podsumowanie zamówienia',
   total: 'Razem',
-  secured: /Zabezpieczone przez StudiQ Pay.*brak rzeczywistych opłat w trybie deweloperskim/,
+  secured: /Zabezpieczone przez StudiQ Pay.*Brak rzeczywistych opłat w trybie deweloperskim/,
   success: /Płatność udana! Przekierowywanie/,
   successPageTitle: 'Zakup udany!',
 } as const;
