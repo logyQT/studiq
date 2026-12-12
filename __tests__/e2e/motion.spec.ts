@@ -2,7 +2,9 @@ import { expect, type Locator, test } from '@playwright/test';
 
 /**
  * DESIGN.md §Motion: "Everything respects `prefers-reduced-motion: reduce`, which
- * drops transforms and keeps opacity changes instant."
+ * drops decorative movement and keeps changes instant. A transform that carries
+ * state, such as the burger's X, snaps to its final form; dropping it would hide
+ * the state."
  *
  * Radix, vaul and sonner own the entry animations of their layers, so the app can
  * only override them from CSS (`globals.css`, the reduced-motion block). This spec
@@ -92,9 +94,15 @@ test.describe('reduced motion: the burger opens into its X', () => {
 
     // A bar is `w-5` (20px) by `h-0.5` (2px). Horizontal, its box is 20×2; at 45°
     // it is about 15.6×15.6, so a height above the bar's own 2px proves the cross.
-    const top = await trigger.locator('span[aria-hidden="true"] > span').first().boundingBox();
+    const topBar = trigger.locator('span[aria-hidden="true"] > span').first();
+    const top = await topBar.boundingBox();
     expect(top, 'the top bar has a layout box').not.toBeNull();
     expect(top?.height, 'the top bar renders diagonally').toBeGreaterThan(10);
     expect(top?.width, 'the top bar turned off the horizontal').toBeLessThan(20);
+
+    // The other half of the fix: the X lands without travelling. Without
+    // `motion-reduce:transition-none` on `BAR`, this property animates again.
+    const transition = await topBar.evaluate((el) => getComputedStyle(el).transitionProperty);
+    expect(transition, 'the bars do not animate under the preference').toBe('none');
   });
 });
