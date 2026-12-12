@@ -265,6 +265,20 @@ describe('the shortcuts follow the nav visibility (#1932)', () => {
     expect(matcher.press('a')).toBe('/app/assignments');
   });
 
+  it('drops a target outside every area in both spaces', () => {
+    // `/billing` is no dashboard area, so no entry can cover it in any space. The
+    // in-area chord stays, so the filter cannot pass by returning an empty list.
+    const shortcuts = [
+      { sequence: 'g b', href: '/billing', labelKey: 'billing' },
+      { sequence: 'g d', href: '/app/flashcards', labelKey: 'flashcards' },
+    ];
+    for (const space of ['personal', 'shared'] as const) {
+      expect(visibleShortcuts(shortcuts, shortcutGates(space)).map((s) => s.href)).toEqual([
+        '/app/flashcards',
+      ]);
+    }
+  });
+
   it('keeps a target that no manifest entry hides', () => {
     // `/edu/statistics` has no entry of its own; the area root covers it, so the
     // longest-prefix rule must not drop it.
