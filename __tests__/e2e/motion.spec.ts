@@ -71,3 +71,30 @@ test.describe('normal motion', () => {
     expect(motion.timing).toBe('cubic-bezier(0.2, 0, 0, 1)');
   });
 });
+
+/**
+ * The burger is the one control whose open state is a transform: its outer bars
+ * travel to the middle and cross into an X. DESIGN.md §Motion drops decorative
+ * movement under the preference, but this transform carries the state the
+ * visitor needs to see — the control is "close" now — so it must land on the X.
+ * A reduced run that resets the travel instead leaves two horizontal bars, and
+ * the visitor gets a dead-looking burger where the close control should be.
+ */
+test.describe('reduced motion: the burger opens into its X', () => {
+  test.use({ reducedMotion: 'reduce', viewport: { width: 390, height: 844 } });
+
+  test('the open trigger renders a diagonal bar, not a horizontal one', async ({ page }) => {
+    await page.goto('/');
+    const trigger = page.locator('header[data-top-bar="marketing"] button[aria-expanded]');
+    await trigger.click();
+    await expect(page.locator('#mobile-nav-panel')).toBeVisible();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+    // A bar is `w-5` (20px) by `h-0.5` (2px). Horizontal, its box is 20×2; at 45°
+    // it is about 15.6×15.6, so a height above the bar's own 2px proves the cross.
+    const top = await trigger.locator('span[aria-hidden="true"] > span').first().boundingBox();
+    expect(top, 'the top bar has a layout box').not.toBeNull();
+    expect(top?.height, 'the top bar renders diagonally').toBeGreaterThan(10);
+    expect(top?.width, 'the top bar turned off the horizontal').toBeLessThan(20);
+  });
+});
