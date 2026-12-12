@@ -11,6 +11,12 @@
 
 Zalogowany jako student1.
 
+## Seed (QA-suite tenant)
+
+Profil `content` (bez pliku profilu): organizacja z managerem, nauczycielem i studentem oraz
+domyślną grupą. Przypadek loguje się jako `student`. Konta `student1@dev.local` z ręcznego
+przewodnika nie są używane.
+
 ## Steps
 
 1. Kliknij avatar/nazwę użytkownika w dolnej części paska bocznego.
