@@ -67,7 +67,7 @@ const COPY = {
   summary: 'Podsumowanie zamówienia',
   total: 'Razem',
   targetOrg: 'Dla',
-  secured: /Zabezpieczone przez StudiQ Pay.*brak rzeczywistych opłat w trybie deweloperskim/,
+  secured: /Zabezpieczone przez StudiQ Pay.*Brak rzeczywistych opłat w trybie deweloperskim/,
   success: /Płatność udana! Przekierowywanie/,
   successPageTitle: 'Zakup udany!',
 } as const;
