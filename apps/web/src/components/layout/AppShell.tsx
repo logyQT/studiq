@@ -11,27 +11,31 @@ import { NotificationBell } from '@/components/layout/notification-bell';
 import { ScopeGate } from '@/components/layout/scope-gate';
 import { BreadcrumbProvider } from '@/components/providers/BreadcrumbProvider';
 import type { DashboardArea } from '@/lib/dashboard-home';
+import type { Space } from '@/lib/nav-manifest';
 import { cn } from '@/lib/utils';
 
 /**
- * The one dashboard shell. It receives the active area instead of reading the
- * pathname, so each area layout states its area once and the sidebar renders from
- * the one manifest. `/app` waits for the active scope (`ScopeGate`); `/manage`
- * and `/edu` keep the permission gate, whose first step is the same wait.
+ * The one dashboard shell. It receives the active area and the caller's space
+ * instead of reading them itself, so each area layout states them once and the
+ * sidebar renders from the one manifest. `/app` waits for the active scope
+ * (`ScopeGate`); `/manage` and `/edu` keep the permission gate, whose first step
+ * is the same wait.
  */
 export function AppShell({
   area,
+  space,
   children,
   fullWidth = false,
 }: {
   area: DashboardArea;
+  space: Space;
   children: React.ReactNode;
   fullWidth?: boolean;
 }) {
   return (
     <BreadcrumbProvider>
       <SidebarProvider style={{ maxHeight: '100dvh' }}>
-        <AppSidebar area={area} />
+        <AppSidebar area={area} space={space} />
         <SidebarInset className="bg-paper-grain">
           {/*
             Sticky and stacked for the status bar, not for scrolling: WebKit blurs the

@@ -22,6 +22,7 @@ import {
   navArea,
   navSections,
   pickNav,
+  type Space,
   visibleNavItems,
 } from '@/lib/nav-manifest';
 import type { DashboardArea } from '@/lib/dashboard-home';
@@ -72,6 +73,8 @@ interface Persona {
   name: string;
   permissions: PermissionFixture;
   entitlements: readonly string[];
+  /** The membership signal: `personal` is a caller with no `org_members` row. */
+  space: Space;
   app: readonly NavId[];
   edu: readonly NavId[];
   manage: readonly NavId[];
@@ -110,6 +113,15 @@ const APP_WITH_AI: readonly NavId[] = [
   'app.stats.activity',
 ];
 
+/** A zero-membership caller: the four shared-space surfaces are absent. */
+const APP_PERSONAL: readonly NavId[] = APP_ALL.filter(
+  (id) => id !== 'app.assignments' && id !== 'app.reports',
+);
+
+const APP_PERSONAL_WITH_AI: readonly NavId[] = APP_WITH_AI.filter(
+  (id) => id !== 'app.assignments' && id !== 'app.reports',
+);
+
 const TEACHER_EDU: readonly NavId[] = [
   'edu.overview',
   'edu.decks',
@@ -136,6 +148,10 @@ const STUDENT_EDU: readonly NavId[] = [
   'edu.stats.activity',
 ];
 
+const STUDENT_EDU_PERSONAL: readonly NavId[] = STUDENT_EDU.filter(
+  (id) => id !== 'edu.assignments' && id !== 'edu.reports',
+);
+
 /**
  * The visible id set of each persona, captured from the pre-manifest sidebar.
  * A row is the contract: the ids and the manifest must not drift.
@@ -145,23 +161,23 @@ const PERSONAS: readonly Persona[] = [
     name: 'student, no org, free',
     permissions: 'personal',
     entitlements: [],
-    app: APP_ALL,
-    edu: STUDENT_EDU,
+    space: 'personal',
+    app: APP_PERSONAL,
+    edu: STUDENT_EDU_PERSONAL,
     manage: ['manage.overview'],
   },
   {
     name: 'student, no org, personal plan with ai.chat',
     permissions: 'personal',
     entitlements: ['ai.chat'],
-    app: APP_WITH_AI,
+    space: 'personal',
+    app: APP_PERSONAL_WITH_AI,
     edu: [
       'edu.overview',
       'edu.ai',
       'edu.decks',
       'edu.topics',
       'edu.questions',
-      'edu.assignments',
-      'edu.reports',
       'edu.stats.content',
       'edu.stats.results',
       'edu.stats.activity',
@@ -172,6 +188,7 @@ const PERSONAS: readonly Persona[] = [
     name: 'educator, Teacher role, no ai.chat',
     permissions: 'teacher',
     entitlements: [],
+    space: 'shared',
     app: APP_ALL,
     edu: TEACHER_EDU,
     manage: ['manage.overview', 'manage.members', 'manage.groups'],
@@ -180,6 +197,7 @@ const PERSONAS: readonly Persona[] = [
     name: 'educator, Teacher role, ai.chat from a seat',
     permissions: 'teacher',
     entitlements: ['ai.chat'],
+    space: 'shared',
     app: APP_WITH_AI,
     edu: [
       'edu.overview',
@@ -201,6 +219,7 @@ const PERSONAS: readonly Persona[] = [
     name: 'manager, Admin role',
     permissions: 'admin',
     entitlements: [],
+    space: 'shared',
     app: APP_ALL,
     edu: TEACHER_EDU,
     manage: [
@@ -218,6 +237,7 @@ const PERSONAS: readonly Persona[] = [
     name: 'member, unseated, free',
     permissions: 'member',
     entitlements: [],
+    space: 'shared',
     app: APP_ALL,
     edu: [
       'edu.overview',
@@ -237,6 +257,7 @@ const PERSONAS: readonly Persona[] = [
     name: 'member, unseated, personal plan with ai.chat',
     permissions: 'member',
     entitlements: ['ai.chat'],
+    space: 'shared',
     app: APP_WITH_AI,
     edu: [
       'edu.overview',
@@ -257,6 +278,7 @@ const PERSONAS: readonly Persona[] = [
     name: 'custom role holding only group.manage (one of the roster four)',
     permissions: { 'group.manage': 'group' },
     entitlements: [],
+    space: 'shared',
     app: APP_ALL,
     edu: ['edu.overview', 'edu.reports'],
     manage: ['manage.overview', 'manage.members', 'manage.groups'],
@@ -267,6 +289,7 @@ const PERSONAS: readonly Persona[] = [
     name: 'org member holding only group.read',
     permissions: { 'group.read': 'group' },
     entitlements: [],
+    space: 'shared',
     app: APP_ALL,
     edu: ['edu.overview', 'edu.reports', 'edu.groups'],
     manage: ['manage.overview', 'manage.groups'],
@@ -275,6 +298,7 @@ const PERSONAS: readonly Persona[] = [
     name: 'custom role holding only org.member.manage',
     permissions: { 'org.member.manage': 'organization' },
     entitlements: [],
+    space: 'shared',
     app: APP_ALL,
     edu: ['edu.overview', 'edu.reports'],
     manage: ['manage.overview', 'manage.members'],
@@ -283,6 +307,7 @@ const PERSONAS: readonly Persona[] = [
     name: 'Billing preset (org.billing.manage + org.seat.manage)',
     permissions: { 'org.billing.manage': 'organization', 'org.seat.manage': 'organization' },
     entitlements: [],
+    space: 'shared',
     app: APP_ALL,
     edu: ['edu.overview', 'edu.reports'],
     manage: ['manage.overview', 'manage.members', 'manage.seats'],
@@ -309,11 +334,12 @@ function gatesFor(persona: Persona): NavGates {
   return {
     permission: (key) => permissionScope(permissions, key) !== null,
     entitlement: (key) => persona.entitlements.includes(key),
+    space: persona.space,
   };
 }
 
-const allowAll: NavGates = { permission: () => true, entitlement: () => true };
-const allowNone: NavGates = { permission: () => false, entitlement: () => false };
+const allowAll: NavGates = { permission: () => true, entitlement: () => true, space: 'shared' };
+const allowNone: NavGates = { permission: () => false, entitlement: () => false, space: 'shared' };
 
 const idsOf = (area: DashboardArea, gates: NavGates): NavId[] =>
   visibleNavItems(area, gates).map((entry) => entry.id);
@@ -378,6 +404,7 @@ describe('the visibility rule', () => {
       const shown = visibleNavItems('/manage', {
         permission: (candidate) => candidate === key,
         entitlement: () => false,
+        space: 'shared',
       });
       expect(
         shown.map((item) => item.id),
@@ -398,6 +425,7 @@ describe('the visibility rule', () => {
         return args[0] === second;
       },
       entitlement: () => true,
+      space: 'shared',
     };
 
     expect(canSeeItem(entry, gates), 'the second key alone shows the entry').toBe(true);
@@ -414,10 +442,38 @@ describe('the visibility rule', () => {
       requires: { permission: [Permission.QUIZ_READ], entitlement: 'ai.chat' },
     };
 
-    expect(canSeeItem(both, { permission: () => true, entitlement: () => true })).toBe(true);
-    expect(canSeeItem(both, { permission: () => true, entitlement: () => false })).toBe(false);
-    expect(canSeeItem(both, { permission: () => false, entitlement: () => true })).toBe(false);
-    expect(canSeeItem(both, { permission: () => false, entitlement: () => false })).toBe(false);
+    expect(
+      canSeeItem(both, { permission: () => true, entitlement: () => true, space: 'shared' }),
+    ).toBe(true);
+    expect(
+      canSeeItem(both, { permission: () => true, entitlement: () => false, space: 'shared' }),
+    ).toBe(false);
+    expect(
+      canSeeItem(both, { permission: () => false, entitlement: () => true, space: 'shared' }),
+    ).toBe(false);
+    expect(
+      canSeeItem(both, { permission: () => false, entitlement: () => false, space: 'shared' }),
+    ).toBe(false);
+  });
+
+  it('gates exactly the four shared-space entries on membership', () => {
+    expect(
+      NAV_MANIFEST.filter((entry) => entry.requires.space === 'shared').map((entry) => entry.id),
+    ).toEqual(['app.assignments', 'app.reports', 'edu.assignments', 'edu.reports']);
+  });
+
+  it('hides a shared-space entry in the personal space whatever the permissions say', () => {
+    expect(idsOf('/app', allowAll)).toContain('app.assignments');
+    expect(idsOf('/app', { ...allowAll, space: 'personal' })).not.toContain('app.assignments');
+    expect(idsOf('/edu', { ...allowAll, space: 'personal' })).not.toContain('edu.reports');
+  });
+
+  it('keeps a shared-space entry for a member whatever the active scope', () => {
+    const gates: NavGates = { ...allowAll, space: 'shared' };
+    expect(idsOf('/app', gates)).toContain('app.assignments');
+    expect(idsOf('/app', gates)).toContain('app.reports');
+    expect(idsOf('/edu', gates)).toContain('edu.assignments');
+    expect(idsOf('/edu', gates)).toContain('edu.reports');
   });
 
   it('always shows an entry that declares no gate', () => {
@@ -519,6 +575,7 @@ describe('the permission scopes', () => {
       const gates: NavGates = {
         permission: (key) => permissionScope({ 'group.read': scope }, key) !== null,
         entitlement: () => false,
+        space: 'shared',
       };
       expect(idsOf('/edu', gates), scope).toContain('edu.groups');
     }
@@ -542,6 +599,7 @@ describe('the active entry', () => {
     const gates: NavGates = {
       permission: (key) => key === 'group.read',
       entitlement: () => false,
+      space: 'shared',
     };
     const items = visibleNavItems('/manage', gates);
     expect(items.map((entry) => entry.id)).toEqual(['manage.overview', 'manage.groups']);
