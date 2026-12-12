@@ -1,8 +1,24 @@
 import type {
   CalculateNextReviewInput,
   CalculateNextReviewOutput,
+  LearningState,
   Rating,
 } from '@studiq/server/models/flashcard-spaced-repetition.model';
+
+/** Leeches rest 7 days after the threshold lapse, then 30 days, then suspend. */
+export const LEECH_REST_DAYS = [7, 30] as const;
+
+const LEARNING_STATES: LearningState[] = ['new', 'learning', 'review', 'relearning'];
+
+/**
+ * A stored `learning_state` as the scheduler reads it. A card with no row is new; an unknown
+ * value is review, because `calculateNextReview` falls through to `handleReview`. The client
+ * calls this too, so a hint decides the state exactly as the write does (#1336).
+ */
+export function toLearningState(value: unknown): LearningState {
+  if (value === null || value === undefined) return 'new';
+  return LEARNING_STATES.find((state) => state === value) ?? 'review';
+}
 
 function scheduleMinutes(delayMinutes: number): Date {
   return new Date(Date.now() + delayMinutes * 60 * 1000);

@@ -14,6 +14,16 @@ export interface FlashcardReviewRatingLabels {
   easy: string;
 }
 
+/** A rating's label, with its outcome in muted text under it when there is one. */
+function RatingText({ label, hint }: { label: string; hint?: string }) {
+  return (
+    <span className="flex flex-col items-start leading-tight">
+      <span>{label}</span>
+      {hint && <span className="text-xs font-normal text-muted-foreground">{hint}</span>}
+    </span>
+  );
+}
+
 export interface FlashcardReviewProps {
   /**
    * Card identity. A new value animates the outgoing card away and the next one
@@ -48,6 +58,11 @@ export interface FlashcardReviewProps {
   /** Caller-owned lines between the hint and the ratings: step, next review. */
   progress?: ReactNode;
   ratingLabels: FlashcardReviewRatingLabels;
+  /**
+   * The outcome of each rating, in muted text under its label (#1336). Absent where the buttons
+   * carry no schedule: cram, a student who turned the hints off, the marketing preview.
+   */
+  ratingHints?: Partial<Record<1 | 2 | 3 | 4, string>>;
   /** 1 = again, 2 = hard, 3 = good, 4 = easy — the product's confidence levels. */
   onRate: (confidenceLevel: 1 | 2 | 3 | 4) => void;
   /**
@@ -77,6 +92,7 @@ export function FlashcardReview({
   reserveHint = false,
   progress,
   ratingLabels,
+  ratingHints,
   onRate,
   exitDirection = 'right',
 }: FlashcardReviewProps) {
@@ -253,37 +269,48 @@ export function FlashcardReview({
           disabled={!isFlipped}
           className="col-start-1 row-start-1 border border-destructive/40 bg-destructive/8 text-foreground hover:bg-destructive/12 disabled:opacity-100 dark:hover:bg-destructive/12"
           onClick={() => onRate(1)}
+          aria-label={ratingLabels.again}
+          aria-description={ratingHints?.[1]}
           aria-keyshortcuts="1"
         >
-          <X className="mr-1.5 size-4 text-destructive" /> {ratingLabels.again}
+          <X className="mr-1.5 size-4 text-destructive" />
+          <RatingText label={ratingLabels.again} hint={ratingHints?.[1]} />
         </Button>
         <Button
           variant="ghost"
           disabled={!isFlipped}
           className="col-start-1 row-start-2 border border-orange-600/40 bg-orange-600/8 text-foreground hover:bg-orange-600/12 disabled:opacity-100 dark:border-orange-400/40 dark:bg-orange-400/8 dark:hover:bg-orange-400/12"
           onClick={() => onRate(2)}
+          aria-label={ratingLabels.hard}
+          aria-description={ratingHints?.[2]}
           aria-keyshortcuts="2"
         >
-          <Minus className="mr-1.5 size-4 text-orange-600 dark:text-orange-400" />{' '}
-          {ratingLabels.hard}
+          <Minus className="mr-1.5 size-4 text-orange-600 dark:text-orange-400" />
+          <RatingText label={ratingLabels.hard} hint={ratingHints?.[2]} />
         </Button>
         <Button
           variant="ghost"
           disabled={!isFlipped}
           className="col-start-2 row-start-1 border border-amber-600/40 bg-amber-600/8 text-foreground hover:bg-amber-600/12 disabled:opacity-100 dark:border-amber-400/40 dark:bg-amber-400/8 dark:hover:bg-amber-400/12"
           onClick={() => onRate(3)}
+          aria-label={ratingLabels.good}
+          aria-description={ratingHints?.[3]}
           aria-keyshortcuts="3"
         >
-          <Check className="mr-1.5 size-4 text-amber-600 dark:text-amber-400" /> {ratingLabels.good}
+          <Check className="mr-1.5 size-4 text-amber-600 dark:text-amber-400" />
+          <RatingText label={ratingLabels.good} hint={ratingHints?.[3]} />
         </Button>
         <Button
           variant="ghost"
           disabled={!isFlipped}
           className="col-start-2 row-start-2 border border-success/40 bg-success/8 text-foreground hover:bg-success/12 disabled:opacity-100 dark:hover:bg-success/12"
           onClick={() => onRate(4)}
+          aria-label={ratingLabels.easy}
+          aria-description={ratingHints?.[4]}
           aria-keyshortcuts="4"
         >
-          <Zap className="mr-1.5 size-4 text-success" /> {ratingLabels.easy}
+          <Zap className="mr-1.5 size-4 text-success" />
+          <RatingText label={ratingLabels.easy} hint={ratingHints?.[4]} />
         </Button>
       </div>
     </>

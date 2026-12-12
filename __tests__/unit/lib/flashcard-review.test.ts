@@ -97,4 +97,22 @@ describe('FlashcardReview', () => {
       'success',
     ]);
   });
+
+  it('names each rating button by its label alone and describes it by its outcome', () => {
+    const html = render({
+      isFlipped: true,
+      ratingHints: { 1: '<1 min', 2: '5 min', 3: '10 min', 4: '4 d' },
+    });
+
+    // The name stays the label; the outcome is the description, so a screen reader hears both.
+    for (const [label, hint] of [
+      ['Nie pamiętam', '&lt;1 min'],
+      ['Trudne', '5 min'],
+      ['Dobrze', '10 min'],
+      ['Łatwe', '4 d'],
+    ]) {
+      expect(html).toContain(`aria-label="${label}"`);
+      expect(html).toMatch(new RegExp(`aria-description="${hint}"[^>]*>`));
+    }
+  });
 });

@@ -2070,6 +2070,7 @@
     "no_results_subject": "tematów"
   },
   "StudyGoal": {
+    "rating_hints_label": "Pokazuj kolejne terminy na przyciskach oceny",
     "title": "Dzienne ustawienia nauki",
     "description": "Twój dzienny cel i liczba nowych fiszek, których uczysz się każdego dnia (do celu liczy się każda ocena, wkuwanie nie)",
     "change": "Zmień",
@@ -2651,6 +2652,11 @@
     "no_problematic": "Nie wykryto problemowych pytań. Świetna robota!"
   },
   "AppFlashcardSessionPage": {
+    "rating_hint_less_than_minute": "<1 min",
+    "rating_hint_suspended": "Wstrzymana",
+    "rating_hint_minutes": "{count} min",
+    "rating_hint_days": "{count} d",
+    "rating_hint_months": "{count} mies.",
     "undo": "Cofnij",
     "no_flashcards_found": "Nie znaleziono fiszek dla wybranych tematów",
     "load_failed": "Nie udało się załadować fiszek",

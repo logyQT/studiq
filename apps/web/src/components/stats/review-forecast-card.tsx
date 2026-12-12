@@ -44,7 +44,7 @@ export function ReviewForecastCard({ goal }: { goal: number }) {
     url: `/api/v1/stats/forecast?days=${range}`,
   });
   const { data: settings } = useApiQuery<{ newCardsPerDay: number }>({
-    queryKey: [...flashcardKeys.practice.all, 'settings'],
+    queryKey: flashcardKeys.practice.settings,
     url: '/api/v1/flashcards/practice/settings',
   });
 
