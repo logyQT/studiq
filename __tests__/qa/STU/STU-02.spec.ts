@@ -165,6 +165,13 @@ async function resetStudentChecklistState(tenant: QaTenant): Promise<void> {
   if (!tenant.org) throw new Error(`${CASE} tenant has no organization to reset`);
   const db = createQaSupabase();
 
+  // The case walks the self-study steps; a member of a class gets other ones (#1332).
+  const classes = await db.from('group_members').delete().eq('user_id', student.id);
+  expect(
+    classes.error,
+    `remove ${CASE} student from classes: ${classes.error?.message ?? ''}`,
+  ).toBeNull();
+
   const attempts = await db.from('quiz_attempts').delete().eq('user_id', student.id).select('id');
   expect(
     attempts.error,
