@@ -166,7 +166,6 @@ export function CreateCardDialog({
     if (after.refreshDeck) {
       void queryClient.invalidateQueries({ queryKey: ['flashcards', deckId] });
       void queryClient.invalidateQueries({ queryKey: flashcardKeys.decks.all });
-      void queryClient.invalidateQueries({ queryKey: flashcardKeys.decks.detail(deckId) });
     }
     setDraft(after.state);
     onOpenChange(false);

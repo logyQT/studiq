@@ -16,6 +16,7 @@ Rozpoczęta sesja nauki.
 1. Naciśnij Spację.
 2. Naciśnij klawisze 1, 2, 3, 4 na kolejnych fiszkach.
 3. Sprawdź panel/toast skrótów.
+4. Naciśnij „Zakończ sesję”.
 
 ## Expected result
 
@@ -23,6 +24,7 @@ Rozpoczęta sesja nauki.
 - 1 = Nie pamiętam, 2 = Trudne, 3 = Dobrze, 4 = Łatwe; klawisze oceniają tylko po odsłonięciu odpowiedzi.
 - Z lub Ctrl/Cmd+Z cofa ostatnią ocenę, dopóki karta jest w kolejce.
 - Widoczny toast „Skróty: Spacja – odkryj, 1-4 – ocena” lub panel skrótów.
+- „Zakończ sesję” kończy sesję jak wyczerpana kolejka: oceny czterech kart są zapisane, a na miejscu (adres sesji się nie zmienia) pojawia się podsumowanie „Sesja zakończona!” z wynikiem „2/4”; „Powrót do przeglądu” wraca do „Ucz się” (`/app/study`).
 
 ## QA tenant fixture (reconciled)
 
@@ -44,9 +46,11 @@ own tenant and never the legacy account.
 - Prerequisite „Rozpoczęta sesja nauki”: the spec opens `/app/study` („Ucz się”) and starts the
   new-card session from there, exactly as a student would.
 - Shortcuts panel: the session renders a panel (keyboard icon at the bottom, toggled with
-  Alt+K) listing Space, 1–4 and z with their actions. The `shortcut_toast` string exists in the
-  message catalogs but is not rendered anywhere, so the case's „toast … lub panel skrótów”
-  branch is satisfied by the panel; no missing-toast defect is recorded.
+  Alt+K) listing Space, 1–4 and z with their actions. The bottom panel is desktop-only: a
+  coarse pointer (phone, tablet) hides the trigger, and the header shortcuts button still
+  opens the dialog. The `shortcut_toast` string exists in the message catalogs but is not
+  rendered anywhere, so the case's „toast … lub panel skrótów” branch is satisfied by the
+  panel; no missing-toast defect is recorded.
 - Rating labels: cards in the `learning` review state render the longer variants
   („Nie pamiętam (reset)”, „Trudne (zostań)”, „Dobrze (dalej)”, „Łatwe (zakończ)”), so the
   spec asserts the case's base labels as prefixes and the 1–4 mapping through the practice

@@ -261,7 +261,11 @@ async function rateWholeDeck(page: Page, card: Locator, expectedCards: number): 
     await expect(
       page.getByText(COPY.revealHint, { exact: true }),
       'the flip reveals the answer',
-    ).toHaveCount(0);
+    ).toBeHidden();
+    await expect(
+      page.getByText(COPY.revealHint, { exact: true }),
+      'the hidden hint keeps its line box',
+    ).toHaveCount(1);
 
     await page.getByRole('button', { name: COPY.good, exact: true }).click();
 
