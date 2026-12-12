@@ -216,6 +216,38 @@ describe('a switch that never answers fails into the retry (#1858)', () => {
     settleAutoSelect(USER);
     expect(autoSelectSignal(USER)).toBeUndefined();
   });
+
+  it('keeps the signal of one user away from another', () => {
+    claimAutoSelect(USER);
+
+    expect(autoSelectSignal('user-2')).toBeUndefined();
+  });
+
+  it('cancels the request when a failure ends the attempt, but not when the answer settles it', () => {
+    claimAutoSelect(USER);
+    const failed = autoSelectSignal(USER);
+    failAutoSelect(USER);
+    expect(failed?.aborted).toBe(true);
+
+    retryAutoSelect(USER);
+    claimAutoSelect(USER);
+    const answered = autoSelectSignal(USER);
+    settleAutoSelect(USER);
+    expect(answered?.aborted).toBe(false);
+  });
+
+  it('cancels the request of the previous user when the record moves to another user', () => {
+    claimAutoSelect(USER);
+    const first = autoSelectSignal(USER);
+    syncAutoSelectUser('user-2');
+    expect(first?.aborted).toBe(true);
+
+    claimAutoSelect('user-2');
+    const second = autoSelectSignal('user-2');
+    claimAutoSelect('user-3');
+    expect(second?.aborted).toBe(true);
+    expect(readAutoSelectStatus('user-2')).toBe('idle');
+  });
 });
 
 describe('an explicit choice cancels the attempt in flight (#1852)', () => {
