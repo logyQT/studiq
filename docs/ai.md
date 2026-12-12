@@ -188,9 +188,12 @@ That local exchange stays in the request as history, and this is the decision:
 - The other option — keep the exchange in the UI and send the model only the user's messages — is
   worse for that reason: it removes the turn the answer depends on.
 
-The cost is a few tens of tokens per conversation and no model call for the local turn. The chip
-table lives in `lib/ai-chat-suggestion.ts`; the guard is `__tests__/unit/lib/ai-chat-suggestion.test.ts`
-and the "greeting chip turn as history" case of `__tests__/integration/ai-chat-command.test.ts`.
+The cost is a few tens of tokens in every later request of that conversation, and no model call for
+the local turn. The chip table lives in `lib/ai-chat-suggestion.ts`. Three guards pin it:
+`__tests__/unit/lib/ai-chat-suggestion.test.ts` (which chip is which), the "greeting chip turn as
+history" case of `__tests__/integration/ai-chat-command.test.ts` (the local turn reaches the model),
+and the "local chip answers with no model call" case of `__tests__/e2e/ai-assistant.spec.ts` (the
+click sends no request and the transcript is the chip, the answer, then the user's word).
 
 **Not the global search shortcut.** A bare `/` outside a text field opens the global search. Inside
 the composer (a text field) the shortcuts do not fire, so `/` starts the command menu there.

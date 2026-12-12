@@ -114,10 +114,10 @@ specs at once would erase each other's turn counters.
 match (the most fields) wins. There is no `turn` field: the turn is the position in `turns`, and
 a `match` inside a turn is a guard.
 
-**Prefer `lastUserContains`.** A greeting chip puts a canned exchange („Wyjaśnij pojęcie” / „Jakie
-pojęcie mam Ci wyjaśnić?”) into the history the model receives, so the _first_ user message is the
-chip, not the question. The last user message stays the same through the tool loop (tool results
-have the role `tool`).
+**Prefer `lastUserContains`.** The two local greeting chips („Pomóż mi się uczyć…”, „Stwórz fiszki”)
+put a canned exchange („Świetnie! O czym mają być fiszki?”) into the history the model receives, so
+the _first_ user message is the chip, not the question. The last user message stays the same through
+the tool loop (tool results have the role `tool`).
 
 ### Faults — seven
 
@@ -213,21 +213,21 @@ counter together with the outer turns.
 ### What building the suite showed about the product
 
 Each is pinned or documented in the specs, and none is changed here (#1210 and #1212 have
-since been fixed). Issues #1213 and #1214 track the rest; the others have no issue yet.
+since been fixed). Issue #1213 tracks the rest; the others have no issue yet.
 
-| Finding                                                                                                                                                                                                                                                                        | Where                                                |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| The model's reasoning is never sent to the client (#1210): the chat shows no reasoning toggle, so prompt text cannot reach the user through a reasoning trace                                                                                                                  | `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts` |
-| ~~`AiChatPage.status_thinking` / `status_generating` / `status_organizing` exist but nothing renders them~~ — **fixed, #1211**: one `aria-live` phase line under the message list, selected by the tool calls of the running turn (`apps/web/src/lib/ai-generation-status.ts`) | `AiChatPage` messages                                |
-| ~~The saved deck is named by the tool („Generated Flashcards", untranslated)~~ — **fixed, #1212**: neither tool names it now and the name field applies the localized default                                                                                                  | `generate-flashcards.tool.ts`, `flashcard-block.tsx` |
-| ~~A streamed turn requests no usage and can meter 0 tokens~~: the client requests it now (#1213), verified against the production provider on 2026-12-01: it answers 200 and sends `usage`, with tools too. `trackNestedUsage` meters the nested `fetch_material` call (#1153) | `packages/server/src/ai/model.ts`, `chat/route.ts`   |
-| The greeting chips are canned local replies that still become part of the history sent to the model — **#1214**                                                                                                                                                                | `ai-chat-screen.tsx` `handleSuggestion`              |
-| A stopped answer meters 0 tokens: the Stop probe in STU-47 measured `1280 → 1280`                                                                                                                                                                                              | `use-ai-chat.ts` (`stop`)                            |
-| The tool and result labels are hardcoded English: `Generated N characters of material`, `Found N key concepts`, `Summary ready` / `Quiz questions ready` / `Explanation ready`                                                                                                 | `use-ai-chat.ts`, `chat-message.tsx`                 |
-| The flashcard preview shows `(N removed)` untranslated                                                                                                                                                                                                                         | `flashcard-block.tsx`                                |
-| The AI chat copy has no Polish plural forms („Wygenerowano 4 fiszek"); the preview and save strings fixed here still sit beside `flashcards_preview` and `flashcard_deck_created`, which do not inflect („z 1 fiszkami")                                                       | `apps/web/src/i18n/messages/pl.json`                 |
-| A tool call with truncated or unknown input is fed back to the model as a tool error and has no UI                                                                                                                                                                             | `use-ai-chat.ts`                                     |
-| The counter is in tokens; the case document says „zapytań" (requests)                                                                                                                                                                                                          | `usage-badge.tsx`                                    |
+| Finding                                                                                                                                                                                                                                                                                       | Where                                                |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| The model's reasoning is never sent to the client (#1210): the chat shows no reasoning toggle, so prompt text cannot reach the user through a reasoning trace                                                                                                                                 | `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts` |
+| ~~`AiChatPage.status_thinking` / `status_generating` / `status_organizing` exist but nothing renders them~~ — **fixed, #1211**: one `aria-live` phase line under the message list, selected by the tool calls of the running turn (`apps/web/src/lib/ai-generation-status.ts`)                | `AiChatPage` messages                                |
+| ~~The saved deck is named by the tool („Generated Flashcards", untranslated)~~ — **fixed, #1212**: neither tool names it now and the name field applies the localized default                                                                                                                 | `generate-flashcards.tool.ts`, `flashcard-block.tsx` |
+| ~~A streamed turn requests no usage and can meter 0 tokens~~: the client requests it now (#1213), verified against the production provider on 2026-12-01: it answers 200 and sends `usage`, with tools too. `trackNestedUsage` meters the nested `fetch_material` call (#1153)                | `packages/server/src/ai/model.ts`, `chat/route.ts`   |
+| ~~The greeting chips are canned local replies that still become part of the history sent to the model~~ — **decided, #1214**: two chips send `/summary` and `/explain`; the other two answer locally on purpose, because that question is what gives the next message its task (`docs/ai.md`) | `apps/web/src/lib/ai-chat-suggestion.ts`             |
+| A stopped answer meters 0 tokens: the Stop probe in STU-47 measured `1280 → 1280`                                                                                                                                                                                                             | `use-ai-chat.ts` (`stop`)                            |
+| The tool and result labels are hardcoded English: `Generated N characters of material`, `Found N key concepts`, `Summary ready` / `Quiz questions ready` / `Explanation ready`                                                                                                                | `use-ai-chat.ts`, `chat-message.tsx`                 |
+| The flashcard preview shows `(N removed)` untranslated                                                                                                                                                                                                                                        | `flashcard-block.tsx`                                |
+| The AI chat copy has no Polish plural forms („Wygenerowano 4 fiszek"); the preview and save strings fixed here still sit beside `flashcards_preview` and `flashcard_deck_created`, which do not inflect („z 1 fiszkami")                                                                      | `apps/web/src/i18n/messages/pl.json`                 |
+| A tool call with truncated or unknown input is fed back to the model as a tool error and has no UI                                                                                                                                                                                            | `use-ai-chat.ts`                                     |
+| The counter is in tokens; the case document says „zapytań" (requests)                                                                                                                                                                                                                         | `usage-badge.tsx`                                    |
 
 ## 5. How this was validated
 

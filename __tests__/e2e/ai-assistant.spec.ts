@@ -1,8 +1,8 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '@playwright/test';
 import { signIn } from '#test/e2e/fixtures/tenant';
-import { json } from '#test/helpers/json';
-import { mockAiChatEntitled, t } from '#test/e2e/utils';
+import { asJson, json } from '#test/helpers/json';
+import { mockAiChatEntitled, stubAiChat, t } from '#test/e2e/utils';
 
 const PASSWORD = 'pass';
 const TEACHER_EMAIL = 'teacher1@dev.local';
@@ -183,6 +183,54 @@ test.describe('AI assistant routes (#134)', () => {
     // `launch`, personal `solo`), so the entry that pointed at the
     // never-existing `/manage/ai` is gone rather than dead.
     await expect(page.locator('a[href="/manage/ai"]')).toHaveCount(0);
+  });
+});
+
+/**
+ * #1214: the local chip pair ("Create flashcards") answers without the model, and the exchange it
+ * writes locally is what gives the next message its task. The follow-up request must carry both
+ * the chip and the canned question, or the model receives one word with nothing that says what it
+ * is for.
+ */
+test.describe('AI assistant greeting chips (#1214)', () => {
+  test('a local chip answers with no model call and keeps its turn in the next request', async ({
+    page,
+  }) => {
+    await mockAiChatEntitled(page);
+    const bodies = await stubAiChat(page, [
+      { type: 'text-start', id: 'txt-0' },
+      { type: 'text-delta', id: 'txt-0', delta: 'A stubbed answer.' },
+      { type: 'text-end', id: 'txt-0' },
+    ]);
+    await signIn(page, 'student');
+    await page.goto('/app/ai');
+
+    await page.getByRole('button', { name: t('AiChatPage.suggestion_2') }).click();
+
+    await expect(page.getByText(t('AiChatPage.cta_response_flashcards'))).toBeVisible();
+    expect(bodies).toHaveLength(0);
+
+    await page.getByPlaceholder(t('AiChatPage.input_placeholder')).fill('fotosynteza');
+    await page.getByRole('button', { name: t('A11y.send_message') }).click();
+
+    await expect.poll(() => bodies.length).toBe(1);
+
+    const body = asJson<{
+      messages: { role: string; parts: { type: string; text?: string }[] }[];
+    }>(bodies[0]);
+    const transcript = body.messages.map((message) => ({
+      role: message.role,
+      text: message.parts
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text ?? '')
+        .join(''),
+    }));
+    // `t()` matches either locale, so the roles carry the structure and each text carries the
+    // copy: the chip, the canned answer, then the user's own word.
+    expect(transcript.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
+    expect(transcript[0]?.text).toMatch(t('AiChatPage.suggestion_2'));
+    expect(transcript[1]?.text).toMatch(t('AiChatPage.cta_response_flashcards'));
+    expect(transcript[2]?.text).toBe('fotosynteza');
   });
 });
 
