@@ -302,24 +302,24 @@ Parity is by schema, not by server. The enabled rules read `pg_policies`,
 `pg_proc`, `pg_constraint`, `pg_index` and role grants, so a fresh database
 built from the same migrations reports the same findings the dashboard reports
 for that schema. Two things the dashboard can show and this gate cannot: a rule
-that reads statistics or project configuration (the six excluded rules below),
-and an object created on a hosted project outside the migrations. The vendored
-copy also moves only when it is re-vendored, so a newer hosted rule is not
-enforced until then.
+that reads statistics, project configuration or a per-table maintenance setting
+(the four excluded rules below), and an object created on a hosted project
+outside the migrations. The vendored copy also moves only when it is re-vendored,
+so a newer hosted rule is not enforced until then.
 
 `supabase/lint/baseline.json` records the findings the schema already carries.
 A finding keyed by the linter's `cache_key` that the baseline lists passes. A
 finding the baseline does not list fails, and so does a listed finding whose
 `detail` moved — a table that gains a third permissive policy keeps its key and
-changes its detail. A baseline entry with no current finding is stale: it
-reports and costs nothing, because the object it named is gone.
+changes its detail. A baseline entry with no current finding is a stale entry:
+it reports and costs nothing, because the object it named is gone, and the next
+`--update` prunes it.
 
-The gate runs six deterministic rules fewer than the linter. `unused_index`,
-`table_bloat`, `extension_versions_outdated`, `sensitive_columns_exposed`,
-`public_bucket_allows_listing` and `autovacuum_disabled` read a counter, a
-catalogue, a bucket or a column-name pattern instead of the schema, so on a
-freshly migrated database they describe the machine, not the migration. Each
-exclusion and its reason is in `EXCLUDED_RULES` in `scripts/db-lint.ts`.
+The gate runs four deterministic rules fewer than the linter. `unused_index`,
+`table_bloat`, `extension_versions_outdated` and `autovacuum_disabled` read a
+counter, a catalogue or a per-table maintenance setting instead of the schema,
+so on a freshly migrated database they describe the machine, not the migration.
+Each exclusion and its reason is in `EXCLUDED_RULES` in `scripts/db-lint.ts`.
 
 ```bash
 bun run db:lint                          # gate against this checkout's stack
@@ -327,10 +327,10 @@ bun run db:lint -- --json                # machine output
 bun run db:lint:update -- --reason "…"   # record accepted debt
 ```
 
-`--update` refuses a new entry without `--reason`, so every suppression is a
-justified line in the PR diff. A re-vendored linter refuses the old baseline
-until it is regenerated in the same change. `--db <url>` reads another database;
-a host that is not loopback also needs `--allow-remote`.
+`--update` refuses a new finding or a changed detail without `--reason`, so
+every suppression is a justified line in the PR diff. A re-vendored linter
+refuses the old baseline until it is regenerated in the same change. `--db <url>`
+reads another database; a host that is not loopback also needs `--allow-remote`.
 
 The `integration` job runs `bun run db:lint` after the stack starts and before
 the suites, which inject triggers of their own. A docs-, QA- or admin-only PR
@@ -338,7 +338,8 @@ skips the job and cannot change the schema. Decision record:
 [ADR-0020](decisions/0020-database-lint-baseline.md).
 
 Exit `0` clean, `1` new or changed findings, `2` could not run (bad usage, no
-database, a failed query, a missing or stale baseline).
+database, a failed query, a missing baseline, or one generated from another
+linter commit).
 
 ## Mutation gate
 

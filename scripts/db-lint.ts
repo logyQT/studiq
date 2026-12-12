@@ -12,8 +12,8 @@
  *
  * `supabase/lint/baseline.json` records the debt the schema already carries. A
  * listed `cache_key` passes; an unlisted one fails, and so does a listed
- * finding whose `detail` moved. `--update` needs a `--reason` for each entry it
- * adds, so a suppression is always a justified line in the diff.
+ * finding whose `detail` moved. `--update` needs a `--reason` for each finding
+ * it adds or rewrites, so a suppression is always a justified line in the diff.
  *
  * Usage: `bun scripts/db-lint.ts [--json] [--db <url>] [--allow-remote]`, or
  * `--update --reason "<why>"`. Exit: 0 clean, 1 new or changed, 2 could not run.
@@ -32,17 +32,15 @@ const BASELINE_FILE = join(ROOT, 'supabase/lint/baseline.json');
 export const SPLINTER_COMMIT = 'cc529aa9d3eeffd2e64576c7591e60b22abd205c';
 
 /**
- * Rules this gate does not run. Each reads a counter, a catalogue or a name
- * pattern instead of the schema, so on a fresh database it describes the
- * machine rather than the migration.
+ * Rules this gate does not run. Each reads a counter, a catalogue or a
+ * per-table maintenance setting instead of the schema, so on a fresh database
+ * it describes the machine rather than the migration.
  */
 export const EXCLUDED_RULES: Readonly<Record<string, string>> = {
   unused_index: 'reads pg_stat_user_indexes, so every index on a fresh database is unused',
   table_bloat: 'reads dead-tuple counters, which a fresh database does not have',
   extension_versions_outdated:
     'compares installed extensions with an upgrade catalogue, not the schema',
-  sensitive_columns_exposed: 'matches column names by pattern; it does not read RLS policy shape',
-  public_bucket_allows_listing: 'reads Storage bucket configuration, not the SQL schema',
   autovacuum_disabled: 'a per-table maintenance setting, not a query or policy shape',
 };
 
@@ -82,7 +80,10 @@ export interface Comparison {
 }
 
 const BASELINE_NOTE =
-  'Accepted linter findings. A key here passes the gate; a finding this file does not list fails it. Regenerate with `bun run db:lint:update -- --reason "<why>"` and review the diff.';
+  'Accepted linter findings. The 82 entries accepted when the gate landed ' +
+  '(2026-12-12, PR #1924) describe debt that predates it; a later entry records its own ' +
+  'reason. A key here passes the gate; a finding this file does not list fails it. ' +
+  'Regenerate with `bun run db:lint:update -- --reason "<why>"` and review the diff.';
 
 class GateError extends Error {}
 
@@ -90,7 +91,7 @@ class GateError extends Error {}
 export function toFindings(rows: RawFinding[]): Finding[] {
   const byKey = new Map<string, Finding>();
   for (const row of rows) {
-    if (row.name in EXCLUDED_RULES) continue;
+    if (Object.hasOwn(EXCLUDED_RULES, row.name)) continue;
     byKey.set(row.cache_key, {
       rule: row.name,
       key: row.cache_key,
@@ -124,6 +125,14 @@ export function compareFindings(findings: Finding[], baseline: Baseline): Compar
     stale: baseline.entries.filter((entry) => !current.has(entry.key)),
     known: findings.length - added.length - changed.length,
   };
+}
+
+/**
+ * Whether `--update` must be told why: an added key is new debt, and a changed
+ * detail is the same key made worse, which a reviewer must accept too.
+ */
+export function needsReason(comparison: Comparison): boolean {
+  return comparison.added.length > 0 || comparison.changed.length > 0;
 }
 
 /** The next baseline, sorted. An existing entry keeps its reason and date. */
@@ -192,6 +201,25 @@ export function assertLocalDatabase(url: string, allowRemote: boolean): void {
   );
 }
 
+/** What the migrated-schema sentinel saw on the target database. */
+export interface SchemaProbe {
+  /** `to_regclass('public.profiles')`, or null when the table is absent. */
+  profiles: string | null;
+  /** Rows the database records in `supabase_migrations.schema_migrations`. */
+  migrations: number;
+}
+
+/**
+ * Null when the target is the migrated schema. A database without it reports
+ * every baseline entry as stale and no finding as new, so the gate would pass
+ * without reading a schema at all.
+ */
+export function schemaSentinelFailure(probe: SchemaProbe): string | null {
+  if (probe.profiles === null) return 'public.profiles is missing';
+  if (probe.migrations < 1) return 'supabase_migrations.schema_migrations is empty';
+  return null;
+}
+
 function section(title: string, rows: string[]): string[] {
   return rows.length === 0 ? [] : ['', `${title} (${rows.length}):`, ...rows];
 }
@@ -223,7 +251,7 @@ export function renderReport(comparison: Comparison, total: number): string {
           '  bun run db:lint:update -- --reason "<why this is accepted>"',
         ];
   const header =
-    `db:lint  ${total} finding(s), ${comparison.known} in the baseline, ` +
+    `db:lint  ${total} finding(s), ${comparison.known} known, ` +
     `${comparison.added.length} new, ${comparison.changed.length} changed` +
     (comparison.stale.length > 0 ? `, ${comparison.stale.length} stale` : '');
   return [
@@ -288,9 +316,42 @@ async function resolveDatabase(): Promise<string | undefined> {
   return resolveDbUrl(ROOT);
 }
 
+/** The database this gate expects: a local stack the migrations built. */
+const MIGRATED_STACK =
+  'the database a local stack migrated; start it with `bun run env:ensure --profile db`';
+
+async function probeSchema(sql: ReturnType<typeof postgres>): Promise<SchemaProbe> {
+  const profiles = await sql<{ profiles: string | null }[]>`
+    select to_regclass('public.profiles')::text as profiles
+  `;
+  const table = profiles[0]?.profiles ?? null;
+  if (table === null) return { profiles: null, migrations: 0 };
+  const migrations = await sql<{ count: number }[]>`
+    select count(*)::int as count from supabase_migrations.schema_migrations
+  `;
+  return { profiles: table, migrations: migrations[0]?.count ?? 0 };
+}
+
+async function assertMigratedSchema(sql: ReturnType<typeof postgres>): Promise<void> {
+  let probe: SchemaProbe;
+  try {
+    probe = await probeSchema(sql);
+  } catch (error) {
+    throw new GateError(
+      `cannot prove --db is the migrated schema (${(error as Error).message}); ` +
+        `this gate reads ${MIGRATED_STACK}`,
+    );
+  }
+  const failure = schemaSentinelFailure(probe);
+  if (failure !== null) {
+    throw new GateError(`refusing --db: ${failure}; this gate reads ${MIGRATED_STACK}`);
+  }
+}
+
 async function runLint(database: string): Promise<RawFinding[]> {
   const sql = postgres(database, { max: 1, connect_timeout: 15, idle_timeout: 5 });
   try {
+    await assertMigratedSchema(sql);
     // The file is a SET, a DO block and the lint query. A transaction keeps the
     // `set local` in effect; the simple protocol returns one result per
     // statement, and the lint query is the last one.
@@ -304,17 +365,20 @@ async function runLint(database: string): Promise<RawFinding[]> {
   }
 }
 
-function fail(error: unknown): number {
-  console.error(`db:lint: ${(error as Error).message}`);
+function fail(error: unknown, json: boolean): number {
+  const message = (error as Error).message;
+  if (json) console.log(JSON.stringify({ error: message }, null, 2));
+  else console.error(`db:lint: ${message}`);
   return 2;
 }
 
 async function main(): Promise<number> {
+  const wantsJson = process.argv.slice(2).includes('--json');
   let options: Options;
   try {
     options = parseArgs(process.argv.slice(2));
   } catch (error) {
-    return fail(error);
+    return fail(error, wantsJson);
   }
   if (options.help) {
     console.log('db:lint [--json] [--db <url>] [--allow-remote] | --update --reason "<why>"');
@@ -343,12 +407,19 @@ async function main(): Promise<number> {
     const comparison = compareFindings(findings, previous);
 
     if (options.update) {
-      if (comparison.added.length > 0 && !options.reason) {
-        const rows = comparison.added.map(
-          (finding) => `  [${finding.rule}] ${finding.key}\n    ${finding.detail}`,
-        );
+      if (needsReason(comparison) && !options.reason) {
+        const rows = [
+          ...comparison.added.map(
+            (finding) => `  [${finding.rule}] ${finding.key}\n    ${finding.detail}`,
+          ),
+          ...comparison.changed.map(
+            ({ finding, was }) =>
+              `  [${finding.rule}] ${finding.key}\n    was: ${was}\n    now: ${finding.detail}`,
+          ),
+        ];
         throw new GateError(
-          `${comparison.added.length} new finding(s) need --reason:\n${rows.join('\n')}`,
+          `${comparison.added.length} new and ${comparison.changed.length} changed ` +
+            `finding(s) need --reason:\n${rows.join('\n')}`,
         );
       }
       const since = new Date().toISOString().slice(0, 10);
@@ -356,7 +427,8 @@ async function main(): Promise<number> {
       writeFileSync(BASELINE_FILE, `${JSON.stringify(next, null, 2)}\n`);
       console.log(
         `db:lint: baseline written: ${next.entries.length} entries ` +
-          `(${comparison.added.length} added, ${comparison.stale.length} pruned)`,
+          `(${comparison.added.length} added, ${comparison.changed.length} rewritten, ` +
+          `${comparison.stale.length} pruned)`,
       );
       return 0;
     }
@@ -378,7 +450,7 @@ async function main(): Promise<number> {
     );
     return comparison.added.length > 0 || comparison.changed.length > 0 ? 1 : 0;
   } catch (error) {
-    return fail(error);
+    return fail(error, wantsJson);
   }
 }
 

@@ -12,13 +12,16 @@ import {
   EXCLUDED_RULES,
   SPLINTER_COMMIT,
   type Baseline,
+  type Comparison,
   type Finding,
   type RawFinding,
   assertLocalDatabase,
   compareFindings,
+  needsReason,
   nextBaseline,
   parseArgs,
   parseBaseline,
+  schemaSentinelFailure,
   toFindings,
 } from '#root/scripts/db-lint';
 
@@ -147,6 +150,42 @@ describe('compareFindings', () => {
   });
 });
 
+describe('needsReason', () => {
+  const clean: Comparison = { added: [], changed: [], stale: [], known: 1 };
+
+  it('requires a reason for an added finding', () => {
+    expect(needsReason({ ...clean, added: [finding()], known: 0 })).toBe(true);
+  });
+
+  it('requires a reason for a changed finding, which keeps its key', () => {
+    expect(
+      needsReason({
+        ...clean,
+        changed: [{ finding: finding({ detail: 'worse' }), was: 'better' }],
+        known: 0,
+      }),
+    ).toBe(true);
+  });
+
+  it('accepts an update that only prunes stale entries', () => {
+    expect(
+      needsReason({
+        ...clean,
+        stale: [
+          {
+            key: 'gone',
+            rule: 'auth_rls_initplan',
+            level: 'WARN',
+            detail: 'x',
+            reason: 'r',
+            since: '2026-12-12',
+          },
+        ],
+      }),
+    ).toBe(false);
+  });
+});
+
 describe('nextBaseline', () => {
   it('keeps the reason and adoption date of a listed finding', () => {
     const previous = baseline([
@@ -196,6 +235,22 @@ describe('nextBaseline', () => {
     ]);
 
     expect(nextBaseline(previous, [finding()], 'r', '2026-12-12').entries).toHaveLength(1);
+  });
+});
+
+describe('schemaSentinelFailure', () => {
+  it('refuses a database whose profiles table the migrations did not create', () => {
+    expect(schemaSentinelFailure({ profiles: null, migrations: 0 })).toMatch(/public\.profiles/);
+  });
+
+  it('refuses a database that records no applied migration', () => {
+    expect(schemaSentinelFailure({ profiles: 'public.profiles', migrations: 0 })).toMatch(
+      /schema_migrations/,
+    );
+  });
+
+  it('accepts the migrated schema', () => {
+    expect(schemaSentinelFailure({ profiles: 'public.profiles', migrations: 243 })).toBeNull();
   });
 });
 

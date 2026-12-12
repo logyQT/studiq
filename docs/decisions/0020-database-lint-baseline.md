@@ -42,11 +42,11 @@ Three properties decide the design:
    index, constraint or function with a stable key such as
    `auth_rls_init_plan_public_topics_own`; the key, not a line number, is what
    the baseline stores.
-3. **Keep only deterministic rules.** Six rules are excluded with a written
+3. **Keep only deterministic rules.** Four rules are excluded with a written
    reason in `EXCLUDED_RULES` (`scripts/db-lint.ts`): `unused_index`,
-   `table_bloat`, `extension_versions_outdated`, `sensitive_columns_exposed`,
-   `public_bucket_allows_listing`, `autovacuum_disabled`. Each reads a counter,
-   a catalogue, a bucket or a name pattern rather than the schema.
+   `table_bloat`, `extension_versions_outdated` and `autovacuum_disabled`. Each
+   reads a counter, a catalogue or a per-table maintenance setting rather than
+   the schema.
 4. **Baseline the accepted debt.** `supabase/lint/baseline.json` lists the
    current findings with a reason and an adoption date. A finding whose key is
    absent fails the gate, and so does a listed finding whose `detail` changed —
@@ -54,9 +54,9 @@ Three properties decide the design:
    stays the same. A baseline entry with no current finding is stale: it reports
    and prunes on the next `--update`, because the object it named is gone.
 5. **Require a reason to suppress.** `--update` writes the baseline and refuses
-   a new entry without `--reason`, so an added suppression is always a visible,
-   justified line in the diff. A re-vendored linter refuses an old baseline
-   until it is regenerated in the same change.
+   a new finding or a changed detail without `--reason`, so an added or rewritten
+   suppression is always a visible, justified line in the diff. A re-vendored
+   linter refuses an old baseline until it is regenerated in the same change.
 6. **Run where a migrated database exists.** The `integration` job starts the
    stack and runs `bun run db:lint` before the suites, which inject triggers of
    their own. Locally the same command reads this checkout's stack. Both this
@@ -72,8 +72,10 @@ Three properties decide the design:
   or similar finding fails a PR with the advisor's own detail and remediation
   link. The failure names the rule and the cache key, and the remedy is either
   the fix or a reviewed baseline entry.
-- The baseline starts with 82 accepted findings at adoption. They are visible
-  and dated, not silent. A fix removes its entry; `--update` prunes it.
+- The baseline starts with 83 accepted findings: 82 accepted at adoption, plus
+  the `org-logos` bucket's public-listing finding, whose entry records its own
+  reason. They are visible and dated, not silent. A fix removes its entry;
+  `--update` prunes it.
 - Updating the linter is a two-file change: re-vendor the SQL and regenerate the
   baseline. A rule that changes shape moves details, which the gate reports as
   changed findings rather than as new ones.

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "splinter": "cc529aa9d3eeffd2e64576c7591e60b22abd205c",
-  "note": "Accepted linter findings. A key here passes the gate; a finding this file does not list fails it. Regenerate with `bun run db:lint:update -- --reason \"<why>\"` and review the diff.",
+  "note": "Accepted linter findings. The 82 entries accepted when the gate landed (2026-12-12, PR #1924) describe debt that predates it; a later entry records its own reason. A key here passes the gate; a finding this file does not list fails it. Regenerate with `bun run db:lint:update -- --reason \"<why>\"` and review the diff.",
   "entries": [
     {
       "key": "authenticated_security_definer_function_executable_public_get_teacher_activity_feed_p_user_id uuid, p_organization_id uuid, p_limit integer",
@@ -289,6 +289,14 @@
       "level": "WARN",
       "detail": "Table \\`public.user_daily_activity\\` has multiple permissive policies for role \\`authenticated\\` for action \\`SELECT\\`. Policies include \\`{\"Own activity write\",\"Own or same-org daily activity read\"}\\`",
       "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "public_bucket_allows_listing_org-logos",
+      "rule": "public_bucket_allows_listing",
+      "level": "WARN",
+      "detail": "Public bucket `org-logos` has 1 broad SELECT policy on `storage.objects` (org_logos_select_public), allowing clients to list all files. Public buckets don't need this for object URL access and it may expose more data than intended.",
+      "reason": "org-logos is public by design for public object URLs; its broad SELECT listing policy is accepted until the bucket-policy fix lands.",
       "since": "2026-12-12"
     },
     {
