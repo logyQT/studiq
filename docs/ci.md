@@ -303,7 +303,7 @@ Parity is by schema, not by server. The enabled rules read `pg_policies`,
 built from the same migrations reports the same findings the dashboard reports
 for that schema. Two things the dashboard can show and this gate cannot: a rule
 that reads statistics, project configuration or a per-table maintenance setting
-(the four excluded rules below), and an object created on a hosted project
+(four of the five exclusions below), and an object created on a hosted project
 outside the migrations. The vendored copy also moves only when it is re-vendored,
 so a newer hosted rule is not enforced until then.
 
@@ -328,9 +328,9 @@ bun run db:lint -- --json   # machine output
 ```
 
 `--db <url>` reads another database; a host that is not loopback also needs
-`--allow-remote`. The gate refuses a database that is not the migrated schema
-(`public.profiles` missing, or no applied migration), so a wrong URL cannot
-report green.
+`--allow-remote`. The sentinel refuses a database without `public.profiles` or
+with no applied migration. It does not prove the migrations ran, so a target
+that carries both still passes.
 
 The `integration` job runs `bun run db:lint` after the stack starts and before
 the suites, which inject triggers of their own. A docs-, QA- or admin-only PR
@@ -338,7 +338,7 @@ skips the job and cannot change the schema. Decision record:
 [ADR-0020](decisions/0020-database-lint-baseline.md).
 
 Exit `0` clean, `1` findings, `2` could not run (bad usage, no database, a failed
-query, or a target that is not the migrated schema).
+query, or a target without `public.profiles` or applied migrations).
 
 ## Mutation gate
 

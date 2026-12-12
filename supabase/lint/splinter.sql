@@ -6,8 +6,8 @@
 --
 -- The hosted dashboard runs this same query, so a finding here is the finding
 -- the advisor reports on a project's database page. Do not edit the body.
--- Re-vendor the file from the upstream commit and regenerate
--- `supabase/lint/baseline.json` in the same change.
+-- Re-vendor the file from the upstream commit when it moves. There is no
+-- baseline to regenerate: any finding fails the gate.
 set local search_path = '';
 
 -- Used for 0025_public_bucket_allows_listing

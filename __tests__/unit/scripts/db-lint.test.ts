@@ -42,6 +42,17 @@ function finding(overrides: Partial<Finding> = {}): Finding {
 }
 
 describe('toFindings', () => {
+  it('excludes exactly the five pinned rules, each with a written reason', () => {
+    expect(Object.keys(EXCLUDED_RULES).toSorted()).toEqual([
+      'authenticated_security_definer_function_executable',
+      'autovacuum_disabled',
+      'extension_versions_outdated',
+      'table_bloat',
+      'unused_index',
+    ]);
+    expect(Object.values(EXCLUDED_RULES).every((reason) => reason.trim().length > 0)).toBe(true);
+  });
+
   it('runs a schema rule but drops every rule the gate excludes', () => {
     const rows = Object.keys(EXCLUDED_RULES).map((name, index) =>
       raw({ name, cache_key: `excluded_${index}` }),
