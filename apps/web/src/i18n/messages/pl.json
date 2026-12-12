@@ -1741,6 +1741,10 @@
     "invite_students": "Zaproś studentów"
   },
   "AppOnboarding": {
+    "open_class_deck": "Otwórz talię swojej klasy",
+    "first_review": "Zrób pierwszą powtórkę",
+    "check_assignments": "Sprawdź swoje zadania",
+    "optional": "Opcjonalne",
     "title": "Pierwsze kroki",
     "description": "Wykonaj te kroki, aby rozpocząć naukę",
     "all_done_title": "Gotowe!",
@@ -2649,7 +2653,6 @@
   },
   "AppFlashcardSessionPage": {
     "undo": "Cofnij",
-    "rating_saved": "Karta oceniona",
     "no_flashcards_found": "Nie znaleziono fiszek dla wybranych tematów",
     "load_failed": "Nie udało się załadować fiszek",
     "no_flashcards_available": "Brak dostępnych fiszek",
@@ -3694,7 +3697,6 @@
     "upload_image": "Prześlij zdjęcie (opcjonalnie)",
     "uploading": "Przesyłanie...",
     "upload_photo": "Prześlij zdjęcie",
-    "photo_attached": "Dodano zdjęcie: {name}",
     "attached_photos": "Dodane zdjęcia",
     "submitting": "Wysyłanie...",
     "submit": "Wyślij",
