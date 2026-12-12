@@ -212,8 +212,8 @@ counter together with the outer turns.
 
 ### What building the suite showed about the product
 
-Each is pinned or documented in the specs, and none is changed here (#1210 and #1212 have
-since been fixed). Issue #1213 tracks the rest; the others have no issue yet.
+Each is pinned or documented in the specs, and none is changed here. Issues #1210-#1214 have since
+been fixed; the rows that remain have no issue yet.
 
 | Finding                                                                                                                                                                                                                                                                                       | Where                                                |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |

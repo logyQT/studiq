@@ -207,8 +207,10 @@ test.describe('AI assistant greeting chips (#1214)', () => {
 
     await page.getByRole('button', { name: t('AiChatPage.suggestion_2') }).click();
 
-    await expect(page.getByText(t('AiChatPage.cta_response_flashcards'))).toBeVisible();
+    // The count comes first: a chip wired to the model would otherwise fail as an ambiguous
+    // locator ("the line appears twice") and hide the real cause.
     expect(bodies).toHaveLength(0);
+    await expect(page.getByText(t('AiChatPage.cta_response_flashcards'))).toBeVisible();
 
     await page.getByPlaceholder(t('AiChatPage.input_placeholder')).fill('fotosynteza');
     await page.getByRole('button', { name: t('A11y.send_message') }).click();
