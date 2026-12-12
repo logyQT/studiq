@@ -316,6 +316,43 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
     }
   });
 
+  /**
+   * #1844 — the quiz library renders the shared collection toolbar, cards and
+   * empty view in its own namespace. A key that exists in one locale only would
+   * print the raw key on that locale's page.
+   */
+  it('translates the quiz library toolbar, count and empty copy in both locales', () => {
+    for (const localeMessages of Object.values(locales)) {
+      const copy = localeMessages.EduQuizzesPage as Record<string, string>;
+
+      for (const key of [
+        'search_placeholder',
+        'owner_mine',
+        'group_filter',
+        'sort_newest',
+        'sort_recent',
+        'sort_oldest',
+        'sort_name_asc',
+        'sort_name_desc',
+        'quizzes_count',
+        'no_results_subject',
+        'delete_title',
+        'delete_desc',
+        'deleted',
+      ]) {
+        expect(copy[key], `EduQuizzesPage.${key}`).toBeTypeOf('string');
+        expect(copy[key], `EduQuizzesPage.${key}`).not.toHaveLength(0);
+      }
+      expect(copy.quizzes_count, 'EduQuizzesPage.quizzes_count').toContain('{count');
+    }
+  });
+
+  it('has the same EduQuizzesPage keys in en and pl', () => {
+    expect(Object.keys(en.EduQuizzesPage).toSorted()).toEqual(
+      Object.keys(pl.EduQuizzesPage).toSorted(),
+    );
+  });
+
   it('translates the select-all row in every deck view namespace', () => {
     for (const namespace of DECK_VIEW_NAMESPACES) {
       const copy = messages[namespace] as Record<string, string>;

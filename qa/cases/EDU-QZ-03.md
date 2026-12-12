@@ -43,8 +43,9 @@ Quiz z ≥ 3 pytaniami.
   written: no global admin setting, feature flag, plan, platform stat or singleton
   row, and no other tenant.
 - UI note (walk on the shared app, Polish UI): the editor is
-  `/edu/quizzes/<id>/edit` — heading „Edytuj quiz”, one row per question with a
-  grip handle (drag), the points input „Punkty za pytanie N” and a trash button;
+  `/edu/quizzes/<id>/edit` — heading is the quiz name (the trail ends in „Edytuj quiz”),
+  one row per question with a grip handle (drag), the points input „Punkty za pytanie N”
+  and a trash button;
   the sticky bar reads „<n> pytania · Suma punktów: <sum>”, the amber indicator
   „Niezapisane zmiany” appears on the first edit, the button „Zapisz” saves
   immediately, and the 5-second autosave ends with the toast „Zapisano”.

@@ -71,6 +71,7 @@ const COPY = {
   noQuestions: 'Brak pytań',
   noQuestionsDesc: 'Dodaj pytania do tego quizu',
   zeroQuestions: '0 pytań',
+  lastUpdated: 'Ostatnia aktualizacja',
 } as const;
 
 /** The case's quiz name, made unique per run so a retry never shares a card. */
@@ -125,7 +126,8 @@ test.describe('@case:EDU-QZ-01 @area:EDU @prio:P2 create a quiz', () => {
     // --- Step 1: „Nowy quiz” -------------------------------------------------
     await page.goto('/edu/quizzes');
     await expect(page).toHaveURL(/\/edu\/quizzes$/);
-    await expect(page.getByRole('heading', { name: COPY.listTitle, exact: true })).toBeVisible();
+    // The list follows the deck page: the trail names the page, there is no h1.
+    await expect(page.locator('[data-slot="breadcrumb-page"]')).toHaveText(COPY.listTitle);
 
     const newQuizLink = page.getByRole('link', { name: COPY.newQuiz, exact: true });
     await expect(newQuizLink).toHaveCount(1);
@@ -167,7 +169,9 @@ test.describe('@case:EDU-QZ-01 @area:EDU @prio:P2 create a quiz', () => {
 
     // The editor opens for the quiz that was just created.
     await expect(page).toHaveURL(new RegExp(`/edu/quizzes/${quiz.id}/edit$`));
-    await expect(page.getByRole('heading', { name: COPY.editorTitle, exact: true })).toBeVisible();
+    // The builder header carries the quiz name; the trail names the page.
+    await expect(page.getByRole('heading', { level: 1, name: QUIZ_NAME })).toBeVisible();
+    await expect(page.locator('[data-slot="breadcrumb-page"]')).toHaveText(COPY.editorTitle);
     await expect(editorField(page, 'name')).toHaveValue(QUIZ_NAME);
     await expect(editorField(page, 'description')).toHaveValue(QUIZ_DESCRIPTION);
     await expect(page.getByText(COPY.noQuestions, { exact: true })).toBeVisible();
@@ -183,11 +187,19 @@ test.describe('@case:EDU-QZ-01 @area:EDU @prio:P2 create a quiz', () => {
 
     // --- The list shows the new quiz ----------------------------------------
     await page.goto('/edu/quizzes');
-    const card = page.locator(`a[href="/edu/quizzes/${quiz.id}"]`);
+    const card = page.locator('[data-slot="card"]').filter({
+      has: page.getByRole('heading', { name: QUIZ_NAME, exact: true }),
+    });
     await expect(card, 'the created quiz is listed').toHaveCount(1);
-    await expect(card.getByText(QUIZ_NAME, { exact: true })).toBeVisible();
+    await expect(card.getByText(QUIZ_NAME, { exact: true }).first()).toBeVisible();
     await expect(card.getByText(QUIZ_DESCRIPTION, { exact: true })).toBeVisible();
-    await expect(card.getByText(COPY.zeroQuestions, { exact: true })).toBeVisible();
+    await expect(card.getByText(COPY.zeroQuestions, { exact: true }).first()).toBeVisible();
+    await expect(card.getByText(COPY.lastUpdated, { exact: false }).first()).toBeVisible();
+
+    // The row opens the quiz page, as every collection row does.
+    await card.getByText(QUIZ_DESCRIPTION, { exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/edu/quizzes/${quiz.id}$`));
+    await expect(page.getByRole('heading', { level: 1, name: QUIZ_NAME })).toBeVisible();
 
     // --- The list is own-only (2b-6) ------------------------------------------
     // The Teacher role's `quiz.read` reaches only the caller's own rows (a quiz has

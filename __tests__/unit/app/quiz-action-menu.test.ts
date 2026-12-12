@@ -324,16 +324,13 @@ describe('quiz field dialog', () => {
 
 const ROOT = process.cwd();
 const LIST = 'apps/web/src/app/(frontend)/edu/quizzes/quizzes-client.tsx';
+const CARD = 'apps/web/src/components/quizzes/quiz-card.tsx';
 const BUILDER = 'apps/web/src/app/(frontend)/edu/quizzes/[id]/edit/edit-client.tsx';
 const MENU = 'apps/web/src/components/quizzes/quiz-action-menu.tsx';
-const MENU_KIT = 'apps/web/src/components/shared/action-menu/action-menu.tsx';
 
 const read = (file: string) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 
-const tokens = (className: string | undefined): string[] =>
-  (className ?? '').split(/\s+/).filter(Boolean);
-
-describe.each([LIST, BUILDER])('%s', (file) => {
+describe.each([CARD, BUILDER])('%s', (file) => {
   it('renders the shared quiz action menu, not the old standalone duplicate control', () => {
     const text = read(file);
 
@@ -343,95 +340,70 @@ describe.each([LIST, BUILDER])('%s', (file) => {
   });
 });
 
-/**
- * The trigger belongs to the card, not to the row below it: every grid card in
- * the app puts its three-dot menu in the card's top-right corner, on the title
- * line, at the same inset from the card's right edge. The list renders through
- * React Query hooks, so the claim is pinned in the source: the menu sits inside
- * `<Card>` and outside `<Link>`, its wrapper is anchored to the top-right, and
- * the title keeps a right inset so the two cannot overlap at a narrow width.
- */
+describe('quiz list screen', () => {
+  const text = read(LIST);
 
-/** Tailwind's spacing scale: `n` is `n * 4px`, and a leading `-` negates it. */
-function px(token: string | undefined): number {
-  const match = /^(-?)([a-z]+)-(\d+(?:\.\d+)?)$/.exec(token ?? '');
-  if (!match) throw new Error(`not a spacing token: ${token}`);
-  return (match[1] === '-' ? -1 : 1) * Number(match[3]) * 4;
-}
-
-const spacing = (list: string[] | undefined, prefix: string): number | undefined => {
-  const token = list?.find(
-    (candidate) => candidate.startsWith(prefix) || candidate.startsWith(`-${prefix}`),
-  );
-  return token === undefined ? undefined : px(token);
-};
-
-describe('quiz list card trigger placement', () => {
-  const card = (read(LIST).match(/<Card\b[\s\S]*?<\/Card>/) ?? [''])[0];
-  const link = (card.match(/<Link\b[\s\S]*?<\/Link>/) ?? [''])[0];
-  const wrapper = tokens(card.match(/<div\b[^>]*className="([^"]*)">\s*<QuizActionMenu/)?.[1]);
-  const title = tokens(card.match(/<CardTitle\b[^>]*className="([^"]*)"/)?.[1]);
-
-  it('renders the menu inside the card and outside the link', () => {
-    expect(card).toContain('<QuizActionMenu');
-    expect(card.indexOf('<QuizActionMenu')).toBeGreaterThan(card.lastIndexOf('</Link>'));
-    expect(link).not.toContain('<QuizActionMenu');
+  it('renders through the shared collection frame with the client-side filter source', () => {
+    expect(text).toContain('useCollectionScreen<QuizRow>');
+    expect(text).toContain('<CollectionScreen<QuizRow>');
+    expect(text).toContain('clientRows: quizCollectionRow');
+    expect(text).toContain('groupFilter: false');
+    expect(text).toContain("persistKey: 'quiz_library_filters'");
   });
 
-  it('anchors the trigger to the card top-right corner', () => {
-    expect(wrapper).toContain('absolute');
-    expect(wrapper.some((token) => token.startsWith('top-'))).toBe(true);
-    expect(wrapper.some((token) => token.startsWith('right-'))).toBe(true);
-    expect(wrapper.some((token) => /^(bottom|left)-/.test(token))).toBe(false);
+  it('has no page header and no ad-hoc card grid', () => {
+    expect(text).not.toContain('ListPageHeader');
+    expect(text).not.toContain('md:grid-cols-2');
   });
 
-  /**
-   * The deck, topic and bank cards put the trigger inside their `p-5` panel,
-   * whose hover wrapper pulls it back by `mr-2` — so their right inset is
-   * `20 - 8 = 12px`. The quiz trigger is positioned against the card's own
-   * edge, so its `right-*` value must equal that sum.
-   */
-  it('matches the deck, topic and bank card trigger inset within 1px', () => {
-    const panel = tokens(
-      read('apps/web/src/components/shared/card-panel.tsx').match(
-        /<div className="([^"]*relative[^"]*)"/,
-      )?.[1],
-    );
-    const hoverWrapper = tokens(
-      read(MENU_KIT).match(/className="([^"]*group-hover:opacity-100[^"]*)"/)?.[1],
-    );
+  it('keeps the entitlement gate in front of the toolbar, the rows and the create action', () => {
+    expect(text).toContain('if (!canTemplates)');
+    expect(text).toContain('<PlanLockedCard');
+    // The library and its toolbar render only inside the entitled branch.
+    expect(text.indexOf('<QuizzesLibrary')).toBeGreaterThan(text.indexOf('if (!canTemplates)'));
+    expect(text).toContain('canDelete={canTemplates}');
+  });
+});
 
-    const panelPadding = spacing(panel, 'p-');
-    const hoverPull = spacing(hoverWrapper, 'mr-');
-    if (panelPadding === undefined || hoverPull === undefined) {
-      throw new Error('the other cards no longer state their trigger inset');
+describe('quiz builder header', () => {
+  const text = read(BUILDER);
+
+  it('shows the quiz name and description in the title slot, beside the shared menu', () => {
+    expect(text).toContain("{name || t('title')}");
+    expect(text).toContain('{description && (');
+    expect(text.indexOf('<QuizActionMenu')).toBeGreaterThan(text.indexOf('{name ||'));
+  });
+
+  it('renders an unknown id through the shared not-found state', () => {
+    expect(text).toContain('<EntityNotFound');
+    expect(text).toContain('titleKey="quiz_not_found"');
+    expect(text).toContain("href: '/edu/quizzes'");
+  });
+});
+
+describe('quiz row card', () => {
+  const text = read(CARD);
+
+  it('uses the shared card primitives with the quiz glyph', () => {
+    for (const primitive of ['<CardRow', '<CardPanel', '<CardOpenButton', 'glyph="quiz"']) {
+      expect(text).toContain(primitive);
     }
-
-    const cardMenuInset = panelPadding + hoverPull;
-    expect(Math.abs((spacing(wrapper, 'right-') ?? 0) - cardMenuInset)).toBeLessThanOrEqual(1);
   });
 
-  it('keeps a right inset on the title so the title line stays clear', () => {
-    expect(title.some((token) => /^pr-/.test(token))).toBe(true);
+  it('shows the question count and the update date in both row and panel', () => {
+    expect(text).toContain("t('questions', { count: questionCount })");
+    expect(text).toContain('{formatDate(quiz.updated_at, locale)}');
+    expect(text).toContain("t('last_updated', { date: formatDateTime(quiz.updated_at, locale) })");
   });
 
-  /**
-   * The anchor is the card's only click target, so it must own the card's
-   * vertical padding. `py-6` on the card itself stays outside the anchor (an
-   * anchor does not cover its parent's padding), and a click in that strip hits
-   * the card `<div>` with no `a` ancestor: nothing happened (#1843 QA measured a
-   * 25px dead strip at the card's bottom).
-   */
-  it('lets the anchor cover the card’s whole padding box', () => {
-    const cardClass = tokens(card.match(/<Card\b[^>]*className="([^"]*)"/)?.[1]);
-    const linkClass = tokens(link.match(/<Link\b[^>]*className="([^"]*)"/)?.[1]);
+  it('puts the menu in the row end and in the panel’s hover corner', () => {
+    expect(text).toContain("menu={menu('-mr-1')}");
+    expect(text).toContain('{menu()}');
+    expect(text).toContain('group-hover:opacity-100');
+  });
 
-    expect(spacing(cardClass, 'py-')).toBe(0);
-    expect(spacing(cardClass, 'pt-')).toBeUndefined();
-    expect(spacing(cardClass, 'pb-')).toBeUndefined();
-    expect(spacing(linkClass, 'py-')).toBeGreaterThan(0);
-    // The card stretches to its grid row, so the anchor has to grow with it.
-    expect(linkClass).toContain('flex-1');
+  it('stops a menu or dialog click from opening the quiz page', () => {
+    expect(text).toContain('event.stopPropagation()');
   });
 });
 

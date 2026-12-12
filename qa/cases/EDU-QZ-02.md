@@ -60,7 +60,7 @@ questions and quiz, and resets the quiz to empty before the walk.
 
 ## Walk observations (shared app, worker qa-env-2)
 
-- Editor title: „Edytuj quiz”; breadcrumb „Panel Nauczyciela › Quizy › <nazwa> ›
+- Editor title: the quiz name; breadcrumb „Panel Nauczyciela › Quizy › <nazwa> ›
   Edytuj quiz” (the quiz name, never the raw UUID).
 - Empty quiz: „Brak pytań” / „Dodaj pytania do tego quizu”; footer
   „0 pytań · Suma punktów: 0”.
