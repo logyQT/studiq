@@ -57,7 +57,8 @@ const PUBLISH_DEADLINE = new Date(Date.now() + 7 * 86_400_000).toISOString();
  * Acceptance points walked on the shared app (:3010, worker qa-env-8) on 2026-10-29:
  * 1. S1 `GET /api/v1/assignments/<quiz>` → **404 NOT_FOUND** (body
  *    `{"success":false,"error":"NOT_FOUND"}`, no `data`); the assignment list is
- *    empty for S1 and `/app/assignments/<quiz>` shows „Nie znaleziono kartkówki”.
+ *    empty for S1, and `/app/assignments/<quiz>` renders the app's 404 surface
+ *    (a caller with no organization cannot reach the segment, #1932).
  * 2. S1 `GET /api/v1/quiz/<SC attempt>` → **404 NOT_FOUND** — the attempt does not
  *    leak.
  * 3. T1 `GET /api/v1/teacher/assignments/<quiz>/results` → **404 NOT_FOUND**; the
@@ -94,7 +95,7 @@ const ME_URL = '/api/v1/auth/me';
 
 /** UI copy (pl) of the two pages the case's screens live on. */
 const COPY = {
-  studentNotFound: 'Nie znaleziono kartkówki',
+  notFoundHeading: '404',
   resultsTitle: 'Wyniki',
 } as const;
 
@@ -642,8 +643,8 @@ test.describe('@case:SEC-09 @area:SEC @prio:P1 foreign quiz, attempt and results
 
     await page.goto(`/app/assignments/${assignment.id}`);
     await expect(
-      page.getByText(COPY.studentNotFound, { exact: true }),
-      'the foreign student sees the not-found state',
+      page.getByRole('heading', { name: COPY.notFoundHeading, exact: true }),
+      'the foreign student sees the not-found surface',
     ).toBeVisible();
     await expect(
       page.getByText(assignment.title, { exact: true }),
@@ -748,8 +749,8 @@ test.describe('@case:SEC-09 @area:SEC @prio:P1 foreign quiz, attempt and results
       'the classroom student’s page renders the quiz',
     ).toBeVisible();
     await expect(
-      page.getByText(COPY.studentNotFound, { exact: true }),
-      'the classroom student never sees the not-found state',
+      page.getByRole('heading', { name: COPY.notFoundHeading, exact: true }),
+      'the classroom student never sees the not-found surface',
     ).toHaveCount(0);
 
     expect(pageErrors, 'uncaught page errors during the walk').toEqual([]);
