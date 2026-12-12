@@ -46,9 +46,11 @@ own tenant and never the legacy account.
 - Prerequisite „Rozpoczęta sesja nauki”: the spec opens `/app/study` („Ucz się”) and starts the
   new-card session from there, exactly as a student would.
 - Shortcuts panel: the session renders a panel (keyboard icon at the bottom, toggled with
-  Alt+K) listing Space, 1–4 and z with their actions. The `shortcut_toast` string exists in the
-  message catalogs but is not rendered anywhere, so the case's „toast … lub panel skrótów”
-  branch is satisfied by the panel; no missing-toast defect is recorded.
+  Alt+K) listing Space, 1–4 and z with their actions. The bottom panel is desktop-only: a
+  coarse pointer (phone, tablet) hides the trigger, and the header shortcuts button still
+  opens the dialog. The `shortcut_toast` string exists in the message catalogs but is not
+  rendered anywhere, so the case's „toast … lub panel skrótów” branch is satisfied by the
+  panel; no missing-toast defect is recorded.
 - Rating labels: cards in the `learning` review state render the longer variants
   („Nie pamiętam (reset)”, „Trudne (zostań)”, „Dobrze (dalej)”, „Łatwe (zakończ)”), so the
   spec asserts the case's base labels as prefixes and the 1–4 mapping through the practice
