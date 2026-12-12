@@ -361,6 +361,7 @@
       "status_action": "Ostatni krok: przygotuj swoją <mark>przestrzeń</mark>.",
       "status_join": "Ostatni krok: dołącz do istniejącej <mark>przestrzeni</mark>.",
       "status_error": "Nie udało się wczytać.",
+      "status_refresh": "Odśwież sesję, aby przejść dalej.",
       "note_type": "Najpierw wybierasz rolę. Potem przygotowujesz przestrzeń.",
       "note_student": "Uczysz się. Przestrzeń jest osobista, a klasa jest opcjonalna.",
       "note_educator": "Uczysz. Prowadzisz swoją klasę.",
@@ -447,6 +448,13 @@
       "load_title": "Nie udało się wczytać Twoich przestrzeni.",
       "load_body": "Spróbuj ponownie za chwilę. Jeśli błąd wróci, wyloguj się i zaloguj jeszcze raz.",
       "try_again": "Spróbuj ponownie",
+      "sign_out": "Wyloguj się"
+    },
+    "refresh": {
+      "title": "Sesja jest starsza niż Twoje konto.",
+      "body": "Konto ma już przypisaną rolę, ale ta sesja jej nie zawiera. Odśwież sesję, aby przejść dalej.",
+      "action": "Odśwież sesję",
+      "error": "Nie udało się odświeżyć sesji. Spróbuj ponownie.",
       "sign_out": "Wyloguj się"
     }
   },

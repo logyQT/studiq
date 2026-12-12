@@ -13,6 +13,7 @@ import {
 function input(overrides: Partial<SetupStateInput> = {}): SetupStateInput {
   return {
     accountType: AccountType.STUDENT,
+    rowAccountType: null,
     orgsCount: 0,
     isPending: false,
     isFetching: false,
@@ -378,6 +379,14 @@ describe('resolveSetupProgress', () => {
   it('returns no count for an org-list error', () => {
     expect(resolveSetupProgress(resolveSetupState(input({ isError: true })))).toBeNull();
   });
+
+  it('returns no count for the session-refresh state', () => {
+    expect(
+      resolveSetupProgress(
+        resolveSetupState(input({ accountType: null, rowAccountType: AccountType.EDUCATOR })),
+      ),
+    ).toBeNull();
+  });
 });
 
 describe('the unknown claim (R3)', () => {
@@ -391,6 +400,81 @@ describe('the unknown claim (R3)', () => {
     expect(resolveSetupState(input({ accountType: null, isAuthPending: true }))).toMatchObject({
       step: 'loading',
     });
+  });
+});
+
+describe('the row and the claim (ADR-0016 §4.3)', () => {
+  it('asks for a refresh when the row is typed and the token carries no claim', () => {
+    expect(
+      resolveSetupState(input({ accountType: null, rowAccountType: AccountType.EDUCATOR })),
+    ).toMatchObject({ step: 'refresh' });
+  });
+
+  it('asks for a refresh when the row and the claim name different personas', () => {
+    expect(
+      resolveSetupState(
+        input({ accountType: AccountType.EDUCATOR, rowAccountType: AccountType.STUDENT }),
+      ),
+    ).toMatchObject({ step: 'refresh' });
+
+    expect(
+      resolveSetupState(
+        input({ accountType: AccountType.STUDENT, rowAccountType: AccountType.EDUCATOR }),
+      ),
+    ).toMatchObject({ step: 'refresh' });
+  });
+
+  it('does not let a typed row stand in for a missing claim', () => {
+    const state = resolveSetupState(
+      input({ accountType: null, rowAccountType: AccountType.EDUCATOR, orgsCount: 1 }),
+    );
+
+    expect(state.step).toBe('refresh');
+  });
+
+  it('advances on a typed claim when the row has no persona', () => {
+    expect(
+      resolveSetupState(input({ accountType: AccountType.EDUCATOR, rowAccountType: null })),
+    ).toMatchObject({ step: 'action', persona: AccountType.EDUCATOR });
+  });
+
+  it('waits for the row before it judges a mismatch', () => {
+    expect(
+      resolveSetupState(
+        input({ accountType: null, rowAccountType: AccountType.EDUCATOR, isRowPending: true }),
+      ),
+    ).toMatchObject({ step: 'loading' });
+  });
+
+  it('keeps every step of a claim that equals the row', () => {
+    expect(
+      resolveSetupState(
+        input({
+          accountType: AccountType.STUDENT,
+          rowAccountType: AccountType.STUDENT,
+          setupCompletedAt: '2026-12-07T10:00:00Z',
+        }),
+      ),
+    ).toMatchObject({ step: 'done', destination: '/app' });
+
+    expect(resolveSetupState(input({ accountType: null, rowAccountType: null }))).toMatchObject({
+      step: 'type',
+    });
+  });
+
+  it('does not flicker into refresh for the packet this tab just sent', () => {
+    // The row read has not landed yet, so it still reports no persona. The
+    // response persona the packet returned is the effective claim (criterion 7).
+    expect(
+      resolveSetupState(
+        input({
+          accountType: AccountType.EDUCATOR,
+          rowAccountType: null,
+          setupCompletedAt: '2026-12-12T10:00:00Z',
+          origin: 'returning',
+        }),
+      ),
+    ).toMatchObject({ step: 'done', destination: '/edu' });
   });
 });
 

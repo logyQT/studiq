@@ -328,6 +328,7 @@
       "status_action": "Last step: set up your <mark>space</mark>.",
       "status_join": "Last step: join an existing <mark>space</mark>.",
       "status_error": "We could not load.",
+      "status_refresh": "Refresh the session to continue.",
       "note_type": "First you choose a role. Then you set up your space.",
       "note_student": "You learn. The space is personal and a class is optional.",
       "note_educator": "You teach. You run your own class.",
@@ -414,6 +415,13 @@
       "load_title": "We could not load your spaces.",
       "load_body": "Try again in a moment. If the error returns, sign out and sign in again.",
       "try_again": "Try again",
+      "sign_out": "Sign out"
+    },
+    "refresh": {
+      "title": "Your session is older than your account.",
+      "body": "The account already has a role, but this session does not carry it. Refresh the session to continue.",
+      "action": "Refresh session",
+      "error": "We could not refresh the session. Try again.",
       "sign_out": "Sign out"
     }
   },

@@ -1,5 +1,6 @@
 'use client';
 
+import { AccountType, isAccountType } from '@studiq/authz';
 import type { Session, User } from '@supabase/supabase-js';
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -9,6 +10,13 @@ import { resetUserScopedCache } from '@/lib/query-cache';
 type AuthContextType = {
   user: User | null;
   session: Session | null;
+  /**
+   * The persona the verified access token carries. `null` means the token has
+   * none, which is not the same as the row: the row is fresh even when the
+   * cookie is stale, so only this value may gate the first-run shell
+   * (ADR-0016 §4.3).
+   */
+  claimedAccountType: AccountType | null;
   isLoading: boolean;
   refresh: () => Promise<void>;
 };
@@ -18,6 +26,7 @@ const AuthContext = createContext<AuthContextType | null>(null);
 export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
+  const [claimedAccountType, setClaimedAccountType] = useState<AccountType | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const queryClient = useQueryClient();
   // `undefined` = not resolved yet, so the first `/auth/me` on a normal page
@@ -27,7 +36,11 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const refresh = useCallback(async () => {
     try {
       setIsLoading(true);
-      const data = await apiGet<{ user: User | null; session: Session | null }>('/api/v1/auth/me');
+      const data = await apiGet<{
+        user: User | null;
+        session: Session | null;
+        claimedAccountType: unknown;
+      }>('/api/v1/auth/me');
 
       const nextUser = data.user;
 
@@ -35,6 +48,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       // before the next render, so consumers never read it under the new user.
       resetUserScopedCache(queryClient, userIdRef.current, nextUser?.id ?? null);
       userIdRef.current = nextUser?.id ?? null;
+
+      setClaimedAccountType(
+        isAccountType(data.claimedAccountType) ? data.claimedAccountType : null,
+      );
 
       if (nextUser) {
         setUser(nextUser);
@@ -48,6 +65,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       // the previous identity's cached rows would be the worse outcome.
       resetUserScopedCache(queryClient, userIdRef.current, null);
       userIdRef.current = null;
+      setClaimedAccountType(null);
       setUser(null);
       setSession(null);
     } finally {
@@ -60,7 +78,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   }, [refresh]);
 
   return (
-    <AuthContext.Provider value={{ user, session, isLoading, refresh }}>
+    <AuthContext.Provider value={{ user, session, claimedAccountType, isLoading, refresh }}>
       {children}
     </AuthContext.Provider>
   );
