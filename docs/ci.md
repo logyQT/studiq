@@ -276,8 +276,8 @@ assignments and the rest. The config reports nothing over the migrations on
 A changed migration that adds a function in an exposed schema — `public`,
 `graphql_public`, or no schema qualifier, because an unqualified name resolves
 through `search_path` to `public` — is an API endpoint, so it needs an actor
-marker on the line above the `create [or replace] function`, or on the statement
-line itself:
+marker on the comment line above the `create [or replace] function`, or on the
+statement line itself:
 
 ```sql
 -- public-rpc: actor=auth.uid()
@@ -286,8 +286,9 @@ line itself:
 ```
 
 A function in any other explicit schema needs none: put helpers in a non-exposed
-schema (`private`), which is the follow-up in #1947. The check reads only added
-lines, so history is not judged. It is a review aid, not a proof: a `create`
+schema (`private`), which is the follow-up in #1947. The check judges the added
+lines, and reads the line above a finding so an existing marker counts; history
+is not judged otherwise. It is a review aid, not a proof: a `create`
 whose keyword and name are not on the added line, a name assembled by `format()`,
 and a comment between `function` and the name evade it. The rule and its
 rationale are [ADR-0021](decisions/0021-function-actor-binding.md).

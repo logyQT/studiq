@@ -35,7 +35,8 @@ removes the privilege escalation, not only the route.
    target, then checks the caller's permission over the target's org or group.
    Prefer deriving the target from a resource id (assignment, attempt, group).
 3. **A new exposed function needs a marker.** Its migration carries, on the
-   line above the `create [or replace] function` (or on the statement line):
+   comment line above the `create [or replace] function` (or on the statement
+   line):
    - `-- public-rpc: actor=auth.uid()`, or
    - `-- public-rpc: target=<why the target is checked>`, or
    - `-- public-rpc: no-actor=<why no user is involved>`.
@@ -43,9 +44,11 @@ removes the privilege escalation, not only the route.
      absent: an unqualified name resolves through `search_path` to `public`. A
      function in any other explicit schema needs none. Put helpers in a
      non-exposed schema (`private`), which is the follow-up in #1947.
-     `scripts/check-db-functions.ts` enforces this over the added lines of the
-     branch's migrations, wired into `review:changed`, so a new public function
-     fails until its actor is stated.
+     `scripts/check-db-functions.ts` judges the added lines of the branch's
+     migrations, and reads the line above a finding so an existing marker counts,
+     wired into `review:changed`, so a new exposed function fails until its actor
+     is stated. Only a comment-only line above counts: a trailing comment on an
+     earlier statement does not carry over to the next one.
 4. **`SECURITY DEFINER` hygiene.** `set search_path = ''`, revoke `EXECUTE` from
    `PUBLIC` and `anon`, grant to `authenticated` and `service_role` only. A
    server-only function has no grant to `authenticated`.
@@ -60,13 +63,14 @@ the exposed surface. This ADR stops the privilege mistake in new code now.
 
 ## Consequences
 
-- A new public function without a marker fails `review:changed` with the
+- A new exposed function without a marker fails `review:changed` with the
   migration file, the line and the three marker forms. The author must state the
   actor, and the reviewer sees it.
 - A new definer function is still caught by the definer-set guard in
   `__tests__/integration/db-lint-definer-set.test.ts` (added by PR #1945).
-- Existing functions are not judged. Their migrations are history; a change that
-  replaces one of them does need a marker, because the replacement is added.
+- Existing functions are not judged. A change that replaces one is added, so it
+  needs a marker: the marker must be on the comment line above the statement, and
+  an unchanged marker already there counts.
 - The check is text-based. It cannot prove the body uses `auth.uid()`; it makes
   the question visible in the diff. A `create` whose keyword and name are not on
   the added line, a name assembled by `format()`, and a comment between

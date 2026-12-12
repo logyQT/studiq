@@ -1,8 +1,8 @@
 /**
  * The database function marker check decides whether a new `public` function is
  * a deliberate API endpoint. This file pins the marker grammar, the requirement
- * that the marker sits on the line above, and the rule that `private` functions
- * need none.
+ * that the marker sits on the statement line or the comment line above it, and
+ * the rule that `private` functions need none.
  *
  * The CLI is driven against a git fixture so the diff parser and the file
  * discovery are real, not mocked.
@@ -194,6 +194,21 @@ describe('unmarkedPublicFunctions', () => {
     ).toEqual([]);
   });
 
+  it('does not let a trailing marker on one statement cover the next statement', async () => {
+    const { unmarkedPublicFunctions } = await load();
+
+    const findings = unmarkedPublicFunctions(
+      lines(
+        'create function public.first() returns int language sql as $$ select 1 $$; -- public-rpc: actor=auth.uid()',
+        'create function public.second(p_user_id uuid) returns int language sql as $$ select 1 $$;',
+      ),
+    );
+
+    expect(findings.map((finding) => finding.text)).toEqual([
+      'create function public.second(p_user_id uuid) returns int language sql as $$ select 1 $$;',
+    ]);
+  });
+
   it('checks every function in a file, not only the first', async () => {
     const { unmarkedPublicFunctions } = await load();
 
@@ -291,6 +306,17 @@ describe('CLI', () => {
       '-- public-rpc: actor=auth.uid()\ncreate function public.y() returns int language sql as $$ select 1 $$;\n',
     );
     expect(runGate(repo)).toBe(0);
+  });
+
+  it('exits 1 for the second of two adjacent creates when only the first has a trailing marker', () => {
+    const { repo } = fixture();
+    const file = 'supabase/migrations/002_new.sql';
+    writeFileSync(
+      join(repo, file),
+      'create function public.first() returns int language sql as $$ select 1 $$; -- public-rpc: actor=auth.uid()\ncreate function public.second(p_user_id uuid) returns int language sql as $$ select 1 $$;\n',
+    );
+
+    expect(runGate(repo)).toBe(1);
   });
 
   it('exits 2 on an argument that is not --ref <value>', () => {

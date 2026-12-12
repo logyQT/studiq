@@ -9,12 +9,12 @@
  * `auth.uid()`, never from a parameter. A target id (a learner a teacher reads)
  * is allowed only after a permission check over that target.
  *
- * The check reads the added lines of the branch's migrations. A
- * `create [or replace] function` needs a marker on the line above when its
- * schema is `public`, `graphql_public`, or absent — an unqualified name resolves
- * through `search_path` to `public`. A double-quoted schema (`"public".x`,
- * `"public"."x"`) is read the same way, and the marker may sit on the statement
- * line instead:
+ * The check judges the added lines of the branch's migrations, and reads the
+ * line above a finding so an existing marker counts. A
+ * `create [or replace] function` needs a marker on its line or the comment line
+ * above when its schema is `public`, `graphql_public`, or absent — an unqualified
+ * name resolves through `search_path` to `public`. A double-quoted schema
+ * (`"public".x`, `"public"."x"`) is read the same way:
  *
  *   -- public-rpc: actor=auth.uid()
  *   -- public-rpc: target=<why the target is checked>
@@ -100,15 +100,18 @@ export function addedLines(ref: string, files: string[], cwd: string): AddedLine
   return added;
 }
 
-/** A marker on the statement's own line, or on the non-empty line above it. */
+/** A marker on the statement's own line, or on the comment line above it. */
 function hasMarker(lines: AddedLine[], index: number): boolean {
   const line = lines[index];
   if (line === undefined) return false;
   if (MARKER.test(line.text.trim())) return true;
   const previous = lines[index - 1];
   if (previous === undefined || previous.file !== line.file) return false;
-  if (previous.text.trim() === '') return false;
-  return MARKER.test(previous.text.trim());
+  const previousText = previous.text.trim();
+  // Only a comment-only line is the marker for the statement below. A trailing
+  // comment on the previous statement belongs to that statement.
+  if (!previousText.startsWith('--')) return false;
+  return MARKER.test(previousText);
 }
 
 /** A quoted identifier without its double quotes: `"public"` and `public` are one schema. */
@@ -150,13 +153,15 @@ export function checkPublicFunctionMarkers(files: string[], ref: string, cwd: st
   const contents = new Map<string, string[]>();
   return unmarkedPublicFunctions(added).filter((finding) => {
     // `added` holds additions only, so a marker on an unchanged line above the
-    // statement is invisible to the pure check. Read the file at the finding.
+    // statement is invisible to the pure check. Read the file at the finding,
+    // and accept that line only when it is a comment-only line.
     let fileLines = contents.get(finding.file);
     if (fileLines === undefined) {
       fileLines = readFileSync(join(cwd, finding.file), 'utf8').split('\n');
       contents.set(finding.file, fileLines);
     }
-    return !MARKER.test(fileLines[finding.line - 2]?.trim() ?? '');
+    const previousText = fileLines[finding.line - 2]?.trim() ?? '';
+    return !(previousText.startsWith('--') && MARKER.test(previousText));
   });
 }
 
@@ -200,7 +205,7 @@ function main(): number {
     }
     for (const finding of findings) {
       console.error(
-        `${finding.file}:${finding.line}: public function needs a marker on the line above`,
+        `${finding.file}:${finding.line}: exposed function needs a marker on its line or the line above`,
       );
       console.error(
         '  -- public-rpc: actor=auth.uid() | target=<why the target is checked> | no-actor=<why>',

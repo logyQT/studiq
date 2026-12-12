@@ -281,14 +281,16 @@ async function run(): Promise<void> {
     );
   }
 
-  // A new `public` function is an API endpoint; its migration must say who the
-  // actor is. The check reads added lines only, so it never judges history.
+  // A new exposed function is an API endpoint; its migration must say who the
+  // actor is. The check judges added lines, and reads the line above a finding.
   let markerFailed = false;
   if (targets.squawk.length > 0) {
     const findings = checkPublicFunctionMarkers(targets.squawk, ref, cwd);
     if (findings.length > 0) {
       markerFailed = true;
-      console.error('\ndb-functions: a public function needs a marker on the line above');
+      console.error(
+        '\ndb-functions: an exposed function needs a marker on its line or the line above',
+      );
       for (const finding of findings) {
         console.error(`  ${finding.file}:${finding.line}: ${finding.text}`);
       }
