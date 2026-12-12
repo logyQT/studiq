@@ -22,6 +22,11 @@ interface GateModule {
     lines: AddedLine[],
   ) => Array<{ file: string; line: number; text: string }>;
   addedLines: (ref: string, files: string[], cwd: string) => AddedLine[];
+  checkPublicFunctionMarkers: (
+    files: string[],
+    ref: string,
+    cwd: string,
+  ) => Array<{ file: string; line: number; text: string }>;
 }
 
 function load(): Promise<GateModule> {
@@ -134,6 +139,61 @@ describe('unmarkedPublicFunctions', () => {
     expect(unmarkedPublicFunctions(lines('CREATE OR REPLACE FUNCTION PUBLIC.x()'))).toHaveLength(1);
   });
 
+  it('flags an unqualified function, which resolves through search_path to public', async () => {
+    const { unmarkedPublicFunctions } = await load();
+
+    expect(
+      unmarkedPublicFunctions(
+        lines('create or replace function get_teacher_stats(p_user_id uuid)'),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('flags a public function written with a quoted schema or name', async () => {
+    const { unmarkedPublicFunctions } = await load();
+
+    for (const text of [
+      'create function "public".x()',
+      'create function public."x"()',
+      'create function "public"."x"()',
+    ]) {
+      expect(unmarkedPublicFunctions(lines(text))).toHaveLength(1);
+    }
+  });
+
+  it('flags a graphql_public function', async () => {
+    const { unmarkedPublicFunctions } = await load();
+
+    expect(unmarkedPublicFunctions(lines('create function graphql_public.x()'))).toHaveLength(1);
+  });
+
+  it('does not require a marker for any other explicit schema', async () => {
+    const { unmarkedPublicFunctions } = await load();
+
+    for (const text of [
+      'create function private.x()',
+      'create function auth.x()',
+      'create function storage.x()',
+      'create function extensions.x()',
+    ]) {
+      expect(unmarkedPublicFunctions(lines(text))).toEqual([]);
+    }
+  });
+
+  it('ignores a commented-out create', async () => {
+    const { unmarkedPublicFunctions } = await load();
+
+    expect(unmarkedPublicFunctions(lines('-- create function public.x()'))).toEqual([]);
+  });
+
+  it('accepts an unqualified function with a marker above it', async () => {
+    const { unmarkedPublicFunctions } = await load();
+
+    expect(
+      unmarkedPublicFunctions(lines('-- public-rpc: actor=auth.uid()', 'create function x()')),
+    ).toEqual([]);
+  });
+
   it('checks every function in a file, not only the first', async () => {
     const { unmarkedPublicFunctions } = await load();
 
@@ -184,9 +244,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-function runGate(repo: string): number | null {
+function runGate(repo: string, args: string[] = ['--ref', 'HEAD']): number | null {
   try {
-    execFileSync('bun', [MODULE, '--ref', 'HEAD'], {
+    execFileSync('bun', [MODULE, ...args], {
       cwd: repo,
       env: TEST_ENV,
       encoding: 'utf8',
@@ -197,6 +257,23 @@ function runGate(repo: string): number | null {
     return isRecord(error) && typeof error.status === 'number' ? error.status : null;
   }
 }
+
+describe('checkPublicFunctionMarkers', () => {
+  it('accepts a marker on an unchanged line above an added function', async () => {
+    const { repo, file } = fixture();
+    // The marker is history; only the statement is added, so the pure check
+    // never sees the marker in the diff.
+    writeFileSync(join(repo, file), '-- base\n-- public-rpc: actor=auth.uid()\n');
+    git(repo, 'add', file);
+    git(repo, 'commit', '-qm', 'marker');
+    writeFileSync(
+      join(repo, file),
+      '-- base\n-- public-rpc: actor=auth.uid()\ncreate function public.z() returns int language sql as $$ select 1 $$;\n',
+    );
+
+    expect((await load()).checkPublicFunctionMarkers([file], 'HEAD', repo)).toEqual([]);
+  });
+});
 
 describe('CLI', () => {
   it('exits 1 for an unmarked public function and 0 after the marker is added', () => {
@@ -214,5 +291,13 @@ describe('CLI', () => {
       '-- public-rpc: actor=auth.uid()\ncreate function public.y() returns int language sql as $$ select 1 $$;\n',
     );
     expect(runGate(repo)).toBe(0);
+  });
+
+  it('exits 2 on an argument that is not --ref <value>', () => {
+    const { repo } = fixture();
+
+    expect(runGate(repo, ['foo'])).toBe(2);
+    expect(runGate(repo, ['--bogus'])).toBe(2);
+    expect(runGate(repo, ['--ref'])).toBe(2);
   });
 });

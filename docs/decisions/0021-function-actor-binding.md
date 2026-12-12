@@ -6,9 +6,10 @@ Accepted (2026-12-12). Tooling + policy; no schema change.
 
 ## Context
 
-The `public` schema is the PostgREST surface. Any function there that
-`authenticated` can execute is reachable over `/rest/v1/rpc`, whether or not the
-app calls it. A `SECURITY DEFINER` function runs as its owner and bypasses RLS.
+`public` and `graphql_public` are the exposed schemas. Any function in one of
+them that `authenticated` can execute is reachable over `/rest/v1/rpc`, whether
+or not the app calls it. A `SECURITY DEFINER` function runs as its owner and
+bypasses RLS.
 If it trusts a caller-supplied actor id, the caller acts as anyone:
 
 ```sql
@@ -33,14 +34,18 @@ removes the privilege escalation, not only the route.
    learner, a manager reading a member: the function derives or accepts the
    target, then checks the caller's permission over the target's org or group.
    Prefer deriving the target from a resource id (assignment, attempt, group).
-3. **A new `public` function needs a marker.** Its migration carries, on the
-   line above the `create [or replace] function public.`:
+3. **A new exposed function needs a marker.** Its migration carries, on the
+   line above the `create [or replace] function` (or on the statement line):
    - `-- public-rpc: actor=auth.uid()`, or
    - `-- public-rpc: target=<why the target is checked>`, or
    - `-- public-rpc: no-actor=<why no user is involved>`.
-     A `private.` function needs none. `scripts/check-db-functions.ts` enforces
-     this over the added lines of the branch's migrations, wired into
-     `review:changed`, so a new public function fails until its actor is stated.
+     The marker is required when the schema is `public`, `graphql_public`, or
+     absent: an unqualified name resolves through `search_path` to `public`. A
+     function in any other explicit schema needs none. Put helpers in a
+     non-exposed schema (`private`), which is the follow-up in #1947.
+     `scripts/check-db-functions.ts` enforces this over the added lines of the
+     branch's migrations, wired into `review:changed`, so a new public function
+     fails until its actor is stated.
 4. **`SECURITY DEFINER` hygiene.** `set search_path = ''`, revoke `EXECUTE` from
    `PUBLIC` and `anon`, grant to `authenticated` and `service_role` only. A
    server-only function has no grant to `authenticated`.
@@ -59,11 +64,14 @@ the exposed surface. This ADR stops the privilege mistake in new code now.
   migration file, the line and the three marker forms. The author must state the
   actor, and the reviewer sees it.
 - A new definer function is still caught by the definer-set guard in
-  `__tests__/integration/db-lint-definer-set.test.ts`.
+  `__tests__/integration/db-lint-definer-set.test.ts` (added by PR #1945).
 - Existing functions are not judged. Their migrations are history; a change that
   replaces one of them does need a marker, because the replacement is added.
 - The check is text-based. It cannot prove the body uses `auth.uid()`; it makes
-  the question unskippable. The RLS and cross-tenant suites prove the behaviour.
+  the question visible in the diff. A `create` whose keyword and name are not on
+  the added line, a name assembled by `format()`, and a comment between
+  `function` and the name still evade it. The RLS and cross-tenant suites prove
+  the behaviour.
 
 ## Alternatives rejected
 

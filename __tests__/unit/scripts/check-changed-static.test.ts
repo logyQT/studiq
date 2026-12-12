@@ -248,6 +248,32 @@ describe('CLI', () => {
     expect(args).toContain('.github/workflows/verify.yml');
   });
 
+  it('reports a changed public function without an actor marker as db-functions', async () => {
+    const repo = repoWith({ 'supabase/migrations/001_base.sql': 'select 1;\n' });
+    write(
+      repo,
+      'supabase/migrations/002_new.sql',
+      'create function public.x() returns int language sql as $$ select 1 $$;\n',
+    );
+    const gate = await load();
+    stubTool(repo, 'squawk', gate);
+
+    const verdict = runGate(repo, ['--ref', 'origin/main'], { STUB_EXIT: '0' });
+
+    expect(verdict.status).toBe(1);
+    expect(verdict.stderr).toContain('db-functions');
+    expect(verdict.stderr).toContain('supabase/migrations/002_new.sql:1');
+
+    // The same file with the marker above the statement is clean.
+    write(
+      repo,
+      'supabase/migrations/002_new.sql',
+      '-- public-rpc: actor=auth.uid()\ncreate function public.x() returns int language sql as $$ select 1 $$;\n',
+    );
+
+    expect(runGate(repo, ['--ref', 'origin/main'], { STUB_EXIT: '0' }).status).toBe(0);
+  });
+
   it('exits 2 on an unknown argument instead of treating it as clean', () => {
     const repo = repoWith({ 'README.md': '# fixture\n' });
 

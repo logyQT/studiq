@@ -1,27 +1,38 @@
 #!/usr/bin/env bun
 /**
- * Database function marker check: a new `public` function is an API endpoint,
- * so its migration must say who the actor is.
+ * Database function marker check: a new function in an exposed schema is an API
+ * endpoint, so its migration must say who the actor is.
  *
- * The `public` schema is the PostgREST surface. Any function there that
- * `authenticated` can execute is reachable over `/rest/v1/rpc`, whether or not
- * the app calls it. The actor must come from `auth.uid()`, never from a
- * parameter. A target id (a learner a teacher reads) is allowed only after a
- * permission check over that target.
+ * `public` and `graphql_public` are the schemas PostgREST exposes. Any function
+ * in one of them that `authenticated` can execute is reachable over
+ * `/rest/v1/rpc`, whether or not the app calls it. The actor must come from
+ * `auth.uid()`, never from a parameter. A target id (a learner a teacher reads)
+ * is allowed only after a permission check over that target.
  *
  * The check reads the added lines of the branch's migrations. A
- * `create [or replace] function public.<name>` needs a marker on the line above:
+ * `create [or replace] function` needs a marker on the line above when its
+ * schema is `public`, `graphql_public`, or absent — an unqualified name resolves
+ * through `search_path` to `public`. A double-quoted schema (`"public".x`,
+ * `"public"."x"`) is read the same way, and the marker may sit on the statement
+ * line instead:
  *
  *   -- public-rpc: actor=auth.uid()
  *   -- public-rpc: target=<why the target is checked>
  *   -- public-rpc: no-actor=<why no user is involved>
  *
- * A `private.` function needs no marker: it is not exposed, and it is the
- * default for helpers. Existing migrations are not judged; this gate is for
- * what the branch adds.
+ *   create function public.x() ... -- public-rpc: actor=auth.uid()
+ *
+ * A function in any other explicit schema (`private`, `auth`, `storage`,
+ * `extensions`) needs no marker: it is not exposed. Put helpers in a non-exposed
+ * schema (`private`), which is the follow-up in #1947.
+ *
+ * The check is a review aid, not a proof. It reads text, so a `create` whose
+ * keyword and name are not on the added line, a name assembled by `format()`,
+ * and a comment between `function` and the name all evade it. Existing
+ * migrations are not judged; this gate is for what the branch adds.
  *
  * Usage: `check-db-functions.ts [--ref <git-ref>]` (default `origin/main`).
- * Exit: 0 clean, 1 an unmarked public function, 2 could not run.
+ * Exit: 0 clean, 1 an unmarked exposed function, 2 bad usage or could not run.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -41,7 +52,11 @@ export interface Finding {
   text: string;
 }
 
-const CREATE_PUBLIC = /\bcreate\s+(?:or\s+replace\s+)?function\s+public\./i;
+/** `public` and `graphql_public` are the schemas PostgREST exposes. */
+const EXPOSED_SCHEMAS = new Set(['public', 'graphql_public']);
+/** `create [or replace] function` and the (optionally quoted) name after it. */
+const CREATE_FUNCTION =
+  /\bcreate\s+(?:or\s+replace\s+)?function\s+("[^"]*"|[\w$]+)(?:\s*\.\s*("[^"]*"|[\w$]+))?/i;
 const MARKER = /--\s*public-rpc:\s*(?:actor=auth\.uid\(\)|target=\S.*|no-actor=\S.*)\s*$/i;
 
 class CheckError extends Error {}
@@ -96,12 +111,32 @@ function hasMarker(lines: AddedLine[], index: number): boolean {
   return MARKER.test(previous.text.trim());
 }
 
-/** The public functions this branch adds without an actor marker. */
+/** A quoted identifier without its double quotes: `"public"` and `public` are one schema. */
+function unquote(identifier: string): string {
+  return identifier.length >= 2 && identifier.startsWith('"') && identifier.endsWith('"')
+    ? identifier.slice(1, -1)
+    : identifier;
+}
+
+/** Whether the line creates a function in an exposed schema. */
+function createsExposedFunction(text: string): boolean {
+  const match = CREATE_FUNCTION.exec(text);
+  if (match === null) return false;
+  const schema = match[2] === undefined ? null : unquote(match[1] ?? '');
+  // An unqualified name resolves through `search_path` to `public`, so it is
+  // exposed until the name says otherwise.
+  return schema === null || EXPOSED_SCHEMAS.has(schema.toLowerCase());
+}
+
+/** The exposed functions this branch adds without an actor marker. */
 export function unmarkedPublicFunctions(lines: AddedLine[]): Finding[] {
   const findings: Finding[] = [];
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    if (line === undefined || !CREATE_PUBLIC.test(line.text)) continue;
+    // A commented-out statement creates nothing, so `-- create function public.x`
+    // is not a finding.
+    if (line === undefined || line.text.trim().startsWith('--')) continue;
+    if (!createsExposedFunction(line.text)) continue;
     if (hasMarker(lines, index)) continue;
     findings.push({ file: line.file, line: line.line, text: line.text.trim() });
   }
@@ -111,20 +146,35 @@ export function unmarkedPublicFunctions(lines: AddedLine[]): Finding[] {
 /** The check `review:changed` runs over the branch's migration files. */
 export function checkPublicFunctionMarkers(files: string[], ref: string, cwd: string): Finding[] {
   if (files.length === 0) return [];
-  return unmarkedPublicFunctions(addedLines(ref, files, cwd));
+  const added = addedLines(ref, files, cwd);
+  const contents = new Map<string, string[]>();
+  return unmarkedPublicFunctions(added).filter((finding) => {
+    // `added` holds additions only, so a marker on an unchanged line above the
+    // statement is invisible to the pure check. Read the file at the finding.
+    let fileLines = contents.get(finding.file);
+    if (fileLines === undefined) {
+      fileLines = readFileSync(join(cwd, finding.file), 'utf8').split('\n');
+      contents.set(finding.file, fileLines);
+    }
+    return !MARKER.test(fileLines[finding.line - 2]?.trim() ?? '');
+  });
 }
 
 function main(): number {
   const argv = process.argv.slice(2);
-  const refIndex = argv.indexOf('--ref');
-  const ref = refIndex === -1 ? 'origin/main' : argv[refIndex + 1];
-  if (argv.some((arg) => arg.startsWith('-') && arg !== '--ref' && arg !== ref)) {
-    console.error('db-functions: usage: check-db-functions.ts [--ref <git-ref>]');
-    return 2;
-  }
-  if (ref === undefined || ref.length === 0 || ref.startsWith('--')) {
-    console.error('db-functions: --ref needs a git ref');
-    return 2;
+  let ref = 'origin/main';
+  for (let index = 0; index < argv.length; index += 1) {
+    if (argv[index] !== '--ref') {
+      console.error(`db-functions: unknown argument: ${argv[index] ?? ''}`);
+      console.error('db-functions: usage: check-db-functions.ts [--ref <git-ref>]');
+      return 2;
+    }
+    ref = argv[index + 1] ?? '';
+    index += 1;
+    if (ref.length === 0 || ref.startsWith('--')) {
+      console.error('db-functions: --ref needs a git ref');
+      return 2;
+    }
   }
 
   try {

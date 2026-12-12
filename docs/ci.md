@@ -109,7 +109,8 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
 - `checks` — `format:check`, `lint`, `review:static --rules-only` (the ast-grep
   tautology rules and their tests), `env:check`, `env:scan`, `knip`,
   `typecheck:all`, `review:changed` (shellcheck, actionlint and squawk on the
-  branch's own changed files, see [Changed-file checks](#changed-file-checks)),
+  branch's own changed files, plus the actor-marker check for a new
+  exposed-schema function, see [Changed-file checks](#changed-file-checks)),
   then the duplication gate (PR: new clones vs the base branch; nightly:
   dashboard + trend report, see [Duplication](#duplication)).
 - `unit` / `integration` — gated on `scope.app`. `integration` starts the stack,
@@ -272,9 +273,11 @@ fail or mislead in any environment stay on: `ban-drop-database`,
 assignments and the rest. The config reports nothing over the migrations on
 `main`, so a red run is new code.
 
-A changed migration that adds a `public` function is an API endpoint, so it
-needs an actor marker on the line above the `create [or replace] function
-public.`:
+A changed migration that adds a function in an exposed schema — `public`,
+`graphql_public`, or no schema qualifier, because an unqualified name resolves
+through `search_path` to `public` — is an API endpoint, so it needs an actor
+marker on the line above the `create [or replace] function`, or on the statement
+line itself:
 
 ```sql
 -- public-rpc: actor=auth.uid()
@@ -282,8 +285,12 @@ public.`:
 -- public-rpc: no-actor=<why no user is involved>
 ```
 
-A `private.` function needs none. The check reads only added lines, so history is
-not judged. The rule and its rationale are [ADR-0021](decisions/0021-function-actor-binding.md).
+A function in any other explicit schema needs none: put helpers in a non-exposed
+schema (`private`), which is the follow-up in #1947. The check reads only added
+lines, so history is not judged. It is a review aid, not a proof: a `create`
+whose keyword and name are not on the added line, a name assembled by `format()`,
+and a comment between `function` and the name evade it. The rule and its
+rationale are [ADR-0021](decisions/0021-function-actor-binding.md).
 
 The tools are pinned with the release asset's SHA-256 in
 `scripts/check-changed-static.ts` and installed on first use into `.dev/tools`
