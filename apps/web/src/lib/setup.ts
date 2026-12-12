@@ -27,10 +27,18 @@ export type SetupPendingAction = 'create' | 'join';
 export type InviteTokenState = 'usable' | 'spent' | null;
 
 export interface SetupStateInput {
-  /** `app_metadata.account_type`; `null` or absent means the account is untyped. */
+  /**
+   * The persona the flow acts as: the verified token claim, the packet this tab
+   * just sent, or the card picked on the type step. `null` means untyped. The
+   * row is never this value (ADR-0016 §4.3).
+   */
   accountType: AccountType | null | undefined;
   /** `useAuth().isLoading` — `/auth/me` has no answer yet, so the claim is unknown. */
   isAuthPending?: boolean;
+  /** `profiles.account_type` — the row `/setup/state` reports; `null` is untyped. */
+  rowAccountType: AccountType | null;
+  /** `/setup/state` has no answer yet, so the row/claim comparison cannot run. */
+  isRowPending?: boolean;
   /** Memberships `/me/orgs` reported. Read only after the list settles. */
   orgsCount: number;
   /** React Query `isPending` — the `['orgs']` query has no answer yet. */
@@ -66,6 +74,7 @@ interface SetupStateMeta {
 export type SetupState =
   | (SetupStateMeta & { step: 'loading' })
   | (SetupStateMeta & { step: 'error'; reason: 'orgs' })
+  | (SetupStateMeta & { step: 'refresh' })
   | (SetupStateMeta & { step: 'type' })
   | (SetupStateMeta & {
       step: 'action';
@@ -148,6 +157,12 @@ function actionsFor(persona: AccountType): SetupAction[] {
  * A deliberate student skip counts as completion: slice 4 writes
  * `setup_completed_at` in the same finalize packet, so a repeat visit answers
  * `done` and the bar does not reappear (ADR-0016 §4.6).
+ *
+ * The row and the claim are compared before anything else once both answer. A
+ * typed row with a different claim — including no claim at all — is a session
+ * older than the account, so the resolver answers `refresh` and paints neither
+ * the type step nor an action (ADR-0016 §4.3). The row alone never decides a
+ * step: an untyped row with a typed claim is the claim's answer.
  */
 export function resolveSetupState(input: SetupStateInput): SetupState {
   const meta: SetupStateMeta = {
@@ -159,6 +174,19 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
   // that window shows a typed account the first-run cards and lets a click
   // outrank the real claim, so the shell waits instead.
   if (input.isAuthPending) return { ...meta, step: 'loading' };
+
+  // The row is the other half of the comparison below. A step painted before it
+  // answers would let a stale row decide, or flash the type cards at an account
+  // a packet just typed.
+  if (input.isRowPending) return { ...meta, step: 'loading' };
+
+  // The claim and the row disagree, so the session is older than the account:
+  // `/auth/me` reported the row fresh from the database while the token carries
+  // no claim (or another one). The shell advances only on the claim, so it shows
+  // the refresh state instead of a step the caller may not reach (ADR-0016 §4.3).
+  if (input.rowAccountType != null && input.accountType !== input.rowAccountType) {
+    return { ...meta, step: 'refresh' };
+  }
 
   if (input.accountType == null) {
     if (input.intent === 'join' && hasToken(input.token)) {
@@ -239,7 +267,7 @@ export function resolveSetupState(input: SetupStateInput): SetupState {
 export function resolveSetupProgress(state: SetupState): SetupProgress | null {
   if (state.origin !== 'first-run') return null;
   if (state.setupCompletedAt != null) return null;
-  if (state.step === 'loading' || state.step === 'error') return null;
+  if (state.step === 'loading' || state.step === 'error' || state.step === 'refresh') return null;
 
   const completed = state.step === 'type' ? 1 : state.step === 'action' ? 2 : SETUP_PROGRESS_TOTAL;
   return { completed, total: SETUP_PROGRESS_TOTAL };

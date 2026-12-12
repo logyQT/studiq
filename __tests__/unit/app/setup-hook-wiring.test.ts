@@ -31,4 +31,11 @@ describe('useSetupFlow wiring', () => {
     expect(source).toContain('shouldEmitSetupStarted({');
     expect(source).toContain('stateResolved: stateQuery.isSuccess');
   });
+
+  it('flags a failed session refresh, then clears the flag on the next attempt', () => {
+    const source = hookSource();
+
+    expect(source).toContain('setRefreshFailed(false);');
+    expect(source).toContain('setRefreshFailed(true);');
+  });
 });

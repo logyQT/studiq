@@ -5,7 +5,7 @@ import {
 } from '@studiq/server/lib/controller-response';
 import { wrapService } from '@studiq/server/lib/observability';
 import { withSessionRefresh } from '@studiq/server/lib/session-write';
-import { isFailure } from '@studiq/server/lib/service-result';
+import { isFailure, success } from '@studiq/server/lib/service-result';
 import { FinalizeSetupSchema, SetupEventSchema } from '@studiq/server/models/setup.model';
 import { type SetupService, setupService } from '@studiq/server/services/setup.service';
 
@@ -53,6 +53,17 @@ export class SetupController {
     await this.service.recordEvent(ctx.userId, parsed.data);
 
     return controllerResponse.success({ recorded: true });
+  }
+
+  /**
+   * `POST /api/v1/setup/session/refresh` — the shell's repair for a row/claim
+   * mismatch (ADR-0016 §4.3). The session-only guard proves the caller; the
+   * refresh mints a token that carries the persona the row already holds and
+   * writes the new cookie through the request client. Nothing is written to the
+   * profile, and a failed refresh is `503` so the client retries or signs out.
+   */
+  async refreshSession(): Promise<ControllerResponse> {
+    return withSessionRefresh(success(null), () => this.service.refreshSession());
   }
 }
 
