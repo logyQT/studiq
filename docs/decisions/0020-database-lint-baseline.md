@@ -33,8 +33,11 @@ Three properties decide the design:
 1. **Vendor the linter.** `supabase/lint/splinter.sql` is the upstream file at
    one commit, with the commit and license in its header. The script runs it in
    one transaction; the file is a `SET`, a `DO` block and the lint query, and the
-   last result set is the finding list. The hosted dashboard runs the same SQL,
-   so a local finding is the finding the dashboard would show.
+   last result set is the finding list. The hosted dashboard applies these same
+   rules, so against the same schema it reports the same findings. Parity is
+   limited to the enabled rules: a statistic rule and an object created outside
+   the migrations are the two cases the dashboard can report and this gate
+   cannot.
 2. **Use `cache_key` as the finding identity.** Splinter emits one row per policy,
    index, constraint or function with a stable key such as
    `auth_rls_init_plan_public_topics_own`; the key, not a line number, is what

@@ -298,6 +298,15 @@ the Postgres image does not ship splinter. The advisor's SQL is therefore
 vendored, pinned to one upstream commit, in `supabase/lint/splinter.sql`, with
 the commit and license in the header.
 
+Parity is by schema, not by server. The enabled rules read `pg_policies`,
+`pg_proc`, `pg_constraint`, `pg_index` and role grants, so a fresh database
+built from the same migrations reports the same findings the dashboard reports
+for that schema. Two things the dashboard can show and this gate cannot: a rule
+that reads statistics or project configuration (the six excluded rules below),
+and an object created on a hosted project outside the migrations. The vendored
+copy also moves only when it is re-vendored, so a newer hosted rule is not
+enforced until then.
+
 `supabase/lint/baseline.json` records the findings the schema already carries.
 A finding keyed by the linter's `cache_key` that the baseline lists passes. A
 finding the baseline does not list fails, and so does a listed finding whose

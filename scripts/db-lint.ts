@@ -7,8 +7,8 @@
  * (`auth_rls_initplan`, `multiple_permissive_policies`), missing indexes, RLS
  * that is disabled or has no policy, and a `SECURITY DEFINER` function that
  * `authenticated` can execute. Its SQL is vendored from `supabase/splinter` in
- * `supabase/lint/splinter.sql` at one commit, so a local run reports what the
- * dashboard reports.
+ * `supabase/lint/splinter.sql` at one commit: every rule below reads the
+ * schema, so it matches a project with the same schema, not its statistics.
  *
  * `supabase/lint/baseline.json` records the debt the schema already carries. A
  * listed `cache_key` passes; an unlisted one fails, and so does a listed
