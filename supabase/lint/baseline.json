@@ -1,0 +1,663 @@
+{
+  "schema": 1,
+  "splinter": "cc529aa9d3eeffd2e64576c7591e60b22abd205c",
+  "note": "Accepted linter findings. A key here passes the gate; a finding this file does not list fails it. Regenerate with `bun run db:lint:update -- --reason \"<why>\"` and review the diff.",
+  "entries": [
+    {
+      "key": "authenticated_security_definer_function_executable_public_get_teacher_activity_feed_p_user_id uuid, p_organization_id uuid, p_limit integer",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.get_teacher_activity_feed(p_user_id uuid, p_organization_id uuid, p_limit integer)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/get_teacher_activity_feed`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_get_teacher_group_performance_p_user_id uuid, p_organization_id uuid, p_days integer",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.get_teacher_group_performance(p_user_id uuid, p_organization_id uuid, p_days integer)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/get_teacher_group_performance`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_get_teacher_problematic_questions_p_user_id uuid, p_organization_id uuid, p_bank_id uuid, p_personal_only boolean",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.get_teacher_problematic_questions(p_user_id uuid, p_organization_id uuid, p_bank_id uuid, p_personal_only boolean)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/get_teacher_problematic_questions`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_get_teacher_stats_p_flashcard_ids uuid[], p_user_id uuid, p_deck_id uuid, p_organization_id uuid",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.get_teacher_stats(p_flashcard_ids uuid[], p_user_id uuid, p_deck_id uuid, p_organization_id uuid)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/get_teacher_stats`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_org_report_recipient_p_organization_id uuid",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.org_report_recipient(p_organization_id uuid)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/org_report_recipient`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_rls_caller_answered_question_p_question_id uuid",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.rls_caller_answered_question(p_question_id uuid)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/rls_caller_answered_question`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_rls_caller_can_assign_org_role_p_role_id uuid",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.rls_caller_can_assign_org_role(p_role_id uuid)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/rls_caller_can_assign_org_role`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_rls_caller_can_read_assignment_items_p_assignment_id uuid",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.rls_caller_can_read_assignment_items(p_assignment_id uuid)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/rls_caller_can_read_assignment_items`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_rls_caller_can_read_assignment_targets_p_assignment_id uuid",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.rls_caller_can_read_assignment_targets(p_assignment_id uuid)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/rls_caller_can_read_assignment_targets`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_rls_caller_covers_permission_p_organization_id uuid, p_permission text, p_scope text",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.rls_caller_covers_permission(p_organization_id uuid, p_permission text, p_scope text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/rls_caller_covers_permission`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_rls_caller_has_group_permission_p_group_id uuid, p_permission text",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.rls_caller_has_group_permission(p_group_id uuid, p_permission text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/rls_caller_has_group_permission`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_rls_caller_has_permission_p_organization_id uuid, p_permission text",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.rls_caller_has_permission(p_organization_id uuid, p_permission text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/rls_caller_has_permission`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_rls_caller_is_sealed_item_p_question_id uuid",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.rls_caller_is_sealed_item(p_question_id uuid)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/rls_caller_is_sealed_item`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_rls_caller_may_assign_org_role_p_role_id uuid",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.rls_caller_may_assign_org_role(p_role_id uuid)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/rls_caller_may_assign_org_role`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_rls_caller_may_set_role_permission_p_org_role_id uuid, p_permission_key text, p_scope text",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.rls_caller_may_set_role_permission(p_org_role_id uuid, p_permission_key text, p_scope text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/rls_caller_may_set_role_permission`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_rls_caller_org_ids_",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.rls_caller_org_ids()` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/rls_caller_org_ids`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_rls_caller_org_user_ids_",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.rls_caller_org_user_ids()` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/rls_caller_org_user_ids`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_rls_caller_staff_learner_ids_",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.rls_caller_staff_learner_ids()` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/rls_caller_staff_learner_ids`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "authenticated_security_definer_function_executable_public_set_account_type_self_p_type text, p_mode text",
+      "rule": "authenticated_security_definer_function_executable",
+      "level": "WARN",
+      "detail": "Function `public.set_account_type_self(p_type text, p_mode text)` can be executed by the `authenticated` role as a `SECURITY DEFINER` function via `/rest/v1/rpc/set_account_type_self`. Revoke `EXECUTE` or switch it to `SECURITY INVOKER` if that is not intentional.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_count_new_cards_e1e49fd9a5efea36494688cbc7f3aa6c",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.count_new_cards\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_get_accessible_flashcard_decks_6e294c8e3eec5d495235e1a18f4c184d",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.get_accessible_flashcard_decks\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_get_accessible_flashcards_24c37f6b0bdb5845b0d24cb01e64c402",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.get_accessible_flashcards\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_get_accessible_question_banks_d3a5961d5994e323ee7c7a30f5a67a50",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.get_accessible_question_banks\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_get_accessible_questions_0b53f1992b2084d9dcf7e621a6177a11",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.get_accessible_questions\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_get_accessible_topics_be9a6e5f8d4a8e455b223fe3c7f2ccec",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.get_accessible_topics\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_get_due_breakdown_d8f1c69d66913748a27f332a5f4e8186",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.get_due_breakdown\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_get_due_flashcards_b35c871a2b98a390b4f0df2793456b41",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.get_due_flashcards\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_get_practice_state_breakdown_b0f5c0e6dd44079b478c31a0ab729353",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.get_practice_state_breakdown\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_get_user_group_ids_d5562dde9c1dad39e297702feb4497a2",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.get_user_group_ids\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_handle_new_user_05a0a3e8be04359528f5275a60305cf1",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.handle_new_user\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_search_flashcards_9d5500937f8ef27a9a6fb73ab1c6ac20",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.search_flashcards\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_update_deck_updated_at_on_flashcard_change_8def629566982cd10f68c365f436c477",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.update_deck_updated_at_on_flashcard_change\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "function_search_path_mutable_public_update_updated_at_column_301a884953d37769916294bb60562e05",
+      "rule": "function_search_path_mutable",
+      "level": "WARN",
+      "detail": "Function \\`public.update_updated_at_column\\` has a role mutable search_path",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "multiple_permissive_policies_public_flashcard_practice_authenticated_SELECT",
+      "rule": "multiple_permissive_policies",
+      "level": "WARN",
+      "detail": "Table \\`public.flashcard_practice\\` has multiple permissive policies for role \\`authenticated\\` for action \\`SELECT\\`. Policies include \\`{\"Own activity write\",\"Own or same-org practice read\"}\\`",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "multiple_permissive_policies_public_question_topic_assignments_authenticated_SELECT",
+      "rule": "multiple_permissive_policies",
+      "level": "WARN",
+      "detail": "Table \\`public.question_topic_assignments\\` has multiple permissive policies for role \\`authenticated\\` for action \\`SELECT\\`. Policies include \\`{\"Answered question topic links\",\"Read question topic links\"}\\`",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "multiple_permissive_policies_public_user_daily_activity_authenticated_SELECT",
+      "rule": "multiple_permissive_policies",
+      "level": "WARN",
+      "detail": "Table \\`public.user_daily_activity\\` has multiple permissive policies for role \\`authenticated\\` for action \\`SELECT\\`. Policies include \\`{\"Own activity write\",\"Own or same-org daily activity read\"}\\`",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "rls_enabled_no_policy_public_ai_token_reservation_windows",
+      "rule": "rls_enabled_no_policy",
+      "level": "INFO",
+      "detail": "Table \\`public.ai_token_reservation_windows\\` has RLS enabled, but no policies exist",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "rls_enabled_no_policy_public_ai_token_reservations",
+      "rule": "rls_enabled_no_policy",
+      "level": "INFO",
+      "detail": "Table \\`public.ai_token_reservations\\` has RLS enabled, but no policies exist",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "rls_enabled_no_policy_public_ai_usage_windows",
+      "rule": "rls_enabled_no_policy",
+      "level": "INFO",
+      "detail": "Table \\`public.ai_usage_windows\\` has RLS enabled, but no policies exist",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "rls_enabled_no_policy_public_billing_customers",
+      "rule": "rls_enabled_no_policy",
+      "level": "INFO",
+      "detail": "Table \\`public.billing_customers\\` has RLS enabled, but no policies exist",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "rls_enabled_no_policy_public_plan_assignments",
+      "rule": "rls_enabled_no_policy",
+      "level": "INFO",
+      "detail": "Table \\`public.plan_assignments\\` has RLS enabled, but no policies exist",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "rls_enabled_no_policy_public_seat_pool_daily_activity",
+      "rule": "rls_enabled_no_policy",
+      "level": "INFO",
+      "detail": "Table \\`public.seat_pool_daily_activity\\` has RLS enabled, but no policies exist",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "rls_enabled_no_policy_public_setup_finalizations",
+      "rule": "rls_enabled_no_policy",
+      "level": "INFO",
+      "detail": "Table \\`public.setup_finalizations\\` has RLS enabled, but no policies exist",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "rls_enabled_no_policy_public_stripe_prices",
+      "rule": "rls_enabled_no_policy",
+      "level": "INFO",
+      "detail": "Table \\`public.stripe_prices\\` has RLS enabled, but no policies exist",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "rls_enabled_no_policy_public_stripe_webhook_events",
+      "rule": "rls_enabled_no_policy",
+      "level": "INFO",
+      "detail": "Table \\`public.stripe_webhook_events\\` has RLS enabled, but no policies exist",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_ai_token_reservations_ai_token_reservations_organization_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.ai_token_reservations\\` has a foreign key \\`ai_token_reservations_organization_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_assignment_answer_images_assignment_answer_images_question_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.assignment_answer_images\\` has a foreign key \\`assignment_answer_images_question_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_assignment_questions_assignment_questions_question_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.assignment_questions\\` has a foreign key \\`assignment_questions_question_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_billing_subscriptions_billing_subscriptions_customer_organization_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.billing_subscriptions\\` has a foreign key \\`billing_subscriptions_customer_organization_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_billing_subscriptions_billing_subscriptions_customer_user_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.billing_subscriptions\\` has a foreign key \\`billing_subscriptions_customer_user_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_billing_subscriptions_billing_subscriptions_purchaser_user_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.billing_subscriptions\\` has a foreign key \\`billing_subscriptions_purchaser_user_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_entitlement_catalog_entitlement_catalog_quota_limit_key_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.entitlement_catalog\\` has a foreign key \\`entitlement_catalog_quota_limit_key_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_flashcard_review_state_flashcard_review_state_flashcard_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.flashcard_review_state\\` has a foreign key \\`flashcard_review_state_flashcard_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_groups_groups_created_by_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.groups\\` has a foreign key \\`groups_created_by_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_invitations_invitations_inviter_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.invitations\\` has a foreign key \\`invitations_inviter_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_invitations_invitations_organization_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.invitations\\` has a foreign key \\`invitations_organization_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_invitations_invitations_target_org_role_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.invitations\\` has a foreign key \\`invitations_target_org_role_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_notifications_notifications_organization_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.notifications\\` has a foreign key \\`notifications_organization_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_org_members_org_members_org_role_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.org_members\\` has a foreign key \\`org_members_org_role_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_org_role_permissions_org_role_permissions_permission_key_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.org_role_permissions\\` has a foreign key \\`org_role_permissions_permission_key_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_org_seat_assignments_org_seat_assignments_pool_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.org_seat_assignments\\` has a foreign key \\`org_seat_assignments_pool_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_org_seat_assignments_org_seat_assignments_user_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.org_seat_assignments\\` has a foreign key \\`org_seat_assignments_user_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_org_seat_pools_org_seat_pools_plan_key_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.org_seat_pools\\` has a foreign key \\`org_seat_pools_plan_key_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_organizations_organizations_plan_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.organizations\\` has a foreign key \\`organizations_plan_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_plan_assignments_plan_assignments_organization_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.plan_assignments\\` has a foreign key \\`plan_assignments_organization_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_plan_entitlements_plan_entitlements_entitlement_key_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.plan_entitlements\\` has a foreign key \\`plan_entitlements_entitlement_key_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_plan_entitlements_plan_entitlements_entitlement_key_flag_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.plan_entitlements\\` has a foreign key \\`plan_entitlements_entitlement_key_flag_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_plan_limits_plan_limits_limit_key_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.plan_limits\\` has a foreign key \\`plan_limits_limit_key_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_profiles_profiles_personal_plan_key_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.profiles\\` has a foreign key \\`profiles_personal_plan_key_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_question_report_messages_question_report_messages_sender_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.question_report_messages\\` has a foreign key \\`question_report_messages_sender_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_question_reports_question_reports_organization_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.question_reports\\` has a foreign key \\`question_reports_organization_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_question_reports_question_reports_resolved_by_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.question_reports\\` has a foreign key \\`question_reports_resolved_by_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_quiz_attempt_questions_quiz_attempt_questions_question_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.quiz_attempt_questions\\` has a foreign key \\`quiz_attempt_questions_question_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_quiz_questions_quiz_questions_question_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.quiz_questions\\` has a foreign key \\`quiz_questions_question_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_quizzes_quizzes_created_by_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.quizzes\\` has a foreign key \\`quizzes_created_by_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_setup_finalizations_setup_finalizations_organization_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.setup_finalizations\\` has a foreign key \\`setup_finalizations_organization_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_suspended_cards_suspended_cards_flashcard_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.suspended_cards\\` has a foreign key \\`suspended_cards_flashcard_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_suspended_decks_suspended_decks_deck_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.suspended_decks\\` has a foreign key \\`suspended_decks_deck_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_teacher_assignments_teacher_assignments_created_by_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.teacher_assignments\\` has a foreign key \\`teacher_assignments_created_by_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_teacher_assignments_teacher_assignments_quiz_id_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.teacher_assignments\\` has a foreign key \\`teacher_assignments_quiz_id_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_user_feature_overrides_user_feature_overrides_created_by_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.user_feature_overrides\\` has a foreign key \\`user_feature_overrides_created_by_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    },
+    {
+      "key": "unindexed_foreign_keys_public_user_feature_overrides_user_feature_overrides_feature_key_fkey",
+      "rule": "unindexed_foreign_keys",
+      "level": "INFO",
+      "detail": "Table \\`public.user_feature_overrides\\` has a foreign key \\`user_feature_overrides_feature_key_fkey\\` without a covering index. This can lead to suboptimal query performance.",
+      "reason": "Pre-existing at adoption (2026-12-12): the schema already carried this finding when the gate landed.",
+      "since": "2026-12-12"
+    }
+  ]
+}

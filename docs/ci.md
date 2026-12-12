@@ -112,7 +112,9 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
   branch's own changed files, see [Changed-file checks](#changed-file-checks)),
   then the duplication gate (PR: new clones vs the base branch; nightly:
   dashboard + trend report, see [Duplication](#duplication)).
-- `unit` / `integration` — gated on `scope.app`.
+- `unit` / `integration` — gated on `scope.app`. `integration` starts the stack,
+  runs the [database lint](#database-lint) against the migrated schema, then runs
+  the suites.
 - `mutation` — the mutation gate on pull requests that touch
   `packages/server/src/**` or `apps/web/src/lib/**`. Not a required context; see
   [Mutation gate](#mutation-gate).
@@ -280,6 +282,54 @@ bun run review:changed -- --ref HEAD # uncommitted work
 ```
 
 Exit `0` clean, `1` findings, `2` bad usage or a tool that could not run.
+
+## Database lint
+
+The Supabase database linter reports the shapes that made an RLS query slow:
+`auth_rls_initplan` (a policy calls `auth.uid()` per row) and
+`multiple_permissive_policies` (two policies run for one table, role and
+action). It also reports missing indexes, a public table without RLS, a
+`SECURITY DEFINER` function that `authenticated` can execute and a function
+whose `search_path` is mutable.
+
+The hosted dashboard runs this linter from `supabase/splinter`. The local CLI
+does not: `supabase db lint` runs `plpgsql_check` over function bodies only, and
+the Postgres image does not ship splinter. The advisor's SQL is therefore
+vendored, pinned to one upstream commit, in `supabase/lint/splinter.sql`, with
+the commit and license in the header.
+
+`supabase/lint/baseline.json` records the findings the schema already carries.
+A finding keyed by the linter's `cache_key` that the baseline lists passes. A
+finding the baseline does not list fails, and so does a listed finding whose
+`detail` moved — a table that gains a third permissive policy keeps its key and
+changes its detail. A baseline entry with no current finding is stale: it
+reports and costs nothing, because the object it named is gone.
+
+The gate runs six deterministic rules fewer than the linter. `unused_index`,
+`table_bloat`, `extension_versions_outdated`, `sensitive_columns_exposed`,
+`public_bucket_allows_listing` and `autovacuum_disabled` read a counter, a
+catalogue, a bucket or a column-name pattern instead of the schema, so on a
+freshly migrated database they describe the machine, not the migration. Each
+exclusion and its reason is in `EXCLUDED_RULES` in `scripts/db-lint.ts`.
+
+```bash
+bun run db:lint                          # gate against this checkout's stack
+bun run db:lint -- --json                # machine output
+bun run db:lint:update -- --reason "…"   # record accepted debt
+```
+
+`--update` refuses a new entry without `--reason`, so every suppression is a
+justified line in the PR diff. A re-vendored linter refuses the old baseline
+until it is regenerated in the same change. `--db <url>` reads another database;
+a host that is not loopback also needs `--allow-remote`.
+
+The `integration` job runs `bun run db:lint` after the stack starts and before
+the suites, which inject triggers of their own. A docs-, QA- or admin-only PR
+skips the job and cannot change the schema. Decision record:
+[ADR-0020](decisions/0020-database-lint-baseline.md).
+
+Exit `0` clean, `1` new or changed findings, `2` could not run (bad usage, no
+database, a failed query, a missing or stale baseline).
 
 ## Mutation gate
 

@@ -85,6 +85,11 @@ const EXCLUDED_PATHS = [
   /^skills-lock\.json$/,
   /^packages\/server\/src\/types\/database\.ts$/,
   /^\.agents\/skills\//,
+  // The Supabase advisor's SQL, copied from one upstream commit, and the
+  // baseline it is compared against. Both are generated data: a reviewer reads
+  // the baseline's reason per entry, not the linter's own 2,300 lines.
+  /^supabase\/lint\/splinter\.sql$/,
+  /^supabase\/lint\/baseline\.json$/,
 ];
 
 class OptionError extends Error {}
