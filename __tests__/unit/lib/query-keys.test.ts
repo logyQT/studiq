@@ -210,6 +210,13 @@ describe('deck detail scope key (#1864)', () => {
     ]);
   });
 
+  it('treats only a null scope as personal, never an empty one', () => {
+    expect(flashcardKeys.decks.detail(deckId, '')).not.toEqual(
+      flashcardKeys.decks.detail(deckId, null),
+    );
+    expect(flashcardKeys.decks.detail(deckId, '')[3]).toBe('');
+  });
+
   it('stays under the deck prefix, so one invalidation reaches every scope', () => {
     const client = new QueryClient();
     const keys = ['org-a', null].map((org) => flashcardKeys.decks.detail(deckId, org));
