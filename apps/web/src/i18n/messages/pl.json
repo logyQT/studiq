@@ -2110,7 +2110,7 @@
     "tab_study": "Nauka",
     "tab_cram_deck": "Wkuwanie",
     "mode_endless": "Bez limitu",
-    "mode_endless_desc": "Kontynuuj aż wszystkie fiszki zostaną przejrane",
+    "mode_endless_desc": "Kontynuuj aż wszystkie fiszki zostaną przejrzane",
     "mode_limited": "Limitowany",
     "mode_limited_desc": "Przeglądaj aż osiągniesz docelową liczbę poprawnych",
     "target_count_label": "Cel: {count} poprawnych",
@@ -2995,7 +2995,7 @@
     "step2_title": "Wprowadzasz kod",
     "step2_desc": "Wpisz kod tutaj, aby natychmiast dołączyć do sesji.",
     "step3_title": "Odpowiadasz na żywo",
-    "step3_desc": "Odpowiadaj na pytania na bieżąco i widź wyniki natychmiast.",
+    "step3_desc": "Odpowiadaj na pytania na bieżąco i widzisz wyniki natychmiast.",
     "how_it_works": "Jak to działa?",
     "faq_title": "Jak dołączyć do sesji na żywo",
     "faq_subtitle": "Wykonaj trzy proste kroki, aby uczestniczyć w sesji nauki na żywo ze swoją klasą."
