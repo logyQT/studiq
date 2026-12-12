@@ -7,7 +7,9 @@ import { resetInviteeState } from '#test/qa/fixtures/invitees';
 import { expect, loadTenant, loginAs, test } from '#test/qa/fixtures/tenant';
 
 /**
- * ONB-06 — student joins a class with an invite code (/app/join).
+ * ONB-06 — student joins a class with an invite code. The standalone switcher
+ * opens `/setup?intent=join` (slice 7); the direct `/app/join` route stays and
+ * the invalid/expired-code path still reads it until slice 8 deletes it.
  *
  * Prerequisite (reconciled with the tenant seeder): a student with **no
  * organization** — the manual seed's „Student3” — and a fresh `member`
@@ -74,10 +76,12 @@ function caseEmails(): Set<string> {
 /** Polish copy quoted by the case; the default suite locale. */
 const COPY = {
   joinTitle: 'Dołącz do klasy',
-  joinDescription: 'Wpisz kod zaproszenia lub wklej link zaproszenia, aby dołączyć do klasy',
   fieldLabel: 'Kod zaproszenia',
+  setupFieldLabel: 'Kod lub link zaproszenia',
+  setupNext: 'Dalej',
   submit: 'Dołącz',
-  success: 'Dołączyłeś do klasy!',
+  doneTitle: 'Gotowe. Miłej pracy.',
+  doneButton: 'Przejdź do nauki',
   invalid: 'Nieprawidłowy lub wygasły kod zaproszenia',
   standalone: 'StudiQ',
   noOrg: 'Nie należysz do żadnej organizacji',
@@ -255,11 +259,15 @@ test.describe('@case:ONB-06 @area:ONB @prio:P2 student joins a class by code', (
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
 
-    /** Every accept call the page makes, so "an empty field sends nothing" is provable. */
-    const acceptCalls: string[] = [];
+    /**
+     * Every setup packet the page sends, so "an empty field sends nothing" is
+     * provable. A join from the setup shell is one `/setup/finalize` request,
+     * not the old page's `/organization/invites/accept`.
+     */
+    const joinCalls: string[] = [];
     page.on('request', (request) => {
-      if (request.method() === 'POST' && request.url().includes(ACCEPT_PATH)) {
-        acceptCalls.push(request.postData() ?? '');
+      if (request.method() === 'POST' && request.url().includes('/api/v1/setup/finalize')) {
+        joinCalls.push(request.postData() ?? '');
       }
     });
 
@@ -275,42 +283,45 @@ test.describe('@case:ONB-06 @area:ONB @prio:P2 student joins a class by code', (
     await orgSwitcher(page).click();
     await expect(page.getByRole('menu')).toContainText(COPY.noOrg);
     await page.getByRole('menuitem', { name: COPY.joinTitle }).click();
-    await expect(page).toHaveURL(/\/app\/join$/);
+    await expect(page).toHaveURL(/\/setup\?intent=join$/);
 
-    await expect(page.locator('main [data-slot="card-title"]')).toHaveText(COPY.joinTitle);
-    await expect(page.locator('main [data-slot="card-description"]')).toHaveText(
-      COPY.joinDescription,
-    );
+    // The join action is preselected; its primary button opens the code form.
+    await page.getByRole('button', { name: COPY.setupNext, exact: true }).click();
 
-    const field = page.getByLabel(COPY.fieldLabel);
+    const field = page.getByLabel(COPY.setupFieldLabel);
     await expect(field).toHaveValue('');
     const submit = page.getByRole('button', { name: COPY.submit, exact: true });
-    await expect(submit).toBeDisabled();
 
-    // "Puste pole – przycisk nie wysyła żądania": neither the disabled button nor
-    // the Enter key may reach the API. Both attempts are proven below by the fact
-    // that the only accept call in this test is the valid one.
+    // "Puste pole – przycisk nie wysyła żądania": an empty field must stay local
+    // for both the click and the Enter key. The attempts are proven by the fact
+    // that the only setup packet in this test is the valid one.
     await submit.click({ force: true });
     await field.focus();
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/\/app\/join$/);
+    await expect(page).toHaveURL(/\/setup\?intent=join$/);
+    expect(joinCalls, 'an empty field sends nothing').toEqual([]);
 
     // 2. Paste the code from MGR-INV-01 and join.
     await field.fill(invite.token);
     await expect(submit).toBeEnabled();
     await submit.click();
 
-    await expect(notifications(page)).toContainText(COPY.success);
-    // The field is cleared for the next code, without a hard reload (#316).
-    await expect(field).toHaveValue('');
+    // The accept lands on Done; its action opens the student shell.
+    await expect(page.getByRole('heading', { name: COPY.doneTitle })).toBeVisible();
+    await page.getByRole('button', { name: COPY.doneButton, exact: true }).click();
+    await expect(page).toHaveURL(/\/app$/);
 
-    // The switcher immediately shows the joined class, no manual refresh needed.
+    // The switcher immediately shows the joined class, no manual refresh needed:
+    // the accept invalidated the org cache before the shell moved on.
     await expect(orgSwitcher(page)).toContainText(ORG.name);
 
-    expect(acceptCalls, 'only the valid submit reached the accept endpoint').toHaveLength(1);
-    const [acceptBody] = acceptCalls;
-    if (!acceptBody) throw new Error(`${CASE} the accept request body`);
-    expect(JSON.parse(acceptBody)).toEqual({ token: invite.token });
+    expect(joinCalls, 'only the valid submit reached the setup packet').toHaveLength(1);
+    const [joinBody] = joinCalls;
+    if (!joinBody) throw new Error(`${CASE} the setup packet body`);
+    expect(JSON.parse(joinBody)).toMatchObject({
+      action: 'join',
+      join: { token: invite.token },
+    });
 
     // The membership is real: one org, member role, active.
     const orgs = await currentOrgs(page);
@@ -324,7 +335,7 @@ test.describe('@case:ONB-06 @area:ONB @prio:P2 student joins a class by code', (
 
     // Refreshing keeps the class in the switcher.
     await page.reload();
-    await expect(page).toHaveURL(/\/app\/join$/);
+    await expect(page).toHaveURL(/\/app$/);
     await expect(orgSwitcher(page)).toContainText(ORG.name);
     await orgSwitcher(page).click();
     await expect(page.getByRole('menu')).toContainText(COPY.orgsLabel);

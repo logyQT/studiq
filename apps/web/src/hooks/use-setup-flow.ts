@@ -353,7 +353,9 @@ export function useSetupFlow() {
         setResponseDestination(response.destination);
         setChosenPersona(effectivePersona);
         setFormOpen(false);
-        if (clearsInviteHandoff({ action, intent, token })) {
+        // The accepted token can come from the URL handoff or from the form a
+        // bare `?intent=join` visit opens; both spend the intent, so both clear it.
+        if (clearsInviteHandoff({ action, intent, token: payload.token ?? token })) {
           setHandoff({ intent: null, token: null });
           // The token this packet just spent must not answer `usable` to a later
           // visit in this session, e.g. Back from Done.
