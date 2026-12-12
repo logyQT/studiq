@@ -2,16 +2,15 @@
 
 import { motion } from 'motion/react';
 import { useTranslations } from 'next-intl';
+import { SUGGESTION_KEYS, type SuggestionKey } from '@/lib/ai-chat-suggestion';
 
 interface AiChatGreetingProps {
   userName?: string;
-  onSuggestion: (text: string) => void;
+  onSuggestion: (key: SuggestionKey) => void;
 }
 
 export function AiChatGreeting({ userName, onSuggestion }: AiChatGreetingProps) {
   const t = useTranslations('AiChatPage');
-
-  const suggestions = [t('suggestion_1'), t('suggestion_2'), t('suggestion_3'), t('suggestion_4')];
 
   return (
     <motion.div
@@ -30,14 +29,14 @@ export function AiChatGreeting({ userName, onSuggestion }: AiChatGreetingProps) 
       <p className="mb-8 text-lg text-muted-foreground">{t('greeting_suffix')}</p>
 
       <div className="flex flex-wrap justify-center gap-2">
-        {suggestions.map((suggestion) => (
+        {SUGGESTION_KEYS.map((key) => (
           <button
-            key={suggestion}
+            key={key}
             type="button"
-            onClick={() => onSuggestion(suggestion)}
+            onClick={() => onSuggestion(key)}
             className="rounded-full border border-border/60 bg-muted/30 px-4 py-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
-            {suggestion}
+            {t(key)}
           </button>
         ))}
       </div>

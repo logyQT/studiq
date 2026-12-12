@@ -175,6 +175,23 @@ nothing (`/quiz` alone). A forced tool is named as a string and must be one of t
 (`isChatTool`). `/summary` summarises the text after it, or the conversation when there is none; the greeting
 chips "Summarize notes" and "Explain a concept" send `/summary` and `/explain` for real.
 
+### The greeting chips (#1214)
+
+Two chips send a command, so the model writes its own turn. The other two — "Help me study..." and
+"Create flashcards" — answer locally with a question ("What topic should the flashcards be about?").
+That local exchange stays in the request as history, and this is the decision:
+
+- The chip label is not an instruction. "Create flashcards" says nothing about what to do with the
+  next message, and the composer sends the bare answer ("biologia").
+- The local question is the only thing that gives that answer a task. Without it the model guesses,
+  or asks again and the user pays a second turn.
+- The other option — keep the exchange in the UI and send the model only the user's messages — is
+  worse for that reason: it removes the turn the answer depends on.
+
+The cost is a few tens of tokens per conversation and no model call for the local turn. The chip
+table lives in `lib/ai-chat-suggestion.ts`; the guard is `__tests__/unit/lib/ai-chat-suggestion.test.ts`
+and the "greeting chip turn as history" case of `__tests__/integration/ai-chat-command.test.ts`.
+
 **Not the global search shortcut.** A bare `/` outside a text field opens the global search. Inside
 the composer (a text field) the shortcuts do not fire, so `/` starts the command menu there.
 
