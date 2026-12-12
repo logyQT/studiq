@@ -290,6 +290,7 @@ export default function SessionClient(props: SessionClientProps) {
   const [sessionComplete, setSessionComplete] = useState(false);
   const [allCaughtUp, setAllCaughtUp] = useState(false);
   const [exiting, setExiting] = useState(false);
+  const [finalising, setFinalising] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [summaryData, setSummaryData] = useState<{
     cardsStudied: number;
@@ -545,8 +546,11 @@ export default function SessionClient(props: SessionClientProps) {
     if (!sessionComplete && !allCaughtUp) return;
     if (hasFinalisedRef.current) return;
     hasFinalisedRef.current = true;
+    // The summary appears only after the flush resolves. Until then the session
+    // must not accept an exit that would navigate away from it (#1914).
+    setFinalising(true);
     dropUndo();
-    void finalise();
+    void finalise().finally(() => setFinalising(false));
   }, [sessionComplete, allCaughtUp, finalise, dropUndo]);
 
   /**
@@ -1075,7 +1079,7 @@ export default function SessionClient(props: SessionClientProps) {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={exiting}
+                disabled={exiting || finalising}
                 onClick={() => void exitSession()}
               >
                 <ArrowLeft data-icon="inline-start" /> {t('exit_session')}

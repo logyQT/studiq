@@ -147,6 +147,16 @@ const exitHandler = sessionClient.slice(
   sessionClient.indexOf('const exitSession = useCallback'),
   sessionClient.indexOf('}, [exiting', sessionClient.indexOf('const exitSession = useCallback')),
 );
+/** The Exit Session control: the `<Button` that carries its label. */
+const exitButton = sessionClient.slice(
+  sessionClient.lastIndexOf('<Button', sessionClient.indexOf("t('exit_session')")),
+  sessionClient.indexOf("t('exit_session')"),
+);
+/** The completion-triggered finalise: its early return to its dependency list. */
+const completionEffect = sessionClient.slice(
+  sessionClient.indexOf('if (!sessionComplete && !allCaughtUp) return;'),
+  sessionClient.indexOf('}, [sessionComplete, allCaughtUp, finalise, dropUndo])'),
+);
 
 describe('the session client (source contract)', () => {
   it('ends Exit Session through the shared finalise instead of leaving the page', () => {
@@ -159,7 +169,17 @@ describe('the session client (source contract)', () => {
 
   it('runs that one finalise body for a finished queue too', () => {
     expect(sessionClient.match(/finaliseSession\(/g)).toHaveLength(1);
-    expect(sessionClient).toContain('void finalise();');
+    expect(completionEffect).toContain('void finalise()');
+  });
+
+  // #1914: the completion path marks the session finalised before its flush
+  // resolves, and the summary renders only after that. An enabled Exit Session
+  // in between navigated away from the summary the student earned.
+  it('keeps Exit Session inert while the completion finalise runs', () => {
+    expect(exitButton).toContain('onClick={() => void exitSession()}');
+    expect(exitButton).toContain('disabled={exiting || finalising}');
+    expect(completionEffect).toContain('setFinalising(true);');
+    expect(completionEffect).toContain('void finalise().finally(() => setFinalising(false));');
   });
 });
 
