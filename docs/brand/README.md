@@ -17,30 +17,40 @@ renders flat: no raster noise on an edge and none inside a fill. The ring is a
 
 ## Files
 
-| File                                  | Field   | Fill of the square | Use                     |
-| ------------------------------------- | ------- | ------------------ | ----------------------- |
-| `apps/web/src/app/favicon.ico`        | none    | 100 %              | Legacy tab icon         |
-| `apps/web/src/app/icon.png`           | none    | 100 %              | Browser tab, bookmarks  |
-| `apps/web/public/icon-192.png`        | none    | 100 %              | `manifest.ts`, `any`    |
-| `apps/web/public/icon-512.png`        | none    | 100 %              | `manifest.ts`, JSON-LD  |
-| `apps/web/src/app/apple-icon.png`     | `paper` | 90 %               | iOS home screen         |
-| `apps/web/public/icon-maskable-*.png` | `paper` | 60 %               | `manifest.ts`, maskable |
-| `apps/admin/src/app/icon.png`         | none    | 100 %              | Admin panel tab         |
+| File                                  | Field   | Fill of the square | Use                             |
+| ------------------------------------- | ------- | ------------------ | ------------------------------- |
+| `apps/web/public/icon.svg`            | none    | 100 %              | Browser tab, follows the scheme |
+| `apps/web/src/app/favicon.ico`        | none    | 100 %              | Legacy tab fallback             |
+| `apps/web/src/app/apple-icon.png`     | `paper` | 90 %               | iOS home screen                 |
+| `apps/web/public/icon-192.png`        | `paper` | 90 %               | `manifest.ts`, `any`            |
+| `apps/web/public/icon-512.png`        | `paper` | 90 %               | `manifest.ts`, JSON-LD          |
+| `apps/web/public/icon-maskable-*.png` | `paper` | 60 %               | `manifest.ts`, maskable         |
+| `apps/admin/src/app/icon.png`         | `paper` | 90 %               | Admin panel tab                 |
 
-The browser and Apple icons use the `app/` file conventions, so Next.js writes
-the `<link>` tags. The manifest icons stay in `public/` because the manifest needs
-a stable path and `app/` icons are content-hashed.
+The tab icon is the raw mark with no padding, so the ring uses the full square,
+and the browser paints its own chrome behind it. The launcher and home-screen
+icons keep the `paper` field: they land on a wallpaper we cannot see, and iOS
+paints a transparent app icon black.
 
-The tab icon is the raw mark with no padding, so the ring uses the full square.
-The OS icons keep the `paper` field: iOS paints a transparent app icon black,
-and a maskable icon needs a surface for the launcher's crop.
+## Dark scheme
 
-## Known limit
+The `S` is `ink`, so on a dark chrome the raw mark would lose the letter. The
+tab icon is therefore an SVG with one rule:
 
-The `S` is `ink`. On a dark browser chrome the raw mark leaves the `S` almost
-invisible: the ring and the tine read, the letter does not. Fix it with an icon
-pair (`light` raw, `dark` on `paper`) declared through `icons` in
-`generateMetadata`, which is what the placeholder icons did before this change.
+```css
+.s {
+  fill: #0c101a;
+}
+@media (prefers-color-scheme: dark) {
+  .s {
+    fill: #faf5eb;
+  }
+}
+```
+
+Light keeps cobalt / ink / lime. Dark becomes cobalt / paper / lime, which holds
+about 15:1 against a dark Chrome bar. `favicon.ico` and the PNGs cannot switch
+scheme; they are the fallback and stay on the light rendering.
 
 ## Export
 

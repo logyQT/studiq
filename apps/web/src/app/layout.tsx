@@ -66,6 +66,12 @@ export async function generateMetadata(): Promise<Metadata> {
     title,
     description,
     keywords: ['fiszki', 'quizy', 'nauka', 'AI', 'studia', 'flashcards', 'quizzes', 'studying'],
+    icons: {
+      // The SVG follows the colour scheme; `app/favicon.ico` is the fallback
+      // Next.js adds on its own.
+      icon: [{ url: '/icon.svg', type: 'image/svg+xml' }],
+      apple: '/apple-icon.png',
+    },
     openGraph: {
       type: 'website',
       locale,
