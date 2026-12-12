@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NOTIFICATION_TYPES } from '@studiq/server/models/notification.model';
+import { createTranslator } from 'next-intl';
 import { describe, expect, it } from 'vitest';
+import en from '@/i18n/messages/en.json';
+import pl from '@/i18n/messages/pl.json';
 import {
   notificationArea,
   notificationHref,
@@ -66,6 +69,16 @@ describe('notificationHref', () => {
     expect(
       notificationHref({ type: 'report_message', payload: { reportId: ID } }, null),
     ).toBeNull();
+  });
+
+  it('sends a reservation notice to the bank of its first item', () => {
+    expect(notificationHref({ type: 'bank_items_reserved', payload: { bankId: ID } }, 'edu')).toBe(
+      `/edu/questions/${ID}`,
+    );
+    expect(
+      notificationHref({ type: 'bank_items_reserved', payload: { bankId: 'not-a-uuid' } }, 'edu'),
+    ).toBeNull();
+    expect(notificationHref({ type: 'bank_items_reserved', payload: {} }, 'edu')).toBeNull();
   });
 
   it.each([
@@ -165,5 +178,84 @@ describe('messages', () => {
     ]) {
       expect(labels[key], `${locale}: ${key}`).toBeTruthy();
     }
+  });
+});
+
+describe('the reservation notice (#1329)', () => {
+  const payload = {
+    publisherName: 'Jan',
+    title: 'Test',
+    count: 2,
+    bankNames: ['Fizyka', 'Chemia'],
+    opensAt: '2026-11-20',
+    closesAt: '2026-11-21',
+    sealOrgWide: false,
+  };
+  const params = (over: Record<string, unknown> = {}, groupNames: string[] = ['8B']) =>
+    notificationParams({
+      type: 'bank_items_reserved',
+      payload: { ...payload, groupNames, ...over },
+    });
+
+  it('names the publisher, the count, both banks and the window', () => {
+    expect(params()).toEqual({
+      title: 'Test',
+      name: 'Jan',
+      count: 2,
+      banks: 'Fizyka, Chemia',
+      groups: '8B',
+      hasGroups: 'yes',
+      opensAt: '2026-11-20',
+      closesAt: '2026-11-21',
+      seal: 'groups',
+    });
+    expect(params({ sealOrgWide: true }).seal).toBe('org');
+  });
+
+  it('takes a count only when it is a number, and lists only text', () => {
+    expect(params({ count: '3' }).count).toBe(0);
+    expect(params({ bankNames: ['Fizyka', 42, ' '] }).banks).toBe('Fizyka');
+    expect(params({ bankNames: 'Fizyka' }).banks).toBe('');
+  });
+
+  const render = (locale: 'en' | 'pl', groupNames: string[], sealOrgWide = false) => {
+    const t = createTranslator({
+      locale,
+      messages: locale === 'en' ? en : pl,
+      namespace: 'Notifications',
+    });
+    return t(
+      'type_bank_items_reserved',
+      notificationParams({
+        type: 'bank_items_reserved',
+        payload: { ...payload, groupNames, sealOrgWide },
+      }),
+    );
+  };
+
+  it.each([
+    ['en', 'Groups: 8B'],
+    ['pl', 'Grupy: 8B'],
+  ] as const)('names the groups when there are some (%s)', (locale, sentence) => {
+    expect(render(locale, ['8B'])).toContain(sentence);
+  });
+
+  it.each([
+    ['en', 'Groups'],
+    ['pl', 'Grupy'],
+  ] as const)('leaves the group sentence out for an individual target (%s)', (locale, word) => {
+    const text = render(locale, []);
+
+    expect(text).not.toContain(word);
+    expect(text).not.toContain(': .');
+  });
+
+  it.each([
+    ['en', 'Sealed for the whole organisation.', 'reserved'],
+    ['pl', 'Zablokowane dla całej organizacji.', 'rezerwuje'],
+  ] as const)('adds the seal sentence only for an org-wide seal (%s)', (locale, seal, notice) => {
+    expect(render(locale, ['8B'], true)).toContain(seal);
+    expect(render(locale, ['8B'], false)).toContain(notice);
+    expect(render(locale, ['8B'], false)).not.toContain(seal);
   });
 });

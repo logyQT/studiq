@@ -1,5 +1,6 @@
 import type { RequestContext } from '@studiq/authz';
 import { readTargetedStudents } from '@studiq/server/lib/assignment-recipients';
+import { reservationNotices } from '@studiq/server/lib/reservation-notices';
 import { error as logError } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isRecord } from '@studiq/server/lib/record';
@@ -25,6 +26,8 @@ import type { Database, Json } from '../types/database';
 export interface Notifier {
   /** A teacher published an assignment: every targeted student is told. */
   assignmentPublished(input: { assignmentId: string; teacherId: string }): Promise<void>;
+  /** A published assessment reserves items: each other owner of an item is told. */
+  bankItemsReserved(input: { assignmentId: string; publisherId: string }): Promise<void>;
   /** The first time a teacher grades a student's submission. */
   assignmentGraded(input: { assignmentId: string; studentId: string }): Promise<void>;
   /** A new message in a question report: the other participant is told. */
@@ -44,6 +47,7 @@ export interface Notifier {
 
 export const noopNotifier: Notifier = {
   assignmentPublished: async () => {},
+  bankItemsReserved: async () => {},
   assignmentGraded: async () => {},
   reportMessage: async () => {},
   invitationAccepted: async () => {},
@@ -82,6 +86,7 @@ const NOTIFICATION_TYPES: readonly NotificationType[] = [
   'assignment_graded',
   'report_message',
   'invitation_accepted',
+  'bank_items_reserved',
 ];
 
 function isNotificationType(value: unknown): value is NotificationType {
@@ -199,6 +204,21 @@ export class NotificationService implements Notifier {
           organizationId: assignment.organizationId,
           type: 'assignment_published' as const,
           payload: { assignmentId: input.assignmentId, title: assignment.title },
+        })),
+      );
+    });
+  }
+
+  async bankItemsReserved(input: { assignmentId: string; publisherId: string }): Promise<void> {
+    await this.safely('bank_items_reserved', async () => {
+      const notices = await reservationNotices(this.createAdminClient(), input);
+      if (notices.length === 0) return;
+      const publisherName = await this.displayName(input.publisherId);
+      await this.insert(
+        notices.map((notice) => ({
+          ...notice,
+          type: 'bank_items_reserved' as const,
+          payload: { ...notice.payload, publisherName },
         })),
       );
     });
