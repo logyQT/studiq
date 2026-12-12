@@ -34,11 +34,19 @@ describe('sign-up intent (#1192)', () => {
     expect(registerHref('plan:ace')).toBe('/register?intent=plan%3Aace');
   });
 
-  it('takes a plan key from one character up to forty', () => {
-    expect(isSignupIntent('plan:a')).toBe(true);
+  it('accepts a plan key of 1 to 40 characters and nothing outside that range', () => {
+    expect(isSignupIntent(`plan:${'a'.repeat(1)}`)).toBe(true);
     expect(isSignupIntent(`plan:${'a'.repeat(40)}`)).toBe(true);
-    expect(isSignupIntent(`plan:${'a'.repeat(41)}`)).toBe(false);
     expect(isSignupIntent('plan:')).toBe(false);
+    expect(isSignupIntent(`plan:${'a'.repeat(41)}`)).toBe(false);
+  });
+
+  it('accepts only lower-case letters, digits, underscore and hyphen in a plan key', () => {
+    expect(isSignupIntent('plan:a1_b-2')).toBe(true);
+    expect(isSignupIntent('plan:Ace')).toBe(false);
+    expect(isSignupIntent('plan:a b')).toBe(false);
+    expect(isSignupIntent('xplan:ace')).toBe(false);
+    expect(isSignupIntent('plan:ace\n')).toBe(false);
   });
 
   it('sends an organisation plan to the organisation setup and keeps a personal plan key', () => {
