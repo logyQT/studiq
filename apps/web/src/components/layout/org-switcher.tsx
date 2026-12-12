@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  BrandMark,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -14,7 +15,7 @@ import {
   Skeleton,
   useSidebar,
 } from '@studiq/ui';
-import { Building2, Check, ChevronsUpDown, LogIn, User } from 'lucide-react';
+import { Check, ChevronsUpDown, LogIn, User } from 'lucide-react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
@@ -23,7 +24,7 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { useBranding } from '@/hooks/use-branding';
 import { useOrgs } from '@/hooks/use-orgs';
 import type { OrgMembership } from '@/lib/orgs';
-import { canChoosePersonalScope } from '@/lib/personal-scope';
+import { canChoosePersonalScope, isPersonalWorkspaceActive } from '@/lib/personal-scope';
 
 function displayRole(name: string | undefined | null, fallback: string): string {
   if (!name) return fallback;
@@ -46,7 +47,12 @@ function OrgOption({
   showActive?: boolean;
 }) {
   return (
-    <DropdownMenuItem onClick={onSelect} disabled={isSwitching} className="gap-2 p-2">
+    <DropdownMenuItem
+      onClick={onSelect}
+      disabled={isSwitching}
+      className="gap-2 p-2"
+      aria-current={showActive && org.isActive ? 'true' : undefined}
+    >
       <div className="flex size-6 items-center justify-center">
         {logoUrl ? (
           <Image
@@ -72,13 +78,37 @@ function OrgOption({
   );
 }
 
+function PersonalOption({
+  label,
+  isActive,
+  isSwitching,
+  onSelect,
+}: {
+  label: string;
+  isActive: boolean;
+  isSwitching: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <DropdownMenuItem
+      className="gap-2 p-2"
+      onClick={onSelect}
+      disabled={isSwitching}
+      aria-current={isActive ? 'true' : undefined}
+    >
+      <User className="size-4" />
+      <span>{label}</span>
+      {isActive && <Check className="ml-auto size-4 text-primary" />}
+    </DropdownMenuItem>
+  );
+}
+
 export function OrgSwitcher() {
   const t = useTranslations('DashboardLayout');
   const { user } = useAuth();
   const {
     orgs,
     activeOrg,
-    activeScope,
     accountType,
     switchOrg,
     switchToPersonal,
@@ -133,6 +163,8 @@ export function OrgSwitcher() {
     );
   }
 
+  const personalActive = isPersonalWorkspaceActive(activeOrg, accountType);
+
   if (!activeOrg) {
     return (
       <SidebarMenu>
@@ -144,15 +176,13 @@ export function OrgSwitcher() {
                 className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
               >
                 <div className="flex aspect-square size-8 items-center justify-center rounded-lg">
-                  <Building2 className="size-6 text-muted-foreground" />
+                  <BrandMark className="size-8" />
                 </div>
                 <div className="flex flex-col gap-0.5 leading-none group-data-[collapsible=icon]:hidden">
-                  <span className="font-medium truncate max-w-32">
-                    {activeScope === 'personal' ? t('personal_workspace') : t('standalone')}
-                  </span>
-                  {orgs.length === 0 && (
+                  <span className="font-medium truncate max-w-32">{t('standalone')}</span>
+                  {personalActive && (
                     <span className="text-xs text-muted-foreground truncate max-w-32">
-                      {t('role_student')}
+                      {t('personal_workspace')}
                     </span>
                   )}
                 </div>
@@ -179,6 +209,18 @@ export function OrgSwitcher() {
                   onSelect={() => switchOrg(org.id)}
                 />
               ))}
+              {canChoosePersonalScope(accountType) && (
+                <>
+                  <DropdownMenuSeparator />
+                  <PersonalOption
+                    label={t('personal_workspace')}
+                    isActive={personalActive}
+                    isSwitching={isSwitching}
+                    onSelect={() => switchToPersonal()}
+                  />
+                </>
+              )}
+              <DropdownMenuSeparator />
               <DropdownMenuItem
                 className="gap-2 p-2 text-muted-foreground"
                 onClick={() => router.push('/setup?intent=join')}
@@ -257,14 +299,12 @@ export function OrgSwitcher() {
             {canChoosePersonalScope(accountType) && (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className="gap-2 p-2"
-                  onClick={() => switchToPersonal()}
-                  disabled={isSwitching}
-                >
-                  <User className="size-4" />
-                  <span>{t('personal_workspace')}</span>
-                </DropdownMenuItem>
+                <PersonalOption
+                  label={t('personal_workspace')}
+                  isActive={personalActive}
+                  isSwitching={isSwitching}
+                  onSelect={() => switchToPersonal()}
+                />
               </>
             )}
             <DropdownMenuSeparator />

@@ -20,7 +20,7 @@
 ## Expected result
 
 - Krok 5 przenosi do zakresu osobistego; nagłówek przełącznika pokazuje
-  „Osobiste”, a nie nazwę organizacji.
+  „StudiQ” i „Osobiste” (znak StudiQ, nazwa i zakres), a nie nazwę organizacji.
 - Krok 6 pokazuje bank utworzony przed dołączeniem i jego pytanie.
 - Krok 7 pokazuje listę organizacji bez tego banku.
 - Konto menedżera nie ma pozycji „Osobiste” w przełączniku.
