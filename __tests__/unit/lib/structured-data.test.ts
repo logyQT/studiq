@@ -39,7 +39,7 @@ describe('marketingDocument', () => {
     const organization = nodesOfType(marketingDocument(SITE), 'Organization')[0]!;
 
     expect(organization.url).toBe(SITE);
-    expect(organization.logo).toBe(`${SITE}/apple-icon.png`);
+    expect(organization.logo).toBe(`${SITE}/icon-512.png`);
   });
 });
 
