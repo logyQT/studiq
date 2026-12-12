@@ -73,6 +73,7 @@ export const QuizCard = memo(
           isSelected={false}
           onToggleSelect={() => {}}
           menu={menu('-mr-1')}
+          openHref={href}
         />
 
         <CardPanel

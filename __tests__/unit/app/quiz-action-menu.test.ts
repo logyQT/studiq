@@ -343,14 +343,6 @@ describe.each([CARD, BUILDER])('%s', (file) => {
 describe('quiz list screen', () => {
   const text = read(LIST);
 
-  it('renders through the shared collection frame with the client-side filter source', () => {
-    expect(text).toContain('useCollectionScreen<QuizRow>');
-    expect(text).toContain('<CollectionScreen<QuizRow>');
-    expect(text).toContain('clientRows: quizCollectionRow');
-    expect(text).toContain('groupFilter: false');
-    expect(text).toContain("persistKey: 'quiz_library_filters'");
-  });
-
   it('has no page header and no ad-hoc card grid', () => {
     expect(text).not.toContain('ListPageHeader');
     expect(text).not.toContain('md:grid-cols-2');

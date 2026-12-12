@@ -3462,15 +3462,12 @@
   },
   "EduQuizzesPage": {
     "title": "Quizy",
-    "subtitle": "Twórz i zarządzaj quizami wielokrotnego użytku",
     "new_quiz": "Nowy quiz",
     "empty": "Brak quizów",
-    "empty_desc": "Utwórz pierwszy quiz, aby wykorzystywać go w wielu kartkówkach",
     "questions": "{count, plural, one {# pytanie} few {# pytania} other {# pytań}}",
     "last_updated": "Ostatnia aktualizacja: {date}",
     "search_placeholder": "Szukaj quizów...",
     "owner_mine": "Moje quizy",
-    "group_filter": "Grupy",
     "sort_newest": "Od najnowszych",
     "sort_recent": "Ostatnio edytowane",
     "sort_oldest": "Od najstarszych",
@@ -3481,6 +3478,7 @@
     "delete_title": "Usunąć quiz?",
     "delete_desc": "Quiz zostanie trwale usunięty. Tej operacji nie można cofnąć.",
     "deleted": "Quiz usunięty",
+    "delete_failed": "Nie udało się usunąć quizu",
     "locked_title": "Biblioteka testów",
     "locked_desc": "Zapisywanie testów i używanie ich w wielu kartkówkach jest częścią płatnego planu.",
     "locked_cta": "Zobacz plany"

@@ -328,7 +328,6 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
       for (const key of [
         'search_placeholder',
         'owner_mine',
-        'group_filter',
         'sort_newest',
         'sort_recent',
         'sort_oldest',
@@ -339,6 +338,7 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
         'delete_title',
         'delete_desc',
         'deleted',
+        'delete_failed',
       ]) {
         expect(copy[key], `EduQuizzesPage.${key}`).toBeTypeOf('string');
         expect(copy[key], `EduQuizzesPage.${key}`).not.toHaveLength(0);
