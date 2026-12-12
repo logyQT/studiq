@@ -34,6 +34,8 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * 4. The session exposes a shortcuts panel (the keyboard icon, also Alt+K) that
  *    lists Space + 1–4 with their actions. The legacy toast (`shortcut_toast`) is
  *    not rendered; the case allows either ("toast … lub panel skrótów").
+ * 5. „Zakończ sesję” ends the session like an exhausted queue (#1914): the batch
+ *    flushes, the summary renders in place, and its back button returns to „Ucz się”.
  */
 
 const CASE = 'STU-06';
@@ -52,6 +54,8 @@ const COPY = {
   exitSession: 'Zakończ sesję',
   shortcutsTrigger: 'Skróty klawiszowe',
   flipAction: 'Odwróć fiszkę',
+  sessionComplete: 'Sesja zakończona!',
+  backToReview: 'Powrót do przeglądu',
 } as const;
 
 /** `correct_badge` — the case's 1–4 mapping is visible through it. */
@@ -342,8 +346,23 @@ test.describe('@case:STU-06 @area:STU @prio:P2 study session keyboard shortcuts'
 
     // --- Step 5: the ratings reach the API with the case's mapping ---------
     // „Zakończ sesję” flushes the pending practice batch (the same write the
-    // 30 s interval would flush), so the payload is deterministic here.
+    // 30 s interval would flush) and ends the session like an exhausted queue:
+    // the summary appears in place, then its back button returns to „Ucz się”.
     await page.getByRole('button', { name: COPY.exitSession, exact: true }).click();
+
+    const summary = page.getByRole('dialog');
+    await expect(
+      summary.getByText(COPY.sessionComplete, { exact: true }),
+      'the early exit shows the session summary',
+    ).toBeVisible();
+    await expect(
+      summary.getByText(`${correct}/${total}`, { exact: true }),
+      'the summary reports the four ratings it just flushed',
+    ).toBeVisible();
+    await expect(page, 'the summary renders before any navigation').toHaveURL(
+      /\/app\/study\/session\/new/,
+    );
+    await summary.getByRole('button', { name: COPY.backToReview, exact: true }).click();
     await expect(page).toHaveURL(/\/app\/study(\/learn)?$/);
 
     const answers = batches.flatMap((batch) => batch.items);
