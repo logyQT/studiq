@@ -14,8 +14,8 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  *
  * The case's two acceptance points:
  * 1. the student can use `/app` with no organization — nothing forces onboarding;
- * 2. the sidebar org switcher shows „StudiQ / Student” and, expanded,
- *    „Nie należysz do żadnej organizacji” plus the „Dołącz do klasy” option.
+ * 2. the sidebar org switcher shows „StudiQ / Osobiste” and, expanded,
+ *    „Przestrzenie” plus the „Dołącz do klasy” option.
  *
  * Polish copy is asserted because the case quotes the Polish UI; the login helper
  * pins `NEXT_LOCALE=pl`, so a locale cookie left by an earlier case cannot change
@@ -27,16 +27,16 @@ const CASE = 'ONB-05';
 
 const UI = {
   standalone: 'StudiQ',
-  noOrg: 'Nie należysz do żadnej organizacji',
+  spaces: 'Przestrzenie',
   join: 'Dołącz do klasy',
 } as const;
 
 // The switcher is the top entry of the sidebar: a Radix dropdown trigger whose
-// accessible name is the product name plus the role. Naming it by content (not by
-// position) keeps the locator off the user menu at the bottom, which is the only
-// other `data-size="lg"` dropdown trigger in the shell and also matches the
-// structural selector while the org list is still loading.
-const switcherTrigger = (page: Page) => page.getByRole('button', { name: /StudiQ\s*Student/ });
+// accessible name is the product name plus the personal scope. Naming it by
+// content (not by position) keeps the locator off the user menu at the bottom,
+// which is the only other `data-size="lg"` dropdown trigger in the shell and also
+// matches the structural selector while the org list is still loading.
+const switcherTrigger = (page: Page) => page.getByRole('button', { name: /StudiQ\s*Osobiste/ });
 
 async function signIn(page: Page): Promise<void> {
   const tenant = loadTenant(CASE);
@@ -60,7 +60,7 @@ async function expectNoOrganizations(page: Page): Promise<void> {
 }
 
 test.describe('ONB-05 — student without an organization', () => {
-  test('uses /app without onboarding and sees the „StudiQ / Student” switcher', async ({
+  test('uses /app without onboarding and sees the „StudiQ / Osobiste” switcher', async ({
     page,
   }) => {
     const pageErrors: string[] = [];
@@ -82,16 +82,27 @@ test.describe('ONB-05 — student without an organization', () => {
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Cześć');
 
     // Step 1: the top of the sidebar is the org switcher, in its standalone
-    // state: product name „StudiQ” with the student role underneath — no org.
+    // state: product name „StudiQ” with the personal scope underneath — no org.
     const trigger = switcherTrigger(page);
     await expect(trigger).toBeVisible();
-    await expect(trigger).toHaveText(/^StudiQ\s*Student$/);
+    await expect(trigger).toHaveText(/^StudiQ\s*Osobiste$/);
 
-    // Step 2: expanding it explains the standalone state and offers joining a class.
+    // Step 2: expanding it names the spaces and offers joining a class.
     await trigger.click();
     const menu = page.getByRole('menu');
     await expect(menu).toBeVisible();
-    await expect(menu.getByText(UI.noOrg)).toBeVisible();
+    await expect(menu.getByText(UI.spaces)).toBeVisible();
+
+    // The personal workspace is the first space and the current row: checked and
+    // marked current (case step: „StudiQ / Osobiste” ze znacznikiem). The menu
+    // draws one divider, above Join only — none above the Personal row.
+    const personalItem = menu.getByRole('menuitem', { name: /StudiQ\s*Osobiste/ });
+    await expect(personalItem).toBeVisible();
+    await expect(menu.getByRole('menuitem').first()).toHaveText(/StudiQ\s*Osobiste/);
+    await expect(personalItem).toHaveAttribute('aria-current', 'true');
+    await expect(personalItem.locator('.lucide-check')).toBeVisible();
+    await expect(menu.getByRole('separator')).toHaveCount(1);
+
     const joinItem = menu.getByRole('menuitem', { name: UI.join });
     await expect(joinItem).toBeVisible();
 

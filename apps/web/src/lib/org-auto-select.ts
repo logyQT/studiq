@@ -13,15 +13,33 @@
  * instances renders that gate.
  */
 
-export type AutoSelectStatus = 'idle' | 'in-flight' | 'settled' | 'failed';
+export type AutoSelectStatus = 'idle' | 'in-flight' | 'settled' | 'superseded' | 'failed';
 
 interface AutoSelectState {
   userId: string | null;
   status: AutoSelectStatus;
 }
 
+/**
+ * How long the first-org switch may stay unanswered before it counts as failed (#1858).
+ * `fetch` has no timeout of its own, so a connection that accepts and holds would leave
+ * the record `in-flight` for ever and the gate on a skeleton with no retry.
+ */
+export const AUTO_SELECT_TIMEOUT_MS = 15_000;
+
 let state: AutoSelectState = { userId: null, status: 'idle' };
 const listeners = new Set<() => void>();
+
+/** The request of the attempt in flight, and the timer that gives up on it. */
+let flight: { controller: AbortController; timer: ReturnType<typeof setTimeout> } | null = null;
+
+/** Stop watching the attempt; `abort` also cancels its request. */
+function endFlight(abort: boolean): void {
+  if (!flight) return;
+  clearTimeout(flight.timer);
+  if (abort) flight.controller.abort();
+  flight = null;
+}
 
 function emit(): void {
   for (const listener of listeners) listener();
@@ -49,6 +67,7 @@ export function readAutoSelectStatus(userId: string | null): AutoSelectStatus {
  */
 export function syncAutoSelectUser(userId: string | null): void {
   if (state.userId === userId) return;
+  endFlight(true);
   state = { userId, status: 'idle' };
   emit();
 }
@@ -59,11 +78,80 @@ export function syncAutoSelectUser(userId: string | null): void {
  * sibling's claim, so the claim itself is the single flight.
  */
 export function claimAutoSelect(userId: string): boolean {
-  if (state.userId !== userId) state = { userId, status: 'idle' };
+  if (state.userId !== userId) {
+    endFlight(true);
+    state = { userId, status: 'idle' };
+  }
   if (state.status !== 'idle') return false;
   state = { userId, status: 'in-flight' };
+  const controller = new AbortController();
+  // A silent connection is a failure like any other: the record reaches `failed`, which
+  // is the state the gate's retry reads. The abort frees the flight; it opens no second one.
+  const timer = setTimeout(() => {
+    controller.abort();
+    failAutoSelect(userId);
+  }, AUTO_SELECT_TIMEOUT_MS);
+  flight = { controller, timer };
   emit();
   return true;
+}
+
+/** The signal that cancels the attempt `userId` just claimed, or `undefined` if none is in flight. */
+export function autoSelectSignal(userId: string): AbortSignal | undefined {
+  return state.userId === userId && state.status === 'in-flight'
+    ? flight?.controller.signal
+    : undefined;
+}
+
+/**
+ * An explicit choice starts while the auto-selection is still out (#1852). The choice wins:
+ * the attempt's request is cancelled so its answer cannot write the cookie or the cache
+ * after the choice.
+ *
+ * The record becomes `superseded`, not `settled`: the scope is still `unset`, so a `settled`
+ * record would satisfy `shouldRearmSettledAutoSelect` and the effect would post the
+ * first-org switch again while the explicit choice is in flight (#1902, finding 1). No
+ * effect re-arms `superseded`; only the choice's own outcome moves it on.
+ *
+ * An `idle` record is superseded too. The choice and the effect race for the same `unset`
+ * scope, and a cold load can reach the choice before `/orgs` resolves; starting from `idle`
+ * would let the effect claim afterwards and post the first org on top of the choice.
+ */
+export function supersedeAutoSelect(userId: string): void {
+  if (state.userId !== userId) return;
+  if (state.status === 'in-flight') endFlight(true);
+  else if (state.status !== 'idle') return;
+  state = { userId, status: 'superseded' };
+  emit();
+}
+
+/**
+ * Record the caller's own choice as made. `supersedeAutoSelect` leaves the record
+ * `superseded`, which nothing re-arms; once the server confirms the choice the record
+ * must claim a successful selection again, so a later `unset` scope re-arms it
+ * (#1849, M1).
+ *
+ * Only the explicit switch's success calls this. The cancelled attempt's own late answer
+ * reaches `settleAutoSelect`, whose `in-flight` guard keeps a `superseded` record dropped.
+ */
+export function settleChosenAutoSelect(userId: string): void {
+  if (state.userId !== userId) return;
+  // `supersedeAutoSelect` already ended the flight, so there is none to clear.
+  state = { userId, status: 'settled' };
+  emit();
+}
+
+/**
+ * The explicit choice failed after it cancelled the attempt in flight. Reopen the record
+ * so the first-org selection runs again: without a scope the gate has nothing to show,
+ * and a `superseded` record would leave it waiting on a flight nothing starts. A failure
+ * of the auto-selection itself has its own retry (`retryAutoSelect`) and is not reopened
+ * here (#1902, finding 1).
+ */
+export function rearmSupersededAutoSelect(userId: string): void {
+  if (state.userId !== userId || state.status !== 'superseded') return;
+  state = { userId, status: 'idle' };
+  emit();
 }
 
 export function settleAutoSelect(userId: string): void {
@@ -71,12 +159,14 @@ export function settleAutoSelect(userId: string): void {
   // another user) has no attempt to record, so the late answer is dropped and
   // the caller's choice stands (#1849, L1).
   if (state.userId !== userId || state.status !== 'in-flight') return;
+  endFlight(false);
   state = { userId, status: 'settled' };
   emit();
 }
 
 export function failAutoSelect(userId: string): void {
   if (state.userId !== userId || state.status !== 'in-flight') return;
+  endFlight(true);
   state = { userId, status: 'failed' };
   emit();
 }
@@ -114,6 +204,7 @@ export function rearmSettledAutoSelect(userId: string): void {
  */
 export function resetAutoSelect(userId: string): void {
   if (state.userId !== userId || state.status === 'idle') return;
+  endFlight(true);
   state = { userId, status: 'idle' };
   emit();
 }

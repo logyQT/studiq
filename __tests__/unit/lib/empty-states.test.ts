@@ -15,7 +15,6 @@ const src = (path: string) => readFileSync(join(process.cwd(), 'apps/web/src', p
 const LISTS_WITH_EMPTY_STATE = [
   'app/(frontend)/app/assignments/page.tsx',
   'app/(frontend)/edu/assignments/assignments-client.tsx',
-  'app/(frontend)/edu/quizzes/quizzes-client.tsx',
   'app/(frontend)/manage/invites/page.tsx',
   'app/(frontend)/manage/members/page.tsx',
   'app/(frontend)/manage/roles/page.tsx',
@@ -83,7 +82,6 @@ describe('first-visit tips', () => {
 const LISTS_WITH_ERROR_STATE = [
   'app/(frontend)/app/assignments/page.tsx',
   'app/(frontend)/edu/assignments/assignments-client.tsx',
-  'app/(frontend)/edu/quizzes/quizzes-client.tsx',
   'app/(frontend)/manage/invites/page.tsx',
   'app/(frontend)/manage/members/page.tsx',
   'app/(frontend)/manage/roles/page.tsx',
@@ -106,6 +104,7 @@ describe('lists report a failed load', () => {
     for (const file of [
       'components/flashcards/screens/deck-management-screen.tsx',
       'components/flashcards/screens/topic-management-screen.tsx',
+      'app/(frontend)/edu/quizzes/quizzes-client.tsx',
     ]) {
       expect(src(file)).toContain('<CollectionScreen');
     }

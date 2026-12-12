@@ -57,6 +57,7 @@ import {
   type PlanChangePreviewState,
 } from '@/components/billing/plan-change-dialog';
 import { FOCUS_RING } from '@/components/shared/focus-ring';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
 import { useOrgs } from '@/hooks/use-orgs';
@@ -65,7 +66,7 @@ import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api';
 import { formatDate } from '@/lib/datetime';
 import { formatPlanPrice } from '@/lib/landing-pricing';
 import { formatLimitValue, formatUsageLimit } from '@/lib/pricing-ladders';
-import { type OrgsPayload, withActiveOrg } from '@/lib/orgs';
+import { switchScope } from '@/lib/orgs';
 import { invalidateAuthority } from '@/lib/query-cache';
 import { seatRefusal, tierCardAction, type SeatRefusal } from '@/lib/seats';
 
@@ -142,6 +143,7 @@ function ManageSeatsContent() {
   const queryClient = useQueryClient();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { user, isLoading: isAuthLoading } = useAuth();
   const { activeOrg } = useOrgs();
   const permission = usePermission();
   // The write gate is `org.seat.manage` (ADR-0015 §4.1). `usePermission()` is a
@@ -223,6 +225,10 @@ function ManageSeatsContent() {
       purchased !== 'pool_tier'
     )
       return () => {};
+    // The switch below cancels a first-org selection in flight, and that
+    // handover needs the signed-in id: wait for `useAuth`, or the effect would
+    // post before it can supersede and again when the id arrives.
+    if (isAuthLoading) return () => {};
 
     let cancelled = false;
     const run = async () => {
@@ -237,11 +243,7 @@ function ManageSeatsContent() {
           // The success URL can name a non-active org. Switch first so the
           // authenticated reconcile sees the org the seats were bought for.
           if (purchasedOrgId) {
-            await apiPost('/api/v1/me/orgs/switch', { orgId: purchasedOrgId });
-            queryClient.setQueryData<OrgsPayload>(['orgs'], (previous) =>
-              withActiveOrg(previous, purchasedOrgId),
-            );
-            void queryClient.invalidateQueries({ queryKey: ['orgs'] });
+            await switchScope(queryClient, user?.id ?? null, { orgId: purchasedOrgId });
           }
           const reconciled = await apiPost<{
             activated: boolean;
@@ -299,7 +301,17 @@ function ManageSeatsContent() {
     return () => {
       cancelled = true;
     };
-  }, [sessionId, purchasedOrgId, purchased, loadData, queryClient, router, t]);
+  }, [
+    sessionId,
+    purchasedOrgId,
+    purchased,
+    isAuthLoading,
+    user?.id,
+    loadData,
+    queryClient,
+    router,
+    t,
+  ]);
 
   // A hosted Checkout the manager left without paying changes nothing.
   useEffect(() => {

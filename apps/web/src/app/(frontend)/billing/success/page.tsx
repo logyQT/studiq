@@ -11,7 +11,7 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { apiGet, apiPost } from '@/lib/api';
 import { pollBillingActivation } from '@/lib/billing-success';
 import { activatedPlanLabel } from '@/lib/billing-subscription';
-import { type OrgsPayload, withActiveOrg } from '@/lib/orgs';
+import { switchScope } from '@/lib/orgs';
 import { invalidateAuthority } from '@/lib/query-cache';
 
 type SuccessState =
@@ -40,7 +40,7 @@ function BillingSuccessContent() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
-  const { isLoading: isAuthLoading } = useAuth();
+  const { user, isLoading: isAuthLoading } = useAuth();
 
   const sessionId = searchParams.get('session_id')?.trim() || null;
   const purchasedPlanKey = searchParams.get('plan_id')?.trim() || null;
@@ -85,13 +85,7 @@ function BillingSuccessContent() {
       // the switch endpoint re-checks membership and sets the cookie.
       if (orgId) {
         try {
-          await apiPost('/api/v1/me/orgs/switch', { orgId });
-          // Match `useOrgs`: flip the cached active flag before the refetch so
-          // org-scoped keys re-resolve on this tick, then refresh the list.
-          queryClient.setQueryData<OrgsPayload>(['orgs'], (previous) =>
-            withActiveOrg(previous, orgId),
-          );
-          void queryClient.invalidateQueries({ queryKey: ['orgs'] });
+          await switchScope(queryClient, user?.id ?? null, { orgId });
         } catch {
           // Reconcile will refuse a foreign org; fall through to its error path.
         }
@@ -141,7 +135,16 @@ function BillingSuccessContent() {
       cancelled = true;
       if (sleepTimer !== undefined) clearTimeout(sleepTimer);
     };
-  }, [sessionId, orgId, isAuthLoading, router, purchasedPlanKey, personalScope, queryClient]);
+  }, [
+    sessionId,
+    orgId,
+    isAuthLoading,
+    user?.id,
+    router,
+    purchasedPlanKey,
+    personalScope,
+    queryClient,
+  ]);
 
   if (isAuthLoading) {
     return (
