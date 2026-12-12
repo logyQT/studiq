@@ -74,6 +74,11 @@ export default function TakeAssignmentPage() {
   const [submitting, setSubmitting] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
+  // A message that belongs to this screen sits in the flow under the header row.
+  // The toast band is the same strip as that row, so a toast here covers „Wyjdź”.
+  const [failure, setFailure] = useState<'upload_failed' | 'submit_failed' | 'save_failed' | null>(
+    null,
+  );
   const autoSubmitted = useRef(false);
   const questionCard = useRef<HTMLDivElement>(null);
 
@@ -128,7 +133,9 @@ export default function TakeAssignmentPage() {
     attemptId: attemptId ?? '',
     questions: attempt?.questions,
     answers,
-    failureMessage: t('save_failed'),
+    onFailure: () => setFailure('save_failed'),
+    // The next save that works clears the advice to stay on the page.
+    onSaved: () => setFailure((current) => (current === 'save_failed' ? null : current)),
   });
 
   // „Kontynuuj” reopens the same attempt, so seed the inputs from whatever the
@@ -179,10 +186,10 @@ export default function TakeAssignmentPage() {
             ...prev,
             [questionId]: [...(prev[questionId] ?? []), { url, name: file.name }],
           }));
-          toast.success(t('photo_attached', { name: file.name }));
         }
+        setFailure(null);
       } catch {
-        toast.error(t('upload_failed'));
+        setFailure('upload_failed');
       } finally {
         setUploading((prev) => ({ ...prev, [questionId]: false }));
       }
@@ -224,7 +231,7 @@ export default function TakeAssignmentPage() {
       }
       // The attempt is still running, so its answers are saved again.
       draft.resume();
-      toast.error(t('submit_failed'));
+      setFailure('submit_failed');
     }
   }, [performSubmit, t, id, router, draft]);
 
@@ -287,6 +294,12 @@ export default function TakeAssignmentPage() {
         )}
         <span className="text-sm text-muted-foreground">{progress}</span>
       </div>
+
+      {failure && (
+        <p role="alert" className="text-sm text-destructive">
+          {t(failure)}
+        </p>
+      )}
 
       <div className="w-full bg-muted rounded-full h-1.5">
         <div
@@ -367,23 +380,25 @@ export default function TakeAssignmentPage() {
                   )}
                 </Button>
               </div>
-              {(photos[question.id]?.length ?? 0) > 0 && (
-                <ul className="flex flex-wrap gap-3" aria-label={t('attached_photos')}>
-                  {photos[question.id]?.map((photo) => (
-                    <li key={photo.url} className="flex items-center gap-2 text-sm">
-                      <Image
-                        src={photo.url}
-                        alt={photo.name}
-                        width={64}
-                        height={64}
-                        unoptimized
-                        className="size-16 rounded-md border object-cover"
-                      />
-                      <span className="max-w-40 truncate text-muted-foreground">{photo.name}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <ul
+                className="flex flex-wrap gap-3"
+                aria-label={t('attached_photos')}
+                aria-live="polite"
+              >
+                {photos[question.id]?.map((photo) => (
+                  <li key={photo.url} className="flex items-center gap-2 text-sm">
+                    <Image
+                      src={photo.url}
+                      alt={photo.name}
+                      width={64}
+                      height={64}
+                      unoptimized
+                      className="size-16 rounded-md border object-cover"
+                    />
+                    <span className="max-w-40 truncate text-muted-foreground">{photo.name}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
           </div>
         )}
