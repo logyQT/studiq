@@ -16,6 +16,7 @@ Rozpoczęta sesja nauki.
 1. Naciśnij Spację.
 2. Naciśnij klawisze 1, 2, 3, 4 na kolejnych fiszkach.
 3. Sprawdź panel/toast skrótów.
+4. Naciśnij „Zakończ sesję”.
 
 ## Expected result
 
@@ -23,6 +24,7 @@ Rozpoczęta sesja nauki.
 - 1 = Nie pamiętam, 2 = Trudne, 3 = Dobrze, 4 = Łatwe; klawisze oceniają tylko po odsłonięciu odpowiedzi.
 - Z lub Ctrl/Cmd+Z cofa ostatnią ocenę, dopóki karta jest w kolejce.
 - Widoczny toast „Skróty: Spacja – odkryj, 1-4 – ocena” lub panel skrótów.
+- „Zakończ sesję” kończy sesję jak wyczerpana kolejka: oceny czterech kart są zapisane, a na miejscu (adres sesji się nie zmienia) pojawia się podsumowanie „Sesja zakończona!” z wynikiem „2/4”; „Powrót do przeglądu” wraca do „Ucz się” (`/app/study`).
 
 ## QA tenant fixture (reconciled)
 
