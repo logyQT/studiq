@@ -1,6 +1,7 @@
 import { APP_ERRORS } from '@studiq/server/lib/errors';
 import { setActiveOrgCookie } from '@studiq/server/lib/active-org-cookie';
-import { warn } from '@studiq/server/lib/log';
+import { log, warn } from '@studiq/server/lib/log';
+import { signupDestination } from '@studiq/server/lib/signup-intent';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { withPublicTracing } from '@studiq/server/lib/with-public-tracing';
 import { authService } from '@studiq/server/services/auth.service';
@@ -43,12 +44,27 @@ async function refreshClaimedSession(supabase: RequestClient) {
  * activation or login. On success the new membership is made the active org, so
  * the first authenticated render already shows the organization.
  */
-async function finish(supabase: RequestClient, user: User | null, origin: string, next: string) {
+async function finish(
+  supabase: RequestClient,
+  user: User | null,
+  origin: string,
+  requested: string,
+  type?: string | null,
+) {
   const claimed = user ? await authService.claimInvitation(user) : null;
 
   if (claimed) {
     await refreshClaimedSession(supabase);
   }
+
+  // Only the activation follows the intent (#1192): a password reset keeps its own page.
+  const destination =
+    type === 'signup' ? signupDestination(user?.user_metadata.signup_intent) : null;
+  const next = destination ?? requested;
+  if (destination)
+    log('Activation follows the sign-up intent', {
+      'signup.destination': next,
+    });
 
   const response = NextResponse.redirect(`${origin}${next}`);
 
@@ -101,7 +117,7 @@ export async function GET(req: NextRequest) {
       });
 
       if (!error) {
-        return finish(supabase, data.user, origin, next);
+        return finish(supabase, data.user, origin, next, type);
       }
 
       warnVerificationFailed(error);

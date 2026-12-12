@@ -1,4 +1,5 @@
 import { isRegistrationEnabled } from '@studiq/server/lib/app-env';
+import { isSignupIntent } from '@studiq/server/lib/signup-intent';
 import type { Metadata } from 'next';
 import { getLocale, getTranslations } from 'next-intl/server';
 import { FreeIncluded } from '@/app/(frontend)/(auth)/register/free-included';
@@ -22,7 +23,13 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default function RegisterPage() {
+export default async function RegisterPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ intent?: string | string[] }>;
+}) {
+  const { intent } = await searchParams;
+
   return (
     /*
      * The page owns its chrome: it has no navbar or footer, and the panel is its
@@ -38,7 +45,10 @@ export default function RegisterPage() {
        */}
       <div className="flex flex-col p-content lg:p-12 bg-paper-grain">
         <div className="mx-auto my-auto w-full max-w-md">
-          <RegisterForm registrationDisabled={!isRegistrationEnabled()} />
+          <RegisterForm
+            registrationDisabled={!isRegistrationEnabled()}
+            intent={isSignupIntent(intent) ? intent : undefined}
+          />
         </div>
       </div>
     </main>

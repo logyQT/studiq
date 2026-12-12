@@ -1,5 +1,6 @@
 'use client';
 
+import { registerHref } from '@studiq/server/lib/signup-intent';
 import type { PlanInfo } from '@studiq/server/services/subscription-plan.service';
 import { ArrowRight } from 'lucide-react';
 import Link from 'next/link';
@@ -71,7 +72,7 @@ export function Pricing() {
       desc: t('pricing_free_desc'),
       added: freeRows,
       cta: t('cta_start'),
-      href: '/register',
+      href: registerHref('free-plan'),
     },
     {
       name: t('pricing_premium_name'),
@@ -81,7 +82,7 @@ export function Pricing() {
       inherited: { line: t('pricing_inherits_free'), rows: freeRows },
       added: [t('ai_generate_questions'), t('ai_generate_flashcards')],
       cta: t('pricing_premium_cta'),
-      href: '/register',
+      href: registerHref('premium-plan'),
     },
     {
       name: t('pricing_university_name'),

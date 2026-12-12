@@ -171,6 +171,21 @@ describe('RegisterSchema', () => {
     expect(parsed).not.toHaveProperty('accountType');
   });
 
+  // #1192: the intent is a short key; the limit is pinned at both edges.
+  it.each([
+    [64, true],
+    [65, false],
+  ])('accepts an intent of 64 characters and rejects 65 (%s)', (length, ok) => {
+    const result = RegisterSchema.safeParse({
+      name: 'John Doe',
+      email: 'john@example.com',
+      password: 'SecurePass1',
+      intent: 'a'.repeat(length),
+    });
+
+    expect(result.success).toBe(ok);
+  });
+
   it('fails with invalid email', () => {
     const result = RegisterSchema.safeParse({
       name: 'John Doe',
