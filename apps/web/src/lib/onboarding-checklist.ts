@@ -30,22 +30,25 @@ export interface ChecklistStep {
   optional?: boolean;
 }
 
+/** A count that has arrived and is above zero; `undefined` is the stats before they load. */
+const counted = (n: number | undefined): boolean => n !== undefined && n > 0;
+
 export function checklistSteps(
   stats: ChecklistStats | undefined,
   classContext: ClassContext | null,
 ): ChecklistStep[] {
-  const reviewed = (stats?.flashcardsPracticed ?? 0) > 0;
+  const reviewed = counted(stats?.flashcardsPracticed);
   const createDeck: ChecklistStep = {
     key: 'create_deck',
     href: '/app/flashcards',
-    done: (stats?.totalDecks ?? 0) > 0,
+    done: counted(stats?.totalDecks),
   };
 
   if (!classContext) {
     return [
       createDeck,
-      { key: 'add_flashcards', href: '/app/flashcards', done: (stats?.totalFlashcards ?? 0) > 0 },
-      { key: 'take_quiz', href: '/app/study', done: (stats?.totalQuizzes ?? 0) > 0 },
+      { key: 'add_flashcards', href: '/app/flashcards', done: counted(stats?.totalFlashcards) },
+      { key: 'take_quiz', href: '/app/study', done: counted(stats?.totalQuizzes) },
       { key: 'review_cards', href: '/app/study', done: reviewed },
     ];
   }
