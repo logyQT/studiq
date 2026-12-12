@@ -11,13 +11,14 @@ import { useApiQuery } from '@/hooks/use-api';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { usePermission } from '@/hooks/use-permission';
 import type { DashboardArea } from '@/lib/dashboard-home';
-import { activeNavId, navSections } from '@/lib/nav-manifest';
+import { activeNavId, navSections, type Space } from '@/lib/nav-manifest';
 import { questionReportKeys } from '@/lib/query-keys';
 
 export function AppSidebar({
   area,
+  space,
   ...props
-}: { area: DashboardArea } & React.ComponentProps<typeof Sidebar>) {
+}: { area: DashboardArea; space: Space } & React.ComponentProps<typeof Sidebar>) {
   const pathname = usePathname();
   const { user } = useAuth();
   const entitlement = useEntitlement();
@@ -26,11 +27,13 @@ export function AppSidebar({
   const { data: reportsUnread } = useApiQuery<{ count: number }>({
     queryKey: questionReportKeys.unreadCount,
     url: '/api/v1/question-reports/unread-count',
-    enabled: !!user,
+    // The surface is unreachable in the personal space, so its badge cannot
+    // render and the poll is dead weight.
+    enabled: !!user && space === 'shared',
     staleTime: 30 * 1000,
   });
 
-  const groups = navSections(area, { permission, entitlement }, reportsUnread?.count);
+  const groups = navSections(area, { permission, entitlement, space }, reportsUnread?.count);
   const activeId = activeNavId(
     pathname,
     groups.flatMap((group) => group.items),

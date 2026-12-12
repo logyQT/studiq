@@ -1,19 +1,10 @@
-'use client';
+import { AppShellRoute } from '@/components/layout/AppShellRoute';
 
-import { useRouter } from 'next/navigation';
-import { useEffect } from 'react';
-import { AppShell } from '@/components/layout/AppShell';
-import { useOrgs } from '@/hooks/use-orgs';
-
+/** The area is organization-only, so it is always the shared space: no read here. */
 export default function ManageLayout({ children }: { children: React.ReactNode }) {
-  const { needsOnboarding } = useOrgs();
-  const router = useRouter();
-
-  useEffect(() => {
-    if (needsOnboarding) {
-      router.replace('/setup/org');
-    }
-  }, [needsOnboarding, router]);
-
-  return <AppShell area="/manage">{children}</AppShell>;
+  return (
+    <AppShellRoute area="/manage" space="shared" onboardingRedirect="/setup/org">
+      {children}
+    </AppShellRoute>
+  );
 }
