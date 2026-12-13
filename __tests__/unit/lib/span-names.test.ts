@@ -82,12 +82,23 @@ describe('normalizeHttpSpanName', () => {
     );
   });
 
-  it('reduces a storage bucket path to the object route', () => {
+  it('reduces a storage bucket path to its service route', () => {
     expect(
       normalizeHttpSpanName(
         'fetch GET https://abcdefghijklmnop.supabase.co/storage/v1/bucket/avatars/file.png',
       ),
-    ).toBe('GET /storage/v1/object');
+    ).toBe('GET /storage/v1/bucket');
+    expect(
+      normalizeHttpSpanName(
+        'fetch GET https://abcdefghijklmnop.supabase.co/storage/v1/render/image/public/avatars/a.png',
+      ),
+    ).toBe('GET /storage/v1/render');
+  });
+
+  it('leaves a lookalike host untouched', () => {
+    const name = 'fetch GET https://abcdefghijklmnop.supabase.co.evil.test/rest/v1/t?id=1';
+
+    expect(normalizeHttpSpanName(name)).toBe(name);
   });
 });
 

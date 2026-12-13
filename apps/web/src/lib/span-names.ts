@@ -27,8 +27,9 @@ function servicePath(segments: string[]): string {
     return segments[2] ? `/auth/v1/${segments[2]}` : '/auth/v1';
   }
   if (service === 'storage' && version === 'v1') {
-    // Bucket, object id and file path are per-request values.
-    return '/storage/v1/object';
+    // Bucket, object id and file path are per-request values; keep the service
+    // route (`object`, `bucket`, `render`) so the metric stays truthful.
+    return segments[2] ? `/storage/v1/${segments[2]}` : '/storage/v1';
   }
   return `/${segments.slice(0, 3).join('/')}`;
 }
