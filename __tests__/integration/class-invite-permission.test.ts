@@ -70,11 +70,21 @@ function requireLocalDatabaseUrl(): string {
   return localDatabaseUrl;
 }
 
-/** Replay the shipped 2b-5 migration so a reverted predicate cannot survive. */
+/**
+ * Replay the shipped 2b-5 migration so a reverted predicate cannot survive, and
+ * then the newer invitation file: both replace `accept_org_invitation`, and a
+ * reset applies them in this order, so a replay that stopped at 2b-5 would leave
+ * the database in a state no migration produces (#1877).
+ */
 async function installShippedSql(): Promise<void> {
   const sql = postgres(requireLocalDatabaseUrl(), { max: 1, onnotice: () => {} });
   try {
-    await sql.unsafe(readFileSync('supabase/migrations/20261120170000_class_invites.sql', 'utf8'));
+    for (const migration of [
+      'supabase/migrations/20261120170000_class_invites.sql',
+      'supabase/migrations/20261209203223_invitation_target_account_type.sql',
+    ]) {
+      await sql.unsafe(readFileSync(migration, 'utf8'));
+    }
   } finally {
     await sql.end();
   }

@@ -19,7 +19,7 @@ Zalogowany student3@dev.local.
 ## Expected result
 
 - Student może korzystać z panelu /app bez organizacji (brak wymuszonego onboardingu).
-- Przełącznik pokazuje „StudiQ / Student”; po rozwinięciu „Nie należysz do żadnej organizacji” i opcję „Dołącz do klasy”.
+- Przełącznik pokazuje „StudiQ / Osobiste”; po rozwinięciu „Przestrzenie” i opcję „Dołącz do klasy”.
 
 ## Seed (QA-suite tenant)
 
@@ -56,10 +56,12 @@ bun scripts/qa-tenant.ts ONB-05 --profile bare --role student --fresh
   `/api/v1/stats/student/overview`, `/api/v1/assignments` i `/api/v1/me/entitlements`
   odpowiadają `200` dla konta bez organizacji.
 - Góra paska bocznego to przełącznik organizacji w stanie samodzielnym: „StudiQ”
-  z wierszem roli „Student” pod spodem (brak nazwy organizacji i awatara).
-- Rozwinięcie otwiera menu z wyszarzoną etykietą „Nie należysz do żadnej
-  organizacji”, separatorem i jedną pozycją: „Dołącz do klasy”.
+  z wierszem zakresu „Osobiste” pod spodem (brak nazwy organizacji i awatara).
+- Rozwinięcie otwiera menu z nagłówkiem „Przestrzenie”, pozycją „StudiQ /
+  Osobiste” ze znacznikiem bieżącego zakresu jako **pierwszą** pozycją listy, a po
+  niej jedyną przegrodą i pozycją „Dołącz do klasy”. Nad wierszem „Osobiste” nie ma
+  przegrody.
 - „Dołącz do klasy” prowadzi do `/app/join`, gdzie widać kartę „Dołącz do klasy”:
   pole „Kod zaproszenia” (placeholder „Wklej kod lub link zaproszenia”) i przycisk
   „Dołącz”, nieaktywny przy pustym polu. Na tej stronie przełącznik nadal pokazuje
-  „StudiQ / Student”.
+  „StudiQ / Osobiste”.

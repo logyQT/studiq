@@ -1,6 +1,6 @@
 import {
-  AccountType,
   evaluateScope,
+  isAccountType,
   isPermissionCatalogKey,
   isPersonalPermissionKey,
   PERMISSIONS,
@@ -17,7 +17,7 @@ import { createClient } from '@studiq/server/lib/supabase/server';
 
 export type { PermissionKey, PermissionScope, ResourceAccess };
 // ── Re-exports (single frontend + backend surface) ────────────────────────
-export { evaluateScope, Permission };
+export { evaluateScope, isAccountType, Permission };
 
 // ── Pure evaluation (client + server) ──────────────────────────────────────
 export function evaluate(args: {
@@ -135,12 +135,6 @@ export function isResourceType(value: string): value is ResourceType {
 
 export function isPermissionScope(value: unknown): value is PermissionScope {
   return value === 'own' || value === 'group' || value === 'organization';
-}
-
-export function isAccountType(value: unknown): value is AccountType {
-  return (
-    value === AccountType.STUDENT || value === AccountType.EDUCATOR || value === AccountType.MANAGER
-  );
 }
 
 function resourceTypeFromPermission(permission: string): ResourceType | null {

@@ -42,6 +42,10 @@ const AccountTypeEnum = z.enum([AccountType.STUDENT, AccountType.EDUCATOR, Accou
  *
  * The persona is required in every action so the write order can start there:
  * the action needs a typed claim, and the storage refuses an untyped actor.
+ * The one exception is a join: an untyped caller carrying an org invitation is
+ * typed by the invitation row, so the packet sends no `accountType` and the
+ * service reads it (ADR-0016 §4.1, §4.5). A join without a token has nothing to
+ * read, so the field stays required there.
  * `connect` body validation is stricter than the schema can express, so the
  * action-specific payload is checked in `superRefine` and never in the service.
  */
@@ -49,7 +53,7 @@ export const FinalizeSetupSchema = registry.register(
   'FinalizeSetupRequest',
   z
     .object({
-      accountType: AccountTypeEnum,
+      accountType: AccountTypeEnum.optional(),
       action: z.enum(SETUP_ACTIONS, { error: ValidationErrorCode.INVALID_INPUT }),
       join: z
         .object({
@@ -79,6 +83,15 @@ export const FinalizeSetupSchema = registry.register(
         ctx.addIssue({
           code: 'custom',
           path: ['join'],
+          message: ValidationErrorCode.REQUIRED,
+        });
+      }
+      // The persona is absent only where an invitation can answer instead: a
+      // join that carries the token the accept reads.
+      if (value.accountType === undefined && !(value.action === 'join' && value.join)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['accountType'],
           message: ValidationErrorCode.REQUIRED,
         });
       }

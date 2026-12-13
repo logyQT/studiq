@@ -24,7 +24,7 @@ import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
  * Acceptance points:
  * 1. `GET /api/v1/me/entitlements` as the teacher does not contain `quiz.templates`
  *    (the 403s below are the entitlement gate, not a persona rule).
- * 2. `/edu/quizzes` keeps the „Quizy” heading, shows the plan card
+ * 2. `/edu/quizzes` keeps the „Quizy” breadcrumb leaf, shows the plan card
  *    („Biblioteka testów” + „Zobacz plany”) and has no „Nowy quiz” button.
  * 3. `POST /api/v1/teacher/quizzes {"name":"…"}` → 403 `FORBIDDEN`, also with an
  *    invalid body (the gate is the first statement, before the parse).
@@ -134,7 +134,7 @@ test.describe('@case:EDU-QZ-06 @area:EDU @prio:P2 free teacher gets the plan car
     // --- Step 1: the list shows the plan card, no "Nowy quiz" ----------------
     await page.goto('/edu/quizzes');
     await expect(page).toHaveURL(/\/edu\/quizzes$/);
-    await expect(page.getByRole('heading', { name: COPY.listTitle, exact: true })).toBeVisible();
+    await expect(page.locator('[data-slot="breadcrumb-page"]')).toHaveText(COPY.listTitle);
     await expect(page.getByText(COPY.lockedTitle, { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: COPY.lockedCta, exact: true })).toBeVisible();
     await expect(

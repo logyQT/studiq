@@ -1,3 +1,4 @@
+import { countOwned } from '@studiq/server/lib/usage-counters';
 import type { RequestContext } from '@studiq/authz';
 import { dbCount, dbRows } from '@studiq/server/lib/supabase/rows';
 import {
@@ -17,7 +18,6 @@ import type {
 } from '@studiq/server/models/flashcard-deck.model';
 import {
   applyAccessFilter,
-  ownScopedQuery,
   EMPTY_PAGE,
   listFilters,
   pageParams,
@@ -53,7 +53,7 @@ export class FlashcardDeckService {
       if (!shareCheck.data) return failure('FORBIDDEN');
     }
 
-    const deckCount = await this.countOwned(supabase, ctx);
+    const deckCount = await countOwned(supabase, ctx, 'flashcard_decks');
     await limitsResolver.checkLimit(ctx, 'max_decks', deckCount);
 
     if (data.flashcardIds && data.flashcardIds.length > 0) {
@@ -482,26 +482,6 @@ export class FlashcardDeckService {
     }
 
     return success({ updated: deckIds.length });
-  }
-
-  /**
-   * Count the caller's decks for the limit check (#233): inside an org the count
-   * is scoped to content owned by the caller **in that org**, so personal-space
-   * decks never consume the org plan's capacity. Outside an org the count is the
-   * caller's personal (`organization_id IS NULL`) decks, so org decks never
-   * consume the personal plan's capacity (#1710).
-   */
-  private async countOwned(
-    supabase: SupabaseClient<Database>,
-    ctx: RequestContext,
-  ): Promise<number> {
-    const query = ownScopedQuery(
-      supabase.from('flashcard_decks').select('*', { count: 'exact', head: true }),
-      ctx,
-    );
-
-    const { count } = await query;
-    return count ?? 0;
   }
 }
 export const flashcardDeckService = wrapService(

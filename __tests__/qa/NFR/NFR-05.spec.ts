@@ -226,7 +226,7 @@ test.describe('NFR-05 — keyboard operability', () => {
     await expect(page).toHaveURL(/\/app$/, { timeout: 20_000 });
   });
 
-  test('the registration form is keyboard operable: field order, Space opens the account-type list, Esc closes it and Enter submits', async ({
+  test('the registration form is keyboard operable: field order and Enter submits', async ({
     page,
   }) => {
     await page.goto('/register');
@@ -234,12 +234,13 @@ test.describe('NFR-05 — keyboard operability', () => {
     const name = page.locator('input#name');
     const email = page.locator('input#email');
     const password = page.locator('input#password');
-    const accountType = page.locator('button[data-slot="select-trigger"]');
-    const options = page.getByRole('option');
+    const submit = page.getByRole('button', { name: 'Zarejestruj się', exact: true });
     const wordmark = page.getByRole('link', { name: 'StudiQ', exact: true });
     const signIn = page.getByRole('link', { name: 'Zaloguj się', exact: true });
 
     await expect(name).toBeVisible();
+    // ADR-0016 §4.5: sign-up names no persona, so the form has no listbox to open.
+    await expect(page.getByRole('combobox')).toHaveCount(0);
 
     // The panel's wordmark and the „Zaloguj się” exit come before the form, so the
     // walk starts outside it; the form is still reached by keyboard from there.
@@ -252,38 +253,17 @@ test.describe('NFR-05 — keyboard operability', () => {
     await expectVisibleFocus(page, 'name field');
 
     expect(await tabTo(page, email, { label: 'e-mail field' })).toBeLessThanOrEqual(2);
-    expect(await tabTo(page, accountType, { label: 'account type' })).toBeLessThanOrEqual(2);
-    await expect(accountType).toBeFocused();
-    await expectVisibleFocus(page, 'account type');
+    await expect(email).toBeFocused();
+    await expectVisibleFocus(page, 'e-mail field');
 
-    // Space opens the listbox and moves focus onto the selected/first option.
-    await page.keyboard.press('Space');
-    await expect(accountType).toHaveAttribute('aria-expanded', 'true');
-    await expect(options).toHaveCount(3);
-    await expect(options.first()).toBeFocused();
-
-    // Esc closes it without a selection and returns focus to the trigger.
-    await page.keyboard.press('Escape');
-    await expect(accountType).toHaveAttribute('aria-expanded', 'false');
-    await expect(options).toHaveCount(0);
-    await expect(accountType).toBeFocused();
-    await expectVisibleFocus(page, 'account type after Esc');
-
-    // Space again, ArrowDown + Enter picks the second account type.
-    await page.keyboard.press('Space');
-    await expect(accountType).toHaveAttribute('aria-expanded', 'true');
-    await page.keyboard.press('ArrowDown');
-    await expect(options.nth(1)).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(accountType).toHaveAttribute('aria-expanded', 'false');
-    await expect(accountType).toBeFocused();
-    // The native select rendered by Radix mirrors the form value: „educator”.
-    await expect(page.locator('select')).toHaveValue('educator');
-
-    // Tab reaches the password field; Enter submits the form.
     expect(await tabTo(page, password, { label: 'password field' })).toBeLessThanOrEqual(2);
     await expect(password).toBeFocused();
     await expectVisibleFocus(page, 'password field');
+
+    // The submit button is reachable from the last field, and Enter submits the form.
+    expect(await tabTo(page, submit, { label: 'submit button' })).toBeLessThanOrEqual(2);
+    await expect(submit).toBeFocused();
+    await expectVisibleFocus(page, 'submit button');
 
     await page.keyboard.press('Enter');
     const messages = page.locator('[data-slot="form-message"]');

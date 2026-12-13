@@ -3,8 +3,8 @@ import { roleGuard } from '@studiq/server/guards/role.guard';
 import { describe, expect, it } from 'vitest';
 
 describe('roleGuard', () => {
-  it('returns false when role is undefined', () => {
-    expect(roleGuard(undefined, [AccountType.STUDENT])).toBe(false);
+  it('returns false for an untyped session (null)', () => {
+    expect(roleGuard(null, [AccountType.STUDENT])).toBe(false);
   });
 
   it('returns true when role is in allowedRoles', () => {

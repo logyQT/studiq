@@ -475,6 +475,9 @@ async function seedTwoOrg(
         token: `qa-mgr03-${invite.id.replace(/-/g, '').slice(0, 24)}`,
         organization_id: seeded.orgId!,
         target_org_role_id: seeded.roleIds.member!,
+        // ADR-0016 §4.5: an org invitation names the persona it grants; the
+        // seeded invitee accepts as a student.
+        target_account_type: 'student',
         inviter_id: manager.id,
         expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
         is_accepted: false,

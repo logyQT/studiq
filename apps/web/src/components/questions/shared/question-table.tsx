@@ -1,6 +1,7 @@
 'use client';
 
 import type { Question } from '@studiq/server/models/question.model';
+import type { QuestionUsage } from '@studiq/server/models/question-usage.model';
 import {
   Badge,
   Button,
@@ -35,6 +36,7 @@ import {
   ActionMenuItem,
   type ActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
+import { QuestionUsageBadge } from '@/components/questions/shared/question-usage';
 import { NoResultsState } from '@/components/shared/empty-state';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
 
@@ -85,6 +87,8 @@ interface QuestionTableProps {
   isError?: boolean;
   onRetry: () => void;
   t: ReturnType<typeof useTranslations>;
+  /** Where each listed item is used; staff only. */
+  usage?: Record<string, QuestionUsage>;
 }
 
 interface SortHeaderProps {
@@ -203,6 +207,7 @@ export function QuestionTable({
   isError = false,
   onRetry,
   t,
+  usage = {},
 }: QuestionTableProps) {
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   // One rule for every list (#666): a filter that hid every row says so, and never reuses the
@@ -296,7 +301,10 @@ export function QuestionTable({
           <TableBody>
             {questions.map((q) => (
               <TableRow key={q.id}>
-                <TableCell className="max-w-md truncate font-medium">{q.content}</TableCell>
+                <TableCell className="max-w-md font-medium">
+                  <div className="truncate">{q.content}</div>
+                  <QuestionUsageBadge usage={usage[q.id]} />
+                </TableCell>
                 <TableCell>
                   <Badge variant="secondary">
                     {q.type === 'mcq'

@@ -238,9 +238,11 @@ documented in [CI](ci.md).
   personal test keys.
 - **CI:** unit, integration, e2e and QA run with the mock driver and need no
   Stripe secret (`vitest.config.ts` forces `APP_ENV=test`,
-  `PAYMENT_DRIVER=mock`). The opt-in sandbox suite is **not wired into CI
-  today**; if it is ever enabled, run it only via manual/trusted-branch dispatch
-  behind an `environment:` with reviewers, never on fork PRs.
+  `PAYMENT_DRIVER=mock`). The Stripe sandbox suite is a separate, opt-in job and
+  never a required check: `STRIPE_SANDBOX_ENABLED=true` turns it on, and it runs
+  on `schedule`, `workflow_dispatch`, a `payments` label, or a payment-path
+  change. A fork PR cannot read its secret, so a fork run fails the
+  configuration check instead of skipping every spec.
 - **Production:** the live `rk_live_` key exists only in the production secret
   store. No engineer keeps a copy, no key is shared, and it is rotated on
   offboarding or any suspected exposure.

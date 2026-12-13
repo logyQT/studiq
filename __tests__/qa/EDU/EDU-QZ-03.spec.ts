@@ -89,7 +89,7 @@ async function getData<T>(page: Page, url: string): Promise<T> {
 async function createQuiz(
   page: Page,
   tag: string,
-): Promise<{ id: string; contents: [string, string, string] }> {
+): Promise<{ id: string; name: string; contents: [string, string, string] }> {
   const bank = await postJson<{ id: string }>(page, '/api/v1/questions/banks', {
     name: `EDU-QZ-03 bank ${tag}`,
   });
@@ -116,8 +116,9 @@ async function createQuiz(
     questionIds.push(question.body.data.id);
   }
 
+  const quizName = `EDU-QZ-03 quiz ${tag}`;
   const quiz = await postJson<{ id: string }>(page, '/api/v1/teacher/quizzes', {
-    name: `EDU-QZ-03 quiz ${tag}`,
+    name: quizName,
     description: 'kolejność i punkty',
   });
   expect(quiz.status, 'POST /api/v1/teacher/quizzes').toBe(201);
@@ -129,7 +130,7 @@ async function createQuiz(
   );
   expect(added.status, 'POST /api/v1/teacher/quizzes/:id/questions').toBe(200);
 
-  return { id: quiz.body.data.id, contents };
+  return { id: quiz.body.data.id, name: quizName, contents };
 }
 
 /** The question rows of the editor (the cards that own a points input). */
@@ -224,13 +225,16 @@ test.describe('@case:EDU-QZ-03 @area:EDU @prio:P2 quiz question order and points
     await loginAs(page, tenant, 'teacher', { locale: 'pl', waitFor: /\/edu/ });
     expect(new URL(page.url()).pathname, 'the educator lands on /edu').toBe('/edu');
 
-    const { id: quizId, contents } = await createQuiz(page, tag);
+    const { id: quizId, name: quizName, contents } = await createQuiz(page, tag);
     const [first, second, third] = contents;
 
     // ── Prerequisite state: three questions, one point each ─────────────────
     await page.goto(`/edu/quizzes/${quizId}/edit`);
     await expect(page).toHaveURL(new RegExp(`/edu/quizzes/${quizId}/edit$`));
-    await expect(page.getByRole('heading', { name: COPY.title, exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { level: 1, name: quizName, exact: true }),
+    ).toBeVisible();
+    await expect(page.locator('[data-slot="breadcrumb-page"]')).toHaveText(COPY.title);
 
     await expect
       .poll(() => readOrder(page), { message: 'initial question order' })
@@ -333,7 +337,9 @@ test.describe('@case:EDU-QZ-03 @area:EDU @prio:P2 quiz question order and points
 
     // ── The reload shows exactly what was saved ─────────────────────────────
     await page.reload();
-    await expect(page.getByRole('heading', { name: COPY.title, exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { level: 1, name: quizName, exact: true }),
+    ).toBeVisible();
     await expect
       .poll(() => readOrder(page), { message: 'order after the reload' })
       .toEqual([third, second]);

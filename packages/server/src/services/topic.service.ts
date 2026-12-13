@@ -1,3 +1,4 @@
+import { shareGroupIds } from '@studiq/server/lib/share-groups';
 import type { RequestContext } from '@studiq/authz';
 import { dbCount, dbRows } from '@studiq/server/lib/supabase/rows';
 import {
@@ -57,12 +58,9 @@ export class TopicService {
     const supabase = await this.clientFactory();
     const topicVisibility = defaultTopicVisibility(ctx);
 
-    const groupIds = data.visibility === 'group' ? [...new Set(data.groupIds ?? [])] : [];
-    if (groupIds.length > 0) {
-      const shareCheck = await groupService.canShareContentToGroups(ctx, groupIds, ctx.activeOrgId);
-      if (isFailure(shareCheck)) return failure(shareCheck.error);
-      if (!shareCheck.data) return failure('FORBIDDEN');
-    }
+    const shared = await shareGroupIds(ctx, data);
+    if (isFailure(shared)) return shared;
+    const groupIds = shared.data;
 
     const { data: topic, error } = await supabase
       .from('topics')

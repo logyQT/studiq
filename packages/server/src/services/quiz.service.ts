@@ -1,3 +1,4 @@
+import { countQuizAttemptsToday } from '@studiq/server/lib/usage-counters';
 import type { RequestContext } from '@studiq/authz';
 import { accessibleFilter, Permission } from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
@@ -26,22 +27,11 @@ export class QuizService {
     const filter = await accessibleFilter(ctx, Permission.QUESTION_READ, 'question');
     if (isImpossibleFilter(filter)) return success({ questions: [], attemptId: '' });
 
-    // Daily practice-quiz quota: count only attempts started today that are not
-    // part of a teacher assignment (assignment attempts are capped by
-    // `teacher_assignments.max_attempts` instead).
-    const dayStart = new Date();
-    dayStart.setUTCHours(0, 0, 0, 0);
-
-    const { count: attemptsToday } = await supabase
-      .from('quiz_attempts')
-      .select('*', { count: 'exact', head: true })
-      .eq('user_id', ctx.userId)
-      // The durable marker: a finished attempt of a since-deleted assignment is not practice
-      // and must not consume the daily practice quota (#657).
-      .eq('is_assignment_attempt', false)
-      .gte('started_at', dayStart.toISOString());
-
-    await limitsResolver.checkLimit(ctx, 'max_quiz_attempts_per_day', attemptsToday ?? 0);
+    await limitsResolver.checkLimit(
+      ctx,
+      'max_quiz_attempts_per_day',
+      await countQuizAttemptsToday(supabase, ctx),
+    );
 
     let query = supabase.from('questions').select(QUESTION_PAYLOAD_SELECT).neq('status', 'deleted');
 

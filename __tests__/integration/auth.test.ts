@@ -64,7 +64,6 @@ describe(`Auth Integration`, () => {
           email: uniqueEmail,
           password: 'TestPass123',
           name: 'Test User',
-          accountType: 'educator',
         }),
       });
 
@@ -83,7 +82,6 @@ describe(`Auth Integration`, () => {
           email: 'not-an-email',
           password: 'TestPass123',
           name: 'Test User',
-          accountType: 'educator',
         }),
       });
 
@@ -103,7 +101,6 @@ describe(`Auth Integration`, () => {
           email: 'test@example.com',
           password: 'short',
           name: 'Test User',
-          accountType: 'educator',
         }),
       });
 
@@ -114,10 +111,13 @@ describe(`Auth Integration`, () => {
       expect(body.success).toBe(false);
     });
 
-    it('assigns correct brand plan key via handle_new_user trigger', async () => {
+    // ADR-0016 §4.5 / #1877: sign-up no longer writes a persona, so the trigger
+    // leaves the account untyped and holds no plan. A stale client that still
+    // sends `accountType` cannot make it stick.
+    it('leaves a fresh account untyped with no plan', async () => {
       const { createServiceClient } = await import('@studiq/server/lib/supabase/service');
       const serviceClient = createServiceClient();
-      const uniqueEmail = `plan-test-${suiteId}-${Date.now()}@example.com`;
+      const uniqueEmail = `untyped-plan-${suiteId}-${Date.now()}@example.com`;
 
       const req = createNextRequest('http://localhost/api/v1/auth/register', {
         method: 'POST',
@@ -125,35 +125,7 @@ describe(`Auth Integration`, () => {
         body: JSON.stringify({
           email: uniqueEmail,
           password: 'TestPass123',
-          name: 'Plan Test',
-          accountType: 'educator',
-        }),
-      });
-
-      const response = await registerPost(req);
-      expect(response.status).toBe(202);
-
-      const { data: profile } = await serviceClient
-        .from('profiles')
-        .select('personal_plan_key')
-        .eq('email', uniqueEmail)
-        .single();
-
-      expect(profile?.personal_plan_key).toBe('free');
-    });
-
-    it('mints no personal plan for a manager (ADR-0007)', async () => {
-      const { createServiceClient } = await import('@studiq/server/lib/supabase/service');
-      const serviceClient = createServiceClient();
-      const uniqueEmail = `manager-plan-${suiteId}-${Date.now()}@example.com`;
-
-      const req = createNextRequest('http://localhost/api/v1/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: uniqueEmail,
-          password: 'TestPass123',
-          name: 'Manager Plan Test',
+          name: 'Untyped Plan Test',
           accountType: 'manager',
         }),
       });
@@ -167,7 +139,7 @@ describe(`Auth Integration`, () => {
         .eq('email', uniqueEmail)
         .single();
 
-      expect(profile?.account_type).toBe('manager');
+      expect(profile?.account_type).toBeNull();
       expect(profile?.personal_plan_key).toBeNull();
     });
 
@@ -275,7 +247,6 @@ describe(`Auth Integration`, () => {
           email: `ws-${suiteId}-${Date.now()}@example.com`,
           password: 'TestPass123',
           name: '  ',
-          accountType: 'educator',
         }),
       });
 
@@ -302,7 +273,6 @@ describe(`Auth Integration`, () => {
             email: uniqueEmail,
             password: 'TestPass123',
             name: '  Jan Kowalski  ',
-            accountType: 'educator',
           }),
         }),
       );
@@ -336,7 +306,6 @@ describe(`Auth Integration`, () => {
               email: uniqueEmail,
               password: 'TestPass123',
               name,
-              accountType: 'educator',
             }),
           }),
         );

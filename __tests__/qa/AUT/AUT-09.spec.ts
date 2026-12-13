@@ -71,9 +71,7 @@ async function signInThroughForm(page: Page, email: string, password: string): P
 
 /** The flashcards page as the student sees it: its breadcrumb and empty deck list. */
 async function expectFlashcardsPage(page: Page): Promise<void> {
-  await expect(page.getByRole('navigation', { name: 'breadcrumb' })).toContainText(
-    COPY.flashcardsCrumb,
-  );
+  await expect(page.locator('nav[data-slot="breadcrumb"]')).toContainText(COPY.flashcardsCrumb);
   await expect(page.getByRole('button', { name: COPY.newDeck, exact: true }).first()).toBeVisible();
 }
 

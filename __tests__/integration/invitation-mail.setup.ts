@@ -10,6 +10,7 @@ import { json } from '#test/helpers/json';
 import { type BeforeResult, before } from '#test/helpers/test-user';
 import { cleanupInvitations, cleanupOrganizationDeep, mockUser } from '#test/integration/helpers';
 import { createNextRequest, createTypedServiceClient } from '#test/integration/test-utils';
+import { POST as renewPost } from '@/app/(backend)/api/v1/organization/invites/[id]/renew/route';
 import { POST as bulkPost } from '@/app/(backend)/api/v1/organization/invites/bulk/route';
 import { POST as invitePost } from '@/app/(backend)/api/v1/organization/invites/route';
 
@@ -112,6 +113,20 @@ export async function inviteBulk(
   const body = await json<{ data: { results: Array<{ data: CreatedInvite }> } }>(response);
   expect(body.data.results.length).toBe(entries.length);
   return body.data.results.map((result) => result.data);
+}
+
+/** Renews the invitation of this link through the real route; answers the status. */
+export async function renewOne(world: InviteWorld, invite: CreatedInvite, locale: 'pl' | 'en') {
+  const { data, error } = await createTypedServiceClient()
+    .from('invitations')
+    .select('id')
+    .eq('token', invite.inviteCode)
+    .single();
+  if (error) throw new Error(`could not read the invitation: ${error.message}`);
+  const response = await renewPost(post(world, `invites/${data.id}/renew`, { locale }), {
+    params: Promise.resolve({ id: data.id }),
+  });
+  return response.status;
 }
 
 /** The invitation rows persisted for these addresses. */

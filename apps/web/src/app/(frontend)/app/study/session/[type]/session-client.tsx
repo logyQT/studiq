@@ -26,6 +26,7 @@ import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
 import { withMissedCard } from '@/lib/missed-cards';
 import { serialRunner } from '@/lib/review-flush';
 import { canUndoRating, type PendingRating, splitPending, withoutRated } from '@/lib/review-undo';
+import { exitOutcome, finaliseSession } from '@/lib/session-finalise';
 import { ApiError, apiGet, apiPost, apiPut } from '@/lib/api';
 import { applyCramAction, cramActionForRating } from '@/lib/cram-queue';
 import { formatDate, formatDateTime } from '@/lib/datetime';
@@ -116,8 +117,6 @@ const PRACTICE_BATCH_URL = '/api/v1/flashcards/batch/practice';
 
 const BATCH_SIZE = 20;
 const REFILL_THRESHOLD = 5;
-/** Longest session the API accepts (CompleteSessionSchema). */
-const MAX_SESSION_MS = 7_200_000;
 
 function generateUUID(): string {
   return crypto.randomUUID();
@@ -259,6 +258,8 @@ export default function SessionClient(props: SessionClientProps) {
   const pendingUpdatesRef = useRef<PendingRating[]>([]);
   const lastSeqRef = useRef(0);
   const highestSentRef = useRef(0);
+  /** One toast per failure streak: the flush retries every 30 s and on each answer. */
+  const saveFailedRef = useRef(false);
   const [undoStep, setUndoStep] = useState<UndoStep | null>(null);
   const hasFinalisedRef = useRef(false);
   /**
@@ -288,6 +289,8 @@ export default function SessionClient(props: SessionClientProps) {
   const [totalAnswered, setTotalAnswered] = useState(0);
   const [sessionComplete, setSessionComplete] = useState(false);
   const [allCaughtUp, setAllCaughtUp] = useState(false);
+  const [exiting, setExiting] = useState(false);
+  const [finalising, setFinalising] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [summaryData, setSummaryData] = useState<{
     cardsStudied: number;
@@ -404,6 +407,7 @@ export default function SessionClient(props: SessionClientProps) {
         if (transitions.length > 0) {
           setLeechQueue((prev) => [...prev, ...transitions]);
         }
+        saveFailedRef.current = false;
         return true;
       } catch (err) {
         // A non-2xx is the common failure here; log the status `fetch` used to expose.
@@ -412,10 +416,17 @@ export default function SessionClient(props: SessionClientProps) {
           err instanceof ApiError ? err.status : err,
         );
         pendingUpdatesRef.current.unshift(...send);
+        // A failed flush leaves the rating only in memory: say so once, or the
+        // student finishes a session that the server never stored.
+        if (!saveFailedRef.current) {
+          saveFailedRef.current = true;
+          // The cram hand-off reports the same failure; one id keeps one toast.
+          toast.error(t('missed_save_failed'), { id: 'practice-save-failed' });
+        }
         return false;
       }
     },
-    [batchBody],
+    [batchBody, t],
   );
 
   const sendBatchUpdate = useCallback(
@@ -489,62 +500,90 @@ export default function SessionClient(props: SessionClientProps) {
     return () => clearInterval(interval);
   }, [sendBatchUpdate]);
 
+  const backUrl = isCramRoute ? '/app/study/cram' : '/app/study';
+
+  /**
+   * The one end-of-session body (#1913, #1914). An exhausted queue and an early
+   * exit both flush the held ratings, show the summary, write the session row
+   * and refresh the study caches.
+   */
+  const finalise = useCallback(async () => {
+    await finaliseSession(
+      {
+        flush: () => sendBatchUpdate(),
+        showSummary: setSummaryData,
+        completeSession: (body) =>
+          fetch('/api/v1/flashcards/practice/sessions/complete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          }),
+        invalidate: () => {
+          // The statistics and due counts were cached before this session; without this the
+          // student lands back on /app/stats/content with the pre-session numbers (#365).
+          for (const queryKey of flashcardKeys.afterStudySession) {
+            void queryClient.invalidateQueries({ queryKey });
+          }
+        },
+        // Same toast id as the flush's own report: one failure, one message.
+        notifySaveFailed: () => {
+          toast.error(t('missed_save_failed'), { id: 'practice-save-failed' });
+        },
+      },
+      {
+        sessionId: sessionIdRef.current,
+        startedAt,
+        endedAt: Date.now(),
+        cardsStudied: totalAnswered,
+        cardsCorrect: correctCount,
+        deckIds,
+        mode: isCram ? 'cram' : 'review',
+      },
+    );
+  }, [sendBatchUpdate, queryClient, t, startedAt, totalAnswered, correctCount, deckIds, isCram]);
+
   useEffect(() => {
     if (!sessionComplete && !allCaughtUp) return;
     if (hasFinalisedRef.current) return;
     hasFinalisedRef.current = true;
+    // The summary appears only after the flush resolves. Until then the session
+    // must not accept an exit that would navigate away from it (#1914).
+    setFinalising(true);
     dropUndo();
+    void finalise().finally(() => setFinalising(false));
+  }, [sessionComplete, allCaughtUp, finalise, dropUndo]);
 
-    // A tab left open overnight is not a 20-hour session; the API refuses more than two hours.
-    const durationMs = Math.min(Date.now() - startedAt, MAX_SESSION_MS);
-
-    const finalise = async () => {
-      await sendBatchUpdate();
-
-      const modeStr = isCram ? 'cram' : 'review';
-
-      setSummaryData({
+  /**
+   * Exit Session ends the session like an exhausted queue: the summary appears in
+   * place and the row is stored. A session with no rated card has nothing to
+   * store, so it refreshes the counts and leaves (#1914). A pending leech dialog
+   * still comes first; the summary waits for it rather than swallowing it.
+   */
+  const exitSession = useCallback(async () => {
+    if (exiting) return;
+    setExiting(true);
+    try {
+      dropUndo();
+      const outcome = exitOutcome({
         cardsStudied: totalAnswered,
-        cardsCorrect: correctCount,
-        durationMs,
-        mode: modeStr,
+        finalised: hasFinalisedRef.current,
       });
-
-      await fetch('/api/v1/flashcards/practice/sessions/complete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sessionId: sessionIdRef.current,
-          startedAt: new Date(startedAt).toISOString(),
-          completedAt: new Date().toISOString(),
-          durationMs,
-          cardsStudied: totalAnswered,
-          cardsCorrect: correctCount,
-          deckIds,
-          mode: modeStr,
-        }),
-      }).catch(() => {});
-
-      // The statistics and due counts were cached before this session; without this the student
-      // lands back on /app/stats/content with the pre-session numbers (#365).
-      for (const queryKey of flashcardKeys.afterStudySession) {
-        void queryClient.invalidateQueries({ queryKey });
+      if (outcome === 'leave') {
+        for (const queryKey of flashcardKeys.afterStudySession) {
+          void queryClient.invalidateQueries({ queryKey });
+        }
+        router.push(backUrl);
+        return;
       }
-    };
-
-    void finalise();
-  }, [
-    sessionComplete,
-    allCaughtUp,
-    totalAnswered,
-    correctCount,
-    startedAt,
-    isCram,
-    deckIds,
-    sendBatchUpdate,
-    queryClient,
-    dropUndo,
-  ]);
+      hasFinalisedRef.current = true;
+      await finalise();
+    } finally {
+      setExiting(false);
+    }
+    /* eslint-disable react-hooks/memo-dependencies -- every dep below is read inside this
+       async callback; the rule mis-infers them as unused because they appear after `await`. */
+  }, [exiting, dropUndo, totalAnswered, queryClient, router, backUrl, finalise]);
+  /* eslint-enable react-hooks/memo-dependencies */
 
   const withoutPending = useCallback((fetched: Flashcard[]) => {
     return withoutRated(fetched, pendingUpdatesRef.current);
@@ -634,17 +673,6 @@ export default function SessionClient(props: SessionClientProps) {
     undoRef.current = handleUndo;
   }, [handleUndo]);
 
-  // The toast lives only while its action can still restore the card.
-  useEffect(() => {
-    if (!undoStep || !undoAvailable) return undefined;
-    const id = toast(t('rating_saved'), {
-      action: { label: t('undo'), onClick: () => undoRef.current() },
-    });
-    return () => {
-      toast.dismiss(id);
-    };
-  }, [undoStep, undoAvailable, t]);
-
   const handleAnswer = useCallback(
     async (wasCorrect: boolean, confidenceLevel: number) => {
       if (processingRef.current) return;
@@ -729,8 +757,6 @@ export default function SessionClient(props: SessionClientProps) {
     /* eslint-enable react-hooks/memo-dependencies */
   );
 
-  const backUrl = isCramRoute ? '/app/study/cram' : '/app/study';
-
   /** Starts a cram round of `queue` in place: no reload, no re-fetch. */
   const startCramRound = useCallback(
     (queue: Flashcard[]) => {
@@ -771,7 +797,7 @@ export default function SessionClient(props: SessionClientProps) {
   const handleCramMissed = useCallback(async () => {
     // Ratings still unsent belong to the review. A cram request would write none of them.
     if (!(await sendBatchUpdate())) {
-      toast.error(t('missed_save_failed'));
+      toast.error(t('missed_save_failed'), { id: 'practice-save-failed' });
       return;
     }
     setCards(missedToCram);
@@ -1053,11 +1079,8 @@ export default function SessionClient(props: SessionClientProps) {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={async () => {
-                  dropUndo();
-                  await sendBatchUpdate();
-                  router.push(backUrl);
-                }}
+                disabled={exiting || finalising}
+                onClick={() => void exitSession()}
               >
                 <ArrowLeft data-icon="inline-start" /> {t('exit_session')}
               </Button>

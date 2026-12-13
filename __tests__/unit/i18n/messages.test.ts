@@ -316,6 +316,43 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
     }
   });
 
+  /**
+   * #1844 — the quiz library renders the shared collection toolbar, cards and
+   * empty view in its own namespace. A key that exists in one locale only would
+   * print the raw key on that locale's page.
+   */
+  it('translates the quiz library toolbar, count and empty copy in both locales', () => {
+    for (const localeMessages of Object.values(locales)) {
+      const copy = localeMessages.EduQuizzesPage as Record<string, string>;
+
+      for (const key of [
+        'search_placeholder',
+        'owner_mine',
+        'sort_newest',
+        'sort_recent',
+        'sort_oldest',
+        'sort_name_asc',
+        'sort_name_desc',
+        'quizzes_count',
+        'no_results_subject',
+        'delete_title',
+        'delete_desc',
+        'deleted',
+        'delete_failed',
+      ]) {
+        expect(copy[key], `EduQuizzesPage.${key}`).toBeTypeOf('string');
+        expect(copy[key], `EduQuizzesPage.${key}`).not.toHaveLength(0);
+      }
+      expect(copy.quizzes_count, 'EduQuizzesPage.quizzes_count').toContain('{count');
+    }
+  });
+
+  it('has the same EduQuizzesPage keys in en and pl', () => {
+    expect(Object.keys(en.EduQuizzesPage).toSorted()).toEqual(
+      Object.keys(pl.EduQuizzesPage).toSorted(),
+    );
+  });
+
   it('translates the select-all row in every deck view namespace', () => {
     for (const namespace of DECK_VIEW_NAMESPACES) {
       const copy = messages[namespace] as Record<string, string>;
@@ -976,5 +1013,19 @@ describe('language switcher copy (#634)', () => {
   it('drops the unused DashboardLayout.language key', () => {
     expect(en.DashboardLayout).not.toHaveProperty('language');
     expect(pl.DashboardLayout).not.toHaveProperty('language');
+  });
+});
+
+/** #1323 — the count of references the caller cannot see reads right at one and at many. */
+describe('QuestionUsage.hidden', () => {
+  it.each([
+    ['en', 1, '+1 owned by another teacher'],
+    ['en', 2, '+2 owned by other teachers'],
+    ['pl', 1, '+1 innego nauczyciela'],
+    ['pl', 2, '+2 innych nauczycieli'],
+  ] as const)('%s with %i reads "%s"', (locale, count, expected) => {
+    const t = createTranslator({ locale, messages: locales[locale], namespace: 'QuestionUsage' });
+
+    expect(t('hidden', { count })).toBe(expected);
   });
 });

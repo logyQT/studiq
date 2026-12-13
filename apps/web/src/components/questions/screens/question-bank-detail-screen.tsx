@@ -14,6 +14,11 @@ import { CreateFromQuestionDialog } from '@/components/flashcards/dialogs/create
 import { ReportQuestionDialog } from '@/components/question-reports/report-question-dialog';
 import { QuestionFormDialog } from '@/components/questions/shared/question-form-dialog';
 import { QuestionTable } from '@/components/questions/shared/question-table';
+import {
+  QuestionUsageList,
+  useDeleteImpact,
+  useQuestionUsage,
+} from '@/components/questions/shared/question-usage';
 import { QuestionBankTransfer } from '@/components/questions/shared/question-transfer';
 import { QuestionStudySheet } from '@/components/questions/study/question-study-sheet';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
@@ -157,6 +162,19 @@ export function QuestionBankDetailScreen({
   // The confirm dialog names the row it deletes: an id alone cannot tell two questions
   // apart when the menu opens on the wrong row (#1839).
   const deletingQuestion = deleteId ? questions.find((q) => q.id === deleteId) : undefined;
+
+  // Staff only, by the rule of the answer key; the server applies the same rule.
+  const audited = [...questions, ...(editingQuestion ? [editingQuestion] : [])].filter((q) =>
+    permission('question_bank.update', {
+      createdBy: q.created_by,
+      orgId: bank?.organization_id ?? undefined,
+    }),
+  );
+  const usage = useQuestionUsage([...new Set(audited.map((q) => q.id))]);
+  const deleteDescription = useDeleteImpact(
+    deleteId ? usage[deleteId] : undefined,
+    t('delete_desc'),
+  );
 
   const { data: topicsData } = useApiQuery<{ items: Topic[] }>({
     queryKey: topicKeys.options(activeOrg?.id),
@@ -386,6 +404,7 @@ export function QuestionBankDetailScreen({
         onRetry={() => refetchQuestions()}
         onReport={basePath.startsWith('/app') ? (q) => setReportQuestionId(q.id) : undefined}
         t={t}
+        usage={usage}
       />
 
       {reportQuestionId && (
@@ -419,6 +438,9 @@ export function QuestionBankDetailScreen({
         topics={topics}
         onSubmit={handleSubmit}
         t={tForm}
+        details={
+          <QuestionUsageList usage={editingQuestion ? usage[editingQuestion.id] : undefined} />
+        }
       />
 
       <DeleteConfirmDialog
@@ -427,7 +449,7 @@ export function QuestionBankDetailScreen({
         onConfirm={handleDelete}
         title={t('delete_title')}
         subject={deletingQuestion?.content}
-        description={t('delete_desc')}
+        description={deleteDescription}
         cancelText={t('common_cancel')}
         confirmText={t('common_delete')}
       />
