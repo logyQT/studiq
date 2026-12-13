@@ -64,9 +64,8 @@ function correctBadge(correct: number, total: number): string {
 }
 
 /**
- * The case's key → rating mapping. The labels are the base ones; a card whose
- * review state is „learning” renders the longer variants (`Nie pamiętam (reset)`,
- * `Dobrze (dalej)`, …), so the assertions match on the label prefix.
+ * The case's key → rating mapping. Every review state renders these four labels, and
+ * the assertions match on the label as a prefix so a suffix cannot hide a missing button.
  */
 const RATINGS = [
   { key: '1', label: 'Nie pamiętam', confidenceLevel: 1, wasCorrect: false },

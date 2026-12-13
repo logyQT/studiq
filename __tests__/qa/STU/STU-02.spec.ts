@@ -439,7 +439,7 @@ test.describe('@case:STU-02 @area:STU @prio:P2 student first-steps checklist', (
       page.getByText(CARD_BACK, { exact: true }).filter({ visible: true }),
       'the revealed card shows its answer',
     ).toHaveCount(1);
-    await page.getByRole('button', { name: 'Dobrze (dalej)' }).click();
+    await page.getByRole('button', { name: 'Dobrze' }).click();
     await expect(page.getByText('Sesja zakończona!')).toBeVisible();
 
     await page.goto('/app');

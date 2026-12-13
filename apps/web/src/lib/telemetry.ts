@@ -1,6 +1,7 @@
 import { logs, metrics, type Context } from '@opentelemetry/api';
 import type { LogRecordProcessor, ReadWriteLogRecord } from '@opentelemetry/sdk-logs';
 import { markLogsPipelineActive } from '@studiq/server/lib/log';
+import { HttpSpanNameProcessor } from '@/lib/http-span-name-processor';
 
 /**
  * One telemetry setup for every environment. The destination is configuration
@@ -107,6 +108,8 @@ export async function registerTelemetry(options: { serverless?: boolean } = {}):
     // On Vercel the platform instruments inbound HTTP; only fetch spans add
     // information. Locally the full Node set keeps DB and HTTP clients traced.
     instrumentations: serverless ? ['fetch'] : getNodeAutoInstrumentations(),
+    // "auto" keeps the default exporter: a custom list replaces it.
+    spanProcessors: ['auto', new HttpSpanNameProcessor()],
   });
 
   const logProvider = new LoggerProvider({

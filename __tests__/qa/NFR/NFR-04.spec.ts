@@ -71,7 +71,7 @@ const UI = {
   membersTitle: 'Członkowie',
   manageGroups: 'Zarządzaj grupami',
   cancel: 'Anuluj',
-  ratings: ['Nie pamiętam (reset)', 'Trudne (zostań)', 'Dobrze (dalej)', 'Łatwe (zakończ)'],
+  ratings: ['Nie pamiętam', 'Trudne', 'Dobrze', 'Łatwe'],
   sidebarTrigger: 'Przełącz pasek boczny',
 } as const;
 
@@ -221,7 +221,7 @@ test.describe('@case:NFR-04 @area:NFR @prio:P1 mobile layout at 375x812', () => 
 
     const ratings = UI.ratings.map((name) => page.getByRole('button', { name, exact: true }));
     for (const rating of ratings) {
-      await expect(rating, 'the four learning ratings are the study controls').toHaveCount(1);
+      await expect(rating, 'the four ratings are the study controls').toHaveCount(1);
     }
     await expectSeparateThumbTargets('study session', ratings);
 

@@ -1033,19 +1033,12 @@ export default function SessionClient(props: SessionClientProps) {
         good: t('rating_good_cram'),
         easy: t('rating_easy_cram'),
       }
-    : isLearningState
-      ? {
-          again: t('rating_again_learning'),
-          hard: t('rating_hard_learning'),
-          good: t('rating_good_learning'),
-          easy: t('rating_easy_learning'),
-        }
-      : {
-          again: t('rating_again'),
-          hard: t('rating_hard'),
-          good: t('rating_good'),
-          easy: t('rating_easy'),
-        };
+    : {
+        again: t('rating_again'),
+        hard: t('rating_hard'),
+        good: t('rating_good'),
+        easy: t('rating_easy'),
+      };
 
   // Cram never touches the schedule, so its buttons carry no outcome (#617).
   const hintSettings = hintSettingsFor(isCram, studySettings);
