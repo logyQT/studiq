@@ -48,8 +48,8 @@ const CATEGORY_ORDER: readonly NavCategory[] = [
 
 /**
  * Which space the shell shows: the caller's own content, or an organization's.
- * It is the membership signal `readSpace` reads on the server, never the active
- * scope — a member in the personal scope keeps the shared-space entries.
+ * `readSpace` reads it on the server from the caller's selected workspace, so a
+ * member who selects the personal workspace gets the personal shell.
  */
 export type Space = 'personal' | 'shared';
 
