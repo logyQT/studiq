@@ -14,10 +14,10 @@ export interface FlashcardReviewRatingLabels {
   easy: string;
 }
 
-/** A rating's label, with its outcome in muted text under it when there is one. */
+/** A rating's label, with the interval it schedules alongside it in muted text. */
 function RatingText({ label, hint }: { label: string; hint?: string }) {
   return (
-    <span className="flex flex-col items-start leading-tight">
+    <span className="flex items-baseline gap-1.5 leading-tight">
       <span>{label}</span>
       {hint && <span className="text-xs font-normal text-muted-foreground">{hint}</span>}
     </span>
