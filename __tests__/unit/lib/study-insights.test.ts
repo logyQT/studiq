@@ -204,9 +204,14 @@ const insights: StudentInsights = {
 describe('StudentInsightsService', () => {
   const client = mockSupabaseClient();
   const rpc = client.rpc;
-  const service = new StudentInsightsService(() => Promise.resolve(client));
+  let service: StudentInsightsService;
 
-  beforeEach(() => vi.clearAllMocks());
+  // A fresh service per test: the read cache is per instance, and a case that
+  // expects the database failure must not read the previous case's payload.
+  beforeEach(() => {
+    vi.clearAllMocks();
+    service = new StudentInsightsService(() => Promise.resolve(client));
+  });
 
   it('asks the database for the caller and the window', async () => {
     rpc.mockResolvedValue({ data: insights, error: null });
