@@ -24,7 +24,7 @@ export class HealthService {
    * Per instance: the warm `healthService` singleton is the cache every request
    * shares, and a test that constructs its own service starts empty.
    */
-  private supabaseStatus = createTtlCache<boolean>({ ttlMs: PROBE_TTL_MS, maxEntries: 1 });
+  private supabaseStatus = createTtlCache<boolean>({ ttlMs: PROBE_TTL_MS });
 
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
 

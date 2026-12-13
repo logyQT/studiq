@@ -8,7 +8,8 @@
  */
 export interface TtlCacheOptions {
   ttlMs: number;
-  maxEntries: number;
+  /** Omit for a cache keyed by a single value; the entry map is then unbounded. */
+  maxEntries?: number;
   /** Clock injection for tests. Reads the global clock on each call by default. */
   now?: () => number;
 }
@@ -50,6 +51,7 @@ export function createTtlCache<T>({
 
   function set(key: string, value: T): void {
     entries.set(key, { value, expiresAt: now() + ttlMs });
+    if (maxEntries === undefined) return;
 
     // Insertion order is the eviction order: the oldest key leaves first.
     while (entries.size > maxEntries) {

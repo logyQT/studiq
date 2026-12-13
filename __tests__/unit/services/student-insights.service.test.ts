@@ -106,4 +106,48 @@ describe('StudentInsightsService read cache', () => {
     expect(second).toEqual({ success: false, error: 'INTERNAL_SERVER' });
     expect(mock.rpc).toHaveBeenCalledTimes(2);
   });
+
+  it('serves the empty payload with zero study time when the RPC shape is unreadable', async () => {
+    const mock = mockSupabaseClient();
+    const service = new StudentInsightsService(() => Promise.resolve(mock));
+    mock.rpc.mockResolvedValue({ data: { unexpected: true }, error: null });
+
+    const result = await service.getInsights(createContext('fallback-user'), 30);
+
+    expect(result).toEqual({
+      success: true,
+      data: {
+        days: 30,
+        studyTime: {
+          totalMs: 0,
+          activeDays: 0,
+          avgMsPerActiveDay: 0,
+          byDay: [],
+          byWeekday: [],
+        },
+        mastery: [],
+        retention: [],
+      },
+    });
+  });
+
+  it('keeps at most 1000 users and evicts the oldest entry', async () => {
+    const mock = mockSupabaseClient();
+    const service = new StudentInsightsService(() => Promise.resolve(mock));
+    mock.rpc.mockResolvedValue({ data: payload(30), error: null });
+
+    for (let index = 0; index < 1_000; index += 1) {
+      await service.getInsights(createContext(`cap-user-${index}`), 30);
+    }
+    expect(mock.rpc).toHaveBeenCalledTimes(1_000);
+
+    // The 1001st user pushes the first out.
+    await service.getInsights(createContext('cap-user-1000'), 30);
+    await service.getInsights(createContext('cap-user-0'), 30);
+    expect(mock.rpc).toHaveBeenCalledTimes(1_002);
+
+    // The newest entry is still cached.
+    await service.getInsights(createContext('cap-user-1000'), 30);
+    expect(mock.rpc).toHaveBeenCalledTimes(1_002);
+  });
 });
