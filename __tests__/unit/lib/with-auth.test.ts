@@ -403,3 +403,50 @@ describe('withAuth — group roles are org-scoped (ADR-0015 §7.1)', () => {
     expect(ctx?.groupRoles).toEqual({});
   });
 });
+
+describe('withAuth — staging BYOK flag', () => {
+  let mock: ReturnType<typeof mockSupabaseClient>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mock = mockSupabaseClient();
+  });
+
+  async function contextFor(user: Record<string, unknown>): Promise<RequestContext | undefined> {
+    mock.auth.getUser.mockResolvedValue({ data: { user } });
+    let ctx: RequestContext | undefined;
+    await withAuth(request(), (c) => {
+      ctx = c;
+      return Promise.resolve(toNextResponse(OK));
+    });
+    return ctx;
+  }
+
+  it('reads the flag from app_metadata', async () => {
+    const ctx = await contextFor({
+      id: 'u1',
+      app_metadata: { account_type: AccountType.STUDENT, ai_byok: true },
+    });
+
+    expect(ctx?.byokEnabled).toBe(true);
+  });
+
+  it('never reads the user-writable user_metadata', async () => {
+    const ctx = await contextFor({
+      id: 'u1',
+      app_metadata: { account_type: AccountType.STUDENT },
+      user_metadata: { ai_byok: true },
+    });
+
+    expect(ctx?.byokEnabled).toBe(false);
+  });
+
+  it('treats an app_metadata flag that is not exactly true as off', async () => {
+    const ctx = await contextFor({
+      id: 'u1',
+      app_metadata: { account_type: AccountType.STUDENT, ai_byok: 'true' },
+    });
+
+    expect(ctx?.byokEnabled).toBe(false);
+  });
+});

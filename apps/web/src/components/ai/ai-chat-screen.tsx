@@ -25,8 +25,8 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { ScrollBackToBar } from '@/components/shared/scroll-back-to-bar';
 import { useAccountName } from '@/hooks/use-account-name';
 import { useAiChat } from '@/hooks/use-ai-chat';
+import { useAiAccess, useAiByokKey } from '@/hooks/use-ai-access';
 import { useApiQuery } from '@/hooks/use-api';
-import { useEntitlement } from '@/hooks/use-entitlement';
 import { useEntitlements } from '@/hooks/use-entitlements';
 import { useOrgs } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
@@ -55,11 +55,12 @@ interface AiChatScreenProps {
 }
 
 export function AiChatScreen({ deckId }: AiChatScreenProps) {
-  // Same query pair the settings page uses (`useEntitlement()` + `useEntitlements()`)
-  // to keep a provisional `false` from rendering the locked card mid-flight.
-  const entitlement = useEntitlement();
+  // `useAiAccess()` composes the `ai.chat` entitlement with the staging BYOK
+  // access; `useEntitlements()` stays for its pending state, so a provisional
+  // `false` never flashes the locked card mid-flight.
+  const canChat = useAiAccess();
+  const byokApiKey = useAiByokKey();
   const { isPending: entitlementsPending } = useEntitlements();
-  const canChat = entitlement('ai.chat');
 
   const {
     messages,
@@ -73,7 +74,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
     hasError,
     clearError,
     retry,
-  } = useAiChat({ enabled: canChat });
+  } = useAiChat({ enabled: canChat, byokApiKey });
   const { user } = useAuth();
   const accountName = useAccountName();
   const router = useRouter();

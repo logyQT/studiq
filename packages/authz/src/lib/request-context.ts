@@ -42,4 +42,10 @@ export interface RequestContext {
   groupIds: string[];
   groupRoles: Readonly<Record<string, GroupRole>>;
   permissionScopes: Partial<Record<string, PermissionScope>>;
+  /**
+   * The staging BYOK flag, read from `app_metadata.ai_byok` — server-owned,
+   * user-writable metadata is never consulted. Optional so an existing context
+   * literal still type-checks; every gate requires `=== true`.
+   */
+  byokEnabled?: boolean;
 }
