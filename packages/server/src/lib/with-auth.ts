@@ -37,7 +37,7 @@ async function resolveCaller() {
   const supabase = await createClient();
   try {
     const { data, error } = await supabase.auth.getClaims();
-    return { supabase, claims: error ? null : (data?.claims ?? null) };
+    return { supabase, claims: error ? null : data?.claims };
   } catch {
     // A malformed or unsupported JWT makes `getClaims` throw where `getUser`
     // returned an error. An unverifiable token is an unauthenticated caller, not
