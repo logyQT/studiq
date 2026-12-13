@@ -40,6 +40,9 @@ function emptyInsights(days: number): StudentInsights {
  * Read-only per user and window, and measuring it costs seconds, so a minute of
  * staleness is a fair trade (#657). The exported singleton holds this cache for
  * the life of the process, so every request in a warm instance reuses it.
+ *
+ * A key is one user and one window. `days` is caller-controlled, so the bound is
+ * entries, not users: one caller can occupy several windows.
  */
 function createInsightsCache(): TtlCache<StudentInsights> {
   return createTtlCache({ ttlMs: 60_000, maxEntries: 1_000 });
@@ -61,7 +64,7 @@ export class StudentInsightsService {
   async getInsights(ctx: RequestContext, days = 30): Promise<ServiceResult<StudentInsights>> {
     const key = `${ctx.userId}:${days}`;
     const cached = this.cache.get(key);
-    if (cached) return success(cached);
+    if (cached !== undefined) return success(cached);
 
     const supabase = await this.clientFactory();
 
@@ -73,13 +76,16 @@ export class StudentInsightsService {
     if (error) return toDbFailure(error);
 
     // A null or unexpected payload reports "nothing measured" for the requested
-    // window instead of a shape the client cannot read.
-    const insights = isStudentInsights(data) ? data : emptyInsights(days);
+    // window instead of a shape the client cannot read. It is not cached: only a
+    // payload the shape check accepts is served for the next minute.
+    if (!isStudentInsights(data)) {
+      return success(emptyInsights(days));
+    }
 
-    // Only a payload is kept: the next request retries a failure instead of
-    // serving the error for a minute.
-    this.cache.set(key, insights);
-    return success(insights);
+    // Only a validated payload is kept, so a transient unreadable answer and a
+    // database error both retry on the next request.
+    this.cache.set(key, data);
+    return success(data);
   }
 }
 

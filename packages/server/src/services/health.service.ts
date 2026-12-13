@@ -1,6 +1,5 @@
 import { wrapService } from '@studiq/server/lib/observability';
 import { createClient } from '@studiq/server/lib/supabase/server';
-import { createTtlCache } from '@studiq/server/lib/ttl-cache';
 import type {
   AppStatus,
   HealthStatusResponse,
@@ -15,16 +14,8 @@ import type { Database } from '../types/database';
 
 type HealthStatus = HealthStatusResponse;
 
-const PROBE_TTL_MS = 30_000;
-
 export class HealthService {
   private TIMEOUT_MS = 3000;
-
-  /**
-   * Per instance: the warm `healthService` singleton is the cache every request
-   * shares, and a test that constructs its own service starts empty.
-   */
-  private supabaseStatus = createTtlCache<boolean>({ ttlMs: PROBE_TTL_MS });
 
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
 
@@ -49,22 +40,7 @@ export class HealthService {
     };
   }
 
-  /**
-   * The boolean is cached, never the timeout wrapper: a probe that outlives
-   * `TIMEOUT_MS` still records its own answer when it lands, a cached "down"
-   * expires after `PROBE_TTL_MS`, and a hung probe leaves the next call free to
-   * start a new one instead of joining it.
-   */
   private async checkSupabase(): Promise<boolean> {
-    const cached = this.supabaseStatus.get('supabase');
-    if (cached !== undefined) return cached;
-
-    const up = await this.probeSupabase();
-    this.supabaseStatus.set('supabase', up);
-    return up;
-  }
-
-  private async probeSupabase(): Promise<boolean> {
     try {
       const supabase = await this.clientFactory();
 

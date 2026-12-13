@@ -1,7 +1,5 @@
 import { createTtlCache } from '@studiq/server/lib/ttl-cache';
-import { describe, expect, it, vi } from 'vitest';
-
-let release: (value: string) => void = () => {};
+import { describe, expect, it } from 'vitest';
 
 describe('createTtlCache', () => {
   it('serves a value that is still inside its TTL', () => {
@@ -34,36 +32,5 @@ describe('createTtlCache', () => {
     expect(cache.get('oldest')).toBeUndefined();
     expect(cache.get('middle')).toBe('b');
     expect(cache.get('newest')).toBe('c');
-  });
-
-  it('shares one in-flight load between concurrent getOrLoad calls', async () => {
-    const cache = createTtlCache<string>({ ttlMs: 60_000, maxEntries: 10, now: () => 0 });
-    const load = vi.fn(
-      () =>
-        new Promise<string>((resolve) => {
-          release = resolve;
-        }),
-    );
-
-    const first = cache.getOrLoad('key', load);
-    const second = cache.getOrLoad('key', load);
-
-    expect(load).toHaveBeenCalledTimes(1);
-
-    release('loaded');
-    await expect(Promise.all([first, second])).resolves.toEqual(['loaded', 'loaded']);
-    // The loaded value is now cached, so a later call does not load again.
-    await expect(cache.getOrLoad('key', load)).resolves.toBe('loaded');
-    expect(load).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not cache a rejected load', async () => {
-    const cache = createTtlCache<string>({ ttlMs: 60_000, maxEntries: 10, now: () => 0 });
-    const load = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce('second');
-
-    await expect(cache.getOrLoad('key', load)).rejects.toThrow('boom');
-    await expect(cache.getOrLoad('key', load)).resolves.toBe('second');
-
-    expect(load).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,6 +1,6 @@
 /**
- * A bounded, in-process TTL cache for reads that are safe to serve briefly
- * stale (a measured insights RPC, the health probe).
+ * A bounded, in-process TTL cache for a read that is safe to serve briefly
+ * stale (the measured student-insights RPC).
  *
  * Scope is one process: a warm instance reuses entries, a cold one starts
  * empty, and two instances never share. No timer is scheduled — a serverless
@@ -8,8 +8,7 @@
  */
 export interface TtlCacheOptions {
   ttlMs: number;
-  /** Omit for a cache keyed by a single value; the entry map is then unbounded. */
-  maxEntries?: number;
+  maxEntries: number;
   /** Clock injection for tests. Reads the global clock on each call by default. */
   now?: () => number;
 }
@@ -17,11 +16,6 @@ export interface TtlCacheOptions {
 export interface TtlCache<T> {
   get(key: string): T | undefined;
   set(key: string, value: T): void;
-  /**
-   * Serves a fresh entry, joins the load already in flight for the key, or
-   * starts one. A rejected load is never cached, so the next call retries.
-   */
-  getOrLoad(key: string, load: () => Promise<T>): Promise<T>;
 }
 
 interface Entry<T> {
@@ -35,7 +29,6 @@ export function createTtlCache<T>({
   now = () => Date.now(),
 }: TtlCacheOptions): TtlCache<T> {
   const entries = new Map<string, Entry<T>>();
-  const inFlight = new Map<string, Promise<T>>();
 
   function get(key: string): T | undefined {
     const entry = entries.get(key);
@@ -51,7 +44,6 @@ export function createTtlCache<T>({
 
   function set(key: string, value: T): void {
     entries.set(key, { value, expiresAt: now() + ttlMs });
-    if (maxEntries === undefined) return;
 
     // Insertion order is the eviction order: the oldest key leaves first.
     while (entries.size > maxEntries) {
@@ -61,28 +53,5 @@ export function createTtlCache<T>({
     }
   }
 
-  function getOrLoad(key: string, load: () => Promise<T>): Promise<T> {
-    const cached = get(key);
-    if (cached !== undefined) return Promise.resolve(cached);
-
-    const pending = inFlight.get(key);
-    if (pending) return pending;
-
-    const loading = load().then(
-      (value) => {
-        inFlight.delete(key);
-        set(key, value);
-        return value;
-      },
-      (error: unknown) => {
-        inFlight.delete(key);
-        throw error;
-      },
-    );
-
-    inFlight.set(key, loading);
-    return loading;
-  }
-
-  return { get, set, getOrLoad };
+  return { get, set };
 }

@@ -112,9 +112,10 @@ describe('StudentInsightsService read cache', () => {
     const service = new StudentInsightsService(() => Promise.resolve(mock));
     mock.rpc.mockResolvedValue({ data: { unexpected: true }, error: null });
 
-    const result = await service.getInsights(createContext('fallback-user'), 30);
+    const first = await service.getInsights(createContext('fallback-user'), 30);
+    const second = await service.getInsights(createContext('fallback-user'), 30);
 
-    expect(result).toEqual({
+    expect(first).toEqual({
       success: true,
       data: {
         days: 30,
@@ -129,9 +130,12 @@ describe('StudentInsightsService read cache', () => {
         retention: [],
       },
     });
+    expect(second).toEqual(first);
+    // An unreadable shape is not cached: the next request asks the database again.
+    expect(mock.rpc).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps at most 1000 users and evicts the oldest entry', async () => {
+  it('keeps at most 1000 entries and evicts the oldest', async () => {
     const mock = mockSupabaseClient();
     const service = new StudentInsightsService(() => Promise.resolve(mock));
     mock.rpc.mockResolvedValue({ data: payload(30), error: null });
@@ -141,8 +145,12 @@ describe('StudentInsightsService read cache', () => {
     }
     expect(mock.rpc).toHaveBeenCalledTimes(1_000);
 
-    // The 1001st user pushes the first out.
+    // The 1001st entry pushes the first out. The second is still cached, which
+    // pins the bound at exactly 1000 rather than "some bound below it".
     await service.getInsights(createContext('cap-user-1000'), 30);
+    await service.getInsights(createContext('cap-user-1'), 30);
+    expect(mock.rpc).toHaveBeenCalledTimes(1_001);
+
     await service.getInsights(createContext('cap-user-0'), 30);
     expect(mock.rpc).toHaveBeenCalledTimes(1_002);
 
