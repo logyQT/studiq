@@ -13,8 +13,8 @@ const HTTP_SPAN_NAME = /^(?:fetch|http) ([A-Z]+) (https?:\/\/\S+)$/;
 
 const SUPABASE_HOST_SUFFIX = '.supabase.co';
 
-/** `/rest/v1/rpc/<fn>`, `/rest/v1/<table>`, `/auth/v1/<segment>`. */
-function servicePath(segments: string[]): string | undefined {
+/** `/rest/v1/rpc/<fn>`, `/rest/v1/<table>`, `/auth/v1/<segment>`, nothing else. */
+function servicePath(segments: string[]): string {
   const [service, version] = segments;
   if (service === 'rest' && version === 'v1') {
     // RPC argument names and values live in the body, so the function name is
@@ -30,15 +30,17 @@ function servicePath(segments: string[]): string | undefined {
     // Bucket, object id and file path are per-request values.
     return '/storage/v1/object';
   }
-  return undefined;
+  return `/${segments.slice(0, 3).join('/')}`;
 }
 
 export function normalizeHttpSpanName(name: string): string {
   const match = HTTP_SPAN_NAME.exec(name);
   if (!match) return name;
 
-  const [, method, url] = match;
-  if (!method || !url) return name;
+  // The pattern requires both groups; `String` keeps the read total without a
+  // guard for an impossible missing group.
+  const method = String(match[1]);
+  const url = String(match[2]);
 
   let parsed: URL;
   try {
@@ -50,7 +52,5 @@ export function normalizeHttpSpanName(name: string): string {
   if (!parsed.hostname.endsWith(SUPABASE_HOST_SUFFIX)) return name;
 
   const segments = parsed.pathname.split('/').filter(Boolean);
-  const path = servicePath(segments) ?? `/${segments.slice(0, 3).join('/')}`;
-
-  return `${method} ${path}`;
+  return `${method} ${servicePath(segments)}`;
 }

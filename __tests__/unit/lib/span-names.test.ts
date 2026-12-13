@@ -63,6 +63,32 @@ describe('normalizeHttpSpanName', () => {
   it('still names a route when the Supabase URL has no path', () => {
     expect(normalizeHttpSpanName('fetch GET https://abcdefghijklmnop.supabase.co')).toBe('GET /');
   });
+
+  it('keeps the service root when the route has no table', () => {
+    expect(normalizeHttpSpanName('fetch GET https://abcdefghijklmnop.supabase.co/rest/v1')).toBe(
+      'GET /rest/v1',
+    );
+  });
+
+  it('keeps the RPC root when the function name is missing', () => {
+    expect(
+      normalizeHttpSpanName('fetch GET https://abcdefghijklmnop.supabase.co/rest/v1/rpc'),
+    ).toBe('GET /rest/v1/rpc');
+  });
+
+  it('keeps the auth root when the endpoint name is missing', () => {
+    expect(normalizeHttpSpanName('fetch GET https://abcdefghijklmnop.supabase.co/auth/v1')).toBe(
+      'GET /auth/v1',
+    );
+  });
+
+  it('reduces a storage bucket path to the object route', () => {
+    expect(
+      normalizeHttpSpanName(
+        'fetch GET https://abcdefghijklmnop.supabase.co/storage/v1/bucket/avatars/file.png',
+      ),
+    ).toBe('GET /storage/v1/object');
+  });
 });
 
 function fakeSpan(name: string) {
@@ -86,5 +112,12 @@ describe('HttpSpanNameProcessor', () => {
     new HttpSpanNameProcessor().onStart(span);
 
     expect(span.updateName).not.toHaveBeenCalled();
+  });
+
+  it('completes the processor lifecycle with resolved promises', async () => {
+    const processor = new HttpSpanNameProcessor();
+
+    await expect(processor.forceFlush()).resolves.toBeUndefined();
+    await expect(processor.shutdown()).resolves.toBeUndefined();
   });
 });
