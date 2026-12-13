@@ -61,6 +61,33 @@ test.describe('the personal-space nav gate', () => {
     expect(html).not.toContain('data-nav-id="app.reports"');
   });
 
+  test('a member who selects the personal workspace loses the shared surfaces', async ({
+    page,
+  }) => {
+    await loginAs(page, 'student1@dev.local');
+    await page.waitForURL(/\/(app|edu)(\/|$)/, { timeout: 15_000 });
+
+    expect(await sidebarIds(page)).toContain('app.assignments');
+
+    const trigger = page
+      .locator('[data-slot="sidebar"] [data-sidebar="header"] [data-sidebar="menu-button"]')
+      .first();
+    await trigger.click();
+    await page.getByRole('menuitem', { name: t('DashboardLayout.personal_workspace') }).click();
+
+    // The switch lands on `/app`, the page already on screen, so only the
+    // refreshed server tree can take the entries away.
+    await expect.poll(async () => (await sidebarIds(page)).includes('app.assignments')).toBe(false);
+    const ids = await sidebarIds(page);
+    expect(ids).not.toContain('app.reports');
+
+    for (const { url, titleKey } of SHARED_SURFACES) {
+      await page.goto(url);
+      await expect(page.getByRole('heading', { name: '404' }), url).toBeVisible();
+      await expect(page.getByRole('heading', { name: t(titleKey) }), url).toHaveCount(0);
+    }
+  });
+
   test('a member keeps the shared surfaces and their pages render', async ({ page }) => {
     await loginAs(page, 'teacher1@dev.local');
     await page.waitForURL(/\/edu(\/|$)/, { timeout: 15_000 });

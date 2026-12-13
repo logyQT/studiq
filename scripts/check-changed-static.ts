@@ -15,6 +15,8 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import { checkPublicFunctionMarkers } from './check-db-functions';
+import { gitEnv } from './lib/git-env';
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -115,20 +117,6 @@ const TOOLS: Record<Target, ToolSpec> = {
     args: (files) => ['--reporter', 'gcc', '--config', '.squawk.toml', '--', ...files],
   },
 };
-
-/**
- * A caller's git redirection (lefthook sets `GIT_DIR` in hooks) would aim these
- * commands at another checkout, so the gate reads the repository it runs in.
- */
-function gitEnv(): NodeJS.ProcessEnv {
-  const redirected =
-    /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|PREFIX|NAMESPACE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/;
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const key of Object.keys(env)) {
-    if (redirected.test(key)) delete env[key];
-  }
-  return env;
-}
 
 function git(args: string[], cwd: string): string {
   const result = spawnSync('git', args, { cwd, env: gitEnv(), encoding: 'utf8' });
@@ -293,8 +281,28 @@ async function run(): Promise<void> {
     );
   }
 
-  if (failed.length > 0) {
-    console.error(`\nreview:changed: ${failed.join(', ')} reported findings above`);
+  // A new exposed function is an API endpoint; its migration must say who the
+  // actor is. The check judges added lines, and reads the line above a finding.
+  let markerFailed = false;
+  if (targets.squawk.length > 0) {
+    const findings = checkPublicFunctionMarkers(targets.squawk, ref, cwd);
+    if (findings.length > 0) {
+      markerFailed = true;
+      console.error(
+        '\ndb-functions: an exposed function needs a marker on its line or the line above',
+      );
+      for (const finding of findings) {
+        console.error(`  ${finding.file}:${finding.line}: ${finding.text}`);
+      }
+      console.error(
+        '  -- public-rpc: actor=auth.uid() | target=<why the target is checked> | no-actor=<why>',
+      );
+    }
+  }
+
+  if (failed.length > 0 || markerFailed) {
+    const names = [...failed, ...(markerFailed ? ['db-functions'] : [])];
+    console.error(`\nreview:changed: ${names.join(', ')} reported findings above`);
     process.exitCode = 1;
     return;
   }
