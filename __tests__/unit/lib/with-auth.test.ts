@@ -216,6 +216,18 @@ describe('withAuth — the caller comes from verified claims', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
+  it('returns 401 when getClaims throws on an unreadable JWT', async () => {
+    // A malformed payload makes auth-js throw (JSON parse / unsupported alg)
+    // where `getUser` returned an error result.
+    mock.auth.getClaims.mockRejectedValue(new SyntaxError('JSON Parse error'));
+    const handler = vi.fn(() => Promise.resolve(toNextResponse(OK)));
+
+    const res = await withAuth(request(), handler);
+
+    expect(res.status).toBe(401);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it('returns 401 when the claims carry no subject', async () => {
     mock.auth.getClaims.mockResolvedValue({
       data: { claims: { app_metadata: { account_type: AccountType.STUDENT } } },

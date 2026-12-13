@@ -28,13 +28,22 @@ export interface WithAuthOptions {
  * `getClaims()` replaces `getUser()` here: with an asymmetric signing key
  * auth-js verifies the JWT signature locally against the cached JWKS, so an
  * authenticated request costs no `/auth/v1/user` round trip. With a symmetric
- * (HS256) key it falls back to the same server verification `getUser()` makes,
- * so the swap is safe before the project moves to asymmetric keys.
+ * (HS256) key it falls back to a server check and returns the token payload.
+ * Local verification trusts `exp` and the signature only, so a session revoked
+ * elsewhere stays usable until the access token expires; the proxy's refresh
+ * keeps that window at the token lifetime.
  */
 async function resolveCaller() {
   const supabase = await createClient();
-  const { data, error } = await supabase.auth.getClaims();
-  return { supabase, claims: error ? null : (data?.claims ?? null) };
+  try {
+    const { data, error } = await supabase.auth.getClaims();
+    return { supabase, claims: error ? null : (data?.claims ?? null) };
+  } catch {
+    // A malformed or unsupported JWT makes `getClaims` throw where `getUser`
+    // returned an error. An unverifiable token is an unauthenticated caller, not
+    // a 500: fail closed with the same 401.
+    return { supabase, claims: null };
+  }
 }
 
 function unauthorized() {
