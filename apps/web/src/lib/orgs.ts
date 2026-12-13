@@ -1,5 +1,12 @@
 import type { ActiveScope } from '@studiq/authz';
-import { apiGet } from '@/lib/api';
+import type { QueryClient } from '@tanstack/react-query';
+import { apiGet, apiPost } from '@/lib/api';
+import {
+  rearmSupersededAutoSelect,
+  resetAutoSelect,
+  settleChosenAutoSelect,
+  supersedeAutoSelect,
+} from '@/lib/org-auto-select';
 
 export interface OrgMembership {
   id: string;
@@ -41,4 +48,43 @@ export function withActiveOrg(
     activeScope: orgId ? 'org' : 'personal',
     orgs: previous.orgs.map((org) => ({ ...org, isActive: org.id === orgId })),
   };
+}
+
+export interface SwitchOrgAnswer {
+  scope: 'org' | 'personal';
+  orgId: string | null;
+}
+
+/**
+ * Switch the active scope from a page that does not own `useOrgs`' mutation (the
+ * post-checkout pages). Those pages post the switch themselves, so they must run
+ * the same first-org handover: the explicit choice cancels the selection in
+ * flight, and a failed choice reopens the cancelled attempt instead of leaving
+ * the gate on a record nothing will settle (#1852).
+ *
+ * The cache flip matches the hook: the new scope is live in the cookies, so the
+ * cached active flag must change on this tick, before the refetch answers.
+ */
+export async function switchScope(
+  queryClient: QueryClient,
+  userId: string | null,
+  body: { orgId: string } | { scope: 'personal' },
+): Promise<SwitchOrgAnswer> {
+  if (userId) supersedeAutoSelect(userId);
+  let answer: SwitchOrgAnswer;
+  try {
+    answer = await apiPost<SwitchOrgAnswer>('/api/v1/me/orgs/switch', body);
+  } catch (error) {
+    if (userId) rearmSupersededAutoSelect(userId);
+    throw error;
+  }
+  const orgId =
+    answer.scope === 'personal' ? null : (answer.orgId ?? ('orgId' in body ? body.orgId : null));
+  if (userId) {
+    if (answer.scope === 'personal') resetAutoSelect(userId);
+    else settleChosenAutoSelect(userId);
+  }
+  queryClient.setQueryData<OrgsPayload>(['orgs'], (previous) => withActiveOrg(previous, orgId));
+  void queryClient.invalidateQueries({ queryKey: ['orgs'] });
+  return answer;
 }

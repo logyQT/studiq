@@ -124,7 +124,7 @@ test.describe('BIL-03 — student plan purchase', () => {
     // Expected result: the development-payment warning is on the page.
     await expect(
       page.getByText(
-        /Zabezpieczone przez StudiQ Pay.*brak rzeczywistych opłat w trybie deweloperskim/,
+        /Zabezpieczone przez StudiQ Pay.*Brak rzeczywistych opłat w trybie deweloperskim/,
       ),
       'the simulated-payment warning',
     ).toBeVisible();

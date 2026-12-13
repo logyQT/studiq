@@ -127,7 +127,10 @@ export const PATH_LABELS: Record<string, BreadcrumbEntry> = {
     link: false,
   },
   '/app/study/session/quiz/*/review': { labelKey: 'DashboardLayout.breadcrumb_quiz_review' },
-  '/app/join': { labelKey: 'AppJoinPage.title' },
+
+  // The setup shell renders no trail (it is outside `AppShell`); the map owns
+  // the route's label so a later consumer cannot fall back to a raw URL.
+  '/setup': { labelKey: 'Setup.title' },
 
   // University management
   '/manage/members': { labelKey: 'ManageMembersPage.title' },
