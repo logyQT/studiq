@@ -32,16 +32,21 @@ function queryStub(result: { data: unknown; error?: unknown }) {
 function stubTables(opts: {
   membership: { org_role_id: string } | null;
   permissions?: { permission_key: string; scope: string }[];
+  filters?: [column: string, value: string][];
 }) {
   return (table: string) => {
-    switch (table) {
-      case 'org_members':
-        return queryStub({ data: opts.membership, error: null });
-      case 'org_role_permissions':
-        return queryStub({ data: opts.permissions ?? [], error: null });
-      default:
-        throw new Error(`unexpected table in withAuth: ${table}`);
+    if (table === 'org_members') {
+      const builder = queryStub({ data: opts.membership, error: null });
+      builder.eq = vi.fn((column: string, value: string) => {
+        opts.filters?.push([column, value]);
+        return builder;
+      });
+      return builder;
     }
+    if (table === 'org_role_permissions') {
+      return queryStub({ data: opts.permissions ?? [], error: null });
+    }
+    throw new Error(`unexpected table in withAuth: ${table}`);
   };
 }
 
@@ -274,6 +279,24 @@ describe('withAuth — active_org_id membership gate (#186)', () => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
     mock.auth.getClaims.mockResolvedValue(verifiedClaims(AccountType.STUDENT));
+  });
+
+  it('scopes the membership read to the caller and the cookie org', async () => {
+    const filters: [string, string][] = [];
+    mock.from.mockImplementation((table: string) =>
+      table === 'group_members'
+        ? groupMembersStub([]).from(table)
+        : stubTables({ membership: { org_role_id: 'role-1' }, filters })(table),
+    );
+
+    await captureContext();
+
+    expect(filters).toEqual(
+      expect.arrayContaining([
+        ['organization_id', 'org-a'],
+        ['user_id', CALLER_ID],
+      ]),
+    );
   });
 
   it('honours the cookie org when the caller has an org_members row', async () => {
