@@ -8,7 +8,11 @@ function wrapped(props: Record<string, unknown>) {
 describe('redactSecrets', () => {
   it('redacts an sk- key and a bearer header value', () => {
     expect(redactSecrets('bad key sk-live-secret-123')).toBe('bad key sk-[redacted]');
+    // Four characters after `sk-` is the shortest form the pattern must catch.
+    expect(redactSecrets('bad key sk-abcd')).toBe('bad key sk-[redacted]');
     expect(redactSecrets('Authorization: Bearer abc.def')).toBe('Authorization: Bearer [redacted]');
+    // A digit anywhere in the token, not only at its start.
+    expect(redactSecrets('Authorization: Bearer abc123')).toBe('Authorization: Bearer [redacted]');
   });
 
   it('leaves text without a secret alone', () => {

@@ -61,10 +61,11 @@ export function normaliseStoredAiKey(value: unknown): StoredAiKey | null {
 }
 
 export function readAiByok(userId: string | null | undefined): StoredAiKey | null {
-  if (!userId || typeof window === 'undefined') return null;
+  if (!userId) return null;
+  if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(storageKey(userId));
-    if (!raw) return null;
+    if (raw === null) return null;
     return normaliseStoredAiKey(JSON.parse(raw));
   } catch {
     return null;
@@ -73,10 +74,11 @@ export function readAiByok(userId: string | null | undefined): StoredAiKey | nul
 
 /** Save a key for `userId`; `null` means the value was unusable or storage refused it. */
 export function saveAiByok(userId: string | null | undefined, apiKey: string): StoredAiKey | null {
-  if (!userId || typeof window === 'undefined') return null;
+  if (!userId) return null;
+  if (typeof window === 'undefined') return null;
 
   const stored = normaliseStoredAiKey({ apiKey, savedAt: new Date().toISOString() });
-  if (!stored) return null;
+  if (stored === null) return null;
 
   try {
     window.localStorage.setItem(storageKey(userId), JSON.stringify(stored));
@@ -88,7 +90,8 @@ export function saveAiByok(userId: string | null | undefined, apiKey: string): S
 }
 
 export function removeAiByok(userId: string | null | undefined): void {
-  if (!userId || typeof window === 'undefined') return;
+  if (!userId) return;
+  if (typeof window === 'undefined') return;
   try {
     window.localStorage.removeItem(storageKey(userId));
   } catch {

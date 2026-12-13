@@ -27,7 +27,7 @@ export function providerStatus(error: unknown): number | undefined {
   const direct = numericStatus(error);
   if (direct !== undefined) return direct;
   if (typeof error !== 'object' || error === null) return undefined;
-  return (
-    numericStatus(Reflect.get(error, 'lastError')) ?? numericStatus(Reflect.get(error, 'cause'))
-  );
+  const lastError = numericStatus(Reflect.get(error, 'lastError'));
+  if (lastError !== undefined) return lastError;
+  return numericStatus(Reflect.get(error, 'cause'));
 }
