@@ -93,6 +93,10 @@ describe('normalizeHttpSpanName', () => {
         'fetch GET https://abcdefghijklmnop.supabase.co/storage/v1/render/image/public/avatars/a.png',
       ),
     ).toBe('GET /storage/v1/render');
+    // No fourth segment: the service route alone.
+    expect(
+      normalizeHttpSpanName('fetch GET https://abcdefghijklmnop.supabase.co/storage/v1/bucket'),
+    ).toBe('GET /storage/v1/bucket');
   });
 
   it('leaves a lookalike host untouched', () => {
