@@ -4,6 +4,8 @@ import { type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { isRecord } from '@studiq/server/lib/record';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
+import { createTtlCache } from '@studiq/server/lib/ttl-cache';
+import type { TtlCache } from '@studiq/server/lib/ttl-cache';
 import type { StudentInsights } from '@studiq/server/models/student-insights.model';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
@@ -25,15 +27,42 @@ function isStudentInsights(value: unknown): value is StudentInsights {
   );
 }
 
+function emptyInsights(days: number): StudentInsights {
+  return {
+    days,
+    studyTime: { totalMs: 0, activeDays: 0, avgMsPerActiveDay: 0, byDay: [], byWeekday: [] },
+    mastery: [],
+    retention: [],
+  };
+}
+
+/**
+ * Read-only per user and window, and measuring it costs seconds, so a minute of
+ * staleness is a fair trade (#657). The exported singleton holds this cache for
+ * the life of the process, so every request in a warm instance reuses it.
+ */
+function createInsightsCache(): TtlCache<StudentInsights> {
+  return createTtlCache({ ttlMs: 60_000, maxEntries: 1_000 });
+}
+
+const insightsCache = createInsightsCache();
+
 /**
  * Study time, topic mastery and the retention curve of the caller (#657). The numbers are
  * aggregated in SQL (`get_student_insights`, the caller's own rows only) because they span
  * every review and answer of the window.
  */
 export class StudentInsightsService {
-  constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
+  constructor(
+    private clientFactory: () => Promise<SupabaseClient<Database>>,
+    private cache: TtlCache<StudentInsights> = createInsightsCache(),
+  ) {}
 
   async getInsights(ctx: RequestContext, days = 30): Promise<ServiceResult<StudentInsights>> {
+    const key = `${ctx.userId}:${days}`;
+    const cached = this.cache.get(key);
+    if (cached) return success(cached);
+
     const supabase = await this.clientFactory();
 
     const { data, error } = await supabase.rpc('get_student_insights', {
@@ -45,20 +74,16 @@ export class StudentInsightsService {
 
     // A null or unexpected payload reports "nothing measured" for the requested
     // window instead of a shape the client cannot read.
-    if (!isStudentInsights(data)) {
-      return success({
-        days,
-        studyTime: { totalMs: 0, activeDays: 0, avgMsPerActiveDay: 0, byDay: [], byWeekday: [] },
-        mastery: [],
-        retention: [],
-      });
-    }
+    const insights = isStudentInsights(data) ? data : emptyInsights(days);
 
-    return success(data);
+    // Only a payload is kept: the next request retries a failure instead of
+    // serving the error for a minute.
+    this.cache.set(key, insights);
+    return success(insights);
   }
 }
 
 export const studentInsightsService = wrapService(
-  new StudentInsightsService(createClient),
+  new StudentInsightsService(createClient, insightsCache),
   'student-insights.service',
 );
