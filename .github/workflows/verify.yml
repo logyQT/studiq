@@ -616,11 +616,11 @@ jobs:
             echo "PAYMENT_DRIVER=mock"
             echo "OTEL_SDK_DISABLED=true"
           } >> "$GITHUB_ENV"
-      - name: Database lint (Supabase advisor) vs baseline
+      - name: Database lint (Supabase advisor)
         # The advisor's own SQL, vendored and pinned in
         # `supabase/lint/splinter.sql`, over the schema the migrations just
-        # built. The baseline records accepted debt; a new or changed finding
-        # fails. It runs before the suites, which inject triggers of their own.
+        # built. There is no baseline: any finding fails. It runs before the
+        # suites, which inject triggers of their own.
         run: bun run db:lint
       - name: Integration tests
         # Serial: several suites write the same seeded orgs, and `fileParallelism`

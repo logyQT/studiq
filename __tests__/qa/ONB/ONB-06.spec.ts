@@ -84,8 +84,8 @@ const COPY = {
   doneButton: 'Przejdź do nauki',
   invalid: 'Nieprawidłowy lub wygasły kod zaproszenia',
   standalone: 'StudiQ',
-  noOrg: 'Nie należysz do żadnej organizacji',
-  orgsLabel: 'Organizacje',
+  personal: 'Osobiste',
+  spaces: 'Przestrzenie',
 } as const;
 
 const ACCEPT_PATH = '/api/v1/organization/invites/accept';
@@ -277,11 +277,11 @@ test.describe('@case:ONB-06 @area:ONB @prio:P2 student joins a class by code', (
 
     await page.goto('/app');
     await expect(orgSwitcher(page)).toContainText(COPY.standalone);
-    await expect(orgSwitcher(page)).toContainText('Student');
+    await expect(orgSwitcher(page)).toContainText(COPY.personal);
 
     // 1. "Dołącz do klasy" from the standalone switcher.
     await orgSwitcher(page).click();
-    await expect(page.getByRole('menu')).toContainText(COPY.noOrg);
+    await expect(page.getByRole('menu')).toContainText(COPY.spaces);
     await page.getByRole('menuitem', { name: COPY.joinTitle }).click();
     await expect(page).toHaveURL(/\/setup\?intent=join$/);
 
@@ -338,7 +338,7 @@ test.describe('@case:ONB-06 @area:ONB @prio:P2 student joins a class by code', (
     await expect(page).toHaveURL(/\/app$/);
     await expect(orgSwitcher(page)).toContainText(ORG.name);
     await orgSwitcher(page).click();
-    await expect(page.getByRole('menu')).toContainText(COPY.orgsLabel);
+    await expect(page.getByRole('menu')).toContainText(COPY.spaces);
     await expect(page.getByRole('menuitem', { name: new RegExp(ORG.name) })).toBeVisible();
 
     expect(pageErrors, 'uncaught page errors').toEqual([]);
@@ -387,7 +387,7 @@ test.describe('@case:ONB-06 @area:ONB @prio:P2 student joins a class by code', (
     expect(await currentOrgs(page)).toEqual([]);
     await expect(orgSwitcher(page)).toContainText(COPY.standalone);
     await orgSwitcher(page).click();
-    await expect(page.getByRole('menu')).toContainText(COPY.noOrg);
+    await expect(page.getByRole('menu')).toContainText(COPY.spaces);
 
     expect(pageErrors, 'uncaught page errors').toEqual([]);
   });
