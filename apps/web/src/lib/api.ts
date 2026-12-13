@@ -114,9 +114,14 @@ export async function apiGet<T>(url: string): Promise<T> {
   return decodeBody<T>(res);
 }
 
-export async function apiPost<T>(url: string, body: unknown): Promise<T> {
+export async function apiPost<T>(
+  url: string,
+  body: unknown,
+  options?: { signal?: AbortSignal },
+): Promise<T> {
   const res = await request(url, {
     method: 'POST',
+    signal: options?.signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });

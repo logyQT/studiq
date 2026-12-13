@@ -1,4 +1,12 @@
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@studiq/ui';
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@studiq/ui';
 import { Check, ChevronRight, Rocket, X } from 'lucide-react';
 import Link from 'next/link';
 import { SrLabel } from '@/components/shared/sr-label';
@@ -8,6 +16,9 @@ export interface ChecklistRow {
   label: string;
   href: string;
   done: boolean;
+  /** Text of a marker after the label, for a step that does not have to be done. */
+  badge?: string;
+  onClick?: () => void;
 }
 
 /** A getting-started card: a title, a dismiss button and one link per step. */
@@ -52,6 +63,7 @@ function ChecklistItems({ items }: { items: ChecklistRow[] }) {
         <li key={item.key}>
           <Link
             href={item.href}
+            onClick={item.onClick}
             className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors hover:bg-accent ${
               item.done ? 'text-muted-foreground' : 'text-foreground'
             }`}
@@ -66,6 +78,7 @@ function ChecklistItems({ items }: { items: ChecklistRow[] }) {
               {item.done && <Check className="size-3 text-green-600" />}
             </div>
             <span className={item.done ? 'line-through' : ''}>{item.label}</span>
+            {item.badge && <Badge variant="secondary">{item.badge}</Badge>}
             <ChevronRight className="ml-auto size-4 text-muted-foreground" />
           </Link>
         </li>

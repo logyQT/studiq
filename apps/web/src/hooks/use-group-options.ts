@@ -18,7 +18,7 @@ export interface GroupOption {
  * Uses the same query keys as the create/edit dialogs, so the screens add no extra
  * requests and no cache churn.
  */
-export function useGroupOptions() {
+export function useGroupOptions(enabled = true) {
   const { activeOrg } = useOrgs();
   // The org-wide list is for a class MANAGER: it exists so a teacher can filter by
   // a class they may edit, not to widen a student's picker. `group.read` alone is
@@ -31,11 +31,12 @@ export function useGroupOptions() {
   const groupsQuery = useApiQuery<GroupOption[]>({
     queryKey: groupKeys.list(activeOrg?.id),
     url: '/api/v1/organization/groups',
-    enabled: !!activeOrg?.id && managesGroups,
+    enabled: enabled && !!activeOrg?.id && managesGroups,
   });
   const myGroupsQuery = useApiQuery<Array<GroupOption & { organizationId: string }>>({
     queryKey: groupKeys.my,
     url: '/api/v1/me/groups',
+    enabled,
   });
 
   const groupsData = groupsQuery.data;
@@ -59,7 +60,8 @@ export function useGroupOptions() {
   );
   // An org-scoped group list only loads with an org; without one the selection is empty anyway.
   const ready =
-    myGroupsQuery.isFetched && (!managesGroups || !activeOrg?.id || groupsQuery.isFetched);
+    !enabled ||
+    (myGroupsQuery.isFetched && (!managesGroups || !activeOrg?.id || groupsQuery.isFetched));
 
   return { groupsData, options, myGroupIds, groupNameMap, ready };
 }
