@@ -13,6 +13,9 @@ import { Keyboard } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useEntitlement } from '@/hooks/use-entitlement';
+import { usePermission } from '@/hooks/use-permission';
+import { type Space, visibleShortcuts } from '@/lib/nav-manifest';
 import {
   createSequenceMatcher,
   DECK_NEW_CARD_KEY,
@@ -73,17 +76,25 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
  * to a page of the current area. Nothing fires while typing, with a modifier held, behind an open
  * dialog or menu, or inside a study session (which has its own keys).
  */
-export function GlobalShortcuts() {
+export function GlobalShortcuts({ space }: { space: Space }) {
   const t = useTranslations('Shortcuts');
   const tGrading = useTranslations('EduGradingPage');
   const router = useRouter();
   const pathname = usePathname();
   const area = shortcutArea(pathname);
+  const permission = usePermission();
+  const entitlement = useEntitlement();
   const [open, setOpen] = useState(false);
   const [apple, setApple] = useState(false);
   const mod = modifierLabels(apple);
 
-  const nav = area ? NAV_SHORTCUTS[area] : NO_SHORTCUTS;
+  const areaShortcuts = area ? NAV_SHORTCUTS[area] : NO_SHORTCUTS;
+  // The dialog rows and the key handler read one list: a shortcut whose target
+  // the nav hides is neither advertised nor armed (#1932).
+  const nav = useMemo(
+    () => visibleShortcuts(areaShortcuts, { permission, entitlement, space }),
+    [areaShortcuts, permission, entitlement, space],
+  );
   // One matcher per area: moving to another area forgets a half-typed sequence.
   const matcher = useMemo(() => createSequenceMatcher(nav), [nav]);
 

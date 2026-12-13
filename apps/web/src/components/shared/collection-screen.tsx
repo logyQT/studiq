@@ -2,7 +2,7 @@
 
 import type { QueryKey } from '@tanstack/react-query';
 import type { useTranslations } from 'next-intl';
-import { Fragment, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@studiq/ui';
 import { Trash2 } from 'lucide-react';
@@ -17,7 +17,8 @@ import { MobileCreateFab } from '@/components/shared/mobile-create-fab';
 import { PageGrid } from '@/components/shared/page-grid';
 import { SelectAllRow } from '@/components/shared/select-all-row';
 import { isRecord, readString } from '@studiq/server/lib/record';
-import { useApiMutation } from '@/hooks/use-api';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useCursorPagination } from '@/hooks/use-cursor-pagination';
 import { useGroupOptions, type GroupOption } from '@/hooks/use-group-options';
 import { useInfiniteScroll } from '@/hooks/use-infinite-scroll';
@@ -26,7 +27,9 @@ import { usePersistedState } from '@/hooks/use-persisted-state';
 import { useSelection } from '@/hooks/use-selection';
 import { apiDelete, apiPost, apiPut } from '@/lib/api';
 import {
+  type ClientCollectionRow,
   DEFAULT_COLLECTION_FILTERS,
+  filterCollectionRows,
   normaliseCollectionFilters,
   type PersistedCollectionFilters,
 } from '@/lib/collection-filters';
@@ -49,6 +52,15 @@ export type CollectionFilters = Record<string, string | undefined> & {
 
 const DEFAULT_FILTERS = DEFAULT_COLLECTION_FILTERS;
 
+/** The key the client-side source reads under: filters are applied locally, not fetched. */
+const CLIENT_SOURCE_FILTERS: CollectionFilters = {
+  q: '',
+  owner: 'all',
+  groups: undefined,
+  sortBy: DEFAULT_FILTERS.sortBy,
+  sortOrder: DEFAULT_FILTERS.sortOrder,
+};
+
 /** One-shot migration from the retired `all|mine` group toggle (#595). */
 interface LegacyMine {
   /** localStorage entry holding the retired flag: a JSON `"mine"` or a blob field. */
@@ -57,7 +69,7 @@ interface LegacyMine {
   field?: string;
 }
 
-interface CollectionScreenOptions {
+interface CollectionScreenOptions<T extends { id: string }> {
   /** Collection root on the API, e.g. `/api/v1/flashcards/decks`. */
   url: string;
   /** Key for the paginated list, built from the active filters. */
@@ -72,6 +84,15 @@ interface CollectionScreenOptions {
   extraActiveFilters?: number;
   limit?: number;
   legacyMine?: LegacyMine;
+  /**
+   * Read the whole collection once and filter and sort it in the browser. Use it
+   * for an endpoint with no query contract; the quiz library's list answers the
+   * caller's rows and ignores search and sort params. The accessor must be
+   * stable (declare it at module scope), because it is a memo dependency.
+   */
+  clientRows?: (item: T) => ClientCollectionRow;
+  /** Hide the group dimension for a collection with no group share. Defaults to on. */
+  groupFilter?: boolean;
 }
 
 /** Everything a collection screen's frame needs; `useCollectionScreen` owns it. */
@@ -137,15 +158,18 @@ export function useCollectionScreen<T extends { id: string }>({
   extraActiveFilters = 0,
   limit = 24,
   legacyMine,
-}: CollectionScreenOptions): CollectionScreenState<T> {
+  clientRows,
+  groupFilter = true,
+}: CollectionScreenOptions<T>): CollectionScreenState<T> {
   const { activeOrg, isPending: orgsPending } = useOrgs();
+  const { user } = useAuth();
   const {
     groupsData,
     options: groupOptions,
     myGroupIds,
     groupNameMap,
     ready: groupsReady,
-  } = useGroupOptions();
+  } = useGroupOptions(groupFilter);
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -161,7 +185,12 @@ export function useCollectionScreen<T extends { id: string }>({
   );
   // A legacy persisted `mine` is the only owner value the API still understands.
   const owner = persisted.owner === 'mine' ? 'mine' : 'all';
-  const groupIds = persisted.groupIds;
+  // A collection with no group share hides the dimension instead of rendering a
+  // control that cannot change the rows.
+  const groupIds = useMemo(
+    () => (groupFilter ? persisted.groupIds : []),
+    [groupFilter, persisted.groupIds],
+  );
 
   const setOwner = useCallback(
     (value: string) => {
@@ -215,8 +244,17 @@ export function useCollectionScreen<T extends { id: string }>({
     ...extraFilters,
   };
 
+  // Hold the first paint while a persisted selection waits for its options, so
+  // the list never briefly shows unfiltered rows.
+  const optionsReady = !orgsPending && !(groupIds.length > 0 && !groupsReady);
+
+  // A disabled source still registers an observer, and an infinite observer and
+  // a plain one on the same key would share one cache entry and one payload
+  // shape. The inactive source therefore gets a key of its own.
   const pagination = useCursorPagination<T>({
-    queryKey: queryKey(filters, activeOrg?.id),
+    queryKey: clientRows
+      ? ['collection-server-source', url, activeOrg?.id ?? null]
+      : queryKey(filters, activeOrg?.id),
     url,
     filters: {
       q: debouncedSearch || undefined,
@@ -228,10 +266,44 @@ export function useCollectionScreen<T extends { id: string }>({
     },
     limit,
     staleTime: Infinity,
-    // Hold the first paint while a persisted selection waits for its options, so
-    // the list never briefly shows unfiltered rows.
-    enabled: !orgsPending && !(groupIds.length > 0 && !groupsReady),
+    enabled: clientRows === undefined && optionsReady,
   });
+
+  // The client-side source: one read of the whole collection, filtered and
+  // sorted here. It is disabled in the server mode, so a list opts into exactly
+  // one request path.
+  const clientQuery = useApiQuery<readonly T[]>({
+    queryKey: clientRows
+      ? queryKey(CLIENT_SOURCE_FILTERS, activeOrg?.id)
+      : ['collection-client-source', url],
+    url,
+    enabled: clientRows !== undefined && optionsReady,
+  });
+  const clientItems = useMemo(
+    () =>
+      clientRows
+        ? filterCollectionRows(
+            clientQuery.data ?? [],
+            {
+              query: debouncedSearch,
+              owner,
+              sortBy: persisted.sortBy,
+              sortOrder: persisted.sortOrder,
+              userId: user?.id,
+            },
+            clientRows,
+          )
+        : [],
+    [
+      clientRows,
+      clientQuery.data,
+      debouncedSearch,
+      owner,
+      persisted.sortBy,
+      persisted.sortOrder,
+      user?.id,
+    ],
+  );
 
   const loadMoreRef = useInfiniteScroll({
     hasNextPage: pagination.hasNextPage,
@@ -310,6 +382,8 @@ export function useCollectionScreen<T extends { id: string }>({
     setGroupIds([]);
   };
 
+  const items = clientRows ? clientItems : pagination.items;
+
   return {
     searchInput,
     setSearchInput,
@@ -323,21 +397,25 @@ export function useCollectionScreen<T extends { id: string }>({
     sortOrder: persisted.sortOrder,
     setSort,
     clearFilters,
-    groupOptions,
-    myGroupIds,
+    groupOptions: groupFilter ? groupOptions : [],
+    myGroupIds: groupFilter ? myGroupIds : [],
     groupNameMap,
     groupsData,
-    items: pagination.items,
-    total: pagination.total,
-    isLoading: pagination.isLoading,
-    isError: pagination.isError,
+    items,
+    total: clientRows
+      ? clientQuery.data === undefined
+        ? undefined
+        : clientItems.length
+      : pagination.total,
+    isLoading: clientRows ? clientQuery.isLoading : pagination.isLoading,
+    isError: clientRows ? clientQuery.isError : pagination.isError,
     orgsPending,
-    refetch: pagination.refetch,
-    hasNextPage: pagination.hasNextPage,
-    isFetchingNextPage: pagination.isFetchingNextPage,
+    refetch: clientRows ? () => void clientQuery.refetch() : pagination.refetch,
+    hasNextPage: clientRows ? false : pagination.hasNextPage,
+    isFetchingNextPage: clientRows ? false : pagination.isFetchingNextPage,
     loadMoreRef,
     emptyView: resolveListEmptyView({
-      visibleCount: pagination.items.length,
+      visibleCount: items.length,
       query: debouncedSearch,
       activeFilters: (owner !== 'all' ? 1 : 0) + effectiveGroupIds.length + extraActiveFilters,
     }),

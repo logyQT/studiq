@@ -109,7 +109,8 @@ organizacja klasy `SEC-09 Classroom rmvtgbff18c4b`.
   `GET /api/v1/assignments/<id kartkówki>` → **404 `NOT_FOUND`**, koperta
   `{"success":false,"error":"NOT_FOUND"}`, nagłówek `x-error-code: NOT_FOUND`,
   `GET /api/v1/assignments` → **200** z pustą listą `[]`. Strona
-  `/app/assignments/<id>` pokazuje **„Nie znaleziono kartkówki”**.
+  `/app/assignments/<id>` pokazuje **ekran 404 aplikacji** („404”, „No to niezłe
+  combo...”): konto bez organizacji nie wchodzi w segment kartkówek (#1932).
 - Krok 2 — S1: `GET /api/v1/quiz/<attemptId SC>` → **404 `NOT_FOUND`** (ta sama koperta,
   brak `data`); próba SC nie wycieka.
 - Krok 3 — T1 (`teacher`, `educator`, rola `teacher`, aktywna organizacja tenanta,

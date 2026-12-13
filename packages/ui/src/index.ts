@@ -43,6 +43,9 @@ export { Avatar, AvatarFallback, AvatarImage } from './components/ui/avatar';
 // ── Badge ──────────────────────────────────────────────────────────────────
 export { Badge, badgeVariants } from './components/ui/badge';
 
+// ── Brand Mark ─────────────────────────────────────────────────────────────
+export { BrandMark } from './components/ui/brand-mark';
+
 // ── Breadcrumb ─────────────────────────────────────────────────────────────
 export {
   Breadcrumb,

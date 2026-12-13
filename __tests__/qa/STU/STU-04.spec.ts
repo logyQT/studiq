@@ -40,7 +40,7 @@ const COPY = {
   learnDesc: 'Skoncentruj się na nauce nowego materiału',
   endless: 'Bez limitu',
   limited: 'Limitowany',
-  endlessDesc: 'Kontynuuj aż wszystkie fiszki zostaną przejrane',
+  endlessDesc: 'Kontynuuj aż wszystkie fiszki zostaną przejrzane',
   limitedDesc: 'Przeglądaj aż osiągniesz docelową liczbę poprawnych',
   startReview: 'Rozpocznij Przegląd',
   startLearning: 'Rozpocznij naukę',

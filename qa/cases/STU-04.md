@@ -34,5 +34,5 @@ Zalogowany student1; w O1G1T1 i O1S1 są fiszki.
 ## Expected result
 
 - Karta „Przegląd” z liczbą zaległych albo „Nowe karty” z paskiem dziennego limitu (domyślnie 20 nowych kart dziennie – „X z 20 nowych kart dzisiaj”).
-- Opis trybu zmienia się: „Kontynuuj aż wszystkie fiszki zostaną przejrane” vs „Przeglądaj aż osiągniesz docelową liczbę poprawnych”.
+- Opis trybu zmienia się: „Kontynuuj aż wszystkie fiszki zostaną przejrzane” vs „Przeglądaj aż osiągniesz docelową liczbę poprawnych”.
 - W trybie Limitowany pojawia się suwak „Cel: N poprawnych”.
