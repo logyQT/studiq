@@ -47,6 +47,16 @@ function stubTables(opts: {
 
 const CALLER_ID = 'u1';
 
+/** The verified claims `getClaims()` returns for a caller with `accountType`. */
+function verifiedClaims(accountType?: AccountType, sub = CALLER_ID) {
+  return {
+    data: {
+      claims: { sub, app_metadata: accountType ? { account_type: accountType } : {} },
+    },
+    error: null,
+  };
+}
+
 /**
  * Answers `group_members` from a real row list by applying the filters the read
  * asks for, so a row from another org — or another user — is dropped exactly as
@@ -116,7 +126,7 @@ describe('withAuth — trace id correlation', () => {
   });
 
   it('returns 401 and still sets x-trace-id when unauthenticated', async () => {
-    mock.auth.getUser.mockResolvedValue({ data: { user: null } });
+    mock.auth.getClaims.mockResolvedValue({ data: null, error: { message: 'no session' } });
     const handler = vi.fn();
 
     const res = await withAuth(request(), handler);
@@ -127,9 +137,7 @@ describe('withAuth — trace id correlation', () => {
   });
 
   it('returns the same trace id it exposed on the RequestContext', async () => {
-    mock.auth.getUser.mockResolvedValue({
-      data: { user: { id: 'u1', app_metadata: { account_type: AccountType.STUDENT } } },
-    });
+    mock.auth.getClaims.mockResolvedValue(verifiedClaims(AccountType.STUDENT));
     let seenTraceId: string | undefined;
 
     const res = await withAuth(request(), (ctx) => {
@@ -144,9 +152,7 @@ describe('withAuth — trace id correlation', () => {
   });
 
   it('sets x-trace-id on the error path too', async () => {
-    mock.auth.getUser.mockResolvedValue({
-      data: { user: { id: 'u1', app_metadata: { account_type: AccountType.STUDENT } } },
-    });
+    mock.auth.getClaims.mockResolvedValue(verifiedClaims(AccountType.STUDENT));
 
     const res = await withAuth(request(), () => {
       throw new Error('boom');
@@ -157,15 +163,105 @@ describe('withAuth — trace id correlation', () => {
   });
 });
 
+describe('withAuth — the caller comes from verified claims', () => {
+  let mock: ReturnType<typeof mockSupabaseClient>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mock = mockSupabaseClient();
+  });
+
+  it("builds the RequestContext from the claims and the caller's org rows", async () => {
+    mock.auth.getClaims.mockResolvedValue(verifiedClaims(AccountType.EDUCATOR));
+    mock.from.mockImplementation(
+      mockedFrom(
+        { org_role_id: 'role-1' },
+        [
+          {
+            user_id: CALLER_ID,
+            group_id: 'g1',
+            role: 'teacher',
+            groups: { organization_id: 'org-1' },
+          },
+        ],
+        [{ permission_key: 'deck.read', scope: 'organization' }],
+      ),
+    );
+
+    let ctx: RequestContext | undefined;
+    const res = await withAuth(request('org-1'), (c) => {
+      ctx = c;
+      return Promise.resolve(toNextResponse(OK));
+    });
+
+    expect(res.status).toBe(200);
+    expect(ctx).toMatchObject({
+      userId: CALLER_ID,
+      accountType: AccountType.EDUCATOR,
+      activeOrgId: 'org-1',
+      orgRoleId: 'role-1',
+      groupIds: ['g1'],
+      groupRoles: { g1: 'teacher' },
+      permissionScopes: { 'deck.read': 'organization' },
+    });
+  });
+
+  it('returns 401 when getClaims answers an error', async () => {
+    mock.auth.getClaims.mockResolvedValue({ data: null, error: { message: 'invalid JWT' } });
+    const handler = vi.fn(() => Promise.resolve(toNextResponse(OK)));
+
+    const res = await withAuth(request(), handler);
+
+    expect(res.status).toBe(401);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('returns 401 when the claims carry no subject', async () => {
+    mock.auth.getClaims.mockResolvedValue({
+      data: { claims: { app_metadata: { account_type: AccountType.STUDENT } } },
+      error: null,
+    });
+    const handler = vi.fn(() => Promise.resolve(toNextResponse(OK)));
+
+    const res = await withAuth(request(), handler);
+
+    expect(res.status).toBe(401);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('returns 401 when the claims carry no valid account_type', async () => {
+    mock.auth.getClaims.mockResolvedValue({
+      data: { claims: { sub: CALLER_ID, app_metadata: { account_type: 'wizard' } } },
+      error: null,
+    });
+    const handler = vi.fn(() => Promise.resolve(toNextResponse(OK)));
+
+    const res = await withAuth(request(), handler);
+
+    expect(res.status).toBe(401);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 when the caller's account type is not allowed", async () => {
+    mock.auth.getClaims.mockResolvedValue(verifiedClaims(AccountType.STUDENT));
+    const handler = vi.fn();
+
+    const res = await withAuth(request(), handler, {
+      allowedAccountTypes: [AccountType.EDUCATOR],
+    });
+
+    expect(res.status).toBe(403);
+    expect(handler).not.toHaveBeenCalled();
+  });
+});
+
 describe('withAuth — active_org_id membership gate (#186)', () => {
   let mock: ReturnType<typeof mockSupabaseClient>;
 
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
-    mock.auth.getUser.mockResolvedValue({
-      data: { user: { id: 'u1', app_metadata: { account_type: AccountType.STUDENT } } },
-    });
+    mock.auth.getClaims.mockResolvedValue(verifiedClaims(AccountType.STUDENT));
   });
 
   it('honours the cookie org when the caller has an org_members row', async () => {
@@ -259,9 +355,7 @@ describe('withAuth — group roles are org-scoped (ADR-0015 §7.1)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
-    mock.auth.getUser.mockResolvedValue({
-      data: { user: { id: 'u1', app_metadata: { account_type: AccountType.EDUCATOR } } },
-    });
+    mock.auth.getClaims.mockResolvedValue(verifiedClaims(AccountType.EDUCATOR));
   });
 
   it('leaves out a group that belongs to another org', async () => {
