@@ -1570,4 +1570,29 @@ describe('POST /api/v1/ai/chat — staging BYOK', () => {
     expect(JSON.stringify(vi.mocked(enqueueTrace).mock.calls)).not.toContain(KEY);
     expect(JSON.stringify(warnMock.mock.calls)).not.toContain(KEY);
   });
+
+  it('labels a fault with a provider status as a provider error', async () => {
+    await POST(byokRequest());
+
+    capturedStreamOptions?.onError?.(providerError(401, 'rejected'));
+
+    const trace = vi
+      .mocked(enqueueTrace)
+      .mock.calls.find(([event]) => event.label === 'provider error')?.[0];
+    expect(trace?.data).toMatchObject({ byok: true, provider: providerName, status: 401 });
+  });
+
+  it('labels a statusless stream fault as a stream error', async () => {
+    await POST(byokRequest());
+
+    capturedStreamOptions?.onError?.(new Error('socket closed'));
+
+    const trace = vi
+      .mocked(enqueueTrace)
+      .mock.calls.find(([event]) => event.label === 'stream error')?.[0];
+    expect(trace?.data).toMatchObject({ byok: true, provider: providerName, status: undefined });
+    expect(
+      vi.mocked(enqueueTrace).mock.calls.some(([event]) => event.label === 'provider error'),
+    ).toBe(false);
+  });
 });

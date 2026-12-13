@@ -157,7 +157,7 @@ function byokStreamError(conversationId: string, error: unknown, apiKey: string)
     conversationId,
     agentName: 'general',
     eventType: 'step',
-    label: 'provider error',
+    label: status === undefined ? 'stream error' : 'provider error',
     data: {
       byok: true,
       provider: providerName,

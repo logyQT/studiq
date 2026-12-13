@@ -11,11 +11,23 @@ export function redactSecrets(text: string): string {
   return text.replace(BEARER_VALUE, 'Bearer [redacted]').replace(SK_KEY, 'sk-[redacted]');
 }
 
-/** A provider's HTTP status, when the error carries one. */
+function numericStatus(value: unknown): number | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const statusCode: unknown = Reflect.get(value, 'statusCode');
+  if (typeof statusCode === 'number') return statusCode;
+  const status: unknown = Reflect.get(value, 'status');
+  return typeof status === 'number' ? status : undefined;
+}
+
+/**
+ * A provider's HTTP status, when the error carries one — directly, or on the
+ * wrapper a retry/transport layer puts around it (`lastError`, `cause`).
+ */
 export function providerStatus(error: unknown): number | undefined {
+  const direct = numericStatus(error);
+  if (direct !== undefined) return direct;
   if (typeof error !== 'object' || error === null) return undefined;
-  const status: unknown = Reflect.get(error, 'statusCode');
-  if (typeof status === 'number') return status;
-  const fallback: unknown = Reflect.get(error, 'status');
-  return typeof fallback === 'number' ? fallback : undefined;
+  return (
+    numericStatus(Reflect.get(error, 'lastError')) ?? numericStatus(Reflect.get(error, 'cause'))
+  );
 }
