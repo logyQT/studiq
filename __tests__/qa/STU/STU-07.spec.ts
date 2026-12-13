@@ -27,9 +27,9 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * the spec signs in as the tenant `student` and never uses `student1@dev.local`.
  *
  * Walk (2026-11-16, PR #1261 @ d2d636d9, production build on :3210, Polish UI):
- * the session of two new cards renders the learning-mode ratings („Nie pamiętam
- * (reset)” … „Łatwe (zakończ)”); rating A „Łatwe (zakończ)” and B „Nie pamiętam
- * (reset)” ends the queue and opens the summary „Sesja zakończona!” with
+ * the session of two new cards renders the four ratings („Nie pamiętam” …
+ * „Łatwe”); rating A „Łatwe” and B „Nie pamiętam” ends the queue and opens the
+ * summary „Sesja zakończona!” with
  * „1 z 2 poprawnych”. `/app/stats/content` then lists, newest first,
  * „W nauce | karta B | 1 | 0% | 1.70 | 1 min” and „Powtórka | karta A | 1 | 100%
  * | 2.60 | 1 dzień”; expanding a row shows „POMYŁKI” (1 for B, 0 for A) and
@@ -69,7 +69,7 @@ const CARDS = [
   {
     front: 'STU-07 karta A',
     back: 'STU-07 odpowiedź A',
-    /** Prefix of the learning-mode button label: „Łatwe (zakończ)”. */
+    /** Prefix of the button label: „Łatwe”. */
     rating: 'Łatwe',
     wasCorrect: true,
     state: 'review',
