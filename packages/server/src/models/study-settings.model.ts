@@ -46,10 +46,16 @@ export const UpdateStudySettingsSchema = registry.register(
     .object({
       dailyReviewGoal: boundedCount(MAX_DAILY_REVIEW_GOAL).optional(),
       newCardsPerDay: boundedCount(MAX_NEW_CARDS_PER_DAY).optional(),
+      /** Next intervals under the rating buttons (#1336). */
+      showRatingHints: z.boolean({ error: ValidationErrorCode.BOOL }).optional(),
     })
-    .refine((body) => body.dailyReviewGoal !== undefined || body.newCardsPerDay !== undefined, {
-      error: ValidationErrorCode.REQUIRED,
-    }),
+    .refine(
+      (body) =>
+        body.dailyReviewGoal !== undefined ||
+        body.newCardsPerDay !== undefined ||
+        body.showRatingHints !== undefined,
+      { error: ValidationErrorCode.REQUIRED },
+    ),
 );
 
 export type UserStudySettings = z.infer<typeof UserStudySettingsSchema>;
