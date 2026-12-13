@@ -94,7 +94,7 @@ describe('withPublicTracing — public request observability (#301)', () => {
     expect(logError).not.toHaveBeenCalled();
   });
 
-  it('never calls createClient / getUser', async () => {
+  it('never calls createClient / the auth server', async () => {
     await withPublicTracing(request(), () => Promise.resolve(new Response('ok', { status: 200 })));
 
     expect(vi.mocked(createClient)).not.toHaveBeenCalled();

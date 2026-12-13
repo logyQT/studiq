@@ -21,15 +21,20 @@ export interface WithAuthOptions {
 }
 
 /**
- * The one Supabase client a request uses, and the caller it proves. `withAuth`
- * keeps the client for its org/group reads; `withSession` needs only the user.
+ * The one Supabase client a request uses, and the verified claims that prove
+ * the caller. `withAuth` keeps the client for its org/group reads; `withSession`
+ * needs only the subject.
+ *
+ * `getClaims()` replaces `getUser()` here: with an asymmetric signing key
+ * auth-js verifies the JWT signature locally against the cached JWKS, so an
+ * authenticated request costs no `/auth/v1/user` round trip. With a symmetric
+ * (HS256) key it falls back to the same server verification `getUser()` makes,
+ * so the swap is safe before the project moves to asymmetric keys.
  */
 async function resolveCaller() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  return { supabase, user };
+  const { data, error } = await supabase.auth.getClaims();
+  return { supabase, claims: error ? null : (data?.claims ?? null) };
 }
 
 function unauthorized() {
@@ -42,7 +47,7 @@ function unauthorized() {
  * The per-request observability lifecycle (root span, `x-trace-id`, metrics,
  * 4xx/5xx logs, error envelope) lives in `withRequestInstrumentation` — shared
  * with the deliberately public routes via `withPublicTracing`. This function
- * only resolves the caller (`getUser`, account type, org/group/permission
+ * only resolves the caller (verified claims, account type, org/group/permission
  * scopes) and then runs the handler.
  */
 export async function withAuth(
@@ -51,15 +56,20 @@ export async function withAuth(
   options?: WithAuthOptions,
 ): Promise<NextResponse | Response> {
   return withRequestInstrumentation(req, async ({ traceId, span }) => {
-    const { supabase, user } = await resolveCaller();
+    const { supabase, claims } = await resolveCaller();
 
-    if (!user) {
+    // The claims are the proof: without a subject there is no caller. `sub` is
+    // typed `string`, so the runtime check reads it through `unknown` — a forged
+    // or hand-built payload is not bound by the type.
+    const rawUserId: unknown = claims?.sub;
+    if (typeof rawUserId !== 'string') {
       return unauthorized();
     }
+    const userId = rawUserId;
 
     // An untyped session carries no valid claim, so the request fails closed
     // until setup writes the persona.
-    const rawAccountType: unknown = user.app_metadata.account_type;
+    const rawAccountType: unknown = claims?.app_metadata?.account_type;
     if (!isAccountType(rawAccountType)) {
       return unauthorized();
     }
@@ -85,7 +95,7 @@ export async function withAuth(
           .from('org_members')
           .select('org_role_id')
           .eq('organization_id', cookieOrgId)
-          .eq('user_id', user.id)
+          .eq('user_id', userId)
           .maybeSingle(),
         // The join is the org filter: an embedded `groups` row is filtered by
         // `groups.organization_id`, so a membership in another org's group
@@ -93,7 +103,7 @@ export async function withAuth(
         supabase
           .from('group_members')
           .select('group_id, role, groups!inner(organization_id)')
-          .eq('user_id', user.id)
+          .eq('user_id', userId)
           .eq('groups.organization_id', cookieOrgId),
       ]);
 
@@ -126,7 +136,7 @@ export async function withAuth(
 
     const ctx: RequestContext = {
       traceId,
-      userId: user.id,
+      userId,
       accountType,
       orgRoleId,
       activeOrgId,
@@ -138,7 +148,7 @@ export async function withAuth(
     };
 
     span.setAttributes({
-      'user.id': user.id,
+      'user.id': userId,
       'user.account_type': accountType,
     });
 
@@ -161,17 +171,18 @@ export async function withSession(
   handler: (ctx: SessionContext) => Promise<NextResponse | Response>,
 ): Promise<NextResponse | Response> {
   return withRequestInstrumentation(req, async ({ traceId, span }) => {
-    const { user } = await resolveCaller();
+    const { claims } = await resolveCaller();
 
-    if (!user) {
+    const rawUserId: unknown = claims?.sub;
+    if (typeof rawUserId !== 'string') {
       return unauthorized();
     }
 
-    span.setAttributes({ 'user.id': user.id });
+    span.setAttributes({ 'user.id': rawUserId });
 
     return handler({
       traceId,
-      userId: user.id,
+      userId: rawUserId,
       url: req.url,
       method: req.method,
     });
