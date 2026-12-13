@@ -1,0 +1,56 @@
+/**
+ * Fetch and HTTP-client instrumentation name a span after the full request URL,
+ * so Supabase REST calls put UUIDs, timestamps and select lists into the span
+ * name. Tempo builds one span-metric series per distinct name, and one staging
+ * day held 1,734 of them. Reduce those names to the route.
+ *
+ * Anything that is not a `fetch`/`http` span naming a Supabase URL is returned
+ * unchanged: the caller decides whether a rename is safe, this function never
+ * throws.
+ */
+
+const HTTP_SPAN_NAME = /^(?:fetch|http) ([A-Z]+) (https?:\/\/\S+)$/;
+
+const SUPABASE_HOST_SUFFIX = '.supabase.co';
+
+/** `/rest/v1/rpc/<fn>`, `/rest/v1/<table>`, `/auth/v1/<segment>`. */
+function servicePath(segments: string[]): string | undefined {
+  const [service, version] = segments;
+  if (service === 'rest' && version === 'v1') {
+    // RPC argument names and values live in the body, so the function name is
+    // the whole route.
+    if (segments[2] === 'rpc' && segments[3]) return `/rest/v1/rpc/${segments[3]}`;
+    if (segments[2]) return `/rest/v1/${segments[2]}`;
+    return '/rest/v1';
+  }
+  if (service === 'auth' && version === 'v1') {
+    return segments[2] ? `/auth/v1/${segments[2]}` : '/auth/v1';
+  }
+  if (service === 'storage' && version === 'v1') {
+    // Bucket, object id and file path are per-request values.
+    return '/storage/v1/object';
+  }
+  return undefined;
+}
+
+export function normalizeHttpSpanName(name: string): string {
+  const match = HTTP_SPAN_NAME.exec(name);
+  if (!match) return name;
+
+  const [, method, url] = match;
+  if (!method || !url) return name;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return name;
+  }
+
+  if (!parsed.hostname.endsWith(SUPABASE_HOST_SUFFIX)) return name;
+
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  const path = servicePath(segments) ?? `/${segments.slice(0, 3).join('/')}`;
+
+  return `${method} ${path}`;
+}
