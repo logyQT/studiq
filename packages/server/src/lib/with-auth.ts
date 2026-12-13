@@ -11,6 +11,7 @@ import { isAccountType, isPermissionScope } from '@studiq/server/lib/authz';
 import { toNextResponse } from '@studiq/server/lib/http-utils';
 import { normalizeOrgId } from '@studiq/server/lib/org-id';
 import { withRequestInstrumentation } from '@studiq/server/lib/request-instrumentation';
+import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import type { NextRequest, NextResponse } from 'next/server';
 
@@ -99,10 +100,15 @@ export async function withAuth(
     const permissionScopes: Partial<Record<string, PermissionScope>> = {};
 
     if (cookieOrgId) {
+      // The permission rows ride on the membership read: `org_members.org_role_id`
+      // is NOT NULL with an FK to `org_roles`, so the inner join drops nothing a
+      // membership gate would keep, and one round trip answers both the role and
+      // its scopes. A second `org_role_permissions` query added ~50 ms to every
+      // authenticated request.
       const [membershipResult, groupsResult] = await Promise.all([
         supabase
           .from('org_members')
-          .select('org_role_id')
+          .select('org_role_id, org_roles!inner(org_role_permissions(permission_key, scope))')
           .eq('organization_id', cookieOrgId)
           .eq('user_id', userId)
           .maybeSingle(),
@@ -116,25 +122,19 @@ export async function withAuth(
           .eq('groups.organization_id', cookieOrgId),
       ]);
 
-      if (membershipResult.data) {
+      const membership = dbNested(membershipResult.data);
+      if (membership) {
         activeOrgId = cookieOrgId;
-        orgRoleId = membershipResult.data.org_role_id;
+        orgRoleId = membership.org_role_id;
+
+        for (const row of dbRows(dbNested(membership.org_roles)?.org_role_permissions)) {
+          if (!isPermissionScope(row.scope)) continue;
+          permissionScopes[row.permission_key] = row.scope;
+        }
 
         for (const row of groupsResult.data ?? []) {
           groupIds.push(row.group_id);
           if (isGroupRole(row.role)) groupRoles[row.group_id] = row.role;
-        }
-      }
-
-      if (orgRoleId) {
-        const { data: perms } = await supabase
-          .from('org_role_permissions')
-          .select('permission_key, scope')
-          .eq('org_role_id', orgRoleId);
-
-        for (const row of perms ?? []) {
-          if (!isPermissionScope(row.scope)) continue;
-          permissionScopes[row.permission_key] = row.scope;
         }
       }
     }

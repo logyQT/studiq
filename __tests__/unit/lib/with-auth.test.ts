@@ -28,6 +28,11 @@ function queryStub(result: { data: unknown; error?: unknown }) {
  * group rows goes through `groupMembersStub`, so a read that drops the
  * `groups.organization_id` filter cannot pass on rows the stub hands over
  * regardless of the query.
+ *
+ * The `org_members` answer carries the permission rows as an embed, exactly as
+ * `org_roles(org_role_permissions(permission_key, scope))` returns them.
+ * The stub rejects any other projection and every other table, so a read that
+ * still asks `org_role_permissions` on its own, or drops the embed, cannot pass.
  */
 function stubTables(opts: {
   membership: { org_role_id: string } | null;
@@ -35,18 +40,25 @@ function stubTables(opts: {
   filters?: [column: string, value: string][];
 }) {
   return (table: string) => {
-    if (table === 'org_members') {
-      const builder = queryStub({ data: opts.membership, error: null });
-      builder.eq = vi.fn((column: string, value: string) => {
-        opts.filters?.push([column, value]);
-        return builder;
-      });
+    if (table !== 'org_members') throw new Error(`unexpected table in withAuth: ${table}`);
+    const data = opts.membership
+      ? {
+          org_role_id: opts.membership.org_role_id,
+          org_roles: { org_role_permissions: opts.permissions ?? [] },
+        }
+      : null;
+    const builder = queryStub({ data, error: null });
+    builder.select = vi.fn((columns: string) => {
+      if (!columns.includes('org_roles(org_role_permissions(')) {
+        throw new Error(`org_members read dropped the permission embed: ${columns}`);
+      }
       return builder;
-    }
-    if (table === 'org_role_permissions') {
-      return queryStub({ data: opts.permissions ?? [], error: null });
-    }
-    throw new Error(`unexpected table in withAuth: ${table}`);
+    });
+    builder.eq = vi.fn((column: string, value: string) => {
+      opts.filters?.push([column, value]);
+      return builder;
+    });
+    return builder;
   };
 }
 
@@ -367,6 +379,91 @@ describe('withAuth — active_org_id membership gate (#186)', () => {
     const ctx = await captureContext();
 
     expect(ctx?.permissionScopes).toEqual({});
+  });
+
+  it('carries every embedded permission scope into the context', async () => {
+    mock.from.mockImplementation(
+      mockedFrom(
+        { org_role_id: 'role-1' },
+        [],
+        [
+          { permission_key: 'deck.read', scope: 'organization' },
+          { permission_key: 'deck.update', scope: 'own' },
+          { permission_key: 'group.invite', scope: 'group' },
+        ],
+      ),
+    );
+
+    const ctx = await captureContext();
+
+    expect(ctx?.orgRoleId).toBe('role-1');
+    expect(ctx?.permissionScopes).toEqual({
+      'deck.read': 'organization',
+      'deck.update': 'own',
+      'group.invite': 'group',
+    });
+  });
+
+  it('keeps a valid embedded scope and drops an invalid one beside it', async () => {
+    mock.from.mockImplementation(
+      mockedFrom(
+        { org_role_id: 'role-1' },
+        [],
+        [
+          { permission_key: 'deck.read', scope: 'organization' },
+          { permission_key: 'topic.read', scope: 'any' },
+        ],
+      ),
+    );
+
+    const ctx = await captureContext();
+
+    expect(ctx?.permissionScopes).toEqual({ 'deck.read': 'organization' });
+  });
+
+  it('issues the membership and group reads before awaiting either', async () => {
+    const groups = groupMembersStub([
+      {
+        user_id: CALLER_ID,
+        group_id: 'g1',
+        role: 'member',
+        groups: { organization_id: 'org-a' },
+      },
+    ]);
+    const groupsIssued = Promise.withResolvers<void>();
+
+    mock.from.mockImplementation((table: string) => {
+      if (table === 'group_members') {
+        groupsIssued.resolve();
+        return groups.from(table);
+      }
+      if (table !== 'org_members') throw new Error(`unexpected table in withAuth: ${table}`);
+      const builder = {
+        select: vi.fn(() => builder),
+        eq: vi.fn(() => builder),
+        // The answer is withheld until the group read exists: a caller that
+        // awaited the membership first would never issue it, and this test
+        // would time out instead of passing.
+        maybeSingle: vi.fn(() =>
+          groupsIssued.promise.then(() => ({
+            data: {
+              org_role_id: 'role-a',
+              org_roles: {
+                org_role_permissions: [{ permission_key: 'deck.read', scope: 'organization' }],
+              },
+            },
+            error: null,
+          })),
+        ),
+      };
+      return builder;
+    });
+
+    const ctx = await captureContext();
+
+    expect(ctx?.activeOrgId).toBe('org-a');
+    expect(ctx?.groupIds).toEqual(['g1']);
+    expect(ctx?.permissionScopes).toEqual({ 'deck.read': 'organization' });
   });
 
   it('leaves the context personal when no cookie is present', async () => {
