@@ -9,6 +9,7 @@ import {
   CardHeader,
   CardTitle,
   Progress,
+  Switch,
 } from '@studiq/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, Pencil, Target } from 'lucide-react';
@@ -30,6 +31,7 @@ import {
 
 interface GoalSettings extends DailySettings {
   reviewedToday: number;
+  showRatingHints: boolean;
 }
 
 const SETTINGS_URL = '/api/v1/flashcards/practice/settings';
@@ -43,7 +45,7 @@ const SETTINGS_URL = '/api/v1/flashcards/practice/settings';
 export function DailyGoalCard() {
   const t = useTranslations('StudyGoal');
   const queryClient = useQueryClient();
-  const settingsKey = [...flashcardKeys.all, 'practice', 'settings'];
+  const settingsKey = flashcardKeys.practice.settings;
 
   // The headline says how much was studied today, which is exactly what changes right after a
   // session, so the shared (never-stale) settings query is refetched whenever the card mounts.
@@ -79,6 +81,13 @@ export function DailyGoalCard() {
   const save = useApiMutation<unknown, Partial<DailySettings>>({
     mutationFn: (changes) => apiPut(SETTINGS_URL, changes),
     invalidateKeys: [settingsKey, [...flashcardKeys.all, 'stats', 'activity']],
+    onError: () => toast.error(t('save_failed')),
+  });
+
+  // A switch saves at once: it is not a number to check, and the hints follow the next card.
+  const saveHints = useApiMutation<unknown, boolean>({
+    mutationFn: (showRatingHints) => apiPut(SETTINGS_URL, { showRatingHints }),
+    invalidateKeys: [settingsKey],
     onError: () => toast.error(t('save_failed')),
   });
 
@@ -226,6 +235,17 @@ export function DailyGoalCard() {
                   ? t('new_cards_paused_line')
                   : t('new_cards_line', { count: settings.newCardsPerDay })}
               </p>
+            )}
+            {settings && (
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <label htmlFor="rating-hints">{t('rating_hints_label')}</label>
+                <Switch
+                  id="rating-hints"
+                  checked={settings.showRatingHints}
+                  disabled={saveHints.isPending}
+                  onCheckedChange={(checked) => saveHints.mutate(checked)}
+                />
+              </div>
             )}
           </>
         )}

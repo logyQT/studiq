@@ -20,6 +20,12 @@ The limit is the reason. The Hobby plan allows 100 deployments per account per d
 
 To get a preview on demand, run `vercel deploy` from `apps/web`. The CLI does not read `git.deploymentEnabled`, and the deployment counts toward the same daily limit.
 
+### Speed Insights
+
+The root layout (`apps/web/src/app/layout.tsx`) renders `<SpeedInsights />` from `@vercel/speed-insights` only when `VERCEL=1`. Vercel serves the measurement script at `/_vercel/speed-insights/*` and no other host does, so a local production build would otherwise request a 404 on every page.
+
+The code ships the component. Data collection starts after you enable **Speed Insights** for the project in the Vercel dashboard. Core Web Vitals then appear per route after visitors load the site.
+
 ## Environment Variables
 
 The following variables must be configured in production:
