@@ -8,6 +8,7 @@ import {
   type ReadWriteLogRecord,
 } from '@opentelemetry/sdk-logs';
 import { FlushWithinInvocationLogProcessor, registerTelemetry } from '@/lib/telemetry';
+import { HttpSpanNameProcessor } from '@/lib/http-span-name-processor';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const VERCEL_REQUEST_CONTEXT = Symbol.for('@vercel/request-context');
@@ -16,7 +17,13 @@ const metricSdk = vi.hoisted(() => ({
   constructed: vi.fn(),
 }));
 
-vi.mock('@vercel/otel', () => ({ registerOTel: vi.fn() }));
+type RegisterOtelOptions = { spanProcessors?: unknown[] };
+
+const otelSdk = vi.hoisted(() => ({
+  registerOTel: vi.fn<(options: RegisterOtelOptions) => void>(),
+}));
+
+vi.mock('@vercel/otel', () => ({ registerOTel: otelSdk.registerOTel }));
 
 vi.mock('@opentelemetry/auto-instrumentations-node', () => ({
   getNodeAutoInstrumentations: vi.fn(() => []),
@@ -150,6 +157,21 @@ describe('registerTelemetry', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     logs.disable();
+  });
+
+  it('registers the span-name processor alongside the default processors', async () => {
+    const setLoggerProvider = vi.spyOn(logs, 'setGlobalLoggerProvider').mockReturnValue(true);
+    otelSdk.registerOTel.mockClear();
+
+    await registerTelemetry({ serverless: true });
+
+    const options = otelSdk.registerOTel.mock.calls[0]?.[0];
+    expect(options?.spanProcessors).toEqual(
+      expect.arrayContaining([expect.any(HttpSpanNameProcessor)]),
+    );
+    expect(options?.spanProcessors).toEqual(expect.arrayContaining(['auto']));
+
+    setLoggerProvider.mockRestore();
   });
 
   it('registers the meter provider only for the local runtime', async () => {

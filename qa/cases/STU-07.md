@@ -30,8 +30,8 @@ bun run test:qa __tests__/qa/STU/STU-07.spec.ts --workers=1
   sam spec w tym samym tenancie: student tworzy przez API produktu talię
   `STU-07 harmonogram <run>` z dwiema fiszkami — A i B. Kolejka nowych kart to wtedy
   dokładnie te dwie fiszki, a nie zawartość innego przebiegu.
-- Oceny: w sesji nowych kart przyciski mają warianty learning („Nie pamiętam (reset)” …
-  „Łatwe (zakończ)”). A bierze „Łatwe” (confidence 4), B „Nie pamiętam” (confidence 1).
+- Oceny: przyciski mają te same etykiety w każdym stanie fiszki („Nie pamiętam”, „Trudne”,
+  „Dobrze”, „Łatwe”). A bierze „Łatwe” (confidence 4), B „Nie pamiętam” (confidence 1).
 - „Pomyłki” to liczba błędnych odpowiedzi w `flashcard_practice`, a nie
   `flashcard_review_state.sm2_lapse_count` (ten dla B pozostaje 0; #809). Spec czyta ten
   sam wiersz przez `/api/v1/flashcards/<id>/practice/stats`, więc kolumna nie może rozjechać

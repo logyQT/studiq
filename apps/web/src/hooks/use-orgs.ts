@@ -122,6 +122,13 @@ export function useOrgs() {
       // after login and would override the `?next=` deep link (#458).
       if (!variables.navigate) return;
 
+      // The area layouts read the space from these cookies on the server, and an
+      // explicit switch can land on the page already on screen, where no
+      // navigation reports it. Re-render the server tree so the sidebar drops
+      // (or regains) the shared-space entries in the same step as the cookie
+      // change.
+      router.refresh();
+
       if (scope === 'personal') {
         router.push('/app');
         return;

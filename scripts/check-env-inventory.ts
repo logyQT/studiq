@@ -74,6 +74,12 @@ const SCOPED_AMBIENT_ALLOWLIST: ReadonlyArray<{ scope: string; keys: ReadonlySet
     scope: 'apps/web/src/lib/telemetry.ts',
     keys: new Set(['VERCEL_ENV']),
   },
+  {
+    // The root layout renders Speed Insights only there, because the script
+    // route exists on Vercel's infrastructure alone.
+    scope: 'apps/web/src/app/layout.tsx',
+    keys: new Set(['VERCEL']),
+  },
 ];
 
 function isAllowedAmbientKey(file: string, key: string): boolean {

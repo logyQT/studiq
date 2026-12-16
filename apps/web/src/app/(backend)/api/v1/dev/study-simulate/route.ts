@@ -1,8 +1,10 @@
 import { createServiceClient } from '@studiq/server/lib/supabase/service';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { withAuth } from '@studiq/server/lib/with-auth';
-import { flashcardSpacedRepetitionService } from '@studiq/server/services/flashcard-spaced-repetition.service';
-import type { LearningState } from '@studiq/server/models/flashcard-spaced-repetition.model';
+import {
+  flashcardSpacedRepetitionService,
+  toLearningState,
+} from '@studiq/server/services/flashcard-spaced-repetition.service';
 import { type NextRequest, NextResponse } from 'next/server';
 import { isRecord } from '@/lib/unknown-value';
 
@@ -13,12 +15,6 @@ function clampRating(value: number): 1 | 2 | 3 | 4 {
   if (clamped >= 3) return 3;
   if (clamped >= 2) return 2;
   return 1;
-}
-
-/** The stored `learning_state` is a plain string in the row type; map it to the model union. */
-function toLearningState(value: string | null | undefined): LearningState {
-  if (value === 'learning' || value === 'review' || value === 'relearning') return value;
-  return 'new';
 }
 
 function shuffle<T>(arr: T[]): T[] {

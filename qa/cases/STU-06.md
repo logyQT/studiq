@@ -51,7 +51,6 @@ own tenant and never the legacy account.
   opens the dialog. The `shortcut_toast` string exists in the message catalogs but is not
   rendered anywhere, so the case's „toast … lub panel skrótów” branch is satisfied by the
   panel; no missing-toast defect is recorded.
-- Rating labels: cards in the `learning` review state render the longer variants
-  („Nie pamiętam (reset)”, „Trudne (zostań)”, „Dobrze (dalej)”, „Łatwe (zakończ)”), so the
-  spec asserts the case's base labels as prefixes and the 1–4 mapping through the practice
-  badge and the `batch/practice` payload.
+- Rating labels: every review state renders the same four labels („Nie pamiętam”, „Trudne”,
+  „Dobrze”, „Łatwe”), so the spec matches the case's labels as prefixes and asserts the 1–4
+  mapping through the practice badge and the `batch/practice` payload.
