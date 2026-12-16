@@ -34,6 +34,13 @@ describe('sign-up intent (#1192)', () => {
     expect(registerHref('plan:ace')).toBe('/register?intent=plan%3Aace');
   });
 
+  it('takes a plan key from one character up to forty', () => {
+    expect(isSignupIntent('plan:a')).toBe(true);
+    expect(isSignupIntent(`plan:${'a'.repeat(40)}`)).toBe(true);
+    expect(isSignupIntent(`plan:${'a'.repeat(41)}`)).toBe(false);
+    expect(isSignupIntent('plan:')).toBe(false);
+  });
+
   it('sends an organisation plan to the organisation setup and keeps a personal plan key', () => {
     expect(planIntent({ key: 'launch', scope: 'organization' })).toBe('university-plan');
     expect(planIntent({ key: 'ace', scope: 'user' })).toBe('plan:ace');
