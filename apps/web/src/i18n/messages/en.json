@@ -3486,7 +3486,6 @@
     "locked_cta": "See plans"
   },
   "EduQuizDetailPage": {
-    "not_found": "Quiz not found",
     "edit": "Edit",
     "print": "Print",
     "create_assignment": "Create Assignment",
@@ -3494,6 +3493,10 @@
     "delete_confirm": "Delete this quiz? This cannot be undone.",
     "questions": "Questions",
     "total_points": "Total Points",
+    "back_to_quizzes": "Back to quizzes",
+    "no_questions_title": "No questions yet",
+    "no_questions_desc": "This quiz has no questions.",
+    "add_questions": "Add questions",
     "locked_title": "Saved quiz library",
     "locked_desc": "Saving quizzes and reusing them across assignments is part of a paid plan.",
     "locked_cta": "See plans"

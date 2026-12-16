@@ -19,7 +19,7 @@ const SCREENS = [
   { file: 'apps/web/src/app/(frontend)/app/assignments/[id]/page.tsx', controls: 2 },
   { file: 'apps/web/src/app/(frontend)/edu/assignments/[id]/detail-client.tsx', controls: 6 },
   { file: 'apps/web/src/app/(frontend)/edu/assignments/assignments-client.tsx', controls: 2 },
-  { file: 'apps/web/src/app/(frontend)/edu/quizzes/[id]/detail-client.tsx', controls: 2 },
+  { file: 'apps/web/src/app/(frontend)/edu/quizzes/[id]/detail-client.tsx', controls: 3 },
   { file: 'apps/web/src/app/(frontend)/edu/quizzes/quizzes-client.tsx', controls: 1 },
   { file: 'apps/web/src/app/(frontend)/manage/page.tsx', controls: 2 },
 ] as const;

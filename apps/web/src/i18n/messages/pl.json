@@ -3528,7 +3528,6 @@
     "locked_cta": "Zobacz plany"
   },
   "EduQuizDetailPage": {
-    "not_found": "Nie znaleziono quizu",
     "edit": "Edytuj",
     "print": "Drukuj",
     "create_assignment": "Utwórz kartkówkę",
@@ -3536,6 +3535,10 @@
     "delete_confirm": "Usunąć ten quiz? Tej operacji nie można cofnąć.",
     "questions": "Pytania",
     "total_points": "Suma punktów",
+    "back_to_quizzes": "Wróć do quizów",
+    "no_questions_title": "Brak pytań",
+    "no_questions_desc": "Ten quiz nie ma jeszcze pytań.",
+    "add_questions": "Dodaj pytania",
     "locked_title": "Biblioteka testów",
     "locked_desc": "Zapisywanie testów i używanie ich w wielu kartkówkach jest częścią płatnego planu.",
     "locked_cta": "Zobacz plany"

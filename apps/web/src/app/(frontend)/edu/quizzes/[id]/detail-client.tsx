@@ -7,11 +7,14 @@ import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { BackLink } from '@/components/shared/back-link';
+import { EmptyState, ErrorState } from '@/components/shared/empty-state';
+import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { PlanLockedCard } from '@/components/shared/plan-locked-card';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useEntitlements } from '@/hooks/use-entitlements';
+import { detailState } from '@/lib/detail-state';
 import { quizKeys } from '@/lib/query-keys';
 
 interface QuizDetail {
@@ -35,7 +38,13 @@ export function QuizDetailClient() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
 
-  const { data: quiz, isLoading } = useApiQuery<QuizDetail>({
+  const {
+    data: quiz,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useApiQuery<QuizDetail>({
     queryKey: quizKeys.detail(id),
     url: `/api/v1/teacher/quizzes/${id}`,
   });
@@ -69,7 +78,9 @@ export function QuizDetailClient() {
     }
   };
 
-  if (isLoading || entitlementsPending) {
+  const state = detailState({ isLoading, isError, error, hasData: quiz !== undefined }, [403, 404]);
+
+  if (state === 'loading' || entitlementsPending) {
     return (
       <div className="p-6 max-w-3xl mx-auto space-y-4">
         <div className="h-8 w-48 bg-muted animate-pulse rounded" />
@@ -78,8 +89,20 @@ export function QuizDetailClient() {
     );
   }
 
+  if (state === 'error') {
+    return <ErrorState onRetry={() => void refetch()} />;
+  }
+
   if (!quiz) {
-    return <div className="p-6 text-center text-muted-foreground">{t('not_found')}</div>;
+    return (
+      <div className="p-6">
+        <EntityNotFound
+          titleKey="quiz_not_found"
+          descriptionKey="quiz_not_found_desc"
+          fallback={{ href: '/edu/quizzes', label: t('back_to_quizzes') }}
+        />
+      </div>
+    );
   }
 
   const questions = quiz.quiz_questions.toSorted((a, b) => a.order_index - b.order_index);
@@ -165,10 +188,18 @@ export function QuizDetailClient() {
           ))}
         </div>
       ) : (
-        <div className="flex flex-col items-center justify-center py-12 text-center">
-          <ScrollText className="h-12 w-12 text-muted-foreground mb-4" />
-          <p className="text-muted-foreground">{t('not_found')}</p>
-        </div>
+        <EmptyState
+          icon={ScrollText}
+          title={t('no_questions_title')}
+          description={t('no_questions_desc')}
+          action={
+            canTemplates && (
+              <Button size="sm" asChild>
+                <Link href={`/edu/quizzes/${id}/edit`}>{t('add_questions')}</Link>
+              </Button>
+            )
+          }
+        />
       )}
     </div>
   );
