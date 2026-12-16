@@ -44,7 +44,7 @@ export function LearnContent() {
     staleTime: 0,
   });
   const { data: settings, isLoading: settingsLoading } = useApiQuery<StudySettings>({
-    queryKey: [...flashcardKeys.all, 'practice', 'settings'],
+    queryKey: flashcardKeys.practice.settings,
     url: '/api/v1/flashcards/practice/settings',
   });
 

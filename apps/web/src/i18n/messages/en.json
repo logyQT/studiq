@@ -2085,6 +2085,7 @@
     "no_results_subject": "topics"
   },
   "StudyGoal": {
+    "rating_hints_label": "Show next intervals on the rating buttons",
     "title": "Daily study settings",
     "description": "Your daily goal and how many new cards you learn each day (every rating counts for the goal, cram does not)",
     "change": "Change",
@@ -2666,6 +2667,11 @@
     "no_problematic": "No problematic questions detected. Great job!"
   },
   "AppFlashcardSessionPage": {
+    "rating_hint_less_than_minute": "<1 min",
+    "rating_hint_suspended": "Paused",
+    "rating_hint_minutes": "{count} min",
+    "rating_hint_days": "{count} d",
+    "rating_hint_months": "{count} mo",
     "undo": "Undo",
     "no_flashcards_found": "No flashcards found for the selected topics",
     "load_failed": "Failed to load flashcards",
@@ -2721,10 +2727,6 @@
     "card_state_relearning": "Relearning",
     "card_state_leech": "Leech ⚠️",
     "step_indicator": "Step {step}",
-    "rating_again_learning": "Again (restart)",
-    "rating_hard_learning": "Hard (stay)",
-    "rating_good_learning": "Good (next)",
-    "rating_easy_learning": "Easy (graduate)",
     "rating_again_cram": "Don't remember (reset)",
     "rating_hard_cram": "Hard (stay)",
     "rating_good_cram": "Good (next)",

@@ -130,7 +130,7 @@ export async function mockSignedInUser(user: { email: string; password?: string 
 
 // ============================================================
 // Auth Mocking
-// Combines mocked getUser() with real Supabase DB operations (app_metadata uses account_type)
+// Combines mocked getClaims() with real Supabase DB operations (app_metadata uses account_type)
 // ============================================================
 export function mockUser(user: { id: string; role: string } | null) {
   const mockUserObj: User | null = user
@@ -158,6 +158,29 @@ export function mockUser(user: { id: string; role: string } | null) {
       Promise.resolve({
         // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- a null mock user is the unauthenticated case services check for
         data: { user: mockUserObj as User },
+        error: null,
+      });
+    // `withAuth` proves the caller from verified claims. The service client has
+    // no session, so the mock answers with the fixture's claims directly.
+    serviceClient.auth.getClaims = () =>
+      Promise.resolve({
+        data: mockUserObj
+          ? {
+              claims: {
+                iss: 'http://localhost/auth/v1',
+                sub: mockUserObj.id,
+                aud: 'authenticated',
+                exp: Math.floor(Date.now() / 1000) + 3600,
+                iat: Math.floor(Date.now() / 1000),
+                role: 'authenticated',
+                aal: 'aal1',
+                session_id: crypto.randomUUID(),
+                app_metadata: mockUserObj.app_metadata,
+              },
+              header: { alg: 'HS256', typ: 'JWT' },
+              signature: '',
+            }
+          : null,
         error: null,
       });
     return Promise.resolve(serviceClient);

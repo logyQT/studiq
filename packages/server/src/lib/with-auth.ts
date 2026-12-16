@@ -11,6 +11,7 @@ import { isAccountType, isPermissionScope } from '@studiq/server/lib/authz';
 import { toNextResponse } from '@studiq/server/lib/http-utils';
 import { normalizeOrgId } from '@studiq/server/lib/org-id';
 import { withRequestInstrumentation } from '@studiq/server/lib/request-instrumentation';
+import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import type { NextRequest, NextResponse } from 'next/server';
 
@@ -21,15 +22,29 @@ export interface WithAuthOptions {
 }
 
 /**
- * The one Supabase client a request uses, and the caller it proves. `withAuth`
- * keeps the client for its org/group reads; `withSession` needs only the user.
+ * The one Supabase client a request uses, and the verified claims that prove
+ * the caller. `withAuth` keeps the client for its org/group reads; `withSession`
+ * needs only the subject.
+ *
+ * `getClaims()` replaces `getUser()` here: with an asymmetric signing key
+ * auth-js verifies the JWT signature locally against the cached JWKS, so an
+ * authenticated request costs no `/auth/v1/user` round trip. With a symmetric
+ * (HS256) key it falls back to a server check and returns the token payload.
+ * Local verification trusts `exp` and the signature only, so a session revoked
+ * elsewhere stays usable until the access token expires; the proxy's refresh
+ * keeps that window at the token lifetime.
  */
 async function resolveCaller() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  return { supabase, user };
+  try {
+    const { data, error } = await supabase.auth.getClaims();
+    return { supabase, claims: error ? null : data?.claims };
+  } catch {
+    // A malformed or unsupported JWT makes `getClaims` throw where `getUser`
+    // returned an error. An unverifiable token is an unauthenticated caller, not
+    // a 500: fail closed with the same 401.
+    return { supabase, claims: null };
+  }
 }
 
 function unauthorized() {
@@ -42,7 +57,7 @@ function unauthorized() {
  * The per-request observability lifecycle (root span, `x-trace-id`, metrics,
  * 4xx/5xx logs, error envelope) lives in `withRequestInstrumentation` — shared
  * with the deliberately public routes via `withPublicTracing`. This function
- * only resolves the caller (`getUser`, account type, org/group/permission
+ * only resolves the caller (verified claims, account type, org/group/permission
  * scopes) and then runs the handler.
  */
 export async function withAuth(
@@ -51,15 +66,20 @@ export async function withAuth(
   options?: WithAuthOptions,
 ): Promise<NextResponse | Response> {
   return withRequestInstrumentation(req, async ({ traceId, span }) => {
-    const { supabase, user } = await resolveCaller();
+    const { supabase, claims } = await resolveCaller();
 
-    if (!user) {
+    // The claims are the proof: without a subject there is no caller. `sub` is
+    // typed `string`, so the runtime check reads it through `unknown` — a forged
+    // or hand-built payload is not bound by the type.
+    const rawUserId: unknown = claims?.sub;
+    if (typeof rawUserId !== 'string') {
       return unauthorized();
     }
+    const userId = rawUserId;
 
     // An untyped session carries no valid claim, so the request fails closed
     // until setup writes the persona.
-    const rawAccountType: unknown = user.app_metadata.account_type;
+    const rawAccountType: unknown = claims?.app_metadata?.account_type;
     if (!isAccountType(rawAccountType)) {
       return unauthorized();
     }
@@ -80,12 +100,18 @@ export async function withAuth(
     const permissionScopes: Partial<Record<string, PermissionScope>> = {};
 
     if (cookieOrgId) {
+      // The permission rows ride on the membership read: one round trip answers
+      // both the role and its scopes, where a second `org_role_permissions`
+      // query cost ~50 ms per request that carried an active org. The join is a
+      // left join on purpose: a role the caller cannot read leaves the scopes
+      // empty and keeps the membership, which is the old failure mode, instead
+      // of dropping the org and group scope with it.
       const [membershipResult, groupsResult] = await Promise.all([
         supabase
           .from('org_members')
-          .select('org_role_id')
+          .select('org_role_id, org_roles(org_role_permissions(permission_key, scope))')
           .eq('organization_id', cookieOrgId)
-          .eq('user_id', user.id)
+          .eq('user_id', userId)
           .maybeSingle(),
         // The join is the org filter: an embedded `groups` row is filtered by
         // `groups.organization_id`, so a membership in another org's group
@@ -93,29 +119,23 @@ export async function withAuth(
         supabase
           .from('group_members')
           .select('group_id, role, groups!inner(organization_id)')
-          .eq('user_id', user.id)
+          .eq('user_id', userId)
           .eq('groups.organization_id', cookieOrgId),
       ]);
 
-      if (membershipResult.data) {
+      const membership = dbNested(membershipResult.data);
+      if (membership) {
         activeOrgId = cookieOrgId;
-        orgRoleId = membershipResult.data.org_role_id;
+        orgRoleId = membership.org_role_id;
+
+        for (const row of dbRows(dbNested(membership.org_roles)?.org_role_permissions)) {
+          if (!isPermissionScope(row.scope)) continue;
+          permissionScopes[row.permission_key] = row.scope;
+        }
 
         for (const row of groupsResult.data ?? []) {
           groupIds.push(row.group_id);
           if (isGroupRole(row.role)) groupRoles[row.group_id] = row.role;
-        }
-      }
-
-      if (orgRoleId) {
-        const { data: perms } = await supabase
-          .from('org_role_permissions')
-          .select('permission_key, scope')
-          .eq('org_role_id', orgRoleId);
-
-        for (const row of perms ?? []) {
-          if (!isPermissionScope(row.scope)) continue;
-          permissionScopes[row.permission_key] = row.scope;
         }
       }
     }
@@ -126,7 +146,7 @@ export async function withAuth(
 
     const ctx: RequestContext = {
       traceId,
-      userId: user.id,
+      userId,
       accountType,
       orgRoleId,
       activeOrgId,
@@ -138,7 +158,7 @@ export async function withAuth(
     };
 
     span.setAttributes({
-      'user.id': user.id,
+      'user.id': userId,
       'user.account_type': accountType,
     });
 
@@ -161,17 +181,18 @@ export async function withSession(
   handler: (ctx: SessionContext) => Promise<NextResponse | Response>,
 ): Promise<NextResponse | Response> {
   return withRequestInstrumentation(req, async ({ traceId, span }) => {
-    const { user } = await resolveCaller();
+    const { claims } = await resolveCaller();
 
-    if (!user) {
+    const rawUserId: unknown = claims?.sub;
+    if (typeof rawUserId !== 'string') {
       return unauthorized();
     }
 
-    span.setAttributes({ 'user.id': user.id });
+    span.setAttributes({ 'user.id': rawUserId });
 
     return handler({
       traceId,
-      userId: user.id,
+      userId: rawUserId,
       url: req.url,
       method: req.method,
     });
