@@ -3,6 +3,7 @@ import { expect, signIn, test } from '#test/e2e/fixtures/tenant';
 import { t } from '#test/e2e/utils';
 import { json } from '#test/helpers/json';
 import { fixtureExplanation } from '#test/helpers/question-text';
+import { createTypedServiceClient } from '#test/integration/test-utils';
 
 /**
  * Bulk actions on the questions of a bank (#1333): the teacher selects rows, sets a topic on all
@@ -81,16 +82,47 @@ test.describe('bulk actions on questions', () => {
     await expect.poll(() => countIn(page, sourceId)).toBe(4);
   });
 
-  test('names the quiz that uses the selected questions before a bulk delete', async ({ page }) => {
-    await signIn(page, 'teacher');
-    const bankId = await seedBank(page, 'BulkImpact', 2);
-    const listed = await page.request.get(`/api/v1/questions?bankId=${bankId}`);
-    const ids = (await json<{ data: Array<{ id: string }> }>(listed)).data.map((q) => q.id);
+  test('names the quiz that uses the selected questions before a bulk delete', async ({
+    page,
+    tenant,
+    loginAs,
+  }) => {
+    const db = createTypedServiceClient();
+    const owner = { organization_id: tenant.org.id, created_by: tenant.users.teacher.id };
+    const bank = await db
+      .from('question_banks')
+      .insert({ ...owner, name: 'BulkImpact' })
+      .select('id')
+      .single();
+    const bankId = bank.data?.id ?? '';
+    const questions = await db
+      .from('questions')
+      .insert(
+        ['one', 'two'].map((name) => ({
+          ...owner,
+          bank_id: bankId,
+          type: 'open' as const,
+          content: `BulkImpact ${name}`,
+        })),
+      )
+      .select('id');
+    expect(questions.error).toBeNull();
     const quizName = `BulkQuiz${Date.now()}`;
-    const quiz = await postJson<{ id: string }>(page, '/api/v1/teacher/quizzes', {
-      name: quizName,
-    });
-    await postJson(page, `/api/v1/teacher/quizzes/${quiz.id}/questions`, { questionIds: ids });
+    const quiz = await db
+      .from('quizzes')
+      .insert({ ...owner, name: quizName })
+      .select('id')
+      .single();
+    const links = await db.from('quiz_questions').insert(
+      (questions.data ?? []).map((question, index) => ({
+        quiz_id: quiz.data?.id ?? '',
+        question_id: question.id,
+        order_index: index,
+      })),
+    );
+    expect(links.error).toBeNull();
+
+    await loginAs('teacher');
     await page.goto(`/edu/questions/${bankId}`);
     // The usage badge is what the dialog reads: wait for it before the delete is opened.
     await expect(page.locator('tbody').getByText(/1 quiz/)).toHaveCount(2);
