@@ -33,9 +33,9 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * Acceptance points (case STU-05), walked on the shared app before writing this spec:
  * 1. The learn page offers „Rozpocznij naukę” for 8 new cards; the session shows the
  *    „Nowa” state badge, the `correct/total poprawnych` progress counter, the
- *    „Kliknij, aby odkryć odpowiedź” hint and the four learning-mode rating labels
- *    („Nie pamiętam (reset)”, „Trudne (zostań)”, „Dobrze (dalej)”, „Łatwe (zakończ)”).
- * 2. Revealing the card removes the hint; each rating advances to the next card and
+ *    „Kliknij, aby odkryć odpowiedź” hint and the four rating labels („Nie pamiętam”,
+ *    „Trudne”, „Dobrze”, „Łatwe”).
+ * 2. Revealing the card hides the hint; each rating advances to the next card and
  *    the counter moves (4 ratings used once each, in the case's order).
  * 3. Endless mode: exhausting the queue ends on „Sesja zakończona!” with
  *    correct/time/cards-per-minute, the „Wszystko powtórzone!” block plus „W tej
@@ -70,10 +70,10 @@ const UI = {
   stateLearning: 'Nauka',
   revealHint: 'Kliknij, aby odkryć odpowiedź',
   stepOne: 'Krok 1',
-  ratingAgain: 'Nie pamiętam (reset)',
-  ratingHard: 'Trudne (zostań)',
-  ratingGood: 'Dobrze (dalej)',
-  ratingEasy: 'Łatwe (zakończ)',
+  ratingAgain: 'Nie pamiętam',
+  ratingHard: 'Trudne',
+  ratingGood: 'Dobrze',
+  ratingEasy: 'Łatwe',
   sessionComplete: 'Sesja zakończona!',
   summaryCorrect: 'Poprawne',
   summaryDuration: 'Czas',
@@ -84,9 +84,8 @@ const UI = {
   backToReview: 'Powrót do przeglądu',
 } as const;
 
-/** Plain (non-learning) labels: they must not leak into a learning-mode session. */
-const PLAIN_RATINGS = ['Nie pamiętam', 'Trudne', 'Dobrze', 'Łatwe'] as const;
-const LEARNING_RATINGS = [UI.ratingAgain, UI.ratingHard, UI.ratingGood, UI.ratingEasy] as const;
+/** The four ratings. Every card state renders these, in this order. */
+const RATINGS = [UI.ratingAgain, UI.ratingHard, UI.ratingGood, UI.ratingEasy] as const;
 
 interface ApiEnvelope<T> {
   success: boolean;
@@ -149,13 +148,14 @@ function summary(page: Page) {
   return page.getByRole('dialog');
 }
 
-/** Reveal the answer: the hint must be there first, and must be gone after the flip. */
+/** Reveal the answer: the hint is hidden after the flip and keeps its line box. */
 async function revealAnswer(page: Page): Promise<void> {
   const hint = page.getByText(UI.revealHint, { exact: true });
   await expect(hint).toBeVisible();
   await expect(card(page)).toHaveCount(1);
   await card(page).click();
-  await expect(hint).toHaveCount(0);
+  await expect(hint, 'the flip hides the hint').toBeHidden();
+  await expect(hint, 'the hidden hint keeps its line box').toHaveCount(1);
 }
 
 /**
@@ -270,16 +270,13 @@ test.describe('STU-05 — full flashcard study session', () => {
     await page.getByRole('button', { name: UI.startLearning, exact: true }).click();
     await expect(page).toHaveURL(/\/app\/study\/session\/new\?studyMode=endless$/);
 
-    // --- Step 2-3: badge, counter, hint and the four learning-mode ratings ---
+    // --- Step 2-3: badge, counter, hint and the four ratings ---
     await expect(stateBadge(page, UI.stateNew)).toBeVisible();
     await expect(page.getByText('0/0 poprawnych', { exact: true })).toBeVisible();
     await expect(page.getByText(UI.revealHint, { exact: true })).toBeVisible();
     await expect(page.getByText(UI.stepOne, { exact: true })).toBeVisible();
-    for (const label of LEARNING_RATINGS) {
+    for (const label of RATINGS) {
       await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
-    }
-    for (const label of PLAIN_RATINGS) {
-      await expect(page.getByRole('button', { name: label, exact: true })).toHaveCount(0);
     }
 
     // One card per rating, in the case's order: again, hard, good, easy.
@@ -381,11 +378,8 @@ test.describe('STU-05 — full flashcard study session', () => {
     await expect(page.getByText('0/0 poprawnych', { exact: true })).toBeVisible();
     await expect(page.getByText(`0/${TARGET} zapamiętanych`, { exact: true })).toBeVisible();
     await expect(page.getByText(UI.revealHint, { exact: true })).toBeVisible();
-    for (const label of LEARNING_RATINGS) {
+    for (const label of RATINGS) {
       await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
-    }
-    for (const label of PLAIN_RATINGS) {
-      await expect(page.getByRole('button', { name: label, exact: true })).toHaveCount(0);
     }
 
     for (let answered = 1; answered < TARGET; answered++) {

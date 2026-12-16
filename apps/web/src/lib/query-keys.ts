@@ -15,13 +15,18 @@ export const flashcardKeys = {
       ['flashcards', 'decks', 'paginated', orgId ?? null, filters] as const,
     // Deck pickers (`?limit=200`) — also org-scoped, never `decks.all` itself.
     options: (orgId?: string | null) => ['flashcards', 'decks', 'options', orgId ?? null] as const,
-    detail: (id: string) => ['flashcards', 'decks', id] as const,
+    // One deck read resolves under the active org, so the entry carries it like the bank
+    // detail does: a deck fetched in one scope is never served in another (#1864).
+    detail: (id: string, orgId: string | null) =>
+      ['flashcards', 'decks', 'detail', orgId ?? 'personal', id] as const,
   },
   list: (filters?: Record<string, string[]>) => ['flashcards', 'list', filters] as const,
   practice: {
     all: ['flashcards', 'practice'] as const,
     dueBreakdown: ['flashcards', 'practice', 'dueBreakdown'] as const,
     states: ['flashcards', 'practice', 'states'] as const,
+    /** `GET`/`PUT /api/v1/flashcards/practice/settings` — the daily goal, new cards, hints. */
+    settings: ['flashcards', 'practice', 'settings'] as const,
   },
   /**
    * Everything a deck suspend / restore changes: the deck lists and the study statistics built
@@ -111,6 +116,10 @@ export const groupKeys = {
 export const organizationKeys = {
   all: ['organization'] as const,
   members: (orgId?: string) => ['organization', orgId, 'members'] as const,
+  groups: (orgId?: string) => ['organization', orgId, 'groups'] as const,
+  pendingInvites: (orgId?: string) => ['organization', orgId, 'invites', 'pending'] as const,
+  seatPools: (orgId?: string) => ['organization', orgId, 'seats', 'pools'] as const,
+  seatAssignments: (orgId?: string) => ['organization', orgId, 'seats', 'assignments'] as const,
 };
 
 export const questionReportKeys = {

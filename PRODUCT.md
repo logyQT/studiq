@@ -67,7 +67,7 @@ the material, get practice out, see what is still weak.
 The wedge is not "AI". AI is how the material gets in. The wedge is **your own course
 material, not a generic deck**: a question bank keyed to the lecture the exam is on, shared
 with the group that sits it. Every competitor can generate cards from a topic; almost none
-start from the PDF the lecturer actually handed out.
+start from the lecture material you were actually handed.
 
 ## The brief
 
@@ -124,14 +124,12 @@ Roadmap-backed, so all of it is sellable. Status column is the roadmap's, not th
 | Groups, org hierarchy, roles, per-group visibility                              | 1, 2            | ✅                                                                     |
 | Own branding: organization logo and brand colour                                | 8A              | ✅ code, ⏸️ no plan sells it (#1493)                                   |
 | Seats, plans, features and limits, Stripe checkout                              | 6               | ✅ integration complete, seats frozen; activation post-project (#1019) |
-| AI flashcard generation from text or PDF, with a daily token budget             | 4A              | ✅                                                                     |
-| AI question and quiz generation                                                 | 4B (#658)       | 📋 ships before launch                                                 |
-| Notes agent and tutor mode                                                      | 4B (#659)       | 📋 ships before launch                                                 |
-| `/summary`, `/quiz`, `/explain` commands                                        | 4B (#660)       | 📋 ships before launch                                                 |
-| YouTube, image and audio input                                                  | 4B (#661)       | 📋 ships before launch                                                 |
-| Document support                                                                | 3C (#653)       | 📋 ships before launch                                                 |
+| AI flashcard generation from text, with a daily token budget                    | 4A              | ✅                                                                     |
+| AI question generation, in-chat practice and save to a bank                     | 4A              | ✅                                                                     |
+| Notes agent and tutor mode                                                      | 4A              | ✅                                                                     |
+| `/summary`, `/quiz`, `/explain` commands                                        | 4A              | ✅                                                                     |
 | Question bank polish                                                            | 3B (#651, #652) | 📋 ships before launch                                                 |
-| Teacher dashboard                                                               | 3D (#654)       | 📋 ships before launch                                                 |
+| Teacher dashboard                                                               | 3C (#654)       | 📋 ships before launch                                                 |
 | Advanced statistics: study time, mastery, retention                             | 5C (#657)       | 📋 ships before launch                                                 |
 | Global admin statistics                                                         | 7 (#663)        | 📋 ships before launch                                                 |
 | Polish and English                                                              | 0               | ✅                                                                     |
@@ -164,9 +162,8 @@ re-add:
   simply cannot add more past the new cap.
 
 **Dropped:** AI exam simulation. It was sold as Premium value on the landing page, the
-marketing premium card and `/features`, and subphase 4C covers learning paths, report agents
-and adaptive difficulty — not exam simulation. It is gone from all three surfaces and its
-keys with it; it returns only when the roadmap has a row for it.
+marketing premium card and `/features`, and the roadmap has no row for it. It is gone from all
+three surfaces and its keys with it; it returns only when the roadmap has a row for it.
 
 **Organization ladder (2026-11-27).** The institution ladder is four purchasable tiers,
 differentiated on capacity and cumulative features: Launch (free, 5 members / 3 groups, flashcards

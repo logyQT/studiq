@@ -26,6 +26,9 @@ the legacy `test-student@dev.local` / `pass` account):
   `tenantId`, and no global row (admin settings, feature flags, plan catalogue,
   platform stats) is read or written.
 
+The case walks the self-study checklist, so the student is in no class: the spec
+removes the seeded group membership first. A class member sees other steps (#1332).
+
 ## Steps
 
 1. Na pulpicie sprawdź kartę „Pierwsze kroki”.

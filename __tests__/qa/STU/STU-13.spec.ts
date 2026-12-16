@@ -57,7 +57,7 @@ const COPY = {
     {
       number: '03',
       title: 'Odpowiadasz na żywo',
-      desc: 'Odpowiadaj na pytania na bieżąco i widź wyniki natychmiast.',
+      desc: 'Odpowiadaj na pytania na bieżąco i widzisz wyniki natychmiast.',
     },
   ],
 } as const;

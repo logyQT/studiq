@@ -40,8 +40,11 @@ describe('withAuth root span exceptions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mock = mockSupabaseClient();
-    mock.auth.getUser.mockResolvedValue({
-      data: { user: { id: 'u1', app_metadata: { account_type: AccountType.STUDENT } } },
+    mock.auth.getClaims.mockResolvedValue({
+      data: {
+        claims: { sub: 'u1', app_metadata: { account_type: AccountType.STUDENT } },
+      },
+      error: null,
     });
   });
 

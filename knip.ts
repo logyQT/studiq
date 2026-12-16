@@ -87,6 +87,9 @@ const config: KnipConfig = {
         // ADR-0014 §5's reproducible harness: run by hand from the ADR's
         // Reproduce section, never imported by product code.
         'scripts/bench/cache-equality.ts',
+        // Regenerates the app icons from `docs/brand/logo-mark.svg`; run by
+        // hand after the mark changes, never imported by product code.
+        'scripts/brand-icons.ts',
         'scripts/storage-orphan-sweep.ts',
         // `scripts/e2e-seed.ts` is also a live entry, but knip already derives
         // it from `verify.yml` (`bun scripts/e2e-seed.ts …`); listing it here

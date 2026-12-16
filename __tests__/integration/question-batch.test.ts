@@ -18,6 +18,7 @@ const suiteId = crypto.randomUUID().slice(0, 8);
 const service = createServiceClient();
 
 let author!: BeforeResult;
+let otherAuthorId!: string;
 let orgId!: string;
 let bankId!: string;
 let seededId!: string;
@@ -56,14 +57,14 @@ function idOf(result: { data: { id: string } | null; error: { message: string } 
   return result.data.id;
 }
 
-async function plant(content: string) {
+async function plant(content: string, createdBy = author.user.id) {
   return idOf(
     await service
       .from('questions')
       .insert({
         type: 'open',
         content: `batch-${suiteId}-${content}`,
-        created_by: author.user.id,
+        created_by: createdBy,
         organization_id: orgId,
         bank_id: bankId,
         visibility: 'group',
@@ -80,8 +81,15 @@ async function statusOf(id: string) {
 }
 
 beforeAll(async () => {
-  author = await before({ role: 'educator', org: `batch-org-${suiteId}`, topics: 1, questions: 1 });
+  author = await before({
+    role: 'educator',
+    org: `batch-org-${suiteId}`,
+    topics: 1,
+    questions: 1,
+    members: { count: 1 },
+  });
   orgId = author.orgId ?? '';
+  otherAuthorId = requiredAt(author.memberUsers, 0, 'seated member').id;
   seededId = requiredAt(author.created.questions, 0, 'seeded question');
   topicId = requiredAt(author.created.topics, 0, 'seeded topic');
   bankId =
@@ -102,7 +110,8 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  const { data } = await service.from('questions').select('id').eq('created_by', author.user.id);
+  // Every item of the test lives in this organisation, including the member's.
+  const { data } = await service.from('questions').select('id').eq('organization_id', orgId);
   const ids = (data ?? []).map((row) => row.id);
   if (ids.length > 0) {
     await service.from('quiz_questions').delete().in('question_id', ids);
@@ -147,6 +156,30 @@ describe('QuestionService bulk actions (#1333)', () => {
     expect(link.count).toBe(1);
     await service.from('quiz_questions').delete().eq('quiz_id', quizId);
     await service.from('quizzes').delete().eq('id', quizId);
+  });
+
+  it('leaves another author of the same organisation untouched, on both write paths', async () => {
+    const mine = await plant('mine');
+    const theirs = await plant('theirs', otherAuthorId);
+
+    const deleted = await act('delete', { ids: [mine, theirs] });
+    expect(deleted).toEqual({
+      done: [mine],
+      skipped: [{ id: theirs, reason: 'FORBIDDEN' }],
+    });
+    expect(await statusOf(mine)).toBe('deleted');
+    expect(await statusOf(theirs)).toBe('open');
+
+    // The topics path sends its id list straight into a link write, so it is the one a lost
+    // authorship filter would damage.
+    const added = await act('topics', { ids: [theirs], operation: 'add', topicIds: [topicId] });
+    expect(added).toEqual({ done: [], skipped: [{ id: theirs, reason: 'FORBIDDEN' }] });
+    const links = await service
+      .from('question_topic_assignments')
+      .select('question_id', { count: 'exact', head: true })
+      .eq('question_id', theirs)
+      .eq('topic_id', topicId);
+    expect(links.count).toBe(0);
   });
 
   it('adds a topic to several items and removes it again', async () => {

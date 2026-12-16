@@ -1078,6 +1078,7 @@ export type Database = {
           is_accepted: boolean | null;
           name: string | null;
           organization_id: string | null;
+          target_account_type: Database['public']['Enums']['account_type'] | null;
           target_group_role: string | null;
           target_org_role_id: string;
           token: string;
@@ -1093,6 +1094,7 @@ export type Database = {
           is_accepted?: boolean | null;
           name?: string | null;
           organization_id?: string | null;
+          target_account_type?: Database['public']['Enums']['account_type'] | null;
           target_group_role?: string | null;
           target_org_role_id: string;
           token?: string;
@@ -1107,6 +1109,7 @@ export type Database = {
           is_accepted?: boolean | null;
           name?: string | null;
           organization_id?: string | null;
+          target_account_type?: Database['public']['Enums']['account_type'] | null;
           target_group_role?: string | null;
           target_org_role_id?: string;
           token?: string;
@@ -2874,6 +2877,7 @@ export type Database = {
           leech_threshold: number;
           new_cards_introduced: number;
           new_cards_per_day: number;
+          show_rating_hints: boolean;
           user_id: string;
         };
         ComputedFields: never;
@@ -2884,6 +2888,7 @@ export type Database = {
           leech_threshold?: number;
           new_cards_introduced?: number;
           new_cards_per_day?: number;
+          show_rating_hints?: boolean;
           user_id: string;
         };
         Update: {
@@ -2893,6 +2898,7 @@ export type Database = {
           leech_threshold?: number;
           new_cards_introduced?: number;
           new_cards_per_day?: number;
+          show_rating_hints?: boolean;
           user_id?: string;
         };
         Relationships: [

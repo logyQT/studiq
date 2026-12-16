@@ -2,6 +2,7 @@
 
 import type { QuestionBatchResult } from '@studiq/server/models/question-batch.model';
 import type { QuestionBank } from '@studiq/server/models/question-bank.model';
+import type { QuestionUsage } from '@studiq/server/models/question-usage.model';
 import type { Topic } from '@studiq/server/models/topic.model';
 import {
   Button,
@@ -18,6 +19,7 @@ import { Copy, Tag, Trash2 } from 'lucide-react';
 import type { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { useBulkDeleteImpact } from '@/components/questions/shared/question-usage';
 import { BulkActionBar } from '@/components/shared/bulk-action-bar';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { useApiQuery } from '@/hooks/use-api';
@@ -38,6 +40,8 @@ interface QuestionBulkProps {
   bank: BulkBank | undefined;
   onClearSelection: () => void;
   topics: Topic[];
+  /** Where each listed item is used; staff only. */
+  usage: Record<string, QuestionUsage>;
   t: Translator;
 }
 
@@ -51,11 +55,16 @@ export function QuestionBulk({
   bank: currentBank,
   onClearSelection,
   topics,
+  usage,
   t,
 }: QuestionBulkProps) {
   const permission = usePermission();
   const selectedIds = selected.map((question) => question.id);
   const can = questionBulkAccess(selected, currentBank, permission);
+  const deleteDescription = useBulkDeleteImpact(
+    selectedIds.map((id) => usage[id]),
+    t('bulk_delete_desc'),
+  );
   const queryClient = useQueryClient();
   const { activeOrg } = useOrgs();
   const [dialog, setDialog] = useState<OpenDialog>(null);
@@ -141,7 +150,7 @@ export function QuestionBulk({
         onOpenChange={(open) => !open && close()}
         onConfirm={() => void run('delete', {})}
         title={t('bulk_delete_title', { count: selectedIds.length })}
-        description={t('bulk_delete_desc')}
+        description={deleteDescription}
         cancelText={t('common_cancel')}
         confirmText={t('common_delete')}
       />

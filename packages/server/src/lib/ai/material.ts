@@ -5,10 +5,9 @@ import { sniffMimeType } from '@studiq/server/lib/file-signature';
  *
  * The seam is `MaterialProcessor.toText`: bytes in, `{ content, length }` or `{ error }` out. A
  * processor is chosen by what the **bytes** are, never by the declared `Content-Type`, which is
- * attacker-controlled. Today one processor reads text; an image and an audio signature are
- * recognised and answered with `UNSUPPORTED_TYPE` until the vision (#1154) and transcription
- * (#1156) consumers register theirs in `MATERIAL_PROCESSORS`. Nothing is stored: the file is read
- * in memory, its text goes back to the caller and the bytes are dropped.
+ * attacker-controlled. One processor reads text; an image and an audio signature are recognised
+ * and answered with `UNSUPPORTED_TYPE`, because the chat takes text only. Nothing is stored: the
+ * file is read in memory, its text goes back to the caller and the bytes are dropped.
  */
 
 /** AI-specific cap, well below the 50 MB media cap: the text goes into the model's context. */
@@ -40,12 +39,12 @@ const textProcessor: MaterialProcessor = {
   },
 };
 
-/** Recognised by signature, with no consumer yet. */
+/** Recognised by signature and refused: the chat takes text only. */
 const unsupported: MaterialProcessor = { toText: () => ({ error: 'UNSUPPORTED_TYPE' }) };
 
 /**
- * The media-type map: the kind of what the bytes are, to the processor that reads it. A later
- * consumer replaces its entry; the route does not change.
+ * The media-type map: the kind of what the bytes are, to the processor that reads it. An image or
+ * an audio entry has no reader, so it answers `UNSUPPORTED_TYPE`.
  */
 export const MATERIAL_PROCESSORS: Readonly<Record<'text' | 'image' | 'audio', MaterialProcessor>> =
   {

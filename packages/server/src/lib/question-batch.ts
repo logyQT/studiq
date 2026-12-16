@@ -1,7 +1,7 @@
 import type { RequestContext } from '@studiq/authz';
 import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
 import { sameOrgId } from '@studiq/server/lib/org-id';
-import { applyAccessFilter } from '@studiq/server/lib/query-list';
+import { applyAccessFilter, ownScopedQuery } from '@studiq/server/lib/query-list';
 import { copiedOptions } from '@studiq/server/lib/question-copy';
 import { canReadQuestionKey, readQuestionKeys } from '@studiq/server/lib/question-keys';
 import { sealFor } from '@studiq/server/lib/question-seal';
@@ -40,32 +40,27 @@ function outcome(
   };
 }
 
-/**
- * The ids among `ids` that the caller authors in the active scope: the rule of
- * `QuestionService.delete` and `update`. A personal write stays in the caller's NULL-org rows.
- */
+/** The ids that the caller authors in the active scope. */
 async function authoredIds(
   supabase: Db,
   ids: readonly string[],
   ctx: RequestContext,
 ): Promise<ServiceResult<string[]>> {
-  const query = supabase
-    .from('questions')
-    .select('id')
-    .in('id', [...new Set(ids)])
-    .eq('created_by', ctx.userId)
-    .neq('status', 'deleted');
-  const { data, error } = await (ctx.activeOrgId
-    ? query.eq('organization_id', ctx.activeOrgId)
-    : query.is('organization_id', null));
+  const { data, error } = await ownScopedQuery(
+    supabase
+      .from('questions')
+      .select('id')
+      .in('id', [...new Set(ids)])
+      .neq('status', 'deleted'),
+    ctx,
+  );
   if (error) return toDbFailure(error);
   return success(dbRows(data).map((row) => row.id));
 }
 
 /**
- * Soft delete of many items (#1171, #1333): one update, so it never half-applies. An item bound
- * to an assessment keeps its row, version and options. An item that the caller does not author,
- * or that is gone, is skipped.
+ * Soft delete of many items (#1171, #1333): one update, so it never half-applies. An item bound to
+ * an assessment keeps its row, version and options; one the caller does not author is skipped.
  */
 export async function batchDeleteQuestions(
   supabase: Db,
@@ -129,7 +124,8 @@ export async function batchQuestionTopics(
       itemIds,
       input.topicIds,
     );
-    return failed ?? result;
+    if (failed) return failed;
+    return result;
   }
 
   const { error } = await supabase
@@ -142,13 +138,11 @@ export async function batchQuestionTopics(
 
 /**
  * Copies many items into another bank (#1333). A copy carries the answer key, so only an item
- * whose key the caller may read is copied (`canReadQuestionKey`): the author, or staff whose
- * `question_bank.update` scope reaches it. A sealed, deleted, unreadable or foreign-organisation
- * item is skipped as `NOT_FOUND`; one without key access as `FORBIDDEN`. A copy is a new item
- * with a new id, no exposure ledger and no assessment binding, authored by the caller.
- *
- * Every check and every read comes before the write, and one database function writes all the
- * copies in one transaction. The `max_questions` limit is checked once for the whole batch.
+ * whose key the caller may read is copied; one without it is `FORBIDDEN`, and a sealed, deleted,
+ * unreadable or foreign-organisation item is `NOT_FOUND`. The copy is a new item, authored by the
+ * caller, with no exposure ledger and no assessment binding.
+ * Every read comes before the write, and one function writes all copies in one transaction; the
+ * `max_questions` limit counts the copies, not the eligible items.
  */
 export async function batchCopyQuestions(
   supabase: Db,
@@ -190,7 +184,7 @@ export async function batchCopyQuestions(
   const seal = await sealFor(ctx);
   if (isFailure(seal)) return seal;
 
-  const reasons = new Map<string, 'NOT_FOUND' | 'FORBIDDEN'>();
+  const forbidden = new Set<string>();
   const eligible = dbRows(sources).filter((source) => {
     const inScope =
       readableIds.has(source.id) &&
@@ -198,15 +192,21 @@ export async function batchCopyQuestions(
       (!source.organization_id || sameOrgId(source.organization_id, ctx.activeOrgId));
     if (!inScope) return false;
     if (canReadQuestionKey(ctx, source)) return true;
-    reasons.set(source.id, 'FORBIDDEN');
+    forbidden.add(source.id);
     return false;
   });
-  const reason = (id: string) => reasons.get(id) ?? 'NOT_FOUND';
-  if (eligible.length === 0) return success({ ...outcome(ids, [], reason), created: [] });
+  const reason = (id: string) => (forbidden.has(id) ? 'FORBIDDEN' : 'NOT_FOUND');
 
-  await limitsResolver.checkLimit(ctx, 'max_questions', ownedCount, eligible.length);
-
+  // A key that cannot be read leaves the item out: a copy without its key would be wrong.
   const keys = await readQuestionKeys(eligible.map((source) => source.id));
+  const copyable = eligible.flatMap((source) => {
+    const key = keys.get(source.id);
+    return key ? [{ source, key }] : [];
+  });
+  if (copyable.length === 0) return success({ ...outcome(ids, [], reason), created: [] });
+
+  await limitsResolver.checkLimit(ctx, 'max_questions', ownedCount, copyable.length);
+
   const topicIds = [
     ...new Set(
       eligible.flatMap((source) => source.question_topic_assignments.map((link) => link.topic_id)),
@@ -215,45 +215,31 @@ export async function batchCopyQuestions(
   const topics = await readableTopicIds(supabase, topicIds, ctx);
   if (isFailure(topics)) return topics;
 
-  // A key that cannot be read leaves the item out: a copy without its key would be wrong.
-  const copyable = eligible.filter((source) => keys.has(source.id));
-  for (const source of eligible) if (!keys.has(source.id)) reasons.set(source.id, 'NOT_FOUND');
-
   const visibility = bank.visibility === 'group' ? 'group' : 'personal';
-  const items = copyable.map((source) => {
-    const key = keys.get(source.id);
-    return {
-      question: {
-        type: source.type,
-        content: source.content,
-        explanation: key?.explanation ?? null,
-        model_answer: key?.modelAnswer ?? null,
-        organization_id: bank.organization_id,
-        visibility,
-        bank_id: bank.id,
-      },
-      options: copiedOptions(dbRows(source.question_answers), key?.correctOptionIds ?? []),
-      topic_ids: source.question_topic_assignments
-        .map((link) => link.topic_id)
-        .filter((topicId) => topics.data.has(topicId)),
-    };
-  });
-  if (items.length === 0) return success({ ...outcome(ids, [], reason), created: [] });
+  // The copies leave in the request order, so `created[i]` is already the copy of `done[i]`.
+  const ordered = ids.flatMap((id) => copyable.filter((entry) => entry.source.id === id));
+  const items = ordered.map(({ source, key }) => ({
+    question: {
+      type: source.type,
+      content: source.content,
+      explanation: key.explanation,
+      model_answer: key.modelAnswer,
+      organization_id: bank.organization_id,
+      visibility,
+      bank_id: bank.id,
+    },
+    options: copiedOptions(dbRows(source.question_answers), key.correctOptionIds),
+    topic_ids: source.question_topic_assignments
+      .map((link) => link.topic_id)
+      .filter((topicId) => topics.data.has(topicId)),
+  }));
 
   const { data: created, error: copyError } = await supabase.rpc('create_questions_with_options', {
     p_items: items,
   });
   if (copyError) return toDbFailure(copyError);
 
-  // The function answers in the order of `items`; the result follows `done`, the request order.
-  const createdBySource = new Map(copyable.map((source, index) => [source.id, created[index]]));
-  const result = outcome(
-    ids,
-    copyable.map((source) => source.id),
-    reason,
-  );
-  return success({
-    ...result,
-    created: result.done.flatMap((id) => createdBySource.get(id) ?? []),
-  });
+  const done = ordered.map((entry) => entry.source.id);
+  const result = outcome(ids, done, reason);
+  return success({ ...result, created });
 }

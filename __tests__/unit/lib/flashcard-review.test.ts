@@ -9,9 +9,9 @@ import {
 /**
  * The shared review block is the product's card and the landing band's card. The
  * three states pinned here are the ones that differ from a plain card: the
- * decorative watermark stays out of the accessibility tree, the reveal hint can
- * keep its line box while the answer is up, and the ratings are not usable
- * before the answer is.
+ * decorative watermark stays out of the accessibility tree, the reveal hint keeps
+ * its line box on both sides of the flip, and the ratings are not usable before
+ * the answer is.
  */
 function render(overrides: Partial<FlashcardReviewProps> = {}) {
   return renderToStaticMarkup(
@@ -39,11 +39,17 @@ describe('FlashcardReview', () => {
     expect(html.match(/\?/g)).toHaveLength(576);
   });
 
-  it('reserves the hint’s line box while the answer is up, when asked', () => {
-    const html = render({ isFlipped: true, reserveHint: true });
+  it('keeps the hint’s line box on both sides of the flip', () => {
+    const question = render();
+    const answer = render({ isFlipped: true });
 
-    expect(html).toContain('Kliknij, aby odkryć odpowiedź');
-    expect(html).toMatch(/<p class="[^"]*invisible[^"]*">/);
+    expect(question).toContain('Kliknij, aby odkryć odpowiedź');
+    expect(question).not.toMatch(/<p class="[^"]*invisible[^"]*">/);
+
+    // Hidden, never removed: the <p> stays in the markup so its line box holds and
+    // the step line, the next-review line and the rating grid keep their place.
+    expect(answer).toContain('Kliknij, aby odkryć odpowiedź');
+    expect(answer).toMatch(/<p class="[^"]*invisible[^"]*">/);
   });
 
   it('mounts a fresh card with the answer face already hidden, without backface-visibility', () => {
@@ -64,12 +70,6 @@ describe('FlashcardReview', () => {
     // WebKit paints a face's z-indexed children even when the face points away; the swap must not
     // depend on that property.
     expect(render()).not.toContain('backface-visibility');
-  });
-
-  it('drops the hint from the layout as the session always has', () => {
-    const html = render({ isFlipped: true });
-
-    expect(html).not.toContain('Kliknij, aby odkryć odpowiedź');
   });
 
   it('disables the ratings until the answer is revealed', () => {
@@ -96,5 +96,23 @@ describe('FlashcardReview', () => {
       'amber-600',
       'success',
     ]);
+  });
+
+  it('names each rating button by its label alone and describes it by its outcome', () => {
+    const html = render({
+      isFlipped: true,
+      ratingHints: { 1: '<1 min', 2: '5 min', 3: '10 min', 4: '4 d' },
+    });
+
+    // The name stays the label; the outcome is the description, so a screen reader hears both.
+    for (const [label, hint] of [
+      ['Nie pamiętam', '&lt;1 min'],
+      ['Trudne', '5 min'],
+      ['Dobrze', '10 min'],
+      ['Łatwe', '4 d'],
+    ]) {
+      expect(html).toContain(`aria-label="${label}"`);
+      expect(html).toMatch(new RegExp(`aria-description="${hint}"[^>]*>`));
+    }
   });
 });

@@ -1,10 +1,13 @@
-import { AccountType } from '@studiq/authz';
+import { type AccountType, isAccountType } from '@studiq/authz';
 import { routeRules } from '@studiq/server/config/routes.config';
 import { authGuard } from '@studiq/server/guards/auth.guard';
 import { roleGuard } from '@studiq/server/guards/role.guard';
-import { updateSession } from '@studiq/server/lib/supabase/session';
+import { decideSession, updateSession } from '@studiq/server/lib/supabase/session';
 import { type NextRequest, NextResponse } from 'next/server';
 import { toSafeInternalPath } from '@/lib/safe-redirect';
+
+/** The single first-run route: where an authenticated untyped session lands. */
+const SETUP_PATH = '/setup';
 
 function preserveCookies(originalResponse: NextResponse, newResponse: NextResponse) {
   originalResponse.cookies.getAll().forEach((cookie) => {
@@ -14,23 +17,18 @@ function preserveCookies(originalResponse: NextResponse, newResponse: NextRespon
 }
 
 /**
- * The JWT's `app_metadata.account_type` is untyped at the Supabase boundary; only
- * the three known account types are honoured.
+ * The JWT's `app_metadata.account_type` is untyped at the Supabase boundary. The
+ * same predicate as the server's (`isAccountType`) narrows it, so a missing or
+ * unknown value resolves to `null` — the first-class untyped state of ADR-0016
+ * §4.2 — instead of a persona.
  *
  * This is **not** an authorization input: the area routes are auth-only, so the
- * proxy never asks what a caller's persona is. Only the onboarding rules name an
- * account type: `/setup/org` (MANAGER), and `/setup/join` and `/setup/classroom`
- * (EDUCATOR), and each needs the value narrowed to compare.
+ * proxy never asks what a caller's persona is. The value only decides the
+ * onboarding exceptions (`/setup/org` names MANAGER, `/setup/join` and
+ * `/setup/classroom` name EDUCATOR) and the untyped gate.
  */
-function resolveAccountType(jwtAccountType: unknown): AccountType | undefined {
-  if (
-    jwtAccountType === AccountType.MANAGER ||
-    jwtAccountType === AccountType.EDUCATOR ||
-    jwtAccountType === AccountType.STUDENT
-  ) {
-    return jwtAccountType;
-  }
-  return undefined;
+function resolveAccountType(jwtAccountType: unknown): AccountType | null {
+  return isAccountType(jwtAccountType) ? jwtAccountType : null;
 }
 
 export async function proxy(request: NextRequest) {
@@ -40,7 +38,16 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const { user, response: supabaseResponse } = await updateSession(request);
+  // A navigation's RSC fetch is decided from the cookie; only a document load or
+  // a token at expiry pays the Supabase round trip (#1890).
+  const decision = await decideSession(request);
+  const { user, response: supabaseResponse } =
+    decision.mode === 'refresh'
+      ? await updateSession(request)
+      : {
+          user: decision.user,
+          response: NextResponse.next({ request: { headers: request.headers } }),
+        };
   const path = request.nextUrl.pathname;
 
   const matchedRule = routeRules.find((rule) => rule.matcher.test(path));
@@ -60,8 +67,10 @@ export async function proxy(request: NextRequest) {
     const safeNext = toSafeInternalPath(request.nextUrl.searchParams.get('next'), request.url);
 
     if (matchedRule.redirectIfAuthenticated) {
-      const url = new URL(safeNext ?? matchedRule.redirectIfAuthenticated, request.url);
-      return preserveCookies(supabaseResponse, NextResponse.redirect(url));
+      // An untyped session has no landing page to return to: setup is the only
+      // product route it can reach (ADR-0016 §4.2).
+      const target = accountType ? (safeNext ?? matchedRule.redirectIfAuthenticated) : SETUP_PATH;
+      return preserveCookies(supabaseResponse, NextResponse.redirect(new URL(target, request.url)));
     }
   }
 
@@ -75,7 +84,17 @@ export async function proxy(request: NextRequest) {
     return preserveCookies(supabaseResponse, NextResponse.redirect(loginUrl));
   }
 
-  // 4. Handle Account Type Access Control — onboarding exceptions only.
+  // 4. Untyped gate — an authenticated session with no claim reaches only the
+  // rules that opt in (`allowUntyped`, today `/setup`). Unmatched public pages
+  // and `/join` never get here, so they keep passing unchanged.
+  if (user && !accountType && !matchedRule.allowUntyped) {
+    return preserveCookies(
+      supabaseResponse,
+      NextResponse.redirect(new URL(SETUP_PATH, request.url)),
+    );
+  }
+
+  // 5. Handle Account Type Access Control — onboarding exceptions only.
   if (matchedRule.allowedAccountTypes && matchedRule.allowedAccountTypes.length > 0) {
     if (!roleGuard(accountType, matchedRule.allowedAccountTypes)) {
       // The neutral landing resolves the area from the active org's permissions;
@@ -85,7 +104,7 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  // 5. If all checks pass, proceed
+  // 6. If all checks pass, proceed
   return supabaseResponse;
 }
 

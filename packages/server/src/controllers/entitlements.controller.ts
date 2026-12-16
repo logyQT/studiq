@@ -1,5 +1,10 @@
 import type { EntitlementKey, PlanSource, RequestContext } from '@studiq/authz';
-import type { ControllerResponse } from '@studiq/server/lib/controller-response';
+import {
+  controllerResponse,
+  type ControllerResponse,
+} from '@studiq/server/lib/controller-response';
+import { isFailure } from '@studiq/server/lib/service-result';
+import { usageOverviewService } from '@studiq/server/services/usage-overview.service';
 import { resolveEntitlements } from '@studiq/server/lib/entitlements';
 import { wrapService } from '@studiq/server/lib/observability';
 
@@ -21,6 +26,14 @@ export interface MyEntitlementsData {
 }
 
 export class EntitlementsController {
+  /** How much of each plan limit the caller has used (#1331). */
+  async myUsage(ctx: RequestContext): Promise<ControllerResponse> {
+    const result = await usageOverviewService.overview(ctx);
+    return isFailure(result)
+      ? controllerResponse.error(result.error)
+      : controllerResponse.success(result.data);
+  }
+
   async myEntitlements(ctx: RequestContext): Promise<ControllerResponse<MyEntitlementsData>> {
     const resolved = await resolveEntitlements(ctx);
 

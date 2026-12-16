@@ -101,7 +101,7 @@ export function StatCard({
             {title}
           </p>
           {isLoading ? (
-            <div className="h-9 w-20 rounded-lg bg-muted animate-pulse" />
+            <div data-slot="stat-pending" className="h-9 w-20 rounded-lg bg-muted animate-pulse" />
           ) : (
             <p className="text-3xl font-extrabold tracking-tight tabular-nums">{value}</p>
           )}

@@ -46,6 +46,13 @@ const CATEGORY_ORDER: readonly NavCategory[] = [
   'sidebar_statistics',
 ];
 
+/**
+ * Which space the shell shows: the caller's own content, or an organization's.
+ * `readSpace` reads it on the server from the caller's selected workspace, so a
+ * member who selects the personal workspace gets the personal shell.
+ */
+export type Space = 'personal' | 'shared';
+
 export interface NavRequires {
   /**
    * Authority: the caller may act. One held key is enough, because several
@@ -55,6 +62,11 @@ export interface NavRequires {
   permission?: readonly PermissionCatalogKey[];
   /** Product access, from `/me/entitlements`. Absent = no gate. */
   entitlement?: EntitlementKey;
+  /**
+   * The membership gate: the surface holds organization rows, so a caller with
+   * no `org_members` row sees it empty by construction. Absent = no gate.
+   */
+  space?: 'shared';
 }
 
 interface NavEntryShape {
@@ -158,7 +170,7 @@ export const NAV_MANIFEST = [
     route: '/app/assignments',
     icon: ClipboardCheck,
     titleKey: 'app_assignments',
-    requires: {},
+    requires: { space: 'shared' },
     defaultCategory: 'sidebar_content',
   },
   {
@@ -166,7 +178,7 @@ export const NAV_MANIFEST = [
     route: '/app/reports',
     icon: MessageSquareWarning,
     titleKey: 'question_reports',
-    requires: {},
+    requires: { space: 'shared' },
     defaultCategory: 'sidebar_content',
   },
   {
@@ -248,7 +260,7 @@ export const NAV_MANIFEST = [
     route: '/edu/assignments',
     icon: ClipboardCheck,
     titleKey: 'edu_assignments',
-    requires: { permission: [Permission.ASSIGNMENT_READ] },
+    requires: { permission: [Permission.ASSIGNMENT_READ], space: 'shared' },
     defaultCategory: 'sidebar_content',
   },
   {
@@ -256,7 +268,7 @@ export const NAV_MANIFEST = [
     route: '/edu/reports',
     icon: MessageSquareWarning,
     titleKey: 'question_reports',
-    requires: {},
+    requires: { space: 'shared' },
     defaultCategory: 'sidebar_content',
   },
   {
@@ -405,18 +417,22 @@ export interface NavGates {
   permission: (key: string) => boolean;
   /** "Product access": the key is in `/me/entitlements`. */
   entitlement: (key: string) => boolean;
+  /** The caller's space, read on the server before the first paint. */
+  space: Space;
 }
 
 /**
  * The one visibility rule. An entry with no requirement always shows, a
  * permission gate shows while the caller holds **any one** declared key, an
- * entitlement gate shows while the product access is on, and an entry that
- * declares both needs both.
+ * entitlement gate shows while the product access is on, a shared-space entry
+ * shows only in the shared space, and an entry that declares more than one needs
+ * all of them.
  *
- * It receives only the entry and the two checkers. It cannot read a label, a
+ * It receives only the entry and the three checkers. It cannot read a label, a
  * route or a category, so neither presentation can become an access decision.
  */
 export function canSeeItem(entry: NavEntry, gates: NavGates): boolean {
+  if (entry.requires.space && gates.space === 'personal') return false;
   const permissions = entry.requires.permission;
   // Call the gate per key: a direct `some(gates.permission)` passes the element
   // index as the checker's `resource`, so keys after the first fail a scoped
@@ -471,6 +487,29 @@ export function activeNavId(pathname: string, items: readonly NavEntry[]): NavId
     if (matches && (!best || entry.route.length > best.route.length)) best = entry;
   }
   return best?.id ?? null;
+}
+
+/**
+ * The "go to" shortcuts whose target a visible entry still covers, so the `?`
+ * dialog and the key handler never offer a surface the nav hides (#1932). The
+ * longest covering route decides, as in `activeNavId`: `/app/assignments`
+ * resolves to `app.assignments`, not to the always-visible `/app` entry above it.
+ */
+export function visibleShortcuts<T extends { href: string }>(
+  shortcuts: readonly T[],
+  gates: NavGates,
+): T[] {
+  return shortcuts.filter(({ href }) => {
+    const area = navArea(href);
+    if (!area) return false;
+    let best: NavEntry | null = null;
+    for (const entry of NAV_MANIFEST) {
+      if (navArea(entry.route) !== area) continue;
+      if (href !== entry.route && !href.startsWith(`${entry.route}/`)) continue;
+      if (!best || entry.route.length > best.route.length) best = entry;
+    }
+    return best !== null && canSeeItem(best, gates);
+  });
 }
 
 /** Resolve ids to entries. A missing id is a bug, not a state. */

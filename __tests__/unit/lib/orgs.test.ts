@@ -1,5 +1,20 @@
-import { describe, expect, it } from 'vitest';
-import { type OrgsPayload, withActiveOrg } from '@/lib/orgs';
+import { QueryClient } from '@tanstack/react-query';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiPost } from '@/lib/api';
+import {
+  autoSelectSignal,
+  claimAutoSelect,
+  readAutoSelectStatus,
+  syncAutoSelectUser,
+} from '@/lib/org-auto-select';
+import { type OrgsPayload, switchScope, withActiveOrg } from '@/lib/orgs';
+
+vi.mock('@/lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/api')>()),
+  apiPost: vi.fn(),
+}));
+
+const USER = 'user-1';
 
 const previous: OrgsPayload = {
   activeScope: 'org',
@@ -25,6 +40,11 @@ const previous: OrgsPayload = {
   ],
 };
 
+beforeEach(() => {
+  vi.mocked(apiPost).mockReset();
+  syncAutoSelectUser(null);
+});
+
 describe('withActiveOrg', () => {
   it('flips the active row and the active scope together', () => {
     const switched = withActiveOrg(previous, 'org-2');
@@ -40,5 +60,53 @@ describe('withActiveOrg', () => {
 
   it('writes nothing when the entry has not loaded', () => {
     expect(withActiveOrg(undefined, 'org-2')).toBeUndefined();
+  });
+});
+
+describe('switchScope', () => {
+  it('posts the org, flips the cached row and invalidates the list', async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(['orgs'], previous);
+    vi.mocked(apiPost).mockResolvedValue({ scope: 'org', orgId: 'org-2' });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+    const answer = await switchScope(queryClient, USER, { orgId: 'org-2' });
+
+    expect(answer).toEqual({ scope: 'org', orgId: 'org-2' });
+    expect(apiPost).toHaveBeenCalledWith('/api/v1/me/orgs/switch', { orgId: 'org-2' });
+    const cached = queryClient.getQueryData<OrgsPayload>(['orgs']);
+    expect(cached?.activeScope).toBe('org');
+    expect(cached?.orgs.map((org) => org.isActive)).toEqual([false, true]);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['orgs'] });
+  });
+
+  it('cancels the selection in flight and reopens it when the switch fails', async () => {
+    claimAutoSelect(USER);
+    const signal = autoSelectSignal(USER);
+    vi.mocked(apiPost).mockRejectedValue(new Error('boom'));
+
+    await expect(switchScope(new QueryClient(), USER, { orgId: 'org-2' })).rejects.toThrow('boom');
+
+    expect(signal?.aborted).toBe(true);
+    expect(readAutoSelectStatus(USER)).toBe('idle');
+    expect(claimAutoSelect(USER)).toBe(true);
+  });
+
+  it('settles the record it superseded once the switch answers', async () => {
+    claimAutoSelect(USER);
+    vi.mocked(apiPost).mockResolvedValue({ scope: 'org', orgId: 'org-2' });
+
+    await switchScope(new QueryClient(), USER, { orgId: 'org-2' });
+
+    expect(readAutoSelectStatus(USER)).toBe('settled');
+  });
+
+  it('reopens the record for a chosen personal scope', async () => {
+    claimAutoSelect(USER);
+    vi.mocked(apiPost).mockResolvedValue({ scope: 'personal', orgId: null });
+
+    await switchScope(new QueryClient(), USER, { scope: 'personal' });
+
+    expect(readAutoSelectStatus(USER)).toBe('idle');
   });
 });

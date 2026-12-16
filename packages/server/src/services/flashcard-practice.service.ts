@@ -24,12 +24,12 @@ import {
   type StateBreakdown,
   StateBreakdownSchema,
 } from '@studiq/server/models/flashcard-practice.model';
-import type {
-  IntervalUnit,
-  LearningState,
-  Rating,
-} from '@studiq/server/models/flashcard-spaced-repetition.model';
-import { flashcardSpacedRepetitionService } from '@studiq/server/services/flashcard-spaced-repetition.service';
+import type { IntervalUnit, Rating } from '@studiq/server/models/flashcard-spaced-repetition.model';
+import {
+  flashcardSpacedRepetitionService,
+  LEECH_REST_DAYS,
+  toLearningState,
+} from '@studiq/server/services/flashcard-spaced-repetition.service';
 import type { UpdateStudySettingsInput } from '@studiq/server/models/study-settings.model';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isRecord, readColumn } from '@studiq/server/lib/record';
@@ -58,20 +58,6 @@ function topicName(topic: unknown): string | undefined {
 /** Sort text of a column value: scalars stringify, anything else sorts as empty. */
 function sortText(value: unknown): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : '';
-}
-
-/** Narrow a free-form `text` column to the SRS learning-state union. */
-function toLearningState(value: string): LearningState {
-  switch (value) {
-    case 'new':
-    case 'learning':
-    case 'review':
-    case 'relearning':
-      return value;
-    // `calculateNextReview` falls through to `handleReview` for unknown values.
-    default:
-      return 'review';
-  }
 }
 
 /**
@@ -119,6 +105,7 @@ type StudySettingsRow = {
   daily_review_goal: number;
   leech_threshold: number;
   daily_reset_date: string;
+  show_rating_hints: boolean;
 };
 
 /** The columns of `flashcard_review_state` this service reads. */
@@ -134,9 +121,6 @@ type ReviewStateRow = {
   leech_stage: number;
   leech_rest_until: string | null;
 };
-
-/** Leeches rest 7 days after the threshold lapse, then 30 days, then suspend. */
-const LEECH_REST_DAYS = [7, 30] as const;
 
 /**
  * One `flashcard_review_state` row as the table returns it; `getStatsAll` reads
@@ -396,6 +380,7 @@ export class FlashcardPracticeService {
       remainingNewCards: Math.min(budget, actualNew),
       totalNewCards: actualNew,
       dailyReviewGoal: settings.daily_review_goal,
+      showRatingHints: settings.show_rating_hints,
       reviewedToday: daily?.reviews_count ?? 0,
     });
   }
@@ -418,6 +403,7 @@ export class FlashcardPracticeService {
         pickDefined({
           daily_review_goal: input.dailyReviewGoal,
           new_cards_per_day: input.newCardsPerDay,
+          show_rating_hints: input.showRatingHints,
         }),
       )
       .eq('user_id', ctx.userId);
@@ -465,7 +451,7 @@ export class FlashcardPracticeService {
     const rating = toRating(confidenceLevel ?? 3);
 
     const result = flashcardSpacedRepetitionService.calculateNextReview({
-      learningState: toLearningState(existing?.learning_state ?? 'new'),
+      learningState: toLearningState(existing?.learning_state),
       currentStep: existing?.learning_step ?? 0,
       learningSteps: settings.learning_steps,
       rating,

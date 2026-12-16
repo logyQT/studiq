@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { SetupFormActions, SetupFormError } from '@/components/setup/setup-form-parts';
 import { useFocusOnMount } from '@/hooks/use-focus-on-mount';
 import { apiGet } from '@/lib/api';
-import { normaliseInviteInput, type SetupSubmitError } from '@/lib/setup-flow';
+import { classifySetupError, normaliseInviteInput, type SetupSubmitError } from '@/lib/setup-flow';
 
 interface InvitationPreview {
   email: string;
@@ -20,11 +20,12 @@ interface SetupJoinFormProps {
   isSubmitting: boolean;
   error: SetupSubmitError | null;
   onSubmit: (token: string) => Promise<unknown>;
-  onBack: () => void;
+  /** Absent when there is no earlier step to return to, e.g. an untyped invitee. */
+  onBack?: () => void;
   onClearError: () => void;
 }
 
-type Verification = 'idle' | 'checking' | 'valid' | 'invalid';
+type Verification = 'idle' | 'checking' | 'valid' | 'invalid' | 'used';
 
 function initials(name: string): string {
   return name
@@ -75,10 +76,14 @@ export function SetupJoinForm({
           setVerification('valid');
           return undefined;
         })
-        .catch(() => {
+        .catch((previewError: unknown) => {
           if (cancelled) return;
           setPreview(null);
-          setVerification('invalid');
+          // The preview and the accept answer the same `GONE` for a spent token,
+          // so the field says so before the press rather than after it (#1877).
+          setVerification(
+            classifySetupError(previewError).kind === 'already-used' ? 'used' : 'invalid',
+          );
         });
     }, 500);
 
@@ -109,12 +114,26 @@ export function SetupJoinForm({
   }
 
   const invalid = verification === 'invalid' || error?.kind === 'invalid-code';
+  const used = verification === 'used' || error?.kind === 'already-used';
+  const classInvite = error?.kind === 'class-invite';
   const serverError = error !== null && (error.kind === 'server' || error.kind === 'org-full');
   const serverMessage = error?.kind === 'org-full' ? t('org_full') : t('server_error');
+  const describedBy =
+    [
+      invalid || used || classInvite ? 'setup-invite-error' : null,
+      verification === 'valid' ? 'setup-invite-valid' : null,
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined;
+
+  // A spent code cannot succeed on a second press: the control stays visible,
+  // disabled, and carries the reason instead of re-asking the server.
+  const blockedReason =
+    verification === 'checking' ? t('checking') : used ? t('already_used') : undefined;
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (verification === 'checking') return;
+    if (verification === 'checking' || used) return;
     if (!token) {
       setVerification('invalid');
       return;
@@ -143,8 +162,8 @@ export function SetupJoinForm({
             value={value}
             onChange={(event) => handleChange(event.target.value)}
             placeholder={t('placeholder')}
-            aria-invalid={invalid}
-            aria-describedby={invalid ? 'setup-invite-error' : undefined}
+            aria-invalid={invalid || used}
+            aria-describedby={describedBy}
             autoComplete="off"
             spellCheck={false}
             className={`h-11 w-full rounded border bg-card px-3 font-mono text-[0.9375rem] tracking-[0.08em] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
@@ -159,12 +178,29 @@ export function SetupJoinForm({
           ) : null}
         </div>
 
-        {verification === 'valid' && preview ? (
-          <div className="flex flex-col gap-3.5 rounded-lg border bg-card p-4">
-            <p className="flex items-center gap-1.5 text-[0.8125rem] font-semibold text-success">
+        {/* The one place this sentence appears: a persistent live region, and the
+            visible line above the invitation's details. A copy inside the card
+            would put the same fact in the tree twice (ONB-03 counts it). */}
+        <output
+          className={
+            verification === 'valid'
+              ? 'flex items-center gap-1.5 text-[0.8125rem] font-semibold text-success'
+              : 'sr-only'
+          }
+        >
+          {verification === 'valid' ? (
+            <>
               <CheckCircle2 aria-hidden className="size-4" />
               {t('valid')}
-            </p>
+            </>
+          ) : null}
+        </output>
+
+        {verification === 'valid' && preview ? (
+          <div
+            id="setup-invite-valid"
+            className="flex flex-col gap-3.5 rounded-lg border bg-card p-4"
+          >
             <div className="flex items-center gap-3">
               <span
                 aria-hidden="true"
@@ -189,6 +225,12 @@ export function SetupJoinForm({
         ) : null}
 
         {invalid ? <SetupFormError id="setup-invite-error" message={t('invalid')} /> : null}
+        {!invalid && used ? (
+          <SetupFormError id="setup-invite-error" message={t('already_used')} />
+        ) : null}
+        {classInvite ? (
+          <SetupFormError id="setup-invite-error" message={t('class_invite')} />
+        ) : null}
         {serverError ? <SetupFormError message={serverMessage} /> : null}
 
         <SetupFormActions
@@ -197,8 +239,8 @@ export function SetupJoinForm({
             error?.kind === 'server' || error?.kind === 'org-full' ? t('retry') : t('submit')
           }
           submitting={isSubmitting}
-          disabled={verification === 'checking'}
-          disabledReason={verification === 'checking' ? t('checking') : undefined}
+          disabled={blockedReason !== undefined}
+          disabledReason={blockedReason}
           onBack={onBack}
         />
       </form>

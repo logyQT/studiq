@@ -46,7 +46,6 @@ const COPY = {
   nameLabel: 'Imię i Nazwisko',
   emailLabel: 'Adres e-mail',
   passwordLabel: 'Hasło',
-  accountType: 'Uczniem',
   submit: 'Zarejestruj się',
   successHeader: 'Konto zostało utworzone',
   activationSent: 'Link aktywacyjny został wysłany. Sprawdź swoją skrzynkę e-mail.',
@@ -81,12 +80,10 @@ async function openRegister(page: Page): Promise<void> {
   await expect(page.getByText(COPY.header, { exact: true })).toBeVisible();
 }
 
-/** Fill every field except the name and pick the student account type. */
+/** Fill every field except the name. Sign-up asks for no persona (ADR-0016 §4.5). */
 async function fillRest(page: Page, email: string): Promise<void> {
   await page.getByLabel(COPY.emailLabel).fill(email);
   await page.getByLabel(COPY.passwordLabel).fill(PASSWORD);
-  await page.getByRole('combobox').click();
-  await page.getByRole('option', { name: COPY.accountType }).click();
 }
 
 /** Count register POSTs while a client-side-only submission is attempted. */

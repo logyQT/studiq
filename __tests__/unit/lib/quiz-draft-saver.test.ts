@@ -15,7 +15,8 @@ function setup() {
   });
   const flush = vi.fn();
   const onFailure = vi.fn();
-  const saver = createDraftSaver({ put, flush, onFailure, delayMs: DELAY });
+  const onSaved = vi.fn();
+  const saver = createDraftSaver({ put, flush, onFailure, onSaved, delayMs: DELAY });
   saver.markSaved('seed');
 
   /** Settles the oldest open save and lets the queue move on. */
@@ -27,7 +28,7 @@ function setup() {
   }
   const wait = (ms = DELAY) => vi.advanceTimersByTimeAsync(ms);
 
-  return { saver, started, flush, onFailure, put, settle, wait };
+  return { saver, started, flush, onFailure, onSaved, put, settle, wait };
 }
 
 beforeEach(() => {
@@ -147,6 +148,32 @@ describe('createDraftSaver (#1547)', () => {
     expect(onFailure).toHaveBeenCalledTimes(1);
     saver.leave();
     expect(flush).toHaveBeenCalledExactlyOnceWith('ab');
+  });
+
+  it('reports recovery once, when a save works after a failure', async () => {
+    const { saver, onSaved, settle, wait } = setup();
+
+    for (const [body, result] of [
+      ['a', 'fail'],
+      ['b', 'ok'],
+      ['c', 'ok'],
+    ] as const) {
+      saver.change(body);
+      await wait();
+      await settle(result);
+    }
+
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps quiet about recovery while no save has failed', async () => {
+    const { saver, onSaved, settle, wait } = setup();
+
+    saver.change('a');
+    await wait();
+    await settle('ok');
+
+    expect(onSaved).not.toHaveBeenCalled();
   });
 
   it('reports a new failure after a save worked again', async () => {

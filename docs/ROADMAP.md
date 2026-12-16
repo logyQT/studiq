@@ -2,7 +2,7 @@
 
 > Target: Nov/Dec 2026 | Pre-market startup — no backward compat layers
 >
-> Last verified against `main`: 2026-10-27. Rows then marked 🏗️ or 📋 were re-checked against issues and code on 2026-11-25 (`73bd26de`).
+> Last verified against `main`: 2026-10-27. Rows then marked 🏗️ or 📋 were re-checked against issues and code on 2026-11-25 (`73bd26de`). Phase 4 was re-checked against the shipped surface on 2026-12-10 and is closed.
 
 ## Scope
 
@@ -19,17 +19,17 @@ StudiQ is delivered as a course project. **The scope is this roadmap and nothing
 
 ## Status at a glance
 
-| Phase | Topic                         | Status                                                                                                     |
-| ----- | ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| 0     | Foundation                    | ✅                                                                                                         |
-| 1     | Org hierarchy — groups        | ✅                                                                                                         |
-| 2     | Resource sharing & visibility | ✅                                                                                                         |
-| 3     | Teacher tools                 | 🏗️ quiz builder + assignments done; question-bank import and teacher dashboard partly done; documents open |
-| 4     | AI integration                | 🏗️ agent + security done; 4B extensions open                                                               |
-| 5     | Student experience            | 🏗️ stats, SRS basics and dashboard done; daily goal and extra stats partly done                            |
-| 6     | Subscription gating           | ✅ gating + seats + Stripe driver done; live activation is post-project (no company, no budget)            |
-| 7     | Admin dashboard & analytics   | ✅                                                                                                         |
-| 8     | Polish & launch               | 🏗️ branding, SEO, notifications, empty states, shortcuts done; manager checklist partly open               |
+| Phase | Topic                         | Status                                                                                          |
+| ----- | ----------------------------- | ----------------------------------------------------------------------------------------------- |
+| 0     | Foundation                    | ✅                                                                                              |
+| 1     | Org hierarchy — groups        | ✅                                                                                              |
+| 2     | Resource sharing & visibility | ✅                                                                                              |
+| 3     | Teacher tools                 | 🏗️ quiz builder + assignments done; question-bank import and teacher dashboard partly done      |
+| 4     | AI integration                | ✅ chat, generation from text, tutor mode and commands done; no further AI work in scope        |
+| 5     | Student experience            | 🏗️ stats, SRS basics and dashboard done; daily goal and extra stats partly done                 |
+| 6     | Subscription gating           | ✅ gating + seats + Stripe driver done; live activation is post-project (no company, no budget) |
+| 7     | Admin dashboard & analytics   | ✅                                                                                              |
+| 8     | Polish & launch               | 🏗️ branding, SEO, notifications, empty states, shortcuts done; manager checklist partly open    |
 
 Terminology: the roadmap was written when organizations were called universities. The code now uses **organizations** (`organizations`, `org_members`, `org_roles`), **groups** and **plans / features / limits**; the old `university_*` names no longer exist.
 
@@ -95,13 +95,7 @@ Implemented with a `visibility` column (`personal | group`) plus junction tables
 | Server-side pagination + search | ✅     | [#651](https://github.com/logyQT/studiq/issues/651)                                                                                                                                                                             |
 | CSV / JSON import and export    | 🏗️     | [#652](https://github.com/logyQT/studiq/issues/652): export and import ship on the bank screen. Missing: a single-transaction import; today separate writes are undone by a delete that can fail and keeps newly created topics |
 
-### Subphase 3C: Documents 📋
-
-| Item                                    | Status | Notes                                                                                                                                 |
-| --------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Documents library (upload, list, share) | 📋     | [#653](https://github.com/logyQT/studiq/issues/653); `documents` re-enters as catalog + flag + plan rows when its surface ships (D22) |
-
-### Subphase 3D: Teacher Dashboard 🏗️
+### Subphase 3C: Teacher Dashboard 🏗️
 
 | Item                                                        | Status | Notes                                                                                                                                                        |
 | ----------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -110,30 +104,24 @@ Implemented with a `visibility` column (`personal | group`) plus junction tables
 
 ---
 
-## Phase 4: AI Integration 🏗️
+## Phase 4: AI Integration ✅
 
 > Architecture and current state: [`docs/ai.md`](ai.md). Security: [`docs/plans/agent-security.md`](plans/agent-security.md).
 
+One streaming chat assistant over text material. It generates flashcards, notes and questions, and the user reviews each result and saves it through the normal routes. The phase is closed: no further AI work is in scope.
+
 ### Subphase 4A: Basic / MVP ✅
 
-| Item                                 | Status | Details                                                                                                                                                     |
-| ------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Agent Q (ReAct multi-agent)          | ✅     | Streaming chat at `/app/ai` and `/edu/ai`; tools: plan, ask user, fetch material, extract concepts, generate flashcards, evaluate quality, webfetch, finish |
-| Flashcard generation from text / PDF | ✅     | Via agent tool calling                                                                                                                                      |
-| Usage tracking                       | ✅     | Monthly, weekly and 5-hour AI token windows enforced (`max_ai_tokens_per_month`), usage badge in the chat                                                   |
-
-### Subphase 4B: Extended 📋
-
-| Item                                             | Status | Issue                                               |
-| ------------------------------------------------ | ------ | --------------------------------------------------- |
-| QuestionAgent — question / quiz generation       | 📋     | [#658](https://github.com/logyQT/studiq/issues/658) |
-| NotesAgent + Tutor mode                          | 📋     | [#659](https://github.com/logyQT/studiq/issues/659) |
-| Modular commands `/summary`, `/quiz`, `/explain` | 📋     | [#660](https://github.com/logyQT/studiq/issues/660) |
-| YouTube / image / audio input                    | 📋     | [#661](https://github.com/logyQT/studiq/issues/661) |
-
-### Subphase 4C: Advanced 💤
-
-LearningPathAgent, ReportAgent, multi-agent pipelines and adaptive difficulty are deferred.
+| Item                     | Status | Details                                                                                                                                                                                  |
+| ------------------------ | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Agent Q (streaming chat) | ✅     | `/app/ai` and `/edu/ai`; tools `ask_user`, `fetch_material`, `webfetch`, `extract_concepts`, `evaluate_quality`, `generate_flashcards`, `generate_notes`, `generate_questions`, `finish` |
+| Text material            | ✅     | Pasted text or a `.txt` / `.md` / `.markdown` file, read in memory and dropped; 128 KB cap                                                                                               |
+| Flashcard generation     | ✅     | `generate_flashcards`; the user saves through the deck and batch routes                                                                                                                  |
+| Study notes              | ✅     | `generate_notes`, copy-only; the notes hand their key terms to the flashcard block                                                                                                       |
+| Questions                | ✅     | `generate_questions`, validated by the question import schema; practice in the chat, then save into a bank                                                                               |
+| Tutor mode               | ✅     | `/tutor`: one question at a time, each answer graded by `evaluate_quality`                                                                                                               |
+| Slash commands           | ✅     | `/summary`, `/quiz`, `/explain`, `/tutor`                                                                                                                                                |
+| Usage tracking           | ✅     | Monthly, weekly and 5-hour AI token windows (`max_ai_tokens_per_month`), usage badge in the chat                                                                                         |
 
 ### Security hardening
 
@@ -216,7 +204,6 @@ LearningPathAgent, ReportAgent, multi-agent pipelines and adaptive difficulty ar
 | Extra question types (multi-select, matching, ordering, fill-in-blank) | Spec drafted in [`plans/tbd/QUESTION_TYPES_SPEC.md`](plans/tbd/QUESTION_TYPES_SPEC.md), not approved; the database enum already allows them                                                                                                  |
 | Flashcard → question conversion                                        | Same spec                                                                                                                                                                                                                                    |
 | Alternative dashboard layout                                           | Proposal only: [`plans/tbd/AlternativeDashboardUI.md`](plans/tbd/AlternativeDashboardUI.md)                                                                                                                                                  |
-| Phase 4C AI features, `AgentScope`                                     | Future                                                                                                                                                                                                                                       |
 | Live Stripe activation                                                 | Production refuses to boot without a live Stripe configuration (hard cutover), and activation needs a registered company and a budget; a course project has neither. Future checklist: [#1019](https://github.com/logyQT/studiq/issues/1019) |
 | Gamification                                                           | Removed from scope on 2026-10-16                                                                                                                                                                                                             |
 
@@ -225,7 +212,7 @@ LearningPathAgent, ReportAgent, multi-agent pipelines and adaptive difficulty ar
 - **No backward compat layers** — pre-market, schema changes are made in place.
 - **Groups share by junction table** — a resource can be visible to several groups; `resource_permissions` was dropped in phase 0b of the role-authority programme (ADR-0015).
 - **SM-2 is done** — only the 5B enhancements remain.
-- **LLM provider abstracted** — OpenAI-compatible and Ollama.
+- **One OpenAI-compatible chat model** — `LLM_BASE_URL`, `LLM_MODEL_NAME` and `LLM_API_KEY` select it; there are no per-agent model overrides.
 - **Feature flags, plans and limits are DB-backed** — plan changes need no deploy.
 - **External providers sit behind interfaces chosen by config** — production payments always use Stripe (`APP_ENV=production`), while dev/test/QA default to the mock contract double (Stripe is selectable) in [#662](https://github.com/logyQT/studiq/issues/662); mail follows the same pattern in [#604](https://github.com/logyQT/studiq/issues/604).
 - **No hyphens in routes** — all API and frontend routes use `/` segments only.

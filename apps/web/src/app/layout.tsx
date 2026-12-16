@@ -3,6 +3,7 @@ import { Archivo, Geist, Geist_Mono } from 'next/font/google';
 import { cookies } from 'next/headers';
 import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getMessages, getTranslations } from 'next-intl/server';
+import { SpeedInsights } from '@vercel/speed-insights/next';
 import { StagingBanner } from '@/components/layout/StagingBanner';
 import { STAGING_BANNER_COOKIE } from '@/components/layout/staging-banner.constants';
 import { AuthProvider } from '@/components/providers/AuthProvider';
@@ -67,10 +68,9 @@ export async function generateMetadata(): Promise<Metadata> {
     description,
     keywords: ['fiszki', 'quizy', 'nauka', 'AI', 'studia', 'flashcards', 'quizzes', 'studying'],
     icons: {
-      icon: [
-        { url: '/icon-light-32x32.png', media: '(prefers-color-scheme: light)' },
-        { url: '/icon-dark-32x32.png', media: '(prefers-color-scheme: dark)' },
-      ],
+      // The SVG follows the colour scheme; `app/favicon.ico` is the fallback
+      // Next.js adds on its own.
+      icon: [{ url: '/icon.svg', type: 'image/svg+xml' }],
       apple: '/apple-icon.png',
     },
     openGraph: {
@@ -108,8 +108,8 @@ export const viewport: Viewport = {
   // full-height surface sits inside the device's rounded corner.
   viewportFit: 'cover',
   themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#ffffff' },
-    { media: '(prefers-color-scheme: dark)', color: '#181818' },
+    { media: '(prefers-color-scheme: light)', color: '#FAF5EB' },
+    { media: '(prefers-color-scheme: dark)', color: '#050C1B' },
   ],
 };
 
@@ -179,6 +179,12 @@ export default async function RootLayout({
             </LocaleAnnouncerProvider>
           </NextIntlClientProvider>
         </ThemeProvider>
+        {/*
+          Vercel serves the performance script at `/_vercel/speed-insights/*`
+          and nowhere else, so a local production build would request a 404 on
+          every page. `VERCEL` is set on a Vercel build and runtime only.
+        */}
+        {process.env.VERCEL === '1' && <SpeedInsights />}
       </body>
     </html>
   );

@@ -6,6 +6,7 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
 import { useOrgs } from '@/hooks/use-orgs';
 import { ChecklistCard } from '@/components/shared/checklist-card';
+import { showsTeacherChecklist } from '@/lib/manage-checklist';
 
 const DISMISS_KEY = 'onboarding_dismissed';
 
@@ -59,7 +60,7 @@ export function OnboardingChecklist() {
   // `app_metadata` is an untyped Supabase map; `account_type` must be narrowed.
   const rawAccountType: unknown = user?.app_metadata.account_type;
   const accountType = typeof rawAccountType === 'string' ? rawAccountType : undefined;
-  const isStaff = accountType === 'educator' || accountType === 'manager';
+  const isStaff = showsTeacherChecklist(accountType);
 
   const loadOrgCounts = useCallback(async () => {
     if (!isStaff) return;
@@ -95,7 +96,8 @@ export function OnboardingChecklist() {
     return () => controller.abort();
   }, [isStaff, orgs]);
 
-  if (dismissed || orgs.length === 0) return null;
+  // The steps are the teacher's: a manager has the card of /manage, not this one (#1328).
+  if (dismissed || orgs.length === 0 || !isStaff) return null;
 
   const items: ChecklistItem[] = [
     { key: 'content', labelKey: 'create_content', href: '/edu/flashcards', done: hasContent },

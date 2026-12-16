@@ -88,7 +88,7 @@ graph LR
 
 **Location:** `apps/web/src/proxy.ts`
 
-The proxy forwards every `/api/*` request untouched — the handler's own `withAuth()` decides — and only refreshes the session and applies the route rules to UI paths:
+The proxy forwards every `/api/*` request untouched — the handler's own `withAuth()` decides. On UI paths it reads the session, then applies the route rules, and how it reads depends on the request: a **navigation** (the App Router's RSC fetch) decodes the session cookie with no network call, while a **document load**, a server action, and any token within 60 s of expiry take the authoritative `updateSession()` refresh (`updateSession` calls Supabase's `/auth/v1/user`). The redirect rules treat session presence as a UX hint; the API is the authorization boundary (ADR-0015 §7.1).
 
 ```mermaid
 sequenceDiagram
@@ -99,10 +99,10 @@ sequenceDiagram
     C->>M: HTTP Request
     alt Path starts with /api/
         M->>R: Forward — no updateSession, no route rule
-        R->>R: withAuth() gates it, or PUBLIC_API declares the handler open
+        R->>R: withAuth() or withSession() gates it, or PUBLIC_API declares the handler open
         R->>C: Response
     else UI path
-        M->>M: updateSession (refresh Supabase cookie)
+        M->>M: decideSession — decode the cookie on a navigation, refresh on a document load or near expiry
         M->>M: Match route rule (no match → forward)
         alt Auth required + no session
             M->>C: 302 to /login?next=…
@@ -133,7 +133,9 @@ export const routeRules: RouteRule[] = [
 ];
 ```
 
-The same file declares `PUBLIC_API`, the `/api` handlers that are open by design (pricing catalogue, avatars, health, auth bootstrap, the Stripe webhook). Every other handler is protected by its own `withAuth()`.
+The same file declares `PUBLIC_API`, the `/api` handlers that are open by design (pricing catalogue, avatars, health, auth bootstrap, the Stripe webhook). Every other handler is protected by its own `withAuth()`, or by `withSession()` where the caller has a session but may not have an account type yet (set the account type, finalize setup); `withSession()` carries no permissions, and `api-auth-inventory.test.ts` lists every handler that uses it.
+
+**The account type is product state, never an authorization input.** It selects the onboarding path and the default personal plan, and it may drive display; what a caller can read or write comes from entitlements and capabilities, and no RLS policy or function reads the `account_type` claim.
 
 ### Data Layer
 

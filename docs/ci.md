@@ -109,10 +109,13 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
 - `checks` — `format:check`, `lint`, `review:static --rules-only` (the ast-grep
   tautology rules and their tests), `env:check`, `env:scan`, `knip`,
   `typecheck:all`, `review:changed` (shellcheck, actionlint and squawk on the
-  branch's own changed files, see [Changed-file checks](#changed-file-checks)),
+  branch's own changed files, plus the actor-marker check for a new
+  exposed-schema function, see [Changed-file checks](#changed-file-checks)),
   then the duplication gate (PR: new clones vs the base branch; nightly:
   dashboard + trend report, see [Duplication](#duplication)).
-- `unit` / `integration` — gated on `scope.app`.
+- `unit` / `integration` — gated on `scope.app`. `integration` starts the stack,
+  runs the [database lint](#database-lint) against the migrated schema, then runs
+  the suites.
 - `mutation` — the mutation gate on pull requests that touch
   `packages/server/src/**` or `apps/web/src/lib/**`. Not a required context; see
   [Mutation gate](#mutation-gate).
@@ -249,7 +252,8 @@ URL (`STRIPE_SANDBOX_APP_URL`, else the repository's e2e resolution).
 Three linters no other gate runs read the file types CodeRabbit used to cover
 ([ADR-0012](decisions/0012-pr-size-budget.md)): shell scripts (`shellcheck`),
 workflow YAML (`actionlint`, which also runs `shellcheck` over each `run:`
-block) and migrations (`squawk`).
+block) and migrations (`squawk`). A fourth check reads the same changed
+migrations for the actor marker below.
 
 The scope is the branch's own change: the merge-base diff against the working
 tree, plus untracked files. A file the branch does not touch cannot block it, so
@@ -269,6 +273,26 @@ fail or mislead in any environment stay on: `ban-drop-database`,
 assignments and the rest. The config reports nothing over the migrations on
 `main`, so a red run is new code.
 
+A changed migration that adds a function in an exposed schema — `public`,
+`graphql_public`, or no schema qualifier, because an unqualified name resolves
+through `search_path` to `public` — is an API endpoint, so it needs an actor
+marker on the comment line above the `create [or replace] function`, or on the
+statement line itself:
+
+```sql
+-- public-rpc: actor=auth.uid()
+-- public-rpc: target=<why the target is checked>
+-- public-rpc: no-actor=<why no user is involved>
+```
+
+A function in any other explicit schema needs none: put helpers in a non-exposed
+schema (`private`), which is the follow-up in #1947. The check judges the added
+lines, and reads the line above a finding so an existing marker counts; history
+is not judged otherwise. It is a review aid, not a proof: a `create`
+whose keyword and name are not on the added line, a name assembled by `format()`,
+and a comment between `function` and the name evade it. The rule and its
+rationale are [ADR-0021](decisions/0021-function-actor-binding.md).
+
 The tools are pinned with the release asset's SHA-256 in
 `scripts/check-changed-static.ts` and installed on first use into `.dev/tools`
 (`STUDIQ_TOOL_CACHE` overrides the directory). A version bump changes the
@@ -280,6 +304,63 @@ bun run review:changed -- --ref HEAD # uncommitted work
 ```
 
 Exit `0` clean, `1` findings, `2` bad usage or a tool that could not run.
+
+## Database lint
+
+The Supabase database linter reports the shapes that made an RLS query slow:
+`auth_rls_initplan` (a policy calls `auth.uid()` per row) and
+`multiple_permissive_policies` (two policies run for one table, role and
+action). It also reports missing indexes, a public table without RLS, a public
+bucket that allows listing, a `SECURITY DEFINER` function that `authenticated`
+can execute and a function whose `search_path` is mutable.
+
+The hosted dashboard runs this linter from `supabase/splinter`. The local CLI
+does not: `supabase db lint` runs `plpgsql_check` over function bodies only, and
+the Postgres image does not ship splinter. The advisor's SQL is therefore
+vendored, pinned to one upstream commit, in `supabase/lint/splinter.sql`, with
+the commit and license in the header.
+
+Parity is by schema, not by server. The enabled rules read `pg_policies`,
+`pg_proc`, `pg_constraint`, `pg_index` and role grants, so a fresh database
+built from the same migrations reports the same findings the dashboard reports
+for that schema. Two things the dashboard can show and this gate cannot: a rule
+that reads statistics, project configuration or a per-table maintenance setting
+(four of the five exclusions below), and an object created on a hosted project
+outside the migrations. The vendored copy also moves only when it is re-vendored,
+so a newer hosted rule is not enforced until then.
+
+The gate has no baseline: any finding fails. The schema is at zero, so a new
+finding is a direct failure, named by the linter's `cache_key` with the rule,
+the object and the remediation link. There is no `--update` and no committed
+suppression file.
+
+The gate runs five rules fewer than the linter. `unused_index`, `table_bloat`,
+`extension_versions_outdated` and `autovacuum_disabled` read a counter, a
+catalogue or a per-table maintenance setting instead of the schema, so on a
+freshly migrated database they describe the machine, not the migration. The
+fifth, `authenticated_security_definer_function_executable`, reports the
+deliberate policy helpers and app RPCs that must bypass RLS and be callable by
+`authenticated`; `__tests__/integration/db-lint-definer-set.test.ts` pins the
+exact 19 signatures, so a new one still fails. Each exclusion and its reason is
+in `EXCLUDED_RULES` in `scripts/db-lint.ts`.
+
+```bash
+bun run db:lint             # gate against this checkout's stack
+bun run db:lint -- --json   # machine output
+```
+
+`--db <url>` reads another database; a host that is not loopback also needs
+`--allow-remote`. The sentinel refuses a database without `public.profiles` or
+with no applied migration. It does not prove the migrations ran, so a target
+that carries both still passes.
+
+The `integration` job runs `bun run db:lint` after the stack starts and before
+the suites, which inject triggers of their own. A docs-, QA- or admin-only PR
+skips the job and cannot change the schema. Decision record:
+[ADR-0020](decisions/0020-database-lint-baseline.md).
+
+Exit `0` clean, `1` findings, `2` could not run (bad usage, no database, a failed
+query, or a target without `public.profiles` or applied migrations).
 
 ## Mutation gate
 

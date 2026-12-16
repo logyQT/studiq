@@ -81,6 +81,25 @@ test.describe('bulk actions on questions', () => {
     await expect.poll(() => countIn(page, sourceId)).toBe(4);
   });
 
+  test('names the quiz that uses the selected questions before a bulk delete', async ({ page }) => {
+    await signIn(page, 'teacher');
+    const bankId = await seedBank(page, 'BulkImpact', 2);
+    const listed = await page.request.get(`/api/v1/questions?bankId=${bankId}`);
+    const ids = (await json<{ data: Array<{ id: string }> }>(listed)).data.map((q) => q.id);
+    const quizName = `BulkQuiz${Date.now()}`;
+    const quiz = await postJson<{ id: string }>(page, '/api/v1/teacher/quizzes', {
+      name: quizName,
+    });
+    await postJson(page, `/api/v1/teacher/quizzes/${quiz.id}/questions`, { questionIds: ids });
+    await page.goto(`/edu/questions/${bankId}`);
+    // The usage badge is what the dialog reads: wait for it before the delete is opened.
+    await expect(page.locator('tbody').getByText(/1 quiz/)).toHaveCount(2);
+
+    await selectRows(page, 2);
+    await page.getByRole('button', { name: t('Common.common_delete') }).click();
+    await expect(page.getByRole('dialog')).toContainText(quizName);
+  });
+
   test('clears the selection when the page or the search changes', async ({ page }) => {
     await signIn(page, 'teacher');
     // 26 rows: two pages at the screen's page size of 25.

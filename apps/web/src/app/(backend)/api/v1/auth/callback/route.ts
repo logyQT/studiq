@@ -9,6 +9,33 @@ import { type NextRequest, NextResponse } from 'next/server';
 
 const FALLBACK_REDIRECT = '/';
 
+type RequestClient = Awaited<ReturnType<typeof createClient>>;
+
+/**
+ * `claimInvitation` types the account, but `verifyOtp` minted the token before
+ * that write, so the token still carries no `account_type` (ADR-0016 §4.3).
+ * Mint one that does, or the first post-activation request meets the untyped
+ * gate and lands on `/setup` (#1877).
+ *
+ * Best-effort: the row is typed and the invitation is consumed either way, so a
+ * failed refresh must not block the redirect — the next sign-in mints the same
+ * claim.
+ */
+async function refreshClaimedSession(supabase: RequestClient) {
+  try {
+    const { error } = await supabase.auth.refreshSession();
+
+    if (error) {
+      warn('Auth callback session refresh failed', {
+        'error.code': error.code ?? 'UNKNOWN',
+        ...(error.status !== undefined ? { 'error.status': error.status } : {}),
+      });
+    }
+  } catch {
+    warn('Auth callback session refresh failed', { 'error.code': 'UNKNOWN' });
+  }
+}
+
 /**
  * The e-mail address is proven at this point, so this is the only safe moment to
  * consume an invitation carried through sign-up (#311). Acceptance is
@@ -16,8 +43,12 @@ const FALLBACK_REDIRECT = '/';
  * activation or login. On success the new membership is made the active org, so
  * the first authenticated render already shows the organization.
  */
-async function finish(user: User | null, origin: string, next: string) {
+async function finish(supabase: RequestClient, user: User | null, origin: string, next: string) {
   const claimed = user ? await authService.claimInvitation(user) : null;
+
+  if (claimed) {
+    await refreshClaimedSession(supabase);
+  }
 
   const response = NextResponse.redirect(`${origin}${next}`);
 
@@ -70,7 +101,7 @@ export async function GET(req: NextRequest) {
       });
 
       if (!error) {
-        return finish(data.user, origin, next);
+        return finish(supabase, data.user, origin, next);
       }
 
       warnVerificationFailed(error);
@@ -78,7 +109,7 @@ export async function GET(req: NextRequest) {
       const { data, error } = await supabase.auth.exchangeCodeForSession(code);
 
       if (!error) {
-        return finish(data.user, origin, next);
+        return finish(supabase, data.user, origin, next);
       }
 
       warnVerificationFailed(error);

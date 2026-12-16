@@ -57,6 +57,7 @@ function createMockInvitationService() {
     listInvitations: vi.fn(),
     updateInvitation: vi.fn(),
     deleteInvitation: vi.fn(),
+    renewInvitations: vi.fn(),
     resolveInvitableGroup: vi.fn(),
   };
 }
@@ -545,6 +546,86 @@ describe('InvitationController', () => {
       expect(response.success).toBe(false);
       expect(response.statusCode).toBe(500);
       expect(envelope(response).data).toBeUndefined();
+    });
+  });
+
+  describe('renew', () => {
+    const renewed = {
+      renewed: [{ id: 'inv-1', expiresAt: '2026-10-24T00:00:00.000Z' }],
+      skipped: [],
+    };
+
+    it('renews one invitation in the requested language', async () => {
+      mockService.renewInvitations.mockResolvedValueOnce(success(renewed));
+
+      const response = await controller.renew(orgManagerCtx, 'inv-1', { locale: 'en' });
+
+      expect(response).toEqual({ success: true, statusCode: 200, data: renewed });
+      expect(mockService.renewInvitations).toHaveBeenCalledWith(orgManagerCtx, ['inv-1'], 'en');
+    });
+
+    it('renews a POST that carries no body', async () => {
+      mockService.renewInvitations.mockResolvedValueOnce(success(renewed));
+
+      // The route reads the body as optional, so an empty stream arrives as `null`.
+      await expect(controller.renew(orgManagerCtx, 'inv-1', null)).resolves.toEqual({
+        success: true,
+        statusCode: 200,
+        data: renewed,
+      });
+      expect(mockService.renewInvitations).toHaveBeenCalledWith(
+        orgManagerCtx,
+        ['inv-1'],
+        undefined,
+      );
+    });
+
+    it('answers the reason of a skipped row as the error', async () => {
+      mockService.renewInvitations.mockResolvedValueOnce(
+        success({ renewed: [], skipped: [{ id: 'inv-1', reason: 'CONFLICT' }] }),
+      );
+
+      const response = await controller.renew(orgManagerCtx, 'inv-1', {});
+
+      expect(response).toEqual({ success: false, statusCode: 409, error: 'CONFLICT' });
+    });
+
+    it.each([
+      ['an empty string body', ''],
+      ['an unsupported language', { locale: 'de' }],
+    ])('returns 422 for %s', async (_label, body) => {
+      const response = await controller.renew(orgManagerCtx, 'inv-1', body);
+
+      expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(422);
+      expect(envelope(response).error).toBe('UNPROCESSABLE_ENTITY');
+      expect(mockService.renewInvitations).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('renewBulk', () => {
+    const batch = {
+      renewed: [{ id: 'inv-1', expiresAt: '2026-10-24T00:00:00.000Z' }],
+      skipped: [{ id: 'inv-2', reason: 'NOT_FOUND' }],
+    };
+
+    it('returns the renewed and the skipped rows', async () => {
+      mockService.renewInvitations.mockResolvedValueOnce(success(batch));
+
+      const ids = ['550e8400-e29b-41d4-a716-446655440000', '550e8400-e29b-41d4-a716-446655440001'];
+      const response = await controller.renewBulk(orgManagerCtx, { ids, locale: 'pl' });
+
+      expect(response).toEqual({ success: true, statusCode: 200, data: batch });
+      expect(mockService.renewInvitations).toHaveBeenCalledWith(orgManagerCtx, ids, 'pl');
+    });
+
+    it('returns 422 for a body with no id', async () => {
+      const response = await controller.renewBulk(orgManagerCtx, { ids: [] });
+
+      expect(response.success).toBe(false);
+      expect(response.statusCode).toBe(422);
+      expect(envelope(response).error).toBe('UNPROCESSABLE_ENTITY');
+      expect(mockService.renewInvitations).not.toHaveBeenCalled();
     });
   });
 

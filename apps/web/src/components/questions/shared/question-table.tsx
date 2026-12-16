@@ -1,6 +1,7 @@
 'use client';
 
 import type { Question } from '@studiq/server/models/question.model';
+import type { QuestionUsage } from '@studiq/server/models/question-usage.model';
 import {
   Badge,
   Button,
@@ -36,6 +37,7 @@ import {
   ActionMenuItem,
   type ActionMenuProps,
 } from '@/components/shared/action-menu/action-menu';
+import { QuestionUsageBadge } from '@/components/questions/shared/question-usage';
 import { NoResultsState } from '@/components/shared/empty-state';
 import { isAllSelected } from '@/hooks/use-selection';
 import { resolveListEmptyView } from '@/lib/list-empty-view';
@@ -96,6 +98,8 @@ interface QuestionTableProps {
     onToggleAll: (pageIds: string[]) => void;
   };
   t: ReturnType<typeof useTranslations>;
+  /** Where each listed item is used; staff only. */
+  usage?: Record<string, QuestionUsage>;
 }
 
 interface SortHeaderProps {
@@ -215,6 +219,7 @@ export function QuestionTable({
   onRetry,
   selection,
   t,
+  usage = {},
 }: QuestionTableProps) {
   const columns = selection ? 6 : 5;
   const pageIds = questions.map((q) => q.id);
@@ -328,7 +333,10 @@ export function QuestionTable({
                     />
                   </TableCell>
                 )}
-                <TableCell className="max-w-md truncate font-medium">{q.content}</TableCell>
+                <TableCell className="max-w-md font-medium">
+                  <div className="truncate">{q.content}</div>
+                  <QuestionUsageBadge usage={usage[q.id]} />
+                </TableCell>
                 <TableCell>
                   <Badge variant="secondary">
                     {q.type === 'mcq'

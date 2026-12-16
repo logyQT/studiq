@@ -20,6 +20,12 @@ The limit is the reason. The Hobby plan allows 100 deployments per account per d
 
 To get a preview on demand, run `vercel deploy` from `apps/web`. The CLI does not read `git.deploymentEnabled`, and the deployment counts toward the same daily limit.
 
+### Speed Insights
+
+The root layout (`apps/web/src/app/layout.tsx`) renders `<SpeedInsights />` from `@vercel/speed-insights` only when `VERCEL=1`. Vercel serves the measurement script at `/_vercel/speed-insights/*` and no other host does, so a local production build would otherwise request a 404 on every page.
+
+The code ships the component. Data collection starts after you enable **Speed Insights** for the project in the Vercel dashboard. Core Web Vitals then appear per route after visitors load the site.
+
 ## Environment Variables
 
 The following variables must be configured in production:
@@ -238,9 +244,11 @@ documented in [CI](ci.md).
   personal test keys.
 - **CI:** unit, integration, e2e and QA run with the mock driver and need no
   Stripe secret (`vitest.config.ts` forces `APP_ENV=test`,
-  `PAYMENT_DRIVER=mock`). The opt-in sandbox suite is **not wired into CI
-  today**; if it is ever enabled, run it only via manual/trusted-branch dispatch
-  behind an `environment:` with reviewers, never on fork PRs.
+  `PAYMENT_DRIVER=mock`). The Stripe sandbox suite is a separate, opt-in job and
+  never a required check: `STRIPE_SANDBOX_ENABLED=true` turns it on, and it runs
+  on `schedule`, `workflow_dispatch`, a `payments` label, or a payment-path
+  change. A fork PR cannot read its secret, so a fork run fails the
+  configuration check instead of skipping every spec.
 - **Production:** the live `rk_live_` key exists only in the production secret
   store. No engineer keeps a copy, no key is shared, and it is rotated on
   offboarding or any suspected exposure.

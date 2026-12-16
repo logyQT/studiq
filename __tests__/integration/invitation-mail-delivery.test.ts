@@ -15,6 +15,7 @@ import {
   inviteOne,
   type InviteWorld,
   removeInviteWorld,
+  renewOne,
   seedInviteWorld,
   useSmtpMailer,
 } from '#test/integration/invitation-mail.setup';
@@ -150,6 +151,23 @@ describe.skipIf(!sink)('invitation mail reaches the SMTP server (#1032)', () => 
     await expectInvitationMail(messages[0]!, email, invite, locale);
     expect(logs.count('invitation.mail_sent')).toBe(1);
     expectNothingSensitiveLogged(logs, [email], [invite]);
+  });
+
+  it('mails a renewed invitation again, with the same link and the new expiry', async () => {
+    const email = inbox.address('renewed');
+    const invite = await inviteOne(world, { email, locale: 'en' });
+    vi.setSystemTime(new Date(Date.now() + 2 * DAY_MS));
+
+    expect(await renewOne(world, invite, 'en')).toBe(200);
+    expect(await renewOne(world, invite, 'en'), 'inside the cooldown').toBe(409);
+
+    const messages = await inbox.messagesTo(email);
+    expect(messages.length).toBe(2);
+    const rows = await invitationRows(world, [email]);
+    const date = longDate(new Date(rows[0]!.expires_at), 'en', 'Europe/Warsaw');
+    const renewed = messages.filter((message) => message.text.includes(WORDING.en.expires(date)));
+    expect(renewed.length).toBe(1);
+    expect(linksIn(renewed[0]!.text)).toEqual([invite.inviteLink]);
   });
 
   it('sends one message per created row of a batch, each with its link and language', async () => {

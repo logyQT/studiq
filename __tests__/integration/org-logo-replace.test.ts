@@ -1,6 +1,6 @@
 import { StorageService } from '@studiq/server/services/storage.service';
 import { describe, expect, it } from 'vitest';
-import { createServiceClient } from '#test/integration/helpers';
+import { createAnonClient, createServiceClient, signInClient } from '#test/integration/helpers';
 
 // Regression test for #281: re-uploading an org logo must delete the object the
 // row used to point at, so the old public URL stops resolving. Runs against the
@@ -35,6 +35,40 @@ describe('org logo replacement (#281)', () => {
       expect((await fetch(second.url)).status).toBe(200);
     } finally {
       await storage.storage.from(BUCKET).remove([first.url, second.url].map(objectPath));
+    }
+  });
+
+  // The advisor rule public_bucket_allows_listing fires when a broad SELECT
+  // policy on storage.objects lets a client list a public bucket. A public
+  // bucket needs no policy to serve an object over its public URL, so both
+  // halves have to hold: listing closed for anon and for a signed-in user,
+  // public read still open. Without this case a later migration could
+  // recreate the policy and nothing would fail.
+  it('refuses anonymous and manager listing while the public URL serves the logo', async () => {
+    const service = new StorageService(() => createServiceClient());
+    const storage = createServiceClient();
+    const prefix = crypto.randomUUID();
+    const logo = await service.uploadToBucket('user-1', logoFile('logo.png'), BUCKET, prefix);
+
+    try {
+      const anon = createAnonClient();
+      const manager = await signInClient({ email: 'manager@dev.local', password: 'pass' });
+
+      const anonList = await anon.storage.from(BUCKET).list('');
+      expect(anonList.error).toBeNull();
+      expect(anonList.data).toEqual([]);
+
+      const managerList = await manager.storage.from(BUCKET).list('');
+      expect(managerList.error).toBeNull();
+      expect(managerList.data).toEqual([]);
+
+      // The object exists and is public: the empty lists above are a denied
+      // listing, not a missing file.
+      const res = await fetch(logo.url);
+      expect(res.status).toBe(200);
+      expect(res.headers.get('content-type')).toContain('image/png');
+    } finally {
+      await storage.storage.from(BUCKET).remove([objectPath(logo.url)]);
     }
   });
 
