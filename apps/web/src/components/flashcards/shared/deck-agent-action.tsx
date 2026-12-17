@@ -12,7 +12,7 @@ import { ActionMenuItem } from '@/components/shared/action-menu/action-menu';
 export const BELOW_SM_QUERY = '(width < 40rem)';
 
 interface DeckAgentActionProps {
-  /** The `ai.chat` entitlement, the same gate the toolbar button uses. */
+  /** AI access (`ai.chat`, or a staging account with its own saved key). */
   canGenerate: boolean;
   /** The deck update permission, the same gate the toolbar button uses. */
   canUpdateDeck: boolean;
@@ -29,10 +29,10 @@ interface DeckAgentActionProps {
  * (#1802 correction). At `sm` and up the toolbar already shows the same action,
  * so the entry hides there instead of duplicating it.
  *
- * The gate is the toolbar button's, all three parts: the `ai.chat` entitlement,
- * the deck update permission and the flashcard create permission. The toolbar
- * asks for the create permission too, so an entry without it would offer an
- * action the desktop user does not have.
+ * The gate is the toolbar button's, all three parts: AI access, the deck update
+ * permission and the flashcard create permission. The toolbar asks for the
+ * create permission too, so an entry without it would offer an action the
+ * desktop user does not have.
  *
  * A function, not a component: the action-menu kit counts one item per child,
  * so a component that returns `null` still leaves its group non-empty and the

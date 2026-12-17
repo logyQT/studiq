@@ -25,8 +25,8 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { ScrollBackToBar } from '@/components/shared/scroll-back-to-bar';
 import { useAccountName } from '@/hooks/use-account-name';
 import { useAiChat } from '@/hooks/use-ai-chat';
+import { useAiAccessStatus, useAiByokKey } from '@/hooks/use-ai-access';
 import { useApiQuery } from '@/hooks/use-api';
-import { useEntitlement } from '@/hooks/use-entitlement';
 import { useEntitlements } from '@/hooks/use-entitlements';
 import { useOrgs } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
@@ -55,11 +55,12 @@ interface AiChatScreenProps {
 }
 
 export function AiChatScreen({ deckId }: AiChatScreenProps) {
-  // Same query pair the settings page uses (`useEntitlement()` + `useEntitlements()`)
-  // to keep a provisional `false` from rendering the locked card mid-flight.
-  const entitlement = useEntitlement();
+  // `useAiAccessStatus()` composes the `ai.chat` entitlement with the staging
+  // BYOK access and says when that answer is final, so a flagged account that
+  // has no plan never flashes the locked card while the capability loads.
+  const { canUse: canChat, resolved: accessResolved } = useAiAccessStatus();
+  const byokApiKey = useAiByokKey();
   const { isPending: entitlementsPending } = useEntitlements();
-  const canChat = entitlement('ai.chat');
 
   const {
     messages,
@@ -73,7 +74,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
     hasError,
     clearError,
     retry,
-  } = useAiChat({ enabled: canChat });
+  } = useAiChat({ enabled: canChat, byokApiKey });
   const { user } = useAuth();
   const accountName = useAccountName();
   const router = useRouter();
@@ -167,7 +168,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
   // direct `/app/ai` must not render a composer every send would 429 on. Both
   // returns sit below every hook so the hook order is stable when `canChat`
   // flips once the features query settles.
-  if (entitlementsPending) return <AiChatSkeleton />;
+  if (entitlementsPending || !accessResolved) return <AiChatSkeleton />;
   if (!canChat) return <AiChatLockedState />;
 
   return (
