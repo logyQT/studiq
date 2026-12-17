@@ -227,7 +227,6 @@ describe('SearchService', () => {
       expect(mock.rpc).toHaveBeenCalledExactlyOnceWith('search_topics', {
         search_query: 'bone',
         result_limit: 20,
-        p_user_id: 'user-1',
         p_organization_id: 'org-1',
       });
     });

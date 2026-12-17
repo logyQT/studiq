@@ -3407,7 +3407,6 @@ export type Database = {
       search_topics: {
         Args: {
           p_organization_id?: string;
-          p_user_id?: string;
           result_limit?: number;
           search_query: string;
         };

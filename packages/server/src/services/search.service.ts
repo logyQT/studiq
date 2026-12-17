@@ -24,14 +24,6 @@ function basePathOf(ctx: RequestContext): '/edu' | '/app' {
 /** The topic RPC ranks before the `topic.read` scope applies, so it returns spare rows. */
 const TOPIC_CANDIDATES = 20;
 
-/** The scope arguments of `search_decks` and `search_topics`. */
-function scopeArgs(ctx: RequestContext, filter: Awaited<ReturnType<typeof accessibleFilter>>) {
-  return {
-    p_user_id: ctx.userId,
-    p_organization_id: filter.organization_id,
-  };
-}
-
 export class SearchService {
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
 
@@ -72,7 +64,8 @@ export class SearchService {
     const { data, error } = await supabase.rpc('search_decks', {
       search_query: q,
       result_limit: Math.min(limit, 3),
-      ...scopeArgs(ctx, filter),
+      p_user_id: ctx.userId,
+      p_organization_id: filter.organization_id_null ? undefined : (ctx.activeOrgId ?? undefined),
     });
     if (error) return toDbFailure(error);
 
@@ -99,7 +92,7 @@ export class SearchService {
     const { data, error } = await supabase.rpc('search_topics', {
       search_query: q,
       result_limit: TOPIC_CANDIDATES,
-      ...scopeArgs(ctx, filter),
+      p_organization_id: filter.organization_id,
     });
     if (error) return toDbFailure(error);
 

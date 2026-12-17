@@ -1,6 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type BeforeResult, before } from '#test/helpers/test-user';
-import { cleanupFlashcardDecks, cleanupOrganizationDeep } from '#test/integration/helpers';
+import {
+  cleanupFlashcardDecks,
+  cleanupOrganizationDeep,
+  createAnonClient,
+  signInClient,
+} from '#test/integration/helpers';
 import { createTypedServiceClient } from '#test/integration/test-utils';
 
 /** The access rule and the card count of `search_topics` (#1327), against the real database. */
@@ -10,13 +15,29 @@ describe('search_topics RPC', () => {
   let reader!: BeforeResult;
   let outsider!: BeforeResult;
   const ids: Record<string, string> = {};
+  let session!: Awaited<ReturnType<typeof signInClient>>;
 
   beforeAll(async () => {
     owner = await before({ role: 'educator', org: true });
     reader = await before({ role: 'student' });
     outsider = await before({ role: 'educator', org: true });
+    session = await signInClient(reader.user);
     const orgId = owner.orgId ?? '';
     const groupId = owner.defaultGroupId ?? '';
+    // A group member is a member of the organisation: the RLS of `topics` requires it.
+    const memberRole = await db
+      .from('org_roles')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('name', 'member')
+      .single();
+    expect(memberRole.error).toBeNull();
+    const employed = await db.from('org_members').insert({
+      organization_id: orgId,
+      user_id: reader.user.id,
+      org_role_id: memberRole.data?.id ?? '',
+    });
+    expect(employed.error).toBeNull();
     const joined = await db
       .from('group_members')
       .insert({ group_id: groupId, user_id: reader.user.id, role: 'member' });
@@ -91,28 +112,35 @@ describe('search_topics RPC', () => {
     await cleanupOrganizationDeep(outsider.orgId ?? '');
   });
 
-  async function found(args: { p_user_id?: string; p_organization_id?: string }) {
-    const { data, error } = await db.rpc('search_topics', { search_query: 'neuro', ...args });
+  /** The answer for the signed-in reader, in an organisation or in the personal scope. */
+  async function found(organizationId?: string | null) {
+    const { data, error } = await session.rpc('search_topics', {
+      search_query: 'neuro',
+      p_organization_id: organizationId ?? undefined,
+    });
     expect(error).toBeNull();
     return data ?? [];
   }
 
   it('finds a topic shared to a group of the caller by a prefix, with the cards of that scope', async () => {
-    const rows = await found({ p_user_id: reader.user.id, p_organization_id: owner.orgId ?? '' });
+    const rows = await found(owner.orgId);
 
     expect(rows.map((row) => [row.name, row.card_count])).toEqual([['Neurologia grupy', 1]]);
   });
 
   it('finds nothing of another organisation', async () => {
-    expect(
-      await found({ p_user_id: reader.user.id, p_organization_id: outsider.orgId ?? '' }),
-    ).toEqual([]);
+    expect(await found(outsider.orgId)).toEqual([]);
   });
 
-  it('reads only personal topics without an organisation, and nothing without a caller', async () => {
-    const personal = await found({ p_user_id: reader.user.id });
+  it('reads only personal topics without an organisation', async () => {
+    const personal = await found();
 
     expect(personal.map((row) => row.name)).toEqual(['Neurologia własna']);
-    expect(await found({})).toEqual([]);
+  });
+
+  it('is closed to a caller without a session', async () => {
+    const { error } = await createAnonClient().rpc('search_topics', { search_query: 'neuro' });
+
+    expect(error?.code).toBe('42501');
   });
 });
