@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   return withAuth(req, (ctx) =>
     Promise.resolve(
       NextResponse.json(
-        { enabled: isStagingEnv() && ctx.byokEnabled === true },
+        { success: true, data: { enabled: isStagingEnv() && ctx.byokEnabled === true } },
         { headers: { 'Cache-Control': 'no-store' } },
       ),
     ),

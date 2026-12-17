@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { apiGet } from '@/lib/api';
 import { isRecord } from '@/lib/unknown-value';
 
 let mockCtx: Record<string, unknown> = {};
@@ -19,11 +20,17 @@ async function capability(): Promise<{ enabled: boolean }> {
   const res = await GET(request());
   expect(res.headers.get('Cache-Control')).toBe('no-store');
   const body: unknown = await res.json();
-  if (!isRecord(body) || typeof body.enabled !== 'boolean') {
+  if (
+    !isRecord(body) ||
+    body.success !== true ||
+    !isRecord(body.data) ||
+    typeof body.data.enabled !== 'boolean'
+  ) {
     throw new Error('the capability endpoint answered an unexpected body');
   }
-  expect(Object.keys(body)).toEqual(['enabled']);
-  return { enabled: body.enabled };
+  expect(Object.keys(body)).toEqual(['success', 'data']);
+  expect(Object.keys(body.data)).toEqual(['enabled']);
+  return { enabled: body.data.enabled };
 }
 
 describe('GET /api/v1/ai/byok', () => {
@@ -33,6 +40,7 @@ describe('GET /api/v1/ai/byok', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it('is enabled for a flagged account on staging', async () => {
@@ -67,5 +75,17 @@ describe('GET /api/v1/ai/byok', () => {
     vi.stubEnv('APP_ENV', '');
 
     await expect(capability()).resolves.toEqual({ enabled: false });
+  });
+
+  it('survives the client envelope unwrap (apiGet reads data.enabled)', async () => {
+    vi.stubEnv('APP_ENV', 'staging');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => GET(request())),
+    );
+
+    await expect(apiGet<{ enabled: boolean }>('/api/v1/ai/byok')).resolves.toEqual({
+      enabled: true,
+    });
   });
 });
