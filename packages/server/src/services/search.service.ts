@@ -28,7 +28,7 @@ const TOPIC_CANDIDATES = 20;
 function scopeArgs(ctx: RequestContext, filter: Awaited<ReturnType<typeof accessibleFilter>>) {
   return {
     p_user_id: ctx.userId,
-    p_organization_id: filter.organization_id_null ? undefined : (ctx.activeOrgId ?? undefined),
+    p_organization_id: filter.organization_id,
   };
 }
 
@@ -52,11 +52,14 @@ export class SearchService {
       types.includes('deck') ? this.searchDecks(supabase, q, ctx, filter, limit) : null,
       types.includes('topic') ? this.searchTopics(supabase, q, ctx, filter, limit) : null,
     ]);
-    if (cards && isFailure(cards)) return cards;
-    if (decks && isFailure(decks)) return decks;
-    if (topics && isFailure(topics)) return topics;
-
-    return success([...(decks?.data ?? []), ...(topics?.data ?? []), ...(cards?.data ?? [])]);
+    const rows: SearchResult[] = [];
+    const answers: (ServiceResult<SearchResult[]> | null)[] = [decks, topics, cards];
+    for (const answer of answers) {
+      if (!answer) continue;
+      if (isFailure(answer)) return answer;
+      rows.push(...answer.data);
+    }
+    return success(rows);
   }
 
   private async searchDecks(

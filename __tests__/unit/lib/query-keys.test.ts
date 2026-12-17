@@ -348,3 +348,11 @@ describe('authority query keys', () => {
     ]);
   });
 });
+
+describe('the key of one topic (#1327)', () => {
+  it('keeps each organisation apart, and calls only an absent one personal', () => {
+    expect(topicKeys.detail('t-1', 'org-a')).toEqual(['topics', 'detail', 'org-a', 't-1']);
+    expect(topicKeys.detail('t-1', null)).toEqual(['topics', 'detail', 'personal', 't-1']);
+    expect(topicKeys.detail('t-1', '')).toEqual(['topics', 'detail', '', 't-1']);
+  });
+});

@@ -171,6 +171,8 @@ describe('SearchService', () => {
     });
 
     it('puts decks, then topics, then cards, each with its own limit', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({ organization_id: 'org-1' });
       mock.rpc.mockReturnValueOnce(
         qb([
           { id: 'fc-1', front: 'Bone', back: 'Kość', rank: 0.9, deck_id: 'd-1', deck_name: 'A' },
@@ -202,6 +204,8 @@ describe('SearchService', () => {
     it('lists only the topics that `topic.read` reaches, and links each to its cards', async () => {
       mock.rpc.mockReturnValueOnce(qb(['hidden', 't-1'].map(topic)));
       readable.ids = new Set(['t-1']);
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({ organization_id: 'org-1' });
 
       const result = await service.search(
         'bone',
