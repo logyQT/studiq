@@ -102,6 +102,8 @@ export const entitlementKeys = {
 export const aiKeys = {
   all: ['ai'] as const,
   usage: ['ai', 'usage'] as const,
+  /** The deployment's staging BYOK capability; no secret in the payload. */
+  byok: ['ai', 'byok'] as const,
 };
 
 export const groupKeys = {
