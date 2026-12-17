@@ -215,7 +215,14 @@ function toolCallStatus(state: string, output: unknown): 'running' | 'complete' 
   return isRecord(output) && output.type === 'error' ? 'error' : 'complete';
 }
 
-export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAiChatReturn {
+export function useAiChat({
+  enabled = true,
+  byokApiKey = null,
+}: {
+  enabled?: boolean;
+  /** The staging key to send with each request; `null` keeps the paid path. */
+  byokApiKey?: string | null;
+} = {}): UseAiChatReturn {
   const { user } = useAuth();
   const queryClient = useQueryClient();
 
@@ -223,6 +230,7 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
   // `POST /api/v1/ai/chat`; fetch it so `UsageBadge` can render it.
   // `staleTime: 0` + the global `refetchOnWindowFocus` keeps the number fresh
   // after a plan change or a tab focus; streaming completion invalidates it.
+  // A BYOK request spends no plan tokens, so it has no counter to read.
   const { data: usageData } = useApiQuery<UsageInfo>({
     queryKey: aiKeys.usage,
     url: '/api/v1/ai/usage',
@@ -230,15 +238,22 @@ export function useAiChat({ enabled = true }: { enabled?: boolean } = {}): UseAi
     // Usage is resolved per user (and active org); fetching before
     // `/api/v1/auth/me` resolves would cache a 401 as the anonymous entry (#458).
     // A locked page (#375) never chats, so it must not spend a request either.
-    enabled: enabled && !!user,
+    enabled: enabled && !!user && !byokApiKey,
   });
 
   const chat = useChat({
-    transport: new DefaultChatTransport({ api: '/api/v1/ai/chat' }),
+    transport: new DefaultChatTransport({
+      api: '/api/v1/ai/chat',
+      // The staging key rides with the request only; the server uses it in memory
+      // and this client keeps it in `localStorage`, never in a query cache.
+      body: () => (byokApiKey ? { byok: { apiKey: byokApiKey } } : {}),
+    }),
     onFinish: () => {
       // The chat route awaits `trackTokenUsage` before the stream closes, so
       // refetching here reads the post-message totals (#379). The SDK calls
-      // `onFinish` from a `finally`, so a rejected send refetches too.
+      // `onFinish` from a `finally`, so a rejected send refetches too. A BYOK
+      // turn writes no counter.
+      if (byokApiKey) return;
       void queryClient.invalidateQueries({ queryKey: aiKeys.usage });
     },
   });

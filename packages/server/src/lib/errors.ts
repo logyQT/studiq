@@ -29,6 +29,12 @@ export const APP_ERRORS = {
   QUESTION_NOT_OPEN: { code: 'ERROR_QUESTION_NOT_OPEN', status: 422 },
   RATE_LIMITED: { code: 'ERROR_RATE_LIMITED', status: 429 },
   USAGE_LIMIT_EXCEEDED: { code: 'ERROR_USAGE_LIMIT_EXCEEDED', status: 429 },
+  /**
+   * The staging BYOK stream's provider answer to a caller key: the provider
+   * rejected it or it expired. Stream-only vocabulary, but it has a status so
+   * an error envelope that ever surfaces it carries one.
+   */
+  AI_KEY_REJECTED: { code: 'ERROR_AI_KEY_REJECTED', status: 401 },
   FEATURE_REQUIRES_UPGRADE: { code: 'ERROR_FEATURE_REQUIRES_UPGRADE', status: 402 },
   INTERNAL_SERVER: { code: 'ERROR_INTERNAL_SERVER', status: 500 },
   SERVICE_UNAVAILABLE: { code: 'ERROR_SERVICE_UNAVAILABLE', status: 503 },

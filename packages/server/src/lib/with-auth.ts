@@ -11,6 +11,7 @@ import { isAccountType, isPermissionScope } from '@studiq/server/lib/authz';
 import { toNextResponse } from '@studiq/server/lib/http-utils';
 import { normalizeOrgId } from '@studiq/server/lib/org-id';
 import { withRequestInstrumentation } from '@studiq/server/lib/request-instrumentation';
+import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import type { NextRequest, NextResponse } from 'next/server';
 
@@ -99,10 +100,16 @@ export async function withAuth(
     const permissionScopes: Partial<Record<string, PermissionScope>> = {};
 
     if (cookieOrgId) {
+      // The permission rows ride on the membership read: one round trip answers
+      // both the role and its scopes, where a second `org_role_permissions`
+      // query cost ~50 ms per request that carried an active org. The join is a
+      // left join on purpose: a role the caller cannot read leaves the scopes
+      // empty and keeps the membership, which is the old failure mode, instead
+      // of dropping the org and group scope with it.
       const [membershipResult, groupsResult] = await Promise.all([
         supabase
           .from('org_members')
-          .select('org_role_id')
+          .select('org_role_id, org_roles(org_role_permissions(permission_key, scope))')
           .eq('organization_id', cookieOrgId)
           .eq('user_id', userId)
           .maybeSingle(),
@@ -116,25 +123,19 @@ export async function withAuth(
           .eq('groups.organization_id', cookieOrgId),
       ]);
 
-      if (membershipResult.data) {
+      const membership = dbNested(membershipResult.data);
+      if (membership) {
         activeOrgId = cookieOrgId;
-        orgRoleId = membershipResult.data.org_role_id;
+        orgRoleId = membership.org_role_id;
+
+        for (const row of dbRows(dbNested(membership.org_roles)?.org_role_permissions)) {
+          if (!isPermissionScope(row.scope)) continue;
+          permissionScopes[row.permission_key] = row.scope;
+        }
 
         for (const row of groupsResult.data ?? []) {
           groupIds.push(row.group_id);
           if (isGroupRole(row.role)) groupRoles[row.group_id] = row.role;
-        }
-      }
-
-      if (orgRoleId) {
-        const { data: perms } = await supabase
-          .from('org_role_permissions')
-          .select('permission_key, scope')
-          .eq('org_role_id', orgRoleId);
-
-        for (const row of perms ?? []) {
-          if (!isPermissionScope(row.scope)) continue;
-          permissionScopes[row.permission_key] = row.scope;
         }
       }
     }
@@ -154,6 +155,9 @@ export async function withAuth(
       groupIds,
       groupRoles,
       permissionScopes,
+      // `app_metadata` is server-owned; `user_metadata` is user-writable and
+      // must never turn a feature on (ADR: staging BYOK).
+      byokEnabled: claims?.app_metadata?.ai_byok === true,
     };
 
     span.setAttributes({
