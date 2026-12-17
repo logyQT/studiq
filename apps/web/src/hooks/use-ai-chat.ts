@@ -10,6 +10,7 @@ import { useApiQuery } from '@/hooks/use-api';
 import { parseAiChatError, type AiChatError } from '@/lib/ai-chat-error';
 import { apiUploadFile } from '@/lib/api';
 import { resetChat } from '@/lib/ai-chat-reset';
+import type { StoredAiKey } from '@/lib/ai-byok';
 import { materialFileName, materialPartText } from '@/lib/ai-material';
 import { notesFromToolOutput } from '@/lib/ai-notes';
 import { questionsFromToolOutput } from '@/lib/ai-questions';
@@ -217,11 +218,11 @@ function toolCallStatus(state: string, output: unknown): 'running' | 'complete' 
 
 export function useAiChat({
   enabled = true,
-  byokApiKey = null,
+  byok = null,
 }: {
   enabled?: boolean;
-  /** The staging key to send with each request; `null` keeps the paid path. */
-  byokApiKey?: string | null;
+  /** The staging credential to send with each request; `null` keeps the paid path. */
+  byok?: StoredAiKey | null;
 } = {}): UseAiChatReturn {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -238,22 +239,32 @@ export function useAiChat({
     // Usage is resolved per user (and active org); fetching before
     // `/api/v1/auth/me` resolves would cache a 401 as the anonymous entry (#458).
     // A locked page (#375) never chats, so it must not spend a request either.
-    enabled: enabled && !!user && !byokApiKey,
+    enabled: enabled && !!user && !byok,
   });
 
   const chat = useChat({
     transport: new DefaultChatTransport({
       api: '/api/v1/ai/chat',
-      // The staging key rides with the request only; the server uses it in memory
-      // and this client keeps it in `localStorage`, never in a query cache.
-      body: () => (byokApiKey ? { byok: { apiKey: byokApiKey } } : {}),
+      // The staging credential rides with the request only; the server uses it in
+      // memory and this client keeps it in `localStorage`, never in a query cache.
+      body: () =>
+        byok
+          ? {
+              byok: {
+                apiKey: byok.apiKey,
+                ...(byok.baseUrl ? { baseUrl: byok.baseUrl } : {}),
+                ...(byok.model ? { model: byok.model } : {}),
+                ...(byok.reasoningEffort ? { reasoningEffort: byok.reasoningEffort } : {}),
+              },
+            }
+          : {},
     }),
     onFinish: () => {
       // The chat route awaits `trackTokenUsage` before the stream closes, so
       // refetching here reads the post-message totals (#379). The SDK calls
       // `onFinish` from a `finally`, so a rejected send refetches too. A BYOK
       // turn writes no counter.
-      if (byokApiKey) return;
+      if (byok) return;
       void queryClient.invalidateQueries({ queryKey: aiKeys.usage });
     },
   });

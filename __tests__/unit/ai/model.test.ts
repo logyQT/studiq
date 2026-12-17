@@ -20,7 +20,7 @@ vi.mock('@ai-sdk/openai-compatible', () => ({
 }));
 
 import { chatModel, modelName, resolveChatModel } from '@studiq/server/ai/model';
-import { conversationStorage } from '@studiq/server/lib/conversation-context';
+import { conversationStorage, type ByokCredential } from '@studiq/server/lib/conversation-context';
 
 const createProviderMock = providerMock.create;
 
@@ -41,9 +41,14 @@ function context(byokEnabled: boolean | undefined): RequestContext {
   return ctx;
 }
 
-function runWithKey<T>(apiKey: string, byokEnabled: boolean | undefined, run: () => T): T {
+function runWithKey<T>(
+  byok: string | ByokCredential,
+  byokEnabled: boolean | undefined,
+  run: () => T,
+): T {
+  const credential = typeof byok === 'string' ? { apiKey: byok } : byok;
   return conversationStorage.run(
-    { conversationId: 'c1', requestContext: context(byokEnabled), byok: { apiKey } },
+    { conversationId: 'c1', requestContext: context(byokEnabled), byok: credential },
     run,
   );
 }
@@ -100,9 +105,39 @@ describe('resolveChatModel', () => {
     expect(createProviderMock).not.toHaveBeenCalled();
   });
 
-  it('uses the configured model name for a BYOK client', () => {
+  it('uses the configured model name and endpoint for a BYOK client without overrides', () => {
     const model: unknown = runWithKey('sk-request-key', true, () => resolveChatModel());
+    const options = createProviderMock.mock.calls[0]?.[0];
 
     expect(model).toMatchObject({ modelName });
+    expect(options?.baseURL).toBe('https://opencode.ai/inference/go/openai/v1');
+  });
+
+  it('uses the request endpoint and model when the credential supplies them', () => {
+    const model: unknown = runWithKey(
+      {
+        apiKey: 'sk-request-key',
+        baseUrl: 'https://api.example.com/v1',
+        model: 'custom-model',
+      },
+      true,
+      () => resolveChatModel(),
+    );
+    const options = createProviderMock.mock.calls[0]?.[0];
+
+    expect(options?.baseURL).toBe('https://api.example.com/v1');
+    expect(model).toMatchObject({ modelName: 'custom-model' });
+  });
+
+  it('falls back to the deployment endpoint for each missing override', () => {
+    runWithKey({ apiKey: 'sk-request-key', baseUrl: 'https://api.example.com/v1' }, true, () =>
+      resolveChatModel(),
+    );
+    runWithKey({ apiKey: 'sk-request-key', model: 'custom-model' }, true, () => resolveChatModel());
+
+    expect(createProviderMock.mock.calls[0]?.[0].baseURL).toBe('https://api.example.com/v1');
+    expect(createProviderMock.mock.calls[1]?.[0].baseURL).toBe(
+      'https://opencode.ai/inference/go/openai/v1',
+    );
   });
 });

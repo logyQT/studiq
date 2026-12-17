@@ -44,22 +44,34 @@ describe('AiByokCard', () => {
     expect(render()).toBe('');
   });
 
-  it('renders the save field and the staging badge when enabled', () => {
+  it('renders the save fields and the staging badge when enabled', () => {
     capability = { enabled: true };
     const html = render();
 
     expect(html).toContain('Own AI model key');
     expect(html).toContain('Staging');
     expect(html).toContain('Paste the API key');
+    expect(html).toContain('Endpoint URL (optional)');
+    expect(html).toContain('Model (optional)');
+    expect(html).toContain('Reasoning effort');
+    expect(html).toContain('Provider default');
+    expect(html).toContain('https://api.openai.com/v1');
   });
 
-  it('shows Replace and Remove after a save and never the stored value', () => {
+  it('shows Replace and Remove after a save and never the stored key', () => {
     capability = { enabled: true };
-    stored = { apiKey: 'sk-super-secret', savedAt: '2026-12-01T10:00:00.000Z' };
+    stored = {
+      apiKey: 'sk-super-secret',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini',
+      reasoningEffort: 'high',
+      savedAt: '2026-12-01T10:00:00.000Z',
+    };
     const html = render();
 
     expect(html).toContain('Replace');
     expect(html).toContain('Remove');
+    expect(html).toContain('Leave blank to keep the saved key');
     expect(html).toContain('stored on this device only');
     expect(html).not.toContain('sk-super-secret');
   });

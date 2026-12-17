@@ -62,6 +62,7 @@ let capturedStreamConfig:
       }) => Record<string, unknown> | undefined;
       timeout?: unknown;
       abortSignal?: unknown;
+      providerOptions?: Record<string, unknown>;
       experimental_download?: (request: {
         url: URL;
         abortSignal?: AbortSignal;
@@ -1428,8 +1429,11 @@ describe('POST /api/v1/ai/chat — staging BYOK', () => {
   const MESSAGE = 'chat message';
   const messages = [{ id: 'chat-1', role: 'user', parts: [{ type: 'text', text: MESSAGE }] }];
 
-  function byokRequest(extra: Record<string, unknown> = {}) {
-    return jsonRequest({ messages, byok: { apiKey: KEY }, ...extra });
+  function byokRequest(
+    byokExtra: Record<string, unknown> = {},
+    extra: Record<string, unknown> = {},
+  ) {
+    return jsonRequest({ messages, byok: { apiKey: KEY, ...byokExtra }, ...extra });
   }
 
   beforeEach(() => {
@@ -1594,5 +1598,77 @@ describe('POST /api/v1/ai/chat — staging BYOK', () => {
     expect(
       vi.mocked(enqueueTrace).mock.calls.some(([event]) => event.label === 'provider error'),
     ).toBe(false);
+  });
+
+  it('uses a caller-supplied endpoint, model and reasoning effort for the request', async () => {
+    await POST(
+      byokRequest({
+        baseUrl: 'https://8.8.8.8/v1/chat/completions/',
+        model: 'openai/gpt-4o-mini',
+        reasoningEffort: 'high',
+      }),
+    );
+
+    expect(capturedStoreAtCallTime).toMatchObject({
+      byok: {
+        apiKey: KEY,
+        baseUrl: 'https://8.8.8.8/v1',
+        model: 'openai/gpt-4o-mini',
+        reasoningEffort: 'high',
+      },
+    });
+    expect(capturedStreamConfig?.model).not.toBe(chatModel);
+    expect(capturedStreamConfig?.model).toMatchObject({ modelId: 'openai/gpt-4o-mini' });
+    expect(capturedStreamConfig?.providerOptions).toEqual({
+      [providerName]: { reasoningEffort: 'high' },
+    });
+    expect(requireEntitlementMock).not.toHaveBeenCalled();
+    expect(getUsageMock).not.toHaveBeenCalled();
+  });
+
+  it('sends no reasoning effort when the caller leaves it blank', async () => {
+    await POST(byokRequest({ reasoningEffort: '  ' }));
+
+    expect(capturedStreamConfig?.providerOptions).toBeUndefined();
+  });
+
+  it('traces the caller-supplied model name, never the key', async () => {
+    await POST(byokRequest({ model: 'custom-model' }));
+
+    const start = vi
+      .mocked(enqueueTrace)
+      .mock.calls.find(([event]) => event.label === 'streamText start')?.[0];
+
+    expect(start?.data).toMatchObject({
+      byok: true,
+      provider: providerName,
+      model: 'custom-model',
+    });
+    expect(JSON.stringify(vi.mocked(enqueueTrace).mock.calls)).not.toContain(KEY);
+  });
+
+  it.each([
+    ['an http endpoint', { baseUrl: 'http://8.8.8.8/v1' }],
+    ['a loopback endpoint', { baseUrl: 'https://127.0.0.1/v1' }],
+    ['a private endpoint', { baseUrl: 'https://10.0.0.1/v1' }],
+    ['a metadata endpoint', { baseUrl: 'https://169.254.169.254/latest' }],
+    ['an endpoint with credentials', { baseUrl: 'https://user:pass@8.8.8.8/v1' }],
+    ['an endpoint with a query', { baseUrl: 'https://8.8.8.8/v1?x=1' }],
+    ['an endpoint with a fragment', { baseUrl: 'https://8.8.8.8/v1#frag' }],
+    ['a malformed endpoint', { baseUrl: 'not a url' }],
+    ['an endpoint with a control character', { baseUrl: 'https://8.8.8.8/v1\u0001' }],
+    ['a non-string endpoint', { baseUrl: 42 }],
+    ['a model with a space', { model: 'bad model' }],
+    ['a model with a control character', { model: 'bad\nmodel' }],
+    ['a non-string model', { model: 42 }],
+    ['an unknown reasoning effort', { reasoningEffort: 'extreme' }],
+    ['a non-string reasoning effort', { reasoningEffort: 42 }],
+  ])('ignores %s and runs the paid path', async (_label, fields) => {
+    await POST(byokRequest(fields));
+
+    expect(requireEntitlementMock).toHaveBeenCalledWith(mockCtx, 'ai.chat');
+    expect(getUsageMock).toHaveBeenCalled();
+    expect(capturedStoreAtCallTime).not.toHaveProperty('byok');
+    expect(capturedStreamConfig?.model).toBe(chatModel);
   });
 });

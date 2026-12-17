@@ -80,10 +80,10 @@ export const chatModel = createOpenAICompatible({
 
 /**
  * The model for the current request. Without a caller-supplied key this is the
- * process singleton. A staging BYOK request carries its key in the request
- * store, and this builds a client with it — same provider, base URL and model,
- * never cached: one client per request, so one process never reuses another
- * caller's key.
+ * process singleton. A staging BYOK request carries its credential in the
+ * request store, and this builds a client with it — its endpoint and model
+ * when supplied, the deployment's own otherwise — never cached: one client per
+ * request, so one process never reuses another caller's key.
  *
  * The staging check is a second gate behind the route's: a store that somehow
  * carries a key outside staging still gets the server's own key, so a
@@ -96,9 +96,9 @@ export function resolveChatModel() {
 
   return createOpenAICompatible({
     name: provider,
-    baseURL,
+    baseURL: store.byok.baseUrl ?? baseURL,
     apiKey: store.byok.apiKey,
     includeUsage: true,
     fetch: sessionFetch,
-  }).chatModel(modelName);
+  }).chatModel(store.byok.model ?? modelName);
 }
