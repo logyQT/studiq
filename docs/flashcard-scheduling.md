@@ -154,18 +154,18 @@ no `user_daily_activity` row, because the reviews counter is a trigger on
 History is the `flashcard_study_sessions` row, `mode = 'cram'`
 (`flashcard-practice.service.ts:948-969`).
 
-| Rating | Label                  | Queue effect                                       |
-| ------ | ---------------------- | -------------------------------------------------- |
-| 1      | „Nie pamiętam (reset)" | move the front card to the **end** of the queue    |
-| 2      | „Trudne (zostań)"      | keep the queue unchanged, so the same card repeats |
-| 3      | „Dobrze (dalej)"       | drop the front card                                |
-| 4      | „Łatwe (zakończ)"      | drop the front card                                |
+| Rating | Label                  | Queue effect                                  |
+| ------ | ---------------------- | --------------------------------------------- |
+| 1      | „Nie pamiętam (reset)" | re-queue after 4 other cards, else at the end |
+| 2      | „Trudne (zostań)"      | re-queue after 2 other cards, else at the end |
+| 3      | „Dobrze (dalej)"       | drop the front card                           |
+| 4      | „Łatwe (zakończ)"      | drop the front card                           |
 
 `cramActionForRating` maps the buttons and `applyCramAction` performs the change
-(`apps/web/src/lib/cram-queue.ts:21-51`). The approved mapping (#606) puts
-„Nie pamiętam" at the **front**; the code re-queues it at the end, because a front
-re-insert would be indistinguishable from „Trudne" (`cram-queue.ts:12-17`);
-„dalej" and „zakończ" share an effect and differ in intent (`:29-32`). An empty
+(`apps/web/src/lib/cram-queue.ts:28-60`). Both „Nie pamiętam" and „Trudne"
+re-queue after a bounded number of other cards, because keeping the same card at
+the front blocks progress through the deck (#1966); a single-card queue keeps its
+only card. „dalej" and „zakończ" share an effect and differ in intent (`:38-41`). An empty
 queue ends the session and opens the summary
 (`session-client.tsx:555-565`, `:775-789`), which offers „Wkuj ponownie" and
 „Powrót do wkuwania"
@@ -201,7 +201,7 @@ panel shows no date either (`pl.json:2394-2395`).
 | Leech stage, rest, restore       | `flashcard-practice.service.ts:136`, `:427-439`, `:478-490`; `flashcard.service.ts:304-325`         |
 | Schedule write, new-card budget  | `flashcard-practice.service.ts:449-474`, `:492-498`, `:306-326`                                     |
 | Cram early return, session row   | `flashcard-practice.service.ts:156-160`, `:194-197`, `:984-1005`                                    |
-| Cram queue                       | `apps/web/src/lib/cram-queue.ts:21-51`                                                              |
+| Cram queue                       | `apps/web/src/lib/cram-queue.ts:28-60`                                                              |
 | Next-review line                 | `session-client.tsx:842-853`, `:928-935`; `flashcards-tab.tsx:164-171`                              |
 
 Column definitions and defaults: `20260603060842_flashcards_sm2.sql:2-11`,
@@ -221,8 +221,8 @@ a finished cram session writes one `flashcard_study_sessions` row with
 the same batch without `mode` writes one practice row and one review state
 (`:766-778`).
 
-**Cram, unit.** `__tests__/unit/lib/cram-queue.test.ts:4-52` asserts each action's
-queue result, the no-mutation and empty-queue rules, the rating map and the
+**Cram, unit.** `__tests__/unit/lib/cram-queue.test.ts:4-75` asserts each action's
+queue result, the bounded reinsert positions, the no-mutation and empty-queue rules, the rating map and the
 out-of-range fallback to `remove`.
 
 **Schedule and cram, QA.** `qa/cases/STU-07.md` rates one new card „Łatwe" and one
