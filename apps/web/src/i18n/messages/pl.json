@@ -2627,6 +2627,8 @@
     "retention_text": "Przechowujemy Twoje dane tak długo, jak aktywne jest Twoje konto. Po usunięciu konta Twoje dane osobowe zostaną usunięte w ciągu 30 dni, chyba że ich przechowywanie jest wymagane przez prawo.",
     "cookies_title": "Pliki Cookies",
     "cookies_text": "StudiQ wykorzystuje wyłącznie obowiązkowe techniczne pliki cookies niezbędne do funkcjonowania platformy. Są to pliki sesji i uwierzytelniania. Nie stosujemy plików cookies służących do śledzenia, analityki ani plików cookies stron trzecich.",
+    "performance_title": "Pomiar wydajności",
+    "performance_text": "Mierzymy szybkość ładowania stron za pomocą Vercel Speed Insights, usługi firmy Vercel Inc. Gdy odwiedzasz stronę, skrypt wysyła do Vercel adres strony bez parametrów zapytania, jej ścieżkę w aplikacji, pomiary szybkości ładowania (Web Vitals) wraz z elementem strony, którego dotyczą, rodzaj połączenia, przeglądarkę, typ urządzenia, system operacyjny, kraj oraz czas pomiaru. Usługa nie zapisuje plików cookies. Według Vercel dane nie są powiązane z konkretną osobą ani adresem IP.",
     "contact_title": "Kontakt",
     "contact_text": "W sprawach związanych z niniejszą Polityką Prywatności skontaktuj się z naszym Inspektorem Ochrony Danych pod adresem dpo@studiq.pl lub telefonicznie: +48 123 567 891."
   },
