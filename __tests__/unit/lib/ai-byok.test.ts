@@ -300,8 +300,18 @@ describe('ai-byok storage', () => {
     expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', baseUrl: 42 })).toBeNull();
     expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 42 })).toBeNull();
     expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', reasoningEffort: 42 })).toBeNull();
+    const urlPrefix = 'https://a.co/';
     expect(
-      normaliseStoredAiKey({ apiKey: 'sk-live-key', baseUrl: `https://${'a'.repeat(2050)}` }),
+      normaliseStoredAiKey({
+        apiKey: 'sk-live-key',
+        baseUrl: `${urlPrefix}${'a'.repeat(2048 - urlPrefix.length)}`,
+      })?.baseUrl,
+    ).toHaveLength(2048);
+    expect(
+      normaliseStoredAiKey({
+        apiKey: 'sk-live-key',
+        baseUrl: `${urlPrefix}${'a'.repeat(2049 - urlPrefix.length)}`,
+      }),
     ).toBeNull();
     expect(
       normaliseStoredAiKey({ apiKey: 'sk-live-key', baseUrl: 'https://api.openai.com/v1\u0001' }),
@@ -340,7 +350,12 @@ describe('ai-byok storage', () => {
     expect(
       normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'm'.repeat(200) })?.model,
     ).toHaveLength(200);
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'a.b_c:d/e@f+g-h9' })?.model).toBe(
+      'a.b_c:d/e@f+g-h9',
+    );
     expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'bad model' })).toBeNull();
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'bad!model' })).toBeNull();
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'bad#model' })).toBeNull();
     expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'bad\u0001model' })).toBeNull();
     expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', reasoningEffort: 'extreme' })).toBeNull();
     expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', reasoningEffort: 'LOW' })).toBeNull();

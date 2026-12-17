@@ -79,7 +79,8 @@ function optionalText(value: unknown, maxLength: number): string | undefined | n
 
 function cleanBaseUrl(value: unknown): string | undefined | null {
   const text = optionalText(value, MAX_BASE_URL_LENGTH);
-  if (text === null || text === undefined) return text;
+  if (text === null) return null;
+  if (text === undefined) return undefined;
   try {
     const url = new URL(text);
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
@@ -93,7 +94,8 @@ function cleanBaseUrl(value: unknown): string | undefined | null {
 
 function cleanModel(value: unknown): string | undefined | null {
   const text = optionalText(value, MAX_MODEL_LENGTH);
-  if (text === null || text === undefined) return text;
+  if (text === null) return null;
+  if (text === undefined) return undefined;
   return MODEL_PATTERN.test(text) ? text : null;
 }
 

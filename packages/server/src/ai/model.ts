@@ -94,11 +94,13 @@ export function resolveChatModel() {
   if (!store?.byok || !isStagingEnv() || store.requestContext.byokEnabled !== true)
     return chatModel;
 
+  const byokBaseUrl = store.byok.baseUrl;
+  const byokModel = store.byok.model;
   return createOpenAICompatible({
     name: provider,
-    baseURL: store.byok.baseUrl ?? baseURL,
+    baseURL: byokBaseUrl === undefined ? baseURL : byokBaseUrl,
     apiKey: store.byok.apiKey,
     includeUsage: true,
     fetch: sessionFetch,
-  }).chatModel(store.byok.model ?? modelName);
+  }).chatModel(byokModel === undefined ? modelName : byokModel);
 }
