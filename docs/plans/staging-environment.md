@@ -35,8 +35,10 @@
   `DISABLE_REGISTRATION` closes signup in any posture.
 - Admin: still not deployed; ADR-0009 blocks it.
 - Discovery: `robots.txt` disallows every crawler and every response carries
-  `X-Robots-Tag: noindex` in staging; a dismissible top banner marks the UI
-  and returns after an hour.
+  `X-Robots-Tag: noindex` in staging; a notice banner marks the UI. Dismiss
+  hides it for an hour, and Never show again keeps it hidden. A help popover
+  states that the app is not for sale, not for real use, and can change or reset
+  data.
 - Nightly: not added. Push-to-main already deploys; a nightly run is a backstop
   only.
 - Build runtime: Vercel uses Bun 1.3.14. The repo pins a Bun 1.4.5 canary for
@@ -287,9 +289,10 @@ Verify:
 - If protected, pass the bypass via Playwright `extraHTTPHeaders` / `httpCredentials`; never publish the token.
 - Agents use seeded test accounts and per-test tenants.
 - Agents never use admin.
-- A dismissible top banner and `X-Robots-Tag: noindex` are implemented;
+- A notice banner and `X-Robots-Tag: noindex` are implemented;
   `robots.txt` disallows every crawler when `APP_ENV=staging`. The banner
-  pushes the page down, and its hour-long dismissal cookie brings it back.
+  pushes the page down. Dismiss brings it back after an hour, and Never show
+  again keeps it hidden. Its help popover states the staging limits.
 
 ## 10. CI/CD
 
