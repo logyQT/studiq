@@ -1,4 +1,4 @@
-import { chatModel } from '@studiq/server/ai/model';
+import { resolveChatModel } from '@studiq/server/ai/model';
 import { capToolOutput, estimatePlainTextTokens } from '@studiq/server/ai/token-budget';
 import {
   admitNestedCall,
@@ -58,7 +58,7 @@ export const fetchMaterialTool = tool({
     let usage: NestedUsage | undefined;
     try {
       const result = await generateText({
-        model: chatModel,
+        model: resolveChatModel(),
         system: GENERATE_MATERIAL_PROMPT,
         prompt,
         maxOutputTokens: grant.maxOutputTokens,
