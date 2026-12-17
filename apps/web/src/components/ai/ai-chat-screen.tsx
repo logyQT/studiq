@@ -25,7 +25,7 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { ScrollBackToBar } from '@/components/shared/scroll-back-to-bar';
 import { useAccountName } from '@/hooks/use-account-name';
 import { useAiChat } from '@/hooks/use-ai-chat';
-import { useAiAccessStatus, useAiByokKey } from '@/hooks/use-ai-access';
+import { useAiAccessStatus, useAiByokConnection } from '@/hooks/use-ai-access';
 import { useApiQuery } from '@/hooks/use-api';
 import { useEntitlements } from '@/hooks/use-entitlements';
 import { useOrgs } from '@/hooks/use-orgs';
@@ -59,7 +59,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
   // BYOK access and says when that answer is final, so a flagged account that
   // has no plan never flashes the locked card while the capability loads.
   const { canUse: canChat, resolved: accessResolved } = useAiAccessStatus();
-  const byokApiKey = useAiByokKey();
+  const byok = useAiByokConnection();
   const { isPending: entitlementsPending } = useEntitlements();
 
   const {
@@ -74,7 +74,7 @@ export function AiChatScreen({ deckId }: AiChatScreenProps) {
     hasError,
     clearError,
     retry,
-  } = useAiChat({ enabled: canChat, byokApiKey });
+  } = useAiChat({ enabled: canChat, byok });
   const { user } = useAuth();
   const accountName = useAccountName();
   const router = useRouter();
