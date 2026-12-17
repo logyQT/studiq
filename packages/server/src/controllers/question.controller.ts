@@ -58,7 +58,8 @@ export class QuestionController {
     );
   }
 
-  batchCopy(body: unknown, ctx: RequestContext): Promise<ControllerResponse> {
+  async batchCopy(body: unknown, ctx: RequestContext): Promise<ControllerResponse> {
+    if (!(await can(ctx, Permission.QUESTION_CREATE))) throw new AppError('FORBIDDEN');
     return this.batch(QuestionBatchCopySchema, body, (input) => this.service.batchCopy(input, ctx));
   }
 

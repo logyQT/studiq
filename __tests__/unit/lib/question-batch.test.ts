@@ -20,14 +20,11 @@ import { asSupabaseClient } from '#test/helpers/supabase-double';
 // #1333: bulk actions on questions. Delete and topics reach only the caller's own items; a copy
 // needs the answer key, so it skips the items whose key the caller may not read.
 
-vi.mock('@studiq/server/lib/authz', () => ({
+// `can` stays real, so the permission scopes of the caller decide each write.
+vi.mock('@studiq/server/lib/authz', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@studiq/server/lib/authz')>()),
   accessibleFilter: vi.fn().mockResolvedValue({}),
   check: vi.fn().mockResolvedValue(undefined),
-  Permission: {
-    QUESTION_READ: 'question.read' as const,
-    QUESTION_BANK_UPDATE: 'question_bank.update' as const,
-    TOPIC_READ: 'topic.read' as const,
-  },
 }));
 vi.mock('@studiq/server/lib/query-list', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@studiq/server/lib/query-list')>()),
@@ -78,10 +75,13 @@ const ctx: RequestContext = {
   activeOrgId: 'org-1',
   orgRoleId: 'role',
   groupIds: [],
-  permissionScopes: {},
+  permissionScopes: { 'question.delete': 'own', 'question.update': 'own' },
 };
 
 const ids = ['own-1', 'own-2', 'foreign'];
+
+/** A row of the caller, as the write paths read it. */
+const own = (id: string) => ({ id, created_by: 'me', organization_id: 'org-1' });
 
 /** The items that the copy function received. */
 function copiedItems(rpc: ReturnType<typeof vi.fn>): unknown[] {
@@ -121,7 +121,7 @@ beforeEach(() => {
 
 describe('batchDeleteQuestions (#1333)', () => {
   it('soft-deletes the items the caller authors and skips the others', async () => {
-    const questions = table([{ id: 'own-1' }, { id: 'own-2' }]);
+    const questions = table([own('own-1'), own('own-2')]);
     const client = asSupabaseClient({ from: () => questions });
 
     const result = await batchDeleteQuestions(client, { ids }, ctx);
@@ -160,9 +160,49 @@ describe('batchDeleteQuestions (#1333)', () => {
   });
 });
 
+/** The caller of `ctx`, with a role that does not hold `key`. */
+const without = (key: string): RequestContext => ({
+  ...ctx,
+  permissionScopes: { ...ctx.permissionScopes, [key]: null },
+});
+
+describe('the permission of each item (#1333)', () => {
+  const skipped = ids.map((id) => ({ id, reason: 'FORBIDDEN' }));
+
+  it('deletes nothing without `question.delete`, also the items the caller authors', async () => {
+    const questions = table([own('own-1'), own('own-2')]);
+    const client = asSupabaseClient({ from: () => questions });
+
+    const result = await batchDeleteQuestions(client, { ids }, without('question.delete'));
+
+    expect(result.success && result.data).toEqual({ done: [], skipped });
+    expect(questions.update).not.toHaveBeenCalled();
+  });
+
+  it.each(['add', 'remove'] as const)(
+    'changes no topic (%s) without `question.update`',
+    async (operation) => {
+      const links = table(null);
+      const client = asSupabaseClient({
+        from: (name: string) => (name === 'questions' ? table([own('own-1')]) : links),
+      });
+
+      const result = await batchQuestionTopics(
+        client,
+        { ids, operation, topicIds: ['t-1'] },
+        without('question.update'),
+      );
+
+      expect(result.success && result.data).toEqual({ done: [], skipped });
+      expect(addTopicLinks).not.toHaveBeenCalled();
+      expect(links.delete).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe('batchQuestionTopics (#1333)', () => {
   it('adds the topics to the authored items only', async () => {
-    const questions = table([{ id: 'own-1' }]);
+    const questions = table([own('own-1')]);
 
     const result = await batchQuestionTopics(
       asSupabaseClient({ from: () => questions }),
@@ -190,7 +230,7 @@ describe('batchQuestionTopics (#1333)', () => {
   it('reads the links it carries for the authored items and the unreadable topics only', async () => {
     const links = table([{ question_id: 'own-1', topic_id: 't-x' }]);
     const client = asSupabaseClient({
-      from: (name: string) => (name === 'questions' ? table([{ id: 'own-1' }]) : links),
+      from: (name: string) => (name === 'questions' ? table([own('own-1')]) : links),
     });
 
     await batchQuestionTopics(client, { ids, operation: 'add', topicIds: ['t-x'] }, ctx);
@@ -207,7 +247,7 @@ describe('batchQuestionTopics (#1333)', () => {
     vi.mocked(assertTopicsLinkable).mockResolvedValueOnce(failure('NOT_FOUND'));
 
     const result = await batchQuestionTopics(
-      asSupabaseClient({ from: () => table([{ id: 'own-1' }]) }),
+      asSupabaseClient({ from: () => table([own('own-1')]) }),
       { ids, operation: 'add', topicIds: ['t-hidden'] },
       ctx,
     );
@@ -219,7 +259,7 @@ describe('batchQuestionTopics (#1333)', () => {
   it('removes the topics from the authored items only', async () => {
     const links = table(null);
     const client = asSupabaseClient({
-      from: (name: string) => (name === 'questions' ? table([{ id: 'own-1' }]) : links),
+      from: (name: string) => (name === 'questions' ? table([own('own-1')]) : links),
     });
 
     await batchQuestionTopics(client, { ids, operation: 'remove', topicIds: ['t-1'] }, ctx);
