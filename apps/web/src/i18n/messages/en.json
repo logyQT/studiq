@@ -818,6 +818,30 @@
     "refund_failed_title": "The plan change was not applied",
     "refund_failed_description": "We charged the payment but could not change the plan. Contact support to get a refund."
   },
+  "UsageCard": {
+    "title": "Usage",
+    "of_limit": "{used, number} / {limit, number} {noun}",
+    "unlimited": "{used, number} {noun} · Unlimited",
+    "near": "Almost full",
+    "full": "Limit reached",
+    "resets": "resets {date}",
+    "load_failed": "Could not load the usage.",
+    "source": {
+      "seat": "from your seat",
+      "org": "from the organisation plan",
+      "personal": "from your plan"
+    },
+    "noun": {
+      "max_flashcards": "{count, plural, one {flashcard} other {flashcards}}",
+      "max_decks": "{count, plural, one {deck} other {decks}}",
+      "max_questions": "{count, plural, one {question} other {questions}}",
+      "max_question_banks": "{count, plural, one {question bank} other {question banks}}",
+      "max_quiz_attempts_per_day": "{count, plural, one {quiz attempt today} other {quiz attempts today}}",
+      "max_ai_tokens_per_month": "{count, plural, one {AI token this month} other {AI tokens this month}}",
+      "max_students": "{count, plural, one {member} other {members}}",
+      "max_groups": "{count, plural, one {class} other {classes}}"
+    }
+  },
   "BillingPage": {
     "title": "Billing",
     "subtitle": "Manage your subscription and billing information",

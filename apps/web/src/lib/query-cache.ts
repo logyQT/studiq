@@ -14,6 +14,7 @@ import {
   studentAssignmentKeys,
   studentStatsKeys,
   topicKeys,
+  usageKeys,
 } from '@/lib/query-keys';
 
 /**
@@ -46,6 +47,10 @@ export function invalidateAuthority(
   });
   void queryClient.invalidateQueries({
     queryKey: entitlementKeys.all,
+    refetchType: partitionedRefetch,
+  });
+  void queryClient.invalidateQueries({
+    queryKey: usageKeys.all,
     refetchType: partitionedRefetch,
   });
   // Single-entry, org-independent keys: the same entry is overwritten with the

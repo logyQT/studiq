@@ -818,6 +818,30 @@
     "refund_failed_title": "Zmiana planu nie została zastosowana",
     "refund_failed_description": "Płatność została pobrana, ale nie mogliśmy zmienić planu. Skontaktuj się z pomocą, aby otrzymać zwrot."
   },
+  "UsageCard": {
+    "title": "Wykorzystanie",
+    "of_limit": "{used, number} / {limit, number} {noun}",
+    "unlimited": "{used, number} {noun} · Bez limitu",
+    "near": "Prawie pełne",
+    "full": "Limit osiągnięty",
+    "resets": "odnowienie: {date}",
+    "load_failed": "Nie udało się wczytać wykorzystania.",
+    "source": {
+      "seat": "z Twojej licencji",
+      "org": "z planu organizacji",
+      "personal": "z Twojego planu"
+    },
+    "noun": {
+      "max_flashcards": "{count, plural, one {fiszka} few {fiszki} many {fiszek} other {fiszki}}",
+      "max_decks": "{count, plural, one {talia} few {talie} many {talii} other {talii}}",
+      "max_questions": "{count, plural, one {pytanie} few {pytania} many {pytań} other {pytania}}",
+      "max_question_banks": "{count, plural, one {bank pytań} few {banki pytań} many {banków pytań} other {banku pytań}}",
+      "max_quiz_attempts_per_day": "{count, plural, one {podejście do quizu dzisiaj} few {podejścia do quizów dzisiaj} many {podejść do quizów dzisiaj} other {podejścia do quizów dzisiaj}}",
+      "max_ai_tokens_per_month": "{count, plural, one {token AI w tym miesiącu} few {tokeny AI w tym miesiącu} many {tokenów AI w tym miesiącu} other {tokena AI w tym miesiącu}}",
+      "max_students": "{count, plural, one {członek} few {członków} many {członków} other {członka}}",
+      "max_groups": "{count, plural, one {grupa} few {grupy} many {grup} other {grupy}}"
+    }
+  },
   "BillingPage": {
     "title": "Rozliczenia",
     "subtitle": "Zarządzaj subskrypcją i danymi rozliczeniowymi",
