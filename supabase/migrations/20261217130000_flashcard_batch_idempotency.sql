@@ -33,7 +33,7 @@ CREATE OR REPLACE FUNCTION public.bulk_create_flashcards_once(
   p_deck_ids uuid[] DEFAULT '{}',
   p_topic_ids uuid[] DEFAULT '{}'
 )
-RETURNS SETOF public.flashcards
+RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY INVOKER
 SET search_path = ''
@@ -68,19 +68,21 @@ BEGIN
         USING ERRCODE = '23505';
     END IF;
 
-    RETURN QUERY SELECT * FROM public.flashcards f WHERE f.id = ANY(v_ids);
-    RETURN;
+  ELSE
+    SELECT pg_catalog.array_agg(c.id) INTO v_ids
+    FROM public.bulk_create_flashcards(
+      p_cards, v_user_id, p_organization_id, p_visibility, p_deck_ids, p_topic_ids
+    ) AS c;
+
+    UPDATE public.flashcard_batch_keys k SET card_ids = v_ids
+    WHERE k.user_id = v_user_id AND k.key = p_idempotency_key;
   END IF;
 
-  SELECT pg_catalog.array_agg(c.id) INTO v_ids
-  FROM public.bulk_create_flashcards(
-    p_cards, v_user_id, p_organization_id, p_visibility, p_deck_ids, p_topic_ids
-  ) AS c;
-
-  UPDATE public.flashcard_batch_keys k SET card_ids = v_ids
-  WHERE k.user_id = v_user_id AND k.key = p_idempotency_key;
-
-  RETURN QUERY SELECT * FROM public.flashcards f WHERE f.id = ANY(v_ids);
+  RETURN (
+    SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(f) ORDER BY f.id), '[]'::jsonb)
+    FROM public.flashcards f
+    WHERE f.id = ANY(v_ids)
+  );
 END;
 $$;
 

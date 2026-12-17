@@ -87,8 +87,8 @@ export function describeSaveFailure(error: unknown, savedCount: number, deckRead
  */
 function createBatch(keys: Map<string, string>, body: object) {
   const content = JSON.stringify(body);
-  const idempotencyKey = keys.get(content) ?? crypto.randomUUID();
-  keys.set(content, idempotencyKey);
+  if (!keys.has(content)) keys.set(content, crypto.randomUUID());
+  const idempotencyKey = keys.get(content);
   return apiPost<unknown>('/api/v1/flashcards/batch/create', { ...body, idempotencyKey });
 }
 

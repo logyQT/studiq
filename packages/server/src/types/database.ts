@@ -3056,24 +3056,7 @@ export type Database = {
           p_topic_ids?: string[];
           p_visibility?: string;
         };
-        Returns: {
-          back: string;
-          created_at: string | null;
-          created_by: string | null;
-          deck_id: string;
-          front: string;
-          id: string;
-          organization_id: string | null;
-          question_id: string | null;
-          search_vector: unknown;
-          visibility: Database['public']['Enums']['visibility_type'];
-        }[];
-        SetofOptions: {
-          from: '*';
-          to: 'flashcards';
-          isOneToOne: false;
-          isSetofReturn: true;
-        };
+        Returns: Json;
       };
       can_assign_org_role: { Args: { p_actor: string; p_role_id: string }; Returns: boolean };
       change_org_plan: { Args: { p_org_id: string; p_plan: string }; Returns: undefined };

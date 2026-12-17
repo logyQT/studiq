@@ -289,6 +289,24 @@ describe('FlashcardService', () => {
       );
     });
 
+    it('looks the key up among the keys of the caller from the last 24 hours (#1514)', async () => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-17T12:00:00Z') });
+      const lookup = chain(null);
+      mock.from.mockReturnValueOnce(lookup);
+      mock.from.mockReturnValue(chain([], 0));
+      mock.rpc.mockResolvedValue({ data: [], error: null });
+
+      await service.bulkCreate(keyed, ctx);
+      vi.useRealTimers();
+
+      expect(mock.from).toHaveBeenNthCalledWith(1, 'flashcard_batch_keys');
+      expect(lookup.eq.mock.calls).toEqual([
+        ['user_id', 'test-user-id'],
+        ['key', 'key-1'],
+      ]);
+      expect(lookup.gte).toHaveBeenCalledWith('created_at', '2026-12-16T12:00:00.000Z');
+    });
+
     it('answers a key used for another batch with a conflict (#1514)', async () => {
       mock.from.mockReturnValueOnce(chain({ key: 'key-1' }));
       mock.rpc.mockResolvedValue({ data: null, error: { code: '23505', message: 'used' } });
