@@ -353,6 +353,7 @@ describe('ai-byok storage', () => {
     expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'a.b_c:d/e@f+g-h9' })?.model).toBe(
       'a.b_c:d/e@f+g-h9',
     );
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: '9lives' })?.model).toBe('9lives');
     expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'bad model' })).toBeNull();
     expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'bad!model' })).toBeNull();
     expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'bad#model' })).toBeNull();
