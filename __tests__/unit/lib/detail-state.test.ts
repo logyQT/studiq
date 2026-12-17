@@ -9,15 +9,22 @@ import { describe, expect, it } from 'vitest';
 
 describe('detailState', () => {
   it('is loading, not not-found, before the first response', () => {
-    expect(detailState({ isLoading: true, isError: false, error: null, hasData: false })).toBe(
-      'loading',
-    );
+    expect(
+      detailState({
+        isLoading: true,
+        isPending: true,
+        isError: false,
+        error: null,
+        hasData: false,
+      }),
+    ).toBe('loading');
   });
 
   it('is not-found for a 404', () => {
     expect(
       detailState({
         isLoading: false,
+        isPending: false,
         isError: true,
         error: new ApiError('NOT_FOUND', 404),
         hasData: false,
@@ -29,6 +36,7 @@ describe('detailState', () => {
     expect(
       detailState({
         isLoading: false,
+        isPending: false,
         isError: true,
         error: new ApiError('FORBIDDEN', 403),
         hasData: false,
@@ -40,6 +48,7 @@ describe('detailState', () => {
     expect(
       detailState({
         isLoading: false,
+        isPending: false,
         isError: true,
         error: new ApiError('INTERNAL_SERVER', 500),
         hasData: false,
@@ -51,6 +60,7 @@ describe('detailState', () => {
     expect(
       detailState({
         isLoading: false,
+        isPending: false,
         isError: true,
         error: new ApiError('NETWORK_ERROR', 0),
         hasData: false,
@@ -59,15 +69,22 @@ describe('detailState', () => {
   });
 
   it('is ready once the bank arrives', () => {
-    expect(detailState({ isLoading: false, isError: false, error: null, hasData: true })).toBe(
-      'ready',
-    );
+    expect(
+      detailState({
+        isLoading: false,
+        isPending: false,
+        isError: false,
+        error: null,
+        hasData: true,
+      }),
+    ).toBe('ready');
   });
 
   it('keeps the bank on screen when a refetch fails', () => {
     expect(
       detailState({
         isLoading: false,
+        isPending: false,
         isError: true,
         error: new ApiError('INTERNAL_SERVER', 500),
         hasData: true,
@@ -79,6 +96,7 @@ describe('detailState', () => {
   it('is not-found for a 403 when the screen counts it as missing', () => {
     const query = {
       isLoading: false,
+      isPending: false,
       isError: true,
       error: new ApiError('FORBIDDEN', 403),
       hasData: false,
@@ -87,8 +105,27 @@ describe('detailState', () => {
   });
 
   it('is not-found when the request settled with no item and no error', () => {
-    expect(detailState({ isLoading: false, isError: false, error: null, hasData: false })).toBe(
-      'not-found',
-    );
+    expect(
+      detailState({
+        isLoading: false,
+        isPending: false,
+        isError: false,
+        error: null,
+        hasData: false,
+      }),
+    ).toBe('not-found');
+  });
+
+  // #1965: an offline query pauses with status pending, so isLoading and isError are both false.
+  it('stays an error when the query is paused while offline', () => {
+    expect(
+      detailState({
+        isLoading: false,
+        isPending: true,
+        isError: false,
+        error: null,
+        hasData: false,
+      }),
+    ).toBe('error');
   });
 });

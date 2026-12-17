@@ -41,6 +41,7 @@ export function QuizDetailClient() {
   const {
     data: quiz,
     isLoading,
+    isPending,
     isError,
     error,
     refetch,
@@ -78,7 +79,10 @@ export function QuizDetailClient() {
     }
   };
 
-  const state = detailState({ isLoading, isError, error, hasData: quiz !== undefined }, [403, 404]);
+  const state = detailState(
+    { isLoading, isPending, isError, error, hasData: quiz !== undefined },
+    [403, 404],
+  );
 
   if (state === 'loading' || entitlementsPending) {
     return (

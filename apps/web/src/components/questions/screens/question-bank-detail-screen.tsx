@@ -78,6 +78,7 @@ export function QuestionBankDetailScreen({
   const {
     data: bank,
     isLoading: bankLoading,
+    isPending: bankPending,
     isError: bankError,
     error: bankErrorCause,
     refetch: refetchBank,
@@ -88,6 +89,7 @@ export function QuestionBankDetailScreen({
   });
   const bankState = detailState({
     isLoading: bankLoading,
+    isPending: bankPending,
     isError: bankError,
     error: bankErrorCause,
     hasData: bank !== undefined,
