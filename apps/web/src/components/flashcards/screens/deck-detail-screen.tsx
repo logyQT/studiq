@@ -37,7 +37,7 @@ import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useMarkSharedDeck } from '@/hooks/use-class-steps';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
-import { useEntitlement } from '@/hooks/use-entitlement';
+import { useAiAccess } from '@/hooks/use-ai-access';
 import { useOrgs } from '@/hooks/use-orgs';
 import { useResetDeckProgress } from '@/hooks/use-reset-deck-progress';
 import { usePermission } from '@/hooks/use-permission';
@@ -110,7 +110,7 @@ export function DeckDetailScreen({
   const queryClient = useQueryClient();
   const permission = usePermission();
   const tErr = useTranslations('Errors');
-  const entitlement = useEntitlement();
+  const hasAiAccess = useAiAccess();
   const { activeOrg, isPending: orgsPending } = useOrgs();
   const deckDetailKey = flashcardKeys.decks.detail(deckId, activeOrg?.id ?? null);
   const { user } = useAuth();
@@ -669,7 +669,7 @@ export function DeckDetailScreen({
                   </ActionMenuItem>
                 )}
                 {deckAgentAction({
-                  canGenerate: entitlement('ai.chat'),
+                  canGenerate: hasAiAccess,
                   canUpdateDeck,
                   canCreateCard: permission('flashcard.create', { createdBy: user?.id }),
                   isPhone,

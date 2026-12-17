@@ -28,4 +28,9 @@ export const conversationStorage = new AsyncLocalStorage<{
   requestContext: RequestContext;
   /** Present inside the chat route. Tools read it; nothing else does. */
   budget?: RequestBudget;
+  /**
+   * A caller-supplied provider key for this request only (staging BYOK). It is
+   * never persisted and never logged; `resolveChatModel()` reads it here.
+   */
+  byok?: { apiKey: string };
 }>();
