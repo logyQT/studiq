@@ -1,4 +1,4 @@
-import type { SessionContext } from '@studiq/authz';
+import { AccountType, type SessionContext } from '@studiq/authz';
 import { toNextResponse } from '@studiq/server/lib/http-utils';
 import { TRACE_ID_HEADER, withSession } from '@studiq/server/lib/with-auth';
 import { NextRequest } from 'next/server';
@@ -20,8 +20,8 @@ describe('withSession — a user, no claim (ADR-0016 §4.2)', () => {
   });
 
   it('returns 401 and still sets x-trace-id when unauthenticated', async () => {
-    mock.auth.getUser.mockResolvedValue({ data: { user: null } });
-    const handler = vi.fn();
+    mock.auth.getClaims.mockResolvedValue({ data: null, error: { message: 'no session' } });
+    const handler = vi.fn(() => Promise.resolve(toNextResponse(OK)));
 
     const res = await withSession(request(), handler);
 
@@ -30,9 +30,23 @@ describe('withSession — a user, no claim (ADR-0016 §4.2)', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
+  it('returns 401 when the claims carry no subject', async () => {
+    mock.auth.getClaims.mockResolvedValue({
+      data: { claims: { app_metadata: {} } },
+      error: null,
+    });
+    const handler = vi.fn(() => Promise.resolve(toNextResponse(OK)));
+
+    const res = await withSession(request(), handler);
+
+    expect(res.status).toBe(401);
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it('passes a user whose session carries no account_type claim', async () => {
-    mock.auth.getUser.mockResolvedValue({
-      data: { user: { id: 'u1', app_metadata: {} } },
+    mock.auth.getClaims.mockResolvedValue({
+      data: { claims: { sub: 'u1', app_metadata: {} } },
+      error: null,
     });
 
     let ctx: SessionContext | undefined;
@@ -46,9 +60,27 @@ describe('withSession — a user, no claim (ADR-0016 §4.2)', () => {
     expect(ctx).not.toHaveProperty('accountType');
   });
 
-  it('resolves no org, group or permission scope — it reads the user only', async () => {
-    mock.auth.getUser.mockResolvedValue({
-      data: { user: { id: 'u1', app_metadata: {} } },
+  it('ignores an account_type claim', async () => {
+    mock.auth.getClaims.mockResolvedValue({
+      data: { claims: { sub: 'u1', app_metadata: { account_type: AccountType.EDUCATOR } } },
+      error: null,
+    });
+
+    let ctx: SessionContext | undefined;
+    const res = await withSession(request(), (session) => {
+      ctx = session;
+      return Promise.resolve(toNextResponse(OK));
+    });
+
+    expect(res.status).toBe(200);
+    expect(ctx?.userId).toBe('u1');
+    expect(ctx).not.toHaveProperty('accountType');
+  });
+
+  it('resolves no org, group or permission scope — it reads the claims only', async () => {
+    mock.auth.getClaims.mockResolvedValue({
+      data: { claims: { sub: 'u1', app_metadata: {} } },
+      error: null,
     });
 
     await withSession(request(), () => Promise.resolve(toNextResponse(OK)));
@@ -58,8 +90,9 @@ describe('withSession — a user, no claim (ADR-0016 §4.2)', () => {
   });
 
   it('exposes the same trace id on the context and the response', async () => {
-    mock.auth.getUser.mockResolvedValue({
-      data: { user: { id: 'u1', app_metadata: {} } },
+    mock.auth.getClaims.mockResolvedValue({
+      data: { claims: { sub: 'u1', app_metadata: {} } },
+      error: null,
     });
 
     let seenTraceId: string | undefined;
