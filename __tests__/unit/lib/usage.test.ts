@@ -20,5 +20,7 @@ describe('usageKeys (#1331)', () => {
   it('keeps the counts of each organisation apart, and of no organisation', () => {
     expect(usageKeys.org('org-1')).toEqual(['me', 'usage', 'org-1']);
     expect(usageKeys.org(undefined)).toEqual(['me', 'usage', 'personal']);
+    // Only an absent id means the personal scope.
+    expect(usageKeys.org('')).toEqual(['me', 'usage', '']);
   });
 });
