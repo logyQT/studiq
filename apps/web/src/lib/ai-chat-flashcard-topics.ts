@@ -81,7 +81,16 @@ export function describeSaveFailure(error: unknown, savedCount: number, deckRead
     : ({ messageKey: 'flashcard_save_failed', keepDeck: false } as const);
 }
 
-const createBatch = (body: object) => apiPost<unknown>('/api/v1/flashcards/batch/create', body);
+/**
+ * Sends one batch. A batch with the same content gets the same idempotency key, so
+ * sending it again after a lost answer writes no second copy.
+ */
+function createBatch(keys: Map<string, string>, body: object) {
+  const content = JSON.stringify(body);
+  const idempotencyKey = keys.get(content) ?? crypto.randomUUID();
+  keys.set(content, idempotencyKey);
+  return apiPost<unknown>('/api/v1/flashcards/batch/create', { ...body, idempotencyKey });
+}
 
 interface SaveCardsOptions {
   deckId: string;
@@ -89,6 +98,8 @@ interface SaveCardsOptions {
   /** Cards the visitor removed, plus any an earlier attempt already saved. */
   skipped: ReadonlySet<number>;
   keepTopics: boolean;
+  /** Keys of the batches sent so far. The caller keeps it between attempts. */
+  batchKeys: Map<string, string>;
   /** Reports each batch as it lands, so a retry after a later failure can skip it. */
   onSaved: (indices: number[]) => void;
 }
@@ -110,6 +121,7 @@ export async function saveCards({
   cards,
   skipped,
   keepTopics,
+  batchKeys,
   onSaved,
 }: SaveCardsOptions): Promise<SaveCardsResult> {
   const untagged = cards.map(({ front, back }) => ({ front, back }));
@@ -138,15 +150,15 @@ export async function saveCards({
 
     const batch = { deckId, cards: group.indices.map((index) => untagged[index]) };
     if (topicId === null) {
-      await createBatch(batch);
+      await createBatch(batchKeys, batch);
     } else {
       try {
-        await createBatch({ ...batch, topicIds: [topicId] });
+        await createBatch(batchKeys, { ...batch, topicIds: [topicId] });
         topicCount += 1;
       } catch (error) {
         if (!isRefused(error)) throw error;
         // The cards and their topic are written in one transaction, so a refusal left neither.
-        await createBatch(batch);
+        await createBatch(batchKeys, batch);
         topicsFailed = true;
       }
     }

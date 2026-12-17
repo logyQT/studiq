@@ -652,6 +652,31 @@ export type Database = {
           },
         ];
       };
+      flashcard_batch_keys: {
+        Row: {
+          card_ids: string[];
+          created_at: string;
+          key: string;
+          request_hash: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          card_ids?: string[];
+          created_at?: string;
+          key: string;
+          request_hash: string;
+          user_id: string;
+        };
+        Update: {
+          card_ids?: string[];
+          created_at?: string;
+          key?: string;
+          request_hash?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
       flashcard_decks: {
         Row: {
           created_at: string | null;
@@ -3001,6 +3026,34 @@ export type Database = {
           p_organization_id?: string;
           p_topic_ids?: string[];
           p_user_id: string;
+          p_visibility?: string;
+        };
+        Returns: {
+          back: string;
+          created_at: string | null;
+          created_by: string | null;
+          deck_id: string;
+          front: string;
+          id: string;
+          organization_id: string | null;
+          question_id: string | null;
+          search_vector: unknown;
+          visibility: Database['public']['Enums']['visibility_type'];
+        }[];
+        SetofOptions: {
+          from: '*';
+          to: 'flashcards';
+          isOneToOne: false;
+          isSetofReturn: true;
+        };
+      };
+      bulk_create_flashcards_once: {
+        Args: {
+          p_cards: Json;
+          p_deck_ids?: string[];
+          p_idempotency_key: string;
+          p_organization_id?: string;
+          p_topic_ids?: string[];
           p_visibility?: string;
         };
         Returns: {

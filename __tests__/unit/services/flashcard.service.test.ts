@@ -3,6 +3,7 @@ import { check } from '@studiq/server/lib/authz';
 import { AppError } from '@studiq/server/lib/errors';
 import type { ServiceResult } from '@studiq/server/lib/service-result';
 import { FlashcardService } from '@studiq/server/services/flashcard.service';
+import { limitsResolver } from '@studiq/server/services/limits';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 import { linkTable } from '#test/helpers/topic-link-table';
@@ -39,6 +40,7 @@ interface FakeQueryBuilder<T> {
   select: Mock;
   eq: Mock;
   is: Mock;
+  gte: Mock;
   in: Mock;
   or: Mock;
   order: Mock;
@@ -62,6 +64,7 @@ function chain(result: unknown, count?: number): FakeQueryBuilder<ChainResult> {
     select: vi.fn(),
     eq: vi.fn(),
     is: vi.fn(),
+    gte: vi.fn(),
     in: vi.fn(),
     or: vi.fn(),
     order: vi.fn(),
@@ -78,6 +81,7 @@ function chain(result: unknown, count?: number): FakeQueryBuilder<ChainResult> {
   for (const method of [
     c.select,
     c.eq,
+    c.gte,
     c.is,
     c.in,
     c.or,
@@ -264,6 +268,34 @@ describe('FlashcardService', () => {
         'bulk_create_flashcards',
         expect.objectContaining({ p_topic_ids: ['t-1'] }),
       );
+    });
+
+    const keyed = { idempotencyKey: 'key-1', cards: [{ front: 'Q', back: 'A' }] };
+
+    it.each([
+      ['a new key', null, 1],
+      ['a key that was used', { key: 'key-1' }, 0],
+    ])('checks the capacity for %s as a write needs it (#1514)', async (_label, used, checks) => {
+      mock.from.mockReturnValueOnce(chain(used));
+      mock.from.mockReturnValue(chain([], 0));
+      mock.rpc.mockResolvedValue({ data: [], error: null });
+
+      await service.bulkCreate(keyed, ctx);
+
+      expect(limitsResolver.checkLimit).toHaveBeenCalledTimes(checks);
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'bulk_create_flashcards_once',
+        expect.objectContaining({ p_idempotency_key: 'key-1' }),
+      );
+    });
+
+    it('answers a key used for another batch with a conflict (#1514)', async () => {
+      mock.from.mockReturnValueOnce(chain({ key: 'key-1' }));
+      mock.rpc.mockResolvedValue({ data: null, error: { code: '23505', message: 'used' } });
+
+      const result = await service.bulkCreate(keyed, ctx);
+
+      expect(result).toEqual({ success: false, error: 'CONFLICT' });
     });
   });
 
