@@ -10,6 +10,7 @@ describe('search_decks RPC', () => {
   let reader!: BeforeResult;
   let own!: string;
   let shared!: string;
+  let other!: BeforeResult;
 
   beforeAll(async () => {
     owner = await before({ role: 'educator', org: true });
@@ -51,7 +52,17 @@ describe('search_decks RPC', () => {
     expect(link.error).toBeNull();
   });
 
+  it('finds no shared deck of a group the caller is not in, or of another organisation', async () => {
+    other = await before({ role: 'educator', org: true });
+    const otherOrg = { p_user_id: reader.user.id, p_organization_id: other.orgId ?? '' };
+    expect(await found(otherOrg)).toEqual([]);
+    expect(await found({ p_user_id: other.user.id, p_organization_id: owner.orgId ?? '' })).toEqual(
+      [],
+    );
+  });
+
   afterAll(async () => {
+    await cleanupOrganizationDeep(other.orgId ?? '');
     await cleanupFlashcardDecks(reader.user.id);
     await cleanupFlashcardDecks(owner.user.id);
     await cleanupOrganizationDeep(owner.orgId ?? '');

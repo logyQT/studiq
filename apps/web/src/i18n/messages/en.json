@@ -1520,6 +1520,7 @@
   },
   "Search": {
     "decks": "Decks",
+    "topics": "Topics",
     "cards": "{count, plural, one {# card} other {# cards}}",
     "shared": "shared with groups",
     "personal": "personal"

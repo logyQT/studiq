@@ -3404,6 +3404,20 @@ export type Database = {
           rank: number;
         }[];
       };
+      search_topics: {
+        Args: {
+          p_organization_id?: string;
+          p_user_id?: string;
+          result_limit?: number;
+          search_query: string;
+        };
+        Returns: {
+          card_count: number;
+          id: string;
+          name: string;
+          rank: number;
+        }[];
+      };
       seed_system_role_permissions: { Args: { p_org_id: string }; Returns: undefined };
       set_account_type_for_user: { Args: { p_type: string; p_user_id: string }; Returns: string };
       set_account_type_self: { Args: { p_mode: string; p_type: string }; Returns: string };
