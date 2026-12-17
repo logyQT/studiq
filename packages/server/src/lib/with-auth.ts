@@ -155,6 +155,9 @@ export async function withAuth(
       groupIds,
       groupRoles,
       permissionScopes,
+      // `app_metadata` is server-owned; `user_metadata` is user-writable and
+      // must never turn a feature on (ADR: staging BYOK).
+      byokEnabled: claims?.app_metadata?.ai_byok === true,
     };
 
     span.setAttributes({
