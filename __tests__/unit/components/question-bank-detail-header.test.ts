@@ -62,6 +62,9 @@ vi.mock('@/hooks/use-orgs', () => ({
   useOrgs: () => ({ activeOrg: { id: 'org-1' }, isPending: false }),
 }));
 vi.mock('@/hooks/use-breadcrumbs', () => ({ useBreadcrumbLabel: () => {} }));
+vi.mock('@/components/providers/AuthProvider', () => ({
+  useAuth: () => ({ user: { id: 'owner' } }),
+}));
 vi.mock('@/hooks/use-permission', () => ({ usePermission: () => () => state.allow }));
 vi.mock('@/components/questions/shared/question-table', () => ({ QuestionTable: () => null }));
 
