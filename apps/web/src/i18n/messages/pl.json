@@ -1613,6 +1613,8 @@
     "add_members_search": "Szukaj po nazwie lub e-mailu",
     "add_selected": "{count, plural, one {Dodaj # osobę} few {Dodaj # osoby} many {Dodaj # osób} other {Dodaj # osoby}}",
     "add_members_none": "Wszyscy w Twojej organizacji są już w tej grupie.",
+    "self_label": "(ty)",
+    "self_locked": "Nie możesz zmienić swojej roli ani usunąć siebie.",
     "marked_for_removal": "Zostanie usunięty",
     "undo": "Cofnij",
     "members_empty_title": "Brak członków",

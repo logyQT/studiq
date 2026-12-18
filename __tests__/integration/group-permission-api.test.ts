@@ -601,6 +601,20 @@ describe('group routes authorize on group permissions', () => {
     );
   });
 
+  const rosterB = () =>
+    service.from('group_members').select('user_id, role').eq('group_id', groupBId).order('user_id');
+
+  it('refuses a save that demotes or removes the caller, and changes nothing (#1773)', async () => {
+    const before = await rosterB();
+
+    for (const members of [[{ userId: rosterOnlyTeacher.id, role: 'member' as const }], []]) {
+      const refused = await call(rosterOnlySession, orgId, setRoster(groupBId, members));
+      expect(refused.status).toBe(403);
+    }
+
+    expect((await rosterB()).data).toEqual(before.data);
+  });
+
   it('refuses a roster save without group.member.manage and leaves the rows untouched', async () => {
     const before = await service
       .from('group_members')
@@ -662,7 +676,11 @@ describe('group routes authorize on group permissions', () => {
     const read = await call(rosterOnlySession, orgId, getGroupMembers(groupBId));
     expect(read.status, 'the members dialog opens with this call').toBe(200);
 
-    const write = await call(rosterOnlySession, orgId, setGroupMembers(groupBId));
+    const write = await call(
+      rosterOnlySession,
+      orgId,
+      setRoster(groupBId, [{ userId: rosterOnlyTeacher.id, role: 'teacher' }]),
+    );
     expect(write.status, 'and saves with this one').toBe(200);
 
     const elsewhere = await call(rosterOnlySession, orgId, setGroupMembers(groupAId));
@@ -798,7 +816,7 @@ describe('group routes authorize on group permissions', () => {
       if (error) throw new Error(error.message);
       return data;
     };
-    const before = await roster();
+    const before = await rosterB();
     const anon = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,

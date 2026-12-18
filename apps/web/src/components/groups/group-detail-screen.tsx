@@ -11,6 +11,7 @@ import { GroupDetailHeader } from '@/components/groups/group-detail-header';
 import { GroupMembersSection } from '@/components/groups/group-members-section';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { ErrorState } from '@/components/shared/empty-state';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { useOrgs } from '@/hooks/use-orgs';
@@ -42,6 +43,7 @@ interface OrgMemberRow {
 
 export function GroupDetailScreen({ area }: { area: GroupArea }) {
   const t = useTranslations('ManageGroupsPage');
+  const { user } = useAuth();
   const { groupId } = useParams<{ groupId: string }>();
   const { activeOrg, isPending: orgsPending } = useOrgs();
   const activeOrgId = activeOrg?.id;
@@ -182,6 +184,7 @@ export function GroupDetailScreen({ area }: { area: GroupArea }) {
         hasPeople={hasPeople}
         addable={addableQuery.data ?? []}
         canWrite={access.canWriteRoster}
+        selfId={user?.id}
         loading={membersQuery.isPending && !membersQuery.isError}
         error={membersQuery.isError}
         addableLoading={addableQuery.isPending}
