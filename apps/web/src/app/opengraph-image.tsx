@@ -31,16 +31,18 @@ export default function OpengraphImage() {
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
-        background: 'linear-gradient(135deg, #4338CA 0%, #4F46E5 50%, #2563EB 100%)',
-        color: '#ffffff',
+        // DESIGN.md §Palette. Literal hex: the image renderer reads no CSS variables.
+        background: '#FAF5EB', // paper
+        color: '#0C101A', // ink
       }}
     >
-      <div style={{ fontSize: 96, fontWeight: 700, letterSpacing: -2 }}>StudiQ</div>
+      <div style={{ fontSize: 96, fontWeight: 700, letterSpacing: -2, color: '#1244CB' }}>
+        StudiQ
+      </div>
       <div
         style={{
           fontSize: 32,
           marginTop: 16,
-          opacity: 0.9,
           textAlign: 'center',
           padding: '0 80px',
         }}
