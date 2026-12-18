@@ -3,11 +3,12 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
- * `/app/join` is replaced by `/setup?intent=join` (ADR-0016 §4.9). The old page
- * stays until slice 8, so this guard pins the one thing that must not drift:
- * no navigation target points at the old route. A plain text search would read
- * the route out of a comment, so comments are removed first and only a quoted
- * literal counts.
+ * The four first-run routes `/app/join`, `/setup/org`, `/setup/join` and
+ * `/setup/classroom` are deleted (ADR-0016 §4.9). Every internal link and
+ * navigation target now goes to `/setup`; this guard fails on any quoted
+ * literal naming a removed route in app or package source. Comments are
+ * stripped first, so an explanation may still name history; only source code
+ * counts, and no old page file is exempt.
  */
 
 const ROOT = process.cwd();
@@ -20,10 +21,14 @@ const SOURCE_ROOTS = [
 ];
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx']);
 
-/** The old route's own page is the one file allowed to keep the literal. */
-const ALLOWED = 'apps/web/src/app/(frontend)/app/join/page.tsx';
+const REMOVED_ROUTE_TARGETS = [
+  '/app/join',
+  '/setup/org',
+  '/setup/join',
+  '/setup/classroom',
+] as const;
 
-const OLD_TARGET = /(['"`])\/app\/join(?=[/?#`'"\s])/;
+const OLD_TARGET = /(['"`])\/(?:app\/join|setup\/(?:org|join|classroom))(?=[/?#`'"\s])/;
 
 function stripComments(source: string): string {
   let stripped = '';
@@ -97,25 +102,39 @@ function sourceFiles(): string[] {
   );
 }
 
-function oldTargetViolations(): string[] {
-  return sourceFiles()
-    .filter((file) => file !== ALLOWED)
-    .filter((file) => {
-      const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
-      return OLD_TARGET.test(stripComments(source));
-    });
+function oldTargetViolations(): Array<{ file: string; match: string }> {
+  const violations: Array<{ file: string; match: string }> = [];
+  for (const file of sourceFiles()) {
+    const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    const match = stripComments(source).match(OLD_TARGET);
+    if (match) violations.push({ file, match: match[0] });
+  }
+  return violations;
 }
 
 describe('removed route targets', () => {
   it('scans every app and package source file', () => {
     const files = sourceFiles();
 
-    expect(files).toContain(ALLOWED);
     expect(files).toContain('apps/web/src/components/layout/org-switcher.tsx');
     expect(files).toContain('apps/web/src/lib/breadcrumbs.ts');
+    expect(files).toContain('packages/server/src/config/routes.config.ts');
   });
 
-  it('has no navigation target on the removed /app/join route', () => {
+  it('has no quoted literal or navigation target on a removed route', () => {
     expect(oldTargetViolations()).toEqual([]);
   });
+
+  it.each(REMOVED_ROUTE_TARGETS)(
+    'catches a quoted literal or navigation target for %s',
+    (route) => {
+      for (const source of [
+        `const target = '${route}';`,
+        `const target = "${route}?intent=join";`,
+        `const target = \`${route}/\`;`,
+      ]) {
+        expect(stripComments(source).match(OLD_TARGET)?.[0], source).toBeTruthy();
+      }
+    },
+  );
 });

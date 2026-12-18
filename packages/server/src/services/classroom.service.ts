@@ -8,14 +8,15 @@ import {
 } from '@studiq/server/services/organization.service';
 
 /**
- * The `/setup/classroom` creation path (ADR-0016 §0, §4.6).
+ * The class-creation service used by the organization creation API
+ * (ADR-0016 §0, §4.6).
  *
  * It used to create the organization and the org Admin only, so a "classroom"
  * had no default group and no `teacher` membership, while `/api/v1/organization`
- * produced a space with both. One creation path now serves the old route and
- * the first-run shell: `OrganizationService.createAndJoinForUser` inserts the
+ * produced a space with both. One creation path now serves the API and the
+ * first-run shell: `OrganizationService.createAndJoinForUser` inserts the
  * default group and the creator as its teacher. The type field is preserved
- * because the old route reads the returned org id.
+ * because the API caller reads the returned org id.
  */
 export class ClassroomService {
   constructor(

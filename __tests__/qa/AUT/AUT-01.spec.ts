@@ -17,9 +17,8 @@ import { skipBrandedAuthTemplateTest } from '#test/helpers/stack-mode';
  * The tenant's deterministic `key` (the same `tenantKey`/`shortHash` scheme as
  * the e2e fixtures) yields `qa+<shortHash>@test.local`, and `--fresh` guarantees
  * the address was never registered, so each independent run owns a new account
- * while staying reproducible. The tenant itself is `bare`/`student`: no
- * organization, no group — the same shape the fresh account gets, which is why
- * `/app` (not `/setup`) is the correct landing page.
+ * while staying reproducible. Sign-up writes no persona (ADR-0016 §4.5), so the
+ * activated account is untyped and `/setup` is the only first-run route.
  *
  * Polish copy is asserted because the case quotes the Polish UI; the context
  * pins `NEXT_LOCALE=pl` so a locale cookie from another case cannot change the
@@ -37,19 +36,20 @@ const UI = {
   registerTitle: 'Utwórz konto',
   nameLabel: 'Imię i Nazwisko',
   emailLabel: 'Adres e-mail',
-  accountLabel: 'Jestem',
   passwordLabel: 'Hasło',
-  studentOption: 'Uczniem',
   registerButton: 'Zarejestruj się',
   successTitle: 'Konto zostało utworzone',
   activationSent: 'Link aktywacyjny został wysłany. Sprawdź swoją skrzynkę e-mail.',
   backToLogin: 'Przejdź do logowania',
+  typeTitle: 'Wybierz, jak korzystasz ze StudiQ.',
   loginTitle: 'Witaj ponownie',
   loginButton: 'Zaloguj się',
 } as const;
 
 test.describe('AUT-01 — student registration', () => {
-  test('registers, activates from the e-mail and logs in to /app', async ({ page }) => {
+  test('registers, activates from the e-mail and reaches the untyped /setup type step', async ({
+    page,
+  }) => {
     skipBrandedAuthTemplateTest();
     test.setTimeout(180_000);
 
@@ -88,10 +88,8 @@ test.describe('AUT-01 — student registration', () => {
     await expect(nameInput).toHaveValue(NAME);
     await expect(emailInput).toHaveValue(email);
 
-    // --- Step 3: „Jestem” → „Uczniem”, submit ----------------------------
-    await expect(page.getByText(UI.accountLabel, { exact: true })).toBeVisible();
-    await page.getByRole('combobox').click();
-    await page.getByRole('option', { name: UI.studentOption }).click();
+    // --- Step 3: submit (sign-up names no persona, ADR-0016 §4.5) -------
+    await expect(page.getByRole('combobox')).toHaveCount(0);
 
     const registerResponse = page.waitForResponse(
       (response) =>
@@ -131,22 +129,31 @@ test.describe('AUT-01 — student registration', () => {
     );
 
     // Expected result 3: the link proves the address and establishes a session
-    // without an error — the case allows /login, the confirmed behaviour is the
-    // direct student panel.
-    await expect(page).toHaveURL(/\/app(\/|$)/, { timeout: 20_000 });
+    // without an error. The account is untyped after sign-up, so `/setup` is
+    // the only landing page.
+    await expect(page).toHaveURL(/\/setup$/, { timeout: 20_000 });
     await expect(page).not.toHaveURL(/[?&]error=/);
 
     const meResponse = await page.request.get('/api/v1/auth/me');
     expect(meResponse.ok(), 'GET /api/v1/auth/me after activation').toBe(true);
-    const me = await json<{ data?: { user?: { email?: string } | null } }>(meResponse);
+    const me = await json<{ data?: { user?: { email?: string | null } | null } }>(meResponse);
     expect(me.data?.user?.email, 'the activated session belongs to the registered address').toBe(
       email,
     );
 
-    // A standalone student: no organization, so nothing pushes the panel to /setup.
+    // Untyped is a gated state: the data API stays fail-closed ...
     const orgsResponse = await page.request.get('/api/v1/me/orgs');
-    expect(orgsResponse.ok(), 'GET /api/v1/me/orgs').toBe(true);
-    expect((await json<{ data?: { orgs?: unknown[] } }>(orgsResponse)).data?.orgs).toEqual([]);
+    expect(orgsResponse.status(), 'GET /api/v1/me/orgs for an untyped account').toBe(401);
+    const setupState = await json<{ data?: { accountType: string | null } }>(
+      await page.request.get('/api/v1/setup/state'),
+    );
+    expect(setupState.data?.accountType, 'no persona at sign-up').toBeNull();
+
+    // ... and the first-run screen asks for it.
+    await page.goto('/setup');
+    await expect(page.getByRole('heading', { level: 1, name: UI.typeTitle })).toBeVisible({
+      timeout: 20_000,
+    });
 
     // --- Step 5: log in again with the step-2 credentials ----------------
     const logout = await page.request.post('/api/v1/auth/logout');
@@ -156,11 +163,20 @@ test.describe('AUT-01 — student registration', () => {
     await expect(page.getByText(UI.loginTitle, { exact: true })).toBeVisible();
     await page.getByLabel(UI.emailLabel, { exact: true }).fill(email);
     await page.getByLabel(UI.passwordLabel, { exact: true }).fill(PASSWORD);
+    const loginResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        new URL(response.url()).pathname === '/api/v1/auth/login',
+    );
     await page.getByRole('button', { name: UI.loginButton, exact: true }).click();
+    expect((await loginResponse).status(), 'POST /api/v1/auth/login').toBe(200);
 
-    // Expected result 4: the student panel, not an error or the /setup gate.
-    await expect(page).toHaveURL(/\/app$/, { timeout: 20_000 });
-    await expect(page.getByRole('heading', { level: 1 })).toContainText('Cześć');
+    // Expected result 4: the credentials work again and the account is still
+    // untyped, so `/setup` remains the first-run destination.
+    await expect(page).toHaveURL(/\/setup$/, { timeout: 20_000 });
+    await expect(page.getByRole('heading', { level: 1, name: UI.typeTitle })).toBeVisible({
+      timeout: 20_000,
+    });
     await expect(page.getByText(/ERROR_/)).toHaveCount(0);
   });
 });

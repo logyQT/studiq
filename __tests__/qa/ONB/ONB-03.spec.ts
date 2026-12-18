@@ -21,7 +21,7 @@ import { expect, loadTenant, loginAs, test } from '#test/qa/fixtures/tenant';
  *   the org `admin` (and therefore may mint a `teacher` invitation);
  * - `solo` declares the one account that belongs to **no** organization — the
  *   educator who joins (and the one who walks the bad-code path);
- * - the default group `G1` comes with the org, so `/setup/join` previews a real
+ * - the default group `G1` comes with the org, so the `/setup` join step previews a real
  *   organization.
  *
  * The spec never seeds accounts, orgs, roles or groups. What stays in the test is
