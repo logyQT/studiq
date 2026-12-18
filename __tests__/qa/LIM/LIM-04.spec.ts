@@ -34,10 +34,10 @@ import { loadTenant, loginAs, tenantUser, test, type QaTenant } from '#test/qa/f
  *    org still holds exactly three groups.
  * 2. With four members (`max_students = 5`), the manager sends two invitations
  *    (member role, displayed as „Student”). The first invitee accepts through
- *    `/app/join` (`POST /organization/invites/accept` → 200) and the org is at
+ *    the `/setup` join step (`POST /setup/finalize` → 200) and the org is at
  *    5 of 5 — the counter includes the admin and both teachers. The second
  *    invitee is refused with 429 `USAGE_LIMIT_EXCEEDED` and the inline
- *    „Ta organizacja osiągnęła limit członków…” message; the code is not
+ *    „Ta przestrzeń osiągnęła limit członków…” message; the code is not
  *    consumed and the invitee is not added to `org_members`.
  *
  * Re-run safety: CI seeds one tenant per spec and retries against it, so the
@@ -203,15 +203,13 @@ function inviteCodeFor(rows: string[], email: string): string {
   return code;
 }
 
-/** Accept an invitation through `/app/join` and return the accept response. */
+/** Accept an invitation through the `/setup` join step and return the finalize response. */
 async function acceptInvite(page: Page, token: string) {
-  await page.goto('/app/join');
-  await expect(page).toHaveURL(/\/app\/join$/);
-  await page.locator('#token').fill(token);
+  await page.goto(`/setup?intent=join&token=${encodeURIComponent(token)}`);
+  await expect(page.locator('#setup-invite-code')).toHaveValue(token);
   const response = page.waitForResponse(
     (res) =>
-      res.url().includes('/api/v1/organization/invites/accept') &&
-      res.request().method() === 'POST',
+      new URL(res.url()).pathname === '/api/v1/setup/finalize' && res.request().method() === 'POST',
   );
   await page.getByRole('button', { name: COPY.joinButton, exact: true }).click();
   return response;
@@ -361,11 +359,14 @@ test.describe('LIM-04 — Launch organization limits: 3 groups, 5 members', () =
     await loginAs(page, tenant, 'invitee1', { locale: 'pl', activeOrgId: null });
     const accept1 = await acceptInvite(page, token1);
     expect(accept1.status(), 'the first acceptance must succeed').toBe(200);
-    const accept1Body = await json<ApiEnvelope<{ id: string }>>(accept1);
+    const accept1Body =
+      await json<ApiEnvelope<{ organizationId: string | null; destination: string }>>(accept1);
     expect(accept1Body.success, JSON.stringify(accept1Body)).toBe(true);
-    expect(accept1Body.data.id).toBe(org.id);
+    expect(accept1Body.data.organizationId).toBe(org.id);
+    expect(accept1Body.data.destination).toBe('/app');
 
-    await expect(page.locator('#token')).toHaveValue('');
+    await expect(page).toHaveURL(/\/setup$/);
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Gotowe. Miłej pracy.');
     const orgs1 = await getJson<{ orgs: MyOrg[] }>(page, '/api/v1/me/orgs');
     expect(orgs1.data.orgs, 'the first invitee is now a member of the tenant org').toHaveLength(1);
     const [joinedOrg] = orgs1.data.orgs;
@@ -385,12 +386,11 @@ test.describe('LIM-04 — Launch organization limits: 3 groups, 5 members', () =
     expect(accept2Body.success).toBe(false);
     expect(accept2Body.error).toBe('USAGE_LIMIT_EXCEEDED');
 
-    // The refusal is explained next to the field and the code is not consumed.
-    const limitMessage = page.locator('#token-error');
+    // The refusal is explained in the form's alert and the code is not consumed.
+    const limitMessage = page.getByRole('alert').filter({ hasText: COPY.memberLimit });
     await expect(limitMessage).toBeVisible();
-    await expect(limitMessage).toHaveText(COPY.memberLimit);
-    await expect(page.locator('#token')).toHaveValue(token2);
-    await expect(page.locator('#token')).toHaveAttribute('aria-invalid', 'true');
+    await expect(limitMessage).toContainText(COPY.memberLimit);
+    await expect(page.locator('#setup-invite-code')).toHaveValue(token2);
     const orgs2After = await getJson<{ orgs: unknown[] }>(page, '/api/v1/me/orgs');
     expect(
       orgs2After.data.orgs,

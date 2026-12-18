@@ -114,7 +114,7 @@ async function changeRole(
  * Re-add a member the previous run removed (acceptance point 4). The product has
  * no "add member" endpoint — membership starts with an invitation, so the manager
  * invites the seeded account's address and that account accepts, exactly like
- * `/manage/invites` → `/app/join`.
+ * `/manage/invites` → `/setup?intent=join`.
  */
 async function rejoinAsStudent(
   page: Page,

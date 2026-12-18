@@ -66,7 +66,12 @@ function firstDefined<T>(value: T | undefined, fallback: T): T {
 }
 
 function defaultAccountTypeForRole(roleName: string): AccountType | null {
-  return firstDefined(ACCOUNT_TYPE_BY_ROLE_NAME[roleName], null);
+  return firstDefined(
+    Object.hasOwn(ACCOUNT_TYPE_BY_ROLE_NAME, roleName)
+      ? ACCOUNT_TYPE_BY_ROLE_NAME[roleName]
+      : undefined,
+    null,
+  );
 }
 
 /**

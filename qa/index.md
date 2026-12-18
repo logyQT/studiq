@@ -37,9 +37,9 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | ONB-01      | P2 ważny       | Nauczyciel bez organizacji → /setup                                  | —           | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-02      | P1 krytyczny   | Utworzenie klasy (bez zaproszeń)                                     | ONB-01      | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-03      | P2 ważny       | Dołączenie nauczyciela do istniejącej organizacji kodem              | —           | ONB – Onboarding, organizacje i zaproszenia       |
-| ONB-04      | P2 ważny       | Manager bez organizacji → /setup/org                                 | —           | ONB – Onboarding, organizacje i zaproszenia       |
+| ONB-04      | P2 ważny       | Manager bez organizacji → /setup                                     | —           | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-05      | P2 ważny       | Student bez organizacji (S3)                                         | —           | ONB – Onboarding, organizacje i zaproszenia       |
-| ONB-06      | P2 ważny       | Student – dołączenie do klasy kodem (/app/join)                      | MGR-INV-01  | ONB – Onboarding, organizacje i zaproszenia       |
+| ONB-06      | P2 ważny       | Student – dołączenie do klasy kodem (/setup)                         | MGR-INV-01  | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-07      | P1 krytyczny   | Przełączanie organizacji (M1 / T1)                                   | —           | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-08      | P2 ważny       | Rejestracja z zaproszenia – ścieżka poprawna                         | MGR-INV-01  | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-09      | P2 ważny       | /join – brak tokenu, zły token, wygasły token                        | —           | ONB – Onboarding, organizacje i zaproszenia       |
