@@ -2590,6 +2590,8 @@
     "retention_text": "We retain your data for as long as your account is active. Upon account deletion, your personal data is erased within 30 days, except where retention is required by law.",
     "cookies_title": "Cookies",
     "cookies_text": "StudiQ uses only mandatory technical cookies necessary for the platform to function. These include session management and authentication cookies. We do not use tracking cookies, analytics cookies, or any third-party cookies.",
+    "performance_title": "Performance Measurement",
+    "performance_text": "We measure how fast our pages load with Vercel Speed Insights, a service of Vercel Inc. When you visit a page, a script sends Vercel the page address without its query parameters, the page route, load-speed measurements (Web Vitals) with the page element they refer to, your network speed, browser, device type, operating system and country, and the time. The service sets no cookies. Vercel states that the data is not tied to an individual visitor or IP address.",
     "contact_title": "Contact",
     "contact_text": "For any questions about this Privacy Policy or your data, contact our Data Protection Officer at dpo@studiq.pl or +48 123 567 891."
   },
