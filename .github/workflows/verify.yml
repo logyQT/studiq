@@ -44,7 +44,7 @@ env:
   SUPABASE_PROJECT_ID: studiq-ci
   # CI runs the native runtime: the experimental stack backend is required, the
   # CLI assigns ports per runner, and no Docker daemon is used.
-  SUPABASE_EXPERIMENTAL_STACK: '1'
+  SUPABASE_EXPERIMENTAL_STACK_ENABLED: '1'
   SUPABASE_RUNTIME: native
   # QA specs that assert branded auth e-mail links skip in stack mode; the rest
   # of the suite runs normally.
