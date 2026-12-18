@@ -40,10 +40,27 @@ owns a seeded tenant instead; the legacy accounts are never used.
 
 ## Steps
 
-1. Zaloguj się jako student3, wejdź na /app/join i wklej token.
+1. Zaloguj się jako student3, otwórz `/join?token=…` (przekierowuje na
+   `/setup?intent=join&token=…`) i kliknij „Dołącz”.
 2. Jako manager sprawdź listę zaproszeń (zaakceptowane) i członków.
 
 ## Expected result
 
 - Zaproszenie ma status „Zaakceptowane”, S3 widoczny wśród członków z rolą z zaproszenia.
 - Ponowne użycie tego samego tokenu jest odrzucone.
+
+## Observed during the suite walk (slice 8, pl)
+
+- Zalogowany `invitee1` otwiera `/join?token=<kod>`: strona `/join` przekierowuje
+  klienta na `/setup?intent=join&token=<kod>`, a formularz „Masz zaproszenie?” ma
+  wpisany kod (`#setup-invite-code`). „Dołącz” wysyła `POST /api/v1/setup/finalize`
+  → **200**; adres czyści się do `/setup`, a ekran pokazuje „Gotowe. Miłej pracy.”.
+- `GET /api/v1/me/orgs` zwraca jedną organizację z `orgRoleName: "teacher"` i
+  `isActive: true` — rolę z zaproszenia, nie domyślną `member`.
+- Ponowne `POST /api/v1/organization/invites/accept` tym tokenem zwraca **410
+  GONE**; ponowne otwarcie `/join?token=<kod>` jako ukończone konto trafia na
+  `/setup` z ekranem potwierdzenia (bez formularza dołączania) i nie zmienia
+  członkostwa.
+- W `/manage/invites` zaakceptowane zaproszenie jest widoczne po zaznaczeniu
+  „Pokaż zaakceptowane” z rolą `Teacher` i statusem „Zaakceptowane”; na
+  `/manage/members` invitee ma rolę `Teacher` i należy do domyślnej grupy.

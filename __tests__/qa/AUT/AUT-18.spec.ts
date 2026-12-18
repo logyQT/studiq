@@ -1,4 +1,4 @@
-import { expect, test, type APIResponse, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
 
@@ -8,9 +8,9 @@ import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
  * Contract (ADR-0015 §7.1 + §14.1): the area URLs are auth-only, so `/app`,
  * `/edu` and `/edu/assignments` load for the manager as they do for anyone
  * signed in — a link is navigation and the API is the boundary. `/setup` is
- * auth-only since slice 4, so the manager gets the page and the confirmation
- * (the manager already belongs to an organization). `/setup/org` remains
- * manager-only and is opened as a real page.
+ * auth-only, so the manager gets the page and the confirmation (the manager
+ * already belongs to an organization). The deleted `/setup/org` route answers
+ * `404` for every signed-in caller.
  *
  * Prerequisite (reconciled with the tenant seeder): the case was written against
  * the legacy manual seed (`manager@dev.local`, `pass`). The suite never signs in
@@ -27,24 +27,15 @@ import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
  * admin setting, feature flag, plan, platform stat, singleton row or another
  * worker's tenant.
  *
- * `/setup/org` is asserted as an actual page, not just as "any 200": the manager
- * must get the organization form with its Polish copy, so a 404/500 or a silent
- * redirect cannot make the route look allowed.
- *
- * Adjacent regression kept deliberately small, because the two `/setup` rules sit
- * next to each other and are easy to invert (`/setup/org` is manager-only, the
- * `/setup` catch-all is educator-only):
- *
- * - an educator must still be bounced from `/setup/org` while still being served
- *   `/setup` itself. Without this, a change that opened `/setup/org` to everyone
- *   would leave the manager assertions above green.
+ * The removed `/setup/org` route is asserted to be a real 404 for the manager,
+ * not a page and not a persona redirect; `/setup` itself renders the confirmation.
+ * The educator case checks the same invariant from the other role.
  *
  * Polish copy is asserted because the case quotes the Polish UI; the fixture pins
  * `NEXT_LOCALE=pl` so a locale cookie from another case cannot change the text.
  */
 
 const CASE = 'AUT-18';
-const APP_URL = process.env.QA_APP_URL ?? 'http://localhost:3010';
 
 /** Where a manager must land, plus the dashboard marker that proves it rendered. */
 const MANAGE = { path: '/manage', title: 'Zarządzanie Uczelnią' } as const;
@@ -55,25 +46,8 @@ const AREA_ROUTES = ['/app', '/edu', '/edu/assignments'] as const;
 /** Step 1 — the auth-only onboarding route. */
 const SETUP = '/setup';
 
-/** Step 2 — the manager-only onboarding route. */
-const ORG_SETUP = {
-  path: '/setup/org',
-  title: 'Skonfiguruj swoją organizację',
-  description: 'Utwórz organizację, aby rozpocząć.',
-  nameLabel: 'Nazwa organizacji',
-  submit: 'Utwórz organizację',
-} as const;
-
-/**
- * The path a redirect points at. `NextResponse.redirect` may emit an absolute
- * `Location`, so the header is resolved against the app rather than compared as
- * a raw string.
- */
-function redirectPath(response: APIResponse): string {
-  const location = response.headers()['location'];
-  if (!location) throw new Error(`${CASE} redirect carries no Location header`);
-  return new URL(location, APP_URL).pathname;
-}
+/** The deleted manager onboarding route. */
+const REMOVED_ORG_SETUP = '/setup/org';
 
 /** An area route serves its page to the manager and keeps the URL. */
 async function expectAreaLoads(page: Page, path: string): Promise<void> {
@@ -142,49 +116,51 @@ test.describe('AUT-18 — a manager on the routes of the other roles', () => {
     await expectSetupConfirmation(page);
   });
 
-  test('manager may open /setup/org and gets the organization form', async ({ page }) => {
+  test('the removed /setup/org answers 404 for the manager while /setup stays open', async ({
+    page,
+  }) => {
     const tenant = loadTenant(CASE);
     await loginAs(page, tenant, 'manager', {
       locale: 'pl',
       waitFor: new RegExp(`${MANAGE.path}$`),
     });
 
-    // Step 2: the manager-only route is served, not redirected away.
-    const response = await page.request.get(ORG_SETUP.path, { maxRedirects: 0 });
-    expect(response.status(), `GET ${ORG_SETUP.path} must be allowed`).toBe(200);
+    const response = await page.request.get(REMOVED_ORG_SETUP, { maxRedirects: 0 });
+    expect(response.status(), `GET ${REMOVED_ORG_SETUP} must answer 404`).toBe(404);
     expect(
       response.headers()['location'],
-      `${ORG_SETUP.path} must not redirect for a manager`,
+      `${REMOVED_ORG_SETUP} must not redirect`,
     ).toBeUndefined();
 
-    await page.goto(ORG_SETUP.path);
-    await expect(page).toHaveURL(/\/setup\/org$/);
-    await expect(page.getByText(ORG_SETUP.title, { exact: true })).toBeVisible();
-    await expect(page.getByText(ORG_SETUP.description, { exact: true })).toBeVisible();
-    await expect(page.getByLabel(ORG_SETUP.nameLabel)).toBeVisible();
-    // The form is real: the submit control exists (it stays disabled until a name
-    // is typed, so only its presence is pinned — the spec never creates an org).
-    await expect(page.getByRole('button', { name: ORG_SETUP.submit })).toBeVisible();
+    const document = await page.goto(REMOVED_ORG_SETUP);
+    expect(document?.status(), `${REMOVED_ORG_SETUP} document status`).toBe(404);
+
+    await page.goto(SETUP);
+    await expect(page).toHaveURL(/\/setup$/);
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Gotowe. Miłej pracy.' }),
+    ).toBeVisible();
   });
 
-  test('an educator is still bounced from /setup/org while /setup stays open', async ({ page }) => {
+  test('an educator gets the /setup confirmation and the removed subroute answers 404', async ({
+    page,
+  }) => {
     const tenant = loadTenant(CASE);
 
     await loginAs(page, tenant, 'teacher', { locale: 'pl', waitFor: /\/edu$/ });
 
-    // The manager-only rule still excludes the educator. The denial target is the
-    // neutral landing (never `/manage`), which resolves the educator's own area.
-    const denied = await page.request.get(ORG_SETUP.path, { maxRedirects: 0 });
-    expect(denied.status(), `GET ${ORG_SETUP.path} as an educator`).toBe(307);
-    expect(redirectPath(denied), `Location of GET ${ORG_SETUP.path} as an educator`).toBe(
-      '/dashboard',
-    );
+    const denied = await page.request.get(REMOVED_ORG_SETUP, { maxRedirects: 0 });
+    expect(denied.status(), `GET ${REMOVED_ORG_SETUP} as an educator`).toBe(404);
 
-    await page.goto(ORG_SETUP.path);
-    await expect(page).toHaveURL(/\/edu$/, { timeout: 15_000 });
+    const document = await page.goto(REMOVED_ORG_SETUP);
+    expect(document?.status(), `${REMOVED_ORG_SETUP} document status as an educator`).toBe(404);
 
-    // ...while `/setup` itself stays open to every signed-in caller.
     const setup = await page.request.get(SETUP, { maxRedirects: 0 });
     expect(setup.status(), 'GET /setup as an educator').toBe(200);
+    await page.goto(SETUP);
+    await expect(page).toHaveURL(/\/setup$/);
+    await expect(
+      page.getByRole('heading', { level: 1, name: 'Gotowe. Miłej pracy.' }),
+    ).toBeVisible();
   });
 });
