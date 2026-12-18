@@ -507,6 +507,19 @@ describe('QuestionController', () => {
       },
     );
 
+    it('batchCopy needs `question.create`, as a single create does', async () => {
+      const caller: RequestContext = {
+        ...mockCtx,
+        activeOrgId: 'org-1',
+        permissionScopes: { 'question_bank.update': 'organization' },
+      };
+
+      await expect(controller.batchCopy({ ids, targetBankId: bankId }, caller)).rejects.toThrow(
+        'FORBIDDEN',
+      );
+      expect(mockService.batchCopy).not.toHaveBeenCalled();
+    });
+
     it.each(actions)('%s keeps the error of a refused batch', async (name, body) => {
       mockService[name].mockResolvedValueOnce(failure('NOT_FOUND'));
 

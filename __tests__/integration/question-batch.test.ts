@@ -4,6 +4,7 @@ import {
   cleanupOrganizationDeep,
   createServiceClient,
   mockSignedInUser,
+  seedOrgMembership,
 } from '#test/integration/helpers';
 import { createNextRequestWithParams, requiredAt } from '#test/integration/test-utils';
 import { json } from '#test/helpers/json';
@@ -31,9 +32,11 @@ interface Outcome {
   created?: string[];
 }
 
-/** Calls the route as the author, with their real session and the organisation of the test. */
-async function act(action: 'delete' | 'topics' | 'copy', body: unknown) {
-  await mockSignedInUser(author.user);
+type Action = 'delete' | 'topics' | 'copy';
+
+/** Calls the route with the real session of `user`, in the organisation of the test. */
+async function send(action: Action, body: unknown, user = author.user) {
+  await mockSignedInUser(user);
   const { request, params } = createNextRequestWithParams(
     `http://localhost/api/v1/questions/batch/${action}`,
     { action },
@@ -44,7 +47,12 @@ async function act(action: 'delete' | 'topics' | 'copy', body: unknown) {
     },
     { active_org_id: orgId },
   );
-  const response = await batch(request, { params });
+  return batch(request, { params });
+}
+
+/** A call of the author that has to succeed. */
+async function act(action: Action, body: unknown) {
+  const response = await send(action, body);
   const answer = await json<{ data?: Outcome }>(response);
   if (response.status !== 200 || !answer.data) {
     throw new Error(`${action} answered ${response.status}`);
@@ -57,7 +65,7 @@ function idOf(result: { data: { id: string } | null; error: { message: string } 
   return result.data.id;
 }
 
-async function plant(content: string, createdBy = author.user.id) {
+async function plant(content: string, createdBy = author.user.id, bank = bankId) {
   return idOf(
     await service
       .from('questions')
@@ -66,7 +74,7 @@ async function plant(content: string, createdBy = author.user.id) {
         content: `batch-${suiteId}-${content}`,
         created_by: createdBy,
         organization_id: orgId,
-        bank_id: bankId,
+        bank_id: bank,
         visibility: 'group',
       })
       .select('id')
@@ -227,5 +235,57 @@ describe('QuestionService bulk actions (#1333)', () => {
       .in('question_id', created);
     expect(copiedLink.data?.some((row) => row.topic_id === topicId)).toBe(true);
     expect(await statusOf(open)).toBe('open');
+  });
+
+  it('writes nothing for a role without the question permissions (#1968)', async () => {
+    const member = requiredAt(author.memberUsers, 0, 'seated member');
+    const roleName = `batch-${suiteId}-bank-editor`;
+    const roleId = idOf(
+      await service
+        .from('org_roles')
+        .insert({
+          organization_id: orgId,
+          name: roleName,
+          display_name: roleName,
+          is_system: false,
+        })
+        .select('id')
+        .single(),
+    );
+    const { error } = await service.from('org_role_permissions').insert(
+      ['question_bank.update', 'question.read', 'topic.read'].map((key) => ({
+        org_role_id: roleId,
+        permission_key: key,
+        scope: 'organization',
+      })),
+    );
+    if (error) throw new Error(error.message);
+    await seedOrgMembership({ organizationId: orgId, userId: member.id, orgRoleId: roleId });
+    const ownBank = idOf(
+      await service
+        .from('question_banks')
+        .insert({ name: roleName, created_by: member.id, organization_id: orgId })
+        .select('id')
+        .single(),
+    );
+    const own = await plant('no-permission', member.id, ownBank);
+
+    const copy = await send('copy', { ids: [own], targetBankId: ownBank }, member);
+    expect(copy.status).toBe(403);
+    const copies = await service
+      .from('questions')
+      .select('id', { count: 'exact', head: true })
+      .eq('bank_id', ownBank);
+    expect(copies.count).toBe(1);
+
+    const skipped = { done: [], skipped: [{ id: own, reason: 'FORBIDDEN' }] };
+    for (const [action, body] of [
+      ['delete', { ids: [own] }],
+      ['topics', { ids: [own], operation: 'add', topicIds: [topicId] }],
+    ] as const) {
+      const response = await send(action, body, member);
+      expect((await json<{ data?: Outcome }>(response)).data).toEqual(skipped);
+    }
+    expect(await statusOf(own)).toBe('open');
   });
 });

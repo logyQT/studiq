@@ -1,5 +1,5 @@
 import type { RequestContext } from '@studiq/authz';
-import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
+import { accessibleFilter, can, check, Permission } from '@studiq/server/lib/authz';
 import { sameOrgId } from '@studiq/server/lib/org-id';
 import { applyAccessFilter, ownScopedQuery } from '@studiq/server/lib/query-list';
 import { copiedOptions } from '@studiq/server/lib/question-copy';
@@ -40,41 +40,44 @@ function outcome(
   };
 }
 
-/** The ids that the caller authors in the active scope. */
-async function authoredIds(
+/** The ids that the caller authors in the active scope and holds `permission` on. */
+async function writableIds(
   supabase: Db,
   ids: readonly string[],
   ctx: RequestContext,
+  permission: string,
 ): Promise<ServiceResult<string[]>> {
   const { data, error } = await ownScopedQuery(
     supabase
       .from('questions')
-      .select('id')
+      .select('id, created_by, organization_id')
       .in('id', [...new Set(ids)])
       .neq('status', 'deleted'),
     ctx,
   );
   if (error) return toDbFailure(error);
-  return success(dbRows(data).map((row) => row.id));
+  const rows = dbRows(data);
+  const allowed = await Promise.all(rows.map((row) => can(ctx, permission, row)));
+  return success(rows.filter((_, index) => allowed[index]).map((row) => row.id));
 }
 
 /**
  * Soft delete of many items (#1171, #1333): one update, so it never half-applies. An item bound to
- * an assessment keeps its row, version and options; one the caller does not author is skipped.
+ * an assessment keeps its row, version and options; one the caller may not delete is skipped.
  */
 export async function batchDeleteQuestions(
   supabase: Db,
   input: QuestionBatchDeleteInput,
   ctx: RequestContext,
 ): Promise<ServiceResult<QuestionBatchResult>> {
-  const authored = await authoredIds(supabase, input.ids, ctx);
-  if (isFailure(authored)) return authored;
-  if (authored.data.length === 0) return success(outcome(input.ids, [], () => 'FORBIDDEN'));
+  const writable = await writableIds(supabase, input.ids, ctx, Permission.QUESTION_DELETE);
+  if (isFailure(writable)) return writable;
+  if (writable.data.length === 0) return success(outcome(input.ids, [], () => 'FORBIDDEN'));
 
   const { data, error } = await supabase
     .from('questions')
     .update({ status: 'deleted' })
-    .in('id', authored.data)
+    .in('id', writable.data)
     .eq('created_by', ctx.userId)
     .neq('status', 'deleted')
     .select('id');
@@ -89,15 +92,15 @@ export async function batchDeleteQuestions(
   );
 }
 
-/** Adds or removes topics on many items that the caller authors. One write, so no half-state. */
+/** Adds or removes topics on many items that the caller may edit. One write, so no half-state. */
 export async function batchQuestionTopics(
   supabase: Db,
   input: QuestionBatchTopicsInput,
   ctx: RequestContext,
 ): Promise<ServiceResult<QuestionBatchResult>> {
-  const authored = await authoredIds(supabase, input.ids, ctx);
-  if (isFailure(authored)) return authored;
-  const itemIds = authored.data;
+  const writable = await writableIds(supabase, input.ids, ctx, Permission.QUESTION_UPDATE);
+  if (isFailure(writable)) return writable;
+  const itemIds = writable.data;
   const result = success(outcome(input.ids, itemIds, () => 'FORBIDDEN'));
   if (itemIds.length === 0) return result;
 

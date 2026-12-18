@@ -38,7 +38,7 @@ import {
   type QuestionFormResult,
 } from '@/lib/question-form';
 import { bankAccess } from '@/lib/bank-access';
-import { bankDetailState } from '@/lib/bank-detail-state';
+import { detailState } from '@/lib/detail-state';
 import { questionKeys, topicKeys } from '@/lib/query-keys';
 import { type LoadedQuestionTotal, questionPagerTotal } from '@/lib/question-list-state';
 import { SrLabel } from '@/components/shared/sr-label';
@@ -81,6 +81,7 @@ export function QuestionBankDetailScreen({
   const {
     data: bank,
     isLoading: bankLoading,
+    isPending: bankPending,
     isError: bankError,
     error: bankErrorCause,
     refetch: refetchBank,
@@ -89,8 +90,9 @@ export function QuestionBankDetailScreen({
     queryFn: () => apiGet<QuestionBank>(`/api/v1/questions/banks/${bankId}`),
     staleTime: Infinity,
   });
-  const bankState = bankDetailState({
+  const bankState = detailState({
     isLoading: bankLoading,
+    isPending: bankPending,
     isError: bankError,
     error: bankErrorCause,
     hasData: bank !== undefined,
