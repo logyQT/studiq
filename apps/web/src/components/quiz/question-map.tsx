@@ -162,6 +162,18 @@ export function QuestionMap({
     }
   }
 
+  const renderedKeys = indices.map(String);
+  if (leadMore) renderedKeys.push(`more-${leadMore}`);
+  if (trailMore) renderedKeys.push(`more-${trailMore}`);
+  const renderedKeyList = renderedKeys.join('|');
+  const tabStopVisible = renderedKeys.includes(tabStop);
+
+  useEffect(() => {
+    if (!tabStopVisible) {
+      setTabStop((value) => (renderedKeyList.split('|').includes(value) ? value : String(current)));
+    }
+  }, [tabStopVisible, current, renderedKeyList]);
+
   const mapClass = cn(
     'relative min-w-0',
     mode === 'grid' && 'flex flex-wrap gap-1',
@@ -333,7 +345,7 @@ export function QuestionMap({
             onClick={closeMap}
           >
             {labels.less}
-            <ChevronUp aria-hidden="true" />
+            <ChevronUp aria-hidden="true" data-icon="inline-end" />
           </Button>
         </div>
       )}

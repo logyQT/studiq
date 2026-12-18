@@ -129,12 +129,12 @@ describe('QuizQuestionView', () => {
   it('replaces the progressbar with the map slot and its tally when a map is passed', () => {
     const html = renderFixture('biology', undefined, {
       map: createElement('div', { 'data-testid': 'question-map' }, 'Mapa'),
-      tally: '2 bez odpowiedzi',
+      tally: t('map_unanswered', { count: 2 }),
     });
 
     expect(html).not.toContain('role="progressbar"');
     expect(html).toContain('data-testid="question-map"');
-    expect(html).toContain('2 bez odpowiedzi');
+    expect(html).toContain(t('map_unanswered', { count: 2 }));
   });
 
   it('replaces the whole card body with the result and keeps the frame around it', () => {
