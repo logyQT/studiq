@@ -19,6 +19,7 @@ import { Copy, Tag, Trash2 } from 'lucide-react';
 import type { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { useAuth } from '@/components/providers/AuthProvider';
 import { useBulkDeleteImpact } from '@/components/questions/shared/question-usage';
 import { BulkActionBar } from '@/components/shared/bulk-action-bar';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
@@ -59,8 +60,9 @@ export function QuestionBulk({
   t,
 }: QuestionBulkProps) {
   const permission = usePermission();
+  const { user } = useAuth();
   const selectedIds = selected.map((question) => question.id);
-  const can = questionBulkAccess(selected, currentBank, permission);
+  const can = questionBulkAccess(selected, currentBank, permission, user?.id);
   const deleteDescription = useBulkDeleteImpact(
     selectedIds.map((id) => usage[id]),
     t('bulk_delete_desc'),
