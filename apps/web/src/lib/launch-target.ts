@@ -40,7 +40,7 @@ const AREA_PREFIXES: readonly DashboardArea[] = ['/app', '/edu', '/manage'];
 /**
  * Path segments that never resume: auth and first-run screens, and money flows
  * whose state is a one-time token. A segment match also rejects an area-nested
- * path such as `/app/billing` or `/app/join`.
+ * path such as `/app/billing` or `/app/auth`.
  */
 const DENIED_SEGMENTS = new Set([
   'login',

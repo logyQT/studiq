@@ -10,6 +10,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { BillingPageShell, CurrentPlanCardHeader } from '@/components/billing/billing-page-parts';
 import { BillingSubscriptionCard } from '@/components/billing/BillingSubscriptionCard';
 import { PlanUnionBadge } from '@/components/billing/plan-union-badge';
+import { UsageCard } from '@/components/billing/usage-card';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgs } from '@/hooks/use-orgs';
@@ -87,6 +88,8 @@ export default function ManageBillingPage() {
           </Button>
         </CardContent>
       </Card>
+
+      <UsageCard upgradePath="/manage/upgrade" raisesOrgLimits />
 
       <BillingSubscriptionCard
         subscription={subscription}

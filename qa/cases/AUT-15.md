@@ -11,13 +11,14 @@
 
 Brak sesji.
 
-## Steps
+## Steps (reconciled with the deleted onboarding subroutes)
 
-1. Otwórz kolejno: /app, /edu, /manage, /setup, /setup/org, /app/flashcards, /edu/assignments, /manage/members.
+1. Otwórz kolejno: /app, /edu, /manage, /setup, /app/flashcards, /edu/assignments, /manage/members.
 
 ## Expected result
 
-- Każda trasa przekierowuje na /login?next=<ścieżka>.
+- Każda trasa przekierowuje na `/login?next=<ścieżka>`.
+- Usunięte podtrasy onboardingu nie są osobnymi trasami; `/setup` obsługuje cały pierwszy start.
 
 ## Suite seed — tenant model (reconciled)
 
@@ -39,23 +40,23 @@ case, but never signs in as it:
   hard-coded UUID.
 - Spec: `__tests__/qa/AUT/AUT-15.spec.ts`, project `__tests__/qa/playwright.qa.config.ts`, baseURL
   `http://localhost:3010`. Profile manifest: `__tests__/qa/profiles/AUT-15.json` (`content`).
-- Isolation: the spec is read-only (`GET` only — the eight routes, `/api/v1/auth/me` and
+- Isolation: the spec is read-only (`GET` only — the seven routes, `/api/v1/auth/me` and
   the public pages). It writes no global admin setting, feature flag, plan, platform stat
   or singleton row, and touches no other worker's tenant.
 
-## Observed during the suite walk (qa-env-2, shared app 3010 / DB 54421)
+## Observed during the suite walk (slice 8, shared app)
 
-- Without a session, all eight routes answer `307` with a relative `Location` header
+- Without a session, all seven routes answer `307` with a relative `Location` header
   **before** any document renders (`NextResponse.redirect` in `apps/web/src/proxy.ts`):
-  `/login?next=%2Fapp`, `%2Fedu`, `%2Fmanage`, `%2Fsetup`, `%2Fsetup%2Forg`,
-  `%2Fapp%2Fflashcards`, `%2Fedu%2Fassignments`, `%2Fmanage%2Fmembers`.
+  `/login?next=%2Fapp`, `%2Fedu`, `%2Fmanage`, `%2Fsetup`, `%2Fapp%2Fflashcards`,
+  `%2Fedu%2Fassignments`, `%2Fmanage%2Fmembers`.
 - The browser lands on the login page: the „StudiQ” wordmark, „Witaj ponownie”, „Zaloguj
   się, aby kontynuować naukę”, fields „Adres e-mail” / „Hasło” and the „Zaloguj się”
   button; `?next=` keeps the requested path (percent-encoded) and no protected content
   flashes.
-- `/setup` (educator) and `/setup/org` (manager) redirect exactly like the three
-  dashboards — the role rule is evaluated only after the authentication rule, so an
-  anonymous visitor never reaches the role check.
+- `/setup` (educator/manager/student) redirects exactly like the three dashboards —
+  the authentication rule runs first, so an anonymous visitor never reaches the
+  first-run shell or the account-type gate.
 - Adjacent regression confirmed in the same walk: the public pages `/`, `/pricing`,
   `/features`, `/contact`, `/login` and `/register` answer `200` without a session, so the
   authentication guard is scoped to the protected routes and does not lock anonymous

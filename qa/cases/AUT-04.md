@@ -42,9 +42,9 @@ still its own tenant:
 
 ## Walk observations (shared app, pl)
 
-- `/register` renders „Utwórz konto”, fields „Imię i Nazwisko”, „Adres e-mail”,
-  „Jestem” (combobox: Uczniem / Nauczycielem / Menedżerem), „Hasło” and the button
-  „Zarejestruj się”.
+- `/register` renders „Utwórz konto”, fields „Imię i Nazwisko”, „Adres e-mail”
+  and „Hasło” and the button „Zarejestruj się”; sign-up asks for no persona
+  (ADR-0016 §4.5), so there is no account-type control.
 - „A” → inline field error „Imię i nazwisko jest za krótkie.” (`NameSchema.min(2)`).
   No `POST /api/v1/auth/register` is sent; the form stays on `/register`.
 - „Jan123” → inline field error „Imię i nazwisko zawiera niedozwolone znaki.”

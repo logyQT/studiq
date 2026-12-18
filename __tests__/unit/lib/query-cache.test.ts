@@ -25,7 +25,7 @@ describe('invalidateAuthority', () => {
   // The payloads resolve from the same layers (org plan, role profile, seat,
   // personal plan, overrides, flags), so dropping some of them leaves the rest
   // quoting the pre-change answer (ADR-0015 §7.1, §13 batch 7).
-  it('invalidates the six authority prefixes in order', () => {
+  it('invalidates the seven authority prefixes in order', () => {
     const queryClient = authorityStub();
 
     invalidateAuthority(queryClient);
@@ -33,6 +33,7 @@ describe('invalidateAuthority', () => {
     expect(filtersOf(queryClient).map((filters) => filters?.queryKey)).toEqual([
       ['permissions'],
       ['entitlements'],
+      ['me', 'usage'],
       ['me', 'plan'],
       ['me', 'personal-plan'],
       ['ai'],
@@ -40,19 +41,20 @@ describe('invalidateAuthority', () => {
     ]);
   });
 
-  it('marks the org-partitioned pair stale without refetching on an org switch', () => {
+  it('marks the org-partitioned entries stale without refetching on an org switch', () => {
     const queryClient = authorityStub();
 
     invalidateAuthority(queryClient, { refetchPartitioned: false });
 
     const calls = filtersOf(queryClient);
-    expect(calls.slice(0, 2)).toEqual([
+    expect(calls.slice(0, 3)).toEqual([
       { queryKey: ['permissions'], refetchType: 'none' },
       { queryKey: ['entitlements'], refetchType: 'none' },
+      { queryKey: ['me', 'usage'], refetchType: 'none' },
     ]);
     // The single-entry keys are not org-partitioned, so they pass no type and
     // keep the default `'active'` refetch (R45 only concerns the switch).
-    expect(calls.slice(2).map((filters) => filters?.refetchType)).toEqual([
+    expect(calls.slice(3).map((filters) => filters?.refetchType)).toEqual([
       undefined,
       undefined,
       undefined,
@@ -60,14 +62,15 @@ describe('invalidateAuthority', () => {
     ]);
   });
 
-  it('refetches the org-partitioned pair when the key did not change', () => {
+  it('refetches the three org-partitioned entries when the key did not change', () => {
     const queryClient = authorityStub();
 
     invalidateAuthority(queryClient);
 
-    const [permissions, entitlements] = filtersOf(queryClient);
+    const [permissions, entitlements, usage] = filtersOf(queryClient);
     expect(permissions?.refetchType).toBe('active');
     expect(entitlements?.refetchType).toBe('active');
+    expect(usage?.refetchType).toBe('active');
   });
 });
 

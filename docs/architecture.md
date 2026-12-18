@@ -107,7 +107,7 @@ sequenceDiagram
         alt Auth required + no session
             M->>C: 302 to /login?next=…
         else Persona restricted + wrong role
-            M->>C: 302 to /dashboard (onboarding exceptions only)
+            M->>C: 302 to /dashboard (allowedAccountTypes mismatch)
         else Redirect if authenticated
             M->>C: 302 to /dashboard (neutral landing)
         else All checks pass
@@ -127,9 +127,8 @@ export const routeRules: RouteRule[] = [
   { matcher: /^\/manage(\/.*)?$/, requireAuth: true },
   { matcher: /^\/edu(\/.*)?$/, requireAuth: true },
   { matcher: /^\/app(\/.*)?$/, requireAuth: true },
-  // The declared persona exceptions: onboarding asks what is being set up.
-  { matcher: /^\/setup\/org\/?$/, requireAuth: true, allowedAccountTypes: [AccountType.MANAGER] },
-  { matcher: /^\/setup(\/.*)?$/, requireAuth: true, allowedAccountTypes: [AccountType.EDUCATOR] },
+  // The single first-run shell is auth-only and admits an untyped session.
+  { matcher: /^\/setup(\/.*)?$/, requireAuth: true, allowUntyped: true },
 ];
 ```
 

@@ -40,6 +40,8 @@ vi.mock('@/components/billing/BillingSubscriptionCard', () => ({
   },
 }));
 
+vi.mock('@/components/billing/usage-card', () => ({ UsageCard: () => null }));
+
 vi.mock('@/hooks/use-api', () => ({
   useApiQuery: ({ url, queryKey }: { url: string; queryKey: unknown[] }) => {
     reads.urls.push(url);
