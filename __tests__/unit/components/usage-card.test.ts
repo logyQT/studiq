@@ -8,19 +8,37 @@ import pl from '@/i18n/messages/pl.json';
 
 /** The usage card of the plan pages (#1331). */
 
-const state = vi.hoisted((): { rows: UsageRow[] | undefined; isError: boolean } => ({
-  rows: undefined,
-  isError: false,
-}));
+const state = vi.hoisted(
+  (): {
+    rows: UsageRow[] | undefined;
+    isError: boolean;
+    query: { queryKey?: readonly unknown[]; url?: string; staleTime?: number };
+    canBill: boolean;
+    activeOrg: { id: string } | null;
+  } => ({
+    rows: undefined,
+    isError: false,
+    query: {},
+    canBill: true,
+    activeOrg: null,
+  }),
+);
 
 vi.mock('@/hooks/use-api', () => ({
-  useApiQuery: () => ({ data: state.rows, isError: state.isError, refetch: () => {} }),
+  useApiQuery: (options: { queryKey?: readonly unknown[]; url?: string; staleTime?: number }) => {
+    state.query = options;
+    return { data: state.rows, isError: state.isError, refetch: () => {} };
+  },
 }));
 vi.mock('@/components/providers/AuthProvider', () => ({
   useAuth: () => ({ user: { id: 'user-1' } }),
 }));
 vi.mock('@/hooks/use-orgs', () => ({
-  useOrgs: () => ({ activeOrg: null, isPending: false }),
+  useOrgs: () => ({ activeOrg: state.activeOrg, isPending: false }),
+}));
+vi.mock('@/hooks/use-permission', () => ({
+  usePermission: () => (permission: string) =>
+    permission === 'org.billing.manage' ? state.canBill : false,
 }));
 
 function row(overrides: Partial<UsageRow>): UsageRow {
@@ -37,10 +55,23 @@ function row(overrides: Partial<UsageRow>): UsageRow {
 
 function render(
   rows: UsageRow[] | undefined,
-  { isError = false, raisesOrgLimits = false } = {},
+  {
+    isError = false,
+    raisesOrgLimits = false,
+    canBill = true,
+    activeOrg = null,
+  }: {
+    isError?: boolean;
+    raisesOrgLimits?: boolean;
+    canBill?: boolean;
+    activeOrg?: { id: string } | null;
+  } = {},
 ): string {
   state.rows = rows;
   state.isError = isError;
+  state.canBill = canBill;
+  state.activeOrg = activeOrg;
+  state.query = {};
   return renderToStaticMarkup(
     createElement(
       NextIntlClientProvider,
@@ -90,6 +121,31 @@ describe('UsageCard', () => {
 
     expect(render(students)).not.toContain('href=');
     expect(render(students, { raisesOrgLimits: true })).toContain('href=');
+  });
+
+  it('offers no upgrade on the organisation page without org.billing.manage', () => {
+    const students = [row({ key: 'max_students', scope: 'org', used: 10, source: 'org' })];
+
+    expect(render(students, { raisesOrgLimits: true, canBill: false })).not.toContain('href=');
+    expect(render([row({ used: 10 })], { raisesOrgLimits: true, canBill: false })).not.toContain(
+      'href=',
+    );
+    // A personal page raises a limit of the caller without org billing authority.
+    expect(render([row({ used: 10 })], { canBill: false })).toContain('href=');
+  });
+
+  it('reads the active organization usage on every mount', () => {
+    render([row({ used: 1, limit: 10 })], { activeOrg: { id: 'org-1' } });
+
+    expect(state.query.url).toBe('/api/v1/me/usage');
+    expect(state.query.queryKey).toEqual(['me', 'usage', 'org-1']);
+    expect(state.query.staleTime).toBe(0);
+  });
+
+  it('partitions the usage read by the personal scope when no organization is active', () => {
+    render([row({ used: 1, limit: 10 })]);
+
+    expect(state.query.queryKey).toEqual(['me', 'usage', 'personal']);
   });
 
   it('is absent without a limit, and says so when the read fails', () => {

@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgs } from '@/hooks/use-orgs';
+import { usePermission } from '@/hooks/use-permission';
 import { formatDateTime } from '@/lib/datetime';
 import { usageKeys } from '@/lib/query-keys';
 import { type UsageLevel, usageLevel } from '@/lib/usage';
@@ -41,6 +42,7 @@ export function UsageCard({ upgradePath, raisesOrgLimits = false }: UsageCardPro
   const locale = useLocale();
   const { user } = useAuth();
   const { activeOrg, isPending: orgsPending } = useOrgs();
+  const permission = usePermission();
   const {
     data: rows,
     isError,
@@ -55,11 +57,16 @@ export function UsageCard({ upgradePath, raisesOrgLimits = false }: UsageCardPro
 
   if (rows?.length === 0) return null;
 
-  const canRaise = rows?.some(
-    (row) =>
-      (raisesOrgLimits || row.scope === 'user') &&
-      ['near', 'full'].includes(usageLevel(row.used, row.limit)),
-  );
+  // `/manage/upgrade` checks out an organization plan, so its CTA requires
+  // org billing authority. A personal page raises only a limit of the caller.
+  const canRaiseOrgLimits = !raisesOrgLimits || permission('org.billing.manage');
+  const canRaise =
+    canRaiseOrgLimits &&
+    rows?.some(
+      (row) =>
+        (raisesOrgLimits || row.scope === 'user') &&
+        ['near', 'full'].includes(usageLevel(row.used, row.limit)),
+    );
 
   return (
     <Card>

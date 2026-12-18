@@ -62,14 +62,15 @@ describe('invalidateAuthority', () => {
     ]);
   });
 
-  it('refetches the org-partitioned pair when the key did not change', () => {
+  it('refetches the three org-partitioned entries when the key did not change', () => {
     const queryClient = authorityStub();
 
     invalidateAuthority(queryClient);
 
-    const [permissions, entitlements] = filtersOf(queryClient);
+    const [permissions, entitlements, usage] = filtersOf(queryClient);
     expect(permissions?.refetchType).toBe('active');
     expect(entitlements?.refetchType).toBe('active');
+    expect(usage?.refetchType).toBe('active');
   });
 });
 
