@@ -105,12 +105,36 @@ describe(`${FUNCTION_NAME} access and parity (#1787)`, () => {
     return asJson<QuizStatsRow[]>(data);
   }
 
+  const FOREIGN_EXPECTED: QuizStatsRow[] = [
+    {
+      id: 'Foreign Org Control',
+      title: 'Foreign Org Control',
+      totalAttempts: 1,
+      avgScore: 100,
+      avgCompletionRate: 100,
+    },
+  ];
+
   const EXPECTED: QuizStatsRow[] = [
+    {
+      id: 'RPC Clamp High',
+      title: 'RPC Clamp High',
+      totalAttempts: 1,
+      avgScore: 100,
+      avgCompletionRate: 100,
+    },
+    {
+      id: 'RPC Clamp Low',
+      title: 'RPC Clamp Low',
+      totalAttempts: 1,
+      avgScore: 0,
+      avgCompletionRate: 100,
+    },
     {
       id: 'RPC Config Title',
       title: 'RPC Config Title',
       totalAttempts: 3,
-      avgScore: 70,
+      avgScore: 66.25,
       avgCompletionRate: 67,
     },
     {
@@ -280,21 +304,22 @@ describe(`${FUNCTION_NAME} access and parity (#1787)`, () => {
     )!.id;
     foreignAssignmentId = assignments.find((row) => row.organization_id === foreignOrgId)!.id;
 
-    // Stored config title: two completed attempts 8/10 and 6/10, plus an
-    // unfinished attempt that enters totalAttempts and completion only.
+    // Stored config title: two completed attempts 7/10 (70 %) and 5/8
+    // (62.5 %), averaging 66.25, plus an unfinished attempt that enters
+    // totalAttempts and completion only. A rounded average would report 66.
     await insertAttempt({
       userId: learner.id,
       organizationId: ownOrgId,
       config: { title: 'RPC Config Title' },
-      score: 8,
+      score: 7,
       totalQuestions: 10,
     });
     await insertAttempt({
       userId: learner.id,
       organizationId: ownOrgId,
       config: { title: 'RPC Config Title' },
-      score: 6,
-      totalQuestions: 10,
+      score: 5,
+      totalQuestions: 8,
     });
     await insertAttempt({
       userId: learner.id,
@@ -346,6 +371,21 @@ describe(`${FUNCTION_NAME} access and parity (#1787)`, () => {
       score: 0,
       totalQuestions: 0,
     });
+    // Scores above the denominator maximum and below zero clamp to 100 % and 0 %.
+    await insertAttempt({
+      userId: learner.id,
+      organizationId: ownOrgId,
+      config: { title: 'RPC Clamp High' },
+      score: 12,
+      totalQuestions: 10,
+    });
+    await insertAttempt({
+      userId: learner.id,
+      organizationId: ownOrgId,
+      config: { title: 'RPC Clamp Low' },
+      score: -5,
+      totalQuestions: 10,
+    });
 
     // Excluded: a foreign-org stamp, an outsider learner, and the teacher.
     await insertAttempt({
@@ -366,6 +406,15 @@ describe(`${FUNCTION_NAME} access and parity (#1787)`, () => {
       userId: teacher.id,
       organizationId: ownOrgId,
       config: { title: 'RPC Teacher Own' },
+      score: 10,
+      totalQuestions: 10,
+    });
+    // Positive control: the foreign organization has a learner attempt, so its
+    // teacher gets rows while the target-organization guard keeps it out of ours.
+    await insertAttempt({
+      userId: outsider.id,
+      organizationId: foreignOrgId,
+      config: { title: 'Foreign Org Control' },
       score: 10,
       totalQuestions: 10,
     });
@@ -436,7 +485,9 @@ describe(`${FUNCTION_NAME} access and parity (#1787)`, () => {
 
   it('returns an empty list for a foreign-organization teacher without an error', async () => {
     expect(await ask(foreignTeacherSession, ownOrgId)).toEqual([]);
-    expect(await ask(foreignTeacherSession, foreignOrgId)).toEqual([]);
+    // The same caller receives the populated foreign organization, proving the
+    // tenant guard is what blocks its own-organization-targeted call.
+    expect(await ask(foreignTeacherSession, foreignOrgId)).toEqual(FOREIGN_EXPECTED);
   });
 
   it('returns an empty list for a cross-tenant organization or an uncapable outsider', async () => {
