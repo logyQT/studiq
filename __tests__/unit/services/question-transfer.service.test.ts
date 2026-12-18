@@ -1,6 +1,5 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
 import { can, check } from '@studiq/server/lib/authz';
-import { error as logError } from '@studiq/server/lib/log';
 import {
   type QuestionExportFile,
   QuestionTransferController,
@@ -15,7 +14,7 @@ import { QuestionTransferService } from '@studiq/server/services/question-transf
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { asService } from '#test/helpers/service-double';
 import { asSupabaseClient } from '#test/helpers/supabase-double';
-import { firstCall, firstRecorded, requiredValue } from '#test/mocks/recorded';
+import { firstCall, firstRecorded } from '#test/mocks/recorded';
 
 vi.mock('@studiq/server/lib/authz', () => ({
   can: vi.fn().mockResolvedValue(true),
@@ -102,15 +101,6 @@ function exportFileOf(response: ControllerResponse): QuestionExportFile {
   if (!response.success) throw new Error(`expected success, got ${response.error}`);
   if (!isQuestionExportFile(response.data)) throw new Error('expected an export payload');
   return response.data;
-}
-
-/** A recorded mock argument narrowed to the id list the test compares. */
-function stringList(value: unknown): string[] {
-  if (!Array.isArray(value)) throw new Error('expected a list argument');
-  return value.map((entry: unknown) => {
-    if (typeof entry !== 'string') throw new Error('expected a string entry');
-    return entry;
-  });
 }
 
 const ctx: RequestContext = {
@@ -328,6 +318,7 @@ describe('QuestionTransferService.importQuestions', () => {
   let tables: Record<string, QueryChain[]>;
   let inserts: Record<string, InsertedRow[][]>;
   let service: QuestionTransferService;
+  let rpcError: { code: string; message: string } | null = null;
 
   /** `from()` hands out one builder per call; each table may be asked for several times. */
   function setup(overrides: Record<string, Array<Record<string, unknown>>> = {}) {
@@ -358,7 +349,9 @@ describe('QuestionTransferService.importQuestions', () => {
       ...overrides,
     };
     tables = {};
+    rpcError = null;
     const supabase = {
+      rpc: vi.fn(() => Promise.resolve({ data: null, error: rpcError })),
       from: vi.fn((table: string) => {
         const result = queues[table]?.shift() ?? { data: null, error: null };
         const b = builder(result);
@@ -414,178 +407,57 @@ describe('QuestionTransferService.importQuestions', () => {
     expect(inserts.questions).toBeUndefined();
   });
 
-  it('creates the questions in the bank with its visibility, then options and topic links', async () => {
-    setup();
-    const result = await service.importQuestions(ctx, 'bank-1', [
-      q({ content: 'One', topics: ['mechanika', 'Optyka', 'Mechanika'] }),
-      q({ content: 'Two', type: 'open', answers: [] }),
-    ]);
+  it('hands the parsed questions to one database function and writes no table itself', async () => {
+    const supabase = setup();
+    const questions = [q({ content: 'One' }), q({ content: 'Two', type: 'open', answers: [] })];
+
+    const result = await service.importQuestions(ctx, 'bank-1', questions);
 
     expect(result.success && result.data).toEqual({ imported: 2 });
-
-    const questions = firstRecorded(inserts.questions, 'the inserted questions');
-    expect(questions).toHaveLength(2);
-    expect(questions[0]).toMatchObject({
-      content: 'One',
-      type: 'mcq',
-      bank_id: 'bank-1',
-      visibility: 'group',
-      created_by: 'teacher-1',
-      organization_id: 'org-1',
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    expect(supabase.rpc).toHaveBeenCalledWith('import_bank_questions', {
+      p_bank_id: 'bank-1',
+      p_questions: questions,
     });
-    expect(new Set(questions.map((r) => r.id)).size).toBe(2);
-
-    const options = firstRecorded(inserts.question_options, 'the inserted question options');
-    expect(options).toEqual([
-      { question_id: firstRecorded(questions).id, content: 'A', is_correct: true, order_index: 0 },
-      { question_id: firstRecorded(questions).id, content: 'B', is_correct: false, order_index: 1 },
-    ]);
-
-    // "mechanika" and "Mechanika" are the same existing topic, "Optyka" is created.
-    expect(firstRecorded(inserts.topics)).toEqual([
-      expect.objectContaining({
-        name: 'Optyka',
-        created_by: 'teacher-1',
-        organization_id: 'org-1',
-        visibility: 'personal',
-      }),
-    ]);
-    expect(firstRecorded(inserts.question_topic_assignments)).toEqual([
-      { question_id: firstRecorded(questions).id, topic_id: 'topic-1' },
-      { question_id: firstRecorded(questions).id, topic_id: 'topic-2' },
-    ]);
+    expect(inserts).toEqual({});
   });
 
-  it('keeps a personal bank personal even when an organisation is active', async () => {
+  it('counts a personal bank against the personal plan even when an organisation is active', async () => {
     setup({
       question_banks: [
-        {
-          data: {
-            id: 'bank-1',
-            visibility: 'personal',
-            created_by: 'teacher-1',
-            organization_id: null,
-          },
-          error: null,
-        },
+        { data: { id: 'bank-1', created_by: 'teacher-1', organization_id: null }, error: null },
       ],
     });
 
-    await service.importQuestions(ctx, 'bank-1', [q({ topics: ['Optyka'] })]);
+    await service.importQuestions(ctx, 'bank-1', [q()]);
 
-    expect(firstRecorded(firstRecorded(inserts.questions))).toMatchObject({
-      organization_id: null,
-    });
-    expect(firstRecorded(firstRecorded(inserts.topics))).toMatchObject({
-      name: 'Optyka',
-      organization_id: null,
-    });
-    // The limit count and the topic lookup follow the bank's tenant, not `ctx.activeOrgId`: a
-    // personal bucket is `IS NULL`, never `eq(col, null)` (the 22P02/500 case).
+    // A personal bucket is `IS NULL`, never `eq(col, null)` (the 22P02/500 case).
     expect(firstRecorded(tables.questions).eq.mock.calls.map((call) => call[0])).toEqual([
       'created_by',
     ]);
     expect(firstRecorded(tables.questions).is).toHaveBeenCalledWith('organization_id', null);
-    expect(firstRecorded(tables.topics).is).toHaveBeenCalledWith('organization_id', null);
-    // Counted and charged in the same bucket: the personal plan, not the selected org's.
     expect(firstCall(vi.mocked(limitsResolver.checkLimit))[0].activeOrgId).toBeNull();
   });
 
-  it('writes into the bank organisation even when no organisation is active', async () => {
+  it('counts against the plan of the bank organisation when no organisation is active', async () => {
     setup();
 
-    await service.importQuestions(personalCtx, 'bank-1', [q({ topics: ['Optyka'] })]);
+    await service.importQuestions(personalCtx, 'bank-1', [q()]);
 
-    expect(firstRecorded(firstRecorded(inserts.questions))).toMatchObject({
-      organization_id: 'org-1',
-    });
-    expect(firstRecorded(firstRecorded(inserts.topics))).toMatchObject({
-      name: 'Optyka',
-      organization_id: 'org-1',
-    });
     expect(firstRecorded(tables.questions).eq).toHaveBeenCalledWith('organization_id', 'org-1');
-    // ...and the org's plan counts it, even though no org is selected in the app.
     expect(firstCall(vi.mocked(limitsResolver.checkLimit))[0].activeOrgId).toBe('org-1');
   });
 
-  it('writes no option or topic rows for questions that have none', async () => {
+  it.each([
+    ['42501', 'FORBIDDEN'],
+    ['P0002', 'NOT_FOUND'],
+  ])('maps the database error %s to %s', async (code, expected) => {
     setup();
-    await service.importQuestions(ctx, 'bank-1', [q({ type: 'open', answers: [] })]);
-    expect(inserts.question_options).toBeUndefined();
-    expect(inserts.question_topic_assignments).toBeUndefined();
-  });
+    rpcError = { code, message: 'refused' };
 
-  it('removes the created questions when writing the options fails', async () => {
-    setup({ question_options: [{ data: null, error: { code: 'XX000', message: 'boom' } }] });
+    const result = await service.importQuestions(ctx, 'bank-1', [q()]);
 
-    const result = await service.importQuestions(ctx, 'bank-1', [q(), q()]);
-
-    expect(result.success).toBe(false);
-    const created = firstRecorded(inserts.questions).map((r) => r.id);
-    const cleanup = requiredValue(tables.questions, 'questions builders').at(-1);
-    expect(cleanup?.delete).toHaveBeenCalled();
-    expect(cleanup?.in).toHaveBeenCalledWith('id', created);
-  });
-
-  it('removes a failed import in batches of 100 ids', async () => {
-    setup({ question_options: [{ data: null, error: { code: 'XX000', message: 'boom' } }] });
-    const many = Array.from({ length: 250 }, (_, i) => q({ content: `Q${i}` }));
-
-    const result = await service.importQuestions(ctx, 'bank-1', many);
-
-    expect(result.success).toBe(false);
-    const created = firstRecorded(inserts.questions).map((r) => r.id);
-    // One `in (…)` per 100 ids: the whole batch in one request is ~18 KB of query string.
-    const chunks = requiredValue(tables.questions, 'questions builders')
-      .slice(2)
-      .map((b) => stringList(firstCall(b.in)[1]));
-    expect(chunks.map((ids) => ids.length)).toEqual([100, 100, 50]);
-    expect(chunks.flat()).toEqual(created);
-  });
-
-  it('reports the failure the caller hit and logs the rollback failure separately', async () => {
-    setup({
-      questions: [
-        { count: 3, data: null, error: null },
-        { data: null, error: null },
-        { data: null, error: { code: '42501', message: 'denied' } },
-      ],
-      question_options: [{ data: null, error: { code: 'XX000', message: 'boom' } }],
-    });
-
-    const result = await service.importQuestions(ctx, 'bank-1', [q(), q()]);
-
-    // The original write failed, not the caller's access: `42501` from the cleanup must not turn
-    // a half-written import into "you may not add questions to this bank".
-    expect(result).toMatchObject({ success: false, error: 'INTERNAL_SERVER' });
-    expect(logError).toHaveBeenCalledWith('question-transfer.rollback_failed', {
-      bankId: 'bank-1',
-      total: 2,
-      remaining: 2,
-      originalError: 'XX000: boom',
-      cleanupError: '42501: denied',
-    });
-  });
-
-  it('logs only the questions the rollback never reached', async () => {
-    setup({
-      questions: [
-        { count: 0, data: null, error: null },
-        { data: null, error: null },
-        { data: null, error: null },
-        { data: null, error: { code: '57014', message: 'timeout' } },
-      ],
-      question_options: [{ data: null, error: { code: 'XX000', message: 'boom' } }],
-    });
-    const many = Array.from({ length: 250 }, (_, i) => q({ content: `Q${i}` }));
-
-    await service.importQuestions(ctx, 'bank-1', many);
-
-    // The first 100 were deleted; the other 150 are what the log reports as left behind.
-    expect(logError).toHaveBeenCalledWith(
-      'question-transfer.rollback_failed',
-      expect.objectContaining({ total: 250, remaining: 150 }),
-    );
+    expect(result).toMatchObject({ success: false, error: expected });
   });
 });
 
