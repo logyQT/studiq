@@ -13,8 +13,15 @@ import {
   DOWNLOAD_MAX_BYTES,
   guardedDownloadFetch,
 } from '@studiq/server/agents/tools/generic/safe-fetch';
+import { assertSafeExternalUrl } from '@studiq/server/agents/tools/generic/url-guard';
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
-import { chatModel, providerName, reasoningEffort, toSessionId } from '@studiq/server/ai/model';
+import {
+  modelName,
+  providerName,
+  reasoningEffort,
+  resolveChatModel,
+  toSessionId,
+} from '@studiq/server/ai/model';
 import {
   estimateModelPromptTokens,
   estimatePromptTokens,
@@ -32,12 +39,20 @@ import {
   forcedToolOf,
 } from '@studiq/server/lib/ai/commands';
 import { tutorInstruction, tutorSessionOf } from '@studiq/server/lib/ai/tutor';
-import { conversationStorage, type RequestBudget } from '@studiq/server/lib/conversation-context';
+import {
+  BYOK_REASONING_EFFORTS,
+  conversationStorage,
+  type ByokCredential,
+  type ByokReasoningEffort,
+  type RequestBudget,
+} from '@studiq/server/lib/conversation-context';
 import { requireEntitlement } from '@studiq/server/lib/entitlements';
+import { isStagingEnv } from '@studiq/server/lib/app-env';
 import { AppError } from '@studiq/server/lib/errors';
 import { toNextResponse } from '@studiq/server/lib/http-utils';
 import { warn } from '@studiq/server/lib/log';
 import { createRateLimiter } from '@studiq/server/lib/rate-limiter';
+import { providerStatus, redactSecrets } from '@studiq/server/lib/redact';
 import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { withAuth } from '@studiq/server/lib/with-auth';
 import {
@@ -49,9 +64,105 @@ import { hasBoundedWindow, spentWindow } from '@studiq/server/lib/limit-windows'
 import { safeValidateUIMessages, type UIMessage } from 'ai';
 import { convertToModelMessages, createDownload, hasToolCall, stepCountIs, streamText } from 'ai';
 import { type NextRequest, NextResponse } from 'next/server';
+import { hasControlCharacter } from '@/lib/control-characters';
 import { isRecord } from '@/lib/unknown-value';
 
 const rateLimiter = createRateLimiter(60_000, 20);
+
+/**
+ * The body shape a staging caller may send to use its own provider credential.
+ * The key, endpoint, model and effort are used for this request only; they are
+ * never stored, logged or traced. An invalid value falls back to the ordinary
+ * paid path.
+ */
+const BYOK_MAX_KEY_LENGTH = 4096;
+const BYOK_MAX_BASE_URL_LENGTH = 2048;
+const BYOK_MAX_MODEL_LENGTH = 200;
+const BYOK_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
+
+function isByokEffort(value: string): value is ByokReasoningEffort {
+  return (BYOK_REASONING_EFFORTS as readonly string[]).includes(value);
+}
+
+async function parseByok(body: unknown): Promise<ByokCredential | null> {
+  if (!isRecord(body) || !isRecord(body.byok)) return null;
+  const raw = body.byok;
+
+  const rawKey = raw.apiKey;
+  if (typeof rawKey !== 'string') return null;
+  const apiKey = rawKey.trim();
+  if (!apiKey || apiKey.length > BYOK_MAX_KEY_LENGTH) return null;
+  if (hasControlCharacter(apiKey)) return null;
+
+  let baseUrl: string | undefined;
+  if (raw.baseUrl !== undefined && raw.baseUrl !== null) {
+    if (typeof raw.baseUrl !== 'string') return null;
+    const trimmed = raw.baseUrl.trim();
+    if (trimmed) {
+      if (trimmed.length > BYOK_MAX_BASE_URL_LENGTH || hasControlCharacter(trimmed)) return null;
+      let parsed: URL;
+      try {
+        parsed = new URL(trimmed);
+      } catch {
+        return null;
+      }
+      if (
+        parsed.protocol !== 'https:' ||
+        parsed.username ||
+        parsed.password ||
+        parsed.search ||
+        parsed.hash
+      ) {
+        return null;
+      }
+      const normalized = trimmed.replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+      try {
+        await assertSafeExternalUrl(normalized);
+      } catch {
+        return null;
+      }
+      baseUrl = normalized;
+    }
+  }
+
+  let model: string | undefined;
+  if (raw.model !== undefined && raw.model !== null) {
+    if (typeof raw.model !== 'string') return null;
+    const trimmed = raw.model.trim();
+    if (trimmed) {
+      if (
+        trimmed.length > BYOK_MAX_MODEL_LENGTH ||
+        hasControlCharacter(trimmed) ||
+        !BYOK_MODEL_PATTERN.test(trimmed)
+      ) {
+        return null;
+      }
+      model = trimmed;
+    }
+  }
+
+  let effort: ByokReasoningEffort | undefined;
+  if (raw.reasoningEffort !== undefined && raw.reasoningEffort !== null) {
+    if (typeof raw.reasoningEffort !== 'string') return null;
+    const trimmed = raw.reasoningEffort.trim();
+    if (trimmed) {
+      if (!isByokEffort(trimmed)) return null;
+      effort = trimmed;
+    }
+  }
+
+  return {
+    apiKey,
+    ...(baseUrl ? { baseUrl } : {}),
+    ...(model ? { model } : {}),
+    ...(effort ? { reasoningEffort: effort } : {}),
+  };
+}
+
+/** Remove the request's own key before any provider text reaches a trace. */
+function redactRequestKey(text: string, apiKey: string): string {
+  return redactSecrets(apiKey ? text.split(apiKey).join('[redacted]') : text);
+}
 
 /**
  * The longest a stream may live. It stays below the reservation's 15-minute
@@ -112,12 +223,51 @@ async function parseMessages(body: unknown): Promise<UIMessage[] | undefined> {
   return result.success ? result.data : undefined;
 }
 
+/**
+ * The client-visible error for a failed BYOK stream. A rejected or expired key
+ * gets its own code, so the chat says that instead of a generic failure; every
+ * other provider fault stays generic. The provider's own text is redacted and
+ * traced, never returned: it can quote the request.
+ */
+function byokStreamError(
+  conversationId: string,
+  error: unknown,
+  apiKey: string,
+  model: string,
+): string {
+  const status = providerStatus(error);
+  enqueueTrace({
+    conversationId,
+    agentName: 'general',
+    eventType: 'step',
+    label: status === undefined ? 'stream error' : 'provider error',
+    data: {
+      byok: true,
+      provider: providerName,
+      model,
+      status,
+      message: redactRequestKey(
+        error instanceof Error ? error.message : String(error),
+        apiKey,
+      ).slice(0, 500),
+    },
+  });
+
+  const code = status === 401 || status === 403 ? 'AI_KEY_REJECTED' : 'INTERNAL_SERVER';
+  return JSON.stringify({ success: false, error: code });
+}
+
 export async function POST(req: NextRequest) {
   return withAuth(req, async (ctx) => {
-    // Authority first (ADR-0015 §7): the entitlement gate runs before rate
-    // limiting, body parsing and the usage check, so a caller without
-    // `ai.chat` gets 403 rather than 429/400.
-    await requireEntitlement(ctx, 'ai.chat');
+    // A caller-supplied key is accepted only on a staging deployment whose
+    // account carries the server-set `app_metadata.ai_byok` flag. Anywhere else
+    // the `byok` field is never read.
+    const byokAllowed = isStagingEnv() && ctx.byokEnabled === true;
+    // Non-staging keeps today's order exactly (ADR-0015 §7): the entitlement
+    // gate runs before rate limiting, body parsing and the usage check, so a
+    // caller without `ai.chat` gets 403 rather than 429/400. A BYOK-capable
+    // caller defers the gate until the body says whether it brings its own key.
+    if (!byokAllowed) await requireEntitlement(ctx, 'ai.chat');
 
     const rateLimit = rateLimiter.check(ctx.userId);
     if (!rateLimit.allowed) {
@@ -139,12 +289,30 @@ export async function POST(req: NextRequest) {
       return toNextResponse({ success: false, statusCode: 400, error: 'BAD_REQUEST' });
     }
 
+    // Only a BYOK-capable caller pays attention to the field; any other posture
+    // ignores it before it is read.
+    const byok = byokAllowed ? await parseByok(body) : null;
+    if (byokAllowed && !byok) await requireEntitlement(ctx, 'ai.chat');
+
     // A file part the provider fetches itself, or a provider-side file the
     // estimate never sees, is refused before the usage read (#1712 R6-B1). The
     // rule reads the raw body: `safeValidateUIMessages` drops
     // `providerReference` from a `reasoning-file` part (#1712 R3-F1).
     if (hasUnboundedFilePart(isRecord(body) ? body.messages : undefined)) {
       throw new AppError('AI_REQUEST_TOO_LARGE');
+    }
+
+    if (byok) {
+      const conversationId = messages[0]?.id || crypto.randomUUID();
+      return runAgentChat(
+        ctx,
+        req.signal,
+        conversationId,
+        messages,
+        null,
+        estimatePromptTokens(messages),
+        byok,
+      );
     }
 
     const usage = await limitsResolver.getUsage(ctx, AI_TOKENS_LIMIT_KEY);
@@ -197,13 +365,20 @@ async function runAgentChat(
   messages: UIMessage[],
   reservation: BudgetReservation | null,
   promptTokens: number,
+  byok: ByokCredential | null = null,
 ) {
+  const byokModel = byok?.model ?? modelName;
+  const effectiveReasoningEffort = byok ? byok.reasoningEffort : reasoningEffort;
   enqueueTrace({
     conversationId,
     agentName: 'general',
     eventType: 'step',
     label: 'streamText start',
-    data: { messageCount: messages.length, lastRole: messages[messages.length - 1]?.role },
+    data: {
+      messageCount: messages.length,
+      lastRole: messages[messages.length - 1]?.role,
+      ...(byok ? { byok: true, provider: providerName, model: byokModel } : {}),
+    },
   });
 
   let settled = false;
@@ -255,7 +430,12 @@ async function runAgentChat(
         agentName: 'general',
         eventType: 'step',
         label: 'settleAiBudget failed',
-        data: { error: error instanceof Error ? error.message : String(error) },
+        data: {
+          error: redactRequestKey(
+            error instanceof Error ? error.message : String(error),
+            byok?.apiKey ?? '',
+          ),
+        },
       });
     }
   }
@@ -305,7 +485,8 @@ async function runAgentChat(
     });
   }
 
-  return conversationStorage.run({ conversationId, requestContext: ctx, budget }, async () => {
+  const store = { conversationId, requestContext: ctx, budget, ...(byok ? { byok } : {}) };
+  return conversationStorage.run(store, async () => {
     // Hoisted: the budget step guard re-sends this instruction with the note.
     const systemText = tutor
       ? `${tutorSystemPrompt}
@@ -357,7 +538,7 @@ ${commandInstruction(command)}`
 
     try {
       const result = streamText({
-        model: chatModel,
+        model: resolveChatModel(),
         system: systemText,
         messages: await convertToModelMessages(messages),
         tools: chatTools,
@@ -400,7 +581,9 @@ ${commandInstruction(command)}`
         abortSignal: signal,
         // The hold's TTL is 15 minutes; the stream must end first.
         timeout: { totalMs: STREAM_TIMEOUT_MS },
-        ...(reasoningEffort ? { providerOptions: { [providerName]: { reasoningEffort } } } : {}),
+        ...(effectiveReasoningEffort
+          ? { providerOptions: { [providerName]: { reasoningEffort: effectiveReasoningEffort } } }
+          : {}),
 
         experimental_onStepStart: ({ stepNumber, messages: stepMessages }) => {
           providerStarted = true;
@@ -513,7 +696,7 @@ ${commandInstruction(command)}`
             } else {
               await settleReported(totalUsage.inputTokens ?? 0, totalUsage.outputTokens ?? 0);
             }
-          } else {
+          } else if (!byok) {
             try {
               await limitsResolver.trackTokenUsage(
                 ctx,
@@ -565,7 +748,21 @@ ${commandInstruction(command)}`
 
       // The model's reasoning stays server-side: showing it leaks prompt text and
       // turns the chat into a chain-of-thought viewer instead of a study tool.
-      return result.toUIMessageStreamResponse({ sendReasoning: false });
+      // A BYOK stream maps its own failure: the provider's text can quote the
+      // key, so only a reviewed code reaches the client and the trace carries a
+      // redacted message.
+      return result.toUIMessageStreamResponse({
+        sendReasoning: false,
+        ...(byok
+          ? {
+              // Tool errors keep their own text: only the stream's provider
+              // error is remapped, so a BYOK turn does not change tool history.
+              redactToolErrors: false,
+              onError: (error: unknown) =>
+                byokStreamError(conversationId, error, byok.apiKey, byokModel),
+            }
+          : {}),
+      });
     } catch (error) {
       // A throw before the stream starts must not leak the hold to the TTL.
       await settleOnce(0, 0);

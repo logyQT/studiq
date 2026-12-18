@@ -52,7 +52,9 @@ export function ChatErrorAlert({
       ? t(windowCopy, { window: error.window ?? 'month' })
       : error?.code === 'RATE_LIMITED'
         ? tErr('ERROR_RATE_LIMITED')
-        : t('error_generic');
+        : error?.code === 'AI_KEY_REJECTED'
+          ? t('error_key_rejected')
+          : t('error_generic');
 
   return (
     <Alert variant="destructive">
@@ -70,7 +72,7 @@ export function ChatErrorAlert({
           <Button variant="outline" size="sm" onClick={() => router.push('/pricing')}>
             {t('locked_cta')}
           </Button>
-        ) : isRequestTooLarge ? null : (
+        ) : isRequestTooLarge || error?.code === 'AI_KEY_REJECTED' ? null : (
           <Button variant="outline" size="sm" onClick={onRetry}>
             {t('error_retry')}
           </Button>

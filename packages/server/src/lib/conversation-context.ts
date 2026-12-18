@@ -23,9 +23,30 @@ export interface RequestBudget {
   committed: number;
 }
 
+export const BYOK_REASONING_EFFORTS = ['low', 'medium', 'high'] as const;
+export type ByokReasoningEffort = (typeof BYOK_REASONING_EFFORTS)[number];
+
+/**
+ * A caller-supplied provider credential for this request only (staging BYOK).
+ * The key, endpoint, model and effort are never persisted and never logged;
+ * `resolveChatModel()` reads them here and the route reads the effort for its
+ * provider options.
+ */
+export interface ByokCredential {
+  apiKey: string;
+  /** OpenAI-compatible endpoint; the deployment default when absent. */
+  baseUrl?: string;
+  /** Model identifier; the deployment default when absent. */
+  model?: string;
+  /** Reasoning effort; the provider default when absent. */
+  reasoningEffort?: ByokReasoningEffort;
+}
+
 export const conversationStorage = new AsyncLocalStorage<{
   conversationId: string;
   requestContext: RequestContext;
   /** Present inside the chat route. Tools read it; nothing else does. */
   budget?: RequestBudget;
+  /** Present inside a staging BYOK chat request. */
+  byok?: ByokCredential;
 }>();

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { AccountType, type RequestContext } from '@studiq/authz';
 import { AppError } from '@studiq/server/lib/errors';
@@ -49,9 +49,10 @@ let capturedOnStepFinish: ((step: unknown) => void) | undefined;
 let capturedOnChunk: ((event: { chunk: unknown }) => void) | undefined;
 let capturedOnStepStart: ((event: { stepNumber: number; messages: unknown[] }) => void) | undefined;
 let capturedStoreAtCallTime: unknown;
-let capturedStreamOptions: unknown;
+let capturedStreamOptions: { onError?: (error: unknown) => string } | undefined;
 let capturedStreamConfig:
   | {
+      model?: unknown;
       maxOutputTokens?: number;
       stopWhen?: Array<(options: { steps: unknown[] }) => boolean>;
       prepareStep?: (options: {
@@ -61,6 +62,7 @@ let capturedStreamConfig:
       }) => Record<string, unknown> | undefined;
       timeout?: unknown;
       abortSignal?: unknown;
+      providerOptions?: Record<string, unknown>;
       experimental_download?: (request: {
         url: URL;
         abortSignal?: AbortSignal;
@@ -85,7 +87,7 @@ const streamTextMock = vi.fn((config: CapturedCallbacks) => {
   capturedStreamConfig = config;
   return {
     usage: usagePromise,
-    toUIMessageStreamResponse: (options?: unknown) => {
+    toUIMessageStreamResponse: (options?: { onError?: (error: unknown) => string }) => {
       capturedStreamOptions = options;
       return new Response('stream', { status: 200 });
     },
@@ -126,7 +128,7 @@ vi.mock('@studiq/server/lib/with-auth', () => ({
   },
 }));
 
-import { providerName } from '@studiq/server/ai/model';
+import { providerName, chatModel } from '@studiq/server/ai/model';
 import {
   aiBindingWindow,
   aiWindowLimit,
@@ -141,6 +143,7 @@ import {
   NESTED_SKIPPED_NOTE,
 } from '@studiq/server/agents/tools/generic/fetch-material.tool';
 import { conversationStorage, type RequestBudget } from '@studiq/server/lib/conversation-context';
+import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { POST } from '@/app/(backend)/api/v1/ai/chat/route';
 
 function jsonRequest(body: unknown) {
@@ -149,6 +152,11 @@ function jsonRequest(body: unknown) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+}
+
+/** What the provider client throws: an `Error` that carries the HTTP status. */
+function providerError(statusCode: number, message: string) {
+  return Object.assign(new Error(message), { statusCode });
 }
 
 type WindowSpec = { used?: number; limit?: number };
@@ -1413,5 +1421,254 @@ describe('POST /api/v1/ai/chat — a step without token usage (#1213)', () => {
     expect(warnMock).toHaveBeenCalledOnce();
     expect(JSON.stringify(warnMock.mock.calls)).not.toContain(CONTENT);
     expect(warnMock.mock.calls[0]?.[1]?.conversationId).toMatch(/^studiq-[0-9a-f]{8}$/);
+  });
+});
+
+describe('POST /api/v1/ai/chat — staging BYOK', () => {
+  const KEY = 'sk-byok-secret-value';
+  const MESSAGE = 'chat message';
+  const messages = [{ id: 'chat-1', role: 'user', parts: [{ type: 'text', text: MESSAGE }] }];
+
+  function byokRequest(
+    byokExtra: Record<string, unknown> = {},
+    extra: Record<string, unknown> = {},
+  ) {
+    return jsonRequest({ messages, byok: { apiKey: KEY, ...byokExtra }, ...extra });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capturedOnFinish = undefined;
+    capturedOnStepFinish = undefined;
+    capturedOnChunk = undefined;
+    capturedOnStepStart = undefined;
+    capturedStoreAtCallTime = undefined;
+    capturedStreamOptions = undefined;
+    capturedStreamConfig = undefined;
+    usagePromise = new Promise(() => {});
+    process.env.APP_ENV = 'staging';
+    mockCtx = { userId: 'user-1', accountType: 'student', activeOrgId: null, byokEnabled: true };
+    requireEntitlementMock.mockResolvedValue(undefined);
+    rateLimitCheckMock.mockReturnValue({ allowed: true });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
+    reserveAiBudgetMock.mockResolvedValue({ reservationId: 'res-1', reserved: 32_768 });
+  });
+
+  afterEach(() => {
+    process.env.APP_ENV = 'test';
+  });
+
+  it('runs on the caller key without the entitlement, usage read, reservation or ledger write', async () => {
+    const res = await POST(byokRequest());
+
+    expect(res.status).toBe(200);
+    expect(requireEntitlementMock).not.toHaveBeenCalled();
+    expect(getUsageMock).not.toHaveBeenCalled();
+    expect(reserveAiBudgetMock).not.toHaveBeenCalled();
+    expect(settleAiBudgetMock).not.toHaveBeenCalled();
+
+    expect(capturedStoreAtCallTime).toMatchObject({
+      conversationId: 'chat-1',
+      byok: { apiKey: KEY },
+      budget: { reserved: null },
+    });
+    // The model is built from the key, not the process singleton.
+    expect(capturedStreamConfig?.model).toBeDefined();
+    expect(capturedStreamConfig?.model).not.toBe(chatModel);
+  });
+
+  it('writes no usage ledger row for a finished BYOK turn', async () => {
+    await POST(byokRequest());
+    if (!capturedOnFinish) throw new Error('the route passed no onFinish');
+
+    await capturedOnFinish({
+      totalUsage: { inputTokens: 5, outputTokens: 6, totalTokens: 11 },
+      steps: [],
+      text: '',
+      finishReason: 'stop',
+    });
+
+    expect(trackTokenUsageMock).not.toHaveBeenCalled();
+    expect(settleAiBudgetMock).not.toHaveBeenCalled();
+  });
+
+  it('ignores the key for an account without the flag and runs the paid path', async () => {
+    mockCtx = { userId: 'user-1', accountType: 'student', activeOrgId: null };
+
+    await POST(byokRequest());
+
+    expect(requireEntitlementMock).toHaveBeenCalledWith(mockCtx, 'ai.chat');
+    expect(getUsageMock).toHaveBeenCalled();
+    expect(capturedStoreAtCallTime).toMatchObject({ budget: { reserved: 32_768 } });
+    expect(capturedStoreAtCallTime).not.toHaveProperty('byok');
+    expect(capturedStreamConfig?.model).toBe(chatModel);
+  });
+
+  it('answers 403 for an unflagged staging account with a key and no entitlement', async () => {
+    mockCtx = { userId: 'user-1', accountType: 'student', activeOrgId: null };
+    requireEntitlementMock.mockRejectedValue(new AppError('FORBIDDEN'));
+
+    const res = await POST(byokRequest());
+
+    expect(res.status).toBe(403);
+    expect(streamTextMock).not.toHaveBeenCalled();
+    expect(getUsageMock).not.toHaveBeenCalled();
+  });
+
+  it('ignores the key outside staging and keeps the paid path', async () => {
+    process.env.APP_ENV = 'production';
+    mockCtx = { userId: 'user-1', accountType: 'student', activeOrgId: null, byokEnabled: true };
+
+    await POST(byokRequest());
+
+    expect(requireEntitlementMock).toHaveBeenCalledWith(mockCtx, 'ai.chat');
+    expect(getUsageMock).toHaveBeenCalled();
+    expect(capturedStreamConfig?.model).toBe(chatModel);
+  });
+
+  it('falls back to the paid path when the key is malformed', async () => {
+    await POST(jsonRequest({ messages, byok: { apiKey: 'bad\nkey' } }));
+
+    expect(requireEntitlementMock).toHaveBeenCalledWith(mockCtx, 'ai.chat');
+    expect(getUsageMock).toHaveBeenCalled();
+    expect(capturedStoreAtCallTime).not.toHaveProperty('byok');
+  });
+
+  it('answers a rejected key with its own code, without the key in the response or traces', async () => {
+    await POST(byokRequest());
+
+    const text = capturedStreamOptions?.onError?.(providerError(401, `bad key ${KEY}`));
+
+    expect(text).toBeDefined();
+    expect(JSON.parse(text ?? '{}')).toEqual({ success: false, error: 'AI_KEY_REJECTED' });
+    expect(text).not.toContain(KEY);
+    expect(JSON.stringify(vi.mocked(enqueueTrace).mock.calls)).not.toContain(KEY);
+  });
+
+  it('keeps a non-auth provider fault generic', async () => {
+    await POST(byokRequest());
+
+    const text = capturedStreamOptions?.onError?.(providerError(500, 'upstream boom'));
+
+    expect(JSON.parse(text ?? '{}')).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+  });
+
+  it('redacts the request key even when the provider echoes it without a known prefix', async () => {
+    const plainKey = 'provider-key-abc-123';
+    await POST(jsonRequest({ messages, byok: { apiKey: plainKey } }));
+
+    expect(typeof capturedStreamOptions?.onError).toBe('function');
+    capturedStreamOptions?.onError?.(providerError(401, `bad ${plainKey}`));
+
+    expect(JSON.stringify(vi.mocked(enqueueTrace).mock.calls)).not.toContain(plainKey);
+  });
+
+  it('traces the turn as BYOK with the provider and model, never the key', async () => {
+    await POST(byokRequest());
+
+    const start = vi
+      .mocked(enqueueTrace)
+      .mock.calls.find(([event]) => event.label === 'streamText start')?.[0];
+
+    expect(start?.data).toMatchObject({ byok: true, provider: providerName });
+    expect(JSON.stringify(vi.mocked(enqueueTrace).mock.calls)).not.toContain(KEY);
+    expect(JSON.stringify(warnMock.mock.calls)).not.toContain(KEY);
+  });
+
+  it('labels a fault with a provider status as a provider error', async () => {
+    await POST(byokRequest());
+
+    capturedStreamOptions?.onError?.(providerError(401, 'rejected'));
+
+    const trace = vi
+      .mocked(enqueueTrace)
+      .mock.calls.find(([event]) => event.label === 'provider error')?.[0];
+    expect(trace?.data).toMatchObject({ byok: true, provider: providerName, status: 401 });
+  });
+
+  it('labels a statusless stream fault as a stream error', async () => {
+    await POST(byokRequest());
+
+    capturedStreamOptions?.onError?.(new Error('socket closed'));
+
+    const trace = vi
+      .mocked(enqueueTrace)
+      .mock.calls.find(([event]) => event.label === 'stream error')?.[0];
+    expect(trace?.data).toMatchObject({ byok: true, provider: providerName, status: undefined });
+    expect(
+      vi.mocked(enqueueTrace).mock.calls.some(([event]) => event.label === 'provider error'),
+    ).toBe(false);
+  });
+
+  it('uses a caller-supplied endpoint, model and reasoning effort for the request', async () => {
+    await POST(
+      byokRequest({
+        baseUrl: 'https://8.8.8.8/v1/chat/completions/',
+        model: 'openai/gpt-4o-mini',
+        reasoningEffort: 'high',
+      }),
+    );
+
+    expect(capturedStoreAtCallTime).toMatchObject({
+      byok: {
+        apiKey: KEY,
+        baseUrl: 'https://8.8.8.8/v1',
+        model: 'openai/gpt-4o-mini',
+        reasoningEffort: 'high',
+      },
+    });
+    expect(capturedStreamConfig?.model).not.toBe(chatModel);
+    expect(capturedStreamConfig?.model).toMatchObject({ modelId: 'openai/gpt-4o-mini' });
+    expect(capturedStreamConfig?.providerOptions).toEqual({
+      [providerName]: { reasoningEffort: 'high' },
+    });
+    expect(requireEntitlementMock).not.toHaveBeenCalled();
+    expect(getUsageMock).not.toHaveBeenCalled();
+  });
+
+  it('sends no reasoning effort when the caller leaves it blank', async () => {
+    await POST(byokRequest({ reasoningEffort: '  ' }));
+
+    expect(capturedStreamConfig?.providerOptions).toBeUndefined();
+  });
+
+  it('traces the caller-supplied model name, never the key', async () => {
+    await POST(byokRequest({ model: 'custom-model' }));
+
+    const start = vi
+      .mocked(enqueueTrace)
+      .mock.calls.find(([event]) => event.label === 'streamText start')?.[0];
+
+    expect(start?.data).toMatchObject({
+      byok: true,
+      provider: providerName,
+      model: 'custom-model',
+    });
+    expect(JSON.stringify(vi.mocked(enqueueTrace).mock.calls)).not.toContain(KEY);
+  });
+
+  it.each([
+    ['an http endpoint', { baseUrl: 'http://8.8.8.8/v1' }],
+    ['a loopback endpoint', { baseUrl: 'https://127.0.0.1/v1' }],
+    ['a private endpoint', { baseUrl: 'https://10.0.0.1/v1' }],
+    ['a metadata endpoint', { baseUrl: 'https://169.254.169.254/latest' }],
+    ['an endpoint with credentials', { baseUrl: 'https://user:pass@8.8.8.8/v1' }],
+    ['an endpoint with a query', { baseUrl: 'https://8.8.8.8/v1?x=1' }],
+    ['an endpoint with a fragment', { baseUrl: 'https://8.8.8.8/v1#frag' }],
+    ['a malformed endpoint', { baseUrl: 'not a url' }],
+    ['an endpoint with a control character', { baseUrl: 'https://8.8.8.8/v1\u0001' }],
+    ['a non-string endpoint', { baseUrl: 42 }],
+    ['a model with a space', { model: 'bad model' }],
+    ['a model with a control character', { model: 'bad\nmodel' }],
+    ['a non-string model', { model: 42 }],
+    ['an unknown reasoning effort', { reasoningEffort: 'extreme' }],
+    ['a non-string reasoning effort', { reasoningEffort: 42 }],
+  ])('ignores %s and runs the paid path', async (_label, fields) => {
+    await POST(byokRequest(fields));
+
+    expect(requireEntitlementMock).toHaveBeenCalledWith(mockCtx, 'ai.chat');
+    expect(getUsageMock).toHaveBeenCalled();
+    expect(capturedStoreAtCallTime).not.toHaveProperty('byok');
+    expect(capturedStreamConfig?.model).toBe(chatModel);
   });
 });

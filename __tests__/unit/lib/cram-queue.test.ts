@@ -1,14 +1,35 @@
 import { applyCramAction, cramActionForRating } from '@/lib/cram-queue';
 import { describe, expect, it } from 'vitest';
 
-describe('applyCramAction (#617)', () => {
+describe('applyCramAction (#617, #1966)', () => {
   const queue = ['A', 'B', 'C'];
 
-  it('keeps the queue untouched for "stay" so the same card is repeated', () => {
-    expect(applyCramAction(queue, 'stay')).toEqual(['A', 'B', 'C']);
+  it('re-queues the front card after two other cards for "stay"', () => {
+    expect(applyCramAction(queue, 'stay')).toEqual(['B', 'C', 'A']);
+    expect(applyCramAction(['A', 'B', 'C', 'D', 'E'], 'stay')).toEqual(['B', 'C', 'A', 'D', 'E']);
   });
 
-  it('re-queues the front card at the end for "reset"', () => {
+  it('puts "stay" at the end when fewer than two other cards remain', () => {
+    expect(applyCramAction(['A', 'B'], 'stay')).toEqual(['B', 'A']);
+  });
+
+  it('keeps a single-card queue on "stay" (it is already the only card)', () => {
+    expect(applyCramAction(['A'], 'stay')).toEqual(['A']);
+  });
+
+  it('re-queues the front card after four other cards for "reset"', () => {
+    expect(applyCramAction(['A', 'B', 'C', 'D', 'E'], 'reset')).toEqual(['B', 'C', 'D', 'E', 'A']);
+    expect(applyCramAction(['A', 'B', 'C', 'D', 'E', 'F'], 'reset')).toEqual([
+      'B',
+      'C',
+      'D',
+      'E',
+      'A',
+      'F',
+    ]);
+  });
+
+  it('puts "reset" at the end when fewer than four other cards remain', () => {
     expect(applyCramAction(queue, 'reset')).toEqual(['B', 'C', 'A']);
   });
 
@@ -31,9 +52,11 @@ describe('applyCramAction (#617)', () => {
   });
 
   it('does not mutate the input queue', () => {
-    const input = [...queue];
-    applyCramAction(input, 'reset');
-    expect(input).toEqual(queue);
+    for (const action of ['reset', 'stay', 'next', 'remove'] as const) {
+      const input = [...queue];
+      applyCramAction(input, action);
+      expect(input).toEqual(queue);
+    }
   });
 });
 
