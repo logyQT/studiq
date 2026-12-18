@@ -1,5 +1,6 @@
 'use client';
 
+import { AccountType, isAccountType } from '@studiq/authz';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -39,8 +40,15 @@ import { RenewInvitationButton } from '@/components/manage/renew-invitation-butt
 import { useRenewalClock } from '@/hooks/use-renewal-clock';
 import { useRenewInvitations } from '@/hooks/use-renew-invitations';
 import { useOrgScopedLoad } from '@/hooks/use-org-scoped-load';
-import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
+import { ApiError, apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
 import { formatDate } from '@/lib/datetime';
+import {
+  defaultAccountTypeForRole,
+  emptyInviteRow,
+  type InviteRow,
+  inviteRoleUpdate,
+  inviteRowError,
+} from '@/lib/invite-form';
 import { isArrayOf } from '@/lib/unknown-value';
 import { SrLabel } from '@/components/shared/sr-label';
 import { EmptyState, ErrorState, NoResultsState } from '@/components/shared/empty-state';
@@ -50,28 +58,6 @@ interface OrgRole {
   id: string;
   name: string;
   displayName?: string;
-}
-
-interface InviteRow {
-  email: string;
-  orgRoleId: string;
-}
-
-type InviteRowError = 'missing_email' | 'missing_role';
-
-/**
- * A row is either fully valid or explicitly flagged. A completely blank row is
- * ignored (the form always keeps one), but a half-filled one must never be
- * dropped silently: the previous `.filter()` sent the other rows and reported
- * success for a batch that never included this person (MGR-INV-02).
- */
-function rowError(row: InviteRow): InviteRowError | null {
-  const hasEmail = row.email.trim().length > 0;
-  const hasRole = Boolean(row.orgRoleId);
-  if (!hasEmail && !hasRole) return null;
-  if (!hasEmail) return 'missing_email';
-  if (!hasRole) return 'missing_role';
-  return null;
 }
 
 interface InvitationResult {
@@ -101,7 +87,7 @@ export default function InvitationsPage() {
   const tRenew = useTranslations('InvitationRenewal');
   const locale = useLocale();
   const [orgRoles, setOrgRoles] = useState<OrgRole[]>([]);
-  const [invites, setInvites] = useState<InviteRow[]>([{ email: '', orgRoleId: '' }]);
+  const [invites, setInvites] = useState<InviteRow[]>([emptyInviteRow()]);
   const [results, setResults] = useState<InvitationResult[]>([]);
   const [sending, setSending] = useState(false);
   const [invitations, setInvitations] = useState<Invitation[]>([]);
@@ -110,6 +96,7 @@ export default function InvitationsPage() {
   const [showAccepted, setShowAccepted] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [roleErrors, setRoleErrors] = useState<Record<string, string>>({});
   // The server sends each row's deadline, so cooling is an absolute comparison and
   // the page re-renders when the nearest one passes (#1322).
   const now = useRenewalClock(invitations.map((inv) => inv.renewableAt));
@@ -133,16 +120,22 @@ export default function InvitationsPage() {
   useOrgScopedLoad(loadRoles);
   useOrgScopedLoad(fetchInvitations);
 
-  function updateInvite(index: number, field: keyof InviteRow, value: string) {
-    const updated = [...invites];
-    const current = updated[index];
-    if (!current) return;
-    updated[index] = { ...current, [field]: value };
-    setInvites(updated);
+  function updateInvite(index: number, patch: Partial<InviteRow>) {
+    setInvites((current) =>
+      current.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)),
+    );
+  }
+
+  function selectInviteRole(index: number, orgRoleId: string) {
+    const role = orgRoles.find((candidate) => candidate.id === orgRoleId);
+    updateInvite(index, {
+      orgRoleId,
+      targetAccountType: defaultAccountTypeForRole(role?.name) ?? '',
+    });
   }
 
   function addInviteRow() {
-    setInvites([...invites, { email: '', orgRoleId: '' }]);
+    setInvites((current) => [...current, emptyInviteRow()]);
   }
 
   function removeInviteRow(index: number) {
@@ -152,7 +145,7 @@ export default function InvitationsPage() {
 
   // Derived, no extra state: a partially filled row is visible as an inline
   // error the moment it becomes incomplete, and blocks the send.
-  const rowErrors = invites.map(rowError);
+  const rowErrors = invites.map(inviteRowError);
   const incompleteRowNumbers = rowErrors
     .map((error, index) => (error ? index + 1 : null))
     .filter((row): row is number => row !== null);
@@ -167,10 +160,11 @@ export default function InvitationsPage() {
     }
 
     const payload = invites
-      .filter((i) => i.email.trim() && i.orgRoleId)
+      .filter((i) => i.email.trim() && i.orgRoleId && i.targetAccountType)
       .map((i) => ({
         email: i.email.trim(),
         targetOrgRoleId: i.orgRoleId,
+        targetAccountType: i.targetAccountType,
         // Language of the invitation e-mail, once one is delivered (#604).
         locale: locale === 'en' ? 'en' : 'pl',
       }));
@@ -197,7 +191,7 @@ export default function InvitationsPage() {
 
       setResults([...bulkResults, ...results]);
       toast.success(t('invitations_sent', { count: bulkResults.length }));
-      setInvites([{ email: '', orgRoleId: '' }]);
+      setInvites([emptyInviteRow()]);
       fetchInvitations();
     } catch {
       toast.error(t('send_failed'));
@@ -207,14 +201,28 @@ export default function InvitationsPage() {
   }
 
   async function handleRoleChange(invitationId: string, orgRoleId: string) {
+    const role = orgRoles.find((candidate) => candidate.id === orgRoleId);
+    setRoleErrors((current) => {
+      const next = { ...current };
+      delete next[invitationId];
+      return next;
+    });
     try {
-      await apiPut(`/api/v1/organization/invites/${invitationId}`, {
-        targetOrgRoleId: orgRoleId,
-      });
+      await apiPut(
+        `/api/v1/organization/invites/${invitationId}`,
+        inviteRoleUpdate(orgRoleId, role?.name),
+      );
       toast.success(t('update_success'));
       fetchInvitations();
-    } catch {
-      toast.error(t('send_failed'));
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'UNPROCESSABLE_ENTITY') {
+        setRoleErrors((current) => ({
+          ...current,
+          [invitationId]: t('role_edit_needs_account_type'),
+        }));
+        return;
+      }
+      toast.error(t('role_update_failed'));
     }
   }
 
@@ -272,6 +280,12 @@ export default function InvitationsPage() {
           {invites.map((invite, i) => {
             const error = rowErrors[i];
             const errorId = `row-error-${i}`;
+            const errorKey =
+              error === 'missing_email'
+                ? 'row_error_missing_email'
+                : error === 'missing_role'
+                  ? 'row_error_missing_role'
+                  : 'row_error_missing_account_type';
             return (
               <div key={i} className="space-y-1">
                 <div className="flex items-start gap-2">
@@ -283,7 +297,7 @@ export default function InvitationsPage() {
                       id={`email-${i}`}
                       type="email"
                       value={invite.email}
-                      onChange={(e) => updateInvite(i, 'email', e.target.value)}
+                      onChange={(e) => updateInvite(i, { email: e.target.value })}
                       placeholder={t('email_placeholder')}
                       aria-invalid={error === 'missing_email'}
                       aria-describedby={error === 'missing_email' ? errorId : undefined}
@@ -295,7 +309,7 @@ export default function InvitationsPage() {
                     </Label>
                     <Select
                       value={invite.orgRoleId}
-                      onValueChange={(v) => updateInvite(i, 'orgRoleId', v)}
+                      onValueChange={(value) => selectInviteRole(i, value)}
                     >
                       <SelectTrigger
                         id={`role-${i}`}
@@ -313,6 +327,38 @@ export default function InvitationsPage() {
                       </SelectContent>
                     </Select>
                   </div>
+                  <div className="w-40">
+                    <Label className="sr-only" htmlFor={`account-type-${i}`}>
+                      {t('account_type_label')}
+                    </Label>
+                    <Select
+                      value={invite.targetAccountType}
+                      onValueChange={(value) => {
+                        if (isAccountType(value)) {
+                          updateInvite(i, { targetAccountType: value });
+                        }
+                      }}
+                    >
+                      <SelectTrigger
+                        id={`account-type-${i}`}
+                        aria-invalid={error === 'missing_account_type'}
+                        aria-describedby={error === 'missing_account_type' ? errorId : undefined}
+                      >
+                        <SelectValue placeholder={t('account_type_label')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={AccountType.STUDENT}>
+                          {t('account_type_student')}
+                        </SelectItem>
+                        <SelectItem value={AccountType.EDUCATOR}>
+                          {t('account_type_educator')}
+                        </SelectItem>
+                        <SelectItem value={AccountType.MANAGER}>
+                          {t('account_type_manager')}
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                   {invites.length > 1 && (
                     <Button
                       variant="ghost"
@@ -327,14 +373,7 @@ export default function InvitationsPage() {
                 </div>
                 {error && (
                   <p id={errorId} className="text-xs text-destructive">
-                    {t(
-                      error === 'missing_email'
-                        ? 'row_error_missing_email'
-                        : 'row_error_missing_role',
-                      {
-                        row: i + 1,
-                      },
-                    )}
+                    {t(errorKey, { row: i + 1 })}
                   </p>
                 )}
               </div>
@@ -504,21 +543,38 @@ export default function InvitationsPage() {
                               inv.orgRoleName}
                           </span>
                         ) : (
-                          <Select
-                            value={inv.targetOrgRoleId}
-                            onValueChange={(v) => handleRoleChange(inv.id, v)}
-                          >
-                            <SelectTrigger className="w-40">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {orgRoles.map((role) => (
-                                <SelectItem key={role.id} value={role.id}>
-                                  {role.displayName ?? role.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
+                          <>
+                            <Select
+                              value={inv.targetOrgRoleId}
+                              onValueChange={(v) => handleRoleChange(inv.id, v)}
+                            >
+                              <SelectTrigger
+                                className="w-40"
+                                aria-invalid={Boolean(roleErrors[inv.id])}
+                                aria-describedby={
+                                  roleErrors[inv.id] ? `role-error-${inv.id}` : undefined
+                                }
+                              >
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {orgRoles.map((role) => (
+                                  <SelectItem key={role.id} value={role.id}>
+                                    {role.displayName ?? role.name}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            {roleErrors[inv.id] ? (
+                              <p
+                                id={`role-error-${inv.id}`}
+                                role="alert"
+                                className="mt-1 max-w-52 text-xs text-destructive"
+                              >
+                                {roleErrors[inv.id]}
+                              </p>
+                            ) : null}
+                          </>
                         )}
                       </TableCell>
                       <TableCell>

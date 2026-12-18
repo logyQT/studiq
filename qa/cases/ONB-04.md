@@ -1,4 +1,4 @@
-# ONB-04 — Manager bez organizacji → /setup/org
+# ONB-04 — Manager bez organizacji → /setup
 
 - id: ONB-04
 - priority: P2 ważny
@@ -37,34 +37,33 @@ bun scripts/qa-tenant.ts ONB-04 --profile bare --role manager --fresh
   `/api/v1/organization/roles`. Nie dotyka innego tenanta, flag funkcji, planów ani
   wierszy singletonowych.
 
-## Steps
+## Steps (reconciled with the `/setup` shell)
 
 1. Po zalogowaniu obserwuj adres.
-2. Wpisz nazwę organizacji „Test Uczelnia” i kliknij „Utwórz organizację”.
+2. Na `/setup` kliknij „Dalej” (akcja „Utwórz przestrzeń”).
+3. Wpisz nazwę organizacji „Test Uczelnia” i kliknij „Utwórz i wejdź”.
 
 ## Expected result
 
-- Przekierowanie na /setup/org z formularzem „Skonfiguruj swoją organizację”.
-- Przycisk „Utwórz organizację” nieaktywny przy pustej nazwie.
-- Po utworzeniu przejście do /manage; w przełączniku organizacji „Test Uczelnia”, rola „Admin”.
+- Przekierowanie na `/setup` z ekranem akcji „Przygotuj swoją przestrzeń.”.
+- Formularz „Nazwij swoją przestrzeń.” ma pole „Nazwa przestrzeni”; pusty przycisk „Utwórz i wejdź” pokazuje lokalny błąd „Podaj nazwę przestrzeni.”.
+- Po utworzeniu ekran „Gotowe. Miłej pracy.” i przycisk „Przejdź do zarządzania” prowadzą do `/manage`; w przełączniku organizacji „Test Uczelnia”, rola „Admin”.
 - W bazie istnieją role systemowe organizacji: member, teacher, admin.
 
-## Observed during the suite walk (qa-env-4, shared app 3010 / DB 54421)
+## Observed during the suite walk (slice 8, pl)
 
 - Logowanie przez `/login` z managerem bez organizacji trafia (307) na neutralny
-  `/dashboard`; landing czeka na `/me/orgs`, widzi zero organizacji i zadeklarowany
-  wyjątek MANAGER, po czym podmienia adres na `/setup/org`. Wejście na `/manage`
-  bezpośrednio kończy się tak samo (strażnik `manage/layout.tsx`, `needsOnboarding`).
-- `/setup/org` renderuje kartę z tytułem `[data-slot="card-title"]` „Skonfiguruj swoją
-  organizację”, opis „Utwórz organizację, aby rozpocząć.”, pole „Nazwa organizacji”
-  (placeholder „Uniwersytet ...”) i przycisk „Utwórz organizację”.
-- Przycisk jest `disabled` dokładnie wtedy, gdy pole jest puste (także po wyczyszczeniu
-  wpisanej nazwy); po wpisaniu nazwy staje się aktywny.
-- `POST /api/v1/organization` zwraca `201` i organizację o podanej nazwie; ekran
-  przechodzi na `/manage`. Przełącznik organizacji w pasku bocznym pokazuje
-  „Test Uczelnia” i rolę „Admin”; menu przełącznika zawiera pozycję z tą samą nazwą
-  i rolą.
+  `/dashboard`; landing czeka na `/me/orgs`, widzi zero organizacji i po stronie
+  klienta podmienia adres na `/setup`. Wejście na `/manage` bezpośrednio kończy się
+  przekierowaniem klienckim na `/setup`.
+- `/setup` renderuje ekran akcji „Przygotuj swoją przestrzeń.” z kartą „Utwórz
+  przestrzeń” i przyciskiem „Dalej”.
+- Formularz tworzenia: tytuł „Nazwij swoją przestrzeń.”, pole „Nazwa przestrzeni”, przycisk „Utwórz i wejdź”. Pusty submit
+  pokazuje „Podaj nazwę przestrzeni.” i nie wysyła pakietu.
+- `POST /api/v1/setup/finalize` zwraca `200` z `destination: "/manage"`; ekran
+  „Gotowe. Miłej pracy.” z przyciskiem „Przejdź do zarządzania” przechodzi na `/manage`.
+  Przełącznik organizacji w pasku bocznym pokazuje „Test Uczelnia” i rolę „Admin”.
 - `GET /api/v1/me/orgs` zwraca dokładnie jedną organizację, aktywną, z rolą
   `orgRoleName: admin`. `GET /api/v1/organization/roles` zwraca trzy role systemowe:
   `admin`, `member`, `teacher` (`isSystem: true`); `admin` ma 1 członka (twórcę).
-- Odświeżenie `/manage` po utworzeniu organizacji nie cofa do `/setup/org`.
+- Odświeżenie `/manage` po utworzeniu organizacji nie cofa do `/setup`.

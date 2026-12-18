@@ -11,17 +11,17 @@
 
 Zalogowany student1.
 
-## Steps
+## Steps (reconciled with ADR-0015 §7.1, §14.1 and ADR-0016 §4.9)
 
-1. Otwórz /edu, /edu/assignments, /manage, /manage/members, /setup, /setup/org.
+1. Otwórz /edu, /edu/assignments, /manage, /manage/members, /setup.
 
 ## Expected result
 
-- Każda z tras przekierowuje do /app (panel studenta). Treść paneli nauczyciela/managera nie jest wyświetlana nawet na chwilę.
+- Trasy obszarów (`/edu`, `/edu/assignments`, `/manage`, `/manage/members`) ładują się (`200`, adres pozostaje), a dane panelu są niedostępne — granicą jest API.
+- `/setup` jest trasą tylko dla zalogowanych: student z organizacją widzi ekran potwierdzenia „Gotowe. Miłej pracy.”.
+- Usunięte podtrasy onboardingu zwracają `404` dla zalogowanego użytkownika, bez przekierowania osobowego na `/dashboard`.
 
-## Kontrakt po ADR-0015 §7.1 i §14.1 (phase 6)
-
-Powyższy oczekiwany rezultat jest historyczny. Od phase 6 obowiązuje:
+## Kontrakt po ADR-0015 §7.1 i §14.1 (phase 6) oraz ADR-0016 §4.9
 
 - **Trasy obszarów (`/edu`, `/edu/assignments`, `/manage`, `/manage/members`) nie
   przekierowują.** Link jest nawigacją, granicą jest API: strona ładuje się
@@ -34,14 +34,13 @@ Powyższy oczekiwany rezultat jest historyczny. Od phase 6 obowiązuje:
   Next kanonikalizuje „nagie” żądanie RSC `307` na **tę samą** ścieżkę z
   `?_rsc` (własny cache-buster frameworka), a ten kanoniczny URL odpowiada
   `200`. Asercja pinuje więc „jedyny skok zostaje na trasie” — nigdy `/login`
-  ani `/setup` — plus `200` na kanonicznym URL, a nie „RSC musi odpowiedzieć
-  `200`”, bo to byłaby asercja o kanonikalizacji Nexta, nie o autoryzacji.
-- **Trasy onboardingowe pozostają wyjątkiem osobowym** (`/setup` — EDUCATOR,
-  `/setup/org` — MANAGER). Odmowa odpowiada `307` z `Location: /dashboard`, a
-  neutralny landing podstawia `/app` dla tego studenta.
+  ani `/setup` — plus `200` na kanonicznym URL.
+- **Trasy onboardingowe nie mają wyjątków osobowych.** `/setup` jest auth-only z
+  `allowUntyped` (ADR-0016 §4.2); usunięte podtrasy onboardingu nie istnieją i dla
+  zalogowanego konta odpowiadają `404`.
 - Warstwa wizualna (karta „Brak dostępu w tej organizacji” + przełącznik
-  organizacji, ukrycie pozycji menu) jest dostarczana razem z bramką obszaru i ma
-  osobny przypadek QA; ten scenariusz pinuje załadowanie trasy i granicę API.
+  organizacji, ukrycie pozycji menu) ma osobny przypadek QA; ten scenariusz pinuje
+  załadowanie trasy i granicę API.
 
 ## Suite seed — tenant model (reconciled)
 
@@ -70,43 +69,17 @@ same tenant's teacher and manager. It therefore runs against the case's own tena
   mutates admin settings, feature flags, plans, singletons or another worker's
   tenant, and it needs no seeded deck, question or assignment.
 
-## Observed during the suite walk (qa-env-4, shared app 3010 / DB 54421) — superseded by phase 6
+## Observed during the suite walk (slice 8, shared app)
 
-Zlokalizowany poniżej zapis powstał przed phase 6, gdy proxy przekierowywał te
-trasy po typie konta. Po zmianie (`qa/…` kontrakt powyżej) trasy obszarów
-odpowiadają `200`, a nie `307`; asercje o „braku chromu innej roli” zastąpiła
-bramka obszaru w swoim własnym przypadku. Zapis pozostaje jako historia przebiegu.
-
-- All six routes answer the signed-in student with a `307` redirect to `/app`, for
-  the document request and for the RSC request the client router sends on a soft
-  navigation. The panel HTML is never sent, so there is no frame in which teacher or
-  manager content could be painted; the student dashboard is already on screen when
-  the navigation settles.
-- The panel APIs stay closed to the member:
-  `GET /api/v1/teacher/assignments` and `GET /api/v1/organization/members` return
-  `403 FORBIDDEN` (the Member role holds no `assignment.read` / roster key), while
-  `GET /api/v1/stats/teacher` — a content key the Member role holds at `own` since
-  phase 2b-6 — answers `200` with the student's own (empty) stats or `403`, never
-  the teacher's aggregates.
-- The areas are auth-only, not a blanket block: the tenant's teacher still reaches
-  `/edu/assignments` (`200`, teacher sidebar rendered) and its manager still reaches
-  `/manage/members` (`200`, the three seeded members listed).
-- The default run locale is Polish and page copy differs per role, so the spec
-  asserts URLs, redirect hops, redirect targets and its own tenant's data only — no
-  translated labels.
-
-## Observation 2026-11-20 — the roster read (D25)
-
-- `GET /api/v1/organization/members` is no longer "403 because the route is
-  reserved for teachers/managers". D25 makes the roster a capability read with
-  three authorities in the active org — `org.member.manage`, or `group.manage`,
-  or `group.invite` — because the catalog has no `org.member.read` and a Teacher
-  must not hold `org.member.manage` (D18/FP-04). A plain Member-role student
-  holds none of them, so the route answers `200 {"success":true,"data":[]}`:
-  the empty list is the deny shape and carries no member row, e-mail or id.
-  `403 FORBIDDEN` remains accepted as the documented alternative;
-  `GET /api/v1/teacher/assignments` stays `403` (no `assignment.read` on the
-  Member role); `GET /api/v1/stats/teacher` may answer `200` with the member's
-  own-scoped stats (2b-6) or `403` — either way without teacher data.
-  The spec accepts both shapes and asserts the exact empty body; the walk
-  recorded above is left as written.
+- Student z własną organizacją: `/edu`, `/edu/assignments`, `/manage`,
+  `/manage/members` odpowiadają `200` i zachowują adres (razem z żądaniem RSC).
+  `GET /api/v1/teacher/assignments` → `403 FORBIDDEN`;
+  `GET /api/v1/organization/members` → `200 {"success":true,"data":[]}` (lub
+  `403`); `GET /api/v1/stats/teacher` → `200` z pustymi własnymi statystykami lub
+  `403`.
+- `GET /setup` → `200`; strona renderuje ekran potwierdzenia „Gotowe. Miłej pracy.”
+  i nie pokazuje kroku wyboru roli.
+- Usunięte podtrasy onboardingu zwracają `404` dla zalogowanego studenta, zarówno
+  przez `GET`, jak i jako dokument; nie ma przekierowania na `/dashboard` ani `/app`.
+- Kontrola ról: nauczyciel tenanta nadal otwiera `/edu/assignments` (`200`), a
+  manager `/manage/members` (`200`) z własną listą członków.

@@ -11,17 +11,20 @@
 
 Brak sesji.
 
-## Steps
+## Steps (reconciled with ADR-0016 §4.5)
 
-1. Zarejestruj konto „Test Nauczyciel” (test.teacher01@example.com, Haslo1234) z typem „Nauczycielem”.
-2. Zarejestruj konto „Test Manager” (test.manager01@example.com, Haslo1234) z typem „Menedżerem”.
+1. Zarejestruj konto „Test Nauczyciel” (test.teacher01@example.com, Haslo1234).
+2. Zarejestruj konto „Test Manager” (test.manager01@example.com, Haslo1234).
 3. Aktywuj oba konta linkami z Inbucket i zaloguj się na każde.
+4. Na `/setup` wybierz dla nauczyciela „Prowadzę zajęcia”, a dla managera
+   „Zarządzam instytucją”.
 
 ## Expected result
 
-- Nauczyciel po zalogowaniu trafia na /setup (konfiguracja klasy) – patrz ONB-01.
-- Manager po zalogowaniu trafia na /setup/org – patrz ONB-04.
-- Każdy typ konta ma w tokenie właściwy account_type (educator / manager).
+- Rejestracja pyta tylko o imię i nazwisko, e-mail i hasło; nie ma wyboru typu konta.
+- Po aktywacji konto jest nietypowane i trafia na `/setup` z ekranem „Wybierz, jak korzystasz ze StudiQ.” („Prowadzę zajęcia”, „Uczysz się”, „Zarządzam instytucją”).
+- Nauczyciel po wyborze „Prowadzę zajęcia” widzi ekran akcji z kartą „Utwórz swoją przestrzeń”; manager po wyborze „Zarządzam instytucją” widzi kartę „Utwórz przestrzeń”.
+- `account_type` jest zapisywany dopiero przez `POST /api/v1/setup/finalize` i odświeżenie sesji; sam token po rejestracji nie zawiera persony (ADR-0016 §4.5).
 
 ## Suite seed — tenant model (reconciled)
 
@@ -45,27 +48,24 @@ identity; the two accounts are created by the spec through `/register`:
 - Spec: `__tests__/qa/AUT/AUT-02.spec.ts`, project `__tests__/qa/playwright.qa.config.ts`, baseURL
   `http://localhost:3010`.
 - Isolation: the two fresh accounts own no organisation, group or content, and the
-  spec only reads `GET /api/v1/auth/me` and `GET /api/v1/me/orgs`. Nothing global
-  (admin settings, feature flags, plans, singletons) is touched.
+  spec only reads `GET /api/v1/auth/me`, `GET /api/v1/me/orgs` and
+  `GET /api/v1/setup/state`. Nothing global (admin settings, feature flags, plans,
+  singletons) is touched.
 
-## Observed during the suite walk (qa-env-4, shared app 3010 / DB 54421)
+## Observed during the suite walk (slice 8, shared app, pl)
 
-- `/register` is public for an anonymous visitor and titled „Utwórz konto”; the
-  account-type control is a combobox labelled „Jestem” with exactly three options:
-  „Uczniem”, „Nauczycielem”, „Menedżerem”.
-- Submitting returns `202` (`SUCCESS_ACTIVATION_LINK_SENT`) and replaces the form
-  with the success state: heading „Konto zostało utworzone” and
-  „Link aktywacyjny został wysłany…” — no session is created yet, the account waits
-  for the mailed link.
-- The confirmation mail points at `{{ .SiteURL }}/auth/callback?token_hash=…&type=signup&next=/login`
-  (`http://localhost:3010`), and opening it verifies the address and signs the new
-  user in.
-- The educator then ends on `/setup` („Witaj w StudiQ”): `/login` 307s the session
-  to the neutral `/dashboard`, whose landing applies the declared EDUCATOR
-  onboarding exception once `/me/orgs` has settled empty; a later login through
-  `/login` reaches the same place. `/manage` bounces the educator back to `/setup`.
-- The manager ends on `/setup/org` („Skonfiguruj swoją organizację”) through the
-  same landing and the declared MANAGER exception; a later login reaches the same
-  place, and `/edu` bounces the manager back to `/setup/org`.
-- The access token carries `app_metadata.account_type` = `educator` / `manager`
-  respectively (verified by decoding the session cookie's JWT).
+- `/register` jest publiczne i ma nagłówek „Utwórz konto”, pola „Imię i Nazwisko”,
+  „Adres e-mail” i „Hasło” oraz przycisk „Zarejestruj się”; brak kontrolki wyboru
+  typu konta.
+- Wysłanie zwraca `202` (`SUCCESS_ACTIVATION_LINK_SENT`) i pokazuje kartę „Konto
+  zostało utworzone” / „Link aktywacyjny został wysłany. Sprawdź swoją skrzynkę
+  e-mail.” bez tworzenia sesji.
+- Po otwarciu linku potwierdzającego konto jest zalogowane, ale nietypowane
+  (`GET /api/v1/me/orgs` → `401`, `GET /api/v1/setup/state` → `accountType: null`)
+  i trafia na `/setup` z ekranem „Wybierz, jak korzystasz ze StudiQ.”.
+- Wybór „Prowadzę zajęcia” → nagłówek „Przygotuj swoją przestrzeń.” i karta
+  „Utwórz swoją przestrzeń”; wybór „Zarządzam instytucją” → ten sam ekran z kartą
+  „Utwórz przestrzeń”. Ponowne zalogowanie na nietypowane konto wraca na `/setup`
+  z ekranem wyboru roli.
+- Sam token po aktywacji nie ma jeszcze `account_type`; personę zapisuje dopiero
+  pakiet `POST /api/v1/setup/finalize` (poza zakresem tego scenariusza).
