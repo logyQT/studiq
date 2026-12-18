@@ -136,7 +136,7 @@ function freshStackStatus(): Record<string, unknown> | null {
     if (stack) args.push('--stack', stack);
     const raw = execFileSync('bunx', args, {
       cwd: ROOT,
-      env: { ...process.env, SUPABASE_EXPERIMENTAL_STACK: '1' },
+      env: { ...process.env, SUPABASE_EXPERIMENTAL_STACK_ENABLED: '1' },
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 20_000,
