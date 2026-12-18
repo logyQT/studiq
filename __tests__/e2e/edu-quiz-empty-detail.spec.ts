@@ -27,6 +27,12 @@ test('an empty quiz opens, and only an unknown id says not found', async ({
     page.getByRole('heading', { name: t('EduQuizDetailPage.no_questions_title') }),
   ).toBeVisible();
   await expect(page.getByText(t('EntityNotFound.quiz_not_found'))).toHaveCount(0);
+  // The back control names where it goes, so "edit" is only the control that edits (#1949).
+  await expect(
+    page.getByRole('link', { name: t('EduQuizDetailPage.back_to_quizzes') }),
+  ).toHaveAttribute('href', '/edu/quizzes');
+  // This plan locks the editor, so nothing on the page may call itself "edit".
+  await expect(page.getByRole('link', { name: t('EduQuizDetailPage.edit') })).toHaveCount(0);
 
   await page.goto(`/edu/quizzes/${crypto.randomUUID()}`);
   await expect(
