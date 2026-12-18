@@ -697,6 +697,17 @@ describe('GroupService', () => {
       expect(result.success).toBe(true);
     });
 
+    it('reads the row of the caller in this group only (#1773)', async () => {
+      const own = qb(null);
+      mock.from.mockReturnValueOnce(qb(groupRow())).mockReturnValueOnce(own);
+      mock.rpc.mockResolvedValue({ error: null });
+
+      await service.setGroupMembers(ctx, 'g-1', { members: [] });
+
+      expect(own.eq).toHaveBeenCalledWith('group_id', 'g-1');
+      expect(own.eq).toHaveBeenCalledWith('user_id', 'test-user-id');
+    });
+
     it('lets the creator rewrite a roster that no longer names them', async () => {
       // The state `setGroupMembers` itself leaves behind: the wholesale replace
       // removed the creator's own `teacher` row, so the `group` scope's teacher

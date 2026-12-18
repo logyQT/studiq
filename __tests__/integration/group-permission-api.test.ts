@@ -816,7 +816,7 @@ describe('group routes authorize on group permissions', () => {
       if (error) throw new Error(error.message);
       return data;
     };
-    const before = await rosterB();
+    const before = await roster();
     const anon = createClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,

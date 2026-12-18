@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
+import { clearRoster } from '#test/qa/fixtures/clear-roster';
 import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
-import { createTypedServiceClient } from '#test/integration/test-utils';
 
 /**
  * EDU-GRP-02 — managing a group's members from the educator panel (`/edu/groups`).
@@ -151,18 +151,6 @@ function deckCard(page: Page, name: string): Locator {
 /** The label the `MultiSelect` shows for an addable member (`toGroupMemberOptions`). */
 function optionLabel(member: { fullName: string | null; email: string }): string {
   return member.fullName ? `${member.fullName} (${member.email})` : member.email;
-}
-
-/**
- * Empties a roster as fixture setup. The roster endpoint refuses a save that leaves out the
- * caller's own row (#1773), so the educator cannot do this through the API.
- */
-async function clearRoster(groupId: string): Promise<void> {
-  const { error } = await createTypedServiceClient()
-    .from('group_members')
-    .delete()
-    .eq('group_id', groupId);
-  expect(error).toBeNull();
 }
 
 /** Replace a group's roster through the same endpoint the member dialog uses. */
