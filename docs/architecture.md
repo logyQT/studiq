@@ -107,7 +107,7 @@ sequenceDiagram
         alt Auth required + no session
             M->>C: 302 to /login?next=…
         else Persona restricted + wrong role
-            M->>C: 302 to /dashboard (onboarding exceptions only)
+            M->>C: 302 to /dashboard (allowedAccountTypes mismatch)
         else Redirect if authenticated
             M->>C: 302 to /dashboard (neutral landing)
         else All checks pass

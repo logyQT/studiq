@@ -23,7 +23,10 @@ const DEFAULT_ACCOUNT_TYPE_BY_ROLE: Readonly<Record<string, AccountType>> = {
 };
 
 export function defaultAccountTypeForRole(roleName: string | undefined): AccountType | null {
-  const accountType = roleName === undefined ? undefined : DEFAULT_ACCOUNT_TYPE_BY_ROLE[roleName];
+  const accountType =
+    roleName !== undefined && Object.hasOwn(DEFAULT_ACCOUNT_TYPE_BY_ROLE, roleName)
+      ? DEFAULT_ACCOUNT_TYPE_BY_ROLE[roleName]
+      : undefined;
   return accountType === undefined ? null : accountType;
 }
 

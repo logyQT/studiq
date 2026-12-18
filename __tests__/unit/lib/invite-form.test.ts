@@ -20,6 +20,21 @@ describe('invitation row account-type defaults', () => {
     expect(defaultAccountTypeForRole(roleName)).toBeNull();
   });
 
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])(
+    'has no default for prototype-key role %s and requires an explicit type',
+    (roleName) => {
+      const defaultType = defaultAccountTypeForRole(roleName);
+      expect(defaultType).toBeNull();
+      const row = {
+        email: 'person@example.com',
+        orgRoleId: 'role-custom',
+        targetAccountType: defaultType ?? '',
+      };
+      expect(inviteRowError(row)).toBe('missing_account_type');
+      expect(inviteRowError({ ...row, targetAccountType: AccountType.EDUCATOR })).toBeNull();
+    },
+  );
+
   it('starts a blank row without any account type', () => {
     expect(emptyInviteRow()).toEqual({ email: '', orgRoleId: '', targetAccountType: '' });
   });
