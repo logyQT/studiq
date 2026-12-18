@@ -160,7 +160,10 @@ export default function InvitationsPage() {
     }
 
     const payload = invites
-      .filter((i) => i.email.trim() && i.orgRoleId && i.targetAccountType)
+      .filter(
+        (i): i is InviteRow & { targetAccountType: AccountType } =>
+          i.email.trim() !== '' && i.orgRoleId !== '' && i.targetAccountType !== '',
+      )
       .map((i) => ({
         email: i.email.trim(),
         targetOrgRoleId: i.orgRoleId,

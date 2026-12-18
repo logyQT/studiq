@@ -23,8 +23,8 @@ const DEFAULT_ACCOUNT_TYPE_BY_ROLE: Readonly<Record<string, AccountType>> = {
 };
 
 export function defaultAccountTypeForRole(roleName: string | undefined): AccountType | null {
-  if (!roleName) return null;
-  return DEFAULT_ACCOUNT_TYPE_BY_ROLE[roleName] ?? null;
+  const accountType = roleName === undefined ? undefined : DEFAULT_ACCOUNT_TYPE_BY_ROLE[roleName];
+  return accountType === undefined ? null : accountType;
 }
 
 export function emptyInviteRow(): InviteRow {

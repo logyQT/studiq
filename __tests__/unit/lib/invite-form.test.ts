@@ -48,6 +48,14 @@ describe('invitation row validation', () => {
     expect(inviteRowError({ ...base, targetAccountType: '' })).toBe('missing_account_type');
   });
 
+  it('treats a trimmed one-character address as present', () => {
+    expect(inviteRowError({ ...base, email: 'a' })).toBeNull();
+    expect(inviteRowError({ ...base, email: '  a  ' })).toBeNull();
+    expect(inviteRowError({ ...base, email: 'a', orgRoleId: '', targetAccountType: '' })).toBe(
+      'missing_role',
+    );
+  });
+
   it('accepts a row with email, role and an account type', () => {
     expect(inviteRowError(base)).toBeNull();
   });

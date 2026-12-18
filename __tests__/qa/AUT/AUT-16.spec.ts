@@ -13,7 +13,7 @@ import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
  * role). The org-scoped "no access in this org / switch org" card is the second
  * half of the phase and is pinned by its own case.
  *
- * `/setup` is auth-only (an untтоed account must reach it), so a student gets
+ * `/setup` is auth-only (an untyped account must reach it), so a student gets
  * the page. The removed onboarding subroutes are deleted: a signed-in caller now
  * gets Next's `404`, never a persona redirect to `/dashboard`.
  *
@@ -198,13 +198,19 @@ test('a student gets /setup while the removed routes no longer render their page
   }
 
   // `/app/join` keeps no join page: the `/app` catch-all owns the path and
-  // renders the panel's own 404 view inside the student shell.
+  // renders the panel's own 404 view inside the student shell with HTTP 200
+  // (PUB-08).
   const appRemoved = await page.request.get(REMOVED_APP_ROUTE, { maxRedirects: 0 });
-  expect([200, 404], `${REMOVED_APP_ROUTE} must not redirect`).toContain(appRemoved.status());
-  await page.goto(REMOVED_APP_ROUTE);
+  expect(appRemoved.status(), `${REMOVED_APP_ROUTE} renders the panel 404 view with HTTP 200`).toBe(
+    200,
+  );
+  const appDocument = await page.goto(REMOVED_APP_ROUTE);
+  expect(appDocument?.status(), `${REMOVED_APP_ROUTE} document status`).toBe(200);
   await expect(page).toHaveURL(new RegExp(`${REMOVED_APP_ROUTE}$`));
   await expect(page.locator('main h1')).toHaveText('404');
+  await expect(page.locator('main h2')).toHaveText('No to niezłe combo...');
   await expect(page.locator('#token')).toHaveCount(0);
+  await expect(page.locator('#setup-invite-code')).toHaveCount(0);
 });
 
 test('the auth-only rule still serves a teacher the teacher routes', async ({ page }) => {

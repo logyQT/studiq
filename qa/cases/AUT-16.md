@@ -81,5 +81,8 @@ same tenant's teacher and manager. It therefore runs against the case's own tena
   i nie pokazuje kroku wyboru roli.
 - Usunięte podtrasy onboardingu zwracają `404` dla zalogowanego studenta, zarówno
   przez `GET`, jak i jako dokument; nie ma przekierowania na `/dashboard` ani `/app`.
+- `/app/join` nie ma już strony dołączania: łapacz `/app` zwraca HTTP `200` z panelem
+  404 studenta („404”, „No to niezłe combo...”), a stary formularz `#token` i pole
+  `/setup` (`#setup-invite-code`) są nieobecne.
 - Kontrola ról: nauczyciel tenanta nadal otwiera `/edu/assignments` (`200`), a
   manager `/manage/members` (`200`) z własną listą członków.
