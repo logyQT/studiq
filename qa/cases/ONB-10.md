@@ -14,7 +14,7 @@ WSB Merito ma 4 członków (M1, T1, T2, S1); plan Launch ma limit 5. Przygotuj 2
 ## Steps
 
 1. Jako manager@dev.local (WSB Merito) wyślij zaproszenia na dwa nowe adresy (rola „member”).
-2. Zaakceptuj pierwsze zaproszenie (rejestracja / dołączenie).
+2. Zaakceptuj pierwsze zaproszenie na `/setup?intent=join&token=…` (krok dołączania).
 3. Zaakceptuj drugie zaproszenie.
 
 ## Expected result
@@ -50,28 +50,27 @@ bun scripts/qa-tenant.ts ONB-10 --profile org-limit --fresh
 - Izolacja: test czyta i zapisuje wyłącznie wiersze swojego tenanta (org, jego członkowie,
   jego zaproszenia); nie dotyka flag funkcji, katalogu planów ani wierszy singletonowych.
 
-## Observed during the suite walk (qa-env-8, shared app 3010 / DB 54421)
+## Observed during the suite walk (slice 8, shared app)
 
-- Krok 1 — `/manage/invites`: dwie pary „e-mail + rola”. Rola `member` jest w UI
-  wyświetlana jako **„Student”** (`GET /api/v1/organization/roles` → `name: "member"`,
-  `displayName: "Student"`). Po wysłaniu `POST /api/v1/organization/invites/bulk` zwraca
-  2 wyniki, a karta wyników pokazuje dla każdego adresu **„Invite code: <32 hex>”**
-  (sam token, bez linku) — to ten kod wkleja zaproszony.
-- Krok 2 — zaproszony loguje się i otwiera `/app/join` (ekran „Join a Classroom”, pole
-  „Invite code”, przycisk „Join”), wkleja kod i dołącza: `POST
-/api/v1/organization/invites/accept` → **200**, toast „You've joined the classroom!”,
-  pole kodu się czyści, a `GET /api/v1/me/orgs` pokazuje organizację z
-  `orgRoleName: "member"` i `isActive: true`. Organizacja ma wtedy **5/5** członków
-  (admin + 2 nauczycieli + 2 uczniów).
-- Krok 3 — drugi zaproszony na `/app/join` z własnym kodem: `POST
-/api/v1/organization/invites/accept` → **429**, body
-  `{"success":false,"error":"USAGE_LIMIT_EXCEEDED"}`; przy polu pojawia się trwały
-  komunikat „This organization has reached its member limit…”, `#token` pozostaje
-  wypełniony (`aria-invalid="true"`). `GET /api/v1/me/orgs` zwraca `[]`, a podgląd
-  `GET /api/v1/organization/invites?token=…` nadal działa — zaproszenie nie zostało
-  spalone, odrzucił je tylko limit miejsc.
-- Ścieżka rejestracji przez `/join?token=…` (rejestracja + aktywacja e-mailem) używa tej
-  samej funkcji akceptacji, ale akceptacja przy aktywacji jest best-effort: przy pełnej
-  organizacji konto powstaje bez członkostwa, a komunikat o limicie pojawia się dopiero
-  na `/app/join`. Dlatego automatyczny krok „dołączenie” idzie przez `/app/join`
-  zalogowanego zaproszonego (bez zależności od skrzynki Inbucket).
+- Krok 1 — `/manage/invites`: wiersz ma „e-mail + rola + typ konta”. Rola `member`
+  jest w UI wyświetlana jako „Student”, a domyślny typ konta to również Student.
+  Po wysłaniu `POST /api/v1/organization/invites/bulk` z `targetAccountType`
+  zwraca 2 wyniki, a karta wyników pokazuje dla każdego adresu „Kod zaproszenia:
+  <32 hex>” (lub „Invite code” w języku angielskim).
+- Krok 2 — zaproszony loguje się i otwiera `/setup?intent=join&token=…`: formularz
+  „Masz zaproszenie?” ma wpisany kod, podgląd jest ważny, a „Dołącz” wysyła
+  `POST /api/v1/setup/finalize` → **200**, czyści adres do `/setup` i pokazuje
+  potwierdzenie. `GET /api/v1/me/orgs` pokazuje organizację z `orgRoleName:
+"member"` i `isActive: true`. Organizacja ma wtedy **5/5** członków (admin + 2
+  nauczycieli + 2 uczniów).
+- Krok 3 — drugi zaproszony otwiera `/setup?intent=join&token=…` z własnym kodem:
+  `POST /api/v1/setup/finalize` → **429**, body
+  `{"success":false,"error":"USAGE_LIMIT_EXCEEDED"}`; w formularzu pojawia się
+  alert z komunikatem o limicie członków („Ta przestrzeń osiągnęła limit
+  członków. Kod jest prawidłowy — poproś administratora o zwolnienie miejsca.”),
+  a `#setup-invite-code` pozostaje wypełnione kodem. `GET /api/v1/me/orgs` zwraca
+  `[]`, a podgląd `GET /api/v1/organization/invites?token=…` nadal działa —
+  zaproszenie nie zostało spalone, odrzucił je tylko limit miejsc.
+- Ścieżka rejestracji przez `/join?token=…` (rejestracja + aktywacja e-mailem) używa
+  tej samej funkcji akceptacji. Zaproszenie na pełną organizację pozostaje
+  niewykorzystane; odrzucenie limitu pokazuje formularz dołączania.
