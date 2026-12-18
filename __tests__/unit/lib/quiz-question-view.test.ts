@@ -25,7 +25,11 @@ function typeLabelFor(type: string) {
   return t('type_mcq');
 }
 
-function renderFixture(subject: QuizSubject, result?: ReactNode) {
+function renderFixture(
+  subject: QuizSubject,
+  result?: ReactNode,
+  extra: { map?: ReactNode; tally?: string } = {},
+) {
   const question = QUIZ_QUESTION_FIXTURES.pl[subject];
 
   return renderToStaticMarkup(
@@ -42,6 +46,7 @@ function renderFixture(subject: QuizSubject, result?: ReactNode) {
           answerPlaceholder: t('answer_placeholder'),
         },
         result,
+        ...extra,
       }),
     ),
   );
@@ -119,6 +124,17 @@ describe('QuizQuestionView', () => {
     expect(html).toContain('role="progressbar"');
     expect(html).toContain('aria-valuenow="20"');
     expect(html).toContain('aria-valuemax="100"');
+  });
+
+  it('replaces the progressbar with the map slot and its tally when a map is passed', () => {
+    const html = renderFixture('biology', undefined, {
+      map: createElement('div', { 'data-testid': 'question-map' }, 'Mapa'),
+      tally: t('map_unanswered', { count: 2 }),
+    });
+
+    expect(html).not.toContain('role="progressbar"');
+    expect(html).toContain('data-testid="question-map"');
+    expect(html).toContain(t('map_unanswered', { count: 2 }));
   });
 
   it('replaces the whole card body with the result and keeps the frame around it', () => {
