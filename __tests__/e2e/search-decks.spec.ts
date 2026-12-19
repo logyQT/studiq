@@ -30,7 +30,7 @@ test('a topic is listed under Topics and Enter opens its cards', async ({ page, 
   });
   const { id } = (await json<{ data: { id: string } }>(response)).data;
   const deckResponse = await page.request.post('/api/v1/flashcards/decks', {
-    data: { name: 'Mitochondrium cards' },
+    data: { name: 'Cell biology deck' },
   });
   const { id: deckId } = (await json<{ data: { id: string } }>(deckResponse)).data;
   const cardResponse = await page.request.post('/api/v1/flashcards', {
