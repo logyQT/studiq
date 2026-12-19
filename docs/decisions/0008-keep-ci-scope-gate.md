@@ -9,6 +9,11 @@ five, plus `qa-suite` (the aggregate over the QA shards) and `ai-suite`. The
 measurements and the decision below are unchanged; the five-context list in
 Context records the ruleset as it was when the decision was made.
 
+**Amendment (2026-12-19).** `main` no longer requires `e2e (firefox)`: the PR e2e
+matrix runs only chromium, and firefox and webkit run on the nightly/manual
+matrix. `e2e (chromium)` is still the required matrix-expanded context, so the
+e2e job still has no job-level `if:`.
+
 ## Context
 
 `verify.yml` starts `unit`, `integration`, `qa-suite` and `e2e` with
