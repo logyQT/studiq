@@ -75,7 +75,7 @@ function AssignmentCard({ assignment }: { assignment: StudentAssignment }) {
     <CardFrame
       assignment={assignment}
       badge={
-        <span className="text-xs bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap">
+        <span className="text-xs bg-primary/10 text-primary px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap">
           {t('questions', { count: assignment.question_count })} ·{' '}
           {t('points', { count: assignment.total_points })}
         </span>
@@ -110,7 +110,7 @@ function ScheduledCard({ assignment }: { assignment: StudentAssignment }) {
     <CardFrame
       assignment={assignment}
       badge={
-        <span className="text-xs bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap">
+        <span className="text-xs bg-chart-4/10 text-chart-4 px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap">
           {t('scheduled_badge')}
         </span>
       }

@@ -361,6 +361,21 @@ export class GroupService {
     const prepared = await this.managedGroupScope(ctx, groupId, 'group.member.manage');
     if (isFailure(prepared)) return prepared;
 
+    // A caller with a row keeps it as it is (#1773): their own `teacher` row can be the only
+    // thing that authorizes the next save. A caller without a row may still add themselves.
+    const own = await supabase
+      .from('group_members')
+      .select('role')
+      .eq('group_id', groupId)
+      .eq('user_id', ctx.userId)
+      .maybeSingle();
+    if (own.error) return toDbFailure(own.error);
+    const current = own.data?.role;
+    if (current) {
+      const named = data.members.filter((m) => m.userId.toLowerCase() === ctx.userId);
+      if (named.length === 0 || named.some((m) => m.role !== current)) return failure('FORBIDDEN');
+    }
+
     // One transaction: a failed write must not leave a half-saved roster (#1716).
     const { error } = await supabase.rpc('replace_group_members', {
       p_group_id: groupId,

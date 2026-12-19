@@ -157,13 +157,13 @@ export function QuizQuestionReview({
           </div>
         )}
         {question.type === 'open' ? (
-          <div className="rounded-lg border bg-blue-50 p-3 text-sm dark:bg-blue-950/30">
+          <div className="rounded-lg border bg-primary/5 p-3 text-sm">
             <span className="font-medium">{labels.modelAnswer}: </span>
             {question.model_answer ?? labels.modelAnswerNotCaptured}
           </div>
         ) : (
           question.explanation && (
-            <div className="rounded-lg border bg-blue-50 p-3 text-sm dark:bg-blue-950/30">
+            <div className="rounded-lg border bg-primary/5 p-3 text-sm">
               <span className="font-medium">{labels.explanation}: </span>
               {question.explanation}
             </div>

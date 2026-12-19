@@ -5,13 +5,12 @@ target it directly.
 
 ## Required checks
 
-The `main` ruleset requires eight contexts:
+The `main` ruleset requires seven contexts:
 
 - `checks`
 - `unit`
 - `integration`
 - `e2e (chromium)`
-- `e2e (firefox)`
 - `qa-suite`
 - `ai-suite`
 - `pr-text`
@@ -137,9 +136,12 @@ prints one line per PR and exits `0`. Bad usage exits `2`. It reads PR state fro
   when `scope.ai_suite` is true: the AI files, the code the chat is made of, the
   nightly run and a manual dispatch. One worker: the server's reset and journal
   are global. Files that belong to it alone never start a `qa-suite` shard.
-- `e2e` — always runs the chromium and firefox legs so the required names exist;
-  the steps no-op when `scope.app` is false. Each leg builds and starts its own
-  app, then Playwright only drives the browser.
+- `e2e` — runs chromium on every app change and adds firefox and webkit on the
+  nightly schedule and manual dispatch. Chromium is the only PR leg and the only
+  required e2e context; `e2e (firefox)` and `e2e (webkit)` exist only on
+  nightly/manual runs. The steps no-op when `scope.app` is false. Each leg builds
+  and starts its own app, then Playwright only drives the browser. WebKit has
+  known deferred failures (see `__tests__/KNOWN-FAILURES.json`).
 
 CI runs its own Supabase instance per job with the native runtime; see the
 `env:` block and the Supabase steps in `verify.yml`. It is not the local
@@ -341,7 +343,7 @@ freshly migrated database they describe the machine, not the migration. The
 fifth, `authenticated_security_definer_function_executable`, reports the
 deliberate policy helpers and app RPCs that must bypass RLS and be callable by
 `authenticated`; `__tests__/integration/db-lint-definer-set.test.ts` pins the
-exact 19 signatures, so a new one still fails. Each exclusion and its reason is
+exact 20 signatures, so a new one still fails. Each exclusion and its reason is
 in `EXCLUDED_RULES` in `scripts/db-lint.ts`.
 
 ```bash

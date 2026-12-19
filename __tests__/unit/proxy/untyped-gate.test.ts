@@ -126,16 +126,19 @@ describe('proxy — the untyped gate (ADR-0016 §4.2)', () => {
     },
   );
 
-  // `/setup/org` names MANAGER, but the gate runs before every account-type
-  // redirect: an untyped session is sent to setup, never bounced to /dashboard.
-  it('sends an untyped session from /setup/org to /setup', async () => {
-    untyped();
+  // Every /setup path is the single auth-only rule: the removed subroutes no
+  // longer have a persona gate that would bounce an untyped session.
+  it.each(['/setup/org', '/setup/join', '/setup/classroom'])(
+    'leaves an untyped session on removed %s for the 404',
+    async (path) => {
+      untyped();
 
-    const { status, location } = await call('/setup/org');
+      const { status, location } = await call(path);
 
-    expect(status).toBe(307);
-    expect(location).toBe('http://localhost/setup');
-  });
+      expect(status).toBe(200);
+      expect(location).toBeNull();
+    },
+  );
 
   it('keeps /join reachable with its token', async () => {
     untyped();
@@ -192,7 +195,7 @@ describe('proxy — typed and signed-out sessions are unchanged', () => {
     ['/edu', AccountType.EDUCATOR],
     ['/manage', AccountType.MANAGER],
     ['/dashboard', AccountType.STUDENT],
-    ['/setup/join', AccountType.EDUCATOR],
+    ['/setup', AccountType.STUDENT],
   ])('lets a typed session reach %s', async (path, accountType) => {
     typed(accountType);
 
@@ -228,10 +231,18 @@ describe('routeRules — the untyped predicate is per rule, never a catch-all', 
     expect(ruleFor('/setup')?.allowedAccountTypes).toBeUndefined();
   });
 
-  it.each(['/app', '/edu', '/manage', '/dashboard', '/billing', '/checkout', '/setup/org'])(
+  it.each(['/app', '/edu', '/manage', '/dashboard', '/billing', '/checkout'])(
     '%s does not admit an untyped session',
     (path) => {
       expect(ruleFor(path)?.allowUntyped).toBeUndefined();
+    },
+  );
+
+  it.each(['/setup/org', '/setup/join', '/setup/classroom'])(
+    'removed %s resolves to the same allowUntyped /setup rule',
+    (path) => {
+      expect(ruleFor(path)?.allowUntyped).toBe(true);
+      expect(ruleFor(path)?.matcher.source).toBe(ruleFor('/setup')?.matcher.source);
     },
   );
 });

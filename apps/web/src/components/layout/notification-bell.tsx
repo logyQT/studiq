@@ -10,10 +10,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@studiq/ui';
-import { Bell, CheckCheck, ClipboardCheck, FileCheck2, Flag, UserPlus } from 'lucide-react';
+import { Bell, CheckCheck, ClipboardCheck, FileCheck2, Flag, Lock, UserPlus } from 'lucide-react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
+import { formatDateTime } from '@/lib/datetime';
 import {
   useMarkAllNotificationsRead,
   useMarkNotificationRead,
@@ -33,6 +34,7 @@ const ICONS: Record<NotificationType, typeof Bell> = {
   assignment_graded: FileCheck2,
   report_message: Flag,
   invitation_accepted: UserPlus,
+  bank_items_reserved: Lock,
 };
 
 /**
@@ -61,6 +63,8 @@ export function NotificationBell() {
     window.addEventListener(OPEN_NOTIFICATIONS_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_NOTIFICATIONS_EVENT, onOpen);
   }, []);
+
+  const when = (value: unknown) => (typeof value === 'string' ? formatDateTime(value, locale) : '');
 
   function openItem(item: NotificationItem) {
     if (!item.readAt) markRead.mutate(item.id);
@@ -170,8 +174,11 @@ export function NotificationBell() {
                       <span className="min-w-0 flex-1">
                         <span className={`block text-sm ${item.readAt ? '' : 'font-medium'}`}>
                           {t(`type_${item.type}`, {
+                            ...params,
                             title: params.title ?? t('untitled'),
                             name: params.name ?? t('someone'),
+                            opensAt: when(params.opensAt),
+                            closesAt: when(params.closesAt),
                           })}
                         </span>
                         <span className="block text-xs text-muted-foreground">

@@ -10,6 +10,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { BillingSubscriptionCard } from '@/components/billing/BillingSubscriptionCard';
 import { BillingPageShell, CurrentPlanCardHeader } from '@/components/billing/billing-page-parts';
 import { PlanUnionBadge } from '@/components/billing/plan-union-badge';
+import { UsageCard } from '@/components/billing/usage-card';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { billingScopeUrl, invoiceHistoryPath } from '@/lib/billing-subscription';
@@ -165,6 +166,8 @@ export function BillingPage({ accountType, upgradePath, personal = false }: Bill
           )}
         </CardContent>
       </Card>
+
+      <UsageCard upgradePath={upgradePath} />
 
       {historyPath && (
         <Button variant="link" className="px-0" asChild>
