@@ -411,11 +411,7 @@ export default function SessionClient(props: SessionClientProps) {
         pendingUpdatesRef.current,
         hasFinalisedRef.current ? 0 : keep,
       );
-      if (send.length === 0) {
-        // An undo can take back the only rating that failed.
-        if (held.length === 0) clearRatingsUnsaved();
-        return true;
-      }
+      if (send.length === 0) return true;
       pendingUpdatesRef.current = held;
       try {
         const body = await apiPost<unknown>(PRACTICE_BATCH_URL, batchBody(send));
@@ -669,6 +665,9 @@ export default function SessionClient(props: SessionClientProps) {
       dropUndo();
       if (!canUndoRating(pendingUpdatesRef.current, seq, highestSentRef.current)) return false;
       pendingUpdatesRef.current.pop();
+      // A failed rating stays in the buffer because it can no longer be undone; an empty buffer
+      // therefore means no rating is waiting for a save.
+      if (pendingUpdatesRef.current.length === 0) clearRatingsUnsaved();
       preReviewRef.current.delete(card.id);
       setMissedCards(undoStep.missedCards);
       setCurrentIndex(visibleCards.findIndex((c) => c.id === card.id));
