@@ -1,9 +1,12 @@
 import {
   BatchPracticeSchema,
+  CardStatsPageSchema,
   CompleteSessionSchema,
+  FlashcardPracticeAggregateSchema,
   LogPracticeSchema,
   PracticeCardsPageSchema,
   PracticePrepareQuerySchema,
+  PracticeStatsSummarySchema,
 } from '@studiq/server/models/flashcard-practice.model';
 import { describe, expect, it } from 'vitest';
 
@@ -183,5 +186,106 @@ describe('PracticeCardsPageSchema (#1865)', () => {
     });
     expect(result.data?.hasMore).toBe(false);
     expect(result.data?.nextCursor).toBeNull();
+  });
+});
+
+describe('CardStatsPageSchema (#1865)', () => {
+  const item = {
+    id: 'fc-1',
+    front: 'F',
+    back: 'B',
+    state: 'review',
+    totalAttempts: 1050,
+    correctRate: 67,
+    isLeech: false,
+    suspended: false,
+    leechStage: 0,
+    mistakeCount: 350,
+  };
+
+  it('accepts a full card stats item and fills nullable defaults', () => {
+    const result = CardStatsPageSchema.safeParse({ items: [item], hasMore: true });
+
+    expect(result.success).toBe(true);
+    expect(result.data?.items[0]).toMatchObject({
+      createdAt: null,
+      lastPracticedAt: null,
+      easinessFactor: null,
+      intervalValue: null,
+      intervalUnit: null,
+      nextReviewAt: null,
+      repetitions: null,
+      leechRestUntil: null,
+      learningStep: null,
+      totalAttempts: 1050,
+      mistakeCount: 350,
+    });
+    expect(result.data?.hasMore).toBe(true);
+  });
+
+  it('accepts only minutes or days as the interval unit', () => {
+    expect(
+      CardStatsPageSchema.safeParse({
+        items: [
+          { ...item, intervalUnit: 'minutes' },
+          { ...item, intervalUnit: 'days' },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      CardStatsPageSchema.safeParse({ items: [{ ...item, intervalUnit: 'weeks' }] }).success,
+    ).toBe(false);
+  });
+
+  it('defaults an empty page payload', () => {
+    const result = CardStatsPageSchema.safeParse({});
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual({ items: [], hasMore: false });
+  });
+});
+
+describe('PracticeStatsSummarySchema (#1865)', () => {
+  it('parses the four aggregate fields', () => {
+    const summary = {
+      totalPracticed: 1051,
+      totalDue: 601,
+      totalCardsReviewed: 1002,
+      averageEasinessFactor: 2.51,
+    };
+    const result = PracticeStatsSummarySchema.safeParse(summary);
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual(summary);
+  });
+
+  it('rejects a payload with a missing field', () => {
+    expect(PracticeStatsSummarySchema.safeParse({ totalPracticed: 1, totalDue: 1 }).success).toBe(
+      false,
+    );
+  });
+});
+
+describe('FlashcardPracticeAggregateSchema (#1865)', () => {
+  it('parses the attempt aggregate', () => {
+    const result = FlashcardPracticeAggregateSchema.safeParse({
+      totalAttempts: 1050,
+      correctAttempts: 700,
+      responseTimeMsSum: 2_100_000,
+    });
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual({
+      totalAttempts: 1050,
+      correctAttempts: 700,
+      responseTimeMsSum: 2_100_000,
+    });
+  });
+
+  it('rejects a payload with a string count', () => {
+    expect(
+      FlashcardPracticeAggregateSchema.safeParse({
+        totalAttempts: '1050',
+        correctAttempts: 700,
+        responseTimeMsSum: 2_100_000,
+      }).success,
+    ).toBe(false);
   });
 });
