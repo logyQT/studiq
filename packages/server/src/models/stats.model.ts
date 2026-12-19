@@ -184,21 +184,27 @@ export type TeacherFeedItem = z.infer<typeof TeacherFeedItemSchema>;
 /** The whole `get_teacher_activity_feed` payload. */
 export const TeacherFeedSchema = z.array(TeacherFeedItemSchema);
 
-export interface TeacherQuizStatsItem {
-  id: string;
+/** One item of `get_teacher_quiz_stats` (an element of the `json` array). */
+export const TeacherQuizStatsItemSchema = z.object({
+  id: z.string(),
   /**
    * Display name: the attempt's stored `config.title`, else the quiz the
    * assignment was built from, else the assignment title. `null` when none of
    * those exist — the clients render a localized „untitled quiz” label.
    */
-  title: string | null;
+  title: z.string().nullable(),
   /** Attempts started (a row exists as soon as a student opens the quiz). */
-  totalAttempts: number;
+  totalAttempts: z.number(),
   /** Mean of the per-attempt scores normalised to their own max (points or question count) over completed attempts, 0–100. */
-  avgScore: number;
+  avgScore: z.number(),
   /** Completed / started attempts as an integer percent, 0–100. */
-  avgCompletionRate: number;
-}
+  avgCompletionRate: z.number(),
+});
+
+export type TeacherQuizStatsItem = z.infer<typeof TeacherQuizStatsItemSchema>;
+
+/** The whole `get_teacher_quiz_stats` payload. */
+export const TeacherQuizStatsSchema = z.array(TeacherQuizStatsItemSchema);
 
 export interface WeakDeckItem {
   deckId: string;

@@ -185,6 +185,12 @@ export const searchKeys = {
   query: (q: string) => ['search', q] as const,
 };
 
+/** Plan usage counts follow the active org's limits, so the org is a key segment. */
+export const usageKeys = {
+  all: ['me', 'usage'] as const,
+  org: (orgId: string | null | undefined) => ['me', 'usage', orgId ?? 'personal'] as const,
+};
+
 export const paymentKeys = {
   all: ['me', 'payments'] as const,
 };

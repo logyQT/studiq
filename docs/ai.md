@@ -20,7 +20,7 @@ POST /api/v1/ai/chat
   → AI SDK UI message stream (reasoning is not sent)
 ```
 
-The route stores `{ conversationId, requestContext }` in `AsyncLocalStorage` for the whole tool-call stack. `conversationId` is the first message id, or a new UUID.
+The route stores `{ conversationId, requestContext, budget }` in `AsyncLocalStorage` for the whole tool-call stack. `conversationId` is the first message id, or a new UUID. The read tools (§ Reading existing content) take the caller's `requestContext` from that store and never accept identity from tool input.
 
 ### Key files
 
@@ -28,7 +28,9 @@ The route stores `{ conversationId, requestContext }` in `AsyncLocalStorage` for
 | -------------------------------------------------------- | ------------------------------------------------------------------------- |
 | `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts`     | Entry point: auth, entitlement, rate limit, budget, `streamText`          |
 | `packages/server/src/agents/system.ts`                   | Agent Q system prompt                                                     |
-| `packages/server/src/agents/tools/generic/*.tool.ts`     | The nine registered tools                                                 |
+| `packages/server/src/agents/tools/generic/*.tool.ts`     | The nine generation and utility tools                                     |
+| `packages/server/src/agents/tools/read/*.tool.ts`        | The eight read tools for existing flashcards and questions                |
+| `packages/server/src/agents/tools/read/shared.ts`        | Read-tool bounds, projection mapping and controller error mapping         |
 | `packages/server/src/agents/tools/generic/url-guard.ts`  | SSRF guard used by `webfetch`                                             |
 | `packages/server/src/agents/tools/generic/safe-fetch.ts` | Guarded GET for the tools that read the web: redirects, timeout, size cap |
 | `packages/server/src/ai/model.ts`                        | The single chat model and the `x-opencode-session` header                 |
@@ -46,7 +48,7 @@ The route stores `{ conversationId, requestContext }` in `AsyncLocalStorage` for
 
 ## Tools
 
-The chat route registers these nine tools:
+The chat route registers seventeen tools:
 
 | Tool                  | Behavior                                                                             | Side effect     |
 | --------------------- | ------------------------------------------------------------------------------------ | --------------- |
@@ -58,6 +60,14 @@ The chat route registers these nine tools:
 | `generate_flashcards` | Validates cards with `parseFlashcards()` and returns them.                           | Trace row       |
 | `generate_notes`      | Validates notes with `parseNotes()` and returns them (copy-only, nothing stored).    | Trace row       |
 | `generate_questions`  | Validates each question with `TransferQuestionSchema` and returns the valid ones.    | Trace row       |
+| `list_decks`          | Lists or searches readable decks; one bounded page with IDs, names, card counts.     | Read only       |
+| `get_deck`            | Reads one readable deck by ID.                                                       | Read only       |
+| `list_flashcards`     | Lists or searches readable cards by text, deck or topic.                             | Read only       |
+| `get_flashcard`       | Reads one readable card by ID.                                                       | Read only       |
+| `list_question_banks` | Lists or searches readable question banks.                                           | Read only       |
+| `list_questions`      | Lists or searches readable questions by text, bank or type.                          | Read only       |
+| `get_question`        | Reads one readable question by ID.                                                   | Read only       |
+| `reveal_question`     | Reveals one question through the study-reveal path; records exposure.                | Exposure row    |
 | `finish`              | Returns chat text or the final flashcard list. Stops the stream.                     | Trace row       |
 
 `fetch_material` caps its nested call at the request's remaining hold; a hold that cannot pay returns the
@@ -108,11 +118,44 @@ The tool answers `{ type: 'questions', questions, dropped, issues }` with the qu
 
 `questions-block.tsx` renders at the full width of the chat column (the message is synthetic, `content: ''`, so `chat-message.tsx` skips the assistant bubble for it). It starts collapsed: one header row with the count, the question types and two actions. **Practise** runs the kept set as a quiz in the chat (`questions-practice.tsx`): the same `QuizQuestionView` card as the real quiz, driven by `useQuizPlayer` (shared with the landing-page demo), with `toQuizQuestions` and `gradePractice` in `lib/ai-questions.ts` mapping and grading it. A closed question scores one point when the chosen option is correct; an open one is never graded (it is outside the score's denominator and shows its model answer as a self-check). The run is client-side practice only: the transcript lives in memory, so no attempt row, stats or quota are written and the result says so. The options of each question are shuffled per run (the model writes the correct one first; `toQuizQuestions(questions, rng)`), and Try again reshuffles; the review list keeps the generated order. **Practise** is a disabled-with-reason control (tooltip) when every question was discarded. **Review** shows the list: the type, the options with the correct ones marked, and the explanation or model answer. The user can discard single questions (practice and save use the kept ones), picks a bank from `GET /api/v1/questions/banks` (the save row is also shown in the collapsed state, never during practice) and saves them with `POST /api/v1/questions/banks/:id/import` (`toImportBody`). The save control is shown only to a user who holds `question.create` (`usePermission`); anyone else can read and practise the questions. Nothing is written before the save, and the raw tool call is hidden once it succeeded (it stays visible while it runs and when it fails). `ChatResultType` gains `'questions'`.
 
-### Design rule: tools never touch the database
+### Reading existing content (#1998)
 
-No tool imports a Supabase client and no tool reads or writes a table. Tools receive input from the model, validate or transform it, and return a result. Flashcard saving happens **client-side** through authenticated routes (`POST /api/v1/flashcards/decks`, `POST /api/v1/flashcards/batch/create`), which apply the normal RBAC checks.
+The read tools in `packages/server/src/agents/tools/read/` let Agent Q look up the caller's existing
+flashcard and question content before answering about it or acting on it:
 
-The route puts the caller's `RequestContext` in `conversationStorage`, so a future tool that needs the database has the org and permission scope available. The current tools read only `conversationId`.
+| Tool                  | Input (optional unless noted)                    | Output                                                                                                                      |
+| --------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `list_decks`          | `query`, `cursor`                                | `deck_list`: `decks[{id, name, description, cardCount, visibility}]`, `hasMore`, `nextCursor`, `total`                      |
+| `get_deck`            | `deckId` (required)                              | `deck`: `{id, name, description, cardCount, visibility}`                                                                    |
+| `list_flashcards`     | `query`, `deckId`, `topicId`, `cursor`           | `flashcard_list`: `flashcards[{id, front, back, deckId, deckName, topics[{id, name}]}]`, `hasMore`, `nextCursor`            |
+| `get_flashcard`       | `flashcardId` (required)                         | `flashcard`: one card in the same shape                                                                                     |
+| `list_question_banks` | `query`, `cursor`                                | `question_bank_list`: `questionBanks[{id, name, description, questionCount, visibility}]`, `hasMore`, `nextCursor`, `total` |
+| `list_questions`      | `query`, `bankId`, `type`, `page`                | `question_list`: `questions[]`, `page`, `hasMore`, `total`                                                                  |
+| `get_question`        | `questionId` (required)                          | `question`: one question                                                                                                    |
+| `reveal_question`     | `questionId` (required), `includeCorrectOptions` | `question_answer`: `questionId`, `questionType`, `explanation`, `modelAnswer`, `correctOptionIds`                           |
+
+Every list asks the existing controller for at most `READ_PAGE_SIZE` (20) rows and cuts the answer to
+20 again, so a controller that returns more cannot flood the model context. Cursor lists answer
+`hasMore` and `nextCursor`; `list_questions` answers `page` and `hasMore` from `total`. A failure is
+a structured `{ type: 'error', error: <AppErrorCode> }` (for example `NOT_FOUND`, `FORBIDDEN`,
+`UNPROCESSABLE_ENTITY`), never a raw database error or message.
+
+The data-access rule is: **a tool never imports a Supabase client and never queries a table.** A read
+tool calls the existing controller with the caller's `RequestContext` from `conversationStorage`
+(`currentRequestContext()` in `shared.ts`) and never accepts a user, organisation or account type from
+tool input. The controller and service therefore apply the normal RBAC scope, active organisation,
+group sharing, soft-delete filter and assessment seal. A direct ID read of content the caller cannot
+read answers `NOT_FOUND`. The controller already projects question rows through the answer-key rules:
+`explanation`, `is_correct` and `model_answer` are absent from a reader's payload and present only
+when the caller holds the key; the read tool never adds or invents them. A reveal goes only through
+`questionController.studyReveal()`, so a sealed item answers `NOT_FOUND` and a key render records its
+exposure event.
+
+Flashcard saving and question saving stay **client-side** through authenticated routes
+(`POST /api/v1/flashcards/decks`, `POST /api/v1/flashcards/batch/create`, the bank import route),
+which apply the normal RBAC checks. The system prompt tells the model to resolve a name to an ID
+first, ask which item when a match is ambiguous, page with the cursor, never invent IDs or content,
+and use `reveal_question` only when the user asks to see an answer.
 
 ---
 
@@ -234,7 +277,10 @@ export const myTool = tool({
 });
 ```
 
-2. Import it in `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts` and add it to the `tools` object.
+2. Import it in `apps/web/src/app/(backend)/api/v1/ai/chat/route.ts` and add it to the `chatTools`
+   object. A read tool lives under `packages/server/src/agents/tools/read/` and calls an existing
+   controller with the caller's `RequestContext` from `conversationStorage`; it never imports a
+   Supabase client or accepts a caller identity from input.
 3. If the tool must end the turn, add `hasToolCall('<name>')` to `stopWhen`.
 4. Add a test in `__tests__/unit/agents/tools/`.
 
@@ -278,7 +324,7 @@ The account type is not a gate. Access is the `ai.chat` entitlement, so no perso
 
 | Aspect                             | Status                                                                                       |
 | ---------------------------------- | -------------------------------------------------------------------------------------------- |
-| Agent tools access the database    | No. Tools are stateless.                                                                     |
+| Agent tools access the database    | No direct query. Read tools call controllers/services with the request context.              |
 | Flashcard saving goes through RBAC | Yes. The client calls the normal flashcard routes.                                           |
 | RLS                                | Enabled on every public table. New tables enable RLS in their own migration.                 |
 | SSRF protection on `webfetch`      | Yes. `assertSafeExternalUrl()` blocks non-HTTP(S), private, loopback and link-local targets. |
@@ -290,7 +336,7 @@ The account type is not a gate. Access is the `ai.chat` entitlement, so no perso
 
 ### Architectural constraints
 
-1. Tools never touch the database. Data access goes through client-side API calls with RBAC.
+1. Tools never query the database directly. Read tools call the existing controllers/services with the caller's `RequestContext`; saving goes through client-side API calls with RBAC.
 2. Agent sessions are stateless. The only request state is the `AsyncLocalStorage` entry.
 3. Every tool declares a Zod `inputSchema`.
 4. The chat route runs inside `withAuth()` and passes the `RequestContext` to the tool stack.

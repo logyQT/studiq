@@ -1,4 +1,5 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
+import { accessibleFilter, Permission } from '@studiq/server/lib/authz';
 import { QuestionService } from '@studiq/server/services/question.service';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
@@ -25,7 +26,12 @@ const keyAccess = vi.hoisted(() => ({
   canReadQuestionKey: vi.fn(() => false),
   byId: new Map<
     string,
-    { explanation: string | null; modelAnswer: string | null; correctOptionIds: string[] }
+    {
+      explanation: string | null;
+      modelAnswer: string | null;
+      correctOptionIds: string[];
+      acceptedAnswers?: string[];
+    }
   >(),
 }));
 
@@ -42,7 +48,12 @@ vi.mock('@studiq/server/lib/question-keys', async (importOriginal) => ({
   readQuestionKeys: vi.fn((ids: readonly string[]) => {
     const keys = new Map<
       string,
-      { explanation: string | null; modelAnswer: string | null; correctOptionIds: string[] }
+      {
+        explanation: string | null;
+        modelAnswer: string | null;
+        correctOptionIds: string[];
+        acceptedAnswers?: string[];
+      }
     >();
     for (const id of ids) {
       keys.set(
@@ -144,6 +155,7 @@ describe('QuestionService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(accessibleFilter).mockResolvedValue({});
     mock = mockSupabaseClient();
     keyAccess.canReadQuestionKey.mockReset();
     keyAccess.canReadQuestionKey.mockReturnValue(false);
@@ -199,6 +211,46 @@ describe('QuestionService', () => {
       expect(result.success).toBe(true);
       expect(result.data).toBeDefined();
       expect(mock.from).toHaveBeenCalledWith('questions');
+    });
+
+    it('inserts a spelling answer on the protected column with empty content and is_correct', async () => {
+      const mockQuestion = { id: 'q-spell', type: 'spelling', content: 'dom' };
+      mock.from.mockReturnValueOnce(chain([], 0));
+      mock.from.mockReturnValueOnce(chain(mockQuestion));
+      const options = chain(null);
+      mock.from.mockReturnValueOnce(options);
+      mock.from.mockReturnValueOnce(chain(mockQuestion));
+
+      const result = await service.create(
+        {
+          bankId: '00000000-0000-4000-8020-000000000001',
+          type: 'spelling',
+          content: 'dom',
+          answers: [
+            { content: 'house', isCorrect: true, orderIndex: 0 },
+            { content: 'home', isCorrect: true, orderIndex: 1 },
+          ],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(options.insert).toHaveBeenCalledWith([
+        {
+          question_id: 'q-spell',
+          content: '',
+          is_correct: true,
+          order_index: 0,
+          spelling_answer: 'house',
+        },
+        {
+          question_id: 'q-spell',
+          content: '',
+          is_correct: true,
+          order_index: 1,
+          spelling_answer: 'home',
+        },
+      ]);
     });
 
     it('never asks PostgREST for `*` on questions (#1173)', async () => {
@@ -797,6 +849,99 @@ describe('QuestionService', () => {
       expect(mock.from).toHaveBeenCalledTimes(2);
     });
 
+    it('writes a spelling update as accepted spellings on the protected column', async () => {
+      keyAccess.byId.set('q-spell', {
+        explanation: null,
+        modelAnswer: null,
+        correctOptionIds: ['ans-1'],
+        acceptedAnswers: ['house'],
+      });
+      mock.rpc.mockResolvedValue({ data: null, error: null });
+      mock.from.mockReturnValueOnce(
+        chain({
+          type: 'spelling',
+          question_answers: [{ id: 'ans-1', content: '', order_index: 0 }],
+        }),
+      );
+      mock.from.mockReturnValue(chain({ id: 'q-spell', type: 'spelling' }));
+
+      const result = await service.update(
+        'q-spell',
+        {
+          answers: [
+            { content: 'house', isCorrect: true, orderIndex: 0 },
+            { content: 'home', isCorrect: true, orderIndex: 1 },
+          ],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(mock.rpc).toHaveBeenCalledWith('replace_question_options', {
+        p_question_id: 'q-spell',
+        p_options: [
+          { content: '', is_correct: true, order_index: 0, spelling_answer: 'house' },
+          { content: '', is_correct: true, order_index: 1, spelling_answer: 'home' },
+        ],
+      });
+    });
+
+    it('refuses a spelling update that marks an option incorrect without a type in the patch', async () => {
+      keyAccess.byId.set('q-spell', {
+        explanation: null,
+        modelAnswer: null,
+        correctOptionIds: ['ans-1', 'ans-2'],
+        acceptedAnswers: ['house', 'home'],
+      });
+      mock.from.mockReturnValueOnce(
+        chain({
+          type: 'spelling',
+          question_answers: [
+            { id: 'ans-1', content: '', order_index: 0 },
+            { id: 'ans-2', content: '', order_index: 1 },
+          ],
+        }),
+      );
+
+      const result = await service.update(
+        'q-spell',
+        { answers: [{ content: 'wrong', isCorrect: false, orderIndex: 0 }] },
+        ctx,
+      );
+
+      expect(result).toMatchObject({ success: false, error: 'UNPROCESSABLE_ENTITY' });
+      if (!result.success) expect(result.details?.[0]?.path).toEqual(['answers']);
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+
+    it('refuses a spelling update that marks an option incorrect when the type is sent', async () => {
+      keyAccess.byId.set('q-spell', {
+        explanation: null,
+        modelAnswer: null,
+        correctOptionIds: ['ans-1'],
+        acceptedAnswers: ['house'],
+      });
+      mock.from.mockReturnValueOnce(
+        chain({
+          type: 'spelling',
+          question_answers: [{ id: 'ans-1', content: '', order_index: 0 }],
+        }),
+      );
+
+      const result = await service.update(
+        'q-spell',
+        {
+          type: 'spelling',
+          answers: [{ content: 'wrong', isCorrect: false, orderIndex: 0 }],
+        },
+        ctx,
+      );
+
+      expect(result).toMatchObject({ success: false, error: 'UNPROCESSABLE_ENTITY' });
+      if (!result.success) expect(result.details?.[0]?.path).toEqual(['answers']);
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+
     it('leaves the answers alone when the patch has none (#1647)', async () => {
       mock.rpc.mockResolvedValue({ data: null, error: null });
       mock.from.mockReturnValueOnce(chain(CURRENT));
@@ -917,6 +1062,62 @@ describe('QuestionService', () => {
       expect(readQuestionKeys).not.toHaveBeenCalled();
     });
 
+    it('hides accepted spellings from a reader who cannot read the key', async () => {
+      keyAccess.canReadQuestionKey.mockReturnValue(false);
+      mock.from.mockReturnValue(
+        chain({
+          id: 'q-spell',
+          type: 'spelling',
+          content: 'dom',
+          question_answers: [{ id: 'ans-1', content: 'house', order_index: 0 }],
+        }),
+      );
+
+      const result = await service.getById('q-spell', ctx);
+
+      expect(result.success).toBe(true);
+      expect(result.data).toStrictEqual({
+        id: 'q-spell',
+        type: 'spelling',
+        content: 'dom',
+        question_answers: [],
+        topics: [],
+      });
+    });
+
+    it('restores accepted spellings from the key reader for a key reader', async () => {
+      keyAccess.canReadQuestionKey.mockReturnValue(true);
+      keyAccess.byId.set('q-spell', {
+        explanation: null,
+        modelAnswer: null,
+        correctOptionIds: ['ans-1', 'ans-2'],
+        acceptedAnswers: ['house', 'home'],
+      });
+      mock.from.mockReturnValue(
+        chain({
+          id: 'q-spell',
+          type: 'spelling',
+          content: 'dom',
+          question_answers: [
+            { id: 'ans-1', content: '', order_index: 0 },
+            { id: 'ans-2', content: '', order_index: 1 },
+          ],
+        }),
+      );
+
+      const result = await service.getById('q-spell', ctx);
+
+      expect(result.success).toBe(true);
+      expect(result.data).toMatchObject({
+        id: 'q-spell',
+        type: 'spelling',
+        question_answers: [
+          { id: 'ans-1', content: 'house', order_index: 0, is_correct: true },
+          { id: 'ans-2', content: 'home', order_index: 1, is_correct: true },
+        ],
+      });
+    });
+
     it('adds the key and the explanation for a staff caller, from that question id', async () => {
       keyAccess.canReadQuestionKey.mockReturnValue(true);
       mock.from.mockReturnValue(chain(questionRow));
@@ -966,6 +1167,7 @@ describe('QuestionService', () => {
           explanation: 'Because A',
           modelAnswer: null,
           correctOptionIds: [],
+          acceptedAnswers: [],
         },
       });
     });
@@ -1001,6 +1203,34 @@ describe('QuestionService', () => {
       const result = await service.studyReveal('q-missing', {}, ctx);
 
       expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(readQuestionKeys).not.toHaveBeenCalled();
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('loads the reveal row through the caller question.read scope', async () => {
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      const query = chain(item);
+      mock.from.mockReturnValueOnce(query);
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result.success).toBe(true);
+      expect(accessibleFilter).toHaveBeenCalledWith(ctx, Permission.QUESTION_READ, 'question');
+      expect(query.eq).toHaveBeenCalledWith('id', 'q-1');
+      expect(query.eq).toHaveBeenCalledWith('created_by', ctx.userId);
+      expect(query.is).toHaveBeenCalledWith('organization_id', null);
+    });
+
+    it('answers NOT_FOUND without reading a key when the readable scope is impossible', async () => {
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({ _impossible: true });
+
+      const result = await service.studyReveal('q-1', { includeKey: true }, ctx);
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(mock.from).not.toHaveBeenCalled();
       expect(readQuestionKeys).not.toHaveBeenCalled();
       expect(exposure.recordExposure).not.toHaveBeenCalled();
     });
@@ -1048,9 +1278,97 @@ describe('QuestionService', () => {
 
       expect(result).toEqual({
         success: true,
-        data: { type: 'mcq', explanation: null, modelAnswer: null, correctOptionIds: [] },
+        data: {
+          type: 'mcq',
+          explanation: null,
+          modelAnswer: null,
+          correctOptionIds: [],
+          acceptedAnswers: [],
+        },
       });
       expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('does not return or record accepted spellings when includeKey is false', async () => {
+      keyAccess.byId.set('q-spell', {
+        explanation: null,
+        modelAnswer: null,
+        correctOptionIds: ['ans-1', 'ans-2'],
+        acceptedAnswers: ['dom', 'house'],
+      });
+      mock.from.mockReturnValueOnce(chain({ ...item, id: 'q-spell', type: 'spelling' }));
+
+      const result = await service.studyReveal('q-spell', {}, ctx);
+
+      expect(result).toEqual({
+        success: true,
+        data: {
+          type: 'spelling',
+          explanation: null,
+          modelAnswer: null,
+          correctOptionIds: [],
+          acceptedAnswers: [],
+        },
+      });
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('does not return accepted spellings for an mcq reveal', async () => {
+      keyAccess.byId.set('q-1', {
+        explanation: 'Because A',
+        modelAnswer: null,
+        correctOptionIds: ['ans-1'],
+        acceptedAnswers: ['krowa'],
+      });
+      mock.from.mockReturnValueOnce(chain({ ...item, type: 'mcq' }));
+
+      const result = await service.studyReveal('q-1', { includeKey: true }, ctx);
+
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data.acceptedAnswers).toEqual([]);
+    });
+
+    it('does not return accepted spellings for a true_false reveal', async () => {
+      keyAccess.byId.set('q-1', {
+        explanation: 'Because true',
+        modelAnswer: null,
+        correctOptionIds: ['ans-1'],
+        acceptedAnswers: ['Prawda'],
+      });
+      mock.from.mockReturnValueOnce(chain({ ...item, type: 'true_false' }));
+
+      const result = await service.studyReveal('q-1', { includeKey: true }, ctx);
+
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data.acceptedAnswers).toEqual([]);
+    });
+
+    it('returns accepted spellings and records exposure when includeKey is true', async () => {
+      keyAccess.byId.set('q-spell', {
+        explanation: null,
+        modelAnswer: null,
+        correctOptionIds: ['ans-1', 'ans-2'],
+        acceptedAnswers: ['dom', 'house'],
+      });
+      mock.from.mockReturnValueOnce(chain({ ...item, id: 'q-spell', type: 'spelling' }));
+
+      const result = await service.studyReveal('q-spell', { includeKey: true }, ctx);
+
+      expect(result).toEqual({
+        success: true,
+        data: {
+          type: 'spelling',
+          explanation: null,
+          modelAnswer: null,
+          correctOptionIds: ['ans-1', 'ans-2'],
+          acceptedAnswers: ['dom', 'house'],
+        },
+      });
+      expect(exposure.recordExposure).toHaveBeenCalledTimes(1);
+      expect(exposure.recordExposure).toHaveBeenCalledWith({
+        studentId: ctx.userId,
+        questionIds: ['q-spell'],
+      });
     });
 
     it('records no exposure for an empty explanation', async () => {

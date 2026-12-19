@@ -13,7 +13,7 @@ Brak sesji.
 
 ## Steps
 
-1. Wpisz poprawne imię, e-mail i typ konta. Kolejno wpisz hasła: „abc” ; „abcdefgh” ; „Abcdefgh” ; „abcdefg1” ; 129 znaków „Aa1…”.
+1. Wpisz poprawne imię i e-mail (rejestracja nie pyta o typ konta, ADR-0016 §4.5). Kolejno wpisz hasła: „abc” ; „abcdefgh” ; „Abcdefgh” ; „abcdefg1” ; 129 znaków „Aa1…”.
 2. Po każdym kliknij „Zarejestruj się”.
 
 ## Expected result
@@ -53,8 +53,8 @@ bookkeeping that gives the run a deterministic, isolated identity:
 
 - `/register` is public and renders the Polish form by default: the page heading
   „Utwórz konto”, subtitle „Dołącz do StudiQ i rozpocznij naukę”, fields
-  „Imię i Nazwisko”, „Adres e-mail”, „Jestem” (select: „Uczniem”,
-  „Nauczycielem”, „Menedżerem”), „Hasło”, button „Zarejestruj się”.
+  „Imię i Nazwisko”, „Adres e-mail”, „Hasło” and button „Zarejestruj się”.
+  Sign-up asks for no persona (ADR-0016 §4.5), so there is no account-type control.
 - Validation runs on submit, not on change, and the message replaces the previous
   one under the password field (`data-slot="form-message"`); it is not a toast and
   the URL stays `/register`.

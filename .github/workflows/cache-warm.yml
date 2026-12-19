@@ -100,6 +100,8 @@ jobs:
             install: chromium
           - key: firefox
             install: firefox
+          - key: webkit
+            install: webkit
     steps:
       - uses: actions/checkout@v7
         with:
@@ -134,10 +136,9 @@ jobs:
           # never be re-saved under the current lockfile.
           key: playwright-ubuntu-24.04-${{ matrix.key }}-${{ hashFiles('bun.lock') }}
       - name: Install browser
-        # Browser binaries only. Neither test leg needs apt on ubuntu-24.04 any
-        # more: chromium's dependency list is already on the image, and
-        # firefox's 36 extra packages are dlopened media codecs, not linked
-        # libraries (see scripts/check-playwright-runtime.sh).
+        # Browser binaries only. Chromium and firefox need no apt on ubuntu-24.04
+        # (see scripts/check-playwright-runtime.sh); webkit's system libraries
+        # are installed by verify.yml's `--with-deps` on the nightly leg.
         run: bunx playwright install ${{ matrix.install }}
       - name: Save Playwright cache
         if: github.ref == 'refs/heads/main' && steps.pw-cache.outputs.cache-hit != 'true'

@@ -447,6 +447,111 @@ describe('NotificationService: producers', () => {
     ]);
   });
 
+  it('tells each other owner of a reserved item, with the publisher name', async () => {
+    const insert = builder();
+    const { service: s } = service({
+      teacher_assignments: [
+        builder({
+          data: {
+            title: 'Kartkówka z fizyki',
+            organization_id: 'org-1',
+            start_time: '2026-11-20T08:00:00Z',
+            deadline: '2026-11-20T08:45:00Z',
+            seal_org_wide: true,
+          },
+          error: null,
+        }),
+      ],
+      assignment_questions: [
+        builder({
+          data: [
+            {
+              questions: {
+                created_by: 'owner',
+                bank_id: 'bank-1',
+                organization_id: 'org-1',
+                question_banks: { name: 'Fizyka', organization_id: 'org-1' },
+              },
+            },
+          ],
+          error: null,
+        }),
+      ],
+      assignment_targets: [builder({ data: [], error: null })],
+      org_members: [builder({ data: [{ user_id: 'owner' }], error: null })],
+      profiles: [
+        builder({ data: { full_name: 'Jan Kowalski', email: 'jan@example.com' }, error: null }),
+      ],
+      notifications: [insert],
+    });
+
+    await s.bankItemsReserved({ assignmentId: 'a1', publisherId: 'teacher' });
+
+    expect(insert.insert).toHaveBeenCalledWith([
+      {
+        user_id: 'owner',
+        organization_id: 'org-1',
+        type: 'bank_items_reserved',
+        payload: {
+          title: 'Kartkówka z fizyki',
+          count: 1,
+          bankId: 'bank-1',
+          bankNames: ['Fizyka'],
+          groupNames: [],
+          opensAt: '2026-11-20T08:00:00Z',
+          closesAt: '2026-11-20T08:45:00Z',
+          sealOrgWide: true,
+          publisherName: 'Jan Kowalski',
+        },
+      },
+    ]);
+  });
+
+  it('writes nothing, and reads no profile, when no other owner has an item', async () => {
+    const { admin, service: s } = service({
+      teacher_assignments: [assignment],
+      assignment_questions: [
+        builder({
+          data: [
+            {
+              questions: {
+                created_by: 'teacher',
+                bank_id: 'bank-1',
+                organization_id: 'org-1',
+                question_banks: { name: 'Fizyka', organization_id: 'org-1' },
+              },
+            },
+          ],
+          error: null,
+        }),
+      ],
+      assignment_targets: [builder({ data: [], error: null })],
+    });
+
+    await s.bankItemsReserved({ assignmentId: 'a1', publisherId: 'teacher' });
+
+    expect(admin.calls.profiles).toBeUndefined();
+    expect(admin.calls.notifications).toBeUndefined();
+  });
+
+  it('keeps the error code of a failed reservation read in the log', async () => {
+    const { service: s } = service({
+      teacher_assignments: [assignment],
+      assignment_questions: [
+        builder({ data: null, error: { code: 'PGRST116', message: 'no rows' } }),
+      ],
+    });
+
+    await expect(
+      s.bankItemsReserved({ assignmentId: 'a1', publisherId: 'teacher' }),
+    ).resolves.toBeUndefined();
+
+    expect(logError).toHaveBeenCalledWith('notification.failed', {
+      type: 'bank_items_reserved',
+      errorCode: 'NOT_FOUND',
+    });
+  });
+
   it('names the sender of a report message, falling back to the part of the e-mail before @', async () => {
     const insert = builder();
     const { service: s } = service({
@@ -546,6 +651,7 @@ describe('noopNotifier', () => {
     await expect(
       Promise.all([
         noopNotifier.assignmentPublished({ assignmentId: 'a', teacherId: 't' }),
+        noopNotifier.bankItemsReserved({ assignmentId: 'a', publisherId: 't' }),
         noopNotifier.assignmentGraded({ assignmentId: 'a', studentId: 's' }),
         noopNotifier.reportMessage({
           reportId: 'r',
@@ -555,17 +661,18 @@ describe('noopNotifier', () => {
         }),
         noopNotifier.invitationAccepted({ inviterId: 'i', memberId: 'm', organizationId: 'o' }),
       ]),
-    ).resolves.toEqual([undefined, undefined, undefined, undefined]);
+    ).resolves.toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 });
 
 describe('notification schemas', () => {
-  it('knows the four kinds the database allows', () => {
+  it('knows the five kinds the database allows', () => {
     expect([...NOTIFICATION_TYPES]).toEqual([
       'assignment_published',
       'assignment_graded',
       'report_message',
       'invitation_accepted',
+      'bank_items_reserved',
     ]);
   });
 

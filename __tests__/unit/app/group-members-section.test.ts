@@ -40,6 +40,7 @@ function Harness() {
     hasPeople: true,
     addable: [],
     canWrite: true,
+    selfId: 'u1',
     loading: false,
     error: false,
     addableLoading: false,
@@ -63,5 +64,16 @@ describe('GroupMembersSection', () => {
     const markup = render();
     expect(markup, 'the dialog rendered').toContain('data-testid="add-dialog"');
     expect([...(dialog.props?.takenIds ?? [])]).toEqual(['u1', 'u2']);
+  });
+
+  it('offers no role change and no removal on the row of the caller (#1773)', () => {
+    const markup = render();
+    const [own, other] = markup.split('<li').slice(1);
+
+    expect(own).toContain('(you)');
+    expect(own).toContain('You cannot change your own role or remove yourself.');
+    expect(own).not.toContain('<button');
+    expect(other).not.toContain('(you)');
+    expect(other).toContain('role="combobox"');
   });
 });

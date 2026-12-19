@@ -44,4 +44,8 @@ describe('topic card hides the actions the API refuses (#1567)', () => {
   it('carries the topic organization on the payload the gate reads', () => {
     expect(readFileSync(MODEL, 'utf8')).toContain('organization_id?: string | null;');
   });
+
+  it('names the context-menu select item for topics', () => {
+    expect(card).toContain("selectKey: 'select_topics'");
+  });
 });

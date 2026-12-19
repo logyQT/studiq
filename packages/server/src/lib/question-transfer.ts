@@ -9,7 +9,7 @@ import {
  *
  * `type,content,explanation,model_answer,topics,answer_1 … answer_10,correct`
  *
- * - `type`: `mcq`, `true_false` or `open`.
+ * - `type`: `mcq`, `true_false`, `open` or `spelling`.
  * - `explanation`: the choice item's teaching artefact; `model_answer`: the open item's (#1173).
  * - `topics`: names separated by `;`. A name that itself contains `;` or `\` escapes it with
  *   `\` (`Geo\;grafia`), so a topic always round-trips as the same single topic.

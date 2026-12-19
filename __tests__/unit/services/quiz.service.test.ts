@@ -250,6 +250,45 @@ describe('QuizService', () => {
       expect(projection).not.toContain('search_vector');
     });
 
+    it('strips accepted spellings from a generated spelling quiz without touching choice options', async () => {
+      const questionsBuilder = qb([
+        {
+          id: 'q-spell',
+          type: 'spelling',
+          content: 'dom',
+          question_answers: [{ id: 'o-1', content: 'house' }],
+        },
+        {
+          id: 'q-mcq',
+          type: 'mcq',
+          content: 'Stolica?',
+          question_answers: [{ id: 'o-2', content: 'Warszawa' }],
+        },
+      ]);
+      mock.from.mockReturnValueOnce(qb(null, null, 0)); // daily attempt count
+      mock.from.mockReturnValueOnce(questionsBuilder);
+      mock.from.mockReturnValueOnce(qb({ id: 'attempt-1', user_id: ctx.userId }));
+      mock.from.mockReturnValueOnce(qb(null));
+
+      const result = await service.generateQuiz(
+        { questionTypes: ['spelling', 'mcq'], questionCount: 2 },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      const questions = quizQuestions(result);
+      expect(questions).toHaveLength(2);
+      expect(questions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'q-spell', question_answers: [] }),
+          expect.objectContaining({
+            id: 'q-mcq',
+            question_answers: [{ id: 'o-2', content: 'Warszawa' }],
+          }),
+        ]),
+      );
+    });
+
     it('narrows the question query to the selected topics', async () => {
       const questionsBuilder = qb([
         { id: 'q-1', type: 'mcq', content: 'Q1', question_answers: [] },

@@ -25,6 +25,11 @@ vi.mock('@studiq/ui', async (importOriginal) => {
     DialogFooter: wrapper,
     DialogHeader: wrapper,
     DialogTitle: wrapper,
+    Drawer: wrapper,
+    DrawerContent: wrapper,
+    DrawerDescription: wrapper,
+    DrawerHeader: wrapper,
+    DrawerTitle: wrapper,
   };
 });
 

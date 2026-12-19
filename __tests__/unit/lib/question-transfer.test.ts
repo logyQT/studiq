@@ -46,6 +46,15 @@ const open = {
   topics: [],
   answers: [],
 };
+const spelling = {
+  type: 'spelling' as const,
+  content: 'dom',
+  topics: ['Angielski'],
+  answers: [
+    { content: 'house', isCorrect: true },
+    { content: 'home', isCorrect: true },
+  ],
+};
 
 function readCsv(csv: string) {
   const parsed = parse<Record<string, string>>(csv, {
@@ -111,6 +120,7 @@ describe('csvRecordsToQuestions', () => {
       mcq,
       trueFalse,
       open,
+      spelling,
       { ...mcq, content: '=1+1', explanation: `${TEACHING} =1+1`, topics: [] },
       // Values that look escaped already: the apostrophes are the user's text, not our escape.
       {
@@ -188,8 +198,8 @@ describe('csvRecordsToQuestions', () => {
 });
 
 describe('TransferQuestionSchema', () => {
-  it('accepts the three question types in their valid shapes', () => {
-    for (const q of [mcq, trueFalse, open]) {
+  it('accepts the four question types in their valid shapes', () => {
+    for (const q of [mcq, trueFalse, open, spelling]) {
       expect(TransferQuestionSchema.safeParse(q).success).toBe(true);
     }
   });
@@ -206,6 +216,11 @@ describe('TransferQuestionSchema', () => {
       { ...trueFalse, answers: trueFalse.answers.map((a) => ({ ...a, isCorrect: true })) },
     ],
     ['open with answers', { ...open, answers: mcq.answers }],
+    ['spelling without answers', { ...spelling, answers: [] }],
+    [
+      'spelling with a rejected variant',
+      { ...spelling, answers: [{ content: 'house', isCorrect: true }, ...mcq.answers.slice(0, 1)] },
+    ],
     ['empty content', { ...open, content: '   ' }],
     ['content over 255 characters', { ...open, content: 'x'.repeat(256) }],
     ['unknown type', { ...open, type: 'essay' }],

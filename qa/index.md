@@ -37,16 +37,16 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | ONB-01      | P2 ważny       | Nauczyciel bez organizacji → /setup                                  | —           | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-02      | P1 krytyczny   | Utworzenie klasy (bez zaproszeń)                                     | ONB-01      | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-03      | P2 ważny       | Dołączenie nauczyciela do istniejącej organizacji kodem              | —           | ONB – Onboarding, organizacje i zaproszenia       |
-| ONB-04      | P2 ważny       | Manager bez organizacji → /setup/org                                 | —           | ONB – Onboarding, organizacje i zaproszenia       |
+| ONB-04      | P2 ważny       | Manager bez organizacji → /setup                                     | —           | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-05      | P2 ważny       | Student bez organizacji (S3)                                         | —           | ONB – Onboarding, organizacje i zaproszenia       |
-| ONB-06      | P2 ważny       | Student – dołączenie do klasy kodem (/app/join)                      | MGR-INV-01  | ONB – Onboarding, organizacje i zaproszenia       |
+| ONB-06      | P2 ważny       | Student – dołączenie do klasy kodem (/setup)                         | MGR-INV-01  | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-07      | P1 krytyczny   | Przełączanie organizacji (M1 / T1)                                   | —           | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-08      | P2 ważny       | Rejestracja z zaproszenia – ścieżka poprawna                         | MGR-INV-01  | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-09      | P2 ważny       | /join – brak tokenu, zły token, wygasły token                        | —           | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-10      | P1 krytyczny   | Limit członków organizacji przy akceptacji zaproszeń                 | —           | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-11      | P1 krytyczny   | Osobista przestrzeń po dołączeniu do organizacji                     | —           | ONB – Onboarding, organizacje i zaproszenia       |
 | STU-01      | P1 krytyczny   | Pulpit studenta – widok i statystyki                                 | —           | STU – Panel studenta (/app)                       |
-| STU-02      | P2 ważny       | Checklista „Pierwsze kroki” (student)                                | —           | STU – Panel studenta (/app)                       |
+| STU-02      | P2 ważny       | Lista „Następne kroki” (student)                                     | —           | STU – Panel studenta (/app)                       |
 | STU-03      | P2 ważny       | Menu boczne studenta                                                 | —           | STU – Panel studenta (/app)                       |
 | STU-04      | P2 ważny       | Strona „Ucz się” – stan z fiszkami do powtórki                       | —           | STU – Panel studenta (/app)                       |
 | STU-05      | P1 krytyczny   | Sesja nauki – ocena fiszek (ścieżka pełna)                           | —           | STU – Panel studenta (/app)                       |

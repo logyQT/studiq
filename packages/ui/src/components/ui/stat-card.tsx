@@ -28,41 +28,45 @@ interface VariantStyle {
   hoverBorder: string;
 }
 
+/*
+ * Five states that data must tell apart, not five brand colours: each name takes a step of the
+ * chart ramp (DESIGN.md §Palette), which carries its own dark value.
+ */
 const variantStyles: Record<StatCardVariant, VariantStyle> = {
   blue: {
-    iconColor: 'text-blue-600 dark:text-blue-400',
-    progressColor: 'bg-blue-500',
-    glow: 'shadow-blue-500/5',
-    accentBar: 'bg-blue-500/40',
-    hoverBorder: 'hover:border-blue-500/20',
+    iconColor: 'text-chart-1',
+    progressColor: 'bg-chart-1',
+    glow: 'shadow-chart-1/5',
+    accentBar: 'bg-chart-1/40',
+    hoverBorder: 'hover:border-chart-1/20',
   },
   violet: {
-    iconColor: 'text-violet-600 dark:text-violet-400',
-    progressColor: 'bg-violet-500',
-    glow: 'shadow-violet-500/5',
-    accentBar: 'bg-violet-500/40',
-    hoverBorder: 'hover:border-violet-500/20',
+    iconColor: 'text-chart-4',
+    progressColor: 'bg-chart-4',
+    glow: 'shadow-chart-4/5',
+    accentBar: 'bg-chart-4/40',
+    hoverBorder: 'hover:border-chart-4/20',
   },
   emerald: {
-    iconColor: 'text-emerald-600 dark:text-emerald-400',
-    progressColor: 'bg-emerald-500',
-    glow: 'shadow-emerald-500/5',
-    accentBar: 'bg-emerald-500/40',
-    hoverBorder: 'hover:border-emerald-500/20',
+    iconColor: 'text-chart-5',
+    progressColor: 'bg-chart-5',
+    glow: 'shadow-chart-5/5',
+    accentBar: 'bg-chart-5/40',
+    hoverBorder: 'hover:border-chart-5/20',
   },
   amber: {
-    iconColor: 'text-amber-600 dark:text-amber-400',
-    progressColor: 'bg-amber-500',
-    glow: 'shadow-amber-500/5',
-    accentBar: 'bg-amber-500/40',
-    hoverBorder: 'hover:border-amber-500/20',
+    iconColor: 'text-chart-3',
+    progressColor: 'bg-chart-3',
+    glow: 'shadow-chart-3/5',
+    accentBar: 'bg-chart-3/40',
+    hoverBorder: 'hover:border-chart-3/20',
   },
   rose: {
-    iconColor: 'text-rose-600 dark:text-rose-400',
-    progressColor: 'bg-rose-500',
-    glow: 'shadow-rose-500/5',
-    accentBar: 'bg-rose-500/40',
-    hoverBorder: 'hover:border-rose-500/20',
+    iconColor: 'text-chart-6',
+    progressColor: 'bg-chart-6',
+    glow: 'shadow-chart-6/5',
+    accentBar: 'bg-chart-6/40',
+    hoverBorder: 'hover:border-chart-6/20',
   },
 };
 

@@ -44,6 +44,7 @@ export function TopicCard({
     t,
     onSelect,
     onToggleSelect,
+    selectKey: 'select_topics',
     edit: canUpdate ? onEdit : undefined,
     onDelete: canDelete ? onDelete : undefined,
   };

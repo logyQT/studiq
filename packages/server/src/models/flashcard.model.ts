@@ -24,6 +24,8 @@ export const CreateFlashcardSchema = registry.register(
 export const BulkCreateFlashcardsSchema = registry.register(
   'BulkCreateFlashcardsRequest',
   z.object({
+    /** The same key for the same batch writes it once, for 24 hours. */
+    idempotencyKey: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
     topicIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
     deckId: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
     cards: z

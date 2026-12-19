@@ -7,20 +7,29 @@ import type * as Ui from '@studiq/ui';
 import { TopicFormDialog } from '@/components/flashcards/shared/topic-form-dialog';
 import en from '@/i18n/messages/en.json';
 
-// Dialog content renders through a portal, which a static render skips, so the dialog parts
-// become plain wrappers and the form's own markup is what the assertions read.
+// Dialog and drawer content render through a portal, which a static render skips. Each surface
+// becomes a marked wrapper so the form's own markup and the chosen surface are in the result.
 vi.mock('@studiq/ui', async (importOriginal) => {
   const react = await vi.importActual<typeof React>('react');
-  const wrapper = ({ children }: { children?: React.ReactNode }) =>
+  const surface = (name: string) =>
+    function Surface({ children }: { children?: React.ReactNode }) {
+      return react.createElement('div', { 'data-surface': name }, children);
+    };
+  const part = ({ children }: { children?: React.ReactNode }) =>
     react.createElement('div', null, children);
   return {
     ...(await importOriginal<typeof Ui>()),
-    Dialog: wrapper,
-    DialogContent: wrapper,
-    DialogDescription: wrapper,
-    DialogFooter: wrapper,
-    DialogHeader: wrapper,
-    DialogTitle: wrapper,
+    Dialog: surface('dialog'),
+    DialogContent: part,
+    DialogDescription: part,
+    DialogFooter: part,
+    DialogHeader: part,
+    DialogTitle: part,
+    Drawer: surface('drawer'),
+    DrawerContent: part,
+    DrawerDescription: part,
+    DrawerHeader: part,
+    DrawerTitle: part,
   };
 });
 
@@ -93,5 +102,11 @@ describe('topic form cannot submit group with no group (#1561)', () => {
     const markup = renderTopicForm('personal', []);
 
     expect(isDisabled(markup)).toBe(false);
+  });
+});
+
+describe('topic form surface', () => {
+  it('uses the mobile drawer branch in the server render', () => {
+    expect(renderTopicForm('personal', [])).toContain('data-surface="drawer"');
   });
 });

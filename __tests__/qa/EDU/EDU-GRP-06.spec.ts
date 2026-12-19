@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
+import { clearRoster } from '#test/qa/fixtures/clear-roster';
 import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
 
 /**
@@ -110,12 +111,7 @@ async function ensureEmptyGroup(page: Page): Promise<GroupSummary> {
   }
 
   const roster = await getJson<GroupMemberRow[]>(page, `${GROUPS_URL}/${group.id}/members`);
-  if (roster.length > 0) {
-    const reset = await page.request.put(`${GROUPS_URL}/${group.id}/members`, {
-      data: { members: [] },
-    });
-    expect(reset.ok(), `PUT members reset → ${reset.status()} ${await reset.text()}`).toBe(true);
-  }
+  if (roster.length > 0) await clearRoster(group.id);
 
   return group;
 }
