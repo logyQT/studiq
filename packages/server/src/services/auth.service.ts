@@ -1,5 +1,6 @@
+import { isSignupIntent } from '@studiq/server/lib/signup-intent';
 import { AppError } from '@studiq/server/lib/errors';
-import { warn } from '@studiq/server/lib/log';
+import { log, warn } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -79,6 +80,11 @@ export class AuthService {
     const metadata: Record<string, unknown> = { name: data.name };
     // Only present on the invite flow, so a plain registration stays identical.
     if (inviteToken) metadata.invite_token = inviteToken;
+    // In the account, not in the browser: the activation link is often opened on another device.
+    if (isSignupIntent(data.intent)) {
+      metadata.signup_intent = data.intent;
+      log('Registration with a sign-up intent', { 'signup.intent': data.intent });
+    }
 
     const { error } = await supabase.auth.signUp({
       email: data.email,

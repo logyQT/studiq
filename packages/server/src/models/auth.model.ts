@@ -56,6 +56,8 @@ export const RegisterSchema = registry.register(
       .nonempty({ error: ValidationErrorCode.REQUIRED })
       .max(128, { error: ValidationErrorCode.INVALID_INPUT })
       .optional(),
+    // The call to action that brought the visitor (#1192). An unknown key is dropped later.
+    intent: z.string().max(64, { error: ValidationErrorCode.INVALID_INPUT }).optional(),
   }),
 );
 

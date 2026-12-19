@@ -267,7 +267,7 @@ test.describe('@case:PUB-04 @area:PUB @prio:P2 individual ladder, comparison and
       await expect(cta).toHaveText(
         plan.priceMonthly === 0 ? copy('cta_free') : copy('cta_register'),
       );
-      await expect(cta).toHaveAttribute('href', '/register');
+      await expect(cta).toHaveAttribute('href', `/register?intent=plan%3A${plan.key}`);
     }
 
     // „Zalecany” marks exactly the documented recommended plan, once.
