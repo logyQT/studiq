@@ -534,6 +534,24 @@ describe('NotificationService: producers', () => {
     expect(admin.calls.notifications).toBeUndefined();
   });
 
+  it('keeps the error code of a failed reservation read in the log', async () => {
+    const { service: s } = service({
+      teacher_assignments: [assignment],
+      assignment_questions: [
+        builder({ data: null, error: { code: 'PGRST116', message: 'no rows' } }),
+      ],
+    });
+
+    await expect(
+      s.bankItemsReserved({ assignmentId: 'a1', publisherId: 'teacher' }),
+    ).resolves.toBeUndefined();
+
+    expect(logError).toHaveBeenCalledWith('notification.failed', {
+      type: 'bank_items_reserved',
+      errorCode: 'NOT_FOUND',
+    });
+  });
+
   it('names the sender of a report message, falling back to the part of the e-mail before @', async () => {
     const insert = builder();
     const { service: s } = service({

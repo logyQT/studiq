@@ -11,6 +11,11 @@ interface OwnedItems {
   bankNames: string[];
 }
 
+/** A failed read keeps its code where the notifier's log can see it. */
+function readError(code: string): Error {
+  return Object.assign(new Error(code), { code });
+}
+
 /**
  * One notice per owner of the items in a published assessment, without the publisher (#1329).
  * An owner who left the organisation gets none: the payload names its classes. No item id or
@@ -33,7 +38,7 @@ export async function reservationNotices(
           'questions!inner(created_by, bank_id, organization_id, question_banks(name, organization_id))',
         )
         .eq('assignment_id', input.assignmentId)
-        .order('id', { ascending: true })
+        .order('id')
         .range(from, to),
     ),
     readAllPages((from, to) =>
@@ -41,13 +46,13 @@ export async function reservationNotices(
         .from('assignment_targets')
         .select('groups(name, organization_id)')
         .eq('assignment_id', input.assignmentId)
-        .order('id', { ascending: true })
+        .order('id')
         .range(from, to),
     ),
   ]);
   if (run.error) throw run.error;
-  if (isFailure(itemsResult)) throw new Error(itemsResult.error);
-  if (isFailure(targetsResult)) throw new Error(targetsResult.error);
+  if (isFailure(itemsResult)) throw readError(itemsResult.error);
+  if (isFailure(targetsResult)) throw readError(targetsResult.error);
   const assignment = run.data;
   const organizationId = assignment?.organization_id;
   if (!assignment || !organizationId) {
@@ -84,10 +89,10 @@ export async function reservationNotices(
       .from('org_members')
       .select('user_id')
       .eq('organization_id', organizationId)
-      .order('id', { ascending: true })
+      .order('id')
       .range(from, to),
   );
-  if (isFailure(membersResult)) throw new Error(membersResult.error);
+  if (isFailure(membersResult)) throw readError(membersResult.error);
 
   const memberIds = new Set(membersResult.data.map(({ user_id }) => user_id));
   const groupNames = targetsResult.data.flatMap((target) =>

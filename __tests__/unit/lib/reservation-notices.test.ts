@@ -9,14 +9,27 @@ type Row = Record<string, unknown>;
 const MAX_ROWS = 1000;
 
 /**
- * A table double that applies the `eq`/`in` filters and the `range` window the producer
- * asks for, so a query that loses its organisation scope or its paging returns the rows a
- * real database would return.
+ * A table double that applies the `eq`/`in` filters, the `order` direction and the `range`
+ * window the producer asks for, so a query that loses its organisation scope, its assignment
+ * filter, its id order or its paging returns the rows a real database would return.
  */
 function table(rows: Row[], error: unknown = null) {
   const filters: Array<(row: Row) => boolean> = [];
   let range: [number, number] = [0, MAX_ROWS - 1];
-  const matched = () => rows.filter((row) => filters.every((keep) => keep(row)));
+  let order: { column: string; ascending: boolean } | null = null;
+  const orderValue = (row: Row, column: string) => {
+    const value = row[column];
+    return typeof value === 'string' ? value : '';
+  };
+  const matched = () => {
+    const filtered = rows.filter((row) => filters.every((keep) => keep(row)));
+    if (order === null) return filtered;
+    const { column, ascending } = order;
+    return filtered.toSorted((left, right) => {
+      const compared = orderValue(left, column).localeCompare(orderValue(right, column));
+      return ascending ? compared : -compared;
+    });
+  };
   const windowed = () => {
     const [from, to] = range;
     return matched().slice(from, Math.min(to + 1, from + MAX_ROWS));
@@ -31,7 +44,10 @@ function table(rows: Row[], error: unknown = null) {
       filters.push((row) => values.includes(row[column]));
       return query;
     }),
-    order: vi.fn(() => query),
+    order: vi.fn((column: string, options?: { ascending?: boolean }) => {
+      order = { column, ascending: options?.ascending ?? true };
+      return query;
+    }),
     range: vi.fn((from: number, to: number) => {
       range = [from, to];
       return query;
@@ -74,21 +90,38 @@ function client(
   byTable: Partial<Record<string, Row[]>>,
   errors: Partial<Record<string, unknown>> = {},
 ) {
+  const reads: string[] = [];
   const rows = (name: string) => table(byTable[name] ?? [], errors[name] ?? null);
-  return asSupabaseClient({ from: (name: string) => rows(name) });
+  const admin = asSupabaseClient({
+    from: (name: string) => {
+      reads.push(name);
+      return rows(name);
+    },
+  });
+  return Object.assign(admin, { reads });
 }
 
-/** The common fixture: one assignment of `org`, with a decoy of another organisation first. */
+/** The common fixture: one assignment of `org`, with decoys of another assignment and organisation. */
 function tables(owners: Row[]): Partial<Record<string, Row[]>> {
   return {
     teacher_assignments: [
       assignment({ id: 'other', title: 'Other', organization_id: OTHER_ORG }),
       assignment(),
     ],
-    assignment_questions: owners,
+    assignment_questions: [
+      ...owners,
+      {
+        ...item('anna', {
+          bank_id: 'bank-other',
+          question_banks: { name: 'Other', organization_id: ORG },
+        }),
+        assignment_id: 'other',
+      },
+    ],
     assignment_targets: [
       { assignment_id: 'a', groups: { name: '8B', organization_id: ORG } },
       { assignment_id: 'a', groups: { name: 'foreign', organization_id: OTHER_ORG } },
+      { assignment_id: 'other', groups: { name: 'OtherClass', organization_id: ORG } },
     ],
     // `jan` publishes. `gone` left this organisation and still belongs to another one.
     org_members: [
@@ -156,6 +189,51 @@ describe('reservation notices (#1329)', () => {
     expect(notices.map((n) => n.payload)).toEqual([
       expect.objectContaining({ count: 3, bankId: 'bank-a', bankNames: ['Fizyka', 'Chemia'] }),
     ]);
+  });
+
+  it('reads items, groups and members in id order before using them', async () => {
+    const notices = await reservationNotices(
+      client({
+        ...tables([]),
+        assignment_questions: [
+          {
+            ...item('anna', {
+              bank_id: 'bank-b',
+              question_banks: { name: 'Chemia', organization_id: ORG },
+            }),
+            id: 'q2',
+          },
+          {
+            ...item('anna', {
+              bank_id: 'bank-b',
+              question_banks: { name: 'Chemia', organization_id: ORG },
+            }),
+            id: 'q3',
+          },
+          {
+            ...item('anna', {
+              bank_id: 'bank-a',
+              question_banks: { name: 'Fizyka', organization_id: ORG },
+            }),
+            id: 'q1',
+          },
+        ],
+        assignment_targets: [
+          { id: 't2', assignment_id: 'a', groups: { name: '8B', organization_id: ORG } },
+          { id: 't1', assignment_id: 'a', groups: { name: '7A', organization_id: ORG } },
+        ],
+        org_members: [
+          { id: 'm2', user_id: 'ola', organization_id: ORG },
+          { id: 'm1', user_id: 'anna', organization_id: ORG },
+          { id: 'm3', user_id: 'jan', organization_id: ORG },
+        ],
+      }),
+      input,
+    );
+
+    expect(notices[0]?.payload.bankId).toBe('bank-a');
+    expect(notices[0]?.payload.bankNames).toEqual(['Fizyka', 'Chemia']);
+    expect(notices[0]?.payload.groupNames).toEqual(['7A', '8B']);
   });
 
   it('keeps the start time of the assignment, and opens now without one', async () => {
@@ -236,15 +314,14 @@ describe('reservation notices (#1329)', () => {
   });
 
   it('gives none when the assignment has no organisation', async () => {
-    const notices = await reservationNotices(
-      client({
-        ...tables([item('anna')]),
-        teacher_assignments: [assignment({ organization_id: null })],
-      }),
-      input,
-    );
+    const admin = client({
+      ...tables([item('anna', { organization_id: null })]),
+      teacher_assignments: [assignment({ organization_id: null })],
+    });
+    const notices = await reservationNotices(admin, input);
 
     expect(notices).toEqual([]);
+    expect(admin.reads).not.toContain('org_members');
   });
 
   it('never fails the publish when a read fails', async () => {

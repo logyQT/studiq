@@ -203,6 +203,7 @@ describe('the reservation notice (#1329)', () => {
       name: 'Jan',
       count: 2,
       banks: 'Fizyka, Chemia',
+      hasBanks: 'yes',
       groups: '8B',
       hasGroups: 'yes',
       opensAt: '2026-11-20',
@@ -216,9 +217,16 @@ describe('the reservation notice (#1329)', () => {
     expect(params({ count: '3' }).count).toBe(0);
     expect(params({ bankNames: ['Fizyka', 42, ' '] }).banks).toBe('Fizyka');
     expect(params({ bankNames: 'Fizyka' }).banks).toBe('');
+    expect(params({ bankNames: [] }).hasBanks).toBe('no');
+    expect(params().hasBanks).toBe('yes');
   });
 
-  const render = (locale: 'en' | 'pl', groupNames: string[], sealOrgWide = false) => {
+  const render = (
+    locale: 'en' | 'pl',
+    groupNames: string[],
+    sealOrgWide = false,
+    bankNames: string[] = payload.bankNames,
+  ) => {
     const t = createTranslator({
       locale,
       messages: locale === 'en' ? en : pl,
@@ -228,7 +236,7 @@ describe('the reservation notice (#1329)', () => {
       'type_bank_items_reserved',
       notificationParams({
         type: 'bank_items_reserved',
-        payload: { ...payload, groupNames, sealOrgWide },
+        payload: { ...payload, groupNames, bankNames, sealOrgWide },
       }),
     );
   };
@@ -239,6 +247,20 @@ describe('the reservation notice (#1329)', () => {
   ] as const)('names the groups when there are some (%s)', (locale, sentence) => {
     expect(render(locale, ['8B'])).toContain(sentence);
   });
+
+  it.each(['en', 'pl'] as const)('names the banks when there are some (%s)', (locale) => {
+    expect(render(locale, ['8B'])).toContain('bank: Fizyka, Chemia');
+  });
+
+  it.each(['en', 'pl'] as const)(
+    'leaves the bank parenthetical out without a bank (%s)',
+    (locale) => {
+      const text = render(locale, ['8B'], false, []);
+
+      expect(text).not.toContain('bank:');
+      expect(text).toContain(locale === 'en' ? 'Groups: 8B' : 'Grupy: 8B');
+    },
+  );
 
   it.each([
     ['en', 'Groups'],
