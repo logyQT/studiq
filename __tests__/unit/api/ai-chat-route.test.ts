@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { AccountType, type RequestContext } from '@studiq/authz';
 import { AppError } from '@studiq/server/lib/errors';
+import { WRITE_TOOL_NAMES } from '@studiq/server/agents/tools/write/names';
 import { handleApiError } from '@studiq/server/lib/http-utils';
 import { isRecord } from '@/lib/unknown-value';
 import { json } from '#test/helpers/json';
@@ -1715,6 +1716,42 @@ describe('POST /api/v1/ai/chat — Agent Q read tools (#1998)', () => {
 
     expect(capturedStreamConfig?.activeTools).toEqual(['ask_user', 'evaluate_quality']);
     for (const name of READ_TOOLS) {
+      expect(capturedStreamConfig?.activeTools).not.toContain(name);
+    }
+  });
+});
+
+describe('POST /api/v1/ai/chat — Agent Q write tools (#1999)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capturedStreamConfig = undefined;
+    mockCtx = { userId: 'user-1', accountType: 'student', activeOrgId: null };
+    requireEntitlementMock.mockResolvedValue(undefined);
+    rateLimitCheckMock.mockReturnValue({ allowed: true });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
+  });
+
+  it('registers all seven write tools with needsApproval true', async () => {
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    expect(WRITE_TOOL_NAMES).toHaveLength(7);
+    for (const name of WRITE_TOOL_NAMES) {
+      const tool = capturedStreamConfig?.tools?.[name];
+      expect(isRecord(tool) && tool.needsApproval === true, name).toBe(true);
+    }
+  });
+
+  it('excludes every write tool from a tutor session', async () => {
+    await POST(
+      jsonRequest({
+        messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: '/tutor osmosis' }] }],
+      }),
+    );
+
+    expect(capturedStreamConfig?.activeTools).toEqual(['ask_user', 'evaluate_quality']);
+    for (const name of WRITE_TOOL_NAMES) {
       expect(capturedStreamConfig?.activeTools).not.toContain(name);
     }
   });

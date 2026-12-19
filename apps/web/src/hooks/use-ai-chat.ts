@@ -3,8 +3,12 @@
 import { useChat } from '@ai-sdk/react';
 import type { AiUsageWindows, AiWindowRef } from '@studiq/server/lib/limit-windows';
 import { useQueryClient } from '@tanstack/react-query';
-import { DefaultChatTransport, type UIMessage } from 'ai';
-import { useCallback, useMemo } from 'react';
+import {
+  DefaultChatTransport,
+  lastAssistantMessageIsCompleteWithApprovalResponses,
+  type UIMessage,
+} from 'ai';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
 import { parseAiChatError, type AiChatError } from '@/lib/ai-chat-error';
@@ -12,6 +16,7 @@ import { apiUploadFile } from '@/lib/api';
 import { resetChat } from '@/lib/ai-chat-reset';
 import type { StoredAiKey } from '@/lib/ai-byok';
 import { materialFileName, materialPartText } from '@/lib/ai-material';
+import { invalidateAiMutationQueries, successfulWriteCallIds } from '@/lib/ai-mutation-tools';
 import { notesFromToolOutput } from '@/lib/ai-notes';
 import { questionsFromToolOutput } from '@/lib/ai-questions';
 import { aiKeys } from '@/lib/query-keys';
@@ -24,6 +29,7 @@ interface ChatPart {
   state?: string;
   input?: Record<string, unknown>;
   output?: Record<string, unknown>;
+  approval?: { id: string; approved?: boolean; reason?: string };
 }
 
 interface UiMessageRaw {
@@ -68,6 +74,14 @@ function toChatPart(part: UIMessage['parts'][number]): ChatPart {
   const output: unknown = Reflect.get(part, 'output');
   if (isRecord(output)) chatPart.output = output;
 
+  const approval: unknown = Reflect.get(part, 'approval');
+  if (isRecord(approval) && typeof approval.id === 'string') {
+    const mapped: { id: string; approved?: boolean; reason?: string } = { id: approval.id };
+    if (typeof approval.approved === 'boolean') mapped.approved = approval.approved;
+    if (typeof approval.reason === 'string') mapped.reason = approval.reason;
+    chatPart.approval = mapped;
+  }
+
   return chatPart;
 }
 
@@ -110,6 +124,11 @@ function toQuestionData(value: unknown): QuestionData | undefined {
 /** What an assistant message can carry besides text; the renderer switches on it. */
 export type ChatResultType = 'flashcards' | 'notes' | 'questions';
 
+export type ApprovalDecision = 'pending' | 'approved' | 'rejected';
+
+export type ChatMessageStatus =
+  'sending' | 'streaming' | 'complete' | 'error' | 'running' | 'awaiting_approval' | 'cancelled';
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'tool_call';
@@ -121,7 +140,7 @@ export interface ChatMessage {
     count?: number;
     readOnly?: boolean;
   };
-  status: 'sending' | 'streaming' | 'complete' | 'error' | 'running';
+  status: ChatMessageStatus;
   error?: string;
   file?: { name: string; mimeType: string; data: string };
   question?: QuestionData;
@@ -129,6 +148,7 @@ export interface ChatMessage {
   label?: string;
   args?: unknown;
   toolResult?: unknown;
+  approval?: { id: string; decision: ApprovalDecision; reason?: string };
 }
 
 export interface UsageInfo {
@@ -157,6 +177,8 @@ export interface UseAiChatReturn {
   clearError: () => void;
   /** Dismiss the error and re-send the last user message. */
   retry: () => void;
+  /** Answer a pending write-tool approval; the SDK sends the follow-up request. */
+  respondToApproval: (id: string, approved: boolean) => void;
 }
 
 function toolLabel(toolName: string): string {
@@ -177,6 +199,13 @@ function toolLabel(toolName: string): string {
     list_questions: '❓ Looking up questions...',
     get_question: '❓ Reading the question...',
     reveal_question: '🔑 Revealing the answer...',
+    create_deck: '📚 Creating the deck...',
+    update_deck: '📚 Updating the deck...',
+    delete_deck: '🗑️ Deleting the deck...',
+    add_flashcards: '🃏 Adding flashcards...',
+    update_flashcard: '🃏 Updating the flashcard...',
+    move_flashcards: '🃏 Moving flashcards...',
+    delete_flashcards: '🗑️ Deleting flashcards...',
     finish: '🏁 Finishing up...',
   };
   return labels[toolName] || `🛠️ Using ${toolName}...`;
@@ -193,6 +222,13 @@ const TOOL_ERROR_LABELS: Record<string, string> = {
   list_questions: '❌ The questions could not be read',
   get_question: '❌ The question could not be read',
   reveal_question: '❌ The answer could not be revealed',
+  create_deck: '❌ The deck could not be created',
+  update_deck: '❌ The deck could not be updated',
+  delete_deck: '❌ The deck could not be deleted',
+  add_flashcards: '❌ The flashcards could not be added',
+  update_flashcard: '❌ The flashcard could not be updated',
+  move_flashcards: '❌ The flashcards could not be moved',
+  delete_flashcards: '❌ The flashcards could not be deleted',
 };
 
 function toolErrorLabel(toolName: string): string {
@@ -236,8 +272,69 @@ function toolResultLabel(toolName: string, output: unknown): string {
       return '❓ Read one question';
     case 'reveal_question':
       return '🔑 Revealed the answer';
+    case 'create_deck': {
+      const deck = isRecord(o?.deck) ? o.deck : undefined;
+      return typeof deck?.name === 'string'
+        ? `📚 Created deck: ${deck.name}`
+        : '📚 Created the deck';
+    }
+    case 'update_deck': {
+      const deck = isRecord(o?.deck) ? o.deck : undefined;
+      return typeof deck?.name === 'string'
+        ? `📚 Updated deck: ${deck.name}`
+        : '📚 Updated the deck';
+    }
+    case 'delete_deck':
+      return '🗑️ Deleted the deck';
+    case 'add_flashcards':
+      return `🃏 Added ${typeof o?.added === 'number' ? o.added : 0} flashcards`;
+    case 'update_flashcard':
+      return '🃏 Updated the flashcard';
+    case 'move_flashcards':
+      return `🃏 Moved ${typeof o?.moved === 'number' ? o.moved : 0} flashcards`;
+    case 'delete_flashcards':
+      return `🗑️ Deleted ${typeof o?.deleted === 'number' ? o.deleted : 0} flashcards`;
     default:
       return `🏁 ${toolName} completed`;
+  }
+}
+
+function listLength(value: unknown): number {
+  return Array.isArray(value) ? value.length : 0;
+}
+
+function cardWord(count: number): string {
+  return count === 1 ? 'card' : 'cards';
+}
+
+/** A short label for a write-tool approval card, built from the tool input only. */
+function toolApprovalSummary(toolName: string, input: unknown): string {
+  const o = isRecord(input) ? input : {};
+  const deckId = typeof o.deckId === 'string' ? o.deckId : '?';
+  switch (toolName) {
+    case 'create_deck':
+      return `Create deck "${typeof o.name === 'string' ? o.name : ''}"`;
+    case 'update_deck':
+      return `Update deck ${deckId}`;
+    case 'delete_deck':
+      return `Delete deck ${deckId} and all its cards`;
+    case 'add_flashcards': {
+      const count = listLength(o.cards);
+      return `Add ${count} ${cardWord(count)} to deck ${deckId}`;
+    }
+    case 'update_flashcard':
+      return `Update flashcard ${typeof o.flashcardId === 'string' ? o.flashcardId : '?'}`;
+    case 'move_flashcards': {
+      const count = listLength(o.flashcardIds);
+      const target = typeof o.targetDeckId === 'string' ? o.targetDeckId : '?';
+      return `Move ${count} ${cardWord(count)} to deck ${target}`;
+    }
+    case 'delete_flashcards': {
+      const count = listLength(o.flashcardIds);
+      return `Delete ${count} ${cardWord(count)}`;
+    }
+    default:
+      return toolName;
   }
 }
 
@@ -293,6 +390,7 @@ export function useAiChat({
             }
           : {},
     }),
+    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
     onFinish: () => {
       // The chat route awaits `trackTokenUsage` before the stream closes, so
       // refetching here reads the post-message totals (#379). The SDK calls
@@ -304,6 +402,7 @@ export function useAiChat({
   });
   const {
     sendMessage: sendChatMessage,
+    addToolApprovalResponse,
     setMessages,
     stop,
     status,
@@ -315,6 +414,17 @@ export function useAiChat({
   // The transcript mapper below works on a loose part shape (`tool-<name>`,
   // optional `text`/`input`/`output`); convert the SDK's typed messages once here.
   const uiMessages = useMemo(() => chat.messages.map(toUiMessageRaw), [chat.messages]);
+
+  // Each successful write refreshes the flashcard and plan-counter queries once.
+  const handledWriteIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const fresh = successfulWriteCallIds(uiMessages).filter(
+      (id) => !handledWriteIds.current.has(id),
+    );
+    if (fresh.length === 0) return;
+    for (const id of fresh) handledWriteIds.current.add(id);
+    invalidateAiMutationQueries(queryClient);
+  }, [uiMessages, queryClient]);
 
   const messages: ChatMessage[] = useMemo(() => {
     const mapped: ChatMessage[] = [];
@@ -361,25 +471,57 @@ export function useAiChat({
         if (part.type.startsWith('tool-')) {
           const toolName = part.type.slice(5);
           const state = part.state || 'output-available';
-          const toolStatus = toolCallStatus(state, part.output);
-          // A check that did not pass (`evaluate_quality`) keeps its result label but not the green tick.
-          const checkFailed = isRecord(part.output) && part.output.passed === false;
           const input = part.input;
+          const approvalDecision: ApprovalDecision | undefined =
+            state === 'approval-requested'
+              ? 'pending'
+              : state === 'approval-responded'
+                ? part.approval?.approved === true
+                  ? 'approved'
+                  : 'rejected'
+                : state === 'output-denied'
+                  ? 'rejected'
+                  : undefined;
+          let partStatus: ChatMessage['status'];
+          if (state === 'approval-requested') {
+            partStatus = 'awaiting_approval';
+          } else if (state === 'approval-responded') {
+            partStatus = approvalDecision === 'approved' ? 'running' : 'cancelled';
+          } else if (state === 'output-denied') {
+            partStatus = 'cancelled';
+          } else {
+            // A check that did not pass (`evaluate_quality`) keeps its result label but not the green tick.
+            const checkFailed = isRecord(part.output) && part.output.passed === false;
+            const toolStatus = toolCallStatus(state, part.output);
+            partStatus = checkFailed ? 'error' : toolStatus;
+          }
+          const approval =
+            approvalDecision === undefined
+              ? undefined
+              : {
+                  id: part.approval?.id ?? '',
+                  decision: approvalDecision,
+                  ...(part.approval?.reason !== undefined ? { reason: part.approval.reason } : {}),
+                };
+          const label =
+            approvalDecision !== undefined
+              ? toolApprovalSummary(toolName, input)
+              : partStatus === 'running'
+                ? toolLabel(toolName)
+                : partStatus === 'error'
+                  ? toolErrorLabel(toolName)
+                  : toolResultLabel(toolName, part.output);
 
           mapped.push({
             id: part.toolCallId || `${m.id}-tool-${toolName}-${i}`,
             role: 'tool_call',
             content: '',
             toolName,
-            label:
-              toolStatus === 'running'
-                ? toolLabel(toolName)
-                : toolStatus === 'error'
-                  ? toolErrorLabel(toolName)
-                  : toolResultLabel(toolName, part.output),
+            label,
             args: input,
             toolResult: state === 'output-available' ? part.output : undefined,
-            status: checkFailed ? 'error' : toolStatus,
+            status: partStatus,
+            ...(approval ? { approval } : {}),
           });
 
           if (toolName === 'generate_flashcards') {
@@ -578,7 +720,15 @@ export function useAiChat({
       resetMessages: () => setMessages(() => []),
       clearError,
     });
+    handledWriteIds.current.clear();
   }, [status, stop, setMessages, clearError]);
+
+  const respondToApproval = useCallback(
+    (id: string, approved: boolean) => {
+      void addToolApprovalResponse({ id, approved });
+    },
+    [addToolApprovalResponse],
+  );
 
   const retry = useCallback(() => {
     // `regenerate()` re-sends the last user message when the failed request
@@ -599,5 +749,6 @@ export function useAiChat({
     hasError: chatError !== undefined,
     clearError,
     retry,
+    respondToApproval,
   };
 }

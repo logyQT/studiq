@@ -23,6 +23,13 @@ import { listFlashcardsTool } from '@studiq/server/agents/tools/read/list-flashc
 import { listQuestionBanksTool } from '@studiq/server/agents/tools/read/list-question-banks.tool';
 import { listQuestionsTool } from '@studiq/server/agents/tools/read/list-questions.tool';
 import { revealQuestionTool } from '@studiq/server/agents/tools/read/reveal-question.tool';
+import { addFlashcardsTool } from '@studiq/server/agents/tools/write/add-flashcards.tool';
+import { createDeckTool } from '@studiq/server/agents/tools/write/create-deck.tool';
+import { deleteDeckTool } from '@studiq/server/agents/tools/write/delete-deck.tool';
+import { deleteFlashcardsTool } from '@studiq/server/agents/tools/write/delete-flashcards.tool';
+import { moveFlashcardsTool } from '@studiq/server/agents/tools/write/move-flashcards.tool';
+import { updateDeckTool } from '@studiq/server/agents/tools/write/update-deck.tool';
+import { updateFlashcardTool } from '@studiq/server/agents/tools/write/update-flashcard.tool';
 import {
   modelName,
   providerName,
@@ -215,6 +222,13 @@ const chatTools = {
   list_questions: listQuestionsTool,
   get_question: getQuestionTool,
   reveal_question: revealQuestionTool,
+  create_deck: createDeckTool,
+  update_deck: updateDeckTool,
+  delete_deck: deleteDeckTool,
+  add_flashcards: addFlashcardsTool,
+  update_flashcard: updateFlashcardTool,
+  move_flashcards: moveFlashcardsTool,
+  delete_flashcards: deleteFlashcardsTool,
   finish: finishTool,
 };
 

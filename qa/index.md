@@ -1,4 +1,4 @@
-# Scenario index — 204 cases
+# Scenario index — 205 cases
 
 Prerequisite ids are greppable: `grep -n "EDU-DECK-03" index.md`.
 Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** every id in its Prereqs column.
@@ -99,6 +99,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | STU-54      | P2 ważny       | Statystyki – część diagnostyczna bez planu (karta planu, 403)        | —           | STU – Panel studenta (/app)                       |
 | STU-55      | P2 ważny       | Statystyki – część diagnostyczna z planem osobistym pro              | —           | STU – Panel studenta (/app)                       |
 | STU-56      | P2 ważny       | Licznik „do powtórki dziś” równa się kolejce powtórek                | —           | STU – Panel studenta (/app)                       |
+| STU-57      | P2 ważny       | Czat AI – zatwierdzanie zmian w taliach i fiszkach                   | —           | STU – Panel studenta (/app)                       |
 | EDU-01      | P2 ważny       | Pulpit nauczyciela (/edu)                                            | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-02      | P2 ważny       | Menu boczne nauczyciela                                              | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-DECK-01 | P2 ważny       | Hub fiszek (/edu/flashcards)                                         | —           | EDU – Panel nauczyciela (/edu)                    |
@@ -216,7 +217,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 - PUB – Strony publiczne i nawigacja ogólna — 8 cases
 - AUT – Uwierzytelnianie i sesja — 19 cases
 - ONB – Onboarding, organizacje i zaproszenia — 10 cases
-- STU – Panel studenta (/app) — 54 cases
+- STU – Panel studenta (/app) — 55 cases
 - EDU – Panel nauczyciela (/edu) — 42 cases
 - MGR – Panel managera organizacji (/manage) — 28 cases
 - BIL – Plany, rozliczenia i płatność (symulowana) — 6 cases

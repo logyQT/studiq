@@ -1,10 +1,15 @@
 import type { RequestContext } from '@studiq/authz';
-import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import type { ControllerResponse } from '@studiq/server/lib/controller-response';
-import { type AppErrorCode, isAppError } from '@studiq/server/lib/errors';
+import type { AppErrorCode } from '@studiq/server/lib/errors';
 import { isRecord, readNumber, readString } from '@studiq/server/lib/record';
-import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { z } from '@studiq/server/lib/zod';
+import {
+  currentRequestContext,
+  thrownToolError,
+  toolError,
+  traceTool,
+  type ToolError,
+} from '../shared';
 
 /** The page size every read tool asks for and enforces on its answer. */
 export const READ_PAGE_SIZE = 20;
@@ -13,14 +18,13 @@ export const READ_PAGE_SIZE = 20;
 const MAX_NAME_LOOKUPS = 100;
 
 /** The stated failure shape of every read tool. */
-export interface ReadToolError {
-  type: 'error';
-  error: AppErrorCode;
-}
+export type ReadToolError = ToolError;
 
 export function readError(error: AppErrorCode): ReadToolError {
-  return { type: 'error', error };
+  return toolError(error);
 }
+
+export { currentRequestContext };
 
 export interface DeckSummary {
   id: string;
@@ -66,12 +70,8 @@ export interface QuestionSummary {
   modelAnswer?: string | null;
 }
 
-export function currentRequestContext(): RequestContext | null {
-  return conversationStorage.getStore()?.requestContext ?? null;
-}
-
 export function thrownReadError(error: unknown): ReadToolError {
-  return readError(isAppError(error) ? error.code : 'INTERNAL_SERVER');
+  return thrownToolError(error);
 }
 
 export function traceRead(
@@ -79,13 +79,7 @@ export function traceRead(
   event: 'tool_call' | 'tool_result',
   data: Record<string, unknown>,
 ): void {
-  enqueueTrace({
-    conversationId: conversationStorage.getStore()?.conversationId,
-    agentName: 'general',
-    eventType: event,
-    label: `${toolName} ${event === 'tool_call' ? 'start' : 'end'}`,
-    data,
-  });
+  traceTool(toolName, event, data);
 }
 
 export function mapDefined<T>(values: readonly unknown[], map: (value: unknown) => T | null): T[] {
