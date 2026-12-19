@@ -43,6 +43,9 @@ export interface FlashcardListPage {
   hasMore: boolean;
 }
 
+/** How long `bulk_create_flashcards_once` remembers a key. */
+const BATCH_KEY_LIFETIME_MS = 24 * 60 * 60 * 1000;
+
 export class FlashcardService {
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
 
@@ -111,7 +114,20 @@ export class FlashcardService {
     const supabase = await this.clientFactory();
     const cardCount = data.cards.length;
 
-    await this.checkCapacity(supabase, ctx, cardCount);
+    // A batch that was written already needs no free capacity to be answered again.
+    let sent = false;
+    if (data.idempotencyKey) {
+      const { data: used, error: keyError } = await supabase
+        .from('flashcard_batch_keys')
+        .select('key')
+        .eq('user_id', ctx.userId)
+        .eq('key', data.idempotencyKey)
+        .gte('created_at', new Date(Date.now() - BATCH_KEY_LIFETIME_MS).toISOString())
+        .maybeSingle();
+      if (keyError) return toDbFailure(keyError);
+      sent = used !== null;
+    }
+    if (!sent) await this.checkCapacity(supabase, ctx, cardCount);
 
     let bulkDeckVisibilities: string[] = [];
     if (data.deckId) {
@@ -130,14 +146,19 @@ export class FlashcardService {
 
     const visibility = bulkDeckVisibilities.includes('group') ? 'group' : 'personal';
 
-    const { data: flashcards, error } = await supabase.rpc('bulk_create_flashcards', {
+    const batch = {
       p_cards: data.cards.map((c) => ({ front: c.front, back: c.back })),
-      p_user_id: ctx.userId,
       p_organization_id: ctx.activeOrgId ?? undefined,
       p_visibility: visibility,
       p_deck_ids: data.deckId ? [data.deckId] : [],
       p_topic_ids: data.topicIds ?? [],
-    });
+    };
+    const { data: flashcards, error } = data.idempotencyKey
+      ? await supabase.rpc('bulk_create_flashcards_once', {
+          p_idempotency_key: data.idempotencyKey,
+          ...batch,
+        })
+      : await supabase.rpc('bulk_create_flashcards', { p_user_id: ctx.userId, ...batch });
 
     if (error) return toDbFailure(error);
 
