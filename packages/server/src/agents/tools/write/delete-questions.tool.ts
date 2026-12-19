@@ -51,7 +51,8 @@ export const deleteQuestionsTool = tool({
       load: (ctx) => questionController.batchDelete({ ids: questionIds }, ctx),
       reject: (data) => {
         const result = parseBatchDelete(data);
-        if (!result || result.done.length > 0) return null;
+        if (!result) return toolError('INTERNAL_SERVER');
+        if (result.done.length > 0) return null;
         const first = result.skipped[0];
         if (!first) return null;
         return toolError(first.reason);
