@@ -6,7 +6,10 @@ import {
   type SharingFieldsCopy,
   sharingFieldsCopy,
 } from '@/components/flashcards/shared/sharing-fields';
-import { ContentFormDialogShell } from '@/components/shared/content-form-dialog-shell';
+import {
+  ContentFormBody,
+  ContentFormDialogShell,
+} from '@/components/shared/content-form-dialog-shell';
 import { ContentShareSection } from '@/components/shared/content-share-section';
 import type { ContentFormDialogProps } from '@/components/shared/content-form-dialog-props';
 import { ContentFormFooter } from '@/components/shared/content-form-footer';
@@ -83,7 +86,7 @@ function FormBody({
 
   return (
     <>
-      <div className="space-y-4 py-4 group-data-[vaul-drawer-direction=bottom]/drawer-content:-mx-1 group-data-[vaul-drawer-direction=bottom]/drawer-content:min-h-0 group-data-[vaul-drawer-direction=bottom]/drawer-content:flex-1 group-data-[vaul-drawer-direction=bottom]/drawer-content:overflow-y-auto group-data-[vaul-drawer-direction=bottom]/drawer-content:px-1">
+      <ContentFormBody className="space-y-4 py-4">
         <div className="space-y-2">
           <Label htmlFor="bank-name">{nameLabel}</Label>
           <Input
@@ -110,7 +113,7 @@ function FormBody({
           copy={shareCopy}
           error={error}
         />
-      </div>
+      </ContentFormBody>
       <ContentFormFooter
         cancelLabel={cancelLabel}
         submitLabel={submitLabel}

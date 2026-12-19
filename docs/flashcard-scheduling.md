@@ -1,6 +1,6 @@
 # Flashcard Scheduling: SM-2 and Cram
 
-> One source for the rating → schedule mapping (#606, decision 5); every rule cites code at `e91cb9e45`.
+> One source for the rating → schedule mapping (#606, decision 5); every rule cites code in this tree.
 
 ## Purpose and scope
 
@@ -40,50 +40,71 @@ mistake and keeps `sm2_lapse_count = 0` (`qa/cases/STU-07.md:35-37`).
 ## Rating → schedule
 
 The study client sends a 1–4 confidence level
-(`apps/web/src/components/flashcards/flashcard-review.tsx:52`); the API accepts
+(`apps/web/src/components/flashcards/flashcard-review.tsx:64`); the API accepts
 1–5 (`packages/server/src/models/flashcard-practice.model.ts:23-28`). The service
 converts it to a 1–4 rating:
 `≤1 → 1`, `<3 → 2`, `<4 → 3`, else `4`, and a missing level becomes `3`
-(`flashcard-practice.service.ts:37-42`, `:372`). EF uses the canonical SM-2 update
-(`packages/server/src/services/flashcard-spaced-repetition.service.ts:59-63`):
+(`flashcard-practice.service.ts:40-45`, `:451`). EF uses the canonical SM-2 update
+(`packages/server/src/services/flashcard-spaced-repetition.service.ts:71-74`, `:82-86`):
 `EF + 0.1 − (5 − q)(0.08 + (5 − q) 0.02)`, `q` from `{1: 0, 2: 2, 3: 3, 4: 5}`
-(`flashcard-spaced-repetition.service.ts:48-51`), clamped at 1.3 and rounded to two
-decimals.
+(`flashcard-spaced-repetition.service.ts:71-74`), clamped at 1.3 and rounded to two
+decimals. The interval uses the pre-update EF; the EF delta applies afterwards.
 
-| Rating           | New card (step 0)                               | Graduated card                             | EF delta | Lapse (graduated card only) |
-| ---------------- | ----------------------------------------------- | ------------------------------------------ | -------- | --------------------------- |
-| 1 „Nie pamiętam" | stays learning, step 0, +1 min                  | relearning, step 0, +1 min                 | −0.80    | +1                          |
-| 2 „Trudne"       | stays learning, step 0, +2 min                  | 1 d, then 6 d, then `round(interval × EF)` | −0.32    | none                        |
-| 3 „Dobrze"       | next step (+10 min); graduates on the last step | same as „Trudne"                           | −0.14    | none                        |
-| 4 „Łatwe"        | graduates: tomorrow 00:00, 1 d                  | same as „Trudne"                           | +0.10    | none                        |
+**Review card** (`learning_state = 'review'`), with `base = max(1, interval_days)` and
+the pre-update EF:
+
+| Rating           | New interval                                    | EF delta | Lapse (review card only) |
+| ---------------- | ----------------------------------------------- | -------- | ------------------------ |
+| 1 „Nie pamiętam" | relearning, step 0, `learning_steps[0]` minutes | −0.80    | +1                       |
+| 2 „Trudne"       | `max(base + 1, round(base × 1.2))` days         | −0.32    | none                     |
+| 3 „Dobrze"       | `max(Hard + 1, round(base × EF))` days          | −0.14    | none                     |
+| 4 „Łatwe"        | `max(Good + 1, round(base × EF × 1.3))` days    | +0.10    | none                     |
+
+The ordering guards (`base + 1`, `Hard + 1`, `Good + 1`) run before `MAX_INTERVAL_DAYS`
+(365), so Hard < Good < Easy holds unless the cap ties them at 365. `repetitions`
+increments on every passing review; it no longer selects the interval. The old fixed
+1-day and 6-day review steps are gone.
+
+**New, learning or relearning card**:
+
+| Rating           | Result                                                                 | EF delta |
+| ---------------- | ---------------------------------------------------------------------- | -------- |
+| 1 „Nie pamiętam" | stays in the current state, step 0, `learning_steps[0]` minutes        | −0.80    |
+| 2 „Trudne"       | stays on the same step, `round(step × 1.5)` minutes                    | −0.32    |
+| 3 „Dobrze"       | next step in minutes; on the last step graduates to review with 1 day  | −0.14    |
+| 4 „Łatwe"        | graduates to review with 4 days (`EASY_GRADUATION_DAYS`) from any step | +0.10    |
+
+Graduation sets `repetitions = 1` (`flashcard-spaced-repetition.service.ts:207-229`).
 
 Mechanics, all in `flashcard-spaced-repetition.service.ts`:
 
-- **1** sets step 0 and delays by the first learning step (`:84-96`, `:136-152`),
-  and moves the lapse count only on a graduated card (`:94`, `:138`).
-- **2** holds the step and delays by `round(step × 1.5)` (`:98-111`).
-- **3** advances or graduates on the last step (`:113-116`).
-- **4** graduates from any step (`:131-132`).
+- **1** on a review card enters relearning at step 0 and adds one lapse
+  (`:160-175`); in learning or relearning it sets step 0 and delays by the
+  first learning step (`:107-120`).
+- **2** holds the step and delays by `round(step × 1.5)` (`:121-135`).
+- **3** advances or graduates on the last step (`:136-153`).
+- **4** graduates from any step (`:154-155`, `:207-229`).
 
-On a graduated card, **2**, **3** and **4** differ only in the EF delta: 1 day,
-6 days, then `round(interval × EF)` with the pre-update EF, capped at 365
-(`:154-166`). The due date is that day at local midnight (`:168-170`), and
-graduation sets 1 day plus repetitions 1 (`:185-206`).
+A review card rated **2**, **3** or **4** takes the multiplier table above with the
+pre-update EF (`:159-205`); the guards and the 365-day cap are `:184-188`. The due date
+is that day at local midnight (`:190-192`).
 
 ### Constants
 
 | Constant                | Value                                                 | Source                                                               |
 | ----------------------- | ----------------------------------------------------- | -------------------------------------------------------------------- |
 | Learning steps, new/day | `learning_steps` `{1,10}` min; `new_cards_per_day` 20 | `supabase/migrations/20260620000002_user_study_settings.sql:4`, `:7` |
-| Interval cap and fuzz   | `MAX_INTERVAL_DAYS` 365, `FUZZ_MIN_INTERVAL_DAYS` 3   | `flashcard-spaced-repetition.service.ts:12-13`                       |
+| Review multipliers      | `HARD_MULTIPLIER = 1.2`, `EASY_BONUS = 1.3`           | `flashcard-spaced-repetition.service.ts:12-13`                       |
+| Easy graduation         | `EASY_GRADUATION_DAYS = 4`                            | `flashcard-spaced-repetition.service.ts:16`                          |
+| Interval cap and fuzz   | `MAX_INTERVAL_DAYS` 365, `FUZZ_MIN_INTERVAL_DAYS` 3   | `flashcard-spaced-repetition.service.ts:35-36`                       |
 | Leech threshold         | `leech_threshold`, default 8                          | `supabase/migrations/20260620000002_user_study_settings.sql:8`       |
 
 Learning steps are per-user data: the array length is the step count
-(`flashcard-spaced-repetition.service.ts:81`), every write reads it
-(`flashcard-practice.service.ts:377`), and `daily_review_goal` (default 0 = off,
+(`flashcard-spaced-repetition.service.ts:104`), every write reads it
+(`flashcard-practice.service.ts:456`), and `daily_review_goal` (default 0 = off,
 `supabase/migrations/20260629000005_daily_stats.sql:2-3`) caps no session: no code
 path reads it to limit a session, only to return it to the client
-(`flashcard-practice.service.ts:316`).
+(`flashcard-practice.service.ts:382`).
 
 `new_cards_per_day` is the one scheduling setting a student changes: 0 to 500, where 0
 pauses new cards. The student sets it in the daily study settings card on the Learn page, with
@@ -93,17 +114,19 @@ budget of the day is `max(0, new_cards_per_day - new_cards_introduced)`, so a li
 below the number of cards introduced today leaves 0 and undoes nothing.
 
 **Fuzz.** `getFuzzRangeDays` returns 0 below 3 days, and otherwise
-`max(1, min(round(interval × 0.05), 3))` (`flashcard-spaced-repetition.service.ts:24-27`):
+`max(1, min(round(interval × 0.05), 3))` (`flashcard-spaced-repetition.service.ts:47-50`):
 ±1 day at 3–29 days, ±2 at 30–49, ±3 from 50. It applies only to a `review` write
-with a range above zero (`flashcard-practice.service.ts:405-411`), so graduation at
-1 day never fuzzes. `pickLoadBalancedDate` picks the day with the fewest cards due,
-with ties toward the natural date (`flashcard-practice.service.ts:476-520`).
+with a range above zero (`flashcard-practice.service.ts:484-489`), so an interval
+below 3 days never fuzzes. `pickLoadBalancedDate` picks the day with the fewest cards
+due, with ties toward the natural date (`flashcard-practice.service.ts:555-599`).
 
-**Leech.** `checkLeech` is `lapseCount >= threshold` (`flashcard-spaced-repetition.service.ts:44-46`),
-so `is_leech` turns true at the threshold lapse and stays true. The stage advances
-only when a write increases the lapse count and the new count reaches the threshold
-(`flashcard-practice.service.ts:391-394`). Rest dates come from
-`LEECH_REST_DAYS = [7, 30]` (`flashcard-practice.service.ts:136`):
+**Leech.** `checkLeech` is `lapseCount >= threshold`
+(`flashcard-spaced-repetition.service.ts:67-69`), so `is_leech` turns true at the
+threshold lapse and stays true. The stage advances only when a write increases the
+lapse count and the new count reaches the threshold
+(`flashcard-practice.service.ts:470-473`). Rest dates come from
+`LEECH_REST_DAYS = [7, 30]` (`flashcard-spaced-repetition.service.ts:9`; used at
+`flashcard-practice.service.ts:477-481`):
 
 | Stage | Trigger                          | Effect                                                             |
 | ----- | -------------------------------- | ------------------------------------------------------------------ |
@@ -116,31 +139,32 @@ A correct answer never clears a rest, and `get_due_flashcards` excludes a card w
 (`supabase/migrations/20261128120000_flashcard_leech_cooldown_suspension.sql:115-118`, `:131-138`).
 A restore deletes the suspension row and resets `sm2_lapse_count`, `leech_stage`,
 `is_leech` and `leech_rest_until`, but leaves `next_review_at`
-(`packages/server/src/services/flashcard.service.ts:304-325`).
+(`packages/server/src/services/flashcard.service.ts:336-350`).
 
 ## The session lifecycle
 
 A card with no `flashcard_review_state` row enters as `new`, step 0, EF 2.5, zero
-lapses (`flashcard-practice.service.ts:375-383`). It climbs the learning steps and
+lapses (`flashcard-practice.service.ts:453-463`). It climbs the learning steps and
 graduates on the last step or on „Łatwe"; a graduated card rated „Nie pamiętam"
-drops to relearning and climbs again (`flashcard-spaced-repetition.service.ts:71-134`).
+drops to relearning and climbs again (`flashcard-spaced-repetition.service.ts:94-157`).
 
 ### Worked example
 
 A new card, rated „Dobrze" (confidence 3), default steps `{1,10}`, default EF 2.5:
 
 1. The input is `new`, step 0, EF 2.5, interval 0, repetitions 0, lapses 0
-   (`flashcard-practice.service.ts:375-383`); `handleNew` reuses the learning path
-   at step 0 (`flashcard-spaced-repetition.service.ts:71-73`). The card moves to
-   step 1 with a delay of `learning_steps[1] = 10` minutes (`:113-129`), and EF
+   (`flashcard-practice.service.ts:453-463`); `handleNew` reuses the learning path
+   at step 0 (`flashcard-spaced-repetition.service.ts:94-96`). The card moves to
+   step 1 with a delay of `learning_steps[1] = 10` minutes (`:136-153`), and EF
    becomes `2.5 − 0.14 = 2.36`.
 2. The row holds `learning_state = 'learning'`, `learning_step = 1`,
    `interval_days = 10`, `interval_unit = 'minutes'`, `repetitions = 0` and
-   `next_review_at = now + 10 min` (`flashcard-practice.service.ts:413-438`), and
-   `new_cards_introduced` increases by one (`:456-462`).
+   `next_review_at = now + 10 min` (`flashcard-practice.service.ts:492-517`), and
+   `new_cards_introduced` increases by one (`:535-541`).
 3. A second „Dobrze" reaches the last step and graduates: `review`, 1 day,
    repetitions 1, EF `2.36 − 0.14 = 2.22`, due at local midnight tomorrow
-   (`flashcard-spaced-repetition.service.ts:114-116`, `:185-206`).
+   (`flashcard-spaced-repetition.service.ts:136-138`, `:207-229`). Easy instead
+   graduates to 4 days with EF `2.36 + 0.10 = 2.46`.
 
 ## Cram
 
@@ -192,17 +216,18 @@ panel shows no date either (`pl.json:2394-2395`).
 
 ## Code map
 
-| Rule                             | Where                                                                                               |
-| -------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Rating conversion and EF update  | `flashcard-practice.service.ts:37-42`; `flashcard-spaced-repetition.service.ts:48-63`               |
-| Learning, relearning, graduation | `flashcard-spaced-repetition.service.ts:71-134`, `:185-206`                                         |
-| Review intervals and cap         | `flashcard-spaced-repetition.service.ts:136-183`                                                    |
-| Fuzz range, load balancing       | `flashcard-spaced-repetition.service.ts:24-27`; `flashcard-practice.service.ts:441-447`, `:512-556` |
-| Leech stage, rest, restore       | `flashcard-practice.service.ts:136`, `:427-439`, `:478-490`; `flashcard.service.ts:304-325`         |
-| Schedule write, new-card budget  | `flashcard-practice.service.ts:449-474`, `:492-498`, `:306-326`                                     |
-| Cram early return, session row   | `flashcard-practice.service.ts:156-160`, `:194-197`, `:984-1005`                                    |
-| Cram queue                       | `apps/web/src/lib/cram-queue.ts:28-60`                                                              |
-| Next-review line                 | `session-client.tsx:842-853`, `:928-935`; `flashcards-tab.tsx:164-171`                              |
+| Rule                             | Where                                                                                                   |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Rating conversion and EF update  | `flashcard-practice.service.ts:40-45`, `:451`; `flashcard-spaced-repetition.service.ts:71-74`, `:82-86` |
+| Learning, relearning, graduation | `flashcard-spaced-repetition.service.ts:94-157`, `:207-229`                                             |
+| Review intervals and cap         | `flashcard-spaced-repetition.service.ts:159-205`                                                        |
+| Fuzz range, load balancing       | `flashcard-spaced-repetition.service.ts:47-50`; `flashcard-practice.service.ts:484-489`, `:555-599`     |
+| Rating hints and exact days      | `apps/web/src/lib/rating-hints.ts:39-47`, `:54-83`, `:86-95`                                            |
+| Leech stage, rest, restore       | `flashcard-practice.service.ts:470-481`, `:521-533`; `flashcard.service.ts:336-350`                     |
+| Schedule write, new-card budget  | `flashcard-practice.service.ts:492-517`, `:535-541`, `:315-356`                                         |
+| Cram early return, session row   | `flashcard-practice.service.ts:159`, `:238`, `:1095-1112`                                               |
+| Cram queue                       | `apps/web/src/lib/cram-queue.ts:28-60`                                                                  |
+| Next-review line                 | `session-client.tsx:1154-1160`; `flashcards-tab.tsx:164-171`                                            |
 
 Column definitions and defaults: `20260603060842_flashcards_sm2.sql:2-11`,
 `20260620000001_extend_review_state.sql:7-12`,
