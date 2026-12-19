@@ -23,7 +23,7 @@ import { describe, expect, it } from 'vitest';
 const read = (path: string) => readFileSync(path, 'utf8');
 
 const HOOK = 'apps/web/src/hooks/use-org-scoped-load.ts';
-const CHECKLIST = 'apps/web/src/components/edu/onboarding-checklist.tsx';
+const CHECKLIST = 'apps/web/src/components/shared/next-steps-checklist.tsx';
 
 interface OrgScopedScreen {
   /** A request the screen used to send before the active org existed. */
@@ -64,11 +64,6 @@ const ORG_SCOPED_SCREENS: readonly OrgScopedScreen[] = [
     fetch: '/api/v1/organization/members',
     loader: 'load',
   },
-  {
-    path: CHECKLIST,
-    fetch: '/api/v1/organization/members',
-    loader: 'loadOrgCounts',
-  },
 ];
 
 describe('the org gate itself (#1125)', () => {
@@ -102,18 +97,18 @@ describe('org-scoped lists wait for the active org (#1125)', () => {
   );
 });
 
-describe('the checklist gates only the reads that need the active org (#1125)', () => {
-  it('fetches members and groups through the gate, teacher stats outside it', () => {
+describe('the checklist gates every org read on the active org (#1125)', () => {
+  it('enables the org reads only when the active org exists and the card is not dismissed', () => {
     const source = read(CHECKLIST);
-    const gated = source.slice(
-      source.indexOf('const loadOrgCounts = useCallback'),
-      source.indexOf('useOrgScopedLoad(loadOrgCounts);'),
-    );
 
-    expect(gated).toContain("'/api/v1/organization/members'");
-    expect(gated).toContain("'/api/v1/organization/groups'");
-    // `/api/v1/stats/teacher` answers without an active org (it only narrows when
-    // one is set), so gating it would delay the content tick for no benefit.
-    expect(gated).not.toContain("'/api/v1/stats/teacher'");
+    expect(source).toContain('ORG_MEMBERS_URL');
+    expect(source).toContain("'/api/v1/organization/groups'");
+    expect(source).toContain('const hasOrg = !!orgId;');
+    expect(source).toContain(
+      'const orgReadsEnabled = (managerEnabled || educatorEnabled) && !dismissed;',
+    );
+    expect(source).toContain('enabled: orgReadsEnabled');
+    // The teacher stats read shares the edu dashboard key and waits for the same org scope.
+    expect(source).toContain('enabled: educatorEnabled && !dismissed');
   });
 });
