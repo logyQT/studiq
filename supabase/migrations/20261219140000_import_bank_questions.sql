@@ -5,8 +5,10 @@
 -- separate requests, and deleted the questions again when a later write failed.
 -- That delete could fail, and the topics that the import created stayed.
 --
--- SECURITY INVOKER: the RLS of the caller applies. The application checks
+-- SECURITY INVOKER: the RLS of the caller applies. The service checks
 -- question.create, question_bank.update and the plan limit before the call.
+-- The function repeats the permission checks, like `import_flashcards`, so a
+-- direct RPC caller cannot skip the application layer (ADR-0021 decision 2).
 --
 -- The bank gives the organisation and the visibility, and the actor is
 -- auth.uid(). The ids are chosen here. The payload is the validated file:
@@ -26,6 +28,7 @@ AS $$
 DECLARE
   v_user uuid := auth.uid();
   v_org uuid;
+  v_creator uuid;
   v_visibility public.question_banks.visibility%TYPE;
   v_items jsonb;
 BEGIN
@@ -33,12 +36,32 @@ BEGIN
     RAISE EXCEPTION 'import_bank_questions requires an authenticated user' USING ERRCODE = '42501';
   END IF;
 
-  SELECT b.organization_id, b.visibility INTO v_org, v_visibility
+  SELECT b.organization_id, b.created_by, b.visibility INTO v_org, v_creator, v_visibility
   FROM public.question_banks b
   WHERE b.id = p_bank_id
   FOR NO KEY UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'question bank not found' USING ERRCODE = 'P0002';
+  END IF;
+
+  -- Mirror can()/check() for QUESTION_CREATE and QUESTION_BANK_UPDATE. A personal
+  -- bank needs its owner; an org bank needs question.create plus own scope on a
+  -- bank the caller created or organization scope on another bank of the org.
+  IF v_org IS NULL THEN
+    IF v_creator IS DISTINCT FROM v_user THEN
+      RAISE EXCEPTION 'import_bank_questions cannot write into bank %', p_bank_id
+        USING ERRCODE = '42501';
+    END IF;
+  ELSE
+    IF NOT public.rls_caller_covers_permission(v_org, 'question.create', 'own')
+       OR NOT public.rls_caller_covers_permission(
+         v_org,
+         'question_bank.update',
+         CASE WHEN v_creator = v_user THEN 'own' ELSE 'organization' END
+       ) THEN
+      RAISE EXCEPTION 'import_bank_questions cannot write into bank %', p_bank_id
+        USING ERRCODE = '42501';
+    END IF;
   END IF;
 
   -- Each question gets its id once, so the three inserts name the same rows.

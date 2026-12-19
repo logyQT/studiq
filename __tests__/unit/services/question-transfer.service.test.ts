@@ -422,6 +422,9 @@ describe('QuestionTransferService.importQuestions', () => {
     expect(inserts).toEqual({});
   });
 
+  // The authz mock resolves `check`, but the real `can()` (`own` scope) refuses these
+  // cross-scope contexts with FORBIDDEN before this branch. The plan bucket still follows
+  // the bank tenant so it stays correct if that refusal is lifted.
   it('counts a personal bank against the personal plan even when an organisation is active', async () => {
     setup({
       question_banks: [

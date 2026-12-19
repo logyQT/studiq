@@ -1,6 +1,7 @@
+import type { Json } from '@studiq/server/types/database';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { asJson } from '#test/helpers/json';
-import { type BeforeResult, before } from '#test/helpers/test-user';
+import { type BeforeResult, before, type TestUserFixture } from '#test/helpers/test-user';
 import {
   cleanupOrganizationDeep,
   createServiceClient,
@@ -26,11 +27,15 @@ const item = (content: string, type = 'mcq') => ({
 describe('import_bank_questions (#1836)', () => {
   let teacher: BeforeResult;
   let outsider: BeforeResult;
+  let student: TestUserFixture;
   let bankId: string;
 
   beforeAll(async () => {
-    teacher = await before({ role: 'educator', org: true, questions: 1 });
+    teacher = await before({ role: 'educator', org: true, questions: 1, members: { count: 1 } });
     outsider = await before({ role: 'educator', org: true });
+    const member = teacher.memberUsers[0];
+    if (!member) throw new Error('the seeded organisation has no student member');
+    student = member;
     const { data } = await service
       .from('questions')
       .select('bank_id')
@@ -48,33 +53,61 @@ describe('import_bank_questions (#1836)', () => {
   async function counts() {
     const questions = await service
       .from('questions')
-      .select('id', { count: 'exact', head: true })
+      .select('id, question_options(id), question_topic_assignments(topic_id)')
       .eq('bank_id', bankId);
+    const rows = questions.data ?? [];
     const topics = await service
       .from('topics')
       .select('id', { count: 'exact', head: true })
       .eq('name', `Import-${tag}`);
-    return { questions: questions.count, topics: topics.count };
+    return {
+      questions: rows.length,
+      options: rows.reduce((total, row) => total + row.question_options.length, 0),
+      links: rows.reduce((total, row) => total + row.question_topic_assignments.length, 0),
+      topics: topics.count,
+    };
   }
 
-  async function importAs(user: BeforeResult, questions: ReturnType<typeof item>[]) {
-    const client = await signInClient(user.user);
+  async function importAs(user: TestUserFixture, questions: Json[]) {
+    const client = await signInClient(user);
     return client.rpc('import_bank_questions', { p_bank_id: bankId, p_questions: questions });
   }
 
-  it('leaves no question and no topic behind when one row is refused', async () => {
+  it('leaves no question, option, link or topic behind when one row is refused', async () => {
     const start = await counts();
 
-    const { error } = await importAs(teacher, [item('good'), item('bad', 'no-such-type')]);
+    const { error } = await importAs(teacher.user, [item('good'), item('bad', 'no-such-type')]);
 
     expect(error).not.toBeNull();
+    expect(await counts()).toEqual(start);
+  });
+
+  it('rolls the question back when the options insert fails', async () => {
+    const start = await counts();
+    const badOption = {
+      ...item('bad-option'),
+      answers: [{ content: 'a', isCorrect: 'not-a-boolean' }],
+    };
+
+    const { error } = await importAs(teacher.user, [item('good-option'), badOption]);
+
+    expect(error).not.toBeNull();
+    expect(await counts()).toEqual(start);
+  });
+
+  it('refuses a direct RPC call from a same-org member without the permissions', async () => {
+    const start = await counts();
+
+    const { error } = await importAs(student, [item('forbidden')]);
+
+    expect(error?.code).toBe('42501');
     expect(await counts()).toEqual(start);
   });
 
   it('writes nothing into a bank the caller cannot see', async () => {
     const start = await counts();
 
-    const { error } = await importAs(outsider, [item('foreign')]);
+    const { error } = await importAs(outsider.user, [item('foreign')]);
 
     expect(error?.code).toBe('P0002');
     expect(await counts()).toEqual(start);
@@ -83,11 +116,16 @@ describe('import_bank_questions (#1836)', () => {
   it('writes the questions, their options and one topic link each', async () => {
     const start = await counts();
 
-    const { data, error } = await importAs(teacher, [item('one'), item('two')]);
+    const { data, error } = await importAs(teacher.user, [item('one'), item('two')]);
 
     expect(error).toBeNull();
     expect(data).toEqual({ imported: 2 });
-    expect(await counts()).toEqual({ questions: (start.questions ?? 0) + 2, topics: 1 });
+    expect(await counts()).toEqual({
+      questions: start.questions + 2,
+      options: start.options + 4,
+      links: start.links + 2,
+      topics: 1,
+    });
 
     const written = await service
       .from('questions')
