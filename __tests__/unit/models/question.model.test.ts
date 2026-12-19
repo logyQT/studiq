@@ -80,6 +80,45 @@ describe('CreateQuestionSchema', () => {
     }
   });
 
+  it('passes for a spelling question with accepted spellings and no explanation', () => {
+    const result = CreateQuestionSchema.safeParse({
+      bankId: VALID_BANK_ID,
+      type: 'spelling',
+      content: 'dom',
+      answers: [{ content: 'house', isCorrect: true, orderIndex: 0 }],
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects a spelling question with no accepted spelling', () => {
+    const result = CreateQuestionSchema.safeParse({
+      bankId: VALID_BANK_ID,
+      type: 'spelling',
+      content: 'dom',
+      answers: [],
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues[0]?.path).toEqual(['answers']);
+    }
+  });
+
+  it('rejects a spelling option marked incorrect', () => {
+    const result = CreateQuestionSchema.safeParse({
+      bankId: VALID_BANK_ID,
+      type: 'spelling',
+      content: 'dom',
+      answers: [
+        { content: 'house', isCorrect: true, orderIndex: 0 },
+        { content: 'home', isCorrect: false, orderIndex: 1 },
+      ],
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues[0]?.path).toEqual(['answers']);
+    }
+  });
+
   it('fails when answers is omitted for mcq', () => {
     const result = CreateQuestionSchema.safeParse({
       bankId: VALID_BANK_ID,

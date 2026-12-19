@@ -109,6 +109,24 @@ describe('GenerateQuizSchema', () => {
     expect(result.success).toBe(false);
   });
 
+  it('accepts spelling questions and immediate feedback', () => {
+    const result = GenerateQuizSchema.safeParse({
+      questionTypes: ['spelling'],
+      questionCount: 10,
+      feedbackMode: 'immediate',
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('rejects an unknown feedback mode', () => {
+    const result = GenerateQuizSchema.safeParse({
+      questionTypes: ['mcq'],
+      questionCount: 10,
+      feedbackMode: 'after-every-word',
+    });
+    expect(result.success).toBe(false);
+  });
+
   it('fails when questionTypes has invalid type', () => {
     const result = GenerateQuizSchema.safeParse({
       questionTypes: ['essay'],

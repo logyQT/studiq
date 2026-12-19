@@ -70,7 +70,9 @@ export function validateQuestionForm(input: QuestionFormValues): QuestionFormErr
     const filled = input.answers.filter((answer) => answer.content.trim()).length;
     if (input.type === 'true_false' && filled < 2) errors.answers = 'answers_required';
     else if (input.type === 'mcq' && filled < 2) errors.answers = 'mcq_min_answers';
-    else if (filled === 0) errors.answers = 'answers_required';
+    else if (filled === 0) {
+      errors.answers = input.type === 'spelling' ? 'spelling_answers_required' : 'answers_required';
+    }
   }
 
   for (const issue of questionTextIssues({

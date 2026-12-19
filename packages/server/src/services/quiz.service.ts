@@ -104,7 +104,10 @@ export class QuizService {
 
     return success({
       ...attempt,
-      questions: selectedQuestions,
+      // Accepted spellings live in options; a running quiz must not receive the key.
+      questions: selectedQuestions.map((question) =>
+        question.type === 'spelling' ? { ...question, question_answers: [] } : question,
+      ),
     });
   }
 }

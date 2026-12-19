@@ -179,11 +179,15 @@ export function snapshotKeyFromJson(value: unknown): QuestionSnapshotKey | null 
   const correctOptionIds = Array.isArray(value.correctOptionIds)
     ? value.correctOptionIds.filter((id): id is string => typeof id === 'string')
     : [];
+  const acceptedAnswers = Array.isArray(value.acceptedAnswers)
+    ? value.acceptedAnswers.filter((content): content is string => typeof content === 'string')
+    : [];
   return {
     explanation: typeof value.explanation === 'string' ? value.explanation : null,
     // Absent in a snapshot published before #1173: the review says so instead of rendering nothing.
     modelAnswer: typeof value.modelAnswer === 'string' ? value.modelAnswer : null,
     correctOptionIds,
+    acceptedAnswers,
   };
 }
 
@@ -269,6 +273,7 @@ export async function writeAssignmentSnapshots(
           explanation: key?.explanation ?? null,
           modelAnswer: key?.modelAnswer ?? null,
           correctOptionIds: key?.correctOptionIds ?? [],
+          acceptedAnswers: key?.acceptedAnswers ?? [],
         },
         snapshot_version: question.version,
       })

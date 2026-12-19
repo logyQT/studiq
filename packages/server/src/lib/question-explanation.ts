@@ -53,6 +53,8 @@ function issue(path: string, message: string): ZodIssue {
  * Length caps are also enforced by the field schemas; they are not repeated here.
  */
 export function questionTextIssues(input: QuestionTextInput): ZodIssue[] {
+  // A spelling item is graded from its accepted spellings; an explanation is optional feedback.
+  if (input.type === 'spelling') return [];
   if (!isChoiceType(input.type)) {
     if (!input.modelAnswer?.trim()) {
       return [issue('modelAnswer', ValidationErrorCode.MODEL_ANSWER_REQUIRED)];

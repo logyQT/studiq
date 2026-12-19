@@ -65,19 +65,22 @@ export const BulkSaveQuizSchema = registry.register(
 );
 export type BulkSaveQuizInput = z.infer<typeof BulkSaveQuizSchema>;
 
+export const QuizFeedbackModeEnum = z.enum(['standard', 'immediate']);
+
 export const GenerateQuizSchema = registry.register(
   'GenerateQuizRequest',
   z.object({
     bankId: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
     topicIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
     questionTypes: z
-      .array(z.enum(['mcq', 'true_false', 'open']))
+      .array(z.enum(['mcq', 'true_false', 'open', 'spelling']))
       .min(1, { error: ValidationErrorCode.INVALID_INPUT }),
     questionCount: z
       .number({ error: ValidationErrorCode.NUMBER })
       .int({ error: ValidationErrorCode.INTEGER })
       .min(1, { error: ValidationErrorCode.TOO_FEW })
       .max(50, { error: ValidationErrorCode.TOO_MANY }),
+    feedbackMode: QuizFeedbackModeEnum.optional(),
   }),
 );
 export type GenerateQuizInput = z.infer<typeof GenerateQuizSchema>;

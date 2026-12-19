@@ -3435,7 +3435,14 @@ export type Database = {
       assignment_status: 'draft' | 'published' | 'cancelled';
       question_status: 'open' | 'retired' | 'deleted';
       question_type:
-        'mcq' | 'true_false' | 'open' | 'multi_select' | 'matching' | 'ordering' | 'fill_in_blank';
+        | 'mcq'
+        | 'true_false'
+        | 'open'
+        | 'multi_select'
+        | 'matching'
+        | 'ordering'
+        | 'fill_in_blank'
+        | 'spelling';
       report_status: 'open' | 'resolved';
       visibility_type: 'personal' | 'group';
     };
@@ -3560,6 +3567,7 @@ export const Constants = {
         'matching',
         'ordering',
         'fill_in_blank',
+        'spelling',
       ],
       report_status: ['open', 'resolved'],
       visibility_type: ['personal', 'group'],

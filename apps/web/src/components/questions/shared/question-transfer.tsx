@@ -72,6 +72,12 @@ const TEMPLATE: TransferQuestion[] = [
     ],
   },
   { type: 'open', content: 'Opisz, czym jest fotosynteza.', topics: [], answers: [] },
+  {
+    type: 'spelling',
+    content: 'kot',
+    topics: ['Angielski'],
+    answers: [{ content: 'cat', isCorrect: true }],
+  },
 ];
 
 type Problem = { row: number; kind: 'type' | 'content' | 'answers' | 'correct' | 'other' };
@@ -234,6 +240,7 @@ function ImportDialog({ bankId, open, onOpenChange }: ImportDialogProps) {
     mcq: t('type_mcq'),
     true_false: t('type_true_false'),
     open: t('type_open'),
+    spelling: t('type_spelling'),
   };
 
   return (

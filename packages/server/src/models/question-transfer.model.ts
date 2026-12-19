@@ -72,6 +72,11 @@ export const TransferQuestionSchema = z
     if (question.type === 'mcq' && (question.answers.length < 2 || correct < 1)) fail();
     if (question.type === 'true_false' && (question.answers.length !== 2 || correct !== 1)) fail();
     if (question.type === 'open' && question.answers.length > 0) fail();
+    if (
+      question.type === 'spelling' &&
+      (question.answers.length < 1 || correct !== question.answers.length)
+    )
+      fail();
 
     // R16/R17 through the same validator the authoring form and the question API use: an import
     // is a create, so it cannot land an item the form would refuse.

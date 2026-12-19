@@ -160,6 +160,13 @@ export function QuestionFormDialog({
       // Seed immediately: no extra "generate" click, and both rows stay editable.
       setAnswers(normalizeTrueFalseAnswers(tfDraftRef.current ?? [], tfLabelsRef.current));
     }
+    if (nextType === 'spelling' && type !== 'spelling') {
+      // Every spelling row is an accepted answer; there is no single "correct" option.
+      setAnswers((prev) => prev.map((answer) => ({ ...answer, isCorrect: true })));
+    }
+    if (nextType === 'mcq' && type === 'spelling') {
+      setAnswers((prev) => prev.map((answer, index) => ({ ...answer, isCorrect: index === 0 })));
+    }
     setType(nextType);
   }
 
@@ -188,7 +195,7 @@ export function QuestionFormDialog({
                 .filter((a) => a.content.trim())
                 .map((a, i) => ({
                   content: a.content.trim(),
-                  isCorrect: a.isCorrect,
+                  isCorrect: type === 'spelling' ? true : a.isCorrect,
                   orderIndex: i,
                 })),
       });
@@ -235,6 +242,7 @@ export function QuestionFormDialog({
                 <SelectItem value="mcq">{t('multiple_choice')}</SelectItem>
                 <SelectItem value="true_false">{t('true_false')}</SelectItem>
                 <SelectItem value="open">{t('open_answer')}</SelectItem>
+                <SelectItem value="spelling">{t('spelling')}</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -252,21 +260,29 @@ export function QuestionFormDialog({
 
           {type !== 'open' && (
             <div>
-              <Label className="mb-2 block">{t('answers_label')}</Label>
+              <Label className="mb-2 block">
+                {type === 'spelling' ? t('accepted_spellings_label') : t('answers_label')}
+              </Label>
               <div className="space-y-2">
                 {answers.map((a, i) => (
                   <div key={i} className="flex gap-2 items-start">
-                    <input
-                      type="radio"
-                      name="correctAnswer"
-                      checked={a.isCorrect}
-                      onChange={() => updateAnswer(i, 'isCorrect', true)}
-                      className="mt-2"
-                    />
+                    {type !== 'spelling' && (
+                      <input
+                        type="radio"
+                        name="correctAnswer"
+                        checked={a.isCorrect}
+                        onChange={() => updateAnswer(i, 'isCorrect', true)}
+                        className="mt-2"
+                      />
+                    )}
                     <Input
                       value={a.content}
                       onChange={(e) => updateAnswer(i, 'content', e.target.value)}
-                      placeholder={t('answer_placeholder', { index: i + 1 })}
+                      placeholder={
+                        type === 'spelling'
+                          ? t('accepted_spelling_placeholder', { index: i + 1 })
+                          : t('answer_placeholder', { index: i + 1 })
+                      }
                       className="flex-1"
                     />
                     {type !== 'true_false' && answers.length > 1 && (
@@ -278,12 +294,15 @@ export function QuestionFormDialog({
                   </div>
                 ))}
               </div>
-              {type === 'mcq' && (
+              {(type === 'mcq' || type === 'spelling') && (
                 <Button variant="outline" size="sm" className="mt-2" onClick={addAnswer}>
-                  <Plus className="mr-1 h-3 w-3" /> {t('add_answer')}
+                  <Plus className="mr-1 h-3 w-3" />{' '}
+                  {type === 'spelling' ? t('add_spelling') : t('add_answer')}
                 </Button>
               )}
-              <p className="text-xs text-muted-foreground mt-1">{t('correct_answer_hint')}</p>
+              <p className="text-xs text-muted-foreground mt-1">
+                {type === 'spelling' ? t('spelling_hint') : t('correct_answer_hint')}
+              </p>
               {errors.answers && <FieldError>{t(errors.answers)}</FieldError>}
             </div>
           )}
@@ -312,14 +331,18 @@ export function QuestionFormDialog({
                 aria-invalid={!!errors.explanation}
               />
               <div className="mt-1 flex items-start justify-between gap-3">
-                <p className="text-xs text-muted-foreground">{t('explanation_hint')}</p>
-                <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {t('char_count', {
-                    count: explanation.length,
-                    min: QUESTION_FORM_LIMITS.explanationMin,
-                    max: QUESTION_FORM_LIMITS.explanationMax,
-                  })}
-                </span>
+                <p className="text-xs text-muted-foreground">
+                  {type === 'spelling' ? t('spelling_explanation_hint') : t('explanation_hint')}
+                </p>
+                {type !== 'spelling' && (
+                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                    {t('char_count', {
+                      count: explanation.length,
+                      min: QUESTION_FORM_LIMITS.explanationMin,
+                      max: QUESTION_FORM_LIMITS.explanationMax,
+                    })}
+                  </span>
+                )}
               </div>
               {errors.explanation && <FieldError>{t(errors.explanation)}</FieldError>}
             </div>

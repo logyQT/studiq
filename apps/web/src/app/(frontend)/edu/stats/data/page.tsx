@@ -25,6 +25,7 @@ import {
 import {
   orderedQuestionTypeEntries,
   parseTeacherStatsResponse,
+  questionTypeMessageKey,
   type TeacherStatsPayload,
 } from '@/lib/stats';
 import { BookOpen, ExternalLink, FileText, Layers, PieChart, Users } from 'lucide-react';
@@ -158,10 +159,7 @@ export default function StatsDataPage() {
   const deckRows = flashStats?.byDeck ?? [];
   const topicRows = flashStats?.byTopic ?? [];
 
-  const typeLabel = (key: string) =>
-    key === 'mcq' || key === 'true_false' || key === 'open'
-      ? tc(`question_type_${key}`)
-      : key.replaceAll('_', ' ');
+  const typeLabel = (key: string) => tc(questionTypeMessageKey(key));
 
   return (
     <div className="space-y-8">

@@ -10,7 +10,7 @@ import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
 import type { Database } from '@studiq/server/types/database';
 
-export const QuestionTypeEnum = z.enum(['mcq', 'true_false', 'open']);
+export const QuestionTypeEnum = z.enum(['mcq', 'true_false', 'open', 'spelling']);
 
 /** The authoring artefact of a choice item: required, bounded, and checked by R17. */
 const ExplanationField = z.string().max(EXPLANATION_MAX_LENGTH, {
@@ -94,6 +94,13 @@ export const CreateQuestionSchema = registry.register(
           path: ['answers'],
         });
       }
+      if (data.type === 'spelling' && data.answers.some((answer) => !answer.isCorrect)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: ValidationErrorCode.INVALID_INPUT,
+          path: ['answers'],
+        });
+      }
     }),
 );
 
@@ -129,6 +136,13 @@ export const UpdateQuestionSchema = registry.register(
     })
     .refine(
       (data) => !(data.type !== undefined && data.type !== 'open' && data.answers?.length === 0),
+      {
+        error: ValidationErrorCode.INVALID_INPUT,
+        path: ['answers'],
+      },
+    )
+    .refine(
+      (data) => !(data.type === 'spelling' && data.answers?.some((answer) => !answer.isCorrect)),
       {
         error: ValidationErrorCode.INVALID_INPUT,
         path: ['answers'],
@@ -179,7 +193,7 @@ export interface Question {
   id: string;
   organization_id: string | null;
   created_by: string;
-  type: 'mcq' | 'true_false' | 'open';
+  type: 'mcq' | 'true_false' | 'open' | 'spelling';
   content: string;
   explanation: string | null;
   /** The open item's model answer; only a caller who may read the key receives it. */

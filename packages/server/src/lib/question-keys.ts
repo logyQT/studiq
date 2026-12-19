@@ -6,12 +6,13 @@ import { createServiceClient } from '@studiq/server/lib/supabase/service';
 
 /**
  * One question's answer artefacts: the explanation of a choice item, the model answer of an open
- * item, and the ids of the correct options.
+ * item, the ids of the correct options, and the accepted spellings of a spelling item.
  */
 export interface QuestionKey {
   explanation: string | null;
   modelAnswer: string | null;
   correctOptionIds: string[];
+  acceptedAnswers?: string[];
 }
 
 /** The fields the staff decision needs; a question row or the bank that holds it. */
@@ -61,7 +62,7 @@ export async function readQuestionKeys(ids: readonly string[]): Promise<Map<stri
       supabase.from('questions').select('id, explanation, model_answer').in('id', batch),
       supabase
         .from('question_options')
-        .select('id, question_id, is_correct')
+        .select('id, content, question_id, is_correct')
         .in('question_id', batch),
     ]);
 
@@ -77,7 +78,12 @@ export async function readQuestionKeys(ids: readonly string[]): Promise<Map<stri
     }
     for (const option of dbRows(options.data)) {
       if (!option.is_correct || !option.question_id) continue;
-      keys.get(option.question_id)?.correctOptionIds.push(option.id);
+      const key = keys.get(option.question_id);
+      if (!key) continue;
+      key.correctOptionIds.push(option.id);
+      if (typeof option.content === 'string' && option.content) {
+        (key.acceptedAnswers ??= []).push(option.content);
+      }
     }
   }
 
@@ -89,7 +95,13 @@ export async function readQuestionKeys(ids: readonly string[]): Promise<Map<stri
  * or a correct option. An item with none of them renders no key, so reading it burns nothing (R8).
  */
 export function carriesAnswerKey(key: QuestionKey | undefined): boolean {
-  return Boolean(key && (key.explanation || key.modelAnswer || key.correctOptionIds.length > 0));
+  return Boolean(
+    key &&
+    (key.explanation ||
+      key.modelAnswer ||
+      key.correctOptionIds.length > 0 ||
+      (key.acceptedAnswers?.length ?? 0) > 0),
+  );
 }
 
 /**

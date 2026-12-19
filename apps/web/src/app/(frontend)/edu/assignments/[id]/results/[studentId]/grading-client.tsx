@@ -175,7 +175,10 @@ function GradingSheet() {
               (a) => a.question_id === aq.question_id,
             );
             const images = getImages(aq.question_id);
-            const isAutoGraded = aq.question.type === 'mcq' || aq.question.type === 'true_false';
+            const isAutoGraded =
+              aq.question.type === 'mcq' ||
+              aq.question.type === 'true_false' ||
+              aq.question.type === 'spelling';
             const options = aq.question.question_answers;
             const selectedOption = options.find((o) => o.id === studentAnswer?.selected_option_id);
             const correctOptions = options.filter((o) => o.is_correct);
@@ -213,7 +216,10 @@ function GradingSheet() {
                   <div className="text-sm space-y-1">
                     <p className="text-muted-foreground">
                       {t('selected_answer', {
-                        answer: selectedOption?.content ?? t('no_answer'),
+                        answer:
+                          aq.question.type === 'spelling'
+                            ? (studentAnswer?.text_answer ?? t('no_answer'))
+                            : (selectedOption?.content ?? t('no_answer')),
                       })}
                     </p>
                     <p className="text-muted-foreground">
