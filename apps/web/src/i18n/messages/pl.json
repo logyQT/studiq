@@ -458,7 +458,8 @@
     "type_assignment_published": "Nowa kartkówka: {title}",
     "type_assignment_graded": "Oceniono Twoją pracę: {title}",
     "type_report_message": "Nowa wiadomość w zgłoszeniu od: {name}",
-    "type_invitation_accepted": "Zaproszenie przyjęte: {name}"
+    "type_invitation_accepted": "Zaproszenie przyjęte: {name}",
+    "type_bank_items_reserved": "{name} rezerwuje {count, plural, one {# Twoje pytanie} few {# Twoje pytania} other {# Twoich pytań}}{hasBanks, select, yes { (bank: {banks})} other {}} na: {title}.{hasGroups, select, yes { Grupy: {groups}.} other {}} Otwarcie {opensAt}, zamknięcie {closesAt}.{seal, select, org { Zablokowane dla całej organizacji.} other {}}"
   },
   "Breadcrumbs": {
     "difficulty": "Poziom trudności",
@@ -1576,6 +1577,8 @@
     "add_members_search": "Szukaj po nazwie lub e-mailu",
     "add_selected": "{count, plural, one {Dodaj # osobę} few {Dodaj # osoby} many {Dodaj # osób} other {Dodaj # osoby}}",
     "add_members_none": "Wszyscy w Twojej organizacji są już w tej grupie.",
+    "self_label": "(ty)",
+    "self_locked": "Nie możesz zmienić swojej roli ani usunąć siebie.",
     "marked_for_removal": "Zostanie usunięty",
     "undo": "Cofnij",
     "members_empty_title": "Brak członków",
@@ -2823,7 +2826,7 @@
     "flashcard_deck_created": "Talia utworzona z {count} fiszkami",
     "flashcard_save_failed": "Nie udało się zapisać fiszek",
     "flashcard_saved_partially": "Zapisano {count, plural, one {# fiszkę} few {# fiszki} many {# fiszek} other {# fiszki}}. Pozostałych nie udało się zapisać.",
-    "flashcard_save_uncertain": "Zapis przerwany. Potwierdzono {count, plural, one {# fiszkę} few {# fiszki} many {# fiszek} other {# fiszki}}. Przed ponownym zapisem sprawdź talię, bo może zawierać więcej fiszek.",
+    "flashcard_save_uncertain": "Zapis przerwany. Potwierdzono {count, plural, one {# fiszkę} few {# fiszki} many {# fiszek} other {# fiszki}}. Możesz zapisać ponownie, te same fiszki nie dodadzą się dwa razy. Do tego czasu nie zmieniaj wyboru i nie zamykaj strony.",
     "flashcard_keep_topics": "Zachowaj tematy ({count})",
     "flashcard_saved_with_topics": "Zapisano {count, plural, one {# fiszkę} few {# fiszki} many {# fiszek} other {# fiszki}} w {topics, plural, one {# temacie} other {# tematach}}",
     "flashcard_topics_failed": "Fiszki zapisane, nie udało się przypisać tematów",

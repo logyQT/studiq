@@ -16,7 +16,12 @@ const posted = (url: string) =>
     .mocked(apiPost)
     .mock.calls.filter(([called]) => called === url)
     .map(([, body]) => body);
-const batches = () => posted('/api/v1/flashcards/batch/create');
+const sent = () =>
+  posted('/api/v1/flashcards/batch/create').map((body) =>
+    Object.assign({ idempotencyKey: '' }, body),
+  );
+const batches = () => sent().map(({ idempotencyKey: _key, ...content }) => content);
+const keys = () => sent().map((body) => body.idempotencyKey);
 
 describe('planTopicGroups (#1330)', () => {
   it('reuses an existing topic whatever its case, keeping the oldest of two namesakes', () => {
@@ -62,6 +67,7 @@ describe('saveCards (#1330)', () => {
   const cards = [card('a', 'Cell'), card('b', 'Nucleus'), card('c')];
   let refuse: (url: string, body: unknown) => Error | undefined;
   const onSaved = vi.fn();
+  let batchKeys: Map<string, string>;
 
   const save = (options: { keepTopics?: boolean; skipped?: Set<number> } = {}) =>
     saveCards({
@@ -69,12 +75,14 @@ describe('saveCards (#1330)', () => {
       cards,
       skipped: options.skipped ?? new Set(),
       keepTopics: options.keepTopics ?? true,
+      batchKeys,
       onSaved,
     });
 
   beforeEach(() => {
     vi.clearAllMocks();
     refuse = () => undefined;
+    batchKeys = new Map();
     vi.mocked(apiGet).mockResolvedValue({
       items: [{ id: 'cell-id', name: 'cell' }],
       nextCursor: null,
@@ -178,6 +186,19 @@ describe('saveCards (#1330)', () => {
 
     expect(batches()).toHaveLength(1);
     expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it('sends a batch again under its first key, and other content under a new one (#1514)', async () => {
+    refuse = (url) =>
+      url === '/api/v1/flashcards/batch/create' ? new ApiError('TIMEOUT', 504) : undefined;
+    await expect(save()).rejects.toThrow('TIMEOUT');
+    await expect(save()).rejects.toThrow('TIMEOUT');
+    await expect(save({ keepTopics: false })).rejects.toThrow('TIMEOUT');
+
+    const [first, again, other] = keys();
+    expect(first).toEqual(expect.stringMatching(/^[0-9a-f-]{36}$/));
+    expect(again).toBe(first);
+    expect(other).not.toBe(first);
   });
 
   it('reports only the batches that landed when a later one cannot be saved', async () => {

@@ -18,6 +18,7 @@ import {
   requiredAt,
 } from '#test/integration/test-utils';
 import { GET as studentAnswersGet } from '@/app/(backend)/api/v1/teacher/assignments/[id]/results/[studentId]/route';
+import { POST as batchPost } from '@/app/(backend)/api/v1/questions/batch/[action]/route';
 import { POST as assignmentStart } from '@/app/(backend)/api/v1/assignments/[id]/start/route';
 import { POST as attemptSubmit } from '@/app/(backend)/api/v1/quiz/[attemptId]/route';
 import { POST as createAssignmentPost } from '@/app/(backend)/api/v1/teacher/assignments/route';
@@ -283,5 +284,24 @@ describe('Grading view reads the published key, not the live item (#1240)', () =
     expect(options.find((option) => option.content === LIVE_OPTION)).toBeUndefined();
     // The key still points at the option the student was graded against.
     expect(options.find((option) => option.is_correct)?.content).toBe(PUBLISHED_OPTION);
+  });
+
+  it('still renders the published item after a bulk delete of the live one (#1333)', async () => {
+    const deleted = await teacherCall<{ done: string[] }>(
+      (request) => batchPost(request, { params: Promise.resolve({ action: 'delete' }) }),
+      '/api/v1/questions/batch/delete',
+      { id: assignmentId },
+      'POST',
+      { ids: [itemId] },
+    );
+    expect(deleted.done).toEqual([itemId]);
+
+    const graded = requiredAt((await gradingView()).quiz_attempt_questions, 0, 'the question');
+
+    expect(graded.question?.explanation).toBe(PUBLISHED_EXPLANATION);
+    expect(graded.question?.question_answers.map((option) => option.content)).toEqual([
+      PUBLISHED_OPTION,
+      'dystraktor',
+    ]);
   });
 });
