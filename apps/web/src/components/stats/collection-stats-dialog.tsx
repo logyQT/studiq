@@ -63,9 +63,10 @@ export function CollectionStatsDialog({
   if (!item) return null;
 
   const groupIds = item.groupIds ?? [];
-  const sharedGroups = groupIds
-    .map((id) => ({ id, name: groupNameById.get(id) }))
-    .filter((group): group is { id: string; name: string } => Boolean(group.name));
+  const sharedGroups = groupIds.map((id) => ({
+    id,
+    name: groupNameById.get(id) ?? t('unavailable_group'),
+  }));
   const isShared = item.visibility === 'group' || groupIds.length > 0;
   const metricKey = kind === 'bank' ? 'metric_questions' : 'metric_flashcards';
   const glyph = kind === 'bank' ? 'bank' : kind;

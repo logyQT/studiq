@@ -31,11 +31,13 @@ async function expectReachableMenu(page: Page, actions: string[]) {
     await expect(items.nth(index)).toBeFocused();
   }
 
-  // Shift+Tab walks back, and the arrow keys reach the actions too.
-  await page.keyboard.press('Shift+Tab');
-  await expect(items.nth(actions.length - 2)).toBeFocused();
-  await page.keyboard.press('ArrowDown');
-  await expect(items.last()).toBeFocused();
+  // Shift+Tab and the arrow keys walk the actions when there is more than one.
+  if (actions.length > 1) {
+    await page.keyboard.press('Shift+Tab');
+    await expect(items.nth(actions.length - 2)).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(items.last()).toBeFocused();
+  }
 
   // Escape closes the menu and hands the focus back to the trigger.
   await page.keyboard.press('Escape');
@@ -63,14 +65,17 @@ for (const locale of ['en', 'pl']) {
 
     await page.goto('/app/flashcards');
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
-    await expectReachableMenu(page, [
-      t('Common.common_import'),
-      t('AppFlashcardDecksPage.select_cards'),
-    ]);
+    await expectReachableMenu(page, [t('AppFlashcardDecksPage.select_cards')]);
     // The deck create action is the floating button, not a menu entry.
     await expect(
       page.getByRole('button', { name: t('AppFlashcardDecksPage.new_deck') }),
     ).toBeVisible();
+    // Import moved from the mobile row menu to the page-title menu.
+    const titleMenu = page.getByRole('button', { name: /^Collection actions: / });
+    await expect(titleMenu).toBeVisible();
+    await titleMenu.click();
+    await expect(page.getByRole('menuitem', { name: t('Common.common_import') })).toBeVisible();
+    await page.keyboard.press('Escape');
 
     // The deck detail adds a card in one tap, and its header menu carries the
     // generator below `sm` (the toolbar button owns it on desktop).

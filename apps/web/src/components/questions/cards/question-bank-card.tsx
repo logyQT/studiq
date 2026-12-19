@@ -64,6 +64,16 @@ export const QuestionBankCard = memo(
       onDelete: canDelete ? onDelete : undefined,
     };
 
+    const sharedAvatars =
+      share.sharedGroups.length > 0 ? (
+        <SharedGroupAvatars
+          targetName={bank.name}
+          groups={share.sharedGroups}
+          onUnshare={canUpdate ? share.onUnshareGroup : undefined}
+          unshareableGroupIds={share.unshareableGroupIds}
+        />
+      ) : null;
+
     return (
       <Card
         className={`group cursor-pointer flex flex-col h-full overflow-hidden transition-[box-shadow,border-color] sm:hover:shadow-lg sm:hover:border-primary/40 ${
@@ -85,6 +95,7 @@ export const QuestionBankCard = memo(
           isSelecting={isSelecting}
           isSelected={isSelected}
           onToggleSelect={onToggleSelect}
+          extras={sharedAvatars}
           menu={<CardActionMenu {...menu} placement="row" hidden={isSelecting} />}
         />
 
@@ -107,15 +118,7 @@ export const QuestionBankCard = memo(
           </div>
 
           <div className="mt-auto flex items-center justify-between gap-3 pt-1">
-            <div className="min-w-0">
-              {canUpdate && share.sharedGroups.length > 0 && (
-                <SharedGroupAvatars
-                  targetName={bank.name}
-                  groups={share.sharedGroups}
-                  onUnshare={share.onUnshareGroup}
-                />
-              )}
-            </div>
+            {sharedAvatars && <div className="min-w-0">{sharedAvatars}</div>}
             <CardOpenButton
               canUpdate={canUpdate}
               manageLabel={t('common_manage')}

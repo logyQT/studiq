@@ -55,8 +55,8 @@ the legacy accounts.
 - The step's „Pokaż zawieszone” is the „Zawieszone” row inside the „Filtry”
   control (the row and the control's chip both render `show_suspended`); it is a
   filter like „Moje”, so it counts as an active filter and „Wyczyść filtry” resets
-  it. With it on, the suspended deck renders with the „Zawieszona” badge next to
-  its card counter („3 fiszki”); the deck card also gets `opacity-60 saturate-50`.
+  it. With it on, the suspended deck renders with the „Zawieszona” badge and no
+  card counter; the deck card also gets `opacity-60 saturate-50`.
 - The deck view (`/app/flashcards/<id>`) shows the exact notice
   „Ta talia jest zawieszona. Fiszki z tej talii nie będą wyświetlane w sesjach nauki
   ani statystykach.” above the card list; the cards themselves stay listed there.

@@ -21,11 +21,27 @@ import { CollectionTitleMenu } from '@/components/shared/collection-title-menu';
 import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { CollectionCardSkeleton } from '@/components/shared/page-grid';
 import { useContentFormError } from '@/hooks/use-content-form-error';
-import { usePermission } from '@/hooks/use-permission';
+import { type PermissionChecker, usePermission } from '@/hooks/use-permission';
 import { ApiError } from '@/lib/api';
 import { saveFailureMessage } from '@/lib/error-messages';
 import { questionKeys } from '@/lib/query-keys';
 import { type ContentFormValues } from '@/lib/share-fields';
+
+/** Loaded banks this caller may import into: `question.create` plus update on the bank. */
+export function importableQuestionBanks(
+  banks: readonly QuestionBank[],
+  permission: PermissionChecker,
+): Array<{ id: string; name: string }> {
+  if (!permission('question.create')) return [];
+  return banks
+    .filter((bank) =>
+      permission('question_bank.update', {
+        createdBy: bank.created_by,
+        orgId: bank.organization_id ?? undefined,
+      }),
+    )
+    .map((bank) => ({ id: bank.id, name: bank.name }));
+}
 
 interface QuestionBankManagementScreenProps {
   basePath: string;
@@ -54,6 +70,7 @@ export function QuestionBankManagementScreen({ basePath, t }: QuestionBankManage
     groups: screen.shareGroups,
     groupDirectory: screen.groupOptions,
   });
+  const importableBanks = importableQuestionBanks(screen.items, permission);
 
   /** #360 — a bank that still holds questions cannot be deleted. */
   const deleteFailureMessage = (error: unknown) =>
@@ -96,7 +113,7 @@ export function QuestionBankManagementScreen({ basePath, t }: QuestionBankManage
         <CollectionTitleMenu
           title={t('question_banks')}
           t={t}
-          onImport={() => setImportOpen(true)}
+          onImport={importableBanks.length > 0 ? () => setImportOpen(true) : undefined}
         />
       }
       actions={
@@ -175,7 +192,7 @@ export function QuestionBankManagementScreen({ basePath, t }: QuestionBankManage
       <QuestionImportDialog
         open={importOpen}
         onOpenChange={setImportOpen}
-        banks={screen.items.map((bank) => ({ id: bank.id, name: bank.name }))}
+        banks={importableBanks}
       />
     </CollectionScreen>
   );

@@ -153,13 +153,16 @@ export function getTopicColorHex(name: string): string {
 
 const INK_HEX = '#0C101A';
 const PAPER_HEX = '#FAF5EB';
+const MIN_CONTRAST = 4.5;
+const DARKEN_FACTOR = 90 / 100;
+const MAX_DARKEN_STEPS = 0x8;
 
 function relativeLuminance(hex: string): number {
   const value = Number.parseInt(hex.slice(1), 16);
   const channels = [(value >> 16) & 255, (value >> 8) & 255, value & 255];
   const linear = channels.map((channel) => {
     const scaled = channel / 255;
-    return scaled <= 0.03928 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
+    return scaled < 0.04045 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
   });
   return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!;
 }
@@ -173,7 +176,7 @@ function contrastRatio(first: number, second: number): number {
 function scaleHex(hex: string, factor: number): string {
   const value = Number.parseInt(hex.slice(1), 16);
   const channels = [(value >> 16) & 255, (value >> 8) & 255, value & 255].map((channel) =>
-    Math.max(0, Math.min(255, Math.round(channel * factor))),
+    Math.round(channel * factor),
   );
   return `#${channels.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
 }
@@ -210,16 +213,18 @@ export function getAvatarColors(seed: string): { backgroundColor: string; color:
     },
   ];
   const [best] = candidates.toSorted((a, b) => b.contrast - a.contrast);
-  if (best!.contrast >= 4.5) {
-    return { backgroundColor: best!.backgroundColor, color: best!.color };
+  if (best!.contrast < MIN_CONTRAST) {
+    // Mid-tone palette entries can sit just below 4.5:1 with both ink and paper;
+    // darken the opaque fill until paper text clears the threshold, bounded so a
+    // bad colour cannot loop forever.
+    let backgroundColor = best!.backgroundColor;
+    let attemptsLeft = MAX_DARKEN_STEPS;
+    while (contrastRatio(relativeLuminance(backgroundColor), paperLuminance) < MIN_CONTRAST) {
+      if (attemptsLeft === 0) break;
+      backgroundColor = scaleHex(backgroundColor, DARKEN_FACTOR);
+      attemptsLeft--;
+    }
+    return { backgroundColor, color: PAPER_HEX };
   }
-
-  // Mid-tone palette entries can sit just below 4.5:1 with both ink and paper;
-  // darken the opaque fill until paper text clears the threshold.
-  let backgroundColor = best!.backgroundColor;
-  for (let step = 0; step < 8; step += 1) {
-    if (contrastRatio(relativeLuminance(backgroundColor), paperLuminance) >= 4.5) break;
-    backgroundColor = scaleHex(backgroundColor, 0.9);
-  }
-  return { backgroundColor, color: PAPER_HEX };
+  return { backgroundColor: best!.backgroundColor, color: best!.color };
 }

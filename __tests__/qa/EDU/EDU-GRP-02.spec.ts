@@ -450,8 +450,8 @@ test.describe('@case:EDU-GRP-02 @area:EDU @prio:P2 group member management', () 
     const card = deckCard(page, DECK_NAME);
     await expect(card, 'the shared deck is on the student’s deck page').toBeVisible();
     await expect(
-      card.locator('[data-slot="badge"]:visible').filter({ hasText: GROUP_NAME }),
-      'the card carries the group badge',
+      card.getByRole('img', { name: `Udostępniono grupie ${GROUP_NAME}` }),
+      'the card carries the read-only group avatar',
     ).toHaveCount(1);
 
     expect(pageErrors, 'uncaught page errors').toEqual([]);

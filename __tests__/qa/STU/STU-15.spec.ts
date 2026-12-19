@@ -26,8 +26,8 @@ import { loadTenant, loginAs, tenantUser, type QaTenant } from '#test/qa/fixture
  * 1. „Nowa talia” opens the „Utwórz talię” dialog with a name and an optional
  *    description field; „Utwórz” creates the deck and the list shows the
  *    „Talia utworzona” toast.
- * 2. The new deck is listed with the case's name and description, a „0 fiszek”
- *    badge and the owner's „Zarządzaj” label.
+ * 2. The new deck is listed with the case's name and description and the
+ *    owner's „Zarządzaj” label.
  * 3. „Tylko ja” is the deck's resulting visibility: a tenant student cannot share
  *    with groups (the dialog only renders the visibility switch for callers with
  *    `group.manage`), so the created deck is stored as `personal`.
@@ -57,7 +57,6 @@ const COPY = {
   manageDeck: 'Zarządzaj',
   viewDeck: 'Przeglądaj',
   flashcardsZero: '0 fiszek',
-  decksZero: '0 talii',
   emptyDecks: /stwórz swoją pierwszą talię/,
   emptyDeck: /stwórz swoją pierwszą fiszkę/,
 } as const;
@@ -184,7 +183,6 @@ test.describe('@case:STU-15 @area:STU @prio:P1 create a deck', () => {
 
     await page.goto('/app/flashcards');
     await expect(page).toHaveURL(/\/app\/flashcards$/);
-    await expect(page.getByText(COPY.decksZero, { exact: true })).toBeVisible();
     await expect(page.getByText(COPY.emptyDecks).first()).toBeVisible();
 
     // ── Step 1: „Nowa talia” opens the create dialog ────────────────────────
@@ -235,7 +233,6 @@ test.describe('@case:STU-15 @area:STU @prio:P1 create a deck', () => {
     await expect(ownCard, 'exactly one card carries the new deck').toHaveCount(1);
     await expect(visible(ownCard.getByText(DECK_NAME, { exact: true }))).toBeVisible();
     await expect(visible(ownCard.getByText(DECK_DESCRIPTION, { exact: true }))).toBeVisible();
-    await expect(visible(ownCard.getByText(COPY.flashcardsZero, { exact: true }))).toBeVisible();
 
     // ── Expected: the owner's „Zarządzaj” label ─────────────────────────────
     const manageButton = ownCard.getByRole('button', { name: COPY.manageDeck, exact: true });
@@ -261,7 +258,6 @@ test.describe('@case:STU-15 @area:STU @prio:P1 create a deck', () => {
 
     const groupCard = deckCard(page, groupDeck.name);
     await expect(groupCard, 'the shared deck is visible to the student').toHaveCount(1);
-    await expect(visible(groupCard.getByText(COPY.flashcardsZero, { exact: true }))).toBeVisible();
     await expect(
       groupCard.getByRole('button', { name: COPY.viewDeck, exact: true }),
       'a shared deck the student cannot update renders „Przeglądaj”',
@@ -271,8 +267,8 @@ test.describe('@case:STU-15 @area:STU @prio:P1 create a deck', () => {
       '„Zarządzaj” is never shown for another user’s deck',
     ).toHaveCount(0);
     await expect(
-      visible(groupCard.getByText(tenant.group!.name, { exact: true })),
-      'the shared deck carries its group badge',
+      groupCard.getByRole('img', { name: `Udostępniono grupie ${tenant.group!.name}` }),
+      'the shared deck carries its read-only group avatar',
     ).toBeVisible();
     await expect(
       deckCard(page, DECK_NAME).getByRole('button', { name: COPY.manageDeck, exact: true }),

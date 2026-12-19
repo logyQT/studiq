@@ -11,15 +11,17 @@ import type { GroupOption } from '@/hooks/use-group-options';
 import { useApiMutation } from '@/hooks/use-api';
 import { useOrgs } from '@/hooks/use-orgs';
 import { apiPut } from '@/lib/api';
+import {
+  mergeRecentGroupIds,
+  planQuickShare,
+  planUnshare,
+  recentStorageKey,
+  resolveRecentGroupIds,
+  resolveSharedGroups,
+} from '@/lib/content-sharing';
 import { saveFailureMessage } from '@/lib/error-messages';
 
-const RECENT_STORAGE_PREFIX = 'studiq:recent-shared-groups';
-const RECENT_LIMIT = 4;
 const EMPTY_GROUPS: GroupOption[] = [];
-
-function recentStorageKey(orgId: string | null | undefined, userId: string): string {
-  return `${RECENT_STORAGE_PREFIX}:${orgId ?? 'personal'}:${userId}`;
-}
 
 function readRecentGroupIds(key: string | null): string[] {
   if (!key || typeof window === 'undefined') return [];
@@ -79,19 +81,10 @@ export function useContentSharing<T extends ShareableContent>({
     setStoredRecentIds(readRecentGroupIds(storageKey));
   }, [storageKey]);
 
-  const recentGroupIds = useMemo(() => {
-    const known = new Set(groups.map((group) => group.id));
-    const stored = storedRecentIds.filter((id) => known.has(id));
-    const counts = new Map<string, number>();
-    for (const item of items) {
-      if (item.visibility !== 'group') continue;
-      for (const groupId of item.groupIds ?? []) {
-        if (known.has(groupId)) counts.set(groupId, (counts.get(groupId) ?? 0) + 1);
-      }
-    }
-    const used = [...counts.entries()].toSorted((a, b) => b[1] - a[1]).map(([groupId]) => groupId);
-    return [...new Set([...stored, ...used])].slice(0, RECENT_LIMIT);
-  }, [groups, items, storedRecentIds]);
+  const recentGroupIds = useMemo(
+    () => resolveRecentGroupIds(storedRecentIds, groups, items),
+    [groups, items, storedRecentIds],
+  );
 
   const recentGroups = useMemo(() => {
     const byId = new Map(groups.map((group) => [group.id, group] as const));
@@ -104,10 +97,7 @@ export function useContentSharing<T extends ShareableContent>({
     (groupIds: string[]) => {
       if (!storageKey || groupIds.length === 0) return;
       setStoredRecentIds((previous) => {
-        const next = [
-          ...new Set(groupIds),
-          ...previous.filter((id) => !groupIds.includes(id)),
-        ].slice(0, RECENT_LIMIT);
+        const next = mergeRecentGroupIds(previous, groupIds);
         writeRecentGroupIds(storageKey, next);
         return next;
       });
@@ -197,15 +187,8 @@ export function useContentSharing<T extends ShareableContent>({
   const confirmUnshare = useCallback(async () => {
     const pending = unshareTarget;
     if (!pending) return;
-    const remaining = (pending.item.groupIds ?? [])
-      .filter((groupId) => groupId !== pending.group.id)
-      .toSorted();
     try {
-      await writeMutation.mutateAsync({
-        id: pending.item.id,
-        visibility: remaining.length > 0 ? 'group' : 'personal',
-        groupIds: remaining,
-      });
+      await writeMutation.mutateAsync(planUnshare(pending.item, pending.group.id));
       toast.success(t('unshared_toast', { name: pending.item.name, group: pending.group.name }));
     } catch (error) {
       toast.error(saveFailureMessage(error, t('save_failed'), tErr));
@@ -255,16 +238,12 @@ export function useContentSharing<T extends ShareableContent>({
       if (!group || quickPendingRef.current) return;
       const existing = item.visibility === 'group' ? (item.groupIds ?? []) : [];
       if (existing.includes(groupId)) return;
-      const nextGroupIds = [...new Set([...existing, groupId])].toSorted();
+      const plan = planQuickShare(item, groupId);
 
       quickPendingRef.current = true;
       setQuickPending({ itemId: item.id, groupId });
       try {
-        await writeMutation.mutateAsync({
-          id: item.id,
-          visibility: 'group',
-          groupIds: nextGroupIds,
-        });
+        await writeMutation.mutateAsync(plan);
         rememberGroups([groupId]);
         toast.success(t('quick_shared_toast', { name: item.name, group: group.name }));
       } catch (error) {
@@ -278,15 +257,23 @@ export function useContentSharing<T extends ShareableContent>({
   );
 
   const cardControls = useCallback(
-    (item: T): ShareCardControls => ({
-      sharedGroups: displayGroups.filter((group) => item.groupIds?.includes(group.id)),
-      recentGroups,
-      quickSharingGroupId: quickPending?.itemId === item.id ? quickPending.groupId : null,
-      onOpenShare: () => openShare(item),
-      onShareGroup: (groupId) => void quickShare(item, groupId),
-      onUnshareGroup: (groupId) => askUnshare(item, groupId),
-    }),
-    [askUnshare, displayGroups, openShare, quickPending, quickShare, recentGroups],
+    (item: T): ShareCardControls => {
+      const { sharedGroups, unshareableGroupIds } = resolveSharedGroups(
+        item.groupIds,
+        displayGroups,
+        groups,
+      );
+      return {
+        sharedGroups,
+        unshareableGroupIds,
+        recentGroups,
+        quickSharingGroupId: quickPending?.itemId === item.id ? quickPending.groupId : null,
+        onOpenShare: () => openShare(item),
+        onShareGroup: (groupId) => void quickShare(item, groupId),
+        onUnshareGroup: (groupId) => askUnshare(item, groupId),
+      };
+    },
+    [askUnshare, displayGroups, groups, openShare, quickPending, quickShare, recentGroups],
   );
 
   return {

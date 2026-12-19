@@ -77,6 +77,16 @@ export const DeckCard = memo(
       onDelete: canDelete ? onDelete : undefined,
     };
 
+    const sharedAvatars =
+      share.sharedGroups.length > 0 ? (
+        <SharedGroupAvatars
+          targetName={deck.name}
+          groups={share.sharedGroups}
+          onUnshare={canUpdate ? share.onUnshareGroup : undefined}
+          unshareableGroupIds={share.unshareableGroupIds}
+        />
+      ) : null;
+
     return (
       <Card
         className={`group cursor-pointer flex flex-col h-full overflow-hidden transition-[box-shadow,border-color] sm:hover:shadow-lg sm:hover:border-primary/40 ${
@@ -110,6 +120,7 @@ export const DeckCard = memo(
                   <Eye className="h-3 w-3" /> {t('common_view')}
                 </span>
               )}
+              {sharedAvatars}
             </>
           }
           isSelecting={isSelecting}
@@ -145,15 +156,7 @@ export const DeckCard = memo(
           </div>
 
           <div className="mt-auto flex items-center justify-between gap-3 pt-1">
-            <div className="min-w-0">
-              {canUpdate && share.sharedGroups.length > 0 && (
-                <SharedGroupAvatars
-                  targetName={deck.name}
-                  groups={share.sharedGroups}
-                  onUnshare={share.onUnshareGroup}
-                />
-              )}
-            </div>
+            <div className="min-w-0">{sharedAvatars}</div>
             <CardOpenButton
               canUpdate={canUpdate}
               manageLabel={t('common_manage')}

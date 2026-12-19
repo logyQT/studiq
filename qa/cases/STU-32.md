@@ -51,8 +51,8 @@ The case was written against the legacy manual seed (`student1@dev.local`, passw
 - Step 1 — a student's `/app/questions` is empty at first („Nic tu jeszcze nie ma,
   utwórz swój pierwszy bank pytań!”) and offers „Nowy bank” twice (toolbar and empty
   state). The „Nowy bank” form has `Nazwa` and `Opis` only; after „Utwórz” the toast
-  **„Bank pytań utworzony”** appears and the card shows „Mój bank”, „0 pytań” and
-  „Zarządzaj” (the case's „zapisz” is the form's „Utwórz”).
+  **„Bank pytań utworzony”** appears and the card shows „Mój bank” and
+  „Zarządzaj” (the case's „zapisz” is the form's „Utwórz”); the card shows no counter.
 - Step 2 — „Zarządzaj” opens `/app/questions/<bankId>`; the bank detail shows the
   bank name as the heading, the button **„Utwórz pytanie”** and the empty table, with
   headers Pytanie / Typ / Tematy / Odpowiedzi / Akcje.
@@ -72,8 +72,8 @@ The case was written against the legacy manual seed (`student1@dev.local`, passw
   **„Prawda / Fałsz”** and **„Otwarte”** — the case's „WW / P/F / Otwarte”
   abbreviations are outdated copy (language note, not a functional difference).
 - A question without topics shows „—” in the Tematy column; the Odpowiedzi column
-  shows `3`, `2` and `0` for the three questions, and the bank card changes from
-  „0 pytań” to „3 pytania”.
+  shows `3`, `2` and `0` for the three questions; the bank list shows the card without
+  a counter, and the bank API changes `question_count` from 0 to 3.
 - API: `POST /api/v1/questions/banks` → 201 with `visibility: 'personal'` and the
   student as `created_by`; `POST /api/v1/questions` → 201;
   `GET /api/v1/questions?bankId=<id>` returns the three questions with their

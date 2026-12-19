@@ -35,6 +35,7 @@ function TopicCardOnTopicsPage() {
     onEdit: () => {},
     share: {
       sharedGroups: [],
+      unshareableGroupIds: [],
       recentGroups: [],
       quickSharingGroupId: null,
       onOpenShare: () => {},

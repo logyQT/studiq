@@ -10,7 +10,13 @@ const groups = Array.from({ length: 6 }, (_, index) => ({
   name: `Group ${index + 1}`,
 }));
 
-function render(groupsToShow = groups): string {
+function render(
+  groupsToShow = groups,
+  props: {
+    onUnshare?: (groupId: string) => void;
+    unshareableGroupIds?: string[];
+  } = { onUnshare: () => {} },
+): string {
   return renderToStaticMarkup(
     createElement(
       NextIntlClientProvider,
@@ -18,7 +24,7 @@ function render(groupsToShow = groups): string {
       createElement(SharedGroupAvatars, {
         targetName: 'Cell Biology',
         groups: groupsToShow,
-        onUnshare: () => {},
+        ...props,
       }),
     ),
   );
@@ -51,5 +57,28 @@ describe('SharedGroupAvatars', () => {
     expect(markup.match(/-ml-2\b/g) ?? []).toHaveLength(4);
     expect(markup.match(/group-hover:ml-1/g) ?? []).toHaveLength(4);
     expect(markup.match(/group-focus-within:ml-1/g) ?? []).toHaveLength(4);
+  });
+
+  it('renders non-interactive labelled avatars when the viewer cannot unshare', () => {
+    const markup = render(groups.slice(0, 2), {});
+
+    expect(markup).not.toContain('type="button"');
+    expect(markup).not.toContain('aria-haspopup="dialog"');
+    expect(markup).not.toContain('cursor-pointer');
+    expect(markup.match(/role="img"/g) ?? []).toHaveLength(2);
+    expect(markup).toContain('aria-label="Shared with Group 1"');
+    expect(markup).toContain('aria-label="Shared with Group 2"');
+  });
+
+  it('keeps unshare triggers for taught groups and static avatars for the others', () => {
+    const markup = render(groups.slice(0, 2), {
+      onUnshare: () => {},
+      unshareableGroupIds: ['group-2'],
+    });
+
+    expect(markup.match(/type="button"/g) ?? []).toHaveLength(1);
+    expect(markup).toContain('Unshare Cell Biology from Group 1');
+    expect(markup).not.toContain('Unshare Cell Biology from Group 2');
+    expect(markup).toContain('aria-label="Shared with Group 2"');
   });
 });

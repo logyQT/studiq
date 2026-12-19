@@ -198,11 +198,6 @@ test.describe('@case:STU-16 @area:STU @prio:P2 deck edit', () => {
     const card = deckCard(page, DECK.created.name);
     await expect(card, 'the prerequisite deck is on the list').toBeVisible();
     await expect(card).toContainText(DECK.created.description);
-    // `DeckCard` renders a mobile and a desktop row, so the badge is asserted on the
-    // visible (desktop) one — same pattern as EDU-DECK-01.
-    await expect(
-      card.locator('[data-slot="badge"]:visible').filter({ hasText: '0 fiszek' }),
-    ).toBeVisible();
     await expect(
       card.getByRole('button', { name: COPY.manage, exact: true }),
       'the owner sees „Zarządzaj”',

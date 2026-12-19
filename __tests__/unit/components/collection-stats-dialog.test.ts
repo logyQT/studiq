@@ -105,4 +105,31 @@ describe('CollectionStatsDialog', () => {
     expect(markup).toContain('Only me');
     expect(markup).not.toContain('Shared groups');
   });
+
+  it('keeps the access count and chips aligned for an unavailable group', () => {
+    mockedUseMediaQuery.mockReturnValue(true);
+    const markup = renderToStaticMarkup(
+      createElement(
+        NextIntlClientProvider,
+        { locale: 'en', messages: en, timeZone: 'UTC' },
+        createElement(CollectionStatsDialog, {
+          kind: 'deck',
+          item: {
+            id: 'deck-2',
+            name: 'Cell Biology',
+            count: 5,
+            visibility: 'group',
+            groupIds: ['g1', 'missing-group'],
+          },
+          open: true,
+          groups,
+          onOpenChange: () => {},
+        }),
+      ),
+    );
+
+    expect(markup).toContain('Shared with 2 groups');
+    expect(markup).toContain('Group One');
+    expect(markup).toContain('Unavailable group');
+  });
 });

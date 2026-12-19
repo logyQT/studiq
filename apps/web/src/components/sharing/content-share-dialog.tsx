@@ -127,9 +127,14 @@ function ShareBody<T extends ShareableContent>({
   const [search, setSearch] = useState('');
 
   const selected = new Set(groupIds);
+  const offeredIds = new Set(groups.map((group) => group.id));
+  const selectedOfferedCount = groupIds.filter((id) => offeredIds.has(id)).length;
   const savedVisibility = initialVisibility(item);
-  const savedGroupCount = savedVisibility === 'group' ? (item.groupIds?.length ?? 0) : 0;
-  const groupsMissing = visibility === 'group' && groupIds.length === 0;
+  const savedGroupCount =
+    savedVisibility === 'group'
+      ? (item.groupIds ?? []).filter((id) => offeredIds.has(id)).length
+      : 0;
+  const groupsMissing = visibility === 'group' && selectedOfferedCount === 0;
   const subtitle =
     savedVisibility === 'group'
       ? t('current_groups', { count: savedGroupCount })
@@ -296,7 +301,7 @@ function ShareBody<T extends ShareableContent>({
             <div className="flex items-center justify-between gap-3">
               <Label className="text-sm font-medium">{t('groups_label')}</Label>
               <span className="text-xs text-muted-foreground">
-                {t('groups_selected_count', { count: groupIds.length })}
+                {t('groups_selected_count', { count: selectedOfferedCount })}
               </span>
             </div>
 
@@ -335,7 +340,7 @@ function ShareBody<T extends ShareableContent>({
               {search && (
                 <button
                   type="button"
-                  aria-label={tCommon('common_close')}
+                  aria-label={t('groups_search_clear')}
                   onClick={() => setSearch('')}
                   className="absolute top-1/2 right-2.5 flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >

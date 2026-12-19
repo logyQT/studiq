@@ -18,6 +18,8 @@ const AVATAR_GAP_PX = 4;
 export interface ShareCardControls {
   /** Groups this item is currently shared with, in display order. */
   sharedGroups: GroupOption[];
+  /** Resolved shared groups the caller may not unshare (not their taught groups). */
+  unshareableGroupIds: string[];
   /** Recent groups across collections; Share submenu shows only unshared ones. */
   recentGroups: GroupOption[];
   quickSharingGroupId: string | null;
@@ -35,6 +37,7 @@ export function sameShareCardState(prev: ShareCardControls, next: ShareCardContr
   return (
     prev.quickSharingGroupId === next.quickSharingGroupId &&
     groupsKey(prev.sharedGroups) === groupsKey(next.sharedGroups) &&
+    prev.unshareableGroupIds.join(',') === next.unshareableGroupIds.join(',') &&
     groupsKey(prev.recentGroups) === groupsKey(next.recentGroups)
   );
 }
@@ -116,19 +119,31 @@ export function ShareMenuSubmenu({
 export interface SharedGroupAvatarsProps {
   targetName: string;
   groups: GroupOption[];
-  onUnshare: (groupId: string) => void;
+  /** Present only when this viewer may unshare from at least one group. */
+  onUnshare?: (groupId: string) => void;
+  /** Resolved groups the viewer cannot unshare; they keep a static avatar. */
+  unshareableGroupIds?: readonly string[];
 }
 
+/* eslint-disable jsx-a11y/prefer-tag-over-role -- the static monogram avatar is a styled span with initials, not an image. */
 /**
  * The groups an item is currently shared with: up to five overlapping avatars
  * at rest, spreading on hover/focus so each opens its own unshare confirmation.
- * The container keeps the expanded width so the stack never shifts the footer.
+ * A viewer who cannot unshare (read-only or not the group's teacher) sees a
+ * non-interactive labelled avatar instead. The container keeps the expanded
+ * width so the stack never shifts the footer.
  */
-export function SharedGroupAvatars({ targetName, groups, onUnshare }: SharedGroupAvatarsProps) {
+export function SharedGroupAvatars({
+  targetName,
+  groups,
+  onUnshare,
+  unshareableGroupIds,
+}: SharedGroupAvatarsProps) {
   const t = useTranslations('ContentShare');
   const visibleGroups = groups.slice(0, MAX_SHARED_GROUP_AVATARS);
   if (visibleGroups.length === 0) return null;
 
+  const unshareable = new Set(unshareableGroupIds ?? []);
   const expandedWidth =
     visibleGroups.length * AVATAR_SIZE_PX + Math.max(0, visibleGroups.length - 1) * AVATAR_GAP_PX;
 
@@ -140,30 +155,47 @@ export function SharedGroupAvatars({ targetName, groups, onUnshare }: SharedGrou
     >
       {visibleGroups.map((group, index) => {
         const avatar = getAvatarColors(group.id);
-        const label = t('unshare_group_aria', { name: targetName, group: group.name });
+        const overlap = index > 0 && '-ml-2 group-hover:ml-1 group-focus-within:ml-1';
+        const canUnshare = Boolean(onUnshare) && !unshareable.has(group.id);
 
         return (
           <Tooltip key={group.id}>
             <TooltipTrigger asChild>
-              <button
-                type="button"
-                aria-label={label}
-                aria-haspopup="dialog"
-                style={avatar}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onUnshare(group.id);
-                }}
-                className={cn(
-                  'relative flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[10px] font-semibold tracking-tight shadow-sm ring-2 ring-card transition-[margin-left] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                  index > 0 && '-ml-2 group-hover:ml-1 group-focus-within:ml-1',
-                )}
-              >
-                <span aria-hidden="true">{groupInitials(group.name)}</span>
-              </button>
+              {canUnshare ? (
+                <button
+                  type="button"
+                  aria-label={t('unshare_group_aria', { name: targetName, group: group.name })}
+                  aria-haspopup="dialog"
+                  style={avatar}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onUnshare?.(group.id);
+                  }}
+                  className={cn(
+                    'relative flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[10px] font-semibold tracking-tight shadow-sm ring-2 ring-card transition-[margin-left] duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    overlap,
+                  )}
+                >
+                  <span aria-hidden="true">{groupInitials(group.name)}</span>
+                </button>
+              ) : (
+                <span
+                  role="img"
+                  aria-label={t('shared_group_aria', { group: group.name })}
+                  style={avatar}
+                  className={cn(
+                    'relative flex size-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold tracking-tight shadow-sm ring-2 ring-card transition-[margin-left] duration-200',
+                    overlap,
+                  )}
+                >
+                  <span aria-hidden="true">{groupInitials(group.name)}</span>
+                </span>
+              )}
             </TooltipTrigger>
             <TooltipContent side="top">
-              {t('unshare_group_tooltip', { group: group.name })}
+              {canUnshare
+                ? t('unshare_group_tooltip', { group: group.name })
+                : t('shared_group_tooltip', { group: group.name })}
             </TooltipContent>
           </Tooltip>
         );
@@ -171,3 +203,4 @@ export function SharedGroupAvatars({ targetName, groups, onUnshare }: SharedGrou
     </div>
   );
 }
+/* eslint-enable jsx-a11y/prefer-tag-over-role */

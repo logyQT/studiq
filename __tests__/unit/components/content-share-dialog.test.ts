@@ -98,4 +98,13 @@ describe('ContentShareDialog', () => {
     expect(markup).toContain('Save sharing');
     expect(markup).not.toContain('Select at least one group');
   });
+
+  it('counts only offered resolved groups in the saved and selected counts', () => {
+    const markup = renderMarkup({ visibility: 'group', groupIds: ['g1', 'hidden-group'] });
+
+    expect(markup).toContain('Shared with 1 group');
+    expect(markup).toContain('1 group selected');
+    expect(markup).not.toContain('Shared with 2 groups');
+    expect(markup).not.toContain('2 groups selected');
+  });
 });

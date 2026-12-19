@@ -55,6 +55,16 @@ export function TopicCard({
     onDelete: canDelete ? onDelete : undefined,
   };
 
+  const sharedAvatars =
+    share.sharedGroups.length > 0 ? (
+      <SharedGroupAvatars
+        targetName={topic.name}
+        groups={share.sharedGroups}
+        onUnshare={canUpdate ? share.onUnshareGroup : undefined}
+        unshareableGroupIds={share.unshareableGroupIds}
+      />
+    ) : null;
+
   const cardChrome = {
     id: topic.id,
     seed: topic.name,
@@ -81,6 +91,7 @@ export function TopicCard({
       {/* Mobile: Compact row */}
       <CardRow
         {...cardChrome}
+        extras={sharedAvatars}
         menu={<CardActionMenu {...menu} placement="row" hidden={isSelecting} />}
       />
 
@@ -92,15 +103,7 @@ export function TopicCard({
         <div className="flex-1" />
 
         <div className="mt-auto flex items-center justify-between gap-3 pt-1">
-          <div className="min-w-0">
-            {canUpdate && share.sharedGroups.length > 0 && (
-              <SharedGroupAvatars
-                targetName={topic.name}
-                groups={share.sharedGroups}
-                onUnshare={share.onUnshareGroup}
-              />
-            )}
-          </div>
+          <div className="min-w-0">{sharedAvatars}</div>
           <Button
             variant="ghost"
             size="sm"

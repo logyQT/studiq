@@ -38,8 +38,8 @@ import { FIXTURE_EXPLANATION, FIXTURE_MODEL_ANSWER } from '#test/helpers/questio
  * attempt left behind (including the plan's bank quota).
  *
  * Acceptance points (walked on the shared app, Polish UI, 2026-10-29):
- * 1. Both group banks are listed with their own counter — „4 pytania” and
- *    „6 pytań” — and carry the group badge; the student owns neither, so each card
+ * 1. Both group banks are listed (counts verified through the API) with a static
+ *    group avatar; the student owns neither, so each card
  *    offers the read-only action „Podgląd banku” (never „Zarządzaj”). The
  *    student's own bank shows „Zarządzaj” instead.
  * 2. The scope select offers exactly „Wszystkie” and „Moje” — the retired „Grupy”
@@ -100,20 +100,11 @@ const GROUP_BANKS: GroupBankSpec[] = [
 ];
 
 /** The student's own personal bank; the reason „Moje” and the group filter differ. */
-const OWN_BANK = { name: 'Moje notatki STU-31', countLabel: '0 pytań' } as const;
+const OWN_BANK = { name: 'Moje notatki STU-31' } as const;
 
 interface ApiEnvelope<T> {
   success: boolean;
   data: T;
-}
-
-/** Polish plural counter rendered on the card („1 pytanie” / „4 pytania” / „6 pytań”). */
-function questionCountLabel(count: number): string {
-  if (count === 1) return '1 pytanie';
-  const lastTwo = count % 100;
-  const last = count % 10;
-  const few = last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14);
-  return `${count} ${few ? 'pytania' : 'pytań'}`;
 }
 
 /** A visible bank card, addressed by its own heading. */
@@ -228,9 +219,7 @@ async function closeFilterPopover(page: Page): Promise<void> {
 }
 
 test.describe('@case:STU-31 @area:STU @prio:P2 student question banks', () => {
-  test('lists the group banks with counts and read-only actions, and filters them', async ({
-    page,
-  }) => {
+  test('lists the group banks with read-only actions and filters them', async ({ page }) => {
     test.setTimeout(120_000);
 
     const tenant = loadTenant(CASE);
@@ -261,6 +250,23 @@ test.describe('@case:STU-31 @area:STU @prio:P2 student question banks', () => {
     });
     expect(ownBank.status(), 'POST /api/v1/questions/banks (the student’s own bank)').toBe(201);
 
+    // Counts stay in the API; cards show no counters.
+    const countsResponse = await page.request.get('/api/v1/questions/banks?limit=100');
+    expect(countsResponse.status(), 'GET /api/v1/questions/banks').toBe(200);
+    const countBanks = (
+      await json<ApiEnvelope<{ items: { name: string; question_count: number }[] }>>(countsResponse)
+    ).data.items;
+    for (const spec of GROUP_BANKS) {
+      expect(
+        countBanks.find((bank) => bank.name === spec.name)?.question_count,
+        `„${spec.name}” counts its questions in the API`,
+      ).toBe(spec.types.length);
+    }
+    expect(
+      countBanks.find((bank) => bank.name === OWN_BANK.name)?.question_count,
+      'the student’s own bank starts empty',
+    ).toBe(0);
+
     // ── Step 1: open /app/questions ─────────────────────────────────────────
     const response = await page.goto('/app/questions');
     expect(response?.status(), 'GET /app/questions').toBe(200);
@@ -280,16 +286,14 @@ test.describe('@case:STU-31 @area:STU @prio:P2 student question banks', () => {
       page.locator('[data-slot="select-trigger"]').filter({ hasText: COPY.sortNewest }),
     ).toBeVisible();
 
-    // ── Step 2a: the group banks and their counters ─────────────────────────
+    // ── Step 2a: the group banks and their read-only actions ────────────────
     for (const spec of GROUP_BANKS) {
       const card = bankCard(page, spec.name);
       await expect(card, `„${spec.name}” is listed once`).toHaveCount(1);
-      await expect(card, `„${spec.name}” counts its questions`).toContainText(
-        questionCountLabel(spec.types.length),
-      );
-      await expect(card, `„${spec.name}” carries its group badge`).toContainText(
-        tenant.group!.name,
-      );
+      await expect(
+        card.getByRole('img', { name: `Udostępniono grupie ${tenant.group!.name}` }),
+        `„${spec.name}” carries its group avatar`,
+      ).toHaveCount(1);
       // The student does not own these banks: the card offers the read-only action.
       await expect(
         card.getByRole('button', { name: COPY.viewBank, exact: true }),
@@ -305,7 +309,10 @@ test.describe('@case:STU-31 @area:STU @prio:P2 student question banks', () => {
     // scope below has something to show.
     const ownCard = bankCard(page, OWN_BANK.name);
     await expect(ownCard, 'the student’s own bank is listed').toHaveCount(1);
-    await expect(ownCard).toContainText(OWN_BANK.countLabel);
+    await expect(
+      ownCard.getByRole('img', { name: `Udostępniono grupie ${tenant.group!.name}` }),
+      'the student’s own bank has no group avatar',
+    ).toHaveCount(0);
     await expect(
       ownCard.getByRole('button', { name: COPY.manageBank, exact: true }),
       'the student manages their own bank',

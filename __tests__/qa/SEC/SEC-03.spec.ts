@@ -30,7 +30,7 @@ import { loadTenant, loginAs, tenantUser, type QaTenant } from '#test/qa/fixture
  *
  * Acceptance points confirmed on the shared app (:3010, worker qa-env-3) on
  * 2026-10-28:
- * - `/app/flashcards` lists exactly one deck („1 talia”, card „S3”); „O1G1T1” is absent.
+ * - `/app/flashcards` lists exactly one deck (card „S3”); „O1G1T1” is absent.
  * - `/app/questions` shows the empty state („Nic tu jeszcze nie ma, utwórz swój pierwszy
  *   bank pytań!”); „O1G1B1” is absent.
  * - `GET /api/v1/flashcards/decks` returns only the student's own deck;
@@ -314,7 +314,6 @@ test.describe('@case:SEC-03 @area:SEC @prio:P2 no-organization student isolation
     await page.goto('/app/flashcards');
     await expect(page).toHaveURL(/\/app\/flashcards$/);
     await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
-    await expect(page.getByText('1 talia', { exact: true }), 'exactly one deck').toBeVisible();
     await expect(deckCard(page, OWN_DECK), 'the student’s own deck card').toBeVisible();
     await expect(
       page.getByRole('heading', { name: ORG_DECK, exact: true }),

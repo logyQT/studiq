@@ -417,10 +417,6 @@ test.describe('@case:EDU-01 @area:EDU @prio:P2 teacher dashboard', () => {
       page.getByText(DECK_NAME, { exact: true }).filter({ visible: true }).first(),
       'the deck created through the API is listed',
     ).toBeVisible();
-    await expect(
-      page.getByText(`${CARD_COUNT} fiszki`, { exact: true }).filter({ visible: true }).first(),
-      'the deck carries the cards the spec created',
-    ).toBeVisible();
 
     await expect(page.getByText(COPY.notFound, { exact: true })).toHaveCount(0);
     expect(pageErrors, 'uncaught page errors during the dashboard walk').toEqual([]);

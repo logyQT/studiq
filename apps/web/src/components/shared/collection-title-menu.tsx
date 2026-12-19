@@ -20,7 +20,7 @@ export function CollectionTitleMenu({ title, t, onImport }: CollectionTitleMenuP
   return (
     <ActionMenu
       t={t}
-      srLabel={{ k: 'more_actions_for', values: { name: title } }}
+      srLabel={{ k: 'collection_actions_for', values: { name: title } }}
       actions={
         <>
           <ActionMenuUnavailableItem icon={ChartColumn} reason={t('common_stats_coming_soon')}>
