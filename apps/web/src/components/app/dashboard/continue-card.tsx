@@ -43,12 +43,9 @@ export function ContinueCard({ quiz, deck, isLoading, isError, onRetry }: Contin
           <>
             {quiz && (
               <Link href={`/app/study/session/quiz/${quiz.attemptId}`} className="group block">
-                <div className="space-y-2 rounded-xl border border-blue-500/10 bg-blue-500/5 p-4 transition-colors hover:border-blue-500/25 hover:bg-blue-500/10">
+                <div className="space-y-2 rounded-xl border border-primary/10 bg-primary/5 p-4 transition-colors hover:border-primary/25 hover:bg-primary/10">
                   <div className="flex items-center gap-3">
-                    <BookOpen
-                      className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400"
-                      aria-hidden="true"
-                    />
+                    <BookOpen className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-semibold">
                         {quiz.title ?? t('practice_quiz')}
@@ -71,11 +68,8 @@ export function ContinueCard({ quiz, deck, isLoading, isError, onRetry }: Contin
             )}
             {deck && (
               <Link href={`/app/flashcards/${deck.deckId}`} className="group block">
-                <div className="flex items-center gap-3 rounded-xl border border-violet-500/10 bg-violet-500/5 p-4 transition-colors hover:border-violet-500/25 hover:bg-violet-500/10">
-                  <Layers
-                    className="h-4 w-4 shrink-0 text-violet-600 dark:text-violet-400"
-                    aria-hidden="true"
-                  />
+                <div className="flex items-center gap-3 rounded-xl border border-chart-4/10 bg-chart-4/5 p-4 transition-colors hover:border-chart-4/25 hover:bg-chart-4/10">
+                  <Layers className="h-4 w-4 shrink-0 text-chart-4" aria-hidden="true" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold">{deck.name}</p>
                     <p className="text-xs text-muted-foreground">

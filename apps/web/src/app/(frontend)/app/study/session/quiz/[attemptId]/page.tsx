@@ -3,8 +3,10 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useParams, useRouter } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { QuestionMap } from '@/components/quiz/question-map';
+import { questionCellState } from '@/components/quiz/question-map-helpers';
 import { QuizQuestionView } from '@/components/quiz/quiz-question-view';
 import { BackLink } from '@/components/shared/back-link';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
@@ -61,6 +63,8 @@ export default function QuizTakingPage() {
   const [currentQ, setCurrentQ] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string | undefined>>({});
   const [submitting, setSubmitting] = useState(false);
+  const [leftBehind, setLeftBehind] = useState<ReadonlySet<number>>(new Set());
+  const headingRef = useRef<HTMLDivElement>(null);
 
   const draft = useQuizDraftAutosave({
     attemptId,
@@ -125,8 +129,36 @@ export default function QuizTakingPage() {
     return <EntityNotFound titleKey="quiz_not_found" descriptionKey="quiz_not_found_desc" />;
   }
 
+  const blankCount = questions.filter((question) => !answers[question.id]?.trim()).length;
+
+  function isAnswered(index: number): boolean {
+    const question = questions[index];
+    return question !== undefined && Boolean(answers[question.id]?.trim());
+  }
+
+  function goTo(index: number) {
+    if (index < 0 || index >= questions.length || index === currentQ) return;
+    const previous = currentQ;
+    setLeftBehind((passed) => {
+      const next = new Set(passed);
+      if (isAnswered(previous)) next.delete(previous);
+      else next.add(previous);
+      return next;
+    });
+    setCurrentQ(index);
+  }
+
   function selectAnswer(questionId: string, value: string) {
     setAnswers((previous) => ({ ...previous, [questionId]: value }));
+    if (!value.trim()) return;
+    const index = questions.findIndex((question) => question.id === questionId);
+    if (index < 0) return;
+    setLeftBehind((passed) => {
+      if (!passed.has(index)) return passed;
+      const next = new Set(passed);
+      next.delete(index);
+      return next;
+    });
   }
 
   return (
@@ -160,11 +192,34 @@ export default function QuizTakingPage() {
             submitting: t('submitting'),
             answerPlaceholder: t('answer_placeholder'),
           }}
+          headingRef={headingRef}
+          tally={t('map_unanswered', { count: blankCount })}
+          map={
+            <QuestionMap
+              total={questions.length}
+              current={currentQ}
+              stateOf={(index) => questionCellState(isAnswered(index), leftBehind.has(index))}
+              onJump={goTo}
+              labels={{
+                mapLabel: t('map_label'),
+                questionOf: (index) => t('map_question', { i: index + 1, total: questions.length }),
+                stateAnswered: t('map_state_answered'),
+                stateUnanswered: t('map_state_unanswered'),
+                statePassed: t('map_state_passed'),
+                stateCurrent: t('map_state_current'),
+                legendPassed: t('map_legend_passed'),
+                legendMore: t('map_legend_more'),
+                more: t('map_more'),
+                less: t('map_less'),
+              }}
+              headingRef={headingRef}
+            />
+          }
           submitting={submitting}
           onSelectOption={(optionId) => selectAnswer(currentQuestion.id, optionId)}
           onTextChange={(text) => selectAnswer(currentQuestion.id, text)}
-          onPrevious={() => setCurrentQ((index) => Math.max(0, index - 1))}
-          onNext={() => setCurrentQ((index) => Math.min(questions.length - 1, index + 1))}
+          onPrevious={() => goTo(currentQ - 1)}
+          onNext={() => goTo(currentQ + 1)}
           onSubmit={() => void submitQuiz()}
         />
       )}

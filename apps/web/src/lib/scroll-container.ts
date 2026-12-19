@@ -27,7 +27,7 @@ export interface ScrollContainer {
   removeEventListener(type: 'scroll', listener: () => void): void;
 }
 
-/** The box the fixed bar must cover: the scrollport's offset and width. */
+/** The box the fixed bottom-bar stack must cover: the scrollport's offset and width. */
 export interface BarGeometry {
   left: number;
   width: number;
@@ -80,7 +80,7 @@ export function observeBackToTop(
 /**
  * Re-measures the bar's box on every change of the scrollport's own size.
  *
- * The bar is `fixed`, so it must carry the scrollport's offset and width. That
+ * The stack is `fixed`, so it must carry the scrollport's offset and width. That
  * box changes with no scroll and no window event when the layout moves it: a
  * resize across `md` swaps the sidebar for a drawer (window width changed, but
  * the scrollport's box moved on its own), and collapsing the sidebar moves it

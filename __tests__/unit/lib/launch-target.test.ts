@@ -114,13 +114,13 @@ describe('resolveLaunchTarget safety gate', () => {
     '/auth/callback?token_hash=abc',
     '/password/reset',
     '/setup',
-    '/setup/org',
+    '/setup/step',
     '/checkout',
     '/billing/success?session_id=abc',
     '/api/v1/me',
     '/dashboard',
     '/app/billing',
-    '/app/join',
+    '/edu/join',
     '/manage/checkout',
     '/app/auth/callback',
     '/app/password/update',
@@ -154,12 +154,15 @@ describe('isRecordablePath', () => {
     },
   );
 
-  it.each(['/dashboard', '/app/join', '/app/deck?token=x', '/billing/success?session_id=x', '/'])(
-    'rejects %s',
-    (path) => {
-      expect(isRecordablePath(path)).toBe(false);
-    },
-  );
+  it.each([
+    '/dashboard',
+    '/app/auth/callback',
+    '/app/deck?token=x',
+    '/billing/success?session_id=x',
+    '/',
+  ])('rejects %s', (path) => {
+    expect(isRecordablePath(path)).toBe(false);
+  });
 });
 
 describe('parseStoredRoute', () => {

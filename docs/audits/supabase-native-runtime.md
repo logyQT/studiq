@@ -179,7 +179,7 @@ started or reset. `spike-native` was the working stack; `spike-native-2`,
 ## CI implications for GitHub-hosted `ubuntu-24.04`
 
 **The existing workflow runs 1:1 on native.** `verify.yml` now sets
-`SUPABASE_EXPERIMENTAL_STACK=1` and `SUPABASE_RUNTIME=native`, starts every Supabase
+`SUPABASE_EXPERIMENTAL_STACK_ENABLED=1` and `SUPABASE_RUNTIME=native`, starts every Supabase
 instance with `bunx supabase stack start --runtime native --eager`, reads
 endpoints from `stack status --output-format json` (`.env.*`), and stops with
 `bunx supabase stop`. No fixed ports, no Docker, no `--no-backup`.

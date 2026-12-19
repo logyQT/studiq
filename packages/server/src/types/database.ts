@@ -2286,8 +2286,8 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
-          account_type: string;
-          action: string;
+          account_type?: string;
+          action?: string;
           created_at?: string;
           destination: string;
           idempotency_key: string;
@@ -2954,10 +2954,7 @@ export type Database = {
           period_start: string;
         }[];
       };
-      ai_window_limit: {
-        Args: { p_kind: string; p_month: number };
-        Returns: number;
-      };
+      ai_window_limit: { Args: { p_kind: string; p_month: number }; Returns: number };
       apply_entitlement_fenced: {
         Args: {
           p_event_created: number;
@@ -3041,10 +3038,7 @@ export type Database = {
         Args: { p_options: Json; p_question: Json; p_topic_ids: string[] };
         Returns: string;
       };
-      create_questions_with_options: {
-        Args: { p_items: Json };
-        Returns: string[];
-      };
+      create_questions_with_options: { Args: { p_items: Json }; Returns: string[] };
       create_quiz_with_questions: {
         Args: {
           p_description: string;
@@ -3216,6 +3210,7 @@ export type Database = {
         };
         Returns: Json;
       };
+      get_teacher_quiz_stats: { Args: { p_organization_id: string }; Returns: Json };
       get_teacher_stats: {
         Args: {
           p_deck_id?: string;
@@ -3263,11 +3258,11 @@ export type Database = {
         }[];
       };
       read_ai_usage_windows: {
-        Args: { p_actor: string; p_limit: number; p_livemode: boolean; p_org_id: string | null };
+        Args: { p_actor: string; p_limit: number; p_livemode: boolean; p_org_id: string };
         Returns: {
           kind: string;
           limit_value: number;
-          resets_at: string | null;
+          resets_at: string;
           scope_id: string;
           scope_kind: string;
           used: number;
@@ -3277,10 +3272,7 @@ export type Database = {
         Args: { p_flashcard_ids: string[]; p_topic_ids: string[] };
         Returns: undefined;
       };
-      replace_group_members: {
-        Args: { p_group_id: string; p_members: Json };
-        Returns: undefined;
-      };
+      replace_group_members: { Args: { p_group_id: string; p_members: Json }; Returns: undefined };
       replace_question_options: {
         Args: { p_options: Json; p_question_id: string };
         Returns: undefined;
@@ -3298,7 +3290,7 @@ export type Database = {
           p_actor: string;
           p_limit: number;
           p_livemode: boolean;
-          p_org_id: string | null;
+          p_org_id: string;
           p_prompt_tokens: number;
         };
         Returns: {
@@ -3311,7 +3303,7 @@ export type Database = {
           p_actor: string;
           p_input_tokens: number;
           p_limit: number;
-          p_org_id: string | null;
+          p_org_id: string;
           p_output_tokens: number;
         };
         Returns: {
@@ -3367,6 +3359,12 @@ export type Database = {
         }[];
       };
       rls_caller_org_user_ids: {
+        Args: Record<PropertyKey, never>;
+        Returns: {
+          user_id: string;
+        }[];
+      };
+      rls_caller_staff_learner_ids: {
         Args: Record<PropertyKey, never>;
         Returns: {
           user_id: string;
