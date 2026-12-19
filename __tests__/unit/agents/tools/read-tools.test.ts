@@ -557,6 +557,23 @@ describe('list_questions', () => {
     ).toHaveLength(20);
   });
 
+  it('cuts an oversized page of 50 questions to 20 and reports hasMore', async () => {
+    const items = Array.from({ length: 50 }, (_, index) => ({
+      ...learnerQuestionRow,
+      id: `q-${index}`,
+    }));
+    mocks.questionList.mockResolvedValue(ok({ items, total: 50, page: 1, limit: 20 }));
+
+    const result = await withContext(contextA, () =>
+      listQuestionsTool.execute({ page: 1 }, options),
+    );
+
+    expect(result).toMatchObject({ page: 1, hasMore: true, total: 50 });
+    expect(
+      isRecord(result) && Array.isArray(result.questions) ? result.questions : [],
+    ).toHaveLength(20);
+  });
+
   it('maps a refused question list to an error result', async () => {
     mocks.questionList.mockResolvedValue(failure('UNPROCESSABLE_ENTITY', 422));
     expect(
@@ -749,6 +766,9 @@ describe('read tool data access', () => {
 
   it('tells the model about the read path and the data-access rule', () => {
     expect(systemPrompt).toContain('Resolve a name to an ID first');
+    expect(systemPrompt).toContain('list_decks with query then get_deck');
+    expect(systemPrompt).toContain('list_flashcards with query or deckId then get_flashcard');
+    expect(systemPrompt).toContain('list_question_banks with query then list_questions');
     expect(systemPrompt).toContain('Never invent an ID, a card, a question or an option');
     expect(systemPrompt).toContain("Every read runs with the user's own account");
     expect(systemPrompt).toContain('at most 20 items and hasMore');

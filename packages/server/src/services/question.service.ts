@@ -6,7 +6,7 @@ import { accessibleFilter, check, Permission } from '@studiq/server/lib/authz';
 import { recordExposure } from '@studiq/server/lib/exposure-ledger';
 import { wrapService } from '@studiq/server/lib/observability';
 import { sameOrgId } from '@studiq/server/lib/org-id';
-import { applyAccessFilter } from '@studiq/server/lib/query-list';
+import { applyAccessFilter, type AccessFilter } from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
 import {
   canReadQuestionKey,
@@ -48,7 +48,7 @@ import type {
   QuestionBatchTopicsInput,
 } from '@studiq/server/models/question-batch.model';
 import { limitsResolver } from '@studiq/server/services/limits';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
 /** How many ledger rows one staff read returns; the count stays exact. */
@@ -70,6 +70,23 @@ export type QuestionWithAnswers = Omit<
   >;
   topics: Array<{ id: string; name: string }>;
 };
+
+/** The reader projection `QUESTION_SELECT` returns before the topics flattening. */
+type ReadableQuestionSelectRow = Database['public']['Tables']['questions']['Row'] & {
+  question_answers: Array<
+    Pick<
+      Database['public']['Tables']['question_options']['Row'],
+      'id' | 'content' | 'order_index' | 'match_group' | 'match_side'
+    >
+  >;
+  question_topic_assignments: QuestionTopicLink[] | null;
+};
+
+/** The fields the reveal path needs from the readable row. */
+type RevealReadableQuestion = Pick<
+  Database['public']['Tables']['questions']['Row'],
+  'id' | 'type' | 'created_by' | 'organization_id'
+>;
 
 /**
  * Flattens the assignment embed into the `topics` array the client renders.
@@ -324,21 +341,19 @@ export class QuestionService {
   }
 
   async getById(id: string, ctx: RequestContext): Promise<ServiceResult<unknown>> {
-    const supabase = await this.clientFactory();
+    const question = await this.loadReadableQuestion<ReadableQuestionSelectRow>(
+      id,
+      ctx,
+      (supabase, filter) =>
+        applyAccessFilter(
+          supabase.from('questions').select(QUESTION_SELECT).eq('id', id).neq('status', 'deleted'),
+          filter,
+        ).maybeSingle(),
+      () => failure('NOT_FOUND'),
+    );
+    if (isFailure(question)) return question;
 
-    const sealed = await this.refuseSealed(id, ctx);
-    if (sealed) return sealed;
-
-    const filter = await accessibleFilter(ctx, Permission.QUESTION_READ, 'question');
-    if (isImpossibleFilter(filter)) return failure('NOT_FOUND');
-
-    const { data: question, error } = await applyAccessFilter(
-      supabase.from('questions').select(QUESTION_SELECT).eq('id', id).neq('status', 'deleted'),
-      filter,
-    ).maybeSingle();
-    if (error || !question) return failure('NOT_FOUND');
-
-    const [item] = await withKeys([withTopics(question)], ctx);
+    const [item] = await withKeys([withTopics(question.data)], ctx);
     return success(item);
   }
 
@@ -346,34 +361,36 @@ export class QuestionService {
    * The study sheet's reveal (#1175, R8): the explanation of a choice item, the model answer of an
    * open item, and — only when asked for — the correct option ids.
    *
-   * The item is loaded through the caller's own client first, so RLS decides what is readable and
-   * the service-role key reader only ever sees an id that read already proved. A sealed item
-   * answers `404` exactly like a missing one (R14/R19): the refusal must not tell a learner that
-   * the item is on their assessment.
+   * The item is loaded through the caller's readable scope, the same one `getById` applies, so
+   * the service-role key reader only ever sees an id the caller may read. A sealed item answers
+   * `404` exactly like a missing one (R14/R19), before any key read: the refusal must not tell a
+   * learner that the item is on their assessment.
    */
   async studyReveal(
     id: string,
     input: StudyRevealInput,
     ctx: RequestContext,
   ): Promise<ServiceResult<StudyReveal>> {
-    const supabase = await this.clientFactory();
+    const question = await this.loadReadableQuestion<RevealReadableQuestion>(
+      id,
+      ctx,
+      (supabase, filter) =>
+        applyAccessFilter(
+          supabase
+            .from('questions')
+            .select('id, type, created_by, organization_id')
+            .eq('id', id)
+            .neq('status', 'deleted'),
+          filter,
+        ).maybeSingle(),
+      (error) => toDbFailure(error),
+    );
+    if (isFailure(question)) return question;
 
-    const { data: question, error } = await supabase
-      .from('questions')
-      .select('id, type, created_by, organization_id')
-      .eq('id', id)
-      .neq('status', 'deleted')
-      .maybeSingle();
-    if (error) return toDbFailure(error);
-    if (!question) return failure('NOT_FOUND');
-
-    const seal = await sealFor(ctx);
-    if (isFailure(seal)) return seal;
-    if (seal.data.ids.has(question.id)) return failure('NOT_FOUND');
-
-    const key = (await readQuestionKeys([question.id])).get(question.id);
+    const loaded = question.data;
+    const key = (await readQuestionKeys([loaded.id])).get(loaded.id);
     const reveal: StudyReveal = {
-      type: question.type,
+      type: loaded.type,
       explanation: key?.explanation ?? null,
       modelAnswer: key?.modelAnswer ?? null,
       correctOptionIds: input.includeKey === true ? (key?.correctOptionIds ?? []) : [],
@@ -389,8 +406,8 @@ export class QuestionService {
       modelAnswer: reveal.modelAnswer,
       correctOptionIds: reveal.correctOptionIds,
     });
-    if (rendersKey && !canReadQuestionKey(ctx, question)) {
-      const exposure = await recordExposure({ studentId: ctx.userId, questionIds: [question.id] });
+    if (rendersKey && !canReadQuestionKey(ctx, loaded)) {
+      const exposure = await recordExposure({ studentId: ctx.userId, questionIds: [loaded.id] });
       if (isFailure(exposure)) return exposure;
     }
 
@@ -810,6 +827,45 @@ export class QuestionService {
     const seal = await sealFor(ctx);
     if (isFailure(seal)) return seal;
     return seal.data.ids.has(id) ? failure('NOT_FOUND') : null;
+  }
+
+  /**
+   * The readable scope of one question for this caller: a sealed item refuses before the query,
+   * and an unreadable or foreign-org item answers `NOT_FOUND` through the same scope as getById.
+   */
+  private async readableQuestionFilter(
+    id: string,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<AccessFilter>> {
+    const sealed = await this.refuseSealed(id, ctx);
+    if (sealed) return sealed;
+    const filter = await accessibleFilter(ctx, Permission.QUESTION_READ, 'question');
+    if (isImpossibleFilter(filter)) return failure('NOT_FOUND');
+    return success(filter);
+  }
+
+  /**
+   * Loads one readable question through the caller's scope. `mapError` keeps each caller's
+   * existing database-error contract; a missing or refused row always answers `NOT_FOUND`.
+   */
+  private async loadReadableQuestion<T>(
+    id: string,
+    ctx: RequestContext,
+    load: (
+      supabase: SupabaseClient<Database>,
+      filter: AccessFilter,
+    ) => PromiseLike<{ data: T | null; error: PostgrestError | null }>,
+    mapError: (error: PostgrestError) => ServiceResult<never>,
+  ): Promise<ServiceResult<T>> {
+    const supabase = await this.clientFactory();
+
+    const filter = await this.readableQuestionFilter(id, ctx);
+    if (isFailure(filter)) return filter;
+
+    const { data, error } = await load(supabase, filter.data);
+    if (error) return mapError(error);
+    if (!data) return failure('NOT_FOUND');
+    return success(data as T);
   }
 }
 export const questionService = wrapService(new QuestionService(createClient), 'question.service');

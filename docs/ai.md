@@ -324,7 +324,7 @@ The account type is not a gate. Access is the `ai.chat` entitlement, so no perso
 
 | Aspect                             | Status                                                                                       |
 | ---------------------------------- | -------------------------------------------------------------------------------------------- |
-| Agent tools access the database    | No. Tools are stateless.                                                                     |
+| Agent tools access the database    | No direct query. Read tools call controllers/services with the request context.              |
 | Flashcard saving goes through RBAC | Yes. The client calls the normal flashcard routes.                                           |
 | RLS                                | Enabled on every public table. New tables enable RLS in their own migration.                 |
 | SSRF protection on `webfetch`      | Yes. `assertSafeExternalUrl()` blocks non-HTTP(S), private, loopback and link-local targets. |
@@ -336,7 +336,7 @@ The account type is not a gate. Access is the `ai.chat` entitlement, so no perso
 
 ### Architectural constraints
 
-1. Tools never touch the database. Data access goes through client-side API calls with RBAC.
+1. Tools never query the database directly. Read tools call the existing controllers/services with the caller's `RequestContext`; saving goes through client-side API calls with RBAC.
 2. Agent sessions are stateless. The only request state is the `AsyncLocalStorage` entry.
 3. Every tool declares a Zod `inputSchema`.
 4. The chat route runs inside `withAuth()` and passes the `RequestContext` to the tool stack.

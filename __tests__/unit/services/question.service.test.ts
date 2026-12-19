@@ -1,4 +1,5 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
+import { accessibleFilter, Permission } from '@studiq/server/lib/authz';
 import { QuestionService } from '@studiq/server/services/question.service';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
@@ -144,6 +145,7 @@ describe('QuestionService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(accessibleFilter).mockResolvedValue({});
     mock = mockSupabaseClient();
     keyAccess.canReadQuestionKey.mockReset();
     keyAccess.canReadQuestionKey.mockReturnValue(false);
@@ -1001,6 +1003,33 @@ describe('QuestionService', () => {
       const result = await service.studyReveal('q-missing', {}, ctx);
 
       expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(readQuestionKeys).not.toHaveBeenCalled();
+      expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('loads the reveal row through the caller question.read scope', async () => {
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({
+        created_by: ctx.userId,
+        organization_id_null: true,
+      });
+      const query = chain(item);
+      mock.from.mockReturnValueOnce(query);
+
+      const result = await service.studyReveal('q-1', {}, ctx);
+
+      expect(result.success).toBe(true);
+      expect(accessibleFilter).toHaveBeenCalledWith(ctx, Permission.QUESTION_READ, 'question');
+      expect(query.eq).toHaveBeenCalledWith('created_by', ctx.userId);
+      expect(query.is).toHaveBeenCalledWith('organization_id', null);
+    });
+
+    it('answers NOT_FOUND without reading a key when the readable scope is impossible', async () => {
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({ _impossible: true });
+
+      const result = await service.studyReveal('q-1', { includeKey: true }, ctx);
+
+      expect(result).toMatchObject({ success: false, error: 'NOT_FOUND' });
+      expect(mock.from).not.toHaveBeenCalled();
       expect(readQuestionKeys).not.toHaveBeenCalled();
       expect(exposure.recordExposure).not.toHaveBeenCalled();
     });

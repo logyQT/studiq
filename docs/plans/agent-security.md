@@ -120,9 +120,12 @@ The agent route has no rate limiting at the route level. The simpler `ChatContro
 **Severity:** Medium (design decision, not a bug)
 **Impact:** No defense-in-depth
 
-RLS is intentionally disabled (documented in migration `20260703000008`). All authenticated roles have `GRANT ALL` on all tables. Security depends entirely on application-layer checks (`buildQueryFilter`, `check`, `accessibleFilter`).
-
-This is not a direct agent risk by itself (read tools call existing controllers with `RequestContext`, and never query a table directly), but it means any application-layer bug in agent-adjacent code could expose all data.
+RLS was intentionally disabled in migration `20260703000008`. It is re-enabled on every public
+table (`20261024124756_rls_all_public_tables.sql`, with the later initplan and service-role policy
+updates). Security still depends on application-layer checks (`buildQueryFilter`, `check`,
+`accessibleFilter`), which remain the primary gate; the read tools call existing controllers with
+`RequestContext` and never query a table directly, so both layers apply. The agent's read path is
+covered by real-session tenant-isolation tests.
 
 ### 🟢 F6: Agent tools are stateless
 
