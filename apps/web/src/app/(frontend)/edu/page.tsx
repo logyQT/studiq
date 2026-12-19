@@ -12,7 +12,8 @@ import { useTranslations } from 'next-intl';
 import { ActivityFeedCard } from '@/components/edu/dashboard/activity-feed-card';
 import { GroupPerformanceCard } from '@/components/edu/dashboard/group-performance-card';
 import { ProblemQuestionsCard } from '@/components/edu/dashboard/problem-questions-card';
-import { OnboardingChecklist } from '@/components/edu/onboarding-checklist';
+import { AccountType } from '@studiq/authz';
+import { NextStepsChecklist } from '@/components/shared/next-steps-checklist';
 import { OverviewSkeleton } from '@/components/shared/overview-skeleton';
 import { useApiQuery } from '@/hooks/use-api';
 import { useContentGate } from '@/hooks/use-content-gate';
@@ -101,7 +102,7 @@ export default function EduOverviewPage() {
 
   return (
     <div className="space-y-8" data-slot="edu-overview">
-      <OnboardingChecklist />
+      <NextStepsChecklist persona={AccountType.EDUCATOR} />
 
       {/* Stat Cards */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">

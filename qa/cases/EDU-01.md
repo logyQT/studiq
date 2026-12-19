@@ -35,7 +35,7 @@ Automatyzacja nie używa konta `teacher-classroom@dev.local`. Przypadek dostaje 
 
 1. Otwórz /edu.
 2. Sprawdź karty: Łączna liczba pytań, Fiszki, Studenci, Podejścia (30 dni).
-3. Sprawdź sekcje: Wyniki grup, Ostatnia aktywność, Pytania do przeglądu, Pierwsze kroki.
+3. Sprawdź sekcje: Wyniki grup, Ostatnia aktywność, Pytania do przeglądu, Następne kroki.
 4. Użyj „Szybkich akcji”: Utwórz pytanie, Utwórz fiszkę.
 
 ## Expected result
@@ -46,8 +46,8 @@ Automatyzacja nie używa konta `teacher-classroom@dev.local`. Przypadek dostaje 
 - Każda szybka akcja prowadzi do właściwego widoku (`/edu/questions`, `/edu/flashcards`).
 - Sekcje dashboardu pokazują dane albo czytelny stan pusty („Brak ukończonych podejść w ostatnich 30 dniach.”,
   „Nic się jeszcze nie wydarzyło.”, „Żadne pytanie nie wymaga teraz uwagi.”) — nigdy błąd ani pustą kartę.
-- Karta „Pierwsze kroki” pokazuje postęp onboarding — w tym tenancie „Gotowe!”, bo treści, grupa i
-  członkowie istnieją — i nie zasłania kart.
+- Karta „Następne kroki” pokazuje postęp — w tym tenancie „Wszystko gotowe”, bo klasa, materiał i
+  student istnieją — i nie zasłania kart.
 
 ## Reconciliation (QA-suite)
 

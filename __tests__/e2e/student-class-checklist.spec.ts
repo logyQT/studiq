@@ -26,10 +26,12 @@ test('a class student sees the class steps and ticks them', async ({ page, tenan
   await loginAs('student');
   await page.goto('/app');
 
-  const step = (key: string) => page.getByRole('link', { name: t(`AppOnboarding.${key}`) });
+  const step = (key: string) => page.getByRole('link', { name: t(`NextSteps.steps.${key}`) });
   await expect(step('first_review')).toBeVisible();
-  await expect(step('add_flashcards')).toHaveCount(0);
-  await expect(step('create_deck')).toContainText(t('AppOnboarding.optional'));
+  await expect(step('bring_material')).toBeVisible();
+  await expect(step('take_quiz')).toHaveCount(0);
+  await expect(step('join_class')).toHaveCount(0);
+  await expect(step('create_deck')).toContainText(t('NextSteps.optional'));
 
   // The deck step opens the list filtered to the class, and opening the deck ticks it.
   await step('open_class_deck').click();

@@ -46,7 +46,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | ONB-10      | P1 krytyczny   | Limit członków organizacji przy akceptacji zaproszeń                 | —           | ONB – Onboarding, organizacje i zaproszenia       |
 | ONB-11      | P1 krytyczny   | Osobista przestrzeń po dołączeniu do organizacji                     | —           | ONB – Onboarding, organizacje i zaproszenia       |
 | STU-01      | P1 krytyczny   | Pulpit studenta – widok i statystyki                                 | —           | STU – Panel studenta (/app)                       |
-| STU-02      | P2 ważny       | Checklista „Pierwsze kroki” (student)                                | —           | STU – Panel studenta (/app)                       |
+| STU-02      | P2 ważny       | Lista „Następne kroki” (student)                                     | —           | STU – Panel studenta (/app)                       |
 | STU-03      | P2 ważny       | Menu boczne studenta                                                 | —           | STU – Panel studenta (/app)                       |
 | STU-04      | P2 ważny       | Strona „Ucz się” – stan z fiszkami do powtórki                       | —           | STU – Panel studenta (/app)                       |
 | STU-05      | P1 krytyczny   | Sesja nauki – ocena fiszek (ścieżka pełna)                           | —           | STU – Panel studenta (/app)                       |

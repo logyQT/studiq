@@ -12,7 +12,8 @@ import {
 import { ArrowRight, GraduationCap, Plus, UserCheck, Users } from 'lucide-react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
-import { ManageOnboardingChecklist } from '@/components/manage/onboarding-checklist';
+import { AccountType } from '@studiq/authz';
+import { NextStepsChecklist } from '@/components/shared/next-steps-checklist';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgs } from '@/hooks/use-orgs';
 import { ORG_MEMBERS_URL } from '@/lib/nav-prefetch';
@@ -56,7 +57,7 @@ export default function ManageOverviewPage() {
 
   return (
     <div className="space-y-8">
-      <ManageOnboardingChecklist />
+      <NextStepsChecklist persona={AccountType.MANAGER} />
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <StatCard
           title={t('total_members')}
