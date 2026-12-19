@@ -55,8 +55,13 @@ vi.mock('next/navigation', () => ({
   }),
 }));
 
+const orgs = vi.hoisted(() => ({ pending: false }));
+
 vi.mock('@/hooks/use-orgs', () => ({
-  useOrgs: () => ({ activeOrg: { id: 'org-1' } }),
+  useOrgs: () => ({
+    activeOrg: orgs.pending ? null : { id: 'org-1' },
+    isPending: orgs.pending,
+  }),
 }));
 
 vi.mock('@/hooks/use-api', () => ({
@@ -101,6 +106,7 @@ function flushEffects() {
 beforeEach(() => {
   nav.topic = null;
   nav.replace.mockReset();
+  orgs.pending = false;
   query.data = undefined;
   query.isError = false;
   query.last = undefined;
@@ -167,6 +173,29 @@ describe('useViewedTopic', () => {
     expect(loaded.viewed).toBe(offList);
     expect(query.last?.url).toBe(`/api/v1/topics/${encodeURIComponent(id)}`);
     expect(query.last?.enabled).toBe(true);
+  });
+
+  it('waits for the org state before reading a linked topic outside the list', () => {
+    listed = [topicA];
+    const id = 'off-list-org-topic';
+    const offList = { ...topicA, id, name: 'Off list' };
+    nav.topic = id;
+    query.data = offList;
+    orgs.pending = true;
+
+    const waiting = render();
+
+    expect(waiting.viewedId).toBe(id);
+    expect(query.last?.url).toBe(`/api/v1/topics/${encodeURIComponent(id)}`);
+    expect(query.last?.enabled).toBe(false);
+
+    orgs.pending = false;
+    const loaded = render();
+
+    expect(loaded.viewedId).toBe(id);
+    expect(loaded.viewed).toBe(offList);
+    expect(query.last?.enabled).toBe(true);
+    expect(query.last?.queryKey).toEqual(['topics', 'detail', 'org-1', id]);
   });
 
   it('clears a linked topic whose detail read fails', () => {

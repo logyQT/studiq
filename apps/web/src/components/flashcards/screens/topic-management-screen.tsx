@@ -66,7 +66,7 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
       ),
     getNextPageParam: (lastPage) => lastPage.nextCursor,
     initialPageParam: '',
-    enabled: !!viewTopicId,
+    enabled: !!viewTopic,
     staleTime: Infinity,
   });
 

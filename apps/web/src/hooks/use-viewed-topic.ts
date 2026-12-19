@@ -15,7 +15,7 @@ export function useViewedTopic(listed: Topic[]) {
   const router = useRouter();
   const pathname = usePathname();
   const linkedId = useSearchParams().get('topic');
-  const { activeOrg } = useOrgs();
+  const { activeOrg, isPending: orgsPending } = useOrgs();
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [dismissedLinkedId, setDismissedLinkedId] = useState<string | null>(null);
   const openLinkedId = linkedId && linkedId !== dismissedLinkedId ? linkedId : null;
@@ -24,7 +24,7 @@ export function useViewedTopic(listed: Topic[]) {
   const { data: fetched, isError: fetchFailed } = useApiQuery<Topic>({
     queryKey: topicKeys.detail(viewedId, activeOrg?.id),
     url: `/api/v1/topics/${encodeURIComponent(viewedId ?? '')}`,
-    enabled: !!viewedId && !inList,
+    enabled: !!viewedId && !inList && !orgsPending,
   });
 
   useEffect(() => {

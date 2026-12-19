@@ -29,6 +29,19 @@ test('a topic is listed under Topics and Enter opens its cards', async ({ page, 
     data: { name: 'Mitochondrium' },
   });
   const { id } = (await json<{ data: { id: string } }>(response)).data;
+  const deckResponse = await page.request.post('/api/v1/flashcards/decks', {
+    data: { name: 'Mitochondrium cards' },
+  });
+  const { id: deckId } = (await json<{ data: { id: string } }>(deckResponse)).data;
+  const cardResponse = await page.request.post('/api/v1/flashcards', {
+    data: {
+      deckId,
+      front: 'Mitochondrial matrix',
+      back: 'ATP production',
+      topicIds: [id],
+    },
+  });
+  expect(cardResponse.ok(), await cardResponse.text()).toBe(true);
 
   await page.goto('/app');
   await expect(async () => {
@@ -43,6 +56,7 @@ test('a topic is listed under Topics and Enter opens its cards', async ({ page, 
   await expect(page).toHaveURL(new RegExp(`/app/topics\\?topic=${id}`));
   const cards = page.getByRole('dialog');
   await expect(cards.getByRole('heading', { name: 'Mitochondrium' })).toBeVisible();
+  await expect(cards.getByText('Mitochondrial matrix')).toBeVisible();
 
   // Closing the cards drops the topic from the address, so they stay closed.
   await page.keyboard.press('Escape');
