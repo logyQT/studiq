@@ -18,7 +18,9 @@ interface BatchDeleteResult {
 }
 
 function parseBatchDelete(data: unknown): BatchDeleteResult | null {
-  if (!isRecord(data) || !Array.isArray(data.done) || !Array.isArray(data.skipped)) return null;
+  if (!isRecord(data)) return null;
+  if (!Array.isArray(data.done)) return null;
+  if (!Array.isArray(data.skipped)) return null;
   const done: string[] = [];
   for (const id of data.done) {
     if (typeof id !== 'string') return null;
