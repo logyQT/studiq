@@ -741,6 +741,23 @@ describe('delete_questions', () => {
     expect(traced).toContain('INTERNAL_SERVER');
   });
 
+  it.each([
+    ['a non-record batch result', null],
+    ['a non-array done list', { done: 'not-an-array', skipped: [] }],
+    ['a non-array skipped list', { done: [], skipped: 42 }],
+  ])('answers INTERNAL_SERVER and traces the failure for %s', async (_label, data) => {
+    mocks.questionBatchDelete.mockResolvedValue(ok(data));
+
+    const result = await withContext(contextA, () =>
+      deleteQuestionsTool.execute({ questionIds: [QUESTION_ID] }, options),
+    );
+
+    expect(isErrorResult(result, 'INTERNAL_SERVER')).toBe(true);
+    const traced = JSON.stringify(mocks.enqueueTrace.mock.calls);
+    expect(traced).toContain('tool_result');
+    expect(traced).toContain('INTERNAL_SERVER');
+  });
+
   it('refuses zero and 51 question IDs before any controller call', async () => {
     const empty = await withContext(contextA, () =>
       deleteQuestionsTool.execute({ questionIds: [] }, options),
@@ -932,6 +949,12 @@ describe('question write tool traces and prompt', () => {
   });
 
   it('tells the model about the question writes, approval, caps, error codes and key boundary', () => {
+    expect(addQuestionsTool.description).toContain(
+      'true_false (exactly two options, exactly one correct)',
+    );
+    expect(updateQuestionTool.description).toContain(
+      'true_false needs exactly two options and exactly one correct',
+    );
     expect(systemPrompt).toContain('To change existing question banks or questions');
     expect(systemPrompt).toContain('create_question_bank for a new personal bank');
     expect(systemPrompt).toContain('add_questions for 1-30 questions');
