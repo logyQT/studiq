@@ -483,6 +483,7 @@ export function useAiChat({
                   ? 'rejected'
                   : undefined;
           let partStatus: ChatMessage['status'];
+          let labelStatus: 'running' | 'complete' | 'error' = 'complete';
           if (state === 'approval-requested') {
             partStatus = 'awaiting_approval';
           } else if (state === 'approval-responded') {
@@ -493,6 +494,7 @@ export function useAiChat({
             // A check that did not pass (`evaluate_quality`) keeps its result label but not the green tick.
             const checkFailed = isRecord(part.output) && part.output.passed === false;
             const toolStatus = toolCallStatus(state, part.output);
+            labelStatus = toolStatus;
             partStatus = checkFailed ? 'error' : toolStatus;
           }
           const approval =
@@ -506,9 +508,9 @@ export function useAiChat({
           const label =
             approvalDecision !== undefined
               ? toolApprovalSummary(toolName, input)
-              : partStatus === 'running'
+              : labelStatus === 'running'
                 ? toolLabel(toolName)
-                : partStatus === 'error'
+                : labelStatus === 'error'
                   ? toolErrorLabel(toolName)
                   : toolResultLabel(toolName, part.output);
 

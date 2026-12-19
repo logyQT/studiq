@@ -14,7 +14,9 @@ export function toolError(error: AppErrorCode): ToolError {
 }
 
 export function currentRequestContext(): RequestContext | null {
-  return conversationStorage.getStore()?.requestContext ?? null;
+  const store = conversationStorage.getStore();
+  if (!store) return null;
+  return store.requestContext;
 }
 
 export function thrownToolError(error: unknown): ToolError {

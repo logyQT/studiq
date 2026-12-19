@@ -12,7 +12,7 @@ import { updateFlashcardTool } from '@studiq/server/agents/tools/write/update-fl
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { AppError } from '@studiq/server/lib/errors';
 import { isRecord } from '@studiq/server/lib/record';
-import { type ToolExecutionOptions } from 'ai';
+import { asSchema, type ToolExecutionOptions } from 'ai';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type DeckWriteBody = {
@@ -96,7 +96,19 @@ function isErrorResult(result: unknown, error: string): boolean {
   return isRecord(result) && result.type === 'error' && result.error === error;
 }
 
+/** Runs a tool input through its schema the way the SDK does before execute. */
+async function acceptsToolInput(
+  schema: Parameters<typeof asSchema>[0],
+  value: unknown,
+): Promise<boolean> {
+  const validate = asSchema(schema).validate;
+  if (!validate) throw new Error('the tool input schema has no validate function');
+  return (await validate(value)).success;
+}
+
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const DECK_ID = '00000000-0000-4000-8000-000000000001';
+const CARD_ID = '00000000-0000-4000-8000-000000000002';
 
 const deckRow = {
   id: 'deck-1',
@@ -152,6 +164,15 @@ describe('write tool approval flags', () => {
 });
 
 describe('create_deck', () => {
+  it('validates the deck name at the input schema', async () => {
+    expect(await acceptsToolInput(createDeckTool.inputSchema, { name: 'a'.repeat(128) })).toBe(
+      true,
+    );
+    expect(await acceptsToolInput(createDeckTool.inputSchema, { name: 'a'.repeat(129) })).toBe(
+      false,
+    );
+  });
+
   it('creates a personal deck through the deck controller with the stored context', async () => {
     const result = await withContext(contextA, () =>
       createDeckTool.execute({ name: 'Biology', description: 'Cells and plants' }, options),
@@ -184,6 +205,13 @@ describe('create_deck', () => {
 });
 
 describe('update_deck', () => {
+  it('requires at least one field at the input schema', async () => {
+    expect(await acceptsToolInput(updateDeckTool.inputSchema, { deckId: 'deck-1' })).toBe(false);
+    expect(
+      await acceptsToolInput(updateDeckTool.inputSchema, { deckId: DECK_ID, name: 'Biology' }),
+    ).toBe(true);
+  });
+
   it('updates only the given fields', async () => {
     const result = await withContext(contextA, () =>
       updateDeckTool.execute({ deckId: 'deck-1', name: ' Updated ' }, options),
@@ -305,9 +333,56 @@ describe('add_flashcards', () => {
 
     expect(isErrorResult(result, 'INTERNAL_SERVER')).toBe(true);
   });
+
+  it('accepts non-array controller data only through the array guard, not a non-array iterable', async () => {
+    mocks.flashcardBulkCreate.mockResolvedValue(ok(new Set([{ id: 'card-1' }])));
+
+    const result = await withContext(contextA, () =>
+      addFlashcardsTool.execute({ deckId: 'deck-1', cards: cards(1) }, options),
+    );
+
+    expect(isErrorResult(result, 'INTERNAL_SERVER')).toBe(true);
+  });
+
+  it('answers INTERNAL_SERVER when a returned card row has no id', async () => {
+    mocks.flashcardBulkCreate.mockResolvedValue(ok([{ front: 'No id' }]));
+
+    const result = await withContext(contextA, () =>
+      addFlashcardsTool.execute({ deckId: 'deck-1', cards: cards(1) }, options),
+    );
+
+    expect(isErrorResult(result, 'INTERNAL_SERVER')).toBe(true);
+  });
+
+  it('accepts 5000-character card text and rejects 5001 at the input schema', async () => {
+    expect(
+      await acceptsToolInput(addFlashcardsTool.inputSchema, {
+        deckId: DECK_ID,
+        cards: [{ front: 'a'.repeat(5000), back: 'b' }],
+      }),
+    ).toBe(true);
+    expect(
+      await acceptsToolInput(addFlashcardsTool.inputSchema, {
+        deckId: DECK_ID,
+        cards: [{ front: 'a'.repeat(5001), back: 'b' }],
+      }),
+    ).toBe(false);
+  });
 });
 
 describe('update_flashcard', () => {
+  it('requires at least one field at the input schema', async () => {
+    expect(await acceptsToolInput(updateFlashcardTool.inputSchema, { flashcardId: 'card-1' })).toBe(
+      false,
+    );
+    expect(
+      await acceptsToolInput(updateFlashcardTool.inputSchema, {
+        flashcardId: CARD_ID,
+        front: 'New front',
+      }),
+    ).toBe(true);
+  });
+
   it('updates one card front through the flashcard controller', async () => {
     const result = await withContext(contextA, () =>
       updateFlashcardTool.execute({ flashcardId: 'card-1', front: 'New front' }, options),
@@ -573,6 +648,7 @@ describe('write tool data access', () => {
     expect(systemPrompt).toContain('Call the write tool for the change the user asked for');
     expect(systemPrompt).toContain('Every write tool asks the user for approval before it runs');
     expect(systemPrompt).toContain('at most 50 cards');
+    expect(systemPrompt).toContain('add_flashcards for 1-50 cards in an existing deck');
     expect(systemPrompt).toContain('never claim success');
     expect(systemPrompt).toContain('nothing was written');
     expect(systemPrompt).toContain('Deleting a deck also deletes every card in it');
