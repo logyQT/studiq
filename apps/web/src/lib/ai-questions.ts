@@ -4,10 +4,12 @@ import type {
 } from '@/components/quiz/quiz-question-review';
 import type { QuizScoreSummaryAttempt } from '@/components/quiz/quiz-score-summary';
 import type { QuizPlayerAnswer } from '@/hooks/use-quiz-player';
+import { isQuestionType, type QuestionType } from '@studiq/server/lib/question-types';
 import { type Rng, shuffle } from '@studiq/server/lib/random';
+import { isSpellingCorrect } from '@studiq/server/lib/spelling';
 import { isRecord, readStringField, recordsOf } from '@/lib/unknown-value';
 
-export type GeneratedQuestionType = 'mcq' | 'true_false' | 'open';
+export type GeneratedQuestionType = QuestionType;
 
 export interface GeneratedAnswer {
   content: string;
@@ -37,7 +39,7 @@ function textsOf(value: unknown): string[] {
 }
 
 function toType(value: string | undefined): GeneratedQuestionType | null {
-  return value === 'mcq' || value === 'true_false' || value === 'open' ? value : null;
+  return value !== undefined && isQuestionType(value) ? value : null;
 }
 
 /**
@@ -128,9 +130,10 @@ export interface PracticeResult {
 
 /**
  * Grades a practice run. A closed question scores one point when the chosen option is the correct
- * one; an open question is never graded — it has no answer key, and the score's denominator counts
- * the closed questions only (that rule lives in `QuizScoreSummary`, which derives it from the
- * types). Nothing here is persisted: the run is throwaway.
+ * one; a spelling question is checked against its accepted spellings; an open question is never
+ * graded — it has no answer key, and the score's denominator counts the closed questions only
+ * (that rule lives in `QuizScoreSummary`, which derives it from the types). Nothing here is
+ * persisted: the run is throwaway.
  */
 export function gradePractice(
   questions: readonly QuizReviewQuestion[],
@@ -142,12 +145,20 @@ export function gradePractice(
   for (const question of questions) {
     const { optionId, text } = answerOf(question.id);
     const isOpen = question.type === 'open';
-    const correct =
-      !isOpen && question.question_answers.some((a) => a.id === optionId && a.is_correct);
+    const isSpelling = question.type === 'spelling';
+    const acceptedSpellings = isSpelling
+      ? question.question_answers
+          .filter((answer) => answer.is_correct)
+          .map((answer) => answer.content)
+      : [];
+    const correct = isSpelling
+      ? isSpellingCorrect(text, acceptedSpellings)
+      : !isOpen && question.question_answers.some((a) => a.id === optionId && a.is_correct);
     if (correct) score += 1;
+    const usesText = isOpen || isSpelling;
     given[question.id] = {
-      selected_answer_id: isOpen ? null : optionId,
-      text_answer: isOpen ? text : null,
+      selected_answer_id: usesText ? null : optionId,
+      text_answer: usesText ? text : null,
       is_correct: correct,
     };
   }

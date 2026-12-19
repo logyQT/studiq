@@ -1,0 +1,141 @@
+/**
+ * The single source of truth for question types. The API enum, authoring rules, AI prompt and
+ * agent tools all derive from this tuple and its per-type contract, so adding a type cannot leave
+ * one of those surfaces behind the others.
+ */
+export const QUESTION_TYPES = ['mcq', 'true_false', 'open', 'spelling'] as const;
+
+export type QuestionType = (typeof QUESTION_TYPES)[number];
+
+export type QuestionTypeAnswerRule =
+  | {
+      kind: 'choice';
+      min: number;
+      max?: number;
+      minCorrect: number;
+      maxCorrect?: number;
+    }
+  | { kind: 'accepted-spellings'; min: number }
+  | { kind: 'none' };
+
+export interface QuestionTypeContract {
+  /** Human name used in capability lists and user-facing summaries. */
+  displayName: string;
+  /** The shape of one valid item, written for the AI prompt. */
+  summary: string;
+  /** Tool schema description of `answers` for this type. */
+  answersRule: string;
+  /** Tool schema description of `explanation` for this type. */
+  explanationRule: string;
+  /** Tool schema description of `modelAnswer` for this type. */
+  modelAnswerRule: string;
+  answers: QuestionTypeAnswerRule;
+  explanation: 'required' | 'optional' | 'none';
+  modelAnswer: 'required' | 'none';
+}
+
+export const QUESTION_TYPE_CONTRACTS: Record<QuestionType, QuestionTypeContract> = {
+  mcq: {
+    displayName: 'MCQ',
+    summary: 'two or more options, at least one correct',
+    answersRule: 'at least two options and at least one correct',
+    explanationRule:
+      'required: at least one full sentence (80+ characters) that teaches the reasoning. Never point at an option ("B", "the second one") and never repeat an option word for word',
+    modelAnswerRule: 'leave out',
+    answers: { kind: 'choice', min: 2, minCorrect: 1 },
+    explanation: 'required',
+    modelAnswer: 'none',
+  },
+  true_false: {
+    displayName: 'True/False',
+    summary: 'exactly two options, exactly one correct',
+    answersRule: 'exactly two options and exactly one correct',
+    explanationRule:
+      'required: at least one full sentence (80+ characters) that teaches the reasoning. Never point at an option ("B", "the second one") and never repeat an option word for word',
+    modelAnswerRule: 'leave out',
+    answers: { kind: 'choice', min: 2, max: 2, minCorrect: 1, maxCorrect: 1 },
+    explanation: 'required',
+    modelAnswer: 'none',
+  },
+  open: {
+    displayName: 'Open Answer',
+    summary: 'no options, with a model answer',
+    answersRule: 'leave out',
+    explanationRule: 'leave out',
+    modelAnswerRule: 'required: the answer a good student would give',
+    answers: { kind: 'none' },
+    explanation: 'none',
+    modelAnswer: 'required',
+  },
+  spelling: {
+    displayName: 'Spelling',
+    summary: 'one or more accepted spellings as answers, every one marked isCorrect: true',
+    answersRule:
+      'one or more accepted spellings; set isCorrect: true on every spelling (leave out options)',
+    explanationRule:
+      'optional feedback shown after the answer is checked. Do not use it to give away the spelling',
+    modelAnswerRule: 'leave out',
+    answers: { kind: 'accepted-spellings', min: 1 },
+    explanation: 'optional',
+    modelAnswer: 'none',
+  },
+};
+
+export function questionTypeContract(type: string): QuestionTypeContract | null {
+  return isQuestionType(type) ? QUESTION_TYPE_CONTRACTS[type] : null;
+}
+
+export function isQuestionType(value: string): value is QuestionType {
+  return Object.hasOwn(QUESTION_TYPE_CONTRACTS, value);
+}
+
+function joinWithAnd(parts: readonly string[]): string {
+  if (parts.length <= 1) return parts.join('');
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+const QUESTION_TYPE_SHAPES = QUESTION_TYPES.map(
+  (type) => `${type} (${QUESTION_TYPE_CONTRACTS[type].summary})`,
+);
+const EXPLANATION_REQUIRED_TYPES = QUESTION_TYPES.filter(
+  (type) => QUESTION_TYPE_CONTRACTS[type].explanation === 'required',
+);
+const EXPLANATION_OPTIONAL_TYPES = QUESTION_TYPES.filter(
+  (type) => QUESTION_TYPE_CONTRACTS[type].explanation === 'optional',
+);
+const MODEL_ANSWER_TYPES = QUESTION_TYPES.filter(
+  (type) => QUESTION_TYPE_CONTRACTS[type].modelAnswer === 'required',
+);
+
+/** The question-authoring paragraph embedded in the system prompt. */
+export const QUESTION_AUTHORING_PROMPT = [
+  `Every question is ${joinWithAnd(QUESTION_TYPE_SHAPES)}.`,
+  'The question and every option are at most 255 characters.',
+  EXPLANATION_REQUIRED_TYPES.length > 0
+    ? `Every ${joinWithAnd(EXPLANATION_REQUIRED_TYPES)} question needs an explanation of at least one full sentence that teaches the reasoning: never point at an option by letter or position ("B", "the second one") and never repeat an option word for word.`
+    : '',
+  EXPLANATION_OPTIONAL_TYPES.length > 0
+    ? `For ${joinWithAnd(EXPLANATION_OPTIONAL_TYPES)}, an explanation is optional feedback.`
+    : '',
+  MODEL_ANSWER_TYPES.length > 0
+    ? `Every ${joinWithAnd(MODEL_ANSWER_TYPES)} question needs a model answer.`
+    : '',
+  'If the tool reports problems, write the failing questions again. The user reviews the questions and chooses where to save them, so do not repeat them in your final message.',
+]
+  .filter(Boolean)
+  .join(' ');
+
+/** Question types as the agent tool description names them. */
+export const QUESTION_TYPES_LIST = QUESTION_TYPES.join(', ');
+
+function fieldDescription(rule: (contract: QuestionTypeContract) => string): string {
+  return QUESTION_TYPES.map((type) => `${type}: ${rule(QUESTION_TYPE_CONTRACTS[type])}`).join('. ');
+}
+
+export const ANSWERS_FIELD_DESCRIPTION = fieldDescription((contract) => contract.answersRule);
+export const EXPLANATION_FIELD_DESCRIPTION = fieldDescription(
+  (contract) => contract.explanationRule,
+);
+export const MODEL_ANSWER_FIELD_DESCRIPTION = fieldDescription(
+  (contract) => contract.modelAnswerRule,
+);

@@ -7,11 +7,12 @@ import {
 import { groupsParamSchema } from '@studiq/server/lib/query-list';
 import { COPY_LABEL_MAX_LENGTH } from '@studiq/server/lib/question-copy';
 import { QUESTION_SEARCH_MAX_LENGTH } from '@studiq/server/lib/question-search';
+import { QUESTION_TYPES, type QuestionType } from '@studiq/server/lib/question-types';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
 import type { Database } from '@studiq/server/types/database';
 
-export const QuestionTypeEnum = z.enum(['mcq', 'true_false', 'open', 'spelling']);
+export const QuestionTypeEnum = z.enum(QUESTION_TYPES);
 
 /** The authoring artefact of a choice item: required, bounded, and checked by R17. */
 const ExplanationField = z.string().max(EXPLANATION_MAX_LENGTH, {
@@ -124,20 +125,12 @@ export const UpdateQuestionSchema = registry.register(
         .optional(),
       visibility: z.enum(['personal', 'group']).optional(),
     })
-    .refine(
-      (data) => !(data.type !== undefined && data.type !== 'open' && data.answers?.length === 0),
-      {
-        error: ValidationErrorCode.INVALID_INPUT,
-        path: ['answers'],
-      },
-    )
-    .refine(
-      (data) => !(data.type === 'spelling' && data.answers?.some((answer) => !answer.isCorrect)),
-      {
-        error: ValidationErrorCode.INVALID_INPUT,
-        path: ['answers'],
-      },
-    ),
+    .superRefine((data, ctx) => {
+      if (data.type === undefined || data.answers === undefined) return;
+      for (const issue of questionAnswerIssues(data.type, data.answers)) {
+        ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path });
+      }
+    }),
 );
 
 /**
@@ -183,7 +176,7 @@ export interface Question {
   id: string;
   organization_id: string | null;
   created_by: string;
-  type: 'mcq' | 'true_false' | 'open' | 'spelling';
+  type: QuestionType;
   content: string;
   explanation: string | null;
   /** The open item's model answer; only a caller who may read the key receives it. */

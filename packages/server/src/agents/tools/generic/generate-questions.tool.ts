@@ -1,6 +1,13 @@
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
+import {
+  ANSWERS_FIELD_DESCRIPTION,
+  EXPLANATION_FIELD_DESCRIPTION,
+  MODEL_ANSWER_FIELD_DESCRIPTION,
+  QUESTION_TYPES_LIST,
+} from '@studiq/server/lib/question-types';
 import { enqueueTrace } from '@studiq/server/lib/trace-queue';
 import { z } from '@studiq/server/lib/zod';
+import { QuestionTypeEnum } from '@studiq/server/models/question.model';
 import {
   TransferQuestionSchema,
   type TransferQuestion,
@@ -13,29 +20,16 @@ const GENERATED_QUESTIONS_MAX = 30;
 const ISSUES_REPORTED = 10;
 
 const answerSchema = z.object({
-  content: z.string().describe('The option text, at most 255 characters'),
-  isCorrect: z.boolean(),
+  content: z.string().describe('The option text or accepted spelling, at most 255 characters'),
+  isCorrect: z.boolean().describe('true for a correct option or accepted spelling'),
 });
 
 const questionSchema = z.object({
-  type: z.enum(['mcq', 'true_false', 'open']),
+  type: QuestionTypeEnum,
   content: z.string().describe('The question, at most 255 characters'),
-  answers: z
-    .array(answerSchema)
-    .optional()
-    .describe(
-      'mcq: at least two options and at least one correct. true_false: exactly two options, exactly one correct. open: leave out.',
-    ),
-  explanation: z
-    .string()
-    .optional()
-    .describe(
-      'mcq and true_false only, required: at least one full sentence (80+ characters) that teaches the reasoning. Never point at an option ("B", "the second one") and never repeat an option word for word.',
-    ),
-  modelAnswer: z
-    .string()
-    .optional()
-    .describe('open only, required: the answer a good student would give'),
+  answers: z.array(answerSchema).optional().describe(ANSWERS_FIELD_DESCRIPTION),
+  explanation: z.string().optional().describe(EXPLANATION_FIELD_DESCRIPTION),
+  modelAnswer: z.string().optional().describe(MODEL_ANSWER_FIELD_DESCRIPTION),
   topics: z.array(z.string()).optional().describe('Up to 10 short topic names'),
 });
 
@@ -47,8 +41,7 @@ interface QuestionIssue {
 }
 
 export const generateQuestionsTool = tool({
-  description:
-    'Write study questions (multiple choice, true/false, open) on a topic or from given material. The model writes the questions directly in the tool call; this tool validates each one against the question rules and returns the valid ones for the user to review. Nothing is saved: the user accepts or discards each question and chooses the bank. Use it for questions, quizzes and practice tests, not for flashcards or notes.',
+  description: `Write study questions (${QUESTION_TYPES_LIST}) on a topic or from given material. The model writes the questions directly in the tool call; this tool validates each one against the question rules and returns the valid ones for the user to review. Nothing is saved: the user accepts or discards each question and chooses the bank. Use it for questions, quizzes and practice tests, not for flashcards or notes.`,
   inputSchema: z.object({
     task: z.string().describe('The user request or the topic the questions are about'),
     questions: z

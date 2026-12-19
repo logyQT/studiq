@@ -1,5 +1,6 @@
 import { QUIZ_NAME_MAX_LENGTH } from '@studiq/server/lib/quiz-copy';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
+import { QuestionTypeEnum } from '@studiq/server/models/question.model';
 import { registry, z } from '@studiq/server/lib/zod';
 
 const QuizNameSchema = z
@@ -72,9 +73,7 @@ export const GenerateQuizSchema = registry.register(
   z.object({
     bankId: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
     topicIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
-    questionTypes: z
-      .array(z.enum(['mcq', 'true_false', 'open', 'spelling']))
-      .min(1, { error: ValidationErrorCode.INVALID_INPUT }),
+    questionTypes: z.array(QuestionTypeEnum).min(1, { error: ValidationErrorCode.INVALID_INPUT }),
     questionCount: z
       .number({ error: ValidationErrorCode.NUMBER })
       .int({ error: ValidationErrorCode.INTEGER })
