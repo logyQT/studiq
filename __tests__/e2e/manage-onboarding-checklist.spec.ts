@@ -129,7 +129,12 @@ test('the manager completion event fires once and survives a reload', async ({ p
   );
   await page.route('**/api/v1/organization/members*', (route) =>
     route.request().method() === 'GET'
-      ? route.fulfill({ json: { success: true, data: [{ id: 'u1', orgRoleName: 'teacher' }] } })
+      ? route.fulfill({
+          json: {
+            success: true,
+            data: [{ id: 'u1', orgRoleName: 'teacher', entitlementProfile: 'all' }],
+          },
+        })
       : route.continue(),
   );
   await login(page);

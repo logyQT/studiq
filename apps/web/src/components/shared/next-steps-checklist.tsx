@@ -1,6 +1,6 @@
 'use client';
 
-import { AccountType, isAccountType } from '@studiq/authz';
+import { AccountType, type EntitlementProfile, isAccountType } from '@studiq/authz';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { ChecklistCard } from '@/components/shared/checklist-card';
@@ -35,7 +35,7 @@ import {
 } from '@/lib/query-keys';
 
 interface RoleRow {
-  orgRoleName: string;
+  entitlementProfile: EntitlementProfile;
 }
 
 interface TeacherStatsPayload {
@@ -74,9 +74,11 @@ export function NextStepsChecklist({ persona }: { persona: AccountType }) {
   const orgId = activeOrg?.id;
   const hasOrg = !!orgId;
 
-  const { myGroupIds, ready: groupsReady } = useGroupOptions(
-    persona === AccountType.STUDENT && personaMatches && !orgsPending,
-  );
+  const {
+    myGroupIds,
+    ready: groupsReady,
+    isError: groupsError,
+  } = useGroupOptions(persona === AccountType.STUDENT && personaMatches && !orgsPending);
   const inClass = persona === AccountType.STUDENT && myGroupIds.length > 0 && hasOrg;
   const classOrgId = inClass ? orgId : undefined;
   const groupsParam = myGroupIds.join(',');
@@ -160,7 +162,7 @@ export function NextStepsChecklist({ persona }: { persona: AccountType }) {
             reads: [teacherStats, groups, members],
           })
         : resolveChecklistGate({
-            enabled: studentEnabled,
+            enabled: studentEnabled && !groupsError,
             dismissed,
             pending: !groupsReady,
             reads: classOrgId ? [stats, sharedDecks, assignments] : [stats],
@@ -171,7 +173,7 @@ export function NextStepsChecklist({ persona }: { persona: AccountType }) {
       ? getOnboardingSteps({
           persona: AccountType.MANAGER,
           manager: {
-            hasTeacher: (members.data ?? []).some((member) => member.orgRoleName === 'teacher'),
+            hasTeacher: (members.data ?? []).some((member) => member.entitlementProfile === 'all'),
             groupCount: (groups.data ?? []).length,
             canBrand,
             branded: !!(organization.data?.logo_url || organization.data?.brand_color),
@@ -185,7 +187,9 @@ export function NextStepsChecklist({ persona }: { persona: AccountType }) {
                 (teacherStats.data?.totalQuestions ?? 0) +
                 (teacherStats.data?.totalFlashcards ?? 0),
               groupCount: (groups.data ?? []).length,
-              hasStudent: (members.data ?? []).some((member) => member.orgRoleName === 'member'),
+              hasStudent: (members.data ?? []).some(
+                (member) => member.entitlementProfile === 'learner',
+              ),
             },
           })
         : getOnboardingSteps({

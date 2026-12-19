@@ -26,6 +26,7 @@ const state = vi.hoisted(() => {
     entitlementsPending: false,
     myGroupIds: [] as string[],
     groupsReady: true,
+    groupsError: false,
     queries,
     classFlags,
   };
@@ -54,7 +55,11 @@ vi.mock('@/hooks/use-entitlements', () => ({
 }));
 
 vi.mock('@/hooks/use-group-options', () => ({
-  useGroupOptions: () => ({ myGroupIds: state.myGroupIds, ready: state.groupsReady }),
+  useGroupOptions: () => ({
+    myGroupIds: state.myGroupIds,
+    ready: state.groupsReady,
+    isError: state.groupsError,
+  }),
 }));
 
 vi.mock('@/hooks/use-class-steps', () => ({
@@ -93,7 +98,9 @@ function render(persona: AccountType, locale: 'pl' | 'en' = 'en'): string {
 const settled = (data: unknown): QueryState => ({ data });
 
 const MANAGER_QUERIES = () => ({
-  '/api/v1/organization/members': settled([{ orgRoleName: 'teacher' }]),
+  '/api/v1/organization/members': settled([
+    { orgRoleName: 'custom-role', entitlementProfile: 'all' },
+  ]),
   '/api/v1/organization/groups': settled([{ id: 'g1' }]),
   '/api/v1/organization/org-1': settled({ logo_url: null, brand_color: null }),
 });
@@ -101,7 +108,9 @@ const MANAGER_QUERIES = () => ({
 const EDUCATOR_QUERIES = () => ({
   '/api/v1/stats/teacher': settled({ totalQuestions: 2, totalFlashcards: 0 }),
   '/api/v1/organization/groups': settled([{ id: 'g1' }]),
-  '/api/v1/organization/members': settled([{ orgRoleName: 'member' }]),
+  '/api/v1/organization/members': settled([
+    { orgRoleName: 'custom-role', entitlementProfile: 'learner' },
+  ]),
 });
 
 const STUDENT_STATS = {
@@ -122,6 +131,7 @@ beforeEach(() => {
   state.entitlementsPending = false;
   state.myGroupIds = [];
   state.groupsReady = true;
+  state.groupsError = false;
   state.queries = {};
   state.classFlags = {};
 });
@@ -147,6 +157,7 @@ describe('the one Next steps card on the three dashboards', () => {
     const withoutBranding = render(AccountType.MANAGER);
     expect(withoutBranding).not.toContain('href="/manage/settings"');
     expect(withoutBranding).not.toContain('Brand your organisation');
+    expect(withoutBranding).toContain('All done');
   });
 
   it('renders the educator steps and the all-done copy once every step is done', () => {
@@ -249,6 +260,15 @@ describe('the one Next steps card on the three dashboards', () => {
   it('hides the card until the class membership read settles', () => {
     state.accountType = 'student';
     state.groupsReady = false;
+    state.queries = {
+      '/api/v1/stats/student': settled(STUDENT_STATS),
+    };
+    expect(render(AccountType.STUDENT)).toBe('');
+  });
+
+  it('hides the card when the class membership read fails, not the self-study list', () => {
+    state.accountType = 'student';
+    state.groupsError = true;
     state.queries = {
       '/api/v1/stats/student': settled(STUDENT_STATS),
     };

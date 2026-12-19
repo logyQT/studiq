@@ -259,6 +259,13 @@ describe('the dismissal and completion keys per browser scope', () => {
     });
   });
 
+  it('treats a student with no inClass flag as the personal dashboard', () => {
+    expect(onboardingStorageKeys({ persona: AccountType.STUDENT, orgId: 'org-a' })).toEqual({
+      dismiss: 'app_onboarding_dismissed',
+      completed: 'app_onboarding_completed',
+    });
+  });
+
   it('keys a class student per organization, so a second class shows its steps', () => {
     expect(
       onboardingStorageKeys({ persona: AccountType.STUDENT, orgId: 'org-a', inClass: true })
