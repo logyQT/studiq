@@ -85,6 +85,10 @@ export function questionTypeContract(type: string): QuestionTypeContract | null 
   return isQuestionType(type) ? QUESTION_TYPE_CONTRACTS[type] : null;
 }
 
+function contractFor(type: string): QuestionTypeContract | undefined {
+  return questionTypeContract(type) ?? undefined;
+}
+
 export function isQuestionType(value: string): value is QuestionType {
   return Object.hasOwn(QUESTION_TYPE_CONTRACTS, value);
 }
@@ -96,16 +100,20 @@ function joinWithAnd(parts: readonly string[]): string {
 
 /** The question-authoring paragraph for a list of types, embedded in the system prompt. */
 export function questionAuthoringPrompt(types: readonly QuestionType[]): string {
-  const shapes = types.map((type) => `${type} (${QUESTION_TYPE_CONTRACTS[type].summary})`);
-  const explanationRequired = types.filter(
-    (type) => QUESTION_TYPE_CONTRACTS[type].explanation === 'required',
-  );
-  const explanationOptional = types.filter(
-    (type) => QUESTION_TYPE_CONTRACTS[type].explanation === 'optional',
-  );
-  const modelAnswer = types.filter(
-    (type) => QUESTION_TYPE_CONTRACTS[type].modelAnswer === 'required',
-  );
+  const contracts = types.flatMap((type) => {
+    const contract = contractFor(type);
+    return contract ? [{ type, contract }] : [];
+  });
+  const shapes = contracts.map(({ type, contract }) => `${type} (${contract.summary})`);
+  const explanationRequired = contracts
+    .filter(({ contract }) => contract.explanation === 'required')
+    .map(({ type }) => type);
+  const explanationOptional = contracts
+    .filter(({ contract }) => contract.explanation === 'optional')
+    .map(({ type }) => type);
+  const modelAnswer = contracts
+    .filter(({ contract }) => contract.modelAnswer === 'required')
+    .map(({ type }) => type);
   return [
     `Every question is ${joinWithAnd(shapes)}.`,
     'The question and every option are at most 255 characters.',
@@ -130,7 +138,10 @@ export const QUESTION_AUTHORING_PROMPT = questionAuthoringPrompt(QUESTION_TYPES)
 export const QUESTION_TYPES_LIST = QUESTION_TYPES.join(', ');
 
 function fieldDescription(rule: (contract: QuestionTypeContract) => string): string {
-  return QUESTION_TYPES.map((type) => `${type}: ${rule(QUESTION_TYPE_CONTRACTS[type])}`).join('. ');
+  return QUESTION_TYPES.flatMap((type) => {
+    const contract = contractFor(type);
+    return contract ? [`${type}: ${rule(contract)}`] : [];
+  }).join('. ');
 }
 
 export const ANSWERS_FIELD_DESCRIPTION = fieldDescription((contract) => contract.answersRule);

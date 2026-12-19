@@ -1,12 +1,13 @@
 import {
   QUESTION_AUTHORING_PROMPT,
-  QUESTION_TYPE_CONTRACTS,
   QUESTION_TYPES,
+  questionTypeContract,
 } from '@studiq/server/lib/question-types';
 
-const QUIZ_TYPE_NAMES = QUESTION_TYPES.map(
-  (type) => QUESTION_TYPE_CONTRACTS[type].displayName,
-).join(', ');
+const QUIZ_TYPE_NAMES = QUESTION_TYPES.flatMap((type) => {
+  const contract = questionTypeContract(type);
+  return contract ? [contract.displayName] : [];
+}).join(', ');
 
 /** What every mode shares: who the assistant is and what the platform offers. */
 const BASE_PROMPT = `You are Agent Q — StudiQ's built-in AI assistant, part of an AI-powered learning platform.
