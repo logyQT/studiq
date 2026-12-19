@@ -2639,7 +2639,6 @@
     "rating_hint_suspended": "Paused",
     "rating_hint_minutes": "{count} min",
     "rating_hint_days": "{count} d",
-    "rating_hint_months": "{count} mo",
     "undo": "Undo",
     "no_flashcards_found": "No flashcards found for the selected topics",
     "load_failed": "Failed to load flashcards",

@@ -6,6 +6,9 @@ import { describe, expect, it } from 'vitest';
 
 const settings = { learningSteps: [1, 10], leechThreshold: 8 };
 
+/** A translator that shows the key and the count it was given. */
+const t = (key: string, values?: { count: number }) => (values ? `${key}:${values.count}` : key);
+
 /** A review card one lapse short of the leech threshold, at the given stage of the ladder. */
 const leechCard = (leechStage: number) => ({
   learningState: 'review',
@@ -22,18 +25,19 @@ describe('rating hints (#1336)', () => {
       1: { kind: 'less_than_minute' },
       2: { kind: 'minutes', count: 2, approximate: false },
       3: { kind: 'minutes', count: 10, approximate: false },
-      4: { kind: 'days', count: 1, approximate: false },
+      4: { kind: 'days', count: 4, approximate: true },
     });
   });
 
-  it('shows the last learning step graduating to one day', () => {
+  it('shows the last learning step graduating to one day for Good and 4 days for Easy', () => {
     const hints = ratingHints({ learningState: 'learning', learningStep: 1 }, settings);
 
     expect(hints[3]).toEqual({ kind: 'days', count: 1, approximate: false });
+    expect(hints[4]).toEqual({ kind: 'days', count: 4, approximate: true });
     expect(hints[1]).toEqual({ kind: 'less_than_minute' });
   });
 
-  it('shows the days of a review card, approximate from three days', () => {
+  it('shows distinct days for the ratings of a review card, approximate from three days', () => {
     const hints = ratingHints(
       {
         learningState: 'review',
@@ -45,26 +49,30 @@ describe('rating hints (#1336)', () => {
     );
 
     // 6 * 2.5 = 15 days: more than the fuzz minimum, so approximate.
+    expect(hints[2]).toEqual({ kind: 'days', count: 7, approximate: true });
     expect(hints[3]).toEqual({ kind: 'days', count: 15, approximate: true });
+    expect(hints[4]).toEqual({ kind: 'days', count: 20, approximate: true });
     expect(hints[1]).toEqual({ kind: 'less_than_minute' });
   });
 
-  it('shows months from thirty days', () => {
+  it('shows exact day counts past thirty days so distinct intervals stay distinct', () => {
     const hints = ratingHints(
       { learningState: 'review', easinessFactor: 2.5, intervalValue: 40, repetitions: 5 },
       settings,
     );
 
-    expect(hints[3]).toEqual({ kind: 'months', count: 3, approximate: true });
+    expect(hints[2]).toEqual({ kind: 'days', count: 48, approximate: true });
+    expect(hints[3]).toEqual({ kind: 'days', count: 100, approximate: true });
+    expect(hints[4]).toEqual({ kind: 'days', count: 130, approximate: true });
   });
 
-  it('does not mark a one or two day interval as approximate', () => {
+  it('does not mark a two day interval as approximate', () => {
     const hints = ratingHints(
       { learningState: 'review', intervalValue: 0, repetitions: 0 },
       settings,
     );
 
-    expect(hints[3]).toEqual({ kind: 'days', count: 1, approximate: false });
+    expect(hints[2]).toEqual({ kind: 'days', count: 2, approximate: false });
   });
 
   it('shows the first step of a relearning card for Again', () => {
@@ -77,6 +85,16 @@ describe('rating hints (#1336)', () => {
   });
 
   it('equals the interval the scheduler computes for every rating', () => {
+    const inputs = {
+      learningState: 'review' as const,
+      currentStep: 0,
+      learningSteps: settings.learningSteps,
+      easinessFactor: 2.2,
+      interval: 10,
+      repetitions: 4,
+      lapseCount: 1,
+      leechThreshold: settings.leechThreshold,
+    };
     const state = {
       learningState: 'review',
       easinessFactor: 2.2,
@@ -86,21 +104,29 @@ describe('rating hints (#1336)', () => {
     };
     const hints = ratingHints(state, settings);
 
-    for (const rating of [3, 4] as const) {
-      const real = flashcardSpacedRepetitionService.calculateNextReview({
-        learningState: 'review',
-        currentStep: 0,
-        learningSteps: settings.learningSteps,
-        rating,
-        easinessFactor: 2.2,
-        interval: 10,
-        repetitions: 4,
-        lapseCount: 1,
-        leechThreshold: settings.leechThreshold,
-      });
+    const again = flashcardSpacedRepetitionService.calculateNextReview({ ...inputs, rating: 1 });
+    expect(hints[1]).toEqual({ kind: 'less_than_minute' });
+    expect(again.intervalUnit).toBe('minutes');
+    expect(again.newInterval).toBeLessThanOrEqual(1);
+
+    for (const rating of [2, 3, 4] as const) {
+      const real = flashcardSpacedRepetitionService.calculateNextReview({ ...inputs, rating });
       const hint = hints[rating];
       expect(hint.kind === 'days' ? hint.count : null).toBe(real.newInterval);
     }
+  });
+
+  it('formats distinct computed intervals as distinct text for all four ratings', () => {
+    const state = {
+      learningState: 'review',
+      easinessFactor: 2.28,
+      intervalValue: 13,
+      repetitions: 4,
+    };
+    const hints = ratingHints(state, settings);
+
+    const texts = ([1, 2, 3, 4] as const).map((rating) => formatRatingHint(hints[rating], t));
+    expect(texts).toEqual(['less_than_minute', '~days:16', '~days:30', '~days:39']);
   });
 
   it('treats a state it does not know as a review card, as the scheduler does', () => {
@@ -124,8 +150,8 @@ describe('rating hints (#1336)', () => {
         approximate: false,
       });
       expect(ratingHints(leechCard(1), settings)[1]).toEqual({
-        kind: 'months',
-        count: 1,
+        kind: 'days',
+        count: 30,
         approximate: false,
       });
     });
@@ -191,10 +217,10 @@ describe('rating hints read a card row that is incomplete or wrong (#1336)', () 
     }
   });
 
-  it('reads a missing repetition count as zero, so a first review lasts a day', () => {
+  it('reads a missing interval as a one-day base, so Good is three days', () => {
     const hints = ratingHints({ learningState: 'review', easinessFactor: 2.5 }, settings);
 
-    expect(hints[3]).toEqual({ kind: 'days', count: 1, approximate: false });
+    expect(hints[3]).toEqual({ kind: 'days', count: 3, approximate: true });
   });
 
   it('reads a missing lapse count as zero and a missing step as the first step', () => {
@@ -222,16 +248,12 @@ describe('rating hints read a card row that is incomplete or wrong (#1336)', () 
     const hints = ratingHints({ ...review, easinessFactor: 1.3, intervalValue: 10 }, settings);
 
     expect(hints[3]).toEqual({ kind: 'days', count: 13, approximate: true });
-    expect(ratingHints({ ...review, repetitions: 0 }, settings)[3]).toEqual({
-      kind: 'days',
-      count: 1,
-      approximate: false,
-    });
+
+    const zero = ratingHints({ ...review, easinessFactor: 0, intervalValue: 10 }, settings);
+    expect(zero[3]).toEqual({ kind: 'days', count: 13, approximate: true });
+    expect(zero[4]).toEqual({ kind: 'days', count: 14, approximate: true });
   });
 });
-
-/** A translator that shows the key and the count it was given. */
-const t = (key: string, values?: { count: number }) => (values ? `${key}:${values.count}` : key);
 
 describe('formatRatingHint (#1336)', () => {
   it('prints the unit and the count', () => {
@@ -242,7 +264,7 @@ describe('formatRatingHint (#1336)', () => {
   });
 
   it('marks an approximate interval with a tilde, and only that', () => {
-    expect(formatRatingHint({ kind: 'months', count: 3, approximate: true }, t)).toBe('~months:3');
+    expect(formatRatingHint({ kind: 'days', count: 365, approximate: true }, t)).toBe('~days:365');
     expect(formatRatingHint({ kind: 'days', count: 15, approximate: true }, t)).toBe('~days:15');
     expect(formatRatingHint({ kind: 'less_than_minute' }, t)).toBe('less_than_minute');
   });
