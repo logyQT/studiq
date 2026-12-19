@@ -2,15 +2,24 @@ import { createListQuerySchema, groupsParamSchema } from '@studiq/server/lib/que
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
 
+export const QUESTION_BANK_NAME_MAX_LENGTH = 128;
+export const QUESTION_BANK_DESCRIPTION_MAX_LENGTH = 255;
+
+const questionBankNameField = z
+  .string({ error: ValidationErrorCode.REQUIRED })
+  .nonempty({ error: ValidationErrorCode.REQUIRED })
+  .min(1, { error: ValidationErrorCode.TOO_SHORT })
+  .max(QUESTION_BANK_NAME_MAX_LENGTH, { error: ValidationErrorCode.TOO_LONG });
+
+const questionBankDescriptionField = z
+  .string()
+  .max(QUESTION_BANK_DESCRIPTION_MAX_LENGTH, { error: ValidationErrorCode.TOO_LONG });
+
 export const CreateQuestionBankSchema = registry.register(
   'CreateQuestionBankRequest',
   z.object({
-    name: z
-      .string({ error: ValidationErrorCode.REQUIRED })
-      .nonempty({ error: ValidationErrorCode.REQUIRED })
-      .min(1, { error: ValidationErrorCode.TOO_SHORT })
-      .max(128, { error: ValidationErrorCode.TOO_LONG }),
-    description: z.string().max(255, { error: ValidationErrorCode.TOO_LONG }).optional(),
+    name: questionBankNameField,
+    description: questionBankDescriptionField.optional(),
     questionIds: z.array(z.uuid()).optional(),
     groupIds: z.array(z.string().uuid()).optional(),
     visibility: z.enum(['personal', 'group']).optional(),
@@ -20,13 +29,8 @@ export const CreateQuestionBankSchema = registry.register(
 export const UpdateQuestionBankSchema = registry.register(
   'UpdateQuestionBankRequest',
   z.object({
-    name: z
-      .string({ error: ValidationErrorCode.REQUIRED })
-      .nonempty({ error: ValidationErrorCode.REQUIRED })
-      .min(1, { error: ValidationErrorCode.TOO_SHORT })
-      .max(128, { error: ValidationErrorCode.TOO_LONG })
-      .optional(),
-    description: z.string().max(255, { error: ValidationErrorCode.TOO_LONG }).optional(),
+    name: questionBankNameField.optional(),
+    description: questionBankDescriptionField.optional(),
     questionIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
     groupIds: z.array(z.string().uuid()).optional(),
     visibility: z.enum(['personal', 'group']).optional(),
@@ -61,12 +65,8 @@ export const BulkCreateQuestionBankSchema = registry.register(
     banks: z
       .array(
         z.object({
-          name: z
-            .string({ error: ValidationErrorCode.REQUIRED })
-            .nonempty({ error: ValidationErrorCode.REQUIRED })
-            .min(1, { error: ValidationErrorCode.TOO_SHORT })
-            .max(128, { error: ValidationErrorCode.TOO_LONG }),
-          description: z.string().max(255, { error: ValidationErrorCode.TOO_LONG }).optional(),
+          name: questionBankNameField,
+          description: questionBankDescriptionField.optional(),
           visibility: z.enum(['personal', 'group']).optional(),
         }),
       )
