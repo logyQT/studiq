@@ -211,6 +211,46 @@ describe('QuestionService', () => {
       expect(mock.from).toHaveBeenCalledWith('questions');
     });
 
+    it('inserts a spelling answer on the protected column with empty content and is_correct', async () => {
+      const mockQuestion = { id: 'q-spell', type: 'spelling', content: 'dom' };
+      mock.from.mockReturnValueOnce(chain([], 0));
+      mock.from.mockReturnValueOnce(chain(mockQuestion));
+      const options = chain(null);
+      mock.from.mockReturnValueOnce(options);
+      mock.from.mockReturnValueOnce(chain(mockQuestion));
+
+      const result = await service.create(
+        {
+          bankId: '00000000-0000-4000-8020-000000000001',
+          type: 'spelling',
+          content: 'dom',
+          answers: [
+            { content: 'house', isCorrect: true, orderIndex: 0 },
+            { content: 'home', isCorrect: true, orderIndex: 1 },
+          ],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(options.insert).toHaveBeenCalledWith([
+        {
+          question_id: 'q-spell',
+          content: '',
+          is_correct: true,
+          order_index: 0,
+          spelling_answer: 'house',
+        },
+        {
+          question_id: 'q-spell',
+          content: '',
+          is_correct: true,
+          order_index: 1,
+          spelling_answer: 'home',
+        },
+      ]);
+    });
+
     it('never asks PostgREST for `*` on questions (#1173)', async () => {
       // `select()` after an insert is `*`, and `*` needs SELECT on the revoked `model_answer`:
       // the write would answer 403 instead of creating the item.
@@ -1241,6 +1281,36 @@ describe('QuestionService', () => {
         },
       });
       expect(exposure.recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('does not return accepted spellings for an mcq reveal', async () => {
+      keyAccess.byId.set('q-1', {
+        explanation: 'Because A',
+        modelAnswer: null,
+        correctOptionIds: ['ans-1'],
+        acceptedAnswers: ['krowa'],
+      });
+      mock.from.mockReturnValueOnce(chain({ ...item, type: 'mcq' }));
+
+      const result = await service.studyReveal('q-1', { includeKey: true }, ctx);
+
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data.acceptedAnswers).toEqual([]);
+    });
+
+    it('does not return accepted spellings for a true_false reveal', async () => {
+      keyAccess.byId.set('q-1', {
+        explanation: 'Because true',
+        modelAnswer: null,
+        correctOptionIds: ['ans-1'],
+        acceptedAnswers: ['Prawda'],
+      });
+      mock.from.mockReturnValueOnce(chain({ ...item, type: 'true_false' }));
+
+      const result = await service.studyReveal('q-1', { includeKey: true }, ctx);
+
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data.acceptedAnswers).toEqual([]);
     });
 
     it('returns accepted spellings and records exposure when includeKey is true', async () => {

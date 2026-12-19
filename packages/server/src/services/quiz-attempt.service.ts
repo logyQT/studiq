@@ -632,8 +632,7 @@ export class QuizAttemptService {
       return failure('BAD_REQUEST');
     }
 
-    const question = attempt.questions.get(data.answer.questionId);
-    if (!question) return failure('BAD_REQUEST');
+    const question = attempt.questions.get(data.answer.questionId)!;
 
     const key = (await readQuestionKeys([data.answer.questionId])).get(data.answer.questionId);
     if (carriesAnswerKey(key)) {

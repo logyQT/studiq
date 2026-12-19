@@ -78,7 +78,7 @@ export async function readQuestionKeys(ids: readonly string[]): Promise<Map<stri
   for (let i = 0; i < unique.length; i += KEY_BATCH_SIZE) {
     const batch = unique.slice(i, i + KEY_BATCH_SIZE);
     const [questions, options] = await Promise.all([
-      supabase.from('questions').select('id, explanation, model_answer').in('id', batch),
+      supabase.from('questions').select('id, type, explanation, model_answer').in('id', batch),
       supabase
         .from('question_options')
         .select('id, content, spelling_answer, question_id, is_correct, order_index')
@@ -88,7 +88,9 @@ export async function readQuestionKeys(ids: readonly string[]): Promise<Map<stri
     if (questions.error) return mapSupabaseError(questions.error);
     if (options.error) return mapSupabaseError(options.error);
 
+    const spellingIds = new Set<string>();
     for (const question of dbRows(questions.data)) {
+      if (question.type === 'spelling') spellingIds.add(question.id);
       keys.set(question.id, {
         explanation: question.explanation,
         modelAnswer: question.model_answer,
@@ -102,6 +104,7 @@ export async function readQuestionKeys(ids: readonly string[]): Promise<Map<stri
       const key = keys.get(option.question_id);
       if (!key) continue;
       key.correctOptionIds.push(option.id);
+      if (!spellingIds.has(option.question_id)) continue;
       const content =
         typeof option.spelling_answer === 'string' && option.spelling_answer.length > 0
           ? option.spelling_answer

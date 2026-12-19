@@ -382,7 +382,8 @@ export class QuestionService {
       explanation: key?.explanation ?? null,
       modelAnswer: key?.modelAnswer ?? null,
       correctOptionIds: input.includeKey === true ? (key?.correctOptionIds ?? []) : [],
-      acceptedAnswers: input.includeKey === true ? acceptedAnswersOf(key) : [],
+      acceptedAnswers:
+        question.type === 'spelling' && input.includeKey === true ? acceptedAnswersOf(key) : [],
     };
 
     // R8: the event stands for a key render, not for opening a sheet. Only what this response

@@ -5,6 +5,7 @@ import {
   carriesAnswerKey,
   readQuestionKeys,
   withAnswerKey,
+  withSpellingOptionContents,
 } from '@studiq/server/lib/question-keys';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
@@ -133,7 +134,7 @@ describe('readQuestionKeys', () => {
   it('collects every accepted spelling from the correct options of a spelling item', async () => {
     const idsSeen: string[][] = [];
     client.from.mockReturnValueOnce(
-      table([{ id: 'q-spell', explanation: null, model_answer: null }], idsSeen),
+      table([{ id: 'q-spell', type: 'spelling', explanation: null, model_answer: null }], idsSeen),
     );
     client.from.mockReturnValueOnce(
       table(
@@ -151,10 +152,31 @@ describe('readQuestionKeys', () => {
     expect(keys.get('q-spell')?.acceptedAnswers).toEqual(['dom', 'house']);
   });
 
+  it('does not fill acceptedAnswers for a non-spelling question', async () => {
+    const idsSeen: string[][] = [];
+    client.from.mockReturnValueOnce(
+      table([{ id: 'q-mcq', type: 'mcq', explanation: null, model_answer: null }], idsSeen),
+    );
+    client.from.mockReturnValueOnce(
+      table(
+        [
+          { id: 'o-1', content: 'krowa', question_id: 'q-mcq', is_correct: true },
+          { id: 'o-2', content: 'koń', question_id: 'q-mcq', is_correct: false },
+        ],
+        idsSeen,
+      ),
+    );
+
+    const keys = await readQuestionKeys(['q-mcq']);
+
+    expect(keys.get('q-mcq')?.correctOptionIds).toEqual(['o-1']);
+    expect(keys.get('q-mcq')?.acceptedAnswers).toEqual([]);
+  });
+
   it('reads the protected spelling_answer column and ignores the empty content', async () => {
     const idsSeen: string[][] = [];
     client.from.mockReturnValueOnce(
-      table([{ id: 'q-spell', explanation: null, model_answer: null }], idsSeen),
+      table([{ id: 'q-spell', type: 'spelling', explanation: null, model_answer: null }], idsSeen),
     );
     client.from.mockReturnValueOnce(
       table(
@@ -288,5 +310,44 @@ describe('withAnswerKey', () => {
       { id: 'o-2', content: 'home', order_index: 1, is_correct: true },
       { id: 'o-1', content: 'house', order_index: 0, is_correct: true },
     ]);
+  });
+});
+
+describe('withSpellingOptionContents', () => {
+  const key = {
+    explanation: null,
+    modelAnswer: null,
+    correctOptionIds: ['o-1', 'o-2'],
+    acceptedAnswers: ['house', 'home'],
+  };
+
+  it('restores accepted spellings in option order for a spelling question', () => {
+    const options = [
+      { id: 'o-2', content: '', order_index: 1 },
+      { id: 'o-1', content: '', order_index: 0 },
+    ];
+
+    expect(withSpellingOptionContents('spelling', options, key)).toEqual([
+      { id: 'o-1', content: 'house', order_index: 0 },
+      { id: 'o-2', content: 'home', order_index: 1 },
+    ]);
+  });
+
+  it('returns the options unchanged when the key has no accepted spellings', () => {
+    const options = [
+      { id: 'o-2', content: '', order_index: 1 },
+      { id: 'o-1', content: '', order_index: 0 },
+    ];
+
+    expect(withSpellingOptionContents('spelling', options, emptyKey)).toEqual(options);
+  });
+
+  it('leaves a non-spelling question unchanged even when the key has accepted spellings', () => {
+    const options = [
+      { id: 'o-1', content: 'A', order_index: 0 },
+      { id: 'o-2', content: 'B', order_index: 1 },
+    ];
+
+    expect(withSpellingOptionContents('mcq', options, key)).toEqual(options);
   });
 });

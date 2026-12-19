@@ -3473,15 +3473,9 @@ export type Database = {
       account_type: 'student' | 'educator' | 'manager';
       assignment_status: 'draft' | 'published' | 'cancelled';
       question_status: 'open' | 'retired' | 'deleted';
-      question_type:
-        | 'mcq'
-        | 'true_false'
-        | 'open'
-        | 'multi_select'
-        | 'matching'
-        | 'ordering'
-        | 'fill_in_blank'
-        | 'spelling';
+      // prettier-ignore
+      question_type: 'spelling' |
+        'mcq' | 'true_false' | 'open' | 'multi_select' | 'matching' | 'ordering' | 'fill_in_blank';
       report_status: 'open' | 'resolved';
       visibility_type: 'personal' | 'group';
     };
