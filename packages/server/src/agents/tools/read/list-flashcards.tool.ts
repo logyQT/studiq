@@ -36,7 +36,7 @@ export const listFlashcardsTool = tool({
   }),
   execute: async ({ query, deckId, topicId, cursor }) => {
     const ctx = currentRequestContext();
-    if (!ctx) return readError('UNAUTHORIZED');
+    if (ctx === null) return readError('UNAUTHORIZED');
     traceRead('list_flashcards', 'tool_call', {
       hasQuery: query !== undefined,
       hasDeckId: deckId !== undefined,
@@ -54,7 +54,7 @@ export const listFlashcardsTool = tool({
       if (!response.success) return readError(response.error);
 
       const rawPage = parseCursorPage(response.data);
-      if (!rawPage) return readError('INTERNAL_SERVER');
+      if (rawPage === null) return readError('INTERNAL_SERVER');
       const page = boundPage(rawPage.items, rawPage.hasMore);
       const [deckNames, topicNames] = await Promise.all([
         resolveNames(flashcardDeckIds(page.items), async (id) => {

@@ -10,6 +10,7 @@ import { listFlashcardsTool } from '@studiq/server/agents/tools/read/list-flashc
 import { listQuestionBanksTool } from '@studiq/server/agents/tools/read/list-question-banks.tool';
 import { listQuestionsTool } from '@studiq/server/agents/tools/read/list-questions.tool';
 import { revealQuestionTool } from '@studiq/server/agents/tools/read/reveal-question.tool';
+import { questionSummary } from '@studiq/server/agents/tools/read/shared';
 import { type ToolExecutionOptions } from 'ai';
 import { conversationStorage } from '@studiq/server/lib/conversation-context';
 import { AppError } from '@studiq/server/lib/errors';
@@ -178,6 +179,13 @@ describe('list_decks', () => {
     expect(mocks.deckList).toHaveBeenCalledWith(
       { q: 'bio', cursor: 'cursor-1', limit: 20 },
       contextA,
+    );
+    expect(mocks.enqueueTrace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'tool_call',
+        label: 'list_decks start',
+        data: { hasQuery: true, hasCursor: true },
+      }),
     );
     expect(result).toEqual({
       type: 'deck_list',
@@ -412,6 +420,13 @@ describe('list_question_banks', () => {
     );
 
     expect(mocks.bankList).toHaveBeenCalledWith({ q: 'bio', cursor: 'cur', limit: 20 }, contextA);
+    expect(mocks.enqueueTrace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'tool_call',
+        label: 'list_question_banks start',
+        data: { hasQuery: true, hasCursor: true },
+      }),
+    );
     expect(result).toEqual({
       type: 'question_bank_list',
       questionBanks: [
@@ -471,6 +486,13 @@ describe('list_questions', () => {
       page: 1,
       limit: 20,
     });
+    expect(mocks.enqueueTrace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'tool_call',
+        label: 'list_questions start',
+        data: { hasQuery: true, hasBankId: true, type: 'mcq', page: 1 },
+      }),
+    );
     expect(mocks.bankGetById).toHaveBeenCalledWith('bank-1', contextA);
     expect(result).toMatchObject({
       type: 'question_list',
@@ -644,6 +666,15 @@ describe('reveal_question', () => {
     );
     expect(result).toEqual({ type: 'error', error: 'INTERNAL_SERVER' });
     expect(JSON.stringify(result)).not.toContain('10.0.0.5');
+  });
+});
+
+describe('questionSummary', () => {
+  it('rejects a non-record row without throwing', () => {
+    const names = new Map<string, string>();
+    expect(questionSummary(null, names)).toBeNull();
+    expect(questionSummary('not a row', names)).toBeNull();
+    expect(questionSummary([], names)).toBeNull();
   });
 });
 

@@ -23,7 +23,7 @@ export const getFlashcardTool = tool({
   }),
   execute: async ({ flashcardId }) => {
     const ctx = currentRequestContext();
-    if (!ctx) return readError('UNAUTHORIZED');
+    if (ctx === null) return readError('UNAUTHORIZED');
     traceRead('get_flashcard', 'tool_call', { flashcardId });
     try {
       const response = await flashcardController.getById(flashcardId, ctx);
@@ -41,7 +41,7 @@ export const getFlashcardTool = tool({
         }),
       ]);
       const flashcard = flashcardSummary(raw, deckNames, topicNames);
-      if (!flashcard) return readError('INTERNAL_SERVER');
+      if (flashcard === null) return readError('INTERNAL_SERVER');
       traceRead('get_flashcard', 'tool_result', { flashcardId });
       return { type: 'flashcard' as const, flashcard };
     } catch (error) {

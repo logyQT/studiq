@@ -34,12 +34,12 @@ export const listQuestionsTool = tool({
   }),
   execute: async ({ query, bankId, type, page: requestedPage }) => {
     const ctx = currentRequestContext();
-    if (!ctx) return readError('UNAUTHORIZED');
+    if (ctx === null) return readError('UNAUTHORIZED');
     const page = requestedPage ?? 1;
     traceRead('list_questions', 'tool_call', {
       hasQuery: query !== undefined,
       hasBankId: bankId !== undefined,
-      type: type ?? null,
+      type: type === undefined ? null : type,
       page,
     });
     try {
@@ -53,7 +53,7 @@ export const listQuestionsTool = tool({
       if (!response.success) return readError(response.error);
 
       const rawPage = parseQuestionPage(response.data);
-      if (!rawPage) return readError('INTERNAL_SERVER');
+      if (rawPage === null) return readError('INTERNAL_SERVER');
       const rawHasMore =
         rawPage.total > rawPage.page * rawPage.limit || rawPage.items.length > READ_PAGE_SIZE;
       const bounded = boundPage(rawPage.items, rawHasMore);

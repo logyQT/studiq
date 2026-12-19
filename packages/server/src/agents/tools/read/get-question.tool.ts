@@ -23,7 +23,7 @@ export const getQuestionTool = tool({
   }),
   execute: async ({ questionId }) => {
     const ctx = currentRequestContext();
-    if (!ctx) return readError('UNAUTHORIZED');
+    if (ctx === null) return readError('UNAUTHORIZED');
     traceRead('get_question', 'tool_call', { questionId });
     try {
       const response = await questionController.getById(questionId, ctx);
@@ -35,7 +35,7 @@ export const getQuestionTool = tool({
         return bank.success ? controllerName(bank.data) : null;
       });
       const question = questionSummary(raw, bankNames);
-      if (!question) return readError('INTERNAL_SERVER');
+      if (question === null) return readError('INTERNAL_SERVER');
       traceRead('get_question', 'tool_result', { questionId });
       return { type: 'question' as const, question };
     } catch (error) {

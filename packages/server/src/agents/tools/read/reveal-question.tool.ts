@@ -16,7 +16,7 @@ export const revealQuestionTool = tool({
   }),
   execute: async ({ questionId, includeCorrectOptions }) => {
     const ctx = currentRequestContext();
-    if (!ctx) return readError('UNAUTHORIZED');
+    if (ctx === null) return readError('UNAUTHORIZED');
     traceRead('reveal_question', 'tool_call', {
       questionId,
       includeCorrectOptions: includeCorrectOptions === true,
@@ -32,7 +32,7 @@ export const revealQuestionTool = tool({
       const data = response.data;
       if (!isRecord(data)) return readError('INTERNAL_SERVER');
       const questionType = readString(data, 'type');
-      if (!questionType) return readError('INTERNAL_SERVER');
+      if (questionType === undefined) return readError('INTERNAL_SERVER');
       const correctOptionIds = Array.isArray(data.correctOptionIds)
         ? data.correctOptionIds.filter((id): id is string => typeof id === 'string')
         : [];

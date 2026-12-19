@@ -222,13 +222,13 @@ export async function runCursorList<T, R>(args: {
   build: (list: CursorList<T>) => R;
 }): Promise<R | ReadToolError> {
   const ctx = currentRequestContext();
-  if (!ctx) return readError('UNAUTHORIZED');
+  if (ctx === null) return readError('UNAUTHORIZED');
   traceRead(args.toolName, 'tool_call', args.callData);
   try {
     const response = await args.load(ctx);
     if (!response.success) return readError(response.error);
     const list = cursorList(response.data, args.map);
-    if (!list) return readError('INTERNAL_SERVER');
+    if (list === null) return readError('INTERNAL_SERVER');
     traceRead(args.toolName, 'tool_result', {
       returned: list.items.length,
       hasMore: list.hasMore,
