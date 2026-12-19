@@ -1070,8 +1070,8 @@ export default function SessionClient(props: SessionClientProps) {
     <>
       <div className="mx-auto flex max-w-2xl min-h-full flex-col">
         <div className="flex flex-1 flex-col gap-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               {cardState.labelKey !== 'card_state_review' && cardState.labelKey !== '' && (
                 <Badge
                   variant={cardState.isLeech ? 'destructive' : 'secondary'}
@@ -1085,7 +1085,7 @@ export default function SessionClient(props: SessionClientProps) {
                 {t('correct_badge', { correct: correctCount, total: totalAnswered })}
               </Badge>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
               {isLimited && (
                 <Badge>
                   {t('remembered_badge', { correct: correctCount, target: targetCount })}
