@@ -88,11 +88,21 @@ describe('spellingEnterAction', () => {
 
     expect(spellingEnterAction({ ...base, answer: '   ' })).toBeNull();
     expect(spellingEnterAction({ ...base, answer: 'house', actionDisabled: true })).toBeNull();
+    expect(spellingEnterAction({ ...base, answer: 'house', onNext: undefined })).toBeNull();
     expect(
       spellingEnterAction({
         ...base,
         answer: 'house',
-        onNext: undefined,
+        checkAction: true,
+        onCheck: undefined,
+      }),
+    ).toBeNull();
+    expect(
+      spellingEnterAction({
+        ...base,
+        answer: 'house',
+        isLastQuestion: true,
+        onSubmit: undefined,
       }),
     ).toBeNull();
   });

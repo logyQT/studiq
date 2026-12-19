@@ -46,6 +46,7 @@ export function spellingEnterAction({
   onSubmit,
 }: SpellingEnterContext): (() => void) | null {
   if (actionDisabled || !answer.trim()) return null;
-  if (checkAction) return onCheck ?? null;
-  return isLastQuestion ? (onSubmit ?? null) : (onNext ?? null);
+  if (checkAction) return onCheck === undefined ? null : onCheck;
+  const action = isLastQuestion ? onSubmit : onNext;
+  return action === undefined ? null : action;
 }
