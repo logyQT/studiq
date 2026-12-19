@@ -339,6 +339,7 @@ describe('FlashcardPracticeService', () => {
    */
   function setupBatchFlow(options: {
     existingStates?: Record<string, unknown>[];
+    eligibleIds?: string[];
     loadCounts?: unknown[] | ((bases: string[]) => unknown[]);
     saveResult?: unknown;
     saveError?: unknown;
@@ -346,6 +347,24 @@ describe('FlashcardPracticeService', () => {
     stateError?: unknown;
   }) {
     const existingStates = options.existingStates ?? [];
+    const cardReads = {
+      select: vi.fn<() => unknown>(),
+      eq: vi.fn<() => unknown>(),
+      is: vi.fn<() => unknown>(),
+      or: vi.fn<() => unknown>(),
+      in: vi.fn((_column: string, ids: string[]) =>
+        Promise.resolve({
+          data: ids
+            .filter((id) => !options.eligibleIds || options.eligibleIds.includes(id))
+            .map((id) => ({ id })),
+          error: null,
+        }),
+      ),
+    };
+    cardReads.select.mockReturnValue(cardReads);
+    cardReads.eq.mockReturnValue(cardReads);
+    cardReads.is.mockReturnValue(cardReads);
+    cardReads.or.mockReturnValue(cardReads);
     const reviewStateChain = {
       select: vi.fn(() => reviewStateChain),
       eq: vi.fn(() => reviewStateChain),
@@ -372,6 +391,7 @@ describe('FlashcardPracticeService', () => {
     };
 
     mock.from.mockImplementation((table: string) => {
+      if (table === 'flashcards') return cardReads;
       if (table === 'flashcard_review_state') return reviewStateChain;
       if (table === 'user_study_settings') {
         if (options.settingsFailure) return failedSettings;
@@ -904,7 +924,7 @@ describe('FlashcardPracticeService', () => {
         is_new: true,
       });
       // No per-item practice/state/suspension write from JS.
-      expect(mock.from).toHaveBeenCalledTimes(2);
+      expect(mock.from).toHaveBeenCalledTimes(3);
       expect(mock.from).not.toHaveBeenCalledWith('flashcard_practice');
       expect(mock.from).not.toHaveBeenCalledWith('suspended_cards');
     });

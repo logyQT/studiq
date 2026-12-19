@@ -8,7 +8,7 @@ import {
   type QueryFilter,
 } from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
-import { pickDefined } from '@studiq/server/lib/query-list';
+import { applyAccessFilter, pickDefined } from '@studiq/server/lib/query-list';
 import { idChunks } from '@studiq/server/lib/id-chunks';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
@@ -503,8 +503,19 @@ export class FlashcardPracticeService {
     if (!settingsResult.success) return settingsResult;
     const settings = settingsResult.data;
 
-    // One read for the existing review states of every unique item id (≤100 ids).
+    // One bounded read for the readable item ids, so a dropped card's plan does
+    // not move a later item's load-balanced date (the save RPC drops the same set).
     const uniqueIds = [...new Set(data.items.map((item) => item.flashcardId))];
+    const visibleFilter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
+    if (isImpossibleFilter(visibleFilter)) return success({ success: true, results: [] });
+    const { data: cardRows, error: cardError } = await applyAccessFilter(
+      supabase.from('flashcards').select('id').in('id', uniqueIds),
+      visibleFilter,
+    );
+    if (cardError) return toDbFailure(cardError);
+    const eligibleIds = new Set(dbRows(cardRows).map((row) => row.id));
+
+    // One read for the existing review states of every unique item id (≤100 ids).
     const { data: stateRows, error: stateError } = await supabase
       .from('flashcard_review_state')
       .select('*')
@@ -523,6 +534,7 @@ export class FlashcardPracticeService {
     const plans: Array<{ item: BatchPracticeInput['items'][number]; plan: ReviewStatePlan }> = [];
     const workingStates = new Map(existingById);
     for (const item of data.items) {
+      if (!eligibleIds.has(item.flashcardId)) continue;
       const found = workingStates.get(item.flashcardId);
       const existing = found ? found : null;
       const confidenceLevel = item.confidenceLevel;

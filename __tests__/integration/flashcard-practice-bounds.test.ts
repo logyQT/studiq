@@ -1139,6 +1139,31 @@ async function insertReviewStates(rows: ReturnType<typeof stateRow>[]): Promise<
   }
 }
 
+async function postLogConfidence4(flashcardId: string) {
+  const { request, params } = createNextRequestWithParams(
+    `http://localhost/api/v1/flashcards/${flashcardId}/practice`,
+    { id: flashcardId },
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wasCorrect: true, confidenceLevel: 4 }),
+    },
+  );
+  return logPractice(request, { params });
+}
+
+async function nextReviewAtFor(userId: string, cardId: string): Promise<string> {
+  const { data, error } = await createSeedDb()
+    .from('flashcard_review_state')
+    .select('next_review_at')
+    .eq('user_id', userId)
+    .eq('flashcard_id', cardId)
+    .maybeSingle();
+  if (error) throw new Error(`read dropped parity state failed: ${error.message}`);
+  if (!data) throw new Error(`missing review state for ${cardId}`);
+  return data.next_review_at;
+}
+
 describe('Flashcard practice batch bounds (#1865 slice 3)', () => {
   let baseUser!: TestUserFixture;
   let foreignUser!: TestUserFixture;
@@ -1555,6 +1580,44 @@ describe('Flashcard practice batch bounds (#1865 slice 3)', () => {
     const batchOffsets = await offsets(batchUser.id, batchPairIds);
     expect(new Set(logOffsets).size).toBe(4);
     expect(batchOffsets).toEqual(logOffsets);
+  });
+
+  it('keeps dropped cards out of load-balance dates for later in-scope cards', async () => {
+    const logUser = await createTestUser({ role: 'student' });
+    const batchUser = await createTestUser({ role: 'student' });
+    userIds.push(logUser.id, batchUser.id);
+
+    const logDeckId = await ensureDeck(logUser, 'drop-parity-log');
+    const batchDeckId = await ensureDeck(batchUser, 'drop-parity-batch');
+    const foreignDeckId = await ensureDeck(foreignUser, 'drop-parity-foreign');
+    const logCardId = prefixedUuid('b5000000-0000-4000-8000-', 1);
+    const batchCardId = prefixedUuid('b5000000-0000-4000-8000-', 2);
+    const missingId = prefixedUuid('b5000000-0000-4000-8000-', 3);
+    const foreignCardId = prefixedUuid('b5000000-0000-4000-8000-', 4);
+    await seedCards(logUser, logDeckId, [logCardId], 'drop-parity-log');
+    await seedCards(batchUser, batchDeckId, [batchCardId], 'drop-parity-batch');
+    await seedCards(foreignUser, foreignDeckId, [foreignCardId], 'drop-parity-foreign');
+
+    await mockSignedInUser(logUser);
+    expect((await postLogConfidence4(missingId)).status).toBe(404);
+    expect((await postLogConfidence4(foreignCardId)).status).toBe(404);
+    expect((await postLogConfidence4(logCardId)).status).toBe(201);
+
+    await mockSignedInUser(batchUser);
+    const batchResult = await postBatch({
+      mode: 'review',
+      items: [missingId, foreignCardId, batchCardId].map((flashcardId) => ({
+        flashcardId,
+        wasCorrect: true,
+        confidenceLevel: 4,
+      })),
+    });
+    expect(batchResult.status, batchResult.text).toBe(200);
+    expect(batchResult.body?.data?.results.map((row) => row.flashcardId)).toEqual([batchCardId]);
+
+    expect(await nextReviewAtFor(batchUser.id, batchCardId)).toBe(
+      await nextReviewAtFor(logUser.id, logCardId),
+    );
   });
 
   it('aggregates get_review_load_counts with JS Math.round offsets, clamped fuzz and actor isolation', async () => {
