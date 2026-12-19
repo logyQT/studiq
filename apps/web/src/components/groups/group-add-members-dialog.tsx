@@ -9,17 +9,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Drawer,
-  DrawerContent,
-  DrawerDescription,
-  DrawerHeader,
-  DrawerTitle,
   Input,
   Label,
 } from '@studiq/ui';
 import type { useTranslations } from 'next-intl';
 import type { RefObject } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { BottomDrawer } from '@/components/shared/bottom-drawer';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { personLabel, returnFocusToPicker } from '@/lib/group-detail';
 import type { AddableOrgMember } from '@/lib/group-role';
@@ -221,28 +217,24 @@ export function GroupAddMembersDialog({
   // and the focus scope would have nothing to trap. Focus the search field: it
   // is the first control, after the drag handle.
   return (
-    <Drawer open={open} onOpenChange={onOpenChange} direction="bottom">
-      <DrawerContent
-        className="flex flex-col overflow-clip"
-        style={{ height: '95dvh', maxHeight: '95dvh' }}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          searchRef.current?.focus();
-        }}
-        onCloseAutoFocus={(event) =>
-          returnFocusToPicker(
-            event,
-            returnFocusRef?.current ?? null,
-            fallbackFocusRef?.current ?? null,
-          )
-        }
-      >
-        <DrawerHeader>
-          <DrawerTitle>{t('add_members_title')}</DrawerTitle>
-          <DrawerDescription>{t('add_members_desc')}</DrawerDescription>
-        </DrawerHeader>
-        <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pb-4">{content('drawer')}</div>
-      </DrawerContent>
-    </Drawer>
+    <BottomDrawer
+      open={open}
+      onOpenChange={onOpenChange}
+      title={t('add_members_title')}
+      description={t('add_members_desc')}
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        searchRef.current?.focus();
+      }}
+      onCloseAutoFocus={(event) =>
+        returnFocusToPicker(
+          event,
+          returnFocusRef?.current ?? null,
+          fallbackFocusRef?.current ?? null,
+        )
+      }
+    >
+      <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pb-4">{content('drawer')}</div>
+    </BottomDrawer>
   );
 }

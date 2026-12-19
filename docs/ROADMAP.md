@@ -88,12 +88,12 @@ Implemented with a `visibility` column (`personal | group`) plus junction tables
 
 ### Subphase 3B: Question Bank Polish 🏗️
 
-| Item                            | Status | Notes                                                                                                                                                                                                                           |
-| ------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bulk actions                    | ✅     | `/api/v1/questions/banks/batch/[action]`                                                                                                                                                                                        |
-| Tags                            | ✅     | Topics play this role (`question_topic_assignments`); no separate tag table by decision                                                                                                                                         |
-| Server-side pagination + search | ✅     | [#651](https://github.com/logyQT/studiq/issues/651)                                                                                                                                                                             |
-| CSV / JSON import and export    | 🏗️     | [#652](https://github.com/logyQT/studiq/issues/652): export and import ship on the bank screen. Missing: a single-transaction import; today separate writes are undone by a delete that can fail and keeps newly created topics |
+| Item                            | Status | Notes                                                                                                                                                                                       |
+| ------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bulk actions                    | ✅     | `/api/v1/questions/banks/batch/[action]`                                                                                                                                                    |
+| Tags                            | ✅     | Topics play this role (`question_topic_assignments`); no separate tag table by decision                                                                                                     |
+| Server-side pagination + search | ✅     | [#651](https://github.com/logyQT/studiq/issues/651)                                                                                                                                         |
+| CSV / JSON import and export    | 🏗️     | [#652](https://github.com/logyQT/studiq/issues/652): export and import ship on the bank screen; the import lands in one transaction ([#1836](https://github.com/logyQT/studiq/issues/1836)) |
 
 ### Subphase 3C: Teacher Dashboard 🏗️
 

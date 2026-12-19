@@ -1,17 +1,9 @@
 'use client';
 
-import {
-  Card,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  Input,
-  Textarea,
-} from '@studiq/ui';
+import { Card, Input, Textarea } from '@studiq/ui';
 import { useId, useState } from 'react';
 import { sharingFieldsCopy } from '@/components/flashcards/shared/sharing-fields';
+import { ContentFormDialogShell } from '@/components/shared/content-form-dialog-shell';
 import { ContentShareSection } from '@/components/shared/content-share-section';
 import type { ContentFormDialogProps } from '@/components/shared/content-form-dialog-props';
 import { ContentFormFooter } from '@/components/shared/content-form-footer';
@@ -66,7 +58,7 @@ function FormBody({
 
   return (
     <>
-      <div className="py-4">
+      <div className="py-4 group-data-[vaul-drawer-direction=bottom]/drawer-content:-mx-1 group-data-[vaul-drawer-direction=bottom]/drawer-content:min-h-0 group-data-[vaul-drawer-direction=bottom]/drawer-content:flex-1 group-data-[vaul-drawer-direction=bottom]/drawer-content:overflow-y-auto group-data-[vaul-drawer-direction=bottom]/drawer-content:px-1">
         <Card className="p-5 pb-3">
           <div className="flex items-start gap-3">
             <div className="h-10 w-10 rounded-xl bg-muted/40 border border-border/50 shadow-sm flex items-center justify-center shrink-0">
@@ -170,34 +162,33 @@ export function DeckFormDialog({
   const gradient = DIALOG_GRADIENT_HEX;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        <FormBody
-          key={bodyKey}
-          gradient={gradient}
-          initialValues={initialValues}
-          nameLabel={nameLabel}
-          namePlaceholder={namePlaceholder}
-          descriptionLabel={descriptionLabel}
-          descriptionPlaceholder={descriptionPlaceholder}
-          cancelLabel={cancelLabel}
-          submitLabel={submitLabel}
-          onSubmit={onSubmit}
-          onCancel={() => onOpenChange(false)}
-          groups={groups}
-          visibilityLabel={visibilityLabel}
-          visibilityPersonalLabel={visibilityPersonalLabel}
-          visibilityGroupLabel={visibilityGroupLabel}
-          groupsPlaceholder={groupsPlaceholder}
-          groupsEmptyText={groupsEmptyText}
-          groupsRequiredText={groupsRequiredText}
-          error={error}
-        />
-      </DialogContent>
-    </Dialog>
+    <ContentFormDialogShell
+      open={open}
+      onOpenChange={onOpenChange}
+      title={title}
+      description={description}
+    >
+      <FormBody
+        key={bodyKey}
+        gradient={gradient}
+        initialValues={initialValues}
+        nameLabel={nameLabel}
+        namePlaceholder={namePlaceholder}
+        descriptionLabel={descriptionLabel}
+        descriptionPlaceholder={descriptionPlaceholder}
+        cancelLabel={cancelLabel}
+        submitLabel={submitLabel}
+        onSubmit={onSubmit}
+        onCancel={() => onOpenChange(false)}
+        groups={groups}
+        visibilityLabel={visibilityLabel}
+        visibilityPersonalLabel={visibilityPersonalLabel}
+        visibilityGroupLabel={visibilityGroupLabel}
+        groupsPlaceholder={groupsPlaceholder}
+        groupsEmptyText={groupsEmptyText}
+        groupsRequiredText={groupsRequiredText}
+        error={error}
+      />
+    </ContentFormDialogShell>
   );
 }
