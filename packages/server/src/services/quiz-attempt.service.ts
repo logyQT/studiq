@@ -742,7 +742,7 @@ export class QuizAttemptService {
   private async recordCheckedAnswer(
     attemptId: string,
     answer: QuizAnswerEntry,
-  ): Promise<ServiceResult<true>> {
+  ): Promise<ServiceResult<string>> {
     const service = createServiceClient();
     const selectedOptionId = answer.selectedAnswerId;
     const textAnswer = answer.textAnswer?.trim();
@@ -759,7 +759,7 @@ export class QuizAttemptService {
       )
       .select('question_id');
     if (error) return toDbFailure(error);
-    if (dbRows(data).length > 0) return success(true);
+    if (dbRows(data).length > 0) return success(answer.questionId);
 
     const { data: existing, error: readError } = await service
       .from('quiz_attempt_checked_answers')
@@ -769,7 +769,7 @@ export class QuizAttemptService {
       .maybeSingle();
     if (readError) return toDbFailure(readError);
     if (!existing) return failure('INTERNAL_SERVER');
-    return sameCheckedAnswer(existing, answer) ? success(true) : failure('CONFLICT');
+    return sameCheckedAnswer(existing, answer) ? success(answer.questionId) : failure('CONFLICT');
   }
 
   async checkAnswer(
