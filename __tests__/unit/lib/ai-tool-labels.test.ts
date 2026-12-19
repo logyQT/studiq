@@ -141,4 +141,20 @@ describe('AI chat tool labels', () => {
       ),
     ).toBe('Update flashcard card-1');
   });
+
+  it('uses the named update_deck result label and the move target deck', () => {
+    expect(toolResultLabel('update_deck', { deck: { name: 'Biology' } }, enTranslator)).toBe(
+      '📚 Updated deck: Biology',
+    );
+    expect(toolResultLabel('update_deck', { deck: null }, enTranslator)).toBe(
+      '📚 Updated the deck',
+    );
+    expect(
+      toolApprovalSummary(
+        'move_flashcards',
+        { flashcardIds: ['card-1', 'card-2'], targetDeckId: 'deck-2' },
+        enTranslator,
+      ),
+    ).toBe('Move 2 cards to deck deck-2');
+  });
 });
