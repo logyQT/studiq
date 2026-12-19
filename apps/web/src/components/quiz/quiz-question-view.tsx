@@ -14,8 +14,9 @@ import {
   RadioGroupItem,
   Textarea,
 } from '@studiq/ui';
-import type { ReactNode, Ref } from 'react';
+import type { KeyboardEvent, ReactNode, Ref } from 'react';
 import { PrevNext } from '@/components/shared/prev-next';
+import { isSpellingEnter, spellingEnterAction } from '@/lib/quiz-keyboard';
 
 /** One selectable answer; `id` is the value the attempt persists as the answer. */
 export interface QuizQuestionOption {
@@ -138,6 +139,22 @@ export function QuizQuestionView({
       : undefined;
   const actionDisabled = submitting || checking || (checkAction && checkDisabled);
   const hasMap = map !== undefined && map !== null;
+
+  function handleSpellingKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (!isSpellingEnter(event)) return;
+    const action = spellingEnterAction({
+      answer: question.textAnswer,
+      checkAction,
+      isLastQuestion,
+      actionDisabled,
+      onCheck,
+      onNext,
+      onSubmit,
+    });
+    if (!action) return;
+    event.preventDefault();
+    action();
+  }
 
   return (
     /*
@@ -266,6 +283,7 @@ export function QuizQuestionView({
                   <Input
                     value={question.textAnswer}
                     onChange={(event) => onTextChange?.(event.target.value)}
+                    onKeyDown={handleSpellingKeyDown}
                     placeholder={labels.answerPlaceholder}
                     disabled={checked}
                     autoComplete="off"
