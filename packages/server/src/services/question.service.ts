@@ -839,10 +839,10 @@ export class QuestionService {
 
     const key = (await readQuestionKeys([id])).get(id);
     const correct = new Set(key ? key.correctOptionIds : []);
-    const storedOptions = dbRows(data.question_answers).map((option, index) => ({
+    const storedOptions = dbRows(data.question_answers).map((option) => ({
       ...option,
       content: option.content,
-      order_index: typeof option.order_index === 'number' ? option.order_index : index,
+      order_index: option.order_index,
       isCorrect: correct.has(option.id),
     }));
     const resolvedOptions = withSpellingOptionContents(data.type, storedOptions, key);
