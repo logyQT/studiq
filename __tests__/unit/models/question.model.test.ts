@@ -212,6 +212,11 @@ describe('UpdateQuestionSchema', () => {
       expect(result.error.issues[0]?.message).toBe(ValidationErrorCode.INVALID_INPUT);
     }
   });
+
+  it('accepts a partial update that sets only the type', () => {
+    expect(UpdateQuestionSchema.safeParse({ type: 'mcq' }).success).toBe(true);
+    expect(UpdateQuestionSchema.safeParse({ type: 'spelling' }).success).toBe(true);
+  });
 });
 
 function mcq(explanation?: string) {

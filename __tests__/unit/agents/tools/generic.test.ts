@@ -602,11 +602,20 @@ describe('generateQuestionsTool', () => {
     modelAnswer:
       'It fixes carbon dioxide into a three-carbon sugar, which the plant turns into glucose.',
   };
+  const spelling = {
+    type: 'spelling' as const,
+    content: 'Write the English word for "dom".',
+    answers: [
+      { content: 'house', isCorrect: true },
+      { content: 'home', isCorrect: true },
+    ],
+    explanation: 'Both words name a home; keep the silent letters in each spelling.',
+  };
 
   it('returns the valid questions of every type, in order', async () => {
     const result = expectQuestions(
       await generateQuestionsTool.execute(
-        { task: 'photosynthesis quiz', questions: [mcq, trueFalse, open] },
+        { task: 'photosynthesis quiz', questions: [mcq, trueFalse, open, spelling] },
         mockCtx(),
       ),
     );
@@ -614,9 +623,35 @@ describe('generateQuestionsTool', () => {
       'mcq',
       'true_false',
       'open',
+      'spelling',
     ]);
     expect(result.dropped).toBe(0);
     expect(result.issues).toEqual([]);
+  });
+
+  it('drops a spelling question whose accepted answer is marked incorrect', async () => {
+    const result = expectQuestions(
+      await generateQuestionsTool.execute(
+        {
+          task: 'quiz',
+          questions: [
+            {
+              ...spelling,
+              answers: [
+                { content: 'house', isCorrect: true },
+                { content: 'home', isCorrect: false },
+              ],
+            },
+            open,
+          ],
+        },
+        mockCtx(),
+      ),
+    );
+    expect(result.questions).toHaveLength(1);
+    expect(result.issues).toEqual([
+      { question: 1, field: 'answers', code: ValidationErrorCode.INVALID_INPUT },
+    ]);
   });
 
   it('drops a question that breaks the explanation rule and names the problem', async () => {

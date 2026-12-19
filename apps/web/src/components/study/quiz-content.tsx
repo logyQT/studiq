@@ -28,10 +28,12 @@ import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { QUESTION_TYPES } from '@studiq/server/lib/question-types';
 import { useApiQuery } from '@/hooks/use-api';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useOrgs } from '@/hooks/use-orgs';
 import { apiPost } from '@/lib/api';
+import { QUESTION_TYPE_LABEL_KEYS } from '@/lib/question-type-labels';
 import { quizAttemptKeys, topicKeys } from '@/lib/query-keys';
 
 interface QuizAttempt {
@@ -57,12 +59,10 @@ interface QuizAttempt {
 
 type CompletedQuizAttempt = QuizAttempt & { completed_at: string };
 
-const QUESTION_TYPE_OPTIONS = [
-  { value: 'mcq', labelKey: 'type_mcq' },
-  { value: 'true_false', labelKey: 'type_true_false' },
-  { value: 'open', labelKey: 'type_open' },
-  { value: 'spelling', labelKey: 'type_spelling' },
-] as const;
+const QUESTION_TYPE_OPTIONS = QUESTION_TYPES.map((value) => ({
+  value,
+  labelKey: QUESTION_TYPE_LABEL_KEYS[value],
+}));
 
 /** Radix `Select` cannot use an empty string, so „Wszystkie przedmioty” needs a sentinel. */
 const ALL_TOPICS = '__all__';

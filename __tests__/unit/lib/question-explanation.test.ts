@@ -2,6 +2,7 @@ import {
   EXPLANATION_MIN_LENGTH,
   normalizeOptionText,
   questionTextIssues,
+  questionTransferAnswerIssues,
 } from '@studiq/server/lib/question-explanation';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { describe, expect, it } from 'vitest';
@@ -232,6 +233,20 @@ describe('questionTextIssues: keeping false positives out (R17)', () => {
         options: [option],
       }),
     ).toEqual([]);
+  });
+});
+
+describe('unknown question types', () => {
+  it('leaves text and transfer answer validation to the enum schema', () => {
+    expect(
+      questionTextIssues({
+        type: 'matching',
+        explanation: null,
+        modelAnswer: null,
+        options: [],
+      }),
+    ).toEqual([]);
+    expect(questionTransferAnswerIssues('matching', [])).toEqual([]);
   });
 });
 
