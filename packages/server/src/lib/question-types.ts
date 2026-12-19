@@ -81,16 +81,17 @@ export const QUESTION_TYPE_CONTRACTS: Record<QuestionType, QuestionTypeContract>
   },
 };
 
-export function questionTypeContract(type: string): QuestionTypeContract | null {
-  return isQuestionType(type) ? QUESTION_TYPE_CONTRACTS[type] : null;
+export function isQuestionType(value: string): value is QuestionType {
+  return Object.hasOwn(QUESTION_TYPE_CONTRACTS, value);
 }
 
 function contractFor(type: string): QuestionTypeContract | undefined {
-  return questionTypeContract(type) ?? undefined;
+  return isQuestionType(type) ? QUESTION_TYPE_CONTRACTS[type] : undefined;
 }
 
-export function isQuestionType(value: string): value is QuestionType {
-  return Object.hasOwn(QUESTION_TYPE_CONTRACTS, value);
+export function questionTypeContract(type: string): QuestionTypeContract | null {
+  const contract = contractFor(type);
+  return contract === undefined ? null : contract;
 }
 
 function joinWithAnd(parts: readonly string[]): string {
