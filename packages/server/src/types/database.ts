@@ -2079,6 +2079,46 @@ export type Database = {
           },
         ];
       };
+      quiz_attempt_checked_answers: {
+        Row: {
+          attempt_id: string;
+          checked_at: string;
+          question_id: string;
+          selected_option_id: string | null;
+          text_answer: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          attempt_id: string;
+          checked_at?: string;
+          question_id: string;
+          selected_option_id?: string | null;
+          text_answer?: string | null;
+        };
+        Update: {
+          attempt_id?: string;
+          checked_at?: string;
+          question_id?: string;
+          selected_option_id?: string | null;
+          text_answer?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'quiz_attempt_checked_answers_attempt_id_fkey';
+            columns: ['attempt_id'];
+            isOneToOne: false;
+            referencedRelation: 'quiz_attempts';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'quiz_attempt_checked_answers_question_id_fkey';
+            columns: ['question_id'];
+            isOneToOne: false;
+            referencedRelation: 'questions';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       quiz_attempt_questions: {
         Row: {
           attempt_id: string;

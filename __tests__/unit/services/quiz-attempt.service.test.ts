@@ -368,6 +368,9 @@ const attemptQuestionsQb = (...questions: AttemptQuestionFixture[]) =>
     })),
   );
 
+/** The service-role insert that stores one checked answer before its verdict is returned. */
+const checkedStored = (questionId: string) => qb([{ question_id: questionId }]);
+
 /** Frozen snapshot rows as `readAssignmentSnapshots` reads them (#1171). */
 const setAssignmentSnapshot = (...questions: AttemptQuestionFixture[]) => {
   assignmentSnapshots.rows = questions.map(({ id, type = 'mcq', options = [] }) => [
@@ -637,6 +640,7 @@ describe('QuizAttemptService', () => {
         }),
       );
       mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-spell', type: 'spelling' }));
+      mock.from.mockReturnValueOnce(checkedStored('q-spell'));
 
       const result = await service.checkAnswer(
         {
@@ -754,6 +758,7 @@ describe('QuizAttemptService', () => {
         }),
       );
       mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-spell', type: 'spelling' }));
+      mock.from.mockReturnValueOnce(checkedStored('q-spell'));
 
       const result = await service.checkAnswer(
         {
@@ -782,6 +787,7 @@ describe('QuizAttemptService', () => {
         }),
       );
       mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-mcq', options: ['ans-1'] }));
+      mock.from.mockReturnValueOnce(checkedStored('q-mcq'));
       vi.mocked(readQuestionKeys).mockResolvedValueOnce(
         new Map([
           [
@@ -819,6 +825,7 @@ describe('QuizAttemptService', () => {
         }),
       );
       mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-spell', type: 'spelling' }));
+      mock.from.mockReturnValueOnce(checkedStored('q-spell'));
 
       const result = await service.checkAnswer(
         {
@@ -842,6 +849,7 @@ describe('QuizAttemptService', () => {
         }),
       );
       mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-mcq', options: ['ans-1'] }));
+      mock.from.mockReturnValueOnce(checkedStored('q-mcq'));
 
       const result = await service.checkAnswer(
         {
@@ -865,6 +873,7 @@ describe('QuizAttemptService', () => {
         }),
       );
       mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-open', type: 'open' }));
+      mock.from.mockReturnValueOnce(checkedStored('q-open'));
       vi.mocked(readQuestionKeys).mockResolvedValueOnce(
         new Map([
           [
@@ -905,6 +914,7 @@ describe('QuizAttemptService', () => {
         }),
       );
       mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-spell', type: 'spelling' }));
+      mock.from.mockReturnValueOnce(checkedStored('q-spell'));
 
       const result = await service.checkAnswer(
         {
@@ -930,6 +940,7 @@ describe('QuizAttemptService', () => {
         }),
       );
       mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-open', type: 'open' }));
+      mock.from.mockReturnValueOnce(checkedStored('q-open'));
 
       const result = await service.checkAnswer(
         {
@@ -941,6 +952,93 @@ describe('QuizAttemptService', () => {
       const data = expectSuccess(result);
 
       expect(data.correctOptionIds).toEqual([]);
+    });
+
+    it('stores the checked answer before releasing the key', async () => {
+      questionAcceptedAnswers.set('q-spell', ['dom']);
+      const stored = qb([{ question_id: 'q-spell' }]);
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          assignment_id: null,
+          config: { feedbackMode: 'immediate' },
+          completed_at: null,
+        }),
+      );
+      mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-spell', type: 'spelling' }));
+      mock.from.mockReturnValueOnce(stored);
+
+      const result = await service.checkAnswer(
+        {
+          attemptId: 'a-1',
+          answer: { questionId: 'q-spell', textAnswer: ' dom ' },
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(mock.from).toHaveBeenCalledWith('quiz_attempt_checked_answers');
+      expect(stored.upsert).toHaveBeenCalledWith(
+        {
+          attempt_id: 'a-1',
+          question_id: 'q-spell',
+          selected_option_id: null,
+          text_answer: 'dom',
+        },
+        { onConflict: 'attempt_id,question_id', ignoreDuplicates: true },
+      );
+    });
+
+    it('refuses a second check with a different answer and releases no new key', async () => {
+      questionAcceptedAnswers.set('q-spell', ['dom']);
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          assignment_id: null,
+          config: { feedbackMode: 'immediate' },
+          completed_at: null,
+        }),
+      );
+      mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-spell', type: 'spelling' }));
+      mock.from.mockReturnValueOnce(qb([]));
+      mock.from.mockReturnValueOnce(qb({ selected_option_id: null, text_answer: 'dom' }));
+
+      const result = await service.checkAnswer(
+        {
+          attemptId: 'a-1',
+          answer: { questionId: 'q-spell', textAnswer: 'house' },
+        },
+        ctx,
+      );
+
+      expect(result).toEqual({ success: false, error: 'CONFLICT' });
+      expect(vi.mocked(readQuestionKeys)).not.toHaveBeenCalled();
+      expect(recordExposure).not.toHaveBeenCalled();
+    });
+
+    it('accepts a repeated check with the same stored answer', async () => {
+      questionAcceptedAnswers.set('q-spell', ['dom']);
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          assignment_id: null,
+          config: { feedbackMode: 'immediate' },
+          completed_at: null,
+        }),
+      );
+      mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-spell', type: 'spelling' }));
+      mock.from.mockReturnValueOnce(qb([]));
+      mock.from.mockReturnValueOnce(qb({ selected_option_id: null, text_answer: 'dom' }));
+
+      const result = await service.checkAnswer(
+        {
+          attemptId: 'a-1',
+          answer: { questionId: 'q-spell', textAnswer: 'dom' },
+        },
+        ctx,
+      );
+
+      expect(expectSuccess(result).correct).toBe(true);
     });
   });
 
@@ -1430,6 +1528,84 @@ describe('QuizAttemptService', () => {
 
       expect(expectSuccess(result).images).toEqual({});
       expect(mock.from).not.toHaveBeenCalledWith('assignment_answer_images');
+    });
+
+    it('restores checked answers and their verdict while an immediate-feedback attempt runs', async () => {
+      questionAcceptedAnswers.set('q-spell', ['dom', 'house']);
+      servedQuestionIds.add('q-spell');
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          user_id: ctx.userId,
+          assignment_id: null,
+          completed_at: null,
+          config: { feedbackMode: 'immediate' },
+          draft_answers: {},
+        }),
+      );
+      mock.from.mockReturnValueOnce(
+        qb([
+          {
+            order_index: 0,
+            question_id: 'q-spell',
+            questions: {
+              id: 'q-spell',
+              type: 'spelling',
+              question_answers: [{ id: 'o-1', content: 'dom' }],
+            },
+          },
+        ]),
+      );
+      mock.from.mockReturnValueOnce(qb([]));
+      mock.from.mockReturnValueOnce(
+        qb([{ question_id: 'q-spell', selected_option_id: null, text_answer: 'dom' }]),
+      );
+
+      const result = await service.getById('a-1', ctx);
+
+      expect(result.success).toBe(true);
+      expect(expectSuccess(result).checkedAnswers).toEqual({
+        'q-spell': {
+          questionId: 'q-spell',
+          correct: true,
+          correctOptionIds: [],
+          acceptedAnswers: ['dom', 'house'],
+          explanation: 'explanation-q-spell',
+          modelAnswer: null,
+        },
+      });
+      expect(attemptDetail(result).answers).toEqual({
+        'q-spell': { selected_answer_id: null, text_answer: 'dom' },
+      });
+      expect(recordExposure).toHaveBeenCalledWith({
+        studentId: ctx.userId,
+        questionIds: ['q-spell'],
+      });
+    });
+
+    it('does not restore a checked answer whose question this read hides', async () => {
+      servedQuestionIds.add('q-held');
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          user_id: ctx.userId,
+          assignment_id: null,
+          completed_at: null,
+          config: { feedbackMode: 'immediate' },
+          draft_answers: {},
+        }),
+      );
+      mock.from.mockReturnValueOnce(qb([]));
+      mock.from.mockReturnValueOnce(qb([]));
+      mock.from.mockReturnValueOnce(
+        qb([{ question_id: 'q-held', selected_option_id: null, text_answer: 'dom' }]),
+      );
+
+      const result = await service.getById('a-1', ctx);
+
+      expect(expectSuccess(result).checkedAnswers).toBeUndefined();
+      expect(expectSuccess(result).answers).toEqual({});
+      expect(recordExposure).not.toHaveBeenCalled();
     });
   });
 
@@ -2139,6 +2315,155 @@ describe('QuizAttemptService', () => {
       // The failed transaction took the completion with it, and the service has
       // no second write that could stamp `completed_at` on its own.
       expect(attemptQb.update).not.toHaveBeenCalled();
+    });
+
+    it('accepts an immediate-feedback submit that matches every checked answer', async () => {
+      questionAcceptedAnswers.set('q-spell', ['dom']);
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          user_id: ctx.userId,
+          completed_at: null,
+          config: { feedbackMode: 'immediate' },
+        }),
+      );
+      mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-spell', type: 'spelling' }));
+      mock.from.mockReturnValueOnce(
+        qb([{ question_id: 'q-spell', selected_option_id: null, text_answer: 'dom' }]),
+      );
+      mock.rpc.mockResolvedValueOnce(rpcCompleted());
+
+      const result = await service.submit(
+        {
+          attemptId: 'a-1',
+          answers: [{ questionId: 'q-spell', textAnswer: ' dom ' }],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(expectSuccess(result).score).toBe(1);
+      expect(mock.rpc).toHaveBeenCalledOnce();
+    });
+
+    it('refuses a submit that changes a checked answer', async () => {
+      questionAcceptedAnswers.set('q-spell', ['dom']);
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          user_id: ctx.userId,
+          completed_at: null,
+          config: { feedbackMode: 'immediate' },
+        }),
+      );
+      mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-spell', type: 'spelling' }));
+      mock.from.mockReturnValueOnce(
+        qb([{ question_id: 'q-spell', selected_option_id: null, text_answer: 'dom' }]),
+      );
+
+      const result = await service.submit(
+        {
+          attemptId: 'a-1',
+          answers: [{ questionId: 'q-spell', textAnswer: 'house' }],
+        },
+        ctx,
+      );
+
+      expect(result).toEqual({
+        success: false,
+        error: 'UNPROCESSABLE_ENTITY',
+        details: [{ code: 'custom', path: ['answers', 0], message: 'VALIDATION_INVALID_INPUT' }],
+      });
+      expect(vi.mocked(readQuestionKeys)).not.toHaveBeenCalled();
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+
+    it('refuses a submit that changes a checked choice answer', async () => {
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          user_id: ctx.userId,
+          completed_at: null,
+          config: { feedbackMode: 'immediate' },
+        }),
+      );
+      mock.from.mockReturnValueOnce(
+        attemptQuestionsQb({ id: 'q-mcq', options: ['ans-1', 'ans-2'] }),
+      );
+      mock.from.mockReturnValueOnce(
+        qb([{ question_id: 'q-mcq', selected_option_id: 'ans-1', text_answer: null }]),
+      );
+
+      const result = await service.submit(
+        {
+          attemptId: 'a-1',
+          answers: [{ questionId: 'q-mcq', selectedAnswerId: 'ans-2' }],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('UNPROCESSABLE_ENTITY');
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+
+    it('refuses a submit that omits a checked question', async () => {
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          user_id: ctx.userId,
+          completed_at: null,
+          config: { feedbackMode: 'immediate' },
+        }),
+      );
+      mock.from.mockReturnValueOnce(
+        attemptQuestionsQb({ id: 'q-1', options: ['ans-1'] }, { id: 'q-2', options: ['ans-2'] }),
+      );
+      mock.from.mockReturnValueOnce(
+        qb([{ question_id: 'q-1', selected_option_id: 'ans-1', text_answer: null }]),
+      );
+
+      const result = await service.submit(
+        {
+          attemptId: 'a-1',
+          answers: [{ questionId: 'q-2', selectedAnswerId: 'ans-2' }],
+        },
+        ctx,
+      );
+
+      expect(result).toEqual({
+        success: false,
+        error: 'UNPROCESSABLE_ENTITY',
+        details: [{ code: 'custom', path: ['answers'], message: 'VALIDATION_INVALID_INPUT' }],
+      });
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+
+    it('refuses a skipped submit for a checked question', async () => {
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          user_id: ctx.userId,
+          completed_at: null,
+          config: { feedbackMode: 'immediate' },
+        }),
+      );
+      mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-1', options: ['ans-1'] }));
+      mock.from.mockReturnValueOnce(
+        qb([{ question_id: 'q-1', selected_option_id: 'ans-1', text_answer: null }]),
+      );
+
+      const result = await service.submit(
+        { attemptId: 'a-1', answers: [{ questionId: 'q-1', skipped: true }] },
+        ctx,
+      );
+
+      expect(result).toEqual({
+        success: false,
+        error: 'UNPROCESSABLE_ENTITY',
+        details: [{ code: 'custom', path: ['answers', 0], message: 'VALIDATION_INVALID_INPUT' }],
+      });
+      expect(mock.rpc).not.toHaveBeenCalled();
     });
 
     it('answers the losing submit of a race like a re-submit (#1066)', async () => {
