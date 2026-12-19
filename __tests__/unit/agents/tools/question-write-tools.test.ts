@@ -745,6 +745,7 @@ describe('delete_questions', () => {
     ['a non-record batch result', null],
     ['a non-array done list', { done: 'not-an-array', skipped: [] }],
     ['a non-array skipped list', { done: [], skipped: 42 }],
+    ['an empty batch result', { done: [], skipped: [] }],
   ])('answers INTERNAL_SERVER and traces the failure for %s', async (_label, data) => {
     mocks.questionBatchDelete.mockResolvedValue(ok(data));
 
