@@ -1,0 +1,31 @@
+{
+  "key": "STU-48:read-content",
+  "case": "STU-48",
+  "match": { "lastUserContains": "STU-48 QA Read Front", "hasTools": true },
+  "turns": [
+    {
+      "toolCalls": [
+        {
+          "id": "call_list_flashcards",
+          "name": "list_flashcards",
+          "arguments": { "query": "STU-48 QA Read Front" }
+        }
+      ],
+      "usage": { "input": 220, "output": 40 }
+    },
+    {
+      "match": { "hasToolResult": true },
+      "toolCalls": [
+        {
+          "id": "call_finish",
+          "name": "finish",
+          "arguments": {
+            "type": "chat",
+            "message": "Znalazłem fiszkę w Twojej talii."
+          }
+        }
+      ],
+      "usage": { "input": 420, "output": 20 }
+    }
+  ]
+}
