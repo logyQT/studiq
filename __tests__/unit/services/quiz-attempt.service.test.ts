@@ -773,7 +773,19 @@ describe('QuizAttemptService', () => {
         }),
       );
       mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-open', type: 'open' }));
-      questionAcceptedAnswers.set('q-open', []);
+      vi.mocked(readQuestionKeys).mockResolvedValueOnce(
+        new Map([
+          [
+            'q-open',
+            {
+              explanation: null,
+              modelAnswer: 'model answer for q-open',
+              correctOptionIds: [],
+              acceptedAnswers: [],
+            },
+          ],
+        ]),
+      );
 
       const result = await service.checkAnswer(
         {
@@ -786,6 +798,7 @@ describe('QuizAttemptService', () => {
 
       expect(data.correct).toBeNull();
       expect(data.correctOptionIds).toEqual([]);
+      expect(data.modelAnswer).toBe('model answer for q-open');
     });
   });
 
