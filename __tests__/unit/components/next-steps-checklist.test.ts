@@ -2,10 +2,11 @@ import { AccountType } from '@studiq/authz';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextStepsChecklist } from '@/components/shared/next-steps-checklist';
 import en from '@/i18n/messages/en.json';
 import pl from '@/i18n/messages/pl.json';
+import { apiPost } from '@/lib/api';
 
 interface QueryState {
   data?: unknown;
@@ -22,15 +23,30 @@ const state = vi.hoisted(() => {
     isLoading: false,
     activeOrg: { id: 'org-1' } as { id: string } | null,
     orgsPending: false,
+    orgsError: false,
+    hasOrgsData: true,
     entitlements: [] as string[],
     entitlementsPending: false,
+    entitlementsError: false,
+    hasEntitlementsData: true,
     myGroupIds: [] as string[],
     groupsReady: true,
     groupsError: false,
     queries,
     classFlags,
+    effects: [] as Array<() => void>,
   };
   return initial;
+});
+
+vi.mock('react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react')>();
+  return {
+    ...actual,
+    useEffect: (effect: () => void) => {
+      state.effects.push(effect);
+    },
+  };
 });
 
 vi.mock('@/components/providers/AuthProvider', () => ({
@@ -43,14 +59,19 @@ vi.mock('@/components/providers/AuthProvider', () => ({
 }));
 
 vi.mock('@/hooks/use-orgs', () => ({
-  useOrgs: () => ({ activeOrg: state.activeOrg, isPending: state.orgsPending }),
+  useOrgs: () => ({
+    activeOrg: state.activeOrg,
+    isPending: state.orgsPending,
+    isError: state.orgsError,
+    hasOrgsData: state.hasOrgsData,
+  }),
 }));
 
 vi.mock('@/hooks/use-entitlements', () => ({
   useEntitlements: () => ({
-    data: { entitlements: state.entitlements },
+    data: state.hasEntitlementsData ? { entitlements: state.entitlements } : undefined,
     isPending: state.entitlementsPending,
-    isError: false,
+    isError: state.entitlementsError,
   }),
 }));
 
@@ -85,21 +106,34 @@ vi.mock('@/lib/api', () => ({
   apiPost: vi.fn().mockResolvedValue({}),
 }));
 
-function render(persona: AccountType, locale: 'pl' | 'en' = 'en'): string {
-  return renderToStaticMarkup(
+function render(persona: AccountType, locale: 'pl' | 'en' = 'en', flush = true): string {
+  state.effects = [];
+  const html = renderToStaticMarkup(
     createElement(
       NextIntlClientProvider,
       { locale, messages: locale === 'pl' ? pl : en, timeZone: 'UTC' },
       createElement(NextStepsChecklist, { persona }),
     ),
   );
+  if (flush) flushEffects();
+  return html;
+}
+
+function flushEffects() {
+  const pending = state.effects.splice(0);
+  for (const effect of pending) effect();
+}
+
+function stepMarkup(html: string, href: string): string {
+  const start = html.indexOf(`href="${href}"`);
+  return html.slice(start, html.indexOf('</a>', start));
 }
 
 const settled = (data: unknown): QueryState => ({ data });
 
 const MANAGER_QUERIES = () => ({
   '/api/v1/organization/members': settled([
-    { orgRoleName: 'custom-role', entitlementProfile: 'all' },
+    { id: 'teacher-1', orgRoleName: 'custom-role', entitlementProfile: 'all' },
   ]),
   '/api/v1/organization/groups': settled([{ id: 'g1' }]),
   '/api/v1/organization/org-1': settled({ logo_url: null, brand_color: null }),
@@ -109,7 +143,7 @@ const EDUCATOR_QUERIES = () => ({
   '/api/v1/stats/teacher': settled({ totalQuestions: 2, totalFlashcards: 0 }),
   '/api/v1/organization/groups': settled([{ id: 'g1' }]),
   '/api/v1/organization/members': settled([
-    { orgRoleName: 'custom-role', entitlementProfile: 'learner' },
+    { id: 'student-1', orgRoleName: 'custom-role', entitlementProfile: 'learner' },
   ]),
 });
 
@@ -127,13 +161,22 @@ beforeEach(() => {
   state.isLoading = false;
   state.activeOrg = { id: 'org-1' };
   state.orgsPending = false;
+  state.orgsError = false;
+  state.hasOrgsData = true;
   state.entitlements = [];
   state.entitlementsPending = false;
+  state.entitlementsError = false;
+  state.hasEntitlementsData = true;
   state.myGroupIds = [];
   state.groupsReady = true;
   state.groupsError = false;
   state.queries = {};
   state.classFlags = {};
+  state.effects = [];
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('the one Next steps card on the three dashboards', () => {
@@ -145,6 +188,7 @@ describe('the one Next steps card on the three dashboards', () => {
     const html = render(AccountType.MANAGER);
     expect(html).toContain('Next steps');
     expect(html).toContain('Invite your teachers');
+    expect(stepMarkup(html, '/manage/invites')).toContain('line-through');
     expect(html).toContain('Create a group');
     expect(html).toContain('Brand your organisation');
     expect(html).toContain('href="/manage/invites"');
@@ -273,5 +317,111 @@ describe('the one Next steps card on the three dashboards', () => {
       '/api/v1/stats/student': settled(STUDENT_STATS),
     };
     expect(render(AccountType.STUDENT)).toBe('');
+  });
+
+  it('keeps the teacher invitation open when the roster has only the admin row', () => {
+    state.accountType = 'manager';
+    state.queries = {
+      ...MANAGER_QUERIES(),
+      '/api/v1/organization/members': settled([
+        { id: 'user-1', orgRoleName: 'admin', entitlementProfile: 'all' },
+      ]),
+      '/api/v1/organization/groups': settled([]),
+    };
+
+    const html = render(AccountType.MANAGER);
+    expect(stepMarkup(html, '/manage/invites')).toContain('Invite your teachers');
+    expect(stepMarkup(html, '/manage/invites')).not.toContain('line-through');
+    expect(html).not.toContain('All done');
+  });
+
+  it('does not count another admin row or the manager own custom-role row as a teacher', () => {
+    state.accountType = 'manager';
+    state.queries = {
+      ...MANAGER_QUERIES(),
+      '/api/v1/organization/members': settled([
+        { id: 'other-admin', orgRoleName: 'admin', entitlementProfile: 'all' },
+      ]),
+    };
+    const otherAdmin = render(AccountType.MANAGER);
+    expect(stepMarkup(otherAdmin, '/manage/invites')).not.toContain('line-through');
+    expect(otherAdmin).not.toContain('All done');
+
+    state.queries = {
+      ...MANAGER_QUERIES(),
+      '/api/v1/organization/members': settled([
+        { id: 'user-1', orgRoleName: 'custom-role', entitlementProfile: 'all' },
+      ]),
+    };
+    const ownRow = render(AccountType.MANAGER);
+    expect(stepMarkup(ownRow, '/manage/invites')).not.toContain('line-through');
+    expect(ownRow).not.toContain('All done');
+  });
+
+  it('hides the card and posts no completion event when /me/orgs failed without cached data', () => {
+    state.accountType = 'student';
+    state.activeOrg = null;
+    state.orgsError = true;
+    state.hasOrgsData = false;
+    state.queries = {
+      '/api/v1/stats/student': settled({
+        ...STUDENT_STATS,
+        totalDecks: 1,
+        totalFlashcards: 1,
+        totalQuizzes: 1,
+      }),
+    };
+
+    expect(render(AccountType.STUDENT)).toBe('');
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('hides the card and posts no completion event when /me/entitlements failed without cached data', () => {
+    state.accountType = 'manager';
+    state.entitlementsError = true;
+    state.hasEntitlementsData = false;
+    state.queries = MANAGER_QUERIES();
+
+    expect(render(AccountType.MANAGER)).toBe('');
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('keeps the cached org and entitlement answers after a failed background refetch', () => {
+    state.accountType = 'manager';
+    state.entitlements = ['branding'];
+    state.queries = MANAGER_QUERIES();
+    state.orgsError = true;
+    state.entitlementsError = true;
+
+    const html = render(AccountType.MANAGER);
+    expect(html).toContain('Next steps');
+    expect(html).toContain('href="/manage/settings"');
+    expect(stepMarkup(html, '/manage/invites')).toContain('line-through');
+  });
+
+  it('posts the completion event once per mount when storage throws', () => {
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: () => {
+          throw new Error('blocked');
+        },
+        setItem: () => {
+          throw new Error('blocked');
+        },
+      },
+    });
+    state.accountType = 'manager';
+    state.queries = MANAGER_QUERIES();
+
+    const html = render(AccountType.MANAGER, 'en', false);
+    expect(html).toContain('All done');
+    const pending = [...state.effects];
+    for (const effect of pending) effect();
+    for (const effect of pending) effect();
+    expect(apiPost).toHaveBeenCalledTimes(1);
+    expect(apiPost).toHaveBeenCalledWith('/api/v1/setup/events', {
+      event: 'setup.checklist_completed',
+      persona: 'manager',
+    });
   });
 });

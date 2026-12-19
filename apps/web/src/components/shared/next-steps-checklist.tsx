@@ -35,6 +35,8 @@ import {
 } from '@/lib/query-keys';
 
 interface RoleRow {
+  id: string;
+  orgRoleName: string;
   entitlementProfile: EntitlementProfile;
 }
 
@@ -64,9 +66,15 @@ function browserStorage(): FlagStorage | null {
 export function NextStepsChecklist({ persona }: { persona: AccountType }) {
   const t = useTranslations('NextSteps');
   const { user, isLoading: authLoading } = useAuth();
-  const { activeOrg, isPending: orgsPending } = useOrgs();
-  const { isPending: entitlementsPending } = useEntitlements();
+  const { activeOrg, isPending: orgsPending, isError: orgsError, hasOrgsData } = useOrgs();
+  const {
+    isPending: entitlementsPending,
+    isError: entitlementsError,
+    data: entitlementsData,
+  } = useEntitlements();
   const canBrand = useEntitlement()('branding');
+  const orgsReadFailed = orgsError && !hasOrgsData;
+  const entitlementsReadFailed = entitlementsError && entitlementsData === undefined;
 
   const rawAccountType: unknown = user?.app_metadata.account_type;
   const accountType = isAccountType(rawAccountType) ? rawAccountType : undefined;
@@ -153,18 +161,22 @@ export function NextStepsChecklist({ persona }: { persona: AccountType }) {
           enabled: managerEnabled,
           dismissed,
           entitlementsPending,
+          entitlementsError: entitlementsReadFailed,
+          orgsError: orgsReadFailed,
           reads: managerReads,
         })
       : persona === AccountType.EDUCATOR
         ? resolveChecklistGate({
             enabled: educatorEnabled,
             dismissed,
+            orgsError: orgsReadFailed,
             reads: [teacherStats, groups, members],
           })
         : resolveChecklistGate({
             enabled: studentEnabled && !groupsError,
             dismissed,
             pending: !groupsReady,
+            orgsError: orgsReadFailed,
             reads: classOrgId ? [stats, sharedDecks, assignments] : [stats],
           });
 
@@ -173,7 +185,14 @@ export function NextStepsChecklist({ persona }: { persona: AccountType }) {
       ? getOnboardingSteps({
           persona: AccountType.MANAGER,
           manager: {
-            hasTeacher: (members.data ?? []).some((member) => member.entitlementProfile === 'all'),
+            // The system admin role cannot be renamed (guard_system_org_role_identity);
+            // a custom role classifies by its entitlement profile.
+            hasTeacher: (members.data ?? []).some(
+              (member) =>
+                member.entitlementProfile === 'all' &&
+                member.orgRoleName !== 'admin' &&
+                member.id !== user?.id,
+            ),
             groupCount: (groups.data ?? []).length,
             canBrand,
             branded: !!(organization.data?.logo_url || organization.data?.brand_color),
@@ -211,17 +230,15 @@ export function NextStepsChecklist({ persona }: { persona: AccountType }) {
 
   useEffect(() => {
     if (gate !== 'ready' || !allDone || !completedKey) return;
+    if (eventSentRef.current) return;
+    eventSentRef.current = true;
     const store = browserStorage();
-    if (store) {
-      if (!claimChecklistEvent(store, completedKey)) return;
-    } else {
-      if (eventSentRef.current) return;
-      eventSentRef.current = true;
+    if (!store || claimChecklistEvent(store, completedKey)) {
+      void apiPost('/api/v1/setup/events', {
+        event: 'setup.checklist_completed',
+        persona,
+      }).catch(() => undefined);
     }
-    void apiPost('/api/v1/setup/events', {
-      event: 'setup.checklist_completed',
-      persona,
-    }).catch(() => undefined);
   }, [gate, allDone, completedKey, persona]);
 
   if (gate !== 'ready') return null;

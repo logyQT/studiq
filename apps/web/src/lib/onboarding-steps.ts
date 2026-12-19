@@ -157,6 +157,10 @@ export interface ChecklistGateInput {
   pending?: boolean;
   /** The entitlement set that decides whether the branding step exists is still loading. */
   entitlementsPending?: boolean;
+  /** `/me/orgs` failed with no cached answer: the scope the list resolves under is unknown. */
+  orgsError?: boolean;
+  /** `/me/entitlements` failed with no cached answer: whether the branding step exists is unknown. */
+  entitlementsError?: boolean;
   /** Only the reads this persona, scope and plan need: a read that is off is not a wait. */
   reads: ChecklistRead[];
 }
@@ -177,9 +181,12 @@ export function resolveChecklistGate({
   dismissed,
   pending = false,
   entitlementsPending = false,
+  orgsError = false,
+  entitlementsError = false,
   reads,
 }: ChecklistGateInput): ChecklistGateState {
   if (!enabled || dismissed) return 'hidden';
+  if (orgsError || entitlementsError) return 'hidden';
   if (reads.some((read) => read.isError)) return 'hidden';
   if (pending || entitlementsPending || reads.some((read) => read.isPending || read.isFetching)) {
     return 'loading';

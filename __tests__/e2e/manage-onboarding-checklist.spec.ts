@@ -19,7 +19,25 @@ async function login(page: Page) {
  * source empty cannot tell a step predicate from a constant, and every row would read
  * "undone" even if the predicate were broken.
  */
-function stubOrgData(page: Page) {
+const TEACHER_ROW = {
+  id: '00000000-0000-4000-8000-000000000001',
+  email: 'teacher@dev.local',
+  full_name: 'Teacher',
+  orgRoleName: 'teacher',
+  entitlementProfile: 'all',
+  created_at: '2026-01-01T00:00:00.000Z',
+};
+
+const ADMIN_ROW = {
+  id: '00000000-0000-4000-8000-000000000002',
+  email: 'manager@dev.local',
+  full_name: 'Manager',
+  orgRoleName: 'admin',
+  entitlementProfile: 'all',
+  created_at: '2026-01-01T00:00:00.000Z',
+};
+
+function stubOrgData(page: Page, members: unknown[] = [TEACHER_ROW], groups: unknown[] = []) {
   const answer = (pattern: string, data: unknown) =>
     page.route(pattern, (route) =>
       route.request().method() === 'GET'
@@ -28,17 +46,8 @@ function stubOrgData(page: Page) {
     );
 
   return Promise.all([
-    answer('**/api/v1/organization/groups', []),
-    answer('**/api/v1/organization/members*', [
-      {
-        id: '00000000-0000-4000-8000-000000000001',
-        email: 'teacher@dev.local',
-        full_name: 'Teacher',
-        orgRoleName: 'teacher',
-        entitlementProfile: 'all',
-        created_at: '2026-01-01T00:00:00.000Z',
-      },
-    ]),
+    answer('**/api/v1/organization/groups', groups),
+    answer('**/api/v1/organization/members*', members),
   ]);
 }
 
@@ -63,6 +72,19 @@ function captureSetupEvents(page: Page) {
   });
   return events;
 }
+
+/** The admin row is the manager's own membership, not an invited teacher. */
+test('the manager with only the admin row sees the teacher invitation open and not all done', async ({
+  page,
+}) => {
+  await stubOrgData(page, [ADMIN_ROW]);
+  await login(page);
+
+  const card = page.getByText(t('NextSteps.title'));
+  await expect(card).toBeVisible();
+  await expect(stepLabel(page, 'invite_teachers')).toHaveCSS('text-decoration-line', 'none');
+  await expect(page.getByText(t('NextSteps.all_done_title'))).toHaveCount(0);
+});
 
 /** The manager's Next steps card: shown per organisation, dismissed per organisation (#1328). */
 test('the manager dismisses the card in one organisation and sees it again in the other', async ({

@@ -227,6 +227,14 @@ describe('when the Next steps card may paint', () => {
     expect(stateOf([settled, { ...settled, isError: true }])).toBe('hidden');
   });
 
+  it('hides the card when the org read failed with no cached answer', () => {
+    expect(stateOf([settled], { orgsError: true })).toBe('hidden');
+  });
+
+  it('hides the card when the entitlement read failed with no cached answer', () => {
+    expect(stateOf([settled], { entitlementsError: true })).toBe('hidden');
+  });
+
   it('paints once every read that feeds a step has settled', () => {
     expect(stateOf([settled, settled])).toBe('ready');
   });
