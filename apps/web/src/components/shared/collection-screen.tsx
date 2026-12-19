@@ -16,7 +16,6 @@ import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { MobileCreateFab } from '@/components/shared/mobile-create-fab';
 import { PageGrid } from '@/components/shared/page-grid';
 import { ScrollportBottomBar } from '@/components/shared/scrollport-bottom-bar';
-import { SelectAllRow } from '@/components/shared/select-all-row';
 import { isRecord, readString } from '@studiq/server/lib/record';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
@@ -584,16 +583,6 @@ export function CollectionScreen<T extends { id: string }>({
 
   return (
     <div className="space-y-6">
-      {selection.isSelecting && screen.items.length > 0 && (
-        <SelectAllRow
-          t={t}
-          selectedCount={selection.selectedIds.size}
-          total={screen.items.length}
-          onSelectAll={() => selection.handleSelectAll(screen.items.map((item) => item.id))}
-          onDeselectAll={selection.handleDeselectAll}
-        />
-      )}
-
       <ContentListToolbar
         searchInput={screen.searchInput}
         onSearchChange={screen.setSearchInput}
@@ -676,7 +665,12 @@ export function CollectionScreen<T extends { id: string }>({
 
       <ScrollportBottomBar>
         <BulkActionBar
+          t={t}
+          active={selection.isSelecting && screen.items.length > 0}
           selectedCount={selection.selectedIds.size}
+          total={screen.items.length}
+          onSelectAll={() => selection.handleSelectAll(screen.items.map((item) => item.id))}
+          onDeselectAll={selection.handleDeselectAll}
           onClearSelection={selection.handleClearSelection}
         >
           {bulkActions ?? (
