@@ -54,12 +54,12 @@ export function useStoredAiKey(): StoredAiKey | null {
   return useStoredAiKeyState().stored;
 }
 
-/** The key to attach to a chat request: only on a staging deployment that enabled BYOK. */
-export function useAiByokKey(): string | null {
+/** The credential to attach to a chat request: only on a staging deployment that enabled BYOK. */
+export function useAiByokConnection(): StoredAiKey | null {
   const { data: capability, isError } = useAiByokCapability();
   const stored = useStoredAiKey();
   if (isError || capability?.enabled !== true) return null;
-  return stored?.apiKey ?? null;
+  return stored;
 }
 
 /**

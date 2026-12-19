@@ -61,7 +61,7 @@ bun scripts/qa-tenant.ts ONB-05 --profile bare --role student --fresh
   Osobiste” ze znacznikiem bieżącego zakresu jako **pierwszą** pozycją listy, a po
   niej jedyną przegrodą i pozycją „Dołącz do klasy”. Nad wierszem „Osobiste” nie ma
   przegrody.
-- „Dołącz do klasy” prowadzi do `/app/join`, gdzie widać kartę „Dołącz do klasy”:
-  pole „Kod zaproszenia” (placeholder „Wklej kod lub link zaproszenia”) i przycisk
-  „Dołącz”, nieaktywny przy pustym polu. Na tej stronie przełącznik nadal pokazuje
-  „StudiQ / Osobiste”.
+- „Dołącz do klasy” prowadzi do `/setup?intent=join` (ekran akcji ustawienia, na
+  którym widoczna jest akcja „Dołącz” i przycisk „Dalej”). „Dalej” otwiera formularz
+  „Masz zaproszenie?” z polem „Kod lub link zaproszenia” (`#setup-invite-code`) i
+  przyciskiem „Dołącz”; pusty kod nie wysyła żądania.

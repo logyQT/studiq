@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  AI_BYOK_EFFORTS,
   normaliseStoredAiKey,
   readAiByok,
   removeAiByok,
@@ -78,7 +79,7 @@ describe('ai-byok storage', () => {
   });
 
   it('round-trips a saved key for one account and leaves another account empty', () => {
-    const saved = saveAiByok(USER, 'sk-live-key');
+    const saved = saveAiByok(USER, { apiKey: 'sk-live-key' });
 
     expect(saved?.apiKey).toBe('sk-live-key');
     expect(typeof saved?.savedAt).toBe('string');
@@ -87,8 +88,8 @@ describe('ai-byok storage', () => {
   });
 
   it('overwrites the previous key instead of keeping both', () => {
-    saveAiByok(USER, 'sk-first');
-    saveAiByok(USER, 'sk-second');
+    saveAiByok(USER, { apiKey: 'sk-first' });
+    saveAiByok(USER, { apiKey: 'sk-second' });
 
     expect(readAiByok(USER)?.apiKey).toBe('sk-second');
   });
@@ -99,7 +100,7 @@ describe('ai-byok storage', () => {
     const unsubscribeFirst = subscribeAiByok(first);
     const unsubscribeSecond = subscribeAiByok(second);
 
-    saveAiByok(USER, 'sk-live-key');
+    saveAiByok(USER, { apiKey: 'sk-live-key' });
     removeAiByok(USER);
 
     expect(first).toHaveBeenCalledTimes(2);
@@ -167,8 +168,8 @@ describe('ai-byok storage', () => {
   });
 
   it('refuses to store an unusable value', () => {
-    expect(saveAiByok(USER, '')).toBeNull();
-    expect(saveAiByok(USER, 'x'.repeat(5000))).toBeNull();
+    expect(saveAiByok(USER, { apiKey: '' })).toBeNull();
+    expect(saveAiByok(USER, { apiKey: 'x'.repeat(5000) })).toBeNull();
     expect(fake.storage.setItem).not.toHaveBeenCalled();
   });
 
@@ -213,14 +214,14 @@ describe('ai-byok storage', () => {
   });
 
   it('saves nothing for a missing user id', () => {
-    expect(saveAiByok(null, 'sk-live-key')).toBeNull();
+    expect(saveAiByok(null, { apiKey: 'sk-live-key' })).toBeNull();
     expect(fake.storage.setItem).not.toHaveBeenCalled();
   });
 
   it('saves nothing without a window', () => {
     vi.unstubAllGlobals();
 
-    expect(saveAiByok(USER, 'sk-live-key')).toBeNull();
+    expect(saveAiByok(USER, { apiKey: 'sk-live-key' })).toBeNull();
   });
 
   it('answers null when storage refuses the write', () => {
@@ -228,7 +229,7 @@ describe('ai-byok storage', () => {
       throw new Error('quota exceeded');
     });
 
-    expect(saveAiByok(USER, 'sk-live-key')).toBeNull();
+    expect(saveAiByok(USER, { apiKey: 'sk-live-key' })).toBeNull();
   });
 
   it('removes nothing for a missing user id and swallows a blocked remove', () => {
@@ -245,5 +246,124 @@ describe('ai-byok storage', () => {
     vi.unstubAllGlobals();
 
     expect(() => removeAiByok(USER)).not.toThrow();
+  });
+
+  it('round-trips endpoint, model and effort with the key', () => {
+    const saved = saveAiByok(USER, {
+      apiKey: ' sk-live-key ',
+      baseUrl: ' https://api.openai.com/v1 ',
+      model: ' openai/gpt-4o-mini ',
+      reasoningEffort: ' high ',
+    });
+
+    expect(saved).toMatchObject({
+      apiKey: 'sk-live-key',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'openai/gpt-4o-mini',
+      reasoningEffort: 'high',
+    });
+    expect(readAiByok(USER)).toEqual(saved);
+  });
+
+  it('treats blank or null optional fields as absent', () => {
+    expect(
+      normaliseStoredAiKey({
+        apiKey: 'sk-live-key',
+        baseUrl: '  ',
+        model: null,
+        reasoningEffort: '',
+      }),
+    ).toEqual({ apiKey: 'sk-live-key', savedAt: null });
+    expect(
+      normaliseStoredAiKey({
+        apiKey: 'sk-live-key',
+        baseUrl: null,
+        model: undefined,
+        reasoningEffort: null,
+      }),
+    ).toEqual({ apiKey: 'sk-live-key', savedAt: null });
+  });
+
+  it('keeps a legacy key-only entry readable', () => {
+    fake.storage.entries.set(
+      `studiq.ai.byok.${USER}.v1`,
+      JSON.stringify({ apiKey: 'sk-legacy', savedAt: '2026-12-01T10:00:00.000Z' }),
+    );
+
+    expect(readAiByok(USER)).toEqual({
+      apiKey: 'sk-legacy',
+      savedAt: '2026-12-01T10:00:00.000Z',
+    });
+  });
+
+  it('rejects invalid optional fields', () => {
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', baseUrl: 42 })).toBeNull();
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 42 })).toBeNull();
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', reasoningEffort: 42 })).toBeNull();
+    const urlPrefix = 'https://a.co/';
+    expect(
+      normaliseStoredAiKey({
+        apiKey: 'sk-live-key',
+        baseUrl: `${urlPrefix}${'a'.repeat(2048 - urlPrefix.length)}`,
+      })?.baseUrl,
+    ).toHaveLength(2048);
+    expect(
+      normaliseStoredAiKey({
+        apiKey: 'sk-live-key',
+        baseUrl: `${urlPrefix}${'a'.repeat(2049 - urlPrefix.length)}`,
+      }),
+    ).toBeNull();
+    expect(
+      normaliseStoredAiKey({ apiKey: 'sk-live-key', baseUrl: 'https://api.openai.com/v1\u0001' }),
+    ).toBeNull();
+  });
+
+  it('accepts only https base URLs without credentials, query or fragment', () => {
+    expect(
+      normaliseStoredAiKey({
+        apiKey: 'sk-live-key',
+        baseUrl: 'https://api.openai.com/v1',
+      })?.baseUrl,
+    ).toBe('https://api.openai.com/v1');
+    expect(
+      normaliseStoredAiKey({ apiKey: 'sk-live-key', baseUrl: 'http://api.openai.com/v1' }),
+    ).toBeNull();
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', baseUrl: 'not a url' })).toBeNull();
+    expect(
+      normaliseStoredAiKey({ apiKey: 'sk-live-key', baseUrl: 'https://user@api.openai.com/v1' }),
+    ).toBeNull();
+    expect(
+      normaliseStoredAiKey({ apiKey: 'sk-live-key', baseUrl: 'https://:secret@api.openai.com/v1' }),
+    ).toBeNull();
+    expect(
+      normaliseStoredAiKey({ apiKey: 'sk-live-key', baseUrl: 'https://api.openai.com/v1?x=1' }),
+    ).toBeNull();
+    expect(
+      normaliseStoredAiKey({ apiKey: 'sk-live-key', baseUrl: 'https://api.openai.com/v1#frag' }),
+    ).toBeNull();
+  });
+
+  it('bounds and validates the model and effort', () => {
+    expect(
+      normaliseStoredAiKey({ apiKey: 'sk-live-key', model: `m${'x'.repeat(200)}` }),
+    ).toBeNull();
+    expect(
+      normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'm'.repeat(200) })?.model,
+    ).toHaveLength(200);
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'a.b_c:d/e@f+g-h9' })?.model).toBe(
+      'a.b_c:d/e@f+g-h9',
+    );
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: '9lives' })?.model).toBe('9lives');
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'bad model' })).toBeNull();
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'bad!model' })).toBeNull();
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'bad#model' })).toBeNull();
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', model: 'bad\u0001model' })).toBeNull();
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', reasoningEffort: 'extreme' })).toBeNull();
+    expect(normaliseStoredAiKey({ apiKey: 'sk-live-key', reasoningEffort: 'LOW' })).toBeNull();
+    for (const effort of AI_BYOK_EFFORTS) {
+      expect(
+        normaliseStoredAiKey({ apiKey: 'sk-live-key', reasoningEffort: effort })?.reasoningEffort,
+      ).toBe(effort);
+    }
   });
 });

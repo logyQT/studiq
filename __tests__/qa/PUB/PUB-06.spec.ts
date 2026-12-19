@@ -56,6 +56,7 @@ const PRIVACY_PL = [
   'Twoje Prawa',
   'Przechowywanie Danych',
   'Pliki Cookies',
+  'Pomiar wydajności',
   'Kontakt',
 ] as const;
 
@@ -67,6 +68,7 @@ const PRIVACY_EN = [
   'Your Rights',
   'Data Retention',
   'Cookies',
+  'Performance Measurement',
   'Contact',
 ] as const;
 

@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
+import { clearRoster } from '#test/qa/fixtures/clear-roster';
 import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
 
 /**
@@ -195,15 +196,7 @@ async function ensureOwnedEmptyGroup(page: Page, name: string): Promise<GroupSum
   }
 
   const roster = await getJson<GroupMemberRow[]>(page, `${GROUPS_URL}/${group.id}/members`);
-  if (roster.length > 0) {
-    const reset = await page.request.put(`${GROUPS_URL}/${group.id}/members`, {
-      data: { members: [] },
-    });
-    expect(
-      reset.ok(),
-      `PUT ${GROUPS_URL}/${group.id}/members (reset) → ${reset.status()} ${await reset.text()}`,
-    ).toBe(true);
-  }
+  if (roster.length > 0) await clearRoster(group.id);
 
   expect(group.manageVia, `the educator created ${name} and may manage it`).not.toBeNull();
   return group;
@@ -275,7 +268,7 @@ test.describe('@case:EDU-GRP-02 @area:EDU @prio:P2 group member management', () 
     await setRoster(page, group.id, [{ userId: teacher.id, role: 'teacher' }]);
     const deck = await ensureGroupDeck(page, group.id);
     expect(deck.groupIds, 'the deck is shared to the case group').toEqual([group.id]);
-    await setRoster(page, group.id, []);
+    await clearRoster(group.id);
 
     // The tenant's other group is the isolation control: editing the case group
     // must not touch it.

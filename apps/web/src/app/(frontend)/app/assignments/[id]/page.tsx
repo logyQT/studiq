@@ -129,7 +129,7 @@ export default function StudentAssignmentDetailPage() {
           )}
         </div>
         {isScheduled && (
-          <span className="text-xs bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400 px-2 py-0.5 rounded-full">
+          <span className="text-xs bg-chart-4/10 text-chart-4 px-2 py-0.5 rounded-full">
             {t('scheduled_badge')}
           </span>
         )}
@@ -202,7 +202,7 @@ export default function StudentAssignmentDetailPage() {
       </div>
 
       {isScheduled && countdown && (
-        <Card className="border-purple-200 dark:border-purple-800">
+        <Card className="border-chart-4/30">
           <CardContent className="pt-6 text-center">
             <Lock className="w-6 h-6 mx-auto mb-2 text-muted-foreground" />
             <p className="text-sm text-muted-foreground">{t('opens_in', { countdown })}</p>

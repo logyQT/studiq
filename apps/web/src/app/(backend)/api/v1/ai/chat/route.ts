@@ -13,6 +13,7 @@ import {
   DOWNLOAD_MAX_BYTES,
   guardedDownloadFetch,
 } from '@studiq/server/agents/tools/generic/safe-fetch';
+import { assertSafeExternalUrl } from '@studiq/server/agents/tools/generic/url-guard';
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
 import {
   modelName,
@@ -38,7 +39,13 @@ import {
   forcedToolOf,
 } from '@studiq/server/lib/ai/commands';
 import { tutorInstruction, tutorSessionOf } from '@studiq/server/lib/ai/tutor';
-import { conversationStorage, type RequestBudget } from '@studiq/server/lib/conversation-context';
+import {
+  BYOK_REASONING_EFFORTS,
+  conversationStorage,
+  type ByokCredential,
+  type ByokReasoningEffort,
+  type RequestBudget,
+} from '@studiq/server/lib/conversation-context';
 import { requireEntitlement } from '@studiq/server/lib/entitlements';
 import { isStagingEnv } from '@studiq/server/lib/app-env';
 import { AppError } from '@studiq/server/lib/errors';
@@ -63,22 +70,93 @@ import { isRecord } from '@/lib/unknown-value';
 const rateLimiter = createRateLimiter(60_000, 20);
 
 /**
- * The body shape a staging caller may send to use its own provider key. The key
- * is used for this request only; it is never stored, logged or traced. The
- * length bound and the control-character rule mirror what can travel in a
- * header: an invalid value falls back to the ordinary paid path.
+ * The body shape a staging caller may send to use its own provider credential.
+ * The key, endpoint, model and effort are used for this request only; they are
+ * never stored, logged or traced. An invalid value falls back to the ordinary
+ * paid path.
  */
 const BYOK_MAX_KEY_LENGTH = 4096;
+const BYOK_MAX_BASE_URL_LENGTH = 2048;
+const BYOK_MAX_MODEL_LENGTH = 200;
+const BYOK_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
 
-function parseByok(body: unknown): { apiKey: string } | null {
+function isByokEffort(value: string): value is ByokReasoningEffort {
+  return (BYOK_REASONING_EFFORTS as readonly string[]).includes(value);
+}
+
+async function parseByok(body: unknown): Promise<ByokCredential | null> {
   if (!isRecord(body) || !isRecord(body.byok)) return null;
-  const raw = body.byok.apiKey;
-  if (typeof raw !== 'string') return null;
+  const raw = body.byok;
 
-  const apiKey = raw.trim();
+  const rawKey = raw.apiKey;
+  if (typeof rawKey !== 'string') return null;
+  const apiKey = rawKey.trim();
   if (!apiKey || apiKey.length > BYOK_MAX_KEY_LENGTH) return null;
   if (hasControlCharacter(apiKey)) return null;
-  return { apiKey };
+
+  let baseUrl: string | undefined;
+  if (raw.baseUrl !== undefined && raw.baseUrl !== null) {
+    if (typeof raw.baseUrl !== 'string') return null;
+    const trimmed = raw.baseUrl.trim();
+    if (trimmed) {
+      if (trimmed.length > BYOK_MAX_BASE_URL_LENGTH || hasControlCharacter(trimmed)) return null;
+      let parsed: URL;
+      try {
+        parsed = new URL(trimmed);
+      } catch {
+        return null;
+      }
+      if (
+        parsed.protocol !== 'https:' ||
+        parsed.username ||
+        parsed.password ||
+        parsed.search ||
+        parsed.hash
+      ) {
+        return null;
+      }
+      const normalized = trimmed.replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+      try {
+        await assertSafeExternalUrl(normalized);
+      } catch {
+        return null;
+      }
+      baseUrl = normalized;
+    }
+  }
+
+  let model: string | undefined;
+  if (raw.model !== undefined && raw.model !== null) {
+    if (typeof raw.model !== 'string') return null;
+    const trimmed = raw.model.trim();
+    if (trimmed) {
+      if (
+        trimmed.length > BYOK_MAX_MODEL_LENGTH ||
+        hasControlCharacter(trimmed) ||
+        !BYOK_MODEL_PATTERN.test(trimmed)
+      ) {
+        return null;
+      }
+      model = trimmed;
+    }
+  }
+
+  let effort: ByokReasoningEffort | undefined;
+  if (raw.reasoningEffort !== undefined && raw.reasoningEffort !== null) {
+    if (typeof raw.reasoningEffort !== 'string') return null;
+    const trimmed = raw.reasoningEffort.trim();
+    if (trimmed) {
+      if (!isByokEffort(trimmed)) return null;
+      effort = trimmed;
+    }
+  }
+
+  return {
+    apiKey,
+    ...(baseUrl ? { baseUrl } : {}),
+    ...(model ? { model } : {}),
+    ...(effort ? { reasoningEffort: effort } : {}),
+  };
 }
 
 /** Remove the request's own key before any provider text reaches a trace. */
@@ -151,7 +229,12 @@ async function parseMessages(body: unknown): Promise<UIMessage[] | undefined> {
  * other provider fault stays generic. The provider's own text is redacted and
  * traced, never returned: it can quote the request.
  */
-function byokStreamError(conversationId: string, error: unknown, apiKey: string): string {
+function byokStreamError(
+  conversationId: string,
+  error: unknown,
+  apiKey: string,
+  model: string,
+): string {
   const status = providerStatus(error);
   enqueueTrace({
     conversationId,
@@ -161,7 +244,7 @@ function byokStreamError(conversationId: string, error: unknown, apiKey: string)
     data: {
       byok: true,
       provider: providerName,
-      model: modelName,
+      model,
       status,
       message: redactRequestKey(
         error instanceof Error ? error.message : String(error),
@@ -208,7 +291,7 @@ export async function POST(req: NextRequest) {
 
     // Only a BYOK-capable caller pays attention to the field; any other posture
     // ignores it before it is read.
-    const byok = byokAllowed ? parseByok(body) : null;
+    const byok = byokAllowed ? await parseByok(body) : null;
     if (byokAllowed && !byok) await requireEntitlement(ctx, 'ai.chat');
 
     // A file part the provider fetches itself, or a provider-side file the
@@ -282,8 +365,10 @@ async function runAgentChat(
   messages: UIMessage[],
   reservation: BudgetReservation | null,
   promptTokens: number,
-  byok: { apiKey: string } | null = null,
+  byok: ByokCredential | null = null,
 ) {
+  const byokModel = byok?.model ?? modelName;
+  const effectiveReasoningEffort = byok ? byok.reasoningEffort : reasoningEffort;
   enqueueTrace({
     conversationId,
     agentName: 'general',
@@ -292,7 +377,7 @@ async function runAgentChat(
     data: {
       messageCount: messages.length,
       lastRole: messages[messages.length - 1]?.role,
-      ...(byok ? { byok: true, provider: providerName, model: modelName } : {}),
+      ...(byok ? { byok: true, provider: providerName, model: byokModel } : {}),
     },
   });
 
@@ -496,7 +581,9 @@ ${commandInstruction(command)}`
         abortSignal: signal,
         // The hold's TTL is 15 minutes; the stream must end first.
         timeout: { totalMs: STREAM_TIMEOUT_MS },
-        ...(reasoningEffort ? { providerOptions: { [providerName]: { reasoningEffort } } } : {}),
+        ...(effectiveReasoningEffort
+          ? { providerOptions: { [providerName]: { reasoningEffort: effectiveReasoningEffort } } }
+          : {}),
 
         experimental_onStepStart: ({ stepNumber, messages: stepMessages }) => {
           providerStarted = true;
@@ -671,7 +758,8 @@ ${commandInstruction(command)}`
               // Tool errors keep their own text: only the stream's provider
               // error is remapped, so a BYOK turn does not change tool history.
               redactToolErrors: false,
-              onError: (error: unknown) => byokStreamError(conversationId, error, byok.apiKey),
+              onError: (error: unknown) =>
+                byokStreamError(conversationId, error, byok.apiKey, byokModel),
             }
           : {}),
       });

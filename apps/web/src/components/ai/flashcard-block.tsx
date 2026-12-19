@@ -53,6 +53,8 @@ export function FlashcardBlock({
   /** The deck of a failed save that has cards, or can have them. The next save uses it. */
   const [keptDeckId, setKeptDeckId] = useState<string | null>(null);
 
+  const [batchKeys] = useState(() => new Map<string, string>());
+
   const unsavedCount = flashcards.filter(
     (_, i) => !removedIndices.has(i) && !savedIndices.has(i),
   ).length;
@@ -90,6 +92,7 @@ export function FlashcardBlock({
         cards: flashcards,
         skipped: new Set([...removedIndices, ...saved]),
         keepTopics,
+        batchKeys,
         onSaved: (indices) => {
           for (const index of indices) saved.add(index);
           setSavedIndices(new Set(saved));

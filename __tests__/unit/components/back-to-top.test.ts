@@ -180,13 +180,12 @@ describe('deck detail wiring', () => {
     expect(screen).not.toContain("querySelector('main')");
   });
 
-  it('resolves the scrollport once and re-measures that element', () => {
+  it('resolves the scrollport once and binds the back-to-top listener to it', () => {
     const resolutions = screen.match(/resolveScrollContainer\(\)/g) ?? [];
     expect(resolutions).toHaveLength(1);
-    // The geometry effect reads the element the observing effect stored;
-    // a second resolution would be a second answer.
-    expect(screen).toContain('const el = scrollContainerRef.current;');
-    expect(screen).toContain('observeBarGeometry(el, setBarStyle)');
+    // The listener and the scroll target read the one resolved element.
+    expect(screen).toContain('scrollContainerRef.current = el;');
+    expect(screen).toContain('return observeBackToTop(el, setShowBackToTop);');
   });
 
   it('scrolls the element the listener observed', () => {
