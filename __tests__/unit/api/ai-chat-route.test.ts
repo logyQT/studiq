@@ -1755,4 +1755,44 @@ describe('POST /api/v1/ai/chat — Agent Q write tools (#1999)', () => {
       expect(capturedStreamConfig?.activeTools).not.toContain(name);
     }
   });
+
+  it('redacts card text, deck names and deck descriptions from the step trace tool input', async () => {
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+    if (!capturedOnStepFinish) throw new Error('the route passed no onStepFinish');
+    vi.mocked(enqueueTrace).mockClear();
+
+    const front = 'SECRET FRONT CONTENT';
+    const back = 'SECRET BACK CONTENT';
+    const description = 'SECRET DECK DESCRIPTION';
+    const name = 'SECRET DECK NAME';
+    capturedOnStepFinish({
+      stepNumber: 1,
+      finishReason: 'tool-calls',
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      toolCalls: [
+        { toolName: 'add_flashcards', input: { deckId: 'deck-1', cards: [{ front, back }] } },
+        { toolName: 'update_flashcard', input: { flashcardId: 'card-1', front, back } },
+        { toolName: 'update_deck', input: { deckId: 'deck-1', name, description } },
+        { toolName: 'create_deck', input: { name, description } },
+      ],
+    });
+
+    const traced = JSON.stringify(vi.mocked(enqueueTrace).mock.calls);
+    expect(traced).not.toContain(front);
+    expect(traced).not.toContain(back);
+    expect(traced).not.toContain(description);
+    expect(traced).not.toContain(name);
+    const inputs = vi
+      .mocked(enqueueTrace)
+      .mock.calls.filter(([event]) => event.eventType === 'tool_call')
+      .map(([event]) => JSON.parse(String(event.data.toolInput)) as unknown);
+    expect(inputs).toEqual([
+      { deckId: 'deck-1', count: 1 },
+      { flashcardId: 'card-1', hasFront: true, hasBack: true },
+      { deckId: 'deck-1', hasName: true, hasDescription: true },
+      { hasName: true, hasDescription: true },
+    ]);
+  });
 });

@@ -8,6 +8,7 @@ import {
   lastAssistantMessageIsCompleteWithApprovalResponses,
   type UIMessage,
 } from 'ai';
+import { useTranslations } from 'next-intl';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiQuery } from '@/hooks/use-api';
@@ -19,8 +20,14 @@ import { materialFileName, materialPartText } from '@/lib/ai-material';
 import { invalidateAiMutationQueries, successfulWriteCallIds } from '@/lib/ai-mutation-tools';
 import { notesFromToolOutput } from '@/lib/ai-notes';
 import { questionsFromToolOutput } from '@/lib/ai-questions';
+import {
+  toolApprovalSummary,
+  toolErrorLabel,
+  toolLabel,
+  toolResultLabel,
+} from '@/lib/ai-tool-labels';
 import { aiKeys } from '@/lib/query-keys';
-import { countOf, isRecord, recordsOf } from '@/lib/unknown-value';
+import { isRecord, recordsOf } from '@/lib/unknown-value';
 
 interface ChatPart {
   type: string;
@@ -181,163 +188,6 @@ export interface UseAiChatReturn {
   respondToApproval: (id: string, approved: boolean) => void;
 }
 
-function toolLabel(toolName: string): string {
-  const labels: Record<string, string> = {
-    ask_user: '❓ Asking you a question...',
-    fetch_material: '📝 Generating material...',
-    webfetch: '🌐 Fetching content...',
-    extract_concepts: '🔍 Extracting key concepts...',
-    evaluate_quality: '✅ Grading the answer...',
-    generate_flashcards: '📇 Generating flashcards...',
-    generate_notes: '📝 Writing notes...',
-    generate_questions: '❓ Writing questions...',
-    list_decks: '📚 Looking up decks...',
-    get_deck: '📚 Reading the deck...',
-    list_flashcards: '🃏 Looking up flashcards...',
-    get_flashcard: '🃏 Reading the flashcard...',
-    list_question_banks: '📚 Looking up question banks...',
-    list_questions: '❓ Looking up questions...',
-    get_question: '❓ Reading the question...',
-    reveal_question: '🔑 Revealing the answer...',
-    create_deck: '📚 Creating the deck...',
-    update_deck: '📚 Updating the deck...',
-    delete_deck: '🗑️ Deleting the deck...',
-    add_flashcards: '🃏 Adding flashcards...',
-    update_flashcard: '🃏 Updating the flashcard...',
-    move_flashcards: '🃏 Moving flashcards...',
-    delete_flashcards: '🗑️ Deleting flashcards...',
-    finish: '🏁 Finishing up...',
-  };
-  return labels[toolName] || `🛠️ Using ${toolName}...`;
-}
-
-const TOOL_ERROR_LABELS: Record<string, string> = {
-  generate_notes: '❌ The notes could not be written',
-  generate_questions: '❌ The questions could not be written',
-  list_decks: '❌ The decks could not be read',
-  get_deck: '❌ The deck could not be read',
-  list_flashcards: '❌ The flashcards could not be read',
-  get_flashcard: '❌ The flashcard could not be read',
-  list_question_banks: '❌ The question banks could not be read',
-  list_questions: '❌ The questions could not be read',
-  get_question: '❌ The question could not be read',
-  reveal_question: '❌ The answer could not be revealed',
-  create_deck: '❌ The deck could not be created',
-  update_deck: '❌ The deck could not be updated',
-  delete_deck: '❌ The deck could not be deleted',
-  add_flashcards: '❌ The flashcards could not be added',
-  update_flashcard: '❌ The flashcard could not be updated',
-  move_flashcards: '❌ The flashcards could not be moved',
-  delete_flashcards: '❌ The flashcards could not be deleted',
-};
-
-function toolErrorLabel(toolName: string): string {
-  return TOOL_ERROR_LABELS[toolName] ?? `❌ ${toolName} failed`;
-}
-
-function toolResultLabel(toolName: string, output: unknown): string {
-  const o = isRecord(output) ? output : undefined;
-  switch (toolName) {
-    case 'fetch_material':
-      return `📝 Generated ${typeof o?.length === 'number' ? o.length : 0} characters of material`;
-    case 'webfetch':
-      return `🌐 Fetched ${typeof o?.length === 'number' ? o.length : 0} chars`;
-    case 'extract_concepts':
-      return `🔍 Found ${countOf(o?.terms)} key concepts`;
-    case 'evaluate_quality':
-      return o?.passed
-        ? '✅ Answer graded: correct'
-        : `❌ Answer graded: ${typeof o?.verdict === 'string' ? o.verdict : 'not passed'}`;
-    case 'generate_flashcards':
-      return `📇 Generated ${countOf(o?.flashcards)} flashcards`;
-    case 'generate_notes':
-      return `📝 Wrote notes with ${countOf(o?.sections)} sections`;
-    case 'generate_questions':
-      return `❓ Wrote ${countOf(o?.questions)} questions`;
-    case 'list_decks':
-      return `📚 Found ${countOf(o?.decks)}${o?.hasMore === true ? '+' : ''} decks`;
-    case 'get_deck': {
-      const deck = isRecord(o?.deck) ? o.deck : undefined;
-      return typeof deck?.name === 'string' ? `📚 Read deck: ${deck.name}` : '📚 Read one deck';
-    }
-    case 'list_flashcards':
-      return `🃏 Found ${countOf(o?.flashcards)}${o?.hasMore === true ? '+' : ''} flashcards`;
-    case 'get_flashcard':
-      return '🃏 Read one flashcard';
-    case 'list_question_banks':
-      return `📚 Found ${countOf(o?.questionBanks)}${o?.hasMore === true ? '+' : ''} question banks`;
-    case 'list_questions':
-      return `❓ Found ${countOf(o?.questions)}${o?.hasMore === true ? '+' : ''} questions`;
-    case 'get_question':
-      return '❓ Read one question';
-    case 'reveal_question':
-      return '🔑 Revealed the answer';
-    case 'create_deck': {
-      const deck = isRecord(o?.deck) ? o.deck : undefined;
-      return typeof deck?.name === 'string'
-        ? `📚 Created deck: ${deck.name}`
-        : '📚 Created the deck';
-    }
-    case 'update_deck': {
-      const deck = isRecord(o?.deck) ? o.deck : undefined;
-      return typeof deck?.name === 'string'
-        ? `📚 Updated deck: ${deck.name}`
-        : '📚 Updated the deck';
-    }
-    case 'delete_deck':
-      return '🗑️ Deleted the deck';
-    case 'add_flashcards':
-      return `🃏 Added ${typeof o?.added === 'number' ? o.added : 0} flashcards`;
-    case 'update_flashcard':
-      return '🃏 Updated the flashcard';
-    case 'move_flashcards':
-      return `🃏 Moved ${typeof o?.moved === 'number' ? o.moved : 0} flashcards`;
-    case 'delete_flashcards':
-      return `🗑️ Deleted ${typeof o?.deleted === 'number' ? o.deleted : 0} flashcards`;
-    default:
-      return `🏁 ${toolName} completed`;
-  }
-}
-
-function listLength(value: unknown): number {
-  return Array.isArray(value) ? value.length : 0;
-}
-
-function cardWord(count: number): string {
-  return count === 1 ? 'card' : 'cards';
-}
-
-/** A short label for a write-tool approval card, built from the tool input only. */
-function toolApprovalSummary(toolName: string, input: unknown): string {
-  const o = isRecord(input) ? input : {};
-  const deckId = typeof o.deckId === 'string' ? o.deckId : '?';
-  switch (toolName) {
-    case 'create_deck':
-      return `Create deck "${typeof o.name === 'string' ? o.name : ''}"`;
-    case 'update_deck':
-      return `Update deck ${deckId}`;
-    case 'delete_deck':
-      return `Delete deck ${deckId} and all its cards`;
-    case 'add_flashcards': {
-      const count = listLength(o.cards);
-      return `Add ${count} ${cardWord(count)} to deck ${deckId}`;
-    }
-    case 'update_flashcard':
-      return `Update flashcard ${typeof o.flashcardId === 'string' ? o.flashcardId : '?'}`;
-    case 'move_flashcards': {
-      const count = listLength(o.flashcardIds);
-      const target = typeof o.targetDeckId === 'string' ? o.targetDeckId : '?';
-      return `Move ${count} ${cardWord(count)} to deck ${target}`;
-    }
-    case 'delete_flashcards': {
-      const count = listLength(o.flashcardIds);
-      return `Delete ${count} ${cardWord(count)}`;
-    }
-    default:
-      return toolName;
-  }
-}
-
 /**
  * `output-error` (a truncated or rejected call) and a tool's own `{ type: 'error' }` are failures.
  */
@@ -357,6 +207,7 @@ export function useAiChat({
 } = {}): UseAiChatReturn {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const t = useTranslations('AiChatPage');
 
   // Daily AI token budget (#379) — the server enforces this on
   // `POST /api/v1/ai/chat`; fetch it so `UsageBadge` can render it.
@@ -507,12 +358,12 @@ export function useAiChat({
                 };
           const label =
             approvalDecision !== undefined
-              ? toolApprovalSummary(toolName, input)
+              ? toolApprovalSummary(toolName, input, t)
               : labelStatus === 'running'
-                ? toolLabel(toolName)
+                ? toolLabel(toolName, t)
                 : labelStatus === 'error'
-                  ? toolErrorLabel(toolName)
-                  : toolResultLabel(toolName, part.output);
+                  ? toolErrorLabel(toolName, t)
+                  : toolResultLabel(toolName, part.output, t);
 
           mapped.push({
             id: part.toolCallId || `${m.id}-tool-${toolName}-${i}`,
@@ -533,7 +384,7 @@ export function useAiChat({
                 role: 'tool_call',
                 content: '',
                 toolName,
-                label: `❌ ${toolName} failed`,
+                label: toolErrorLabel(toolName, t),
                 status: 'error' as const,
               });
               continue;
@@ -674,7 +525,7 @@ export function useAiChat({
     }
 
     return mapped;
-  }, [uiMessages, status]);
+  }, [uiMessages, status, t]);
 
   const handleSend = useCallback(
     async (text: string, file?: File) => {

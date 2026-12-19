@@ -216,7 +216,8 @@ new model call gets a new key.
 **Data access.** Write tool modules import no Supabase client and call no table or RPC. They call
 the existing flashcard and deck controllers with the stored `RequestContext`, which re-checks RBAC,
 organisation scope and plan limits at execution time. No tool input accepts a user or organisation
-identity. Traces carry only IDs and counts, never card text.
+identity. Write-tool traces and the chat route's step trace carry only IDs, counts and
+field-presence flags, never card text, deck names or descriptions.
 
 **Cache invalidation.** `successfulWriteCallIds` in `apps/web/src/lib/ai-mutation-tools.ts` finds
 write-tool parts with `output-available` and a non-error output. On a new ID, `useAiChat`
