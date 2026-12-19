@@ -8,6 +8,13 @@ import type {
 /** Leeches rest 7 days after the threshold lapse, then 30 days, then suspend. */
 export const LEECH_REST_DAYS = [7, 30] as const;
 
+/** Multipliers for a review card's Hard and Easy intervals (#2012). */
+export const HARD_MULTIPLIER = 1.2;
+export const EASY_BONUS = 1.3;
+
+/** Easy graduates a new, learning or relearning card straight to this many days. */
+export const EASY_GRADUATION_DAYS = 4;
+
 const LEARNING_STATES: LearningState[] = ['new', 'learning', 'review', 'relearning'];
 
 /**
@@ -167,19 +174,18 @@ export class FlashcardSpacedRepetitionService {
       };
     }
 
-    let newInterval = input.interval;
     const newRepetitions = input.repetitions + 1;
+    const preUpdateFactor = input.easinessFactor;
+    const base = Math.max(1, input.interval);
 
     // Interval maths uses the pre-update factor, then EF moves — SM-2 ordering.
-    if (newRepetitions === 1) {
-      newInterval = 1;
-    } else if (newRepetitions === 2) {
-      newInterval = 6;
-    } else {
-      newInterval = Math.round(newInterval * input.easinessFactor);
-    }
-
-    if (newInterval > this.MAX_INTERVAL_DAYS) newInterval = this.MAX_INTERVAL_DAYS;
+    // Each guard keeps the previous rating strictly shorter at small intervals
+    // and low EF, where rounding could collapse two ratings into one interval.
+    const hard = Math.max(base + 1, Math.round(base * HARD_MULTIPLIER));
+    const good = Math.max(hard + 1, Math.round(base * preUpdateFactor));
+    const easy = Math.max(good + 1, Math.round(base * preUpdateFactor * EASY_BONUS));
+    const selected = input.rating === 2 ? hard : input.rating === 3 ? good : easy;
+    const newInterval = Math.min(selected, this.MAX_INTERVAL_DAYS);
 
     const nextReviewAt = new Date();
     nextReviewAt.setDate(nextReviewAt.getDate() + newInterval);
@@ -188,7 +194,7 @@ export class FlashcardSpacedRepetitionService {
     return {
       learningState: 'review',
       learningStep: 0,
-      newEasinessFactor: this.applyEasinessFactor(input.easinessFactor, input.rating),
+      newEasinessFactor: this.applyEasinessFactor(preUpdateFactor, input.rating),
       newInterval,
       newRepetitions,
       nextReviewAt,
@@ -204,15 +210,16 @@ export class FlashcardSpacedRepetitionService {
     leechThreshold: number,
     rating: Rating,
   ): CalculateNextReviewOutput {
+    const days = rating === 4 ? EASY_GRADUATION_DAYS : 1;
     const nextReviewAt = new Date();
-    nextReviewAt.setDate(nextReviewAt.getDate() + 1);
+    nextReviewAt.setDate(nextReviewAt.getDate() + days);
     nextReviewAt.setHours(0, 0, 0, 0);
 
     return {
       learningState: 'review',
       learningStep: 0,
       newEasinessFactor: this.applyEasinessFactor(easinessFactor, rating),
-      newInterval: 1,
+      newInterval: days,
       newRepetitions: 1,
       nextReviewAt,
       intervalUnit: 'days',

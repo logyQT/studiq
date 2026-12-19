@@ -2639,7 +2639,6 @@
     "rating_hint_suspended": "Wstrzymana",
     "rating_hint_minutes": "{count} min",
     "rating_hint_days": "{count} d",
-    "rating_hint_months": "{count} mies.",
     "undo": "Cofnij",
     "no_flashcards_found": "Nie znaleziono fiszek dla wybranych tematów",
     "load_failed": "Nie udało się załadować fiszek",
