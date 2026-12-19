@@ -228,12 +228,14 @@ describe('create_question_bank', () => {
         visibility: 'personal',
       },
     });
+    expect(JSON.stringify(mocks.enqueueTrace.mock.calls)).toContain('"hasDescription":true');
   });
 
   it('omits description when the caller gives none', async () => {
     await withContext(contextA, () => createQuestionBankTool.execute({ name: 'Biology' }, options));
 
     expect(mocks.bankCreate).toHaveBeenCalledWith({ name: 'Biology' }, contextA);
+    expect(JSON.stringify(mocks.enqueueTrace.mock.calls)).toContain('"hasDescription":false');
   });
 });
 
@@ -616,6 +618,16 @@ describe('update_question', () => {
     expect(serialized).not.toContain('is_correct');
   });
 
+  it('applies an explanation-only update', async () => {
+    const explanation = fixtureExplanation('explanation-only');
+    const result = await withContext(contextA, () =>
+      updateQuestionTool.execute({ questionId: QUESTION_ID, explanation }, options),
+    );
+
+    expect(mocks.questionUpdate).toHaveBeenCalledWith(QUESTION_ID, { explanation }, contextA);
+    expect(result).toMatchObject({ type: 'question_updated', questionId: QUESTION_ID });
+  });
+
   it('rejects an empty update without calling the controller', async () => {
     const result = await withContext(contextA, () =>
       updateQuestionTool.execute({ questionId: QUESTION_ID }, options),
@@ -714,6 +726,19 @@ describe('delete_questions', () => {
 
     expect(isErrorResult(result, 'INTERNAL_SERVER')).toBe(true);
     expect(JSON.stringify(result)).not.toContain('FORBIDDEN');
+  });
+
+  it('answers INTERNAL_SERVER and traces the failure for a malformed skipped entry', async () => {
+    mocks.questionBatchDelete.mockResolvedValue(ok({ done: [], skipped: [null] }));
+
+    const result = await withContext(contextA, () =>
+      deleteQuestionsTool.execute({ questionIds: [QUESTION_ID] }, options),
+    );
+
+    expect(isErrorResult(result, 'INTERNAL_SERVER')).toBe(true);
+    const traced = JSON.stringify(mocks.enqueueTrace.mock.calls);
+    expect(traced).toContain('tool_result');
+    expect(traced).toContain('INTERNAL_SERVER');
   });
 
   it('refuses zero and 51 question IDs before any controller call', async () => {
@@ -913,6 +938,7 @@ describe('question write tool traces and prompt', () => {
     expect(systemPrompt).toContain('delete_questions for 1-50 questions');
     expect(systemPrompt).toContain('CONFLICT');
     expect(systemPrompt).toContain('published assessment');
+    expect(systemPrompt).toContain('true_false needs exactly two options and exactly one correct');
     expect(systemPrompt).toContain('Write results never include the answer key');
     expect(systemPrompt).toContain('Deleting a question bank also deletes every question in it');
     expect(systemPrompt).toContain('give type and answers together');
