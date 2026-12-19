@@ -1019,6 +1019,7 @@ describe('QuestionService', () => {
 
       expect(result.success).toBe(true);
       expect(accessibleFilter).toHaveBeenCalledWith(ctx, Permission.QUESTION_READ, 'question');
+      expect(query.eq).toHaveBeenCalledWith('id', 'q-1');
       expect(query.eq).toHaveBeenCalledWith('created_by', ctx.userId);
       expect(query.is).toHaveBeenCalledWith('organization_id', null);
     });

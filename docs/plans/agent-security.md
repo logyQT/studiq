@@ -115,7 +115,7 @@ The agent runs with no `RequestContext` — no org context, no permission scopes
 
 The agent route has no rate limiting at the route level. The simpler `ChatController` path enforces token budgets via `planResolver.getUsage()`, but the agent route bypasses this entirely.
 
-### 🟡 F5: RLS disabled system-wide
+### 🟡 F5: RLS was disabled system-wide (now re-enabled)
 
 **Severity:** Medium (design decision, not a bug)
 **Impact:** No defense-in-depth
@@ -125,7 +125,9 @@ table (`20261024124756_rls_all_public_tables.sql`, with the later initplan and s
 updates). Security still depends on application-layer checks (`buildQueryFilter`, `check`,
 `accessibleFilter`), which remain the primary gate; the read tools call existing controllers with
 `RequestContext` and never query a table directly, so both layers apply. The agent's read path is
-covered by real-session tenant-isolation tests.
+covered by an integration suite that proves the application-layer readable scope filter with a
+service-role client (`__tests__/integration/agent-read-tools.test.ts`); RLS is covered separately by
+the existing real-session suites.
 
 ### 🟢 F6: Agent tools are stateless
 

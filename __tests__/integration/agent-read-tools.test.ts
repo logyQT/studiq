@@ -470,6 +470,20 @@ describe('Agent Q read tools and reveal isolation (#1998)', () => {
       expect(JSON.stringify(reveal)).not.toContain('PRIVATE EXPLANATION');
     }
 
+    const personalCtx = await contextFor(peer, null);
+    const personalRead = await withContext(personalCtx, () =>
+      getQuestionTool.execute({ questionId: privateQuestionId }, toolOptions('h9')),
+    );
+    expect(toolError(personalRead)).toBe('NOT_FOUND');
+    const personalReveal = await withContext(personalCtx, () =>
+      revealQuestionTool.execute(
+        { questionId: privateQuestionId, includeCorrectOptions: true },
+        toolOptions('h10'),
+      ),
+    );
+    expect(toolError(personalReveal)).toBe('NOT_FOUND');
+    expect(JSON.stringify(personalReveal)).not.toContain('PRIVATE EXPLANATION');
+
     const peerBanks = await withContext(peerCtx, () =>
       listQuestionBanksTool.execute({}, toolOptions('p1')),
     );
