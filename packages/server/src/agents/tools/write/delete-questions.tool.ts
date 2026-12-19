@@ -56,7 +56,7 @@ export const deleteQuestionsTool = tool({
         if (!result) return toolError('INTERNAL_SERVER');
         if (result.done.length > 0) return null;
         const first = result.skipped[0];
-        if (!first) return null;
+        if (!first) return toolError('INTERNAL_SERVER');
         return toolError(first.reason);
       },
       map: (data) => {
