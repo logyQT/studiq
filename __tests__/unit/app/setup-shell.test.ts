@@ -250,7 +250,17 @@ describe('the session-refresh state', () => {
     api.claim = null;
     api.row = AccountType.EDUCATOR;
     render(createElement(Probe));
-    const invalidate = vi.spyOn(lastClient(), 'invalidateQueries');
+    const client = lastClient();
+    const reset = vi.spyOn(client, 'resetQueries');
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    // The untyped phase cached a 401 on the org list; the refresh must clear it.
+    await expect(
+      client.fetchQuery({
+        queryKey: ['orgs'],
+        queryFn: () => Promise.reject(new Error('401')),
+      }),
+    ).rejects.toThrow('401');
+    expect(client.getQueryState(['orgs'])?.status).toBe('error');
 
     expect(captured?.state.step).toBe('refresh');
 
@@ -258,6 +268,8 @@ describe('the session-refresh state', () => {
 
     expect(api.post).toHaveBeenCalledWith('/api/v1/setup/session/refresh', {});
     expect(api.refresh).toHaveBeenCalledTimes(1);
+    expect(reset).toHaveBeenCalledWith({ queryKey: ['orgs'] });
+    expect(client.getQueryState(['orgs'])?.status).not.toBe('error');
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['setup-state'] });
   });
 
@@ -265,7 +277,15 @@ describe('the session-refresh state', () => {
     api.claim = null;
     api.row = AccountType.EDUCATOR;
     render(createElement(Probe));
-    const invalidate = vi.spyOn(lastClient(), 'invalidateQueries');
+    const client = lastClient();
+    const reset = vi.spyOn(client, 'resetQueries');
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await expect(
+      client.fetchQuery({
+        queryKey: ['orgs'],
+        queryFn: () => Promise.reject(new Error('401')),
+      }),
+    ).rejects.toThrow('401');
     api.post.mockImplementation((url: string) =>
       url === '/api/v1/setup/session/refresh'
         ? Promise.reject(new Error('503'))
@@ -276,7 +296,9 @@ describe('the session-refresh state', () => {
 
     expect(captured?.state.step).toBe('refresh');
     expect(api.refresh).not.toHaveBeenCalled();
+    expect(reset).not.toHaveBeenCalled();
     expect(invalidate).not.toHaveBeenCalled();
+    expect(client.getQueryState(['orgs'])?.status).toBe('error');
   });
 
   it('states the failed refresh on the repair state', () => {
