@@ -541,7 +541,7 @@ test.describe('@case:EDU-DECK-03 @area:EDU @prio:P2 deck visibility', () => {
       // its group map.
       await expect(sharedAvatar(restoredStudentCard, GROUP_NAME)).toBeVisible();
       await expect(
-        restoredStudentCard.locator('[data-slot="shared-group-stack"] [role="img"]'),
+        restoredStudentCard.locator('[data-slot="shared-group-stack"] [role="img"]:visible'),
       ).toHaveCount(1);
       await expect(
         studentPage.getByText(COPY.noDecks, { exact: true }),
