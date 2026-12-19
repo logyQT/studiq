@@ -115,4 +115,30 @@ describe('AI chat tool labels', () => {
     expect(summary).toContain(`${'x'.repeat(80)}…`);
     expect(summary).not.toContain('x'.repeat(81));
   });
+
+  it('renders empty or non-string approval values as empty text', () => {
+    expect(toolApprovalSummary('create_deck', { name: '' }, enTranslator)).toBe('Create deck ""');
+    expect(toolApprovalSummary('create_deck', { name: 42 }, enTranslator)).toBe('Create deck ""');
+    expect(
+      toolApprovalSummary(
+        'add_flashcards',
+        { deckId: 'deck-1', cards: [{ front: '', back: null }] },
+        enTranslator,
+      ),
+    ).toBe('Add 1 card to deck deck-1: "" → ""');
+    expect(
+      toolApprovalSummary(
+        'update_deck',
+        { deckId: 'deck-1', name: '', description: 7 },
+        enTranslator,
+      ),
+    ).toBe('Update deck deck-1');
+    expect(
+      toolApprovalSummary(
+        'update_flashcard',
+        { flashcardId: 'card-1', front: '', back: null },
+        enTranslator,
+      ),
+    ).toBe('Update flashcard card-1');
+  });
 });

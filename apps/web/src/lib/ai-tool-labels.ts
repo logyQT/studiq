@@ -175,8 +175,8 @@ function listLength(value: unknown): number {
 const APPROVAL_TEXT_MAX = 80;
 const APPROVAL_CARD_PREVIEW = 3;
 
-function boundedText(value: unknown): string | undefined {
-  if (typeof value !== 'string') return undefined;
+function boundedText(value: unknown): string {
+  if (typeof value !== 'string') return '';
   const chars = Array.from(value.replace(/\s+/g, ' ').trim());
   return chars.length > APPROVAL_TEXT_MAX
     ? `${chars.slice(0, APPROVAL_TEXT_MAX).join('')}…`
@@ -197,13 +197,13 @@ export function toolApprovalSummary(
   const deckId = typeof o.deckId === 'string' ? o.deckId : '?';
   switch (toolName) {
     case 'create_deck':
-      return t('approval_summary_create_deck', { name: boundedText(o.name) ?? '' });
+      return t('approval_summary_create_deck', { name: boundedText(o.name) });
     case 'update_deck': {
       const fields: string[] = [];
       const name = boundedText(o.name);
-      if (name !== undefined) fields.push(t('approval_field_name', { value: name }));
+      if (name) fields.push(t('approval_field_name', { value: name }));
       const description = boundedText(o.description);
-      if (description !== undefined) {
+      if (description) {
         fields.push(t('approval_field_description', { value: description }));
       }
       return withFields(t('approval_summary_update_deck', { deckId }), fields);
@@ -215,8 +215,8 @@ export function toolApprovalSummary(
       const cards = recordsOf(o.cards);
       const preview = cards.slice(0, APPROVAL_CARD_PREVIEW).map((card) =>
         t('approval_card_preview', {
-          front: boundedText(card.front) ?? '',
-          back: boundedText(card.back) ?? '',
+          front: boundedText(card.front),
+          back: boundedText(card.back),
         }),
       );
       const more = count - preview.length;
@@ -226,9 +226,9 @@ export function toolApprovalSummary(
     case 'update_flashcard': {
       const fields: string[] = [];
       const front = boundedText(o.front);
-      if (front !== undefined) fields.push(t('approval_field_front', { value: front }));
+      if (front) fields.push(t('approval_field_front', { value: front }));
       const back = boundedText(o.back);
-      if (back !== undefined) fields.push(t('approval_field_back', { value: back }));
+      if (back) fields.push(t('approval_field_back', { value: back }));
       const flashcardId = typeof o.flashcardId === 'string' ? o.flashcardId : '?';
       return withFields(t('approval_summary_update_flashcard', { flashcardId }), fields);
     }
