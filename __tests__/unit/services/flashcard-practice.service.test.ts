@@ -1,6 +1,11 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
 import type { ServiceResult } from '@studiq/server/lib/service-result';
-import { FlashcardPracticeService } from '@studiq/server/services/flashcard-practice.service';
+import {
+  adjustLoadCount,
+  chooseLoadBalancedOffset,
+  FlashcardPracticeService,
+  planReviewState,
+} from '@studiq/server/services/flashcard-practice.service';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { asJson } from '#test/helpers/json';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
@@ -337,6 +342,7 @@ describe('FlashcardPracticeService', () => {
     loadCounts?: unknown[] | ((bases: string[]) => unknown[]);
     saveResult?: unknown;
     saveError?: unknown;
+    settingsFailure?: unknown;
     stateError?: unknown;
   }) {
     const existingStates = options.existingStates ?? [];
@@ -354,10 +360,21 @@ describe('FlashcardPracticeService', () => {
       settingsUpdates.push(payload);
       return settings;
     });
+    const failedSettings = {
+      select: vi.fn(() => failedSettings),
+      eq: vi.fn(() => failedSettings),
+      maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+      insert: vi.fn(() => ({
+        select: vi.fn(() => ({
+          single: vi.fn().mockResolvedValue({ data: null, error: options.settingsFailure }),
+        })),
+      })),
+    };
 
     mock.from.mockImplementation((table: string) => {
       if (table === 'flashcard_review_state') return reviewStateChain;
       if (table === 'user_study_settings') {
+        if (options.settingsFailure) return failedSettings;
         return { select: vi.fn(() => settings), update: settings.update };
       }
       return chain();
@@ -845,6 +862,7 @@ describe('FlashcardPracticeService', () => {
       });
 
       expect(setup.reviewStateChain.in).toHaveBeenCalledWith('flashcard_id', ['fc-1', 'fc-2']);
+      expect(setup.reviewStateChain.eq).toHaveBeenCalledWith('user_id', ctx.userId);
       expect(setup.saveCalls).toHaveLength(1);
       const saveArgs = setup.saveCalls[0]!;
       expect(saveArgs.p_filter_type).toBe('any');
@@ -923,6 +941,59 @@ describe('FlashcardPracticeService', () => {
         is_new: true,
         suspend: false,
       });
+    });
+
+    it('keeps a stage-3 suspension across later duplicate items in the same batch', async () => {
+      const setup = setupBatchFlow({
+        existingStates: [
+          existingReviewState('fc-1', {
+            sm2_lapse_count: 9,
+            is_leech: true,
+            leech_stage: 2,
+            leech_rest_until: '2027-01-01T00:00:00.000Z',
+          }),
+        ],
+        saveResult: { results: [] },
+      });
+
+      const result = await service.batch(
+        {
+          mode: 'review',
+          items: [
+            { flashcardId: 'fc-1', wasCorrect: false, confidenceLevel: 1 },
+            { flashcardId: 'fc-1', wasCorrect: true, confidenceLevel: 3 },
+          ],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      const states = asJson<Array<Record<string, unknown>>>(setup.saveCalls[0]!.p_states);
+      expect(states).toHaveLength(1);
+      expect(states[0]).toMatchObject({
+        flashcard_id: 'fc-1',
+        leech_stage: 3,
+        is_new: false,
+        suspend: true,
+      });
+    });
+
+    it('returns the settings failure before reading states or saving', async () => {
+      const setup = setupBatchFlow({
+        settingsFailure: { message: 'DB error', code: '08006' },
+      });
+
+      const result = await service.batch(
+        {
+          mode: 'review',
+          items: [{ flashcardId: 'fc-1', wasCorrect: true }],
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(false);
+      expect(setup.reviewStateChain.in).not.toHaveBeenCalled();
+      expect(setup.saveCalls).toEqual([]);
     });
 
     it('load-balances against one counts RPC and makes later items see earlier planned dates', async () => {
@@ -1947,6 +2018,90 @@ describe('FlashcardPracticeService', () => {
 
       expect(result.toISOString()).toBe(base.toISOString());
     });
+  });
+});
+
+describe('review schedule helpers', () => {
+  const base = new Date('2026-01-01T00:00:00.000Z');
+  const dayMs = 86_400_000;
+
+  it('plans from the stored learning step and lets a new row start new', () => {
+    const existing = {
+      learning_state: 'learning',
+      learning_step: 1,
+      easiness_factor: 2.5,
+      interval_days: 10,
+      repetitions: 0,
+      sm2_lapse_count: 0,
+      is_leech: false,
+      leech_stage: 0,
+      leech_rest_until: null,
+      next_review_at: '2026-01-01T00:00:00.000Z',
+    };
+    const settings = { learning_steps: [1, 10], leech_threshold: 8 };
+
+    const graduated = planReviewState({
+      existing,
+      settings,
+      rating: 3,
+      now: new Date('2026-01-01T12:00:00.000Z'),
+    });
+    expect(graduated).toMatchObject({
+      learningState: 'review',
+      learningStep: 0,
+      intervalDays: 1,
+      isNew: false,
+    });
+
+    const fresh = planReviewState({
+      existing: null,
+      settings,
+      rating: 3,
+      now: new Date('2026-01-01T12:00:00.000Z'),
+    });
+    expect(fresh).toMatchObject({
+      learningState: 'learning',
+      learningStep: 1,
+      intervalDays: 10,
+      isNew: true,
+    });
+  });
+
+  it('treats missing offset counts as zero and prefers the nearest zero day', () => {
+    expect(chooseLoadBalancedOffset(new Map([[0, 2]]), 2)).toBe(-1);
+    expect(
+      chooseLoadBalancedOffset(
+        new Map([
+          [0, 2],
+          [-1, 3],
+          [1, 3],
+        ]),
+        2,
+      ),
+    ).toBe(-2);
+  });
+
+  it('adds and removes one count on the rounded offset inside the window', () => {
+    const offsets = new Map<number, number>();
+    const scheduled = new Date(base.getTime() + 1.4 * dayMs).toISOString();
+
+    adjustLoadCount(offsets, base, scheduled, 2, 1);
+    expect(offsets.get(1)).toBe(1);
+    adjustLoadCount(offsets, base, scheduled, 2, -1);
+    expect(offsets.get(1)).toBe(0);
+  });
+
+  it('ignores an unparsable date, a date outside the window, and an offset past the grid', () => {
+    const offsets = new Map<number, number>();
+
+    adjustLoadCount(offsets, base, 'not-a-date', 3, 1);
+    expect(offsets.size).toBe(0);
+
+    adjustLoadCount(offsets, base, new Date(base.getTime() - 3.2 * dayMs).toISOString(), 3, 1);
+    expect(offsets.size).toBe(0);
+
+    adjustLoadCount(offsets, base, new Date(base.getTime() + 3.9 * dayMs).toISOString(), 3, 1);
+    expect(offsets.size).toBe(0);
   });
 });
 

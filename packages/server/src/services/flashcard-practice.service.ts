@@ -124,7 +124,21 @@ type ReviewStateRow = {
   is_leech: boolean;
   leech_stage: number;
   leech_rest_until: string | null;
-  next_review_at?: string;
+  next_review_at: string;
+};
+
+/** Defaults for a card with no review state yet; the planner reads them as a virtual row. */
+const EMPTY_REVIEW_STATE: ReviewStateRow = {
+  learning_state: 'new',
+  learning_step: 0,
+  easiness_factor: 2.5,
+  interval_days: 0,
+  repetitions: 0,
+  sm2_lapse_count: 0,
+  is_leech: false,
+  leech_stage: 0,
+  leech_rest_until: null,
+  next_review_at: '',
 };
 
 /** The pure SM-2/leech plan one rating produces from the current state. */
@@ -166,16 +180,17 @@ export function planReviewState(input: {
   now: Date;
 }): ReviewStatePlan {
   const { existing, settings, rating, now } = input;
+  const state = existing ? existing : EMPTY_REVIEW_STATE;
 
   const result = flashcardSpacedRepetitionService.calculateNextReview({
-    learningState: toLearningState(existing?.learning_state),
-    currentStep: existing?.learning_step ?? 0,
+    learningState: toLearningState(state.learning_state),
+    currentStep: state.learning_step,
     learningSteps: settings.learning_steps,
     rating,
-    easinessFactor: existing?.easiness_factor ?? 2.5,
-    interval: existing?.interval_days ?? 0,
-    repetitions: existing?.repetitions ?? 0,
-    lapseCount: existing?.sm2_lapse_count ?? 0,
+    easinessFactor: state.easiness_factor,
+    interval: state.interval_days,
+    repetitions: state.repetitions,
+    lapseCount: state.sm2_lapse_count,
     leechThreshold: settings.leech_threshold,
   });
 
@@ -184,12 +199,12 @@ export function planReviewState(input: {
   // Only a *new* lapse at or past the threshold advances the ladder. A correct
   // review must leave both the stage and the rest untouched, and a rescheduled
   // review of an already-leeched card must not advance it again (#1063).
-  const existingStage = existing?.leech_stage ?? 0;
-  const lapseIncreased = result.lapseCount > (existing?.sm2_lapse_count ?? 0);
+  const existingStage = state.leech_stage;
+  const lapseIncreased = result.lapseCount > state.sm2_lapse_count;
   const advanced = lapseIncreased && result.lapseCount >= settings.leech_threshold;
   const leechStage = advanced ? Math.min(existingStage + 1, 3) : existingStage;
 
-  let leechRestUntil: string | null = existing?.leech_rest_until ?? null;
+  let leechRestUntil: string | null = state.leech_rest_until;
   if (advanced) {
     if (leechStage === 1) leechRestUntil = addDays(now, LEECH_REST_DAYS[0]).toISOString();
     else if (leechStage === 2) leechRestUntil = addDays(now, LEECH_REST_DAYS[1]).toISOString();
@@ -228,10 +243,12 @@ export function chooseLoadBalancedOffset(
   fuzzRangeDays: number,
 ): number {
   let bestOffset = 0;
-  let bestCount = countsByOffset.get(0) ?? 0;
+  const initialCount = countsByOffset.get(0);
+  let bestCount = initialCount === undefined ? 0 : initialCount;
   let bestAbs = 0;
   for (let offset = -fuzzRangeDays; offset <= fuzzRangeDays; offset++) {
-    const count = countsByOffset.get(offset) ?? 0;
+    const rawCount = countsByOffset.get(offset);
+    const count = rawCount === undefined ? 0 : rawCount;
     const abs = Math.abs(offset);
     if (count < bestCount || (count === bestCount && abs < bestAbs)) {
       bestCount = count;
@@ -318,10 +335,10 @@ type BatchReviewStateRow = {
  * later item in the same batch sees the earlier item's scheduled date exactly
  * as a sequential write would have left it.
  */
-function adjustLoadCount(
+export function adjustLoadCount(
   offsets: Map<number, number>,
   base: Date,
-  scheduledAt: string | null,
+  scheduledAt: string | null | undefined,
   maxFuzz: number,
   delta: number,
 ): void {
@@ -332,7 +349,8 @@ function adjustLoadCount(
   if (diffMs < -maxFuzz * DAY_MS || diffMs >= (maxFuzz + 1) * DAY_MS) return;
   const offset = roundedDayOffset(at, base);
   if (offset < -maxFuzz || offset > maxFuzz) return;
-  offsets.set(offset, (offsets.get(offset) ?? 0) + delta);
+  const current = offsets.get(offset);
+  offsets.set(offset, (current === undefined ? 0 : current) + delta);
 }
 
 /**
@@ -505,11 +523,13 @@ export class FlashcardPracticeService {
     const plans: Array<{ item: BatchPracticeInput['items'][number]; plan: ReviewStatePlan }> = [];
     const workingStates = new Map(existingById);
     for (const item of data.items) {
-      const existing = workingStates.get(item.flashcardId) ?? null;
+      const found = workingStates.get(item.flashcardId);
+      const existing = found ? found : null;
+      const confidenceLevel = item.confidenceLevel;
       const plan = planReviewState({
         existing,
         settings,
-        rating: toRating(item.confidenceLevel ?? 3),
+        rating: toRating(confidenceLevel === undefined ? 3 : confidenceLevel),
         now,
       });
       plans.push({ item, plan });
@@ -533,21 +553,22 @@ export class FlashcardPracticeService {
           )
         : new Map<number, Map<number, number>>();
 
-    const currentScheduled = new Map<string, string | null>();
+    const currentScheduled = new Map<string, string>();
     for (const [cardId, row] of existingById) {
-      currentScheduled.set(cardId, row.next_review_at ?? null);
+      currentScheduled.set(cardId, row.next_review_at);
     }
 
     for (const { item, plan } of plans) {
       if (plan.fuzzRangeDays > 0) {
-        const baseCounts = loadCounts.get(plan.nextReviewAt.getTime()) ?? new Map<number, number>();
+        let baseCounts = loadCounts.get(plan.nextReviewAt.getTime());
+        if (baseCounts === undefined) baseCounts = new Map<number, number>();
         const offset = chooseLoadBalancedOffset(baseCounts, plan.fuzzRangeDays);
         plan.nextReviewAt = addDays(plan.nextReviewAt, offset);
       }
 
       // Later items see this write's date change the same way a sequential log would.
       if (loadCounts.size > 0) {
-        const oldScheduled = currentScheduled.get(item.flashcardId) ?? null;
+        const oldScheduled = currentScheduled.get(item.flashcardId);
         const newScheduled = plan.nextReviewAt.toISOString();
         for (const [baseMs, offsets] of loadCounts) {
           const base = new Date(baseMs);
@@ -563,20 +584,26 @@ export class FlashcardPracticeService {
     const finalStates = new Map<string, BatchReviewStateRow>();
     for (const { item, plan } of plans) {
       const prior = finalStates.get(item.flashcardId);
+      const priorIsNew = prior ? prior.is_new : false;
+      const priorSuspend = prior ? prior.suspend : false;
       finalStates.set(item.flashcardId, {
         ...reviewStateFields(plan, plan.nextReviewAt.toISOString()),
         flashcard_id: item.flashcardId,
-        is_new: (prior?.is_new ?? false) || plan.isNew,
-        suspend: (prior?.suspend ?? false) || plan.suspend,
+        is_new: priorIsNew || plan.isNew,
+        suspend: priorSuspend || plan.suspend,
       });
     }
 
-    const practiceItems = data.items.map((item) => ({
-      flashcard_id: item.flashcardId,
-      was_correct: item.wasCorrect,
-      confidence_level: item.confidenceLevel ?? null,
-      session_id: item.sessionId ?? null,
-    }));
+    const practiceItems = data.items.map((item) => {
+      const confidenceLevel = item.confidenceLevel;
+      const sessionId = item.sessionId;
+      return {
+        flashcard_id: item.flashcardId,
+        was_correct: item.wasCorrect,
+        confidence_level: confidenceLevel === undefined ? null : confidenceLevel,
+        session_id: sessionId === undefined ? null : sessionId,
+      };
+    });
 
     const { data: saved, error: saveError } = await supabase.rpc('save_practice_batch', {
       p_practice: practiceItems,
@@ -758,7 +785,7 @@ export class FlashcardPracticeService {
     if (!settingsResult.success) return settingsResult;
     const settings = settingsResult.data;
 
-    const rating = toRating(confidenceLevel ?? 3);
+    const rating = confidenceLevel === undefined ? toRating(3) : toRating(confidenceLevel);
     const plan = planReviewState({ existing, settings, rating, now: new Date() });
 
     let nextReviewAt = plan.nextReviewAt;
