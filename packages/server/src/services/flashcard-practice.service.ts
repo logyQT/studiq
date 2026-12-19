@@ -1,7 +1,12 @@
 import type { RequestContext } from '@studiq/authz';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
 import { warn } from '@studiq/server/lib/log';
-import { accessibleFilter, buildQueryFilter, Permission } from '@studiq/server/lib/authz';
+import {
+  accessibleFilter,
+  buildQueryFilter,
+  Permission,
+  type QueryFilter,
+} from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
 import { pickDefined } from '@studiq/server/lib/query-list';
 import { idChunks } from '@studiq/server/lib/id-chunks';
@@ -1105,10 +1110,11 @@ export class FlashcardPracticeService {
     }
 
     const scope = resolveScopeFilter(filter, ctx);
+    const limit = page?.limit;
     const { data, error } = await supabase.rpc('get_practice_cards_page', {
       ...practiceScopeArgs(scope, filters),
       p_after_id: page?.cursor,
-      p_limit: page?.limit ?? 100,
+      p_limit: limit === undefined ? 100 : limit,
     });
 
     if (error) return toDbFailure(error);
@@ -1163,24 +1169,14 @@ function practiceScopeArgs(
 } {
   return {
     p_filter_type: scope.filterType,
-    p_organization_id: scope.organizationId ?? undefined,
+    p_organization_id: scope.organizationId === null ? undefined : scope.organizationId,
     p_personal_only: scope.personalOnly,
     p_deck_ids: filters.deckIds?.length ? filters.deckIds : undefined,
     p_topic_ids: filters.topicIds?.length ? filters.topicIds : undefined,
   };
 }
 
-function resolveScopeFilter(
-  filter: {
-    _impossible?: true;
-    _useRpc?: true;
-    or?: string;
-    organization_id?: string;
-    organization_id_null?: true;
-    created_by?: string;
-  },
-  ctx: RequestContext,
-): PracticeScope {
+function resolveScopeFilter(filter: QueryFilter, ctx: RequestContext): PracticeScope {
   if (isImpossibleFilter(filter)) {
     return { filterType: 'impossible', organizationId: null, personalOnly: false };
   }
@@ -1188,12 +1184,12 @@ function resolveScopeFilter(
     return { filterType: 'own', organizationId: null, personalOnly: true };
   }
   if ('_useRpc' in filter || filter.or) {
-    return { filterType: 'group', organizationId: ctx.activeOrgId ?? null, personalOnly: false };
+    return { filterType: 'group', organizationId: ctx.activeOrgId, personalOnly: false };
   }
   if (filter.created_by) {
     return {
       filterType: 'own',
-      organizationId: filter.organization_id ?? ctx.activeOrgId ?? null,
+      organizationId: filter.organization_id ? filter.organization_id : ctx.activeOrgId,
       personalOnly: false,
     };
   }
@@ -1204,7 +1200,7 @@ function resolveScopeFilter(
       personalOnly: false,
     };
   }
-  return { filterType: 'any', organizationId: ctx.activeOrgId ?? null, personalOnly: false };
+  return { filterType: 'any', organizationId: ctx.activeOrgId, personalOnly: false };
 }
 export const flashcardPracticeService = wrapService(
   new FlashcardPracticeService(createClient),

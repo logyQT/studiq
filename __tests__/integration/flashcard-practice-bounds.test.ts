@@ -19,7 +19,7 @@ import { GET as prepareRoute } from '@/app/(backend)/api/v1/flashcards/practice/
  * both public RPCs) so a mutation in the SQL reaches the database.
  */
 
-const MIGRATION = 'supabase/migrations/20261219150000_practice_read_scope_and_cards_page.sql';
+const MIGRATION = 'supabase/migrations/20261219180000_practice_read_scope_and_cards_page.sql';
 const BASE_URL = 'http://localhost/api/v1/flashcards/practice/prepare';
 const CARD_COUNT = 1005;
 const INSERT_CHUNK = 500;

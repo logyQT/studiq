@@ -1874,6 +1874,49 @@ describe('FlashcardPracticeService', () => {
       );
     });
 
+    it('maps an own org scope to own with the filter organization id', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: 'test-user-id',
+        organization_id: 'org-1',
+      });
+      mock.rpc.mockResolvedValueOnce({
+        data: { items: [], nextCursor: null, hasMore: false },
+        error: null,
+      });
+
+      await service.getCardsForPractice({ ...ctx, activeOrgId: 'org-1' }, {});
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_practice_cards_page',
+        expect.objectContaining({
+          p_filter_type: 'own',
+          p_organization_id: 'org-1',
+          p_personal_only: false,
+        }),
+      );
+    });
+
+    it('maps an empty legacy filter to any', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({});
+      mock.rpc.mockResolvedValueOnce({
+        data: { items: [], nextCursor: null, hasMore: false },
+        error: null,
+      });
+
+      await service.getCardsForPractice(ctx, {});
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_practice_cards_page',
+        expect.objectContaining({
+          p_filter_type: 'any',
+          p_organization_id: undefined,
+          p_personal_only: false,
+        }),
+      );
+    });
+
     it('returns a database failure when the RPC fails', async () => {
       const { buildQueryFilter } = await import('@studiq/server/lib/authz');
       vi.mocked(buildQueryFilter).mockReturnValueOnce({ created_by: 'test-user-id' });

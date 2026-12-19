@@ -30,7 +30,7 @@ import { POST as createFlashcardPost } from '@/app/(backend)/api/v1/flashcards/r
 
 const suiteId = crypto.randomUUID().slice(0, 8);
 const PREPARE_MIGRATION =
-  'supabase/migrations/20261219150000_practice_read_scope_and_cards_page.sql';
+  'supabase/migrations/20261219180000_practice_read_scope_and_cards_page.sql';
 
 function requireLocalDatabaseUrl(): string {
   const raw = process.env.SUPABASE_DB_URL;

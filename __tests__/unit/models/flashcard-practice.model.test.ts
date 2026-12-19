@@ -137,6 +137,7 @@ describe('PracticePrepareQuerySchema (#1865)', () => {
 
   it('refuses a limit below 1 or above 200', () => {
     expect(PracticePrepareQuerySchema.safeParse({ limit: 0 }).success).toBe(false);
+    expect(PracticePrepareQuerySchema.safeParse({ limit: 1 }).success).toBe(true);
     expect(PracticePrepareQuerySchema.safeParse({ limit: 201 }).success).toBe(false);
     expect(PracticePrepareQuerySchema.safeParse({ limit: 200 }).success).toBe(true);
   });
