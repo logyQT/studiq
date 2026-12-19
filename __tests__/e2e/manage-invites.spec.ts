@@ -110,12 +110,14 @@ test.describe('Manage invitations — role defaults (#241)', () => {
     const roleLabel = t('ManageInvitationsPage.role_label');
     const memberRoleId = await getMemberRoleId(page);
 
-    const postedBodies: { invitations: { email: string; targetOrgRoleId: string }[] }[] = [];
+    const postedBodies: {
+      invitations: { email: string; targetOrgRoleId: string; targetAccountType: string }[];
+    }[] = [];
     await page.route(`**${BULK_INVITES_URL}`, async (route) => {
       postedBodies.push(
-        asJson<{ invitations: { email: string; targetOrgRoleId: string }[] }>(
-          route.request().postDataJSON(),
-        ),
+        asJson<{
+          invitations: { email: string; targetOrgRoleId: string; targetAccountType: string }[];
+        }>(route.request().postDataJSON()),
       );
       await route.fulfill({
         status: 200,
@@ -149,6 +151,7 @@ test.describe('Manage invitations — role defaults (#241)', () => {
     expect(firstRecorded(firstRecorded(postedBodies).invitations)).toMatchObject({
       email: 'qa-role-reset@example.com',
       targetOrgRoleId: memberRoleId,
+      targetAccountType: 'student',
     });
 
     // Regression: the reset row used to be re-seeded with the first role (admin).
@@ -226,5 +229,154 @@ test.describe('Manage invitations — role defaults (#241)', () => {
       .getByText(recordedAt(emails, 1, 'the second address'), { exact: true })
       .boundingBox();
     expect(firstEmail!.y).toBeLessThan(secondEmail!.y);
+  });
+
+  test('a role choice defaults the account type and the inviter can override it', async ({
+    page,
+  }) => {
+    const posted: { targetAccountType: string }[] = [];
+    await page.route(`**${BULK_INVITES_URL}`, async (route) => {
+      const body = asJson<{ invitations: { targetAccountType: string }[] }>(
+        route.request().postDataJSON(),
+      );
+      posted.push(...body.invitations);
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          statusCode: 200,
+          data: { results: [{ email: 'qa-account-type@example.com', success: true }] },
+        }),
+      });
+    });
+
+    await page.locator('#email-0').fill('qa-account-type@example.com');
+    await page.locator('#role-0').click();
+    await page.getByRole('option', { name: 'Teacher', exact: true }).click();
+
+    // The default follows the target role, and the inviter can change it.
+    await expect(page.locator('#account-type-0')).toHaveText(
+      t('ManageInvitationsPage.account_type_educator'),
+    );
+    await page.locator('#account-type-0').click();
+    await page
+      .getByRole('option', { name: t('ManageInvitationsPage.account_type_manager') })
+      .click();
+    await expect(page.locator('#account-type-0')).toHaveText(
+      t('ManageInvitationsPage.account_type_manager'),
+    );
+
+    await Promise.all([
+      page.waitForResponse(
+        (res) => res.url().includes(BULK_INVITES_URL) && res.request().method() === 'POST',
+      ),
+      page.getByRole('button', { name: t('ManageInvitationsPage.send_invitations') }).click(),
+    ]);
+
+    expect(posted).toEqual([expect.objectContaining({ targetAccountType: 'manager' })]);
+  });
+});
+
+test.describe('custom roles require an account type on /manage/invites', () => {
+  test('a custom role shows the required inline error and blocks the send until a type is chosen', async ({
+    page,
+  }) => {
+    await page.route('**/api/v1/organization/roles', async (route) => {
+      const response = await route.fetch();
+      const body = asJson<{
+        data: Array<{ id: string; name: string; displayName?: string }>;
+      }>(await response.json());
+      body.data.push({ id: 'custom-assistant-role', name: 'assistant', displayName: 'Assistant' });
+      await route.fulfill({ response, json: body });
+    });
+
+    await loginAndOpenInvites(page);
+    let bulkRequests = 0;
+    page.on('request', (request) => {
+      if (request.url().includes(BULK_INVITES_URL)) bulkRequests += 1;
+    });
+
+    await page.locator('#email-0').fill('qa-custom-role@example.com');
+    await page.locator('#role-0').click();
+    await page.getByRole('option', { name: 'Assistant', exact: true }).click();
+
+    await expect(page.locator('#account-type-0')).toHaveText(
+      t('ManageInvitationsPage.account_type_label'),
+    );
+    await expect(page.locator('#account-type-0')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#row-error-0')).toHaveText(
+      /Row 1: choose an account type\.|Wiersz 1: wybierz typ konta\./i,
+    );
+    const send = page.getByRole('button', { name: t('ManageInvitationsPage.send_invitations') });
+    await expect(send).toBeDisabled();
+    await send.click({ force: true });
+    expect(bulkRequests).toBe(0);
+
+    await page.locator('#account-type-0').click();
+    await page
+      .getByRole('option', { name: t('ManageInvitationsPage.account_type_educator') })
+      .click();
+    await expect(page.locator('#row-error-0')).toHaveCount(0);
+    await expect(send).toBeEnabled();
+  });
+
+  test('a pending role edit refuses a custom role inline instead of leaving the pair inconsistent', async ({
+    page,
+  }) => {
+    const pending = {
+      id: 'invite-pending-1',
+      email: 'qa-pending-custom@example.com',
+      targetOrgRoleId: 'role-member',
+      orgRoleName: 'member',
+      isAccepted: false,
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      renewableAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    };
+    await page.route('**/api/v1/organization/roles', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: [
+            { id: 'role-member', name: 'member', displayName: 'Student' },
+            { id: 'role-teacher', name: 'teacher', displayName: 'Teacher' },
+            { id: 'role-admin', name: 'admin', displayName: 'Admin' },
+            { id: 'custom-assistant-role', name: 'assistant', displayName: 'Assistant' },
+          ],
+        }),
+      });
+    });
+    await page.route(/\/api\/v1\/organization\/invites\?isAccepted=/, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: [pending] }),
+      });
+    });
+    let updateBody: unknown = null;
+    await page.route('**/api/v1/organization/invites/invite-pending-1', async (route) => {
+      updateBody = route.request().postDataJSON();
+      await route.fulfill({
+        status: 422,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: false, error: 'UNPROCESSABLE_ENTITY' }),
+      });
+    });
+
+    await loginAndOpenInvites(page);
+    const row = page.locator('table tbody tr').filter({ hasText: pending.email });
+    await expect(row).toHaveCount(1);
+    await row.getByRole('combobox').click();
+    await page.getByRole('option', { name: 'Assistant', exact: true }).click();
+
+    await expect(row.getByRole('alert')).toHaveText(
+      t('ManageInvitationsPage.role_edit_needs_account_type'),
+    );
+    expect(updateBody).toEqual({ targetOrgRoleId: 'custom-assistant-role' });
+    // The refused row keeps its previous role; no inconsistent pair is shown.
+    await expect(row.getByRole('combobox')).toHaveText('Student');
   });
 });

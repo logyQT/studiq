@@ -17,8 +17,8 @@ If it trusts a caller-supplied actor id, the caller acts as anyone:
 get_teacher_stats(p_user_id uuid, ...)
 ```
 
-The database has 19 deliberate `SECURITY DEFINER` functions: 13 policy helpers
-and 6 app RPCs. The four teacher RPCs already reference `auth.uid()`, and the
+The database has 20 deliberate `SECURITY DEFINER` functions: 13 policy helpers
+and 7 app RPCs. The four teacher RPCs already reference `auth.uid()`, and the
 invoker functions that take `p_user_id` are filtered by RLS. The gap is the
 next function: nothing states the rule, and nothing checks it.
 

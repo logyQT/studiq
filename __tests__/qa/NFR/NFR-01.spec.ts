@@ -33,9 +33,8 @@ import { loadTenant, loginAs, type QaRole, type QaTenant } from '#test/qa/fixtur
  *   to observe that state) and the settled activation form;
  * - the breadcrumb landmark and sonner's toast region (#1579) read Polish and are
  *   in the denylist below;
- * - `packages/ui` pagination still carries English accessible names („Go to
- *   previous page”). No swept screen renders it with the seeded data, and it is
- *   outside this case's denylist — recorded as an observation, not asserted.
+ * - `packages/ui` pagination reads Polish (#1579); no swept screen renders it, and its two
+ *   English names are in the denylist below;
  *
  * Mutation (proves this spec can fail): hard-coding `aria-label="Loading"` on the
  * shared `Spinner` in `packages/ui/src/components/ui/spinner.tsx` (the label
@@ -72,6 +71,8 @@ const ENGLISH_FRAGMENTS = [
   'Verifying invitation',
   'Breadcrumb',
   'Notifications',
+  'Go to previous page',
+  'Go to next page',
   '/month',
 ];
 

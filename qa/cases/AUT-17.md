@@ -11,30 +11,30 @@
 
 Zalogowany teacher1.
 
-## Steps
+## Steps (reconciled with ADR-0015 §7.1, §14.1 and ADR-0016 §4.9)
 
-1. Otwórz /app, /app/flashcards, /manage, /manage/roles, /setup/org.
+1. Otwórz /app, /app/flashcards, /manage, /manage/roles, /setup.
 
 ## Expected result
 
-- Przekierowanie do /edu. Wyjątek: /setup jest dozwolone dla nauczyciela (sprawdź, co się dzieje, gdy nauczyciel ma już organizację).
+- Trasy obszarów (`/app`, `/app/flashcards`, `/manage`, `/manage/roles`) ładują się (`200`, adres bez zmian), a widoczne dane wynikają z uprawnień aktywnej organizacji.
+- `/setup` jest trasą tylko dla zalogowanych; nauczyciel z organizacją widzi ekran potwierdzenia „Gotowe. Miłej pracy.”.
+- Usunięta podtrasa onboardingu managera zwraca `404`, bez przekierowania na `/dashboard`; panel innej roli nie pojawia się po nawigacji.
 
-## Kontrakt po ADR-0015 §7.1 i §14.1 (phase 6)
-
-Powyższy oczekiwany rezultat jest historyczny. Od phase 6 obowiązuje:
+## Kontrakt po ADR-0015 §7.1 i §14.1 (phase 6) oraz ADR-0016 §4.9
 
 - **Trasy obszarów (`/app`, `/app/flashcards`, `/manage`, `/manage/roles`) nie
   przekierowują** — link jest nawigacją, a granicą jest API (§7.1). Nauczyciel
   otwierający `/manage` dostaje stronę (`200`, adres bez zmian); jego odczyty
   decydują, co jest widoczne.
-- **`/setup/org` pozostaje trasą managera** i nauczyciel dostaje `307` z
-  `Location: /dashboard`; neutralny landing podstawia obszar z uprawnień aktywnej
-  organizacji, czyli `/edu`. `/setup` jest trasą edukatora i nadal odpowiada `200`;
-  ponieważ nauczyciel ma już organizację, bramka `/setup` odsyła go na landing, a
-  ten kończy na `/edu`.
+- **`/setup` jest trasą auth-only** z `allowUntyped` (ADR-0016 §4.2) i nie ma
+  wyjątku osobowego; nauczyciel z organizacją widzi potwierdzenie „Gotowe. Miłej
+  pracy.”, a nie krok wyboru roli.
+- **Usunięte podtrasy onboardingu zwracają `404`** dla zalogowanego nauczyciela;
+  nie ma już osobowego przekierowania na `/dashboard`.
 - Karta „brak dostępu” i ukrywanie pozycji menu to warstwa wizualna bramki
-  obszaru — osobny przypadek QA; ten scenariusz pinuje załadowanie tras, wyjątek
-  `/setup/org` i to, że panel innej roli nie pojawia się po landingu.
+  obszaru — osobny przypadek QA; ten scenariusz pinuje załadowanie tras i brak
+  panelu innej roli po nawigacji.
 
 ## Suite seed — tenant model (reconciled)
 
@@ -67,39 +67,22 @@ organization whose educator has **already onboarded**, which is what the
   tenant, its org list) and writes nothing. No global admin setting, feature flag,
   plan row, platform stat, singleton row or another worker's tenant is touched.
 
-## Observed during the suite walk (qa-env-6, shared app 3010 / DB 54421) — superseded by phase 6
+## Observed during the suite walk (slice 8, shared app)
 
-Zapis poniżej powstał przed phase 6 (proxy przekierowywał trasy po typie konta).
-Po zmianie trasy obszarów odpowiadają `200`; `307` dotyczy już tylko
-`/setup/org`, i to z `Location: /dashboard`. Reszta zapisu (landing na `/edu`,
-brak chromu innej roli, ścieżka `/setup`) pozostaje aktualna.
-
-Walked with `AUT-17#rmvsnywibeace` (tenant org `qa-aut-17-rmvsnywibeace`) and
-re-confirmed on the wire with the case tenant's educator cookie:
-
-- With an educator session, `/setup/org` answers `307` + `Location: /dashboard`
-  and the landing resolves `/edu`; the area routes (`/app`, `/app/flashcards`,
-  `/manage`, `/manage/roles`) answer `200` and keep their URL. After the landing
-  no student or manager panel is painted: the breadcrumb reads „Panel
+- With an educator session, `/app`, `/app/flashcards`, `/manage` and `/manage/roles`
+  answer `200` and keep their URL; the dashboard breadcrumb reads „Panel
   Nauczyciela”, and the educator sidebar has no `/app/study/learn`,
   `/manage/members` or `/manage/roles` link.
-- `/setup` is the stated exception and behaves as the case predicts:
-  - the route itself is not blocked for an educator — `GET /setup` is `200`
-    (unlike `/setup/org`, which is manager-only and `307`s to `/dashboard`);
-  - because the teacher already belongs to an organization
-    (`GET /api/v1/me/orgs` returns exactly the tenant org), the page's gate
-    renders its skeleton and then `router.replace`s to `/dashboard`, which
-    resolves `/edu` from the org's permissions. The first-run chooser („Witaj w
-    StudiQ”) is not shown — with an existing org `/setup` effectively resolves to
-    the dashboard.
+- `GET /setup` is `200` and renders „Gotowe. Miłej pracy.”; the first-run action
+  step is not shown because the teacher already belongs to an organization.
+- The deleted manager onboarding subroute answers `404` for the educator both via
+  `GET` and as a document; there is no persona redirect to `/dashboard`.
 - Adjacent paths, same surface:
   - the manager direction is symmetric: `/app`, `/app/flashcards` and `/edu` all
     load for the tenant manager (`200`), whose own dashboard is `/manage`;
-  - without a session the same paths answer
+  - without a session the same paths (including `/setup`) answer
     `307` + `Location: /login?next=<path>` and the browser shows the real login
-    form („Witaj ponownie”), i.e. the areas stay behind auth and the
-    `/setup/org` denial is an authorization decision, not the signed-out
-    fallback.
+    form („Witaj ponownie”), i.e. the areas stay behind auth.
 - Nothing global is involved: the area rules come from `routeRules`
   (`packages/server/src/config/routes.config.ts`) and the landing's area from the
   active org's permission map, so plans, feature flags and admin settings cannot
