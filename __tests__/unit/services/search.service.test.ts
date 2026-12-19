@@ -12,7 +12,7 @@ function expectSuccess<T>(result: ServiceResult<T>): T {
 
 vi.mock('@studiq/server/lib/authz', () => ({
   accessibleFilter: vi.fn().mockResolvedValue({ or: 'created_by.eq.user-1' }),
-  Permission: { FLASHCARD_READ: 'flashcard.read' },
+  Permission: { FLASHCARD_READ: 'flashcard.read', TOPIC_READ: 'topic.read' },
 }));
 
 const readable = vi.hoisted(() => ({ ids: new Set<string>() }));
@@ -246,6 +246,62 @@ describe('SearchService', () => {
       const result = await service.search('bone', ctx, 10, ['topic']);
 
       expect(result.success).toBe(false);
+    });
+
+    it('lets topic.read without flashcard.read read topics', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({ organization_id: 'org-1' });
+      mock.rpc.mockReturnValueOnce(qb(['t-1'].map(topic)));
+      readable.ids = new Set(['t-1']);
+
+      const result = await service.search('bone', { ...ctx, activeOrgId: 'org-1' }, 10, ['topic']);
+
+      expect(expectSuccess(result).map((row) => row.id)).toEqual(['t-1']);
+      expect(accessibleFilter).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ activeOrgId: 'org-1' }),
+        'topic.read',
+        'topic',
+      );
+    });
+
+    it('keeps topic results when the flashcard filter is impossible', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter)
+        .mockResolvedValueOnce({ _impossible: true })
+        .mockResolvedValueOnce({ organization_id: 'org-1' });
+      mock.rpc.mockReturnValueOnce(qb(['t-1'].map(topic)));
+      readable.ids = new Set(['t-1']);
+
+      const result = await service.search('bone', { ...ctx, activeOrgId: 'org-1' });
+
+      expect(expectSuccess(result).map((row) => row.id)).toEqual(['t-1']);
+      expect(mock.rpc).toHaveBeenCalledExactlyOnceWith('search_topics', {
+        search_query: 'bone',
+        result_limit: 20,
+        p_organization_id: 'org-1',
+      });
+    });
+
+    it('gives the topic RPC the topic.read scope, not the flashcard scope', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter)
+        .mockResolvedValueOnce({ organization_id: 'org-cards' })
+        .mockResolvedValueOnce({ created_by: 'user-1', organization_id_null: true });
+      mock.rpc.mockReturnValueOnce(qb([]));
+      mock.rpc.mockReturnValueOnce(qb(['t-1'].map(topic)));
+      readable.ids = new Set(['t-1']);
+
+      const result = await service.search('bone', { ...ctx, activeOrgId: 'org-1' }, 10, [
+        'flashcard',
+        'topic',
+      ]);
+
+      expect(expectSuccess(result).map((row) => row.id)).toEqual(['t-1']);
+      expect(mock.rpc).toHaveBeenCalledWith('search_topics', {
+        search_query: 'bone',
+        result_limit: 20,
+        p_organization_id: undefined,
+      });
     });
 
     it('asks only for the requested type', async () => {

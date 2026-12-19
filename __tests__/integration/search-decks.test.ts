@@ -15,6 +15,7 @@ describe('search_decks RPC', () => {
   beforeAll(async () => {
     owner = await before({ role: 'educator', org: true });
     reader = await before({ role: 'student' });
+    other = await before({ role: 'educator', org: true });
     const orgId = owner.orgId ?? '';
     const groupId = owner.defaultGroupId ?? '';
     const joined = await db
@@ -50,10 +51,16 @@ describe('search_decks RPC', () => {
     shared = decks.data?.find((d) => d.name === 'Anatomia mięśni')?.id ?? '';
     const link = await db.from('deck_groups').insert({ deck_id: shared, group_id: groupId });
     expect(link.error).toBeNull();
+    const outsiderDeck = await db.from('flashcard_decks').insert({
+      name: 'Anatomia obcej organizacji',
+      created_by: other.user.id,
+      organization_id: other.orgId ?? '',
+      visibility: 'group',
+    });
+    expect(outsiderDeck.error).toBeNull();
   });
 
   it('finds no shared deck of a group the caller is not in, or of another organisation', async () => {
-    other = await before({ role: 'educator', org: true });
     const otherOrg = { p_user_id: reader.user.id, p_organization_id: other.orgId ?? '' };
     expect(await found(otherOrg)).toEqual([]);
     expect(await found({ p_user_id: other.user.id, p_organization_id: owner.orgId ?? '' })).toEqual(
@@ -62,9 +69,10 @@ describe('search_decks RPC', () => {
   });
 
   afterAll(async () => {
-    await cleanupOrganizationDeep(other.orgId ?? '');
     await cleanupFlashcardDecks(reader.user.id);
     await cleanupFlashcardDecks(owner.user.id);
+    await cleanupFlashcardDecks(other.user.id);
+    await cleanupOrganizationDeep(other.orgId ?? '');
     await cleanupOrganizationDeep(owner.orgId ?? '');
   });
 

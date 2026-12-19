@@ -62,7 +62,7 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
     ],
     queryFn: ({ pageParam }) =>
       apiGet<{ items: Flashcard[]; nextCursor: string | null; hasMore: boolean }>(
-        `/api/v1/flashcards?topicIds=${viewTopicId}&limit=50${pageParam ? `&cursor=${pageParam}` : ''}`,
+        `/api/v1/flashcards?topicIds=${encodeURIComponent(viewTopicId ?? '')}&limit=50${pageParam ? `&cursor=${pageParam}` : ''}`,
       ),
     getNextPageParam: (lastPage) => lastPage.nextCursor,
     initialPageParam: '',
@@ -180,7 +180,7 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
       <TopicViewDialog
         viewTopic={viewTopic}
         viewFlashcards={viewFlashcards}
-        open={!!viewTopicId}
+        open={!!viewTopic}
         onOpenChange={closeView}
         t={t}
       />

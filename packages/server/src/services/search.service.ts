@@ -36,13 +36,24 @@ export class SearchService {
   ): Promise<ServiceResult<SearchResult[]>> {
     const supabase = await this.clientFactory();
 
-    const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
-    if (isImpossibleFilter(filter)) return success([]);
+    const flashcardFilter =
+      types.includes('flashcard') || types.includes('deck')
+        ? await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard')
+        : null;
+    const topicFilter = types.includes('topic')
+      ? await accessibleFilter(ctx, Permission.TOPIC_READ, 'topic')
+      : null;
 
     const [cards, decks, topics] = await Promise.all([
-      types.includes('flashcard') ? this.searchFlashcards(supabase, q, ctx, filter, limit) : null,
-      types.includes('deck') ? this.searchDecks(supabase, q, ctx, filter, limit) : null,
-      types.includes('topic') ? this.searchTopics(supabase, q, ctx, filter, limit) : null,
+      types.includes('flashcard') && flashcardFilter && !isImpossibleFilter(flashcardFilter)
+        ? this.searchFlashcards(supabase, q, ctx, flashcardFilter, limit)
+        : null,
+      types.includes('deck') && flashcardFilter && !isImpossibleFilter(flashcardFilter)
+        ? this.searchDecks(supabase, q, ctx, flashcardFilter, limit)
+        : null,
+      types.includes('topic') && topicFilter && !isImpossibleFilter(topicFilter)
+        ? this.searchTopics(supabase, q, ctx, topicFilter, limit)
+        : null,
     ]);
     const rows: SearchResult[] = [];
     const answers: (ServiceResult<SearchResult[]> | null)[] = [decks, topics, cards];

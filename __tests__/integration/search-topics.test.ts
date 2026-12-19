@@ -53,9 +53,21 @@ describe('search_topics RPC', () => {
           organization_id: null,
           visibility: 'personal',
         },
+        {
+          name: 'Neurologia moja w organizacji',
+          created_by: reader.user.id,
+          organization_id: orgId,
+          visibility: 'personal',
+        },
         { ...shared, name: 'Neurologia grupy', visibility: 'group' },
         { ...shared, name: 'Neurologia ukryta', visibility: 'personal' },
         { ...shared, name: 'Neurologia innej grupy', visibility: 'group' },
+        {
+          name: 'Neurologia obcej organizacji',
+          created_by: outsider.user.id,
+          organization_id: outsider.orgId ?? '',
+          visibility: 'group',
+        },
       ])
       .select('id, name');
     expect(topics.error).toBeNull();
@@ -125,7 +137,11 @@ describe('search_topics RPC', () => {
   it('finds a topic shared to a group of the caller by a prefix, with the cards of that scope', async () => {
     const rows = await found(owner.orgId);
 
-    expect(rows.map((row) => [row.name, row.card_count])).toEqual([['Neurologia grupy', 1]]);
+    expect(rows.map((row) => row.name).toSorted()).toEqual([
+      'Neurologia grupy',
+      'Neurologia moja w organizacji',
+    ]);
+    expect(rows.find((row) => row.name === 'Neurologia grupy')?.card_count).toBe(1);
   });
 
   it('finds nothing of another organisation', async () => {
