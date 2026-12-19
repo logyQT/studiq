@@ -9,7 +9,12 @@ import {
   createTestUser,
   type TestUserFixture,
 } from '#test/helpers/test-user';
-import { cleanupOrganizationDeep, createServiceClient, mockUser } from '#test/integration/helpers';
+import {
+  cleanupOrganizationDeep,
+  createServiceClient,
+  mockSignedInUser,
+  mockUser,
+} from '#test/integration/helpers';
 import { createNextRequest, createNextRequestWithParams } from '#test/integration/test-utils';
 import { PUT as updateQuestion } from '@/app/(backend)/api/v1/questions/[id]/route';
 import { POST as importQuestions } from '@/app/(backend)/api/v1/questions/banks/[id]/import/route';
@@ -242,8 +247,9 @@ describe('Question authoring rules (#1173)', () => {
   });
 
   it('enforces the same rule on import and carries the model answer', async () => {
+    // The import calls a function granted to `authenticated` only, so it needs a real session.
+    await mockSignedInUser(teacher.user);
     const importBody = (questions: unknown[]) => {
-      mockUser(teacher.user);
       const { request, params } = createNextRequestWithParams(
         `http://localhost/api/v1/questions/banks/${bankId}/import`,
         { id: bankId },

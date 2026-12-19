@@ -33,7 +33,6 @@ import { BulkActionBar } from '@/components/shared/bulk-action-bar';
 import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { PageGrid } from '@/components/shared/page-grid';
 import { ScrollportBottomBar } from '@/components/shared/scrollport-bottom-bar';
-import { SelectAllRow } from '@/components/shared/select-all-row';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useMarkSharedDeck } from '@/hooks/use-class-steps';
@@ -801,16 +800,6 @@ export function DeckDetailScreen({
 
       <h3 className="text-lg font-semibold sm:hidden">{t('flashcards_section')}</h3>
 
-      {selection.isSelecting && flashcards.length > 0 && (
-        <SelectAllRow
-          t={t}
-          selectedCount={selection.selectedIds.size}
-          total={flashcards.length}
-          onSelectAll={() => selection.handleSelectAll(flashcards.map((fc) => fc.id))}
-          onDeselectAll={selection.handleDeselectAll}
-        />
-      )}
-
       <PageGrid
         isLoading={flashcardsLoading}
         skeleton={
@@ -958,6 +947,7 @@ export function DeckDetailScreen({
               }),
             );
           const canBulkMove =
+            selectedFlashcards.length > 0 &&
             permission('deck.update', {
               createdBy: currentDeck?.created_by,
               orgId: currentDeck?.organization_id,
@@ -970,7 +960,12 @@ export function DeckDetailScreen({
             );
           return (
             <BulkActionBar
+              t={t}
+              active={selection.isSelecting && flashcards.length > 0}
               selectedCount={selection.selectedIds.size}
+              total={flashcards.length}
+              onSelectAll={() => selection.handleSelectAll(flashcards.map((fc) => fc.id))}
+              onDeselectAll={selection.handleDeselectAll}
               onClearSelection={selection.handleClearSelection}
             >
               <Button

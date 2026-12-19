@@ -1,7 +1,6 @@
 'use client';
 
 import { Button } from '@studiq/ui';
-import { Check, Minus, X, Zap } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { type ReactNode, useEffect, useRef } from 'react';
 import { FlashcardFlip } from '@/components/flashcards/flashcard-flip';
@@ -19,7 +18,11 @@ function RatingText({ label, hint }: { label: string; hint?: string }) {
   return (
     <span className="flex items-baseline gap-1.5 leading-tight">
       <span>{label}</span>
-      {hint && <span className="text-xs font-normal text-muted-foreground">{hint}</span>}
+      {hint && (
+        <span className="text-xs font-normal text-muted-foreground max-sm:text-sm max-sm:text-foreground/75">
+          {hint}
+        </span>
+      )}
     </span>
   );
 }
@@ -232,8 +235,8 @@ export function FlashcardReview({
       {progress}
 
       {/*
-       * Each rating carries its hue in the edge, the fill and the icon; the words
-       * stay foreground so the scale reads as one control group instead of four
+       * Each rating carries its hue in the edge and the fill; the words stay
+       * foreground so the scale reads as one control group instead of four
        * coloured labels. Again and easy take the semantic tokens, which flip with
        * the theme. The two middle steps take the palette, because the token set
        * has a single warning hue and at its chroma amber and orange collapse into
@@ -252,55 +255,55 @@ export function FlashcardReview({
       <div
         className={cn(
           'grid grid-cols-2 gap-2 transition-opacity duration-150',
+          // On phones the ratings are full-bleed Kahoot-style blocks: a 2px gap
+          // separates them, they reach the side and bottom edges, and they fill
+          // the space left under the card.
+          'max-sm:-mx-4 max-sm:-mb-4 max-sm:flex-1 max-sm:grid-rows-2 max-sm:gap-0.5',
           isFlipped ? '' : 'pointer-events-none opacity-30',
         )}
       >
         <Button
           variant="ghost"
           disabled={!isFlipped}
-          className="col-start-1 row-start-1 border border-destructive/40 bg-destructive/8 text-foreground hover:bg-destructive/12 disabled:opacity-100 dark:hover:bg-destructive/12"
+          className="col-start-1 row-start-1 border border-destructive/40 bg-destructive/8 text-foreground hover:bg-destructive/12 disabled:opacity-100 max-sm:h-auto max-sm:min-h-18 max-sm:rounded-none max-sm:border-0 max-sm:bg-destructive/40 max-sm:text-base max-sm:font-semibold max-sm:hover:bg-destructive/40 dark:hover:bg-destructive/12 dark:max-sm:hover:bg-destructive/40"
           onClick={() => onRate(1)}
           aria-label={ratingLabels.again}
           aria-description={ratingHints?.[1]}
           aria-keyshortcuts="1"
         >
-          <X className="mr-1.5 size-4 text-destructive" />
           <RatingText label={ratingLabels.again} hint={ratingHints?.[1]} />
         </Button>
         <Button
           variant="ghost"
           disabled={!isFlipped}
-          className="col-start-1 row-start-2 border border-orange-600/40 bg-orange-600/8 text-foreground hover:bg-orange-600/12 disabled:opacity-100 dark:border-orange-400/40 dark:bg-orange-400/8 dark:hover:bg-orange-400/12"
+          className="col-start-1 row-start-2 border border-orange-600/40 bg-orange-600/8 text-foreground hover:bg-orange-600/12 disabled:opacity-100 max-sm:h-auto max-sm:min-h-18 max-sm:rounded-none max-sm:border-0 max-sm:bg-orange-600/40 max-sm:text-base max-sm:font-semibold max-sm:hover:bg-orange-600/40 dark:border-orange-400/40 dark:bg-orange-400/8 dark:hover:bg-orange-400/12 dark:max-sm:bg-orange-500/40 dark:max-sm:hover:bg-orange-500/40"
           onClick={() => onRate(2)}
           aria-label={ratingLabels.hard}
           aria-description={ratingHints?.[2]}
           aria-keyshortcuts="2"
         >
-          <Minus className="mr-1.5 size-4 text-orange-600 dark:text-orange-400" />
           <RatingText label={ratingLabels.hard} hint={ratingHints?.[2]} />
         </Button>
         <Button
           variant="ghost"
           disabled={!isFlipped}
-          className="col-start-2 row-start-1 border border-amber-600/40 bg-amber-600/8 text-foreground hover:bg-amber-600/12 disabled:opacity-100 dark:border-amber-400/40 dark:bg-amber-400/8 dark:hover:bg-amber-400/12"
+          className="col-start-2 row-start-1 border border-amber-600/40 bg-amber-600/8 text-foreground hover:bg-amber-600/12 disabled:opacity-100 max-sm:h-auto max-sm:min-h-18 max-sm:rounded-none max-sm:border-0 max-sm:bg-amber-400/45 max-sm:text-base max-sm:font-semibold max-sm:hover:bg-amber-400/45 dark:border-amber-400/40 dark:bg-amber-400/8 dark:hover:bg-amber-400/12 dark:max-sm:bg-amber-400/40 dark:max-sm:hover:bg-amber-400/40"
           onClick={() => onRate(3)}
           aria-label={ratingLabels.good}
           aria-description={ratingHints?.[3]}
           aria-keyshortcuts="3"
         >
-          <Check className="mr-1.5 size-4 text-amber-600 dark:text-amber-400" />
           <RatingText label={ratingLabels.good} hint={ratingHints?.[3]} />
         </Button>
         <Button
           variant="ghost"
           disabled={!isFlipped}
-          className="col-start-2 row-start-2 border border-success/40 bg-success/8 text-foreground hover:bg-success/12 disabled:opacity-100 dark:hover:bg-success/12"
+          className="col-start-2 row-start-2 border border-success/40 bg-success/8 text-foreground hover:bg-success/12 disabled:opacity-100 max-sm:h-auto max-sm:min-h-18 max-sm:rounded-none max-sm:border-0 max-sm:bg-success/40 max-sm:text-base max-sm:font-semibold max-sm:hover:bg-success/40 dark:hover:bg-success/12 dark:max-sm:hover:bg-success/40"
           onClick={() => onRate(4)}
           aria-label={ratingLabels.easy}
           aria-description={ratingHints?.[4]}
           aria-keyshortcuts="4"
         >
-          <Zap className="mr-1.5 size-4 text-success" />
           <RatingText label={ratingLabels.easy} hint={ratingHints?.[4]} />
         </Button>
       </div>

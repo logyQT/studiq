@@ -41,6 +41,7 @@ import {
 import { flashcardKeys } from '@/lib/query-keys';
 import { formatRatingHint, hintSettingsFor, ratingHints } from '@/lib/rating-hints';
 import { overlayOpen } from '@/lib/shortcuts';
+import { cn } from '@/lib/utils';
 
 interface Flashcard {
   id: string;
@@ -1069,19 +1070,22 @@ export default function SessionClient(props: SessionClientProps) {
     <>
       <div className="mx-auto flex max-w-2xl min-h-full flex-col">
         <div className="flex flex-1 flex-col gap-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               {cardState.labelKey !== 'card_state_review' && cardState.labelKey !== '' && (
-                <Badge variant={cardState.isLeech ? 'destructive' : 'secondary'}>
+                <Badge
+                  variant={cardState.isLeech ? 'destructive' : 'secondary'}
+                  className="max-sm:hidden"
+                >
                   {cardState.isLeech && <Brain className="mr-1 size-3" />}
                   {cardState.label}
                 </Badge>
               )}
-            </div>
-            <div className="flex items-center gap-2">
               <Badge variant="outline">
                 {t('correct_badge', { correct: correctCount, total: totalAnswered })}
               </Badge>
+            </div>
+            <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
               {isLimited && (
                 <Badge>
                   {t('remembered_badge', { correct: correctCount, target: targetCount })}
@@ -1107,9 +1111,14 @@ export default function SessionClient(props: SessionClientProps) {
           {isLimited && <Progress value={progress} />}
 
           {(currentCard.deckName || currentCard.topicNames.length > 0) && (
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <div
+              className={cn(
+                'flex flex-wrap items-center justify-center gap-1.5',
+                currentCard.topicNames.length === 0 && 'max-sm:hidden',
+              )}
+            >
               {currentCard.deckName && (
-                <Badge variant="outline" className="text-xs font-normal">
+                <Badge variant="outline" className="text-xs font-normal max-sm:hidden">
                   {currentCard.deckName}
                 </Badge>
               )}
@@ -1137,13 +1146,13 @@ export default function SessionClient(props: SessionClientProps) {
             progress={
               <>
                 {!isCram && isLearningState && (
-                  <div className="text-center text-sm text-muted-foreground">
+                  <div className="text-center text-sm text-muted-foreground max-sm:hidden">
                     {t('step_indicator', { step: (cardState.step ?? 0) + 1 })}
                   </div>
                 )}
 
                 {nextReviewAt && (
-                  <p className="text-center text-xs text-muted-foreground">
+                  <p className="text-center text-xs text-muted-foreground max-sm:hidden">
                     {t('next_review_line', {
                       date: formatDateTime(nextReviewAt, locale),
                       interval: nextReviewInterval ?? '--',
