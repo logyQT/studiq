@@ -13,6 +13,7 @@ import {
   canReadQuestionKey,
   carriesAnswerKey,
   readQuestionKeys,
+  type QuestionKey,
   type QuestionKeyResource,
   withAnswerKey,
 } from '@studiq/server/lib/question-keys';
@@ -112,13 +113,20 @@ const QUESTION_SELECT_BY_TOPIC =
  * `explanation` at all (absent, not null) — R4.
  */
 async function withKeys<
-  T extends { id: string; question_answers: readonly { id: string }[] } & QuestionKeyResource,
+  T extends {
+    id: string;
+    type?: string | null;
+    question_answers: readonly { id: string }[];
+  } & QuestionKeyResource,
 >(rows: T[], ctx: RequestContext): Promise<T[]> {
   const keyedIds = new Set(rows.filter((row) => canReadQuestionKey(ctx, row)).map((row) => row.id));
-  if (keyedIds.size === 0) return rows;
-
-  const keys = await readQuestionKeys([...keyedIds]);
-  return rows.map((row) => (keyedIds.has(row.id) ? withAnswerKey(row, keys.get(row.id)) : row));
+  const keys =
+    keyedIds.size > 0 ? await readQuestionKeys([...keyedIds]) : new Map<string, QuestionKey>();
+  return rows.map((row) => {
+    if (keyedIds.has(row.id)) return withAnswerKey(row, keys.get(row.id));
+    // A spelling item's options are its accepted answers; only the key reader may see them.
+    return row.type === 'spelling' ? { ...row, question_answers: [] } : row;
+  });
 }
 
 /**

@@ -917,6 +917,29 @@ describe('QuestionService', () => {
       expect(readQuestionKeys).not.toHaveBeenCalled();
     });
 
+    it('hides accepted spellings from a reader who cannot read the key', async () => {
+      keyAccess.canReadQuestionKey.mockReturnValue(false);
+      mock.from.mockReturnValue(
+        chain({
+          id: 'q-spell',
+          type: 'spelling',
+          content: 'dom',
+          question_answers: [{ id: 'ans-1', content: 'house', order_index: 0 }],
+        }),
+      );
+
+      const result = await service.getById('q-spell', ctx);
+
+      expect(result.success).toBe(true);
+      expect(result.data).toStrictEqual({
+        id: 'q-spell',
+        type: 'spelling',
+        content: 'dom',
+        question_answers: [],
+        topics: [],
+      });
+    });
+
     it('adds the key and the explanation for a staff caller, from that question id', async () => {
       keyAccess.canReadQuestionKey.mockReturnValue(true);
       mock.from.mockReturnValue(chain(questionRow));

@@ -63,6 +63,13 @@ function readOption(value: unknown): SnapshotOption | null {
 }
 
 /** Narrows a `jsonb` snapshot column; malformed is `null`, and the caller decides. */
+/** A take payload never carries the accepted spellings of a spelling item. */
+export function withoutSpellingAnswers<T extends { type: string; question_answers: unknown[] }>(
+  question: T,
+): T {
+  return question.type === 'spelling' ? { ...question, question_answers: [] } : question;
+}
+
 export function snapshotFromJson(value: unknown): QuestionSnapshot | null {
   if (!isRecord(value)) return null;
   const { id, content, type, question_answers } = value;

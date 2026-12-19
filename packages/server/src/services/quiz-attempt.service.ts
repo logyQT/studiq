@@ -633,6 +633,13 @@ export class QuizAttemptService {
     if (!question) return failure('BAD_REQUEST');
 
     const key = (await readQuestionKeys([data.answer.questionId])).get(data.answer.questionId);
+    if (carriesAnswerKey(key)) {
+      const exposed = await recordExposure({
+        studentId: ctx.userId,
+        questionIds: [data.answer.questionId],
+      });
+      if (isFailure(exposed)) return exposed;
+    }
     const acceptedAnswers = acceptedAnswersOf(key);
     const isChoice = question.type !== 'open' && question.type !== 'spelling';
 
