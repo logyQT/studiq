@@ -71,7 +71,7 @@ export const QUESTION_TYPE_CONTRACTS: Record<QuestionType, QuestionTypeContract>
     displayName: 'Spelling',
     summary: 'one or more accepted spellings as answers, every one marked isCorrect: true',
     answersRule:
-      'one or more accepted spellings; set isCorrect: true on every spelling (leave out options)',
+      'one or more accepted spellings; mark every spelling isCorrect: true (leave out options)',
     explanationRule:
       'optional feedback shown after the answer is checked. Do not use it to give away the spelling',
     modelAnswerRule: 'leave out',
@@ -94,36 +94,37 @@ function joinWithAnd(parts: readonly string[]): string {
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
-const QUESTION_TYPE_SHAPES = QUESTION_TYPES.map(
-  (type) => `${type} (${QUESTION_TYPE_CONTRACTS[type].summary})`,
-);
-const EXPLANATION_REQUIRED_TYPES = QUESTION_TYPES.filter(
-  (type) => QUESTION_TYPE_CONTRACTS[type].explanation === 'required',
-);
-const EXPLANATION_OPTIONAL_TYPES = QUESTION_TYPES.filter(
-  (type) => QUESTION_TYPE_CONTRACTS[type].explanation === 'optional',
-);
-const MODEL_ANSWER_TYPES = QUESTION_TYPES.filter(
-  (type) => QUESTION_TYPE_CONTRACTS[type].modelAnswer === 'required',
-);
+/** The question-authoring paragraph for a list of types, embedded in the system prompt. */
+export function questionAuthoringPrompt(types: readonly QuestionType[]): string {
+  const shapes = types.map((type) => `${type} (${QUESTION_TYPE_CONTRACTS[type].summary})`);
+  const explanationRequired = types.filter(
+    (type) => QUESTION_TYPE_CONTRACTS[type].explanation === 'required',
+  );
+  const explanationOptional = types.filter(
+    (type) => QUESTION_TYPE_CONTRACTS[type].explanation === 'optional',
+  );
+  const modelAnswer = types.filter(
+    (type) => QUESTION_TYPE_CONTRACTS[type].modelAnswer === 'required',
+  );
+  return [
+    `Every question is ${joinWithAnd(shapes)}.`,
+    'The question and every option are at most 255 characters.',
+    explanationRequired.length > 0
+      ? `Every ${joinWithAnd(explanationRequired)} question needs an explanation of at least one full sentence that teaches the reasoning: never point at an option by letter or position ("B", "the second one") and never repeat an option word for word.`
+      : '',
+    explanationOptional.length > 0
+      ? `For ${joinWithAnd(explanationOptional)}, an explanation is optional feedback.`
+      : '',
+    modelAnswer.length > 0
+      ? `Every ${joinWithAnd(modelAnswer)} question needs a model answer.`
+      : '',
+    'If the tool reports problems, write the failing questions again. The user reviews the questions and chooses where to save them, so do not repeat them in your final message.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
 
-/** The question-authoring paragraph embedded in the system prompt. */
-export const QUESTION_AUTHORING_PROMPT = [
-  `Every question is ${joinWithAnd(QUESTION_TYPE_SHAPES)}.`,
-  'The question and every option are at most 255 characters.',
-  EXPLANATION_REQUIRED_TYPES.length > 0
-    ? `Every ${joinWithAnd(EXPLANATION_REQUIRED_TYPES)} question needs an explanation of at least one full sentence that teaches the reasoning: never point at an option by letter or position ("B", "the second one") and never repeat an option word for word.`
-    : '',
-  EXPLANATION_OPTIONAL_TYPES.length > 0
-    ? `For ${joinWithAnd(EXPLANATION_OPTIONAL_TYPES)}, an explanation is optional feedback.`
-    : '',
-  MODEL_ANSWER_TYPES.length > 0
-    ? `Every ${joinWithAnd(MODEL_ANSWER_TYPES)} question needs a model answer.`
-    : '',
-  'If the tool reports problems, write the failing questions again. The user reviews the questions and chooses where to save them, so do not repeat them in your final message.',
-]
-  .filter(Boolean)
-  .join(' ');
+export const QUESTION_AUTHORING_PROMPT = questionAuthoringPrompt(QUESTION_TYPES);
 
 /** Question types as the agent tool description names them. */
 export const QUESTION_TYPES_LIST = QUESTION_TYPES.join(', ');

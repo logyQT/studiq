@@ -21,7 +21,7 @@ const ISSUES_REPORTED = 10;
 
 const answerSchema = z.object({
   content: z.string().describe('The option text or accepted spelling, at most 255 characters'),
-  isCorrect: z.boolean().describe('true for a correct option or accepted spelling'),
+  isCorrect: z.boolean().describe('marks a correct option or accepted spelling'),
 });
 
 const questionSchema = z.object({

@@ -2,9 +2,11 @@ import { systemPrompt } from '@studiq/server/agents/system';
 import { generateQuestionsTool } from '@studiq/server/agents/tools/generic/generate-questions.tool';
 import { listQuestionsTool } from '@studiq/server/agents/tools/read/list-questions.tool';
 import {
+  ANSWERS_FIELD_DESCRIPTION,
   QUESTION_AUTHORING_PROMPT,
   QUESTION_TYPE_CONTRACTS,
   QUESTION_TYPES,
+  questionAuthoringPrompt,
   type QuestionType,
 } from '@studiq/server/lib/question-types';
 import { QuestionTypeEnum } from '@studiq/server/models/question.model';
@@ -57,6 +59,9 @@ async function acceptsToolInput(
 describe('the question type contract', () => {
   it('is the source of the API enum and covers every declared type', () => {
     expect([...QuestionTypeEnum.options]).toEqual([...QUESTION_TYPES]);
+    expect([...QUESTION_TYPES]).toEqual(
+      expect.arrayContaining(['mcq', 'true_false', 'open', 'spelling']),
+    );
     expect(Object.keys(QUESTION_TYPE_CONTRACTS).toSorted()).toEqual([...QUESTION_TYPES].toSorted());
     for (const type of QUESTION_TYPES) {
       const contract = QUESTION_TYPE_CONTRACTS[type];
@@ -65,6 +70,26 @@ describe('the question type contract', () => {
       expect(contract.explanationRule, type).not.toBe('');
       expect(contract.modelAnswerRule, type).not.toBe('');
     }
+  });
+
+  it('tells the model how to mark accepted spellings and which artefacts each type needs', () => {
+    expect(QUESTION_AUTHORING_PROMPT).toContain('isCorrect: true');
+    expect(QUESTION_AUTHORING_PROMPT).toContain(
+      'For spelling, an explanation is optional feedback.',
+    );
+    expect(QUESTION_AUTHORING_PROMPT).toContain('Every open question needs a model answer.');
+    expect(QUESTION_AUTHORING_PROMPT).toContain(
+      'Every mcq and true_false question needs an explanation',
+    );
+    expect(QUESTION_AUTHORING_PROMPT).not.toContain('  ');
+    expect(ANSWERS_FIELD_DESCRIPTION).toContain('mark every spelling isCorrect: true');
+
+    const singleTypePrompt = questionAuthoringPrompt(['mcq']);
+    expect(singleTypePrompt).toContain('Every mcq question needs an explanation');
+    expect(singleTypePrompt).not.toContain('  ');
+    expect(questionAuthoringPrompt(['spelling'])).toContain(
+      'For spelling, an explanation is optional feedback.',
+    );
   });
 
   it('drives the question-authoring paragraph and the quiz capability list in the system prompt', () => {

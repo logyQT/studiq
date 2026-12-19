@@ -249,6 +249,22 @@ describe('gradePractice', () => {
     });
     expect(gradePractice(spellQuestions, answering({}), 'now').attempt.score).toBe(0);
   });
+
+  it('ignores a rejected spelling variant when grading', () => {
+    const spellQuestion = toQuizQuestions(
+      questionsFromToolOutput({ type: 'questions', questions: [spelling] })?.questions ?? [],
+    ).map((question) => ({
+      ...question,
+      question_answers: [
+        { id: 'a-0-0', content: 'house', is_correct: true },
+        { id: 'a-0-1', content: 'hous', is_correct: false },
+      ],
+    }));
+
+    const graded = gradePractice(spellQuestion, answering({ 'q-0': { text: 'hous' } }), 'now');
+    expect(graded.given['q-0']?.is_correct).toBe(false);
+    expect(graded.attempt.score).toBe(0);
+  });
 });
 
 describe('toQuizQuestions with shuffled options', () => {
