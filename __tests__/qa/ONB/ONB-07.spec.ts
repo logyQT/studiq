@@ -23,7 +23,7 @@ import { expect, loadTenant, loginAs, test, type QaTenant } from '#test/qa/fixtu
  * org `teacher` in org B — is a product-API write in `test.beforeEach`: the
  * invitation is minted by the org admin (`POST /api/v1/organization/invites`, the
  * same request `/manage/invites` makes) and accepted by the educator
- * (`POST /api/v1/organization/invites/accept`, the `/app/join` request). A
+ * (`POST /api/v1/organization/invites/accept`, the join step's request). A
  * `members` roster cannot express it because it only shapes one organization.
  *
  * The third organization the teacher must never reach is also product state: the

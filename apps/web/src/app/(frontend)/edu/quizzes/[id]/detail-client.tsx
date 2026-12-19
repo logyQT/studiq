@@ -114,7 +114,7 @@ export function QuizDetailClient() {
 
   return (
     <div className="p-6 max-w-3xl mx-auto space-y-6">
-      <BackLink href="/edu/quizzes" label={t('edit')} />
+      <BackLink href="/edu/quizzes" label={t('back_to_quizzes')} />
 
       <div className="flex items-start justify-between">
         <div>

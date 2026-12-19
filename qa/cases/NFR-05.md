@@ -34,13 +34,13 @@ The suite version uses the case's own tenant and never the legacy accounts.
   The spec reads the credentials through `loadTenant('NFR-05')`.
 - Step 1 (`/login`, `/register`) is public: no session and no tenant row are needed. The login
   leg signs in as the tenant's `student` to prove Enter really submits; the registration leg
-  submits an empty form (selecting an account type first), so no account is created and the
-  run leaves no residue.
+  submits an empty form (name, e-mail and password only; ADR-0016 §4.5), so no account is
+  created and the run leaves no residue.
 - Step 2 needs one dialog on an authenticated page: the tenant `student` opens
   `/app/flashcards` and uses the „Nowa talia” dialog. The dialog is opened and closed without
   saving, so the tenant's data is untouched.
 - Step 3 measures the focus cue on the elements the steps reach: the „StudiQ” wordmark,
-  the two form fields and the submit button on `/login`, the account-type trigger on
+  the two form fields and the submit button on `/login`, the form fields and submit button on
   `/register`, and the dialog's close button and trigger.
 - Not used: no other tenant, no global admin setting, feature flag, plan row/catalogue,
   platform stat or singleton row. Every test is re-runnable against an already-seeded tenant.
@@ -54,10 +54,8 @@ The suite version uses the case's own tenant and never the legacy accounts.
 - Enter in the password field posts `/api/v1/auth/login` (200) and lands on the student
   dashboard — the form is submitted, not just a client-side validation pass.
 - `/register` tab order: the panel's „StudiQ” wordmark → „Zaloguj się” → name → e-mail →
-  account type → password → „Zarejestruj się”. The account type is a Radix listbox: Space
-  opens it and focus lands on the first option, Esc closes it without selecting and returns
-  focus to the trigger, Space + ArrowDown + Enter selects „Nauczycielem” (form value
-  `educator`) and returns focus.
+  password → „Zarejestruj się”. Sign-up has no account-type control (ADR-0016 §4.5), so
+  focus moves straight from e-mail to password.
 - Enter in the register form submits it: with empty required fields the three validation
   messages (name, e-mail, password) render and the user stays on `/register` — no account is
   created.

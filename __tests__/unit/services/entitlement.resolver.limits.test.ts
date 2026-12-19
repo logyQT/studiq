@@ -114,8 +114,9 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
       planLimits: { hub: ORG_LIMITS, free: PERSONAL_LIMITS },
     });
 
-    const { limits } = await resolver.resolveEntitlements(memberCtx());
+    const { limits, limitSources } = await resolver.resolveEntitlements(memberCtx());
 
+    expect(limitSources).toMatchObject({ max_flashcards: 'org', max_students: 'org' });
     // org hub 2000 vs personal base 100 → the org is the floor, max wins.
     expect(limits.max_flashcards).toBe(2000);
     // hub carries no AI quota and the free personal plan adds none → 0.
@@ -123,6 +124,20 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
     // Org-scope keys come from the org plan only.
     expect(limits.max_students).toBe(50);
     expect(limits.max_groups).toBe(20);
+  });
+
+  it('a manager takes the user keys and the org keys from the organisation plan', async () => {
+    mockResolverTables(mock, {
+      orgPlan: 'hub',
+      roleProfile: 'all',
+      planLimits: { hub: ORG_LIMITS },
+    });
+
+    const { limitSources } = await resolver.resolveEntitlements(
+      memberCtx({ accountType: AccountType.MANAGER, orgRoleId: 'role-manager' }),
+    );
+
+    expect(limitSources).toMatchObject({ max_decks: 'org', max_students: 'org' });
   });
 
   it('row 3: org member seated — user keys are max of org, seat and personal, org keys never see the seat', async () => {
@@ -206,10 +221,12 @@ describe('EntitlementResolver limits composition (ADR-0015 §6.2)', () => {
       planLimits: { hub: ORG_LIMITS, free: PERSONAL_LIMITS },
     });
 
-    const { limits, sources } = await resolver.resolveEntitlements(memberCtx());
+    const { limits, limitSources, sources } = await resolver.resolveEntitlements(memberCtx());
 
     // Membership is verified before anything else: the forged cookie lands in
     // the "no org" row even though a seat row exists.
+    expect(limitSources.max_flashcards).toBe('personal');
+    expect(limitSources.max_students).toBeUndefined();
     expect(limits.max_flashcards).toBe(100);
     expect(limits.max_students).toBe(0);
     expect(limits.max_groups).toBe(0);

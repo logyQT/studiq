@@ -15,6 +15,7 @@ import { ContentListToolbar } from '@/components/shared/content-list-toolbar';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { MobileCreateFab } from '@/components/shared/mobile-create-fab';
 import { PageGrid } from '@/components/shared/page-grid';
+import { ScrollportBottomBar } from '@/components/shared/scrollport-bottom-bar';
 import { SelectAllRow } from '@/components/shared/select-all-row';
 import { isRecord, readString } from '@studiq/server/lib/record';
 import { useAuth } from '@/components/providers/AuthProvider';
@@ -673,16 +674,18 @@ export function CollectionScreen<T extends { id: string }>({
         <MobileCreateFab label={createAction.label} onCreate={createAction.onClick} />
       )}
 
-      <BulkActionBar
-        selectedCount={selection.selectedIds.size}
-        onClearSelection={selection.handleClearSelection}
-      >
-        {bulkActions ?? (
-          <Button variant="destructive" size="sm" onClick={deleteSelected}>
-            <Trash2 className="mr-1.5 h-4 w-4" /> {t('common_delete')}
-          </Button>
-        )}
-      </BulkActionBar>
+      <ScrollportBottomBar>
+        <BulkActionBar
+          selectedCount={selection.selectedIds.size}
+          onClearSelection={selection.handleClearSelection}
+        >
+          {bulkActions ?? (
+            <Button variant="destructive" size="sm" onClick={deleteSelected}>
+              <Trash2 className="mr-1.5 h-4 w-4" /> {t('common_delete')}
+            </Button>
+          )}
+        </BulkActionBar>
+      </ScrollportBottomBar>
     </div>
   );
 }

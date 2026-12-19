@@ -76,7 +76,7 @@
  * - `org-limit` — an organization at capacity minus one (`ONB-10`): an admin, two
  *   teachers and one member (the member limit counts every role), plus two
  *   invitee accounts that are **not** org members, so they accept the pending
- *   invitations through `/app/join`.
+ *   invitations through `/setup?intent=join`.
  * - `two-org` — one manager who administers two organizations (`MGR-03`), with
  *   different member counts (3 vs 2, two staff vs one, one learner each), two groups
  *   each and one pending invitation each. Seeded up front like every other profile so

@@ -6,8 +6,8 @@
  * by `api-auth-inventory.test.ts`.
  *
  * Verifies that routeRules patterns match both the plain and the trailing-slash
- * form of the auth and dashboard routes. `/setup/*` ordering is covered by
- * `setup-org-trailing-slash-audit.test.ts`.
+ * form of the auth and dashboard routes. `/setup` rule details live in
+ * `setup-rule-audit.test.ts`.
  */
 
 import { routeRules } from '@studiq/server/config/routes.config';
@@ -64,12 +64,15 @@ describe('routeRules — trailing slash consistency', () => {
       expect(rule?.allowedAccountTypes).toBeUndefined();
     });
 
-    it('/setup is auth-only and its legacy subroutes keep their persona gate', () => {
-      expect(matchRule('/setup/org')?.allowedAccountTypes).toEqual(['manager']);
-      expect(matchRule('/setup/join')?.allowedAccountTypes).toEqual(['educator']);
-      expect(matchRule('/setup/classroom')?.allowedAccountTypes).toEqual(['educator']);
+    it('/setup is auth-only, admits an untyped session and declares no persona', () => {
       expect(matchRule('/setup')?.requireAuth).toBe(true);
+      expect(matchRule('/setup')?.allowUntyped).toBe(true);
       expect(matchRule('/setup')?.allowedAccountTypes).toBeUndefined();
+      expect(matchRule('/setup/org')?.matcher.source).toBe(matchRule('/setup')?.matcher.source);
+      expect(matchRule('/setup/join')?.matcher.source).toBe(matchRule('/setup')?.matcher.source);
+      expect(matchRule('/setup/classroom')?.matcher.source).toBe(
+        matchRule('/setup')?.matcher.source,
+      );
     });
 
     it('redirects a signed-in visitor from /login to the neutral landing', () => {

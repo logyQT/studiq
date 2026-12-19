@@ -1260,7 +1260,71 @@ describe('StripeWebhookService', () => {
       );
     });
 
-    it('returns a retryable 500 when the retry loses the CAS again', async () => {
+    it('retries a lost mirror CAS twice on the fresh generation', async () => {
+      const harness = createHarness();
+      vi.mocked(harness.repository.getSubscriptionByStripeId)
+        .mockResolvedValueOnce(success(makeMirror({ snapshotGeneration: 0 })))
+        .mockResolvedValueOnce(success(makeMirror({ snapshotGeneration: 1 })))
+        .mockResolvedValue(success(makeMirror({ snapshotGeneration: 2 })));
+      vi.mocked(harness.repository.upsertSubscription)
+        .mockResolvedValueOnce(success({ outcome: 'conflict', generation: null }))
+        .mockResolvedValueOnce(success({ outcome: 'conflict', generation: null }))
+        .mockResolvedValueOnce(success({ outcome: 'applied', generation: 3 }));
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValue(makeSubscription());
+      const event = makeEvent('customer.subscription.updated', makeSubscription(), {
+        created: 1_700_000_700,
+      });
+
+      const result = await sign(harness, event);
+
+      // A three-way delivery race moves the generation twice in one second.
+      expect(result).toEqual({ success: true, data: { received: true } });
+      expect(harness.repository.upsertSubscription).toHaveBeenCalledTimes(3);
+      expect(
+        vi
+          .mocked(harness.repository.upsertSubscription)
+          .mock.calls.map((call) => call[0].expectedGeneration),
+      ).toEqual([0, 1, 2]);
+      expect(harness.entitlements.applyPlanFenced).toHaveBeenCalledTimes(1);
+      expect(harness.repository.finishEvent).toHaveBeenCalledWith(
+        event.id,
+        CLAIM_TOKEN,
+        'processed',
+      );
+    });
+
+    it('settles stale when the mirror already matches the snapshot after the last conflict', async () => {
+      const harness = createHarness();
+      const subscription = makeSubscription();
+      const event = makeEvent('checkout.session.completed', makeSession(), {
+        created: 1_700_000_700,
+      });
+      const matchingMirror = (snapshotGeneration: number) =>
+        makeMirror({
+          snapshotGeneration,
+          lastEventCreated: event.created,
+          currentPeriodStart: new Date(1_700_000_000 * 1000).toISOString(),
+          currentPeriodEnd: new Date(1_702_592_000 * 1000).toISOString(),
+        });
+      vi.mocked(harness.repository.getSubscriptionByStripeId)
+        .mockResolvedValueOnce(success(null))
+        .mockResolvedValueOnce(success(matchingMirror(1)))
+        .mockResolvedValue(success(matchingMirror(2)));
+      vi.mocked(harness.repository.upsertSubscription).mockResolvedValue(
+        success({ outcome: 'conflict', generation: null }),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValue(subscription);
+
+      const result = await sign(harness, event);
+
+      expect(result).toEqual({ success: true, data: { received: true, ignored: true } });
+      expect(harness.repository.upsertSubscription).toHaveBeenCalledTimes(3);
+      expect(harness.repository.attachCheckoutSession).toHaveBeenCalledWith('sub_1', 'cs_1');
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
+      expect(harness.repository.finishEvent).toHaveBeenCalledWith(event.id, CLAIM_TOKEN, 'ignored');
+    });
+
+    it('returns a retryable 500 when every mirror CAS attempt loses', async () => {
       const harness = createHarness();
       vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValue(
         success(makeMirror()),
@@ -1276,13 +1340,43 @@ describe('StripeWebhookService', () => {
       const result = await sign(harness, event);
 
       expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
-      expect(harness.repository.upsertSubscription).toHaveBeenCalledTimes(2);
+      expect(harness.repository.upsertSubscription).toHaveBeenCalledTimes(3);
+      expect(consoleWarn).toHaveBeenCalledWith(
+        expect.stringContaining('billing.webhook_mirror_cas_exhausted'),
+      );
       expect(harness.repository.finishEvent).toHaveBeenCalledWith(
         event.id,
         CLAIM_TOKEN,
         'failed',
         expect.any(String),
       );
+    });
+
+    it('does not settle a matching mirror whose recorded event is older than the delivery', async () => {
+      const harness = createHarness();
+      const event = makeEvent('checkout.session.completed', makeSession(), {
+        created: 1_700_000_700,
+      });
+      const olderMatchingMirror = makeMirror({
+        snapshotGeneration: 2,
+        lastEventCreated: event.created - 1,
+        currentPeriodStart: new Date(1_700_000_000 * 1000).toISOString(),
+        currentPeriodEnd: new Date(1_702_592_000 * 1000).toISOString(),
+      });
+      vi.mocked(harness.repository.getSubscriptionByStripeId).mockResolvedValue(
+        success(olderMatchingMirror),
+      );
+      vi.mocked(harness.repository.upsertSubscription).mockResolvedValue(
+        success({ outcome: 'conflict', generation: null }),
+      );
+      vi.mocked(harness.client.subscriptions.retrieve).mockResolvedValue(makeSubscription());
+
+      const result = await sign(harness, event);
+
+      expect(result).toEqual({ success: false, error: 'INTERNAL_SERVER' });
+      expect(harness.repository.upsertSubscription).toHaveBeenCalledTimes(3);
+      expect(harness.repository.attachCheckoutSession).not.toHaveBeenCalled();
+      expect(harness.entitlements.applyPlanFenced).not.toHaveBeenCalled();
     });
 
     it('does not write when the claim lease was lost to a retry', async () => {

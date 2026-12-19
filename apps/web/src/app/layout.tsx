@@ -3,11 +3,11 @@ import { Archivo, Geist, Geist_Mono } from 'next/font/google';
 import { cookies } from 'next/headers';
 import { NextIntlClientProvider } from 'next-intl';
 import { getLocale, getMessages, getTranslations } from 'next-intl/server';
-import { SpeedInsights } from '@vercel/speed-insights/next';
 import { StagingBanner } from '@/components/layout/StagingBanner';
 import { STAGING_BANNER_COOKIE } from '@/components/layout/staging-banner.constants';
 import { AuthProvider } from '@/components/providers/AuthProvider';
 import { BrandAccent } from '@/components/providers/BrandAccent';
+import { PagePerformance } from '@/components/providers/PagePerformance';
 import { LastRouteRecorder } from '@/components/providers/last-route-recorder';
 import { QueryProvider } from '@/components/providers/QueryProvider';
 import { ThemeProvider } from '@/components/providers/ThemeProvider';
@@ -184,7 +184,7 @@ export default async function RootLayout({
           and nowhere else, so a local production build would request a 404 on
           every page. `VERCEL` is set on a Vercel build and runtime only.
         */}
-        {process.env.VERCEL === '1' && <SpeedInsights />}
+        {process.env.VERCEL === '1' && <PagePerformance />}
       </body>
     </html>
   );
