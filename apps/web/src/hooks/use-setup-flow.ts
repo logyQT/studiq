@@ -441,6 +441,10 @@ export function useSetupFlow() {
     try {
       await apiPost('/api/v1/setup/session/refresh', {});
       await refresh();
+      // The untyped session cached a 401 on `['orgs']`. Reset drops that error
+      // at once (invalidate keeps it until a refetch succeeds) and refetches the
+      // query still observed by this mounted shell.
+      await queryClient.resetQueries({ queryKey: ['orgs'] });
       await queryClient.invalidateQueries({ queryKey: ['setup-state'] });
     } catch {
       // `503` and any other failure keep the state recoverable: retry, or sign out.
