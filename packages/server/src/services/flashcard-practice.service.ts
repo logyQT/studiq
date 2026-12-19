@@ -1017,10 +1017,9 @@ export class FlashcardPracticeService {
     const supabase = await this.clientFactory();
 
     const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
-
-    if (isImpossibleFilter(filter)) return [];
-
     const scope = resolveScopeFilter(filter, ctx);
+    if (scope.filterType === 'impossible') return [];
+
     const ids: string[] = [];
     let afterId: string | undefined;
 
@@ -1105,11 +1104,11 @@ export class FlashcardPracticeService {
     const supabase = await this.clientFactory();
 
     const filter = buildQueryFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
-    if (isImpossibleFilter(filter)) {
-      return success({ items: [], nextCursor: null, hasMore: false });
+    const scope = resolveScopeFilter(filter, ctx);
+    if (scope.filterType === 'impossible') {
+      return success(EMPTY_PRACTICE_CARDS_PAGE);
     }
 
-    const scope = resolveScopeFilter(filter, ctx);
     const limit = page?.limit;
     const { data, error } = await supabase.rpc('get_practice_cards_page', {
       ...practiceScopeArgs(scope, filters),

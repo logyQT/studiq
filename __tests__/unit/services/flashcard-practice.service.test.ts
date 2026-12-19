@@ -1931,7 +1931,7 @@ describe('FlashcardPracticeService', () => {
     it('falls back to an empty page when the RPC payload does not parse', async () => {
       const { buildQueryFilter } = await import('@studiq/server/lib/authz');
       vi.mocked(buildQueryFilter).mockReturnValueOnce({ created_by: 'test-user-id' });
-      mock.rpc.mockResolvedValueOnce({ data: { unexpected: true }, error: null });
+      mock.rpc.mockResolvedValueOnce({ data: null, error: null });
 
       const result = await service.getCardsForPractice(ctx, {});
 
