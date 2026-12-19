@@ -892,6 +892,56 @@ describe('QuizAttemptService', () => {
       expect(data.correctOptionIds).toEqual([]);
       expect(data.modelAnswer).toBe('model answer for q-open');
     });
+
+    it('does not return correct option ids for a spelling question', async () => {
+      questionKeys.set('q-spell', ['ans-1', 'ans-2']);
+      questionAcceptedAnswers.set('q-spell', ['dom']);
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          assignment_id: null,
+          config: { feedbackMode: 'immediate' },
+          completed_at: null,
+        }),
+      );
+      mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-spell', type: 'spelling' }));
+
+      const result = await service.checkAnswer(
+        {
+          attemptId: 'a-1',
+          answer: { questionId: 'q-spell', textAnswer: 'dom' },
+        },
+        ctx,
+      );
+      const data = expectSuccess(result);
+
+      expect(data.correct).toBe(true);
+      expect(data.correctOptionIds).toEqual([]);
+    });
+
+    it('does not return correct option ids for an open question', async () => {
+      questionKeys.set('q-open', ['ans-1']);
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          assignment_id: null,
+          config: { feedbackMode: 'immediate' },
+          completed_at: null,
+        }),
+      );
+      mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-open', type: 'open' }));
+
+      const result = await service.checkAnswer(
+        {
+          attemptId: 'a-1',
+          answer: { questionId: 'q-open', textAnswer: 'moja odpowiedź' },
+        },
+        ctx,
+      );
+      const data = expectSuccess(result);
+
+      expect(data.correctOptionIds).toEqual([]);
+    });
   });
 
   describe('getById', () => {
