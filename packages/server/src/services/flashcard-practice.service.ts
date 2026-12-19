@@ -17,9 +17,8 @@ import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { flashcardService } from '@studiq/server/services/flashcard.service';
 import {
   type BatchPracticeInput,
-  type BatchPracticeResultItem,
-  CardStatsPageSchema,
   type CardStatsPage,
+  CardStatsPageSchema,
   type CardStatsItem,
   type CompleteSessionInput,
   DueBreakdownSchema,
@@ -33,6 +32,9 @@ import {
   type PracticeCardsPage,
   PracticeStatsSummarySchema,
   type PracticeStatsSummary,
+  ReviewLoadCountsSchema,
+  type ReviewLoadCount,
+  SavePracticeBatchSchema,
   type StateBreakdown,
   StateBreakdownSchema,
 } from '@studiq/server/models/flashcard-practice.model';
@@ -111,6 +113,7 @@ type StudySettingsRow = {
 
 /** The columns of `flashcard_review_state` this service reads. */
 type ReviewStateRow = {
+  flashcard_id?: string;
   /** Free-form `text` column; narrowed to `LearningState` at the SRS boundary. */
   learning_state: string;
   learning_step: number;
@@ -121,7 +124,216 @@ type ReviewStateRow = {
   is_leech: boolean;
   leech_stage: number;
   leech_rest_until: string | null;
+  next_review_at?: string;
 };
+
+/** The pure SM-2/leech plan one rating produces from the current state. */
+export interface ReviewStatePlan {
+  easinessFactor: number;
+  intervalDays: number;
+  intervalUnit: string;
+  repetitions: number;
+  nextReviewAt: Date;
+  lastReviewedAt: string;
+  lastQuality: number;
+  learningState: string;
+  learningStep: number;
+  lapseCount: number;
+  isLeech: boolean;
+  leechStage: number;
+  leechRestUntil: string | null;
+  suspend: boolean;
+  isNew: boolean;
+  fuzzRangeDays: number;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Offset rounding shared by the SQL RPC and the in-memory batch count map. */
+function roundedDayOffset(target: Date, base: Date): number {
+  return Math.floor((target.getTime() - base.getTime()) / DAY_MS + 0.5);
+}
+
+/**
+ * Pure SM-2/leech planner (`log` and `batch` both use it): computes the exact
+ * schedule write from the existing row, settings, rating and current time.
+ * Load balancing chooses the final `nextReviewAt` afterwards.
+ */
+export function planReviewState(input: {
+  existing: ReviewStateRow | null;
+  settings: Pick<StudySettingsRow, 'learning_steps' | 'leech_threshold'>;
+  rating: Rating;
+  now: Date;
+}): ReviewStatePlan {
+  const { existing, settings, rating, now } = input;
+
+  const result = flashcardSpacedRepetitionService.calculateNextReview({
+    learningState: toLearningState(existing?.learning_state),
+    currentStep: existing?.learning_step ?? 0,
+    learningSteps: settings.learning_steps,
+    rating,
+    easinessFactor: existing?.easiness_factor ?? 2.5,
+    interval: existing?.interval_days ?? 0,
+    repetitions: existing?.repetitions ?? 0,
+    lapseCount: existing?.sm2_lapse_count ?? 0,
+    leechThreshold: settings.leech_threshold,
+  });
+
+  const quality = flashcardSpacedRepetitionService.mapToQuality(rating);
+
+  // Only a *new* lapse at or past the threshold advances the ladder. A correct
+  // review must leave both the stage and the rest untouched, and a rescheduled
+  // review of an already-leeched card must not advance it again (#1063).
+  const existingStage = existing?.leech_stage ?? 0;
+  const lapseIncreased = result.lapseCount > (existing?.sm2_lapse_count ?? 0);
+  const advanced = lapseIncreased && result.lapseCount >= settings.leech_threshold;
+  const leechStage = advanced ? Math.min(existingStage + 1, 3) : existingStage;
+
+  let leechRestUntil: string | null = existing?.leech_rest_until ?? null;
+  if (advanced) {
+    if (leechStage === 1) leechRestUntil = addDays(now, LEECH_REST_DAYS[0]).toISOString();
+    else if (leechStage === 2) leechRestUntil = addDays(now, LEECH_REST_DAYS[1]).toISOString();
+    // Stage 3 is an indefinite suspension: no rest date, the exclusion row does the work.
+    else leechRestUntil = null;
+  }
+
+  const fuzzRangeDays =
+    result.learningState === 'review'
+      ? flashcardSpacedRepetitionService.getFuzzRangeDays(result.newInterval)
+      : 0;
+
+  return {
+    easinessFactor: result.newEasinessFactor,
+    intervalDays: result.newInterval,
+    intervalUnit: result.intervalUnit,
+    repetitions: result.newRepetitions,
+    nextReviewAt: result.nextReviewAt,
+    lastReviewedAt: now.toISOString(),
+    lastQuality: quality,
+    learningState: result.learningState,
+    learningStep: result.learningStep,
+    lapseCount: result.lapseCount,
+    isLeech: result.isLeech,
+    leechStage,
+    leechRestUntil,
+    suspend: advanced && leechStage === 3,
+    isNew: existing === null,
+    fuzzRangeDays,
+  };
+}
+
+/** Picks the least-loaded offset in `-fuzz..fuzz`, ties broken toward the base date. */
+export function chooseLoadBalancedOffset(
+  countsByOffset: ReadonlyMap<number, number>,
+  fuzzRangeDays: number,
+): number {
+  let bestOffset = 0;
+  let bestCount = countsByOffset.get(0) ?? 0;
+  let bestAbs = 0;
+  for (let offset = -fuzzRangeDays; offset <= fuzzRangeDays; offset++) {
+    const count = countsByOffset.get(offset) ?? 0;
+    const abs = Math.abs(offset);
+    if (count < bestCount || (count === bestCount && abs < bestAbs)) {
+      bestCount = count;
+      bestOffset = offset;
+      bestAbs = abs;
+    }
+  }
+  return bestOffset;
+}
+
+/** Offset counts for one base date, keyed by the base instant (ms). */
+type LoadCountMap = Map<number, Map<number, number>>;
+
+function toLoadCountMap(rows: readonly ReviewLoadCount[]): LoadCountMap {
+  const map: LoadCountMap = new Map();
+  for (const row of rows) {
+    const baseMs = new Date(row.base).getTime();
+    if (!Number.isFinite(baseMs)) continue;
+    let offsets = map.get(baseMs);
+    if (!offsets) {
+      offsets = new Map();
+      map.set(baseMs, offsets);
+    }
+    offsets.set(row.offset, row.count);
+  }
+  return map;
+}
+
+function planToReviewStateRow(plan: ReviewStatePlan): ReviewStateRow {
+  return {
+    learning_state: plan.learningState,
+    learning_step: plan.learningStep,
+    easiness_factor: plan.easinessFactor,
+    interval_days: plan.intervalDays,
+    repetitions: plan.repetitions,
+    sm2_lapse_count: plan.lapseCount,
+    is_leech: plan.isLeech,
+    leech_stage: plan.leechStage,
+    leech_rest_until: plan.leechRestUntil,
+    next_review_at: plan.nextReviewAt.toISOString(),
+  };
+}
+
+/** The schedule column values a planned rating writes; `log` and `batch` share them. */
+function reviewStateFields(plan: ReviewStatePlan, nextReviewAt: string) {
+  return {
+    easiness_factor: plan.easinessFactor,
+    interval_days: plan.intervalDays,
+    interval_unit: plan.intervalUnit,
+    repetitions: plan.repetitions,
+    next_review_at: nextReviewAt,
+    last_reviewed_at: plan.lastReviewedAt,
+    last_quality: plan.lastQuality,
+    learning_state: plan.learningState,
+    learning_step: plan.learningStep,
+    sm2_lapse_count: plan.lapseCount,
+    is_leech: plan.isLeech,
+    leech_stage: plan.leechStage,
+    leech_rest_until: plan.leechRestUntil,
+  };
+}
+
+type BatchReviewStateRow = {
+  flashcard_id: string;
+  easiness_factor: number;
+  interval_days: number;
+  interval_unit: string;
+  repetitions: number;
+  next_review_at: string;
+  last_reviewed_at: string;
+  last_quality: number;
+  learning_state: string;
+  learning_step: number;
+  sm2_lapse_count: number;
+  is_leech: boolean;
+  leech_stage: number;
+  leech_rest_until: string | null;
+  is_new: boolean;
+  suspend: boolean;
+};
+
+/**
+ * Adjusts the in-memory load-balance counts for one review-state write, so a
+ * later item in the same batch sees the earlier item's scheduled date exactly
+ * as a sequential write would have left it.
+ */
+function adjustLoadCount(
+  offsets: Map<number, number>,
+  base: Date,
+  scheduledAt: string | null,
+  maxFuzz: number,
+  delta: number,
+): void {
+  if (!scheduledAt) return;
+  const at = new Date(scheduledAt);
+  const diffMs = at.getTime() - base.getTime();
+  if (!Number.isFinite(diffMs)) return;
+  if (diffMs < -maxFuzz * DAY_MS || diffMs >= (maxFuzz + 1) * DAY_MS) return;
+  const offset = roundedDayOffset(at, base);
+  if (offset < -maxFuzz || offset > maxFuzz) return;
+  offsets.set(offset, (offsets.get(offset) ?? 0) + delta);
+}
 
 /**
  * PostgREST returns at most `max_rows` rows in one response (`supabase/config.toml`),
@@ -263,48 +475,120 @@ export class FlashcardPracticeService {
     // no daily-budget burn" acceptance true by construction, not by filtering.
     if (data.mode === 'cram') return success({ success: true, results: [] });
 
+    const filter = buildQueryFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
+    if (isImpossibleFilter(filter)) return success({ success: true, results: [] });
+    const scope = resolveScopeFilter(filter, ctx);
+
     const supabase = await this.clientFactory();
-    const results: BatchPracticeResultItem[] = [];
 
+    const settingsResult = await this.resetDailyIfNeeded(ctx);
+    if (!settingsResult.success) return settingsResult;
+    const settings = settingsResult.data;
+
+    // One read for the existing review states of every unique item id (≤100 ids).
+    const uniqueIds = [...new Set(data.items.map((item) => item.flashcardId))];
+    const { data: stateRows, error: stateError } = await supabase
+      .from('flashcard_review_state')
+      .select('*')
+      .eq('user_id', ctx.userId)
+      .in('flashcard_id', uniqueIds);
+    if (stateError) return toDbFailure(stateError);
+
+    const existingById = new Map<string, ReviewStateRow>();
+    for (const row of dbRows(stateRows as Array<ReviewStateRow & { flashcard_id: string }>)) {
+      existingById.set(row.flashcard_id, row);
+    }
+
+    // Plan every item in order, replacing the in-memory state per duplicate id so
+    // the second rating sees the first one's plan exactly like a sequential log.
+    const now = new Date();
+    const plans: Array<{ item: BatchPracticeInput['items'][number]; plan: ReviewStatePlan }> = [];
+    const workingStates = new Map(existingById);
     for (const item of data.items) {
-      // The session client re-queues the whole batch on a non-2xx, so an
-      // unreadable id must not fail it. The item is dropped instead: no row is
-      // written, and the answer names no card outside the active scope — a card
-      // from another scope answers exactly like a missing one (#1785). A read
-      // fault is different: it fails the batch, so the client retries instead of
-      // losing the rating (#1805).
-      const card = await flashcardService.loadVisible(item.flashcardId, ctx);
-      if (isFailure(card)) return card;
-      if (!card.data) continue;
-
-      const { error: practiceError } = await supabase.from('flashcard_practice').insert({
-        user_id: ctx.userId,
-        flashcard_id: item.flashcardId,
-        was_correct: item.wasCorrect,
-        confidence_level: item.confidenceLevel ?? null,
-        session_id: item.sessionId ?? null,
+      const existing = workingStates.get(item.flashcardId) ?? null;
+      const plan = planReviewState({
+        existing,
+        settings,
+        rating: toRating(item.confidenceLevel ?? 3),
+        now,
       });
+      plans.push({ item, plan });
+      workingStates.set(item.flashcardId, planToReviewStateRow(plan));
+    }
 
-      if (practiceError) return toDbFailure(practiceError);
+    // Collect every load-balanced base once and fetch the window counts in one RPC.
+    const baseKeys = new Set<number>();
+    let maxFuzz = 0;
+    for (const { plan } of plans) {
+      if (plan.fuzzRangeDays > 0) {
+        baseKeys.add(plan.nextReviewAt.getTime());
+        maxFuzz = Math.max(maxFuzz, plan.fuzzRangeDays);
+      }
+    }
+    const loadCounts =
+      maxFuzz > 0
+        ? await this.getReviewLoadCounts(
+            [...baseKeys].toSorted((a, b) => a - b).map((ms) => new Date(ms).toISOString()),
+            maxFuzz,
+          )
+        : new Map<number, Map<number, number>>();
 
-      const reviewStateResult = await this.upsertReviewState(
-        item.flashcardId,
-        item.wasCorrect,
-        item.confidenceLevel,
-        ctx,
-      );
-      if (!reviewStateResult.success) return reviewStateResult;
-      const state = reviewStateResult.data;
-      results.push({
-        flashcardId: item.flashcardId,
-        isLeech: state.is_leech,
-        leechStage: state.leech_stage,
-        leechRestUntil: state.leech_rest_until,
-        suspended: state.leech_stage === 3,
+    const currentScheduled = new Map<string, string | null>();
+    for (const [cardId, row] of existingById) {
+      currentScheduled.set(cardId, row.next_review_at ?? null);
+    }
+
+    for (const { item, plan } of plans) {
+      if (plan.fuzzRangeDays > 0) {
+        const baseCounts = loadCounts.get(plan.nextReviewAt.getTime()) ?? new Map<number, number>();
+        const offset = chooseLoadBalancedOffset(baseCounts, plan.fuzzRangeDays);
+        plan.nextReviewAt = addDays(plan.nextReviewAt, offset);
+      }
+
+      // Later items see this write's date change the same way a sequential log would.
+      if (loadCounts.size > 0) {
+        const oldScheduled = currentScheduled.get(item.flashcardId) ?? null;
+        const newScheduled = plan.nextReviewAt.toISOString();
+        for (const [baseMs, offsets] of loadCounts) {
+          const base = new Date(baseMs);
+          adjustLoadCount(offsets, base, oldScheduled, maxFuzz, -1);
+          adjustLoadCount(offsets, base, newScheduled, maxFuzz, 1);
+        }
+      }
+      currentScheduled.set(item.flashcardId, plan.nextReviewAt.toISOString());
+    }
+
+    // Deduplicate the final state per card; accumulate the flags one card can
+    // receive across duplicate items in input order.
+    const finalStates = new Map<string, BatchReviewStateRow>();
+    for (const { item, plan } of plans) {
+      const prior = finalStates.get(item.flashcardId);
+      finalStates.set(item.flashcardId, {
+        ...reviewStateFields(plan, plan.nextReviewAt.toISOString()),
+        flashcard_id: item.flashcardId,
+        is_new: (prior?.is_new ?? false) || plan.isNew,
+        suspend: (prior?.suspend ?? false) || plan.suspend,
       });
     }
 
-    return success({ success: true, results });
+    const practiceItems = data.items.map((item) => ({
+      flashcard_id: item.flashcardId,
+      was_correct: item.wasCorrect,
+      confidence_level: item.confidenceLevel ?? null,
+      session_id: item.sessionId ?? null,
+    }));
+
+    const { data: saved, error: saveError } = await supabase.rpc('save_practice_batch', {
+      p_practice: practiceItems,
+      p_states: [...finalStates.values()],
+      p_filter_type: scope.filterType,
+      p_organization_id: scope.organizationId === null ? undefined : scope.organizationId,
+      p_personal_only: scope.personalOnly,
+    });
+    if (saveError) return toDbFailure(saveError);
+
+    const savedPayload = parseRpcJson(SavePracticeBatchSchema, saved, { results: [] });
+    return success({ success: true, results: savedPayload.results });
   }
 
   /**
@@ -475,44 +759,11 @@ export class FlashcardPracticeService {
     const settings = settingsResult.data;
 
     const rating = toRating(confidenceLevel ?? 3);
+    const plan = planReviewState({ existing, settings, rating, now: new Date() });
 
-    const result = flashcardSpacedRepetitionService.calculateNextReview({
-      learningState: toLearningState(existing?.learning_state),
-      currentStep: existing?.learning_step ?? 0,
-      learningSteps: settings.learning_steps,
-      rating,
-      easinessFactor: existing?.easiness_factor ?? 2.5,
-      interval: existing?.interval_days ?? 0,
-      repetitions: existing?.repetitions ?? 0,
-      lapseCount: existing?.sm2_lapse_count ?? 0,
-      leechThreshold: settings.leech_threshold,
-    });
-
-    const quality = flashcardSpacedRepetitionService.mapToQuality(rating);
-
-    // Only a *new* lapse at or past the threshold advances the ladder. A correct
-    // review must leave both the stage and the rest untouched, and a rescheduled
-    // review of an already-leeched card must not advance it again (#1063).
-    const existingStage = existing?.leech_stage ?? 0;
-    const lapseIncreased = result.lapseCount > (existing?.sm2_lapse_count ?? 0);
-    const advanced = lapseIncreased && result.lapseCount >= settings.leech_threshold;
-    const leechStage = advanced ? Math.min(existingStage + 1, 3) : existingStage;
-
-    let leechRestUntil: string | null = existing?.leech_rest_until ?? null;
-    if (advanced) {
-      if (leechStage === 1) leechRestUntil = addDays(new Date(), LEECH_REST_DAYS[0]).toISOString();
-      else if (leechStage === 2)
-        leechRestUntil = addDays(new Date(), LEECH_REST_DAYS[1]).toISOString();
-      // Stage 3 is an indefinite suspension: no rest date, the exclusion row does the work.
-      else leechRestUntil = null;
-    }
-
-    let nextReviewAt = result.nextReviewAt;
-    if (result.learningState === 'review') {
-      const fuzzRangeDays = flashcardSpacedRepetitionService.getFuzzRangeDays(result.newInterval);
-      if (fuzzRangeDays > 0) {
-        nextReviewAt = await this.pickLoadBalancedDate(ctx, result.nextReviewAt, fuzzRangeDays);
-      }
+    let nextReviewAt = plan.nextReviewAt;
+    if (plan.fuzzRangeDays > 0) {
+      nextReviewAt = await this.pickLoadBalancedDate(ctx, plan.nextReviewAt, plan.fuzzRangeDays);
     }
 
     const { data: reviewState, error } = await supabase
@@ -521,19 +772,7 @@ export class FlashcardPracticeService {
         {
           user_id: ctx.userId,
           flashcard_id: flashcardId,
-          easiness_factor: result.newEasinessFactor,
-          interval_days: result.newInterval,
-          interval_unit: result.intervalUnit,
-          repetitions: result.newRepetitions,
-          next_review_at: nextReviewAt.toISOString(),
-          last_reviewed_at: new Date().toISOString(),
-          last_quality: quality,
-          learning_state: result.learningState,
-          learning_step: result.learningStep,
-          sm2_lapse_count: result.lapseCount,
-          is_leech: result.isLeech,
-          leech_stage: leechStage,
-          leech_rest_until: leechRestUntil,
+          ...reviewStateFields(plan, nextReviewAt.toISOString()),
         },
         {
           onConflict: 'user_id, flashcard_id',
@@ -544,7 +783,7 @@ export class FlashcardPracticeService {
 
     if (error) return toDbFailure(error);
 
-    if (advanced && leechStage === 3) {
+    if (plan.suspend) {
       // The suspension is what removes the card from review, so a failed insert
       // has to fail the write instead of leaving it due.
       const { error: suspendError } = await supabase.from('suspended_cards').upsert(
@@ -558,7 +797,7 @@ export class FlashcardPracticeService {
       if (suspendError) return toDbFailure(suspendError);
     }
 
-    if (!existing) {
+    if (plan.isNew) {
       const { error: introError } = await supabase
         .from('user_study_settings')
         .update({ new_cards_introduced: settings.new_cards_introduced + 1 })
@@ -567,6 +806,19 @@ export class FlashcardPracticeService {
     }
 
     return success(reviewState);
+  }
+
+  private async getReviewLoadCounts(bases: readonly string[], fuzz: number): Promise<LoadCountMap> {
+    const supabase = await this.clientFactory();
+    const { data, error } = await supabase.rpc('get_review_load_counts', {
+      p_bases: [...bases],
+      p_fuzz: fuzz,
+    });
+    if (error) {
+      warn('flashcard practice load counts read failed');
+      return new Map();
+    }
+    return toLoadCountMap(parseRpcJson(ReviewLoadCountsSchema, data, []));
   }
 
   /**
@@ -579,49 +831,17 @@ export class FlashcardPracticeService {
    * future day.
    */
   private async pickLoadBalancedDate(
-    ctx: RequestContext,
+    _ctx: RequestContext,
     baseDate: Date,
     fuzzRangeDays: number,
   ): Promise<Date> {
-    const supabase = await this.clientFactory();
-
-    const windowStart = new Date(baseDate);
-    windowStart.setUTCDate(windowStart.getUTCDate() - fuzzRangeDays);
-    const windowEnd = new Date(baseDate);
-    windowEnd.setUTCDate(windowEnd.getUTCDate() + fuzzRangeDays + 1);
-
-    const { data } = await supabase
-      .from('flashcard_review_state')
-      .select('next_review_at')
-      .eq('user_id', ctx.userId)
-      .gte('next_review_at', windowStart.toISOString())
-      .lt('next_review_at', windowEnd.toISOString());
-
-    const dayMs = 24 * 60 * 60 * 1000;
+    const loadCounts = await this.getReviewLoadCounts([baseDate.toISOString()], fuzzRangeDays);
     const countsByOffset = new Map<number, number>();
-    for (const row of (data ?? []) as { next_review_at: string }[]) {
-      const offset = Math.round(
-        (new Date(row.next_review_at).getTime() - baseDate.getTime()) / dayMs,
-      );
-      countsByOffset.set(offset, (countsByOffset.get(offset) ?? 0) + 1);
+    for (const offsets of loadCounts.values()) {
+      for (const [offset, count] of offsets) countsByOffset.set(offset, count);
     }
-
-    let bestOffset = 0;
-    let bestCount = countsByOffset.get(0) ?? 0;
-    let bestAbs = 0;
-    for (let offset = -fuzzRangeDays; offset <= fuzzRangeDays; offset++) {
-      const count = countsByOffset.get(offset) ?? 0;
-      const abs = Math.abs(offset);
-      if (count < bestCount || (count === bestCount && abs < bestAbs)) {
-        bestCount = count;
-        bestOffset = offset;
-        bestAbs = abs;
-      }
-    }
-
-    const picked = new Date(baseDate);
-    picked.setUTCDate(picked.getUTCDate() + bestOffset);
-    return picked;
+    const bestOffset = chooseLoadBalancedOffset(countsByOffset, fuzzRangeDays);
+    return addDays(baseDate, bestOffset);
   }
 
   async getDueCards(
