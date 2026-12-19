@@ -87,6 +87,14 @@ const DUPLICATE_GUARD_STATUSES = new Set(['active', 'trialing', 'past_due']);
  */
 const PLAN_CHANGE_CLAIM_STALE_MS = 10 * 60 * 1000;
 
+/**
+ * Bounded mirror CAS attempts for one delivery. A three-way Stripe delivery
+ * race moves the generation twice in the same second; three attempts let the
+ * latest snapshot land without a 500, while a longer race still hands off to
+ * Stripe's retry.
+ */
+const MIRROR_WRITE_ATTEMPTS = ['first', 'second', 'last'] as const;
+
 export interface StripeWebhookServiceOptions {
   client: StripeClient;
   webhookSecret: string;
@@ -280,6 +288,36 @@ function mirrorSnapshotKey(subscription: Stripe.Subscription): string {
     cancelAt: subscription.cancel_at,
     canceledAt: subscription.canceled_at,
   });
+}
+
+const MIRROR_SNAPSHOT_FIELDS = [
+  'stripeSubscriptionId',
+  'billingCustomerId',
+  'userId',
+  'organizationId',
+  'purchaserUserId',
+  'planKey',
+  'priceId',
+  'status',
+  'currentPeriodStart',
+  'currentPeriodEnd',
+  'cancelAtPeriodEnd',
+  'cancelAt',
+  'canceledAt',
+  'licencePoolId',
+  'quantity',
+  'livemode',
+] as const;
+
+/** Whether another delivery already persisted this exact snapshot and event time. */
+function mirrorReflectsSnapshot(
+  mirror: SubscriptionMirror,
+  input: Omit<SubscriptionUpsert, 'expectedGeneration'>,
+): boolean {
+  return (
+    MIRROR_SNAPSHOT_FIELDS.every((field) => mirror[field] === input[field]) &&
+    mirror.lastEventCreated >= input.eventCreated
+  );
 }
 
 /** A pool Checkout Session carries our marker; a plan session does not. */
@@ -2130,9 +2168,11 @@ export class StripeWebhookService {
    * and pool paths differ only in the pool columns and the duplicate log, so the
    * row shape, the freshness CAS and the settle rules live here once.
    *
-   * A lost generation CAS re-reads the mirror and retries once on the fresh
-   * generation. A strictly newer event is reported stale instead; a retry that
-   * loses the same CAS is a real race and throws so the delivery retries.
+   * A lost generation CAS re-reads the mirror and retries on the fresh
+   * generation, up to `MIRROR_WRITE_ATTEMPTS`. A strictly newer event is
+   * reported stale instead. When the last attempt loses too, a mirror that
+   * already holds this exact snapshot settles stale instead of a 500; any other
+   * race still throws so Stripe retries against the next provider snapshot.
    */
   private async writeMirror(
     input: MirrorWriteInput,
@@ -2164,48 +2204,64 @@ export class StripeWebhookService {
       livemode: this.livemode,
     };
 
-    const first = await this.applyMirrorWrite(input, upsertInput, input.expectedGeneration);
-    if (first.outcome !== 'conflict') return first;
+    let expectedGeneration = input.expectedGeneration;
+    for (const attempt of MIRROR_WRITE_ATTEMPTS) {
+      const write = await this.applyMirrorWrite(input, upsertInput, expectedGeneration);
+      if (write.outcome !== 'conflict') return write;
 
-    // The generation moved under this delivery. Re-read the mirror: a strictly
-    // newer event owns it and this snapshot is stale; otherwise this snapshot
-    // is still the newest, so apply it on the fresh generation instead of
-    // leaving a 500 for Stripe to retry.
-    const fresh = await this.repository.getSubscriptionByStripeId(subscription.id);
-    if (isFailure(fresh)) throw new Error('subscription mirror read failed');
-    if (!fresh.data) throw new Error('subscription mirror missing');
-    if (fresh.data.lastEventCreated > input.eventCreated) {
-      log('billing.webhook_stale_subscription', {
-        eventId: input.eventId,
-        subscriptionId: subscription.id,
-        eventCreated: input.eventCreated,
-        lastEventCreated: fresh.data.lastEventCreated,
-      });
-      if (input.checkoutSessionId) {
-        const attached = await this.repository.attachCheckoutSession(
-          subscription.id,
-          input.checkoutSessionId,
-        );
-        if (isFailure(attached)) throw new Error('checkout session attach failed');
+      // The generation moved under this delivery. Re-read the mirror: a
+      // strictly newer event owns it and this snapshot is stale; otherwise this
+      // snapshot may still be the newest.
+      const fresh = await this.repository.getSubscriptionByStripeId(subscription.id);
+      if (isFailure(fresh)) throw new Error('subscription mirror read failed');
+      if (!fresh.data) throw new Error('subscription mirror missing');
+      if (fresh.data.lastEventCreated > input.eventCreated) {
+        return this.settleStaleMirror(input, fresh.data.lastEventCreated);
       }
-      return { outcome: 'settled', result: { ignored: true, stale: true } };
-    }
 
-    // The provider may have moved while this delivery raced. Retrying the
-    // snapshot held here would overwrite the newer state (for example a
-    // cancellation), so let Stripe retry the whole delivery to re-read it.
-    const current = await this.retrieveSubscription(subscription.id, null);
-    if (!current || mirrorSnapshotKey(current) !== mirrorSnapshotKey(subscription)) {
-      throw new MirrorSnapshotConflictError();
-    }
+      // The provider may have moved while this delivery raced. Retrying the
+      // snapshot held here would overwrite the newer state (for example a
+      // cancellation), so let Stripe retry the whole delivery to re-read it.
+      const current = await this.retrieveSubscription(subscription.id, null);
+      if (!current || mirrorSnapshotKey(current) !== mirrorSnapshotKey(subscription)) {
+        throw new MirrorSnapshotConflictError();
+      }
 
-    const retried = await this.applyMirrorWrite(input, upsertInput, fresh.data.snapshotGeneration);
-    if (retried.outcome === 'conflict') {
-      // The retry lost the same CAS again: a real race, not a stale duplicate,
-      // so let the delivery retry against the next snapshot.
-      throw new MirrorSnapshotConflictError();
+      if (attempt === 'last') {
+        if (mirrorReflectsSnapshot(fresh.data, upsertInput)) {
+          return this.settleStaleMirror(input, fresh.data.lastEventCreated);
+        }
+        logWarn('billing.webhook_mirror_cas_exhausted', {
+          eventId: input.eventId,
+          subscriptionId: subscription.id,
+          attempts: MIRROR_WRITE_ATTEMPTS.length,
+        });
+        throw new MirrorSnapshotConflictError();
+      }
+
+      expectedGeneration = fresh.data.snapshotGeneration;
     }
-    return retried;
+    throw new MirrorSnapshotConflictError();
+  }
+
+  private async settleStaleMirror(
+    input: MirrorWriteInput,
+    lastEventCreated: number,
+  ): Promise<{ outcome: 'settled'; result: DispatchResult }> {
+    log('billing.webhook_stale_subscription', {
+      eventId: input.eventId,
+      subscriptionId: input.subscription.id,
+      eventCreated: input.eventCreated,
+      lastEventCreated,
+    });
+    if (input.checkoutSessionId) {
+      const attached = await this.repository.attachCheckoutSession(
+        input.subscription.id,
+        input.checkoutSessionId,
+      );
+      if (isFailure(attached)) throw new Error('checkout session attach failed');
+    }
+    return { outcome: 'settled', result: { ignored: true, stale: true } };
   }
 
   private async applyMirrorWrite(
@@ -2234,7 +2290,7 @@ export class StripeWebhookService {
   /**
    * Classify a mirror write shared by the plan and pool paths. `applied` means
    * the snapshot owns the mirror, `conflict` means the generation moved and the
-   * caller must re-read and retry once, and `settled` is the dispatch result to
+   * caller must re-read and retry, and `settled` is the dispatch result to
    * return.
    */
   private async settleMirrorWrite(
@@ -2284,7 +2340,7 @@ export class StripeWebhookService {
     if (result.data.outcome === 'conflict') {
       // A concurrent writer changed the mirror after we read its generation.
       // This attempt may carry an older same-second snapshot, so never apply
-      // it here. The caller re-reads and retries once on the fresh generation.
+      // it here. The caller re-reads and retries on the fresh generation.
       logWarn('billing.webhook_snapshot_conflict', {
         eventId: input.eventId,
         subscriptionId: input.subscriptionId,

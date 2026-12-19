@@ -1,5 +1,3 @@
-import { AccountType } from '@studiq/authz';
-
 export type RouteRule = {
   /** The Regex pattern to match the pathname */
   matcher: RegExp;
@@ -45,29 +43,10 @@ export const routeRules: RouteRule[] = [
     requireAuth: true,
   },
 
-  // --- ONBOARDING ROUTES ---
-  // The declared persona exceptions (ADR-0015 §7): onboarding is allowed to ask
-  // which shape of account is being set up. A denial falls back to `/dashboard`.
-  {
-    matcher: /^\/setup\/org\/?$/,
-    requireAuth: true,
-    allowedAccountTypes: [AccountType.MANAGER],
-  },
-  // Slice 4 widens `/setup` to `requireAuth` only, because an untyped account
-  // must reach it. It is also the only rule an untyped session may reach
-  // (`allowUntyped`, ADR-0016 §4.2); `/join` has no rule and passes as a public
-  // page. The old subroutes keep their persona gate until slice 8 deletes them;
-  // each is declared before the `/setup` rule so it is tested first.
-  {
-    matcher: /^\/setup\/join\/?$/,
-    requireAuth: true,
-    allowedAccountTypes: [AccountType.EDUCATOR],
-  },
-  {
-    matcher: /^\/setup\/classroom\/?$/,
-    requireAuth: true,
-    allowedAccountTypes: [AccountType.EDUCATOR],
-  },
+  // --- ONBOARDING ROUTE ---
+  // The single first-run shell. It is auth-only and the only rule an untyped
+  // session may reach (`allowUntyped`, ADR-0016 §4.2); `/join` has no rule and
+  // passes as a public page. No rule declares a persona exception.
   {
     matcher: /^\/setup(\/.*)?$/,
     requireAuth: true,

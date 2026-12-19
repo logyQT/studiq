@@ -43,7 +43,7 @@ bun scripts/qa-tenant.ts LIM-04 --fresh
 - Członkowie (4): `manager` (`admin`, odpowiednik M1), `teacher` i `teacher2`
   (`teacher`, T1/T2), `student` (`member`, S1) — licznik miejsc obejmuje wszystkie role.
 - Zaproszeni (poza org): `invitee1`, `invitee2` — konta `student` bez wiersza
-  `org_members`, `Seed4Test!`; służą do sprawdzenia granicy 5/5 przez `/app/join`.
+  `org_members`, `Seed4Test!`; służą do sprawdzenia granicy 5/5 przez `/setup?intent=join`.
 - Worker QA-suite seeduje **wspólną** bazę (`http://localhost:54421`); `scripts/qa-tenant.ts`
   bierze URL z `qa/env.json`, a klucz service role z `.env.local`.
 - Spec: `__tests__/qa/LIM/LIM-04.spec.ts`, projekt `__tests__/qa/playwright.qa.config.ts`, baseURL
@@ -62,21 +62,24 @@ bun scripts/qa-tenant.ts LIM-04 --fresh
   `{"success":false,"error":"USAGE_LIMIT_EXCEEDED"}`, toast „Nie udało się utworzyć
   grupy”, okno „Utwórz grupę” zostaje otwarte z wpisaną nazwą, a lista nadal ma 3 grupy.
   Licznik obejmuje grupę domyślną `G1` (1 + 2 utworzone = 3).
-- Część ONB-10 — manager (`/manage/invites`): formularz ma wiersze „e-mail + rola”; rola
-  `member` jest w UI wyświetlana jako **„Student”**. `POST
-/api/v1/organization/invites/bulk` zwraca 2 wyniki, a karta wyników pokazuje dla każdego
-  adresu **„Kod zaproszenia: <32 hex>”** (sam token, bez linku).
-- Pierwszy zaproszony loguje się i otwiera `/app/join` („Dołącz do klasy”, pole „Kod
-  zaproszenia”, przycisk „Dołącz”): `POST /api/v1/organization/invites/accept` → **200**,
-  pole kodu się czyści, a `GET /api/v1/me/orgs` pokazuje organizację z
-  `orgRoleName: "member"`. Organizacja ma wtedy **5/5** członków (admin + 2 nauczycieli +
-  2 uczniów).
-- Drugi zaproszony na `/app/join` z własnym kodem: `POST
-/api/v1/organization/invites/accept` → **429**, body
-  `{"success":false,"error":"USAGE_LIMIT_EXCEEDED"}`; przy polu pojawia się trwały
-  komunikat „Ta organizacja osiągnęła limit członków. Kod zaproszenia jest prawidłowy —
-  poproś administratora o zwiększenie limitu lub zwolnienie miejsca.”, `#token` pozostaje
-  wypełniony (`aria-invalid="true"`), a `GET /api/v1/me/orgs` zwraca `[]`.
+- Część ONB-10 — manager (`/manage/invites`): formularz ma wiersze „e-mail + rola
+  - typ konta”; rola `member` jest w UI wyświetlana jako „Student”, a domyślny typ
+    konta to Student. `POST /api/v1/organization/invites/bulk` wysyła
+    `targetAccountType` dla każdego wiersza i zwraca 2 wyniki; karta wyników pokazuje
+    dla każdego adresu „Kod zaproszenia: <32 hex>” (sam token, bez linku).
+- Pierwszy zaproszony loguje się i otwiera `/setup?intent=join&token=…`: formularz
+  „Masz zaproszenie?” ma wpisany kod, a „Dołącz” wysyła
+  `POST /api/v1/setup/finalize` → **200**, czyści adres do `/setup`, pokazuje
+  potwierdzenie i `GET /api/v1/me/orgs` zwraca organizację z `orgRoleName:
+"member"`. Organizacja ma wtedy **5/5** członków (admin + 2 nauczycieli + 2 uczniów).
+- Drugi zaproszony otwiera `/setup?intent=join&token=…` z własnym kodem:
+  `POST /api/v1/setup/finalize` → **429**, body
+  `{"success":false,"error":"USAGE_LIMIT_EXCEEDED"}`. Formularz pokazuje alert
+  „Ta przestrzeń osiągnęła limit członków. Kod jest prawidłowy — poproś
+  administratora o zwolnienie miejsca.”, a `#setup-invite-code` pozostaje
+  wypełnione kodem; `GET /api/v1/me/orgs` zwraca `[]`. Podgląd
+  `GET /api/v1/organization/invites?token=…` nadal działa — zaproszenie nie zostało
+  spalone, odrzucił je tylko limit miejsc.
 - Uwaga warsztatowa: samo wejście na `/edu/groups` zaraz po zalogowaniu przez API (bez
   ustawionego cookie aktywnej organizacji) potrafi wyścignąć przełączenie org i pokazać
   „Nie udało się wczytać listy” (403). Spec wchodzi przez pulpit nauczyciela i pozycję

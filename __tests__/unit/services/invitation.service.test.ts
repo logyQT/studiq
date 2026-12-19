@@ -391,6 +391,49 @@ describe('InvitationService', () => {
       vi.unstubAllEnvs();
     });
 
+    // A role name that collides with an Object.prototype key is still a custom
+    // role: it names no persona, so the row is refused with no insert.
+    it('refuses an org invitation whose role name collides with an Object.prototype key', async () => {
+      const { insertQb } = createBuilders({ role: { id: 'custom-role', name: 'constructor' } });
+
+      vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'http://localhost:3000');
+
+      const result = await service.createInvitation(managerCtx, {
+        email: 'john@example.com',
+        targetOrgRoleId: 'custom-role',
+        organizationId: 'uni-1',
+      });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('UNPROCESSABLE_ENTITY');
+      if (!result.success) {
+        expect(result.details?.[0]?.path).toEqual(['targetAccountType']);
+      }
+      expect(insertQb.insert).not.toHaveBeenCalled();
+
+      vi.unstubAllEnvs();
+    });
+
+    it('accepts an org invitation for a prototype-key role name with an explicit type', async () => {
+      const { insertQb } = createBuilders({ role: { id: 'custom-role', name: 'constructor' } });
+
+      vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'http://localhost:3000');
+
+      const result = await service.createInvitation(managerCtx, {
+        email: 'john@example.com',
+        targetOrgRoleId: 'custom-role',
+        organizationId: 'uni-1',
+        targetAccountType: 'educator',
+      });
+
+      expect(result.success).toBe(true);
+      expect(insertQb.insert).toHaveBeenCalledWith(
+        expect.objectContaining({ target_account_type: 'educator' }),
+      );
+
+      vi.unstubAllEnvs();
+    });
+
     // #242: body-supplied organizationId must never extend the caller's tenant.
     it('returns FORBIDDEN for a foreign organizationId and writes nothing', async () => {
       const membership = qb(null);
@@ -790,6 +833,48 @@ describe('InvitationService', () => {
         expect(result.details?.[0]?.path).toEqual(['invitations', 0, 'targetAccountType']);
       }
       expect(insertQb.insert).not.toHaveBeenCalled();
+
+      vi.unstubAllEnvs();
+    });
+
+    it('refuses a batch row whose role name collides with an Object.prototype key', async () => {
+      const { insertQb } = bulkBuilders({ roles: [{ id: memberRole, name: 'constructor' }] });
+
+      vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'http://localhost:3000');
+
+      const result = await service.createInvitationsBulk({ ...managerCtx, activeOrgId: 'uni-1' }, [
+        { email: 'john@example.com', targetOrgRoleId: memberRole },
+      ]);
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('UNPROCESSABLE_ENTITY');
+      if (!result.success) {
+        expect(result.details?.[0]?.path).toEqual(['invitations', 0, 'targetAccountType']);
+      }
+      expect(insertQb.insert).not.toHaveBeenCalled();
+      expect(mock.from).not.toHaveBeenCalledWith('invitations');
+
+      vi.unstubAllEnvs();
+    });
+
+    it('accepts a batch row for a prototype-key role name with an explicit type', async () => {
+      const { insertQb } = bulkBuilders({
+        roles: [{ id: memberRole, name: 'constructor' }],
+        created: [{ id: 'inv-1', token: 'token-1', email: 'john@example.com' }],
+      });
+
+      vi.stubEnv('NEXT_PUBLIC_SITE_URL', 'http://localhost:3000');
+
+      const result = await service.createInvitationsBulk({ ...managerCtx, activeOrgId: 'uni-1' }, [
+        {
+          email: 'john@example.com',
+          targetOrgRoleId: memberRole,
+          targetAccountType: 'educator',
+        },
+      ]);
+
+      expect(result.success).toBe(true);
+      expect(insertedRows(insertQb.insert)[0]?.target_account_type).toBe('educator');
 
       vi.unstubAllEnvs();
     });

@@ -145,6 +145,7 @@ describe('anon role grants (#191)', () => {
         p_organization_id: '00000000-0000-4000-8000-000000000001',
       },
     ],
+    ['get_teacher_quiz_stats', { p_organization_id: '00000000-0000-4000-8000-000000000001' }],
     [
       'get_accessible_questions',
       {
