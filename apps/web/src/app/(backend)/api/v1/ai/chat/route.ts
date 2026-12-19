@@ -15,6 +15,14 @@ import {
 } from '@studiq/server/agents/tools/generic/safe-fetch';
 import { assertSafeExternalUrl } from '@studiq/server/agents/tools/generic/url-guard';
 import { webfetchTool } from '@studiq/server/agents/tools/generic/webfetch.tool';
+import { getDeckTool } from '@studiq/server/agents/tools/read/get-deck.tool';
+import { getFlashcardTool } from '@studiq/server/agents/tools/read/get-flashcard.tool';
+import { getQuestionTool } from '@studiq/server/agents/tools/read/get-question.tool';
+import { listDecksTool } from '@studiq/server/agents/tools/read/list-decks.tool';
+import { listFlashcardsTool } from '@studiq/server/agents/tools/read/list-flashcards.tool';
+import { listQuestionBanksTool } from '@studiq/server/agents/tools/read/list-question-banks.tool';
+import { listQuestionsTool } from '@studiq/server/agents/tools/read/list-questions.tool';
+import { revealQuestionTool } from '@studiq/server/agents/tools/read/reveal-question.tool';
 import {
   modelName,
   providerName,
@@ -199,6 +207,14 @@ const chatTools = {
   generate_flashcards: generateFlashcardsTool,
   generate_notes: generateNotesTool,
   generate_questions: generateQuestionsTool,
+  list_decks: listDecksTool,
+  get_deck: getDeckTool,
+  list_flashcards: listFlashcardsTool,
+  get_flashcard: getFlashcardTool,
+  list_question_banks: listQuestionBanksTool,
+  list_questions: listQuestionsTool,
+  get_question: getQuestionTool,
+  reveal_question: revealQuestionTool,
   finish: finishTool,
 };
 
