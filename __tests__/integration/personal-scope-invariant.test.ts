@@ -357,6 +357,10 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
     reason: 'writes attempt answers; names no content row',
     issue: '#1711',
   },
+  'quiz/[attemptId]/check': {
+    reason: 'checks one attempt answer; names no content row',
+    issue: '#1711',
+  },
   'quiz/attempts': {
     reason: 'lists the caller attempts; names no content row',
     issue: '#1711',
@@ -405,7 +409,7 @@ const EXEMPT: Record<string, { reason: string; issue: string }> = {
   },
 };
 
-const EXPECTED_EXEMPTIONS = 30;
+const EXPECTED_EXEMPTIONS = 31;
 
 type ContentTable = 'flashcard_decks' | 'flashcards' | 'question_banks' | 'questions' | 'topics';
 

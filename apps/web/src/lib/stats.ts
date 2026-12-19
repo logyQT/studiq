@@ -72,7 +72,13 @@ export function todayReviewCount(
  * The enum has more values (`multi_select`, `matching`, …); any type seen in the
  * data but missing here is appended afterwards.
  */
-const QUESTION_TYPE_ORDER = ['mcq', 'true_false', 'open'] as const;
+const QUESTION_TYPE_ORDER = ['mcq', 'true_false', 'open', 'spelling'] as const;
+
+/** Common catalogue key for a known question type, or the raw label fallback. */
+export function questionTypeMessageKey(key: string): string {
+  const known: readonly string[] = QUESTION_TYPE_ORDER;
+  return known.includes(key) ? `question_type_${key}` : key.replaceAll('_', ' ');
+}
 
 /**
  * Stable `[type, count]` ordering for the „Pytania według typu” card, so the

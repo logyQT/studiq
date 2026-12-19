@@ -110,6 +110,70 @@ describe('QuizQuestionView', () => {
     expect(html).toMatch(/class="[^"]*grid grid-cols-2[^"]*"/);
   });
 
+  it('renders a spelling question as a text input with autocorrect disabled', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        NextIntlClientProvider,
+        { locale: 'pl', messages: pl },
+        createElement(QuizQuestionView, {
+          question: {
+            stem: 'dom',
+            options: [],
+            selectedOptionId: null,
+            textAnswer: '',
+            position: 1,
+            total: 1,
+            type: 'spelling',
+          },
+          labels: {
+            questionOf: t('question_of', { current: 1, total: 1 }),
+            typeLabel: t('type_spelling'),
+            submit: t('submit'),
+            submitting: t('submitting'),
+            answerPlaceholder: t('answer_placeholder'),
+          },
+        }),
+      ),
+    );
+
+    expect(html).toContain('<input');
+    expect(html).toMatch(/spell[Cc]heck="false"/);
+    expect(html).toMatch(/auto[Cc]orrect="off"/);
+    expect(html).not.toContain('<textarea');
+  });
+
+  it('renders a check action until the answer was checked', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        NextIntlClientProvider,
+        { locale: 'pl', messages: pl },
+        createElement(QuizQuestionView, {
+          question: {
+            stem: 'dom',
+            options: [],
+            selectedOptionId: null,
+            textAnswer: 'house',
+            position: 1,
+            total: 2,
+            type: 'spelling',
+          },
+          labels: {
+            questionOf: t('question_of', { current: 1, total: 2 }),
+            typeLabel: t('type_spelling'),
+            submit: t('submit'),
+            submitting: t('submitting'),
+            answerPlaceholder: t('answer_placeholder'),
+            check: t('check'),
+            checking: t('checking'),
+          },
+          onCheck: () => undefined,
+        }),
+      ),
+    );
+
+    expect(html).toContain(t('check'));
+  });
+
   it('renders an open question as a textarea and never as options', () => {
     const html = renderFixture('language');
 

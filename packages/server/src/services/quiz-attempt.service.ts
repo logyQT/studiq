@@ -16,7 +16,9 @@ import {
 import { recordExposure, recordReviewExposure } from '@studiq/server/lib/exposure-ledger';
 import { gradableQuestionCounts } from '@studiq/server/lib/gradable-questions';
 import { wrapService } from '@studiq/server/lib/observability';
+import { isSpellingCorrect } from '@studiq/server/lib/spelling';
 import {
+  acceptedAnswersOf,
   carriesAnswerKey,
   readQuestionKeys,
   withAnswerKey,
@@ -30,6 +32,7 @@ import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import type {
+  CheckQuizAnswerInput,
   QuizAnswerEntry,
   SaveQuizAnswersInput,
   SubmitQuizAttemptInput,
@@ -51,6 +54,21 @@ type AnswerableQuestion = {
   type: string;
   optionIds: Set<string>;
 };
+
+/** Immediate feedback is a practice-quiz setting stored in the attempt config. */
+function hasImmediateFeedback(config: unknown): boolean {
+  return isRecord(config) && config.feedbackMode === 'immediate';
+}
+
+export interface QuizAnswerCheck {
+  questionId: string;
+  /** `null` for an open answer: it has no automatic key. */
+  correct: boolean | null;
+  correctOptionIds: string[];
+  acceptedAnswers: string[];
+  explanation: string | null;
+  modelAnswer: string | null;
+}
 
 /**
  * Normalise the `draft_answers` jsonb column into the answer map served to the
@@ -146,12 +164,14 @@ export class QuizAttemptService {
     ServiceResult<{
       id: string;
       assignment_id: string | null;
+      is_assignment_attempt: boolean;
+      config: unknown;
       questions: Map<string, AnswerableQuestion>;
     }>
   > {
     const { data: attempt, error } = await supabase
       .from('quiz_attempts')
-      .select('id, assignment_id, completed_at, expired_at')
+      .select('id, assignment_id, is_assignment_attempt, config, completed_at, expired_at')
       .eq('id', attemptId)
       .eq('user_id', userId)
       .maybeSingle();
@@ -243,7 +263,11 @@ export class QuizAttemptService {
       if (answer.skipped) continue;
 
       if (answer.selectedAnswerId !== undefined) {
-        if (question.type === 'open' || !question.optionIds.has(answer.selectedAnswerId)) {
+        if (
+          question.type === 'open' ||
+          question.type === 'spelling' ||
+          !question.optionIds.has(answer.selectedAnswerId)
+        ) {
           return failure('UNPROCESSABLE_ENTITY', [
             {
               code: 'custom',
@@ -267,7 +291,7 @@ export class QuizAttemptService {
         ]);
       }
 
-      if (question.type !== 'open') {
+      if (question.type !== 'open' && question.type !== 'spelling') {
         return failure('UNPROCESSABLE_ENTITY', [
           {
             code: 'custom',
@@ -278,7 +302,13 @@ export class QuizAttemptService {
       }
     }
 
-    return success({ id: attempt.id, assignment_id: attempt.assignment_id, questions });
+    return success({
+      id: attempt.id,
+      assignment_id: attempt.assignment_id,
+      is_assignment_attempt: attempt.is_assignment_attempt,
+      config: attempt.config,
+      questions,
+    });
   }
 
   async list(ctx: RequestContext): Promise<ServiceResult<QuizAttemptListItem[]>> {
@@ -404,7 +434,12 @@ export class QuizAttemptService {
     // may show — a held-back item is absent here too (R10) — for an assignment, the live item for
     // practice. A running attempt never gets it (#331). Every render writes the exposure event
     // (R8), and an item whose review carries no key artefact burns nothing.
-    let questions = questionRows;
+    // A running spelling item sends no options: their content is the accepted answer.
+    let questions = isCompleted
+      ? questionRows
+      : questionRows.map((question) =>
+          question.type === 'spelling' ? { ...question, question_answers: [] } : question,
+        );
     let heldFields: {
       heldCount: number;
       heldUntil: string | null;
@@ -576,6 +611,61 @@ export class QuizAttemptService {
     return success({ saved: Object.keys(draft).length });
   }
 
+  async checkAnswer(
+    data: CheckQuizAnswerInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<QuizAnswerCheck>> {
+    if (data.answer.skipped) return failure('BAD_REQUEST');
+
+    const supabase = await this.clientFactory();
+
+    const loaded = await this.loadAnswerableAttempt(supabase, data.attemptId, ctx.userId, [
+      data.answer,
+    ]);
+    if (isFailure(loaded)) return loaded;
+    const attempt = loaded.data;
+
+    // The key is released one answer at a time only in a practice quiz that opted into immediate
+    // feedback. Assignment attempts never reveal a key while the run is open, even when the
+    // assignment row is gone and only the durable `is_assignment_attempt` marker remains.
+    if (attempt.is_assignment_attempt || !hasImmediateFeedback(attempt.config)) {
+      return failure('BAD_REQUEST');
+    }
+
+    const question = attempt.questions.get(data.answer.questionId)!;
+
+    const key = (await readQuestionKeys([data.answer.questionId])).get(data.answer.questionId);
+    if (carriesAnswerKey(key)) {
+      const exposed = await recordExposure({
+        studentId: ctx.userId,
+        questionIds: [data.answer.questionId],
+      });
+      if (isFailure(exposed)) return exposed;
+    }
+    const acceptedAnswers = acceptedAnswersOf(key);
+    const isChoice = question.type !== 'open' && question.type !== 'spelling';
+
+    let correct: boolean | null = null;
+    if (question.type === 'spelling') {
+      const typedAnswer = data.answer.textAnswer;
+      correct = isSpellingCorrect(typedAnswer ? typedAnswer : '', acceptedAnswers);
+    } else if (isChoice) {
+      const selectedAnswerId = data.answer.selectedAnswerId;
+      if (selectedAnswerId !== undefined) {
+        correct = key?.correctOptionIds.includes(selectedAnswerId) === true;
+      }
+    }
+
+    return success({
+      questionId: data.answer.questionId,
+      correct,
+      correctOptionIds: isChoice ? (key ? key.correctOptionIds : []) : [],
+      acceptedAnswers: question.type === 'spelling' ? acceptedAnswers : [],
+      explanation: key ? key.explanation : null,
+      modelAnswer: question.type === 'open' ? (key ? key.modelAnswer : null) : null,
+    });
+  }
+
   async submit(
     data: SubmitQuizAttemptInput,
     ctx: RequestContext,
@@ -645,14 +735,20 @@ export class QuizAttemptService {
       // what `Map.get` returns for a missing key.
       const questionType = attempt.questions.get(ans.questionId)?.type ?? null;
       const isOpen = questionType === 'open';
+      const isSpelling = questionType === 'spelling';
+      const isText = isOpen || isSpelling;
       const textAnswer = ans.textAnswer?.trim() || null;
 
+      const questionKey = keys.get(ans.questionId);
       let isCorrect = false;
-      if (!isOpen && ans.selectedAnswerId) {
+      if (isSpelling) {
+        isCorrect = isSpellingCorrect(textAnswer ? textAnswer : '', acceptedAnswersOf(questionKey));
+      } else if (!isOpen && ans.selectedAnswerId) {
         // Scoped to this question's own key, so a scoring lookup can never read another
         // question's answer.
-        isCorrect =
-          keys.get(ans.questionId)?.correctOptionIds.includes(ans.selectedAnswerId) ?? false;
+        isCorrect = questionKey
+          ? questionKey.correctOptionIds.includes(ans.selectedAnswerId)
+          : false;
       }
       if (isCorrect && !awardedQuestions.has(ans.questionId)) {
         // One row per question is the write contract (#1065) and the schema
@@ -661,11 +757,12 @@ export class QuizAttemptService {
         awardedQuestions.add(ans.questionId);
         score += attempt.assignment_id ? (assignmentPoints.get(ans.questionId) ?? 0) : 1;
       }
+      const selectedOptionId = ans.selectedAnswerId === undefined ? null : ans.selectedAnswerId;
       answerRecords.push({
         question_id: ans.questionId,
         question_type: questionType,
-        selected_option_id: isOpen ? null : (ans.selectedAnswerId ?? null),
-        text_answer: isOpen ? textAnswer : null,
+        selected_option_id: isText ? null : selectedOptionId,
+        text_answer: isText ? textAnswer : null,
         is_correct: isCorrect,
       });
     }

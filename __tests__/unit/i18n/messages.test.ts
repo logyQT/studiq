@@ -172,6 +172,8 @@ const APP_QUIZ_REVIEW_KEYS = [
   'type_mcq',
   'type_true_false',
   'type_open',
+  'type_spelling',
+  'correct_spelling',
   'your_answer',
   'no_answer',
   'explanation',

@@ -6,8 +6,10 @@ import {
   type SharingFieldsCopy,
   sharingFieldsCopy,
 } from '@/components/flashcards/shared/sharing-fields';
-import { ContentFormDialogShell } from '@/components/shared/content-form-dialog-shell';
-import { ContentFormError } from '@/components/shared/content-form-error';
+import {
+  ContentFormBody,
+  ContentFormDialogShell,
+} from '@/components/shared/content-form-dialog-shell';
 import { ContentShareSection } from '@/components/shared/content-share-section';
 import type { ContentFormDialogProps } from '@/components/shared/content-form-dialog-props';
 import { ContentFormFooter } from '@/components/shared/content-form-footer';
@@ -85,7 +87,7 @@ function FormBody({
 
   return (
     <>
-      <div className="space-y-4 py-4 group-data-[vaul-drawer-direction=bottom]/drawer-content:-mx-1 group-data-[vaul-drawer-direction=bottom]/drawer-content:min-h-0 group-data-[vaul-drawer-direction=bottom]/drawer-content:flex-1 group-data-[vaul-drawer-direction=bottom]/drawer-content:overflow-y-auto group-data-[vaul-drawer-direction=bottom]/drawer-content:px-1">
+      <ContentFormBody className="space-y-4 py-4">
         <div className="space-y-2">
           <Label htmlFor="bank-name">{nameLabel}</Label>
           <Input
@@ -105,18 +107,15 @@ function FormBody({
             rows={3}
           />
         </div>
-        {showShareFields ? (
-          <ContentShareSection
-            idPrefix="qb-visibility"
-            value={share}
-            groups={groups}
-            copy={shareCopy}
-            error={error}
-          />
-        ) : (
-          <ContentFormError message={error} />
-        )}
-      </div>
+        <ContentShareSection
+          idPrefix="qb-visibility"
+          value={share}
+          groups={groups}
+          copy={shareCopy}
+          showShareFields={showShareFields}
+          error={error}
+        />
+      </ContentFormBody>
       <ContentFormFooter
         cancelLabel={cancelLabel}
         submitLabel={submitLabel}

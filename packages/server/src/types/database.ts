@@ -1809,6 +1809,7 @@ export type Database = {
           match_side: string | null;
           order_index: number;
           question_id: string | null;
+          spelling_answer: string | null;
         };
         ComputedFields: never;
         Insert: {
@@ -1819,6 +1820,7 @@ export type Database = {
           match_side?: string | null;
           order_index?: number;
           question_id?: string | null;
+          spelling_answer?: string | null;
         };
         Update: {
           content?: string;
@@ -1828,6 +1830,7 @@ export type Database = {
           match_side?: string | null;
           order_index?: number;
           question_id?: string | null;
+          spelling_answer?: string | null;
         };
         Relationships: [
           {
@@ -3474,7 +3477,8 @@ export type Database = {
       account_type: 'student' | 'educator' | 'manager';
       assignment_status: 'draft' | 'published' | 'cancelled';
       question_status: 'open' | 'retired' | 'deleted';
-      question_type:
+      // prettier-ignore
+      question_type: 'spelling' |
         'mcq' | 'true_false' | 'open' | 'multi_select' | 'matching' | 'ordering' | 'fill_in_blank';
       report_status: 'open' | 'resolved';
       visibility_type: 'personal' | 'group';
@@ -3600,6 +3604,7 @@ export const Constants = {
         'matching',
         'ordering',
         'fill_in_blank',
+        'spelling',
       ],
       report_status: ['open', 'resolved'],
       visibility_type: ['personal', 'group'],

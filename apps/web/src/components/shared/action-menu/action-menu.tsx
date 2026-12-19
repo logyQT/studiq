@@ -417,8 +417,8 @@ export interface CardActionMenuProps {
   /** Enter selection mode; the kit also selects this row. */
   onSelect: () => void;
   onToggleSelect: () => void;
-  /** The surface's noun for selection: `select_cards` unless a bank is the row. */
-  selectKey?: 'select_cards' | 'select_banks';
+  /** The surface's noun for selection: `select_cards` unless a topic or bank is the row. */
+  selectKey?: 'select_cards' | 'select_topics' | 'select_banks';
   /** Present when the caller may edit, which names the item `common_edit`. */
   edit?: () => void;
   /** Nested Share submenu; replaces a direct Share item. */

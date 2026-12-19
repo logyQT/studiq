@@ -1,6 +1,7 @@
 import {
   EXPLANATION_MAX_LENGTH,
   MODEL_ANSWER_MAX_LENGTH,
+  questionAnswerIssues,
   questionTextIssues,
 } from '@studiq/server/lib/question-explanation';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
@@ -72,6 +73,11 @@ export const TransferQuestionSchema = z
     if (question.type === 'mcq' && (question.answers.length < 2 || correct < 1)) fail();
     if (question.type === 'true_false' && (question.answers.length !== 2 || correct !== 1)) fail();
     if (question.type === 'open' && question.answers.length > 0) fail();
+    if (question.type === 'spelling') {
+      for (const issue of questionAnswerIssues(question.type, question.answers)) {
+        ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path });
+      }
+    }
 
     // R16/R17 through the same validator the authoring form and the question API use: an import
     // is a create, so it cannot land an item the form would refuse.
