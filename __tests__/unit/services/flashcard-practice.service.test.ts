@@ -206,11 +206,6 @@ async function mockAccessibleFilter(filter: Record<string, unknown>) {
   vi.mocked(accessibleFilter).mockResolvedValueOnce(filter);
 }
 
-async function mockBuildQueryFilter(filter: Record<string, unknown>) {
-  const { buildQueryFilter } = await import('@studiq/server/lib/authz');
-  vi.mocked(buildQueryFilter).mockReturnValueOnce(filter);
-}
-
 /** `pickLoadBalancedDate` is private; the load-balancing tests exercise it directly. */
 interface PickLoadBalancedDate {
   pickLoadBalancedDate(ctx: RequestContext, baseDate: Date, fuzzRangeDays: number): Promise<Date>;
@@ -347,19 +342,26 @@ describe('FlashcardPracticeService', () => {
     stateError?: unknown;
   }) {
     const existingStates = options.existingStates ?? [];
+    let requestedIds: string[] = [];
     const cardReads = {
       select: vi.fn<() => unknown>(),
       eq: vi.fn<() => unknown>(),
       is: vi.fn<() => unknown>(),
       or: vi.fn<() => unknown>(),
-      in: vi.fn((_column: string, ids: string[]) =>
+      in: vi.fn((_column: string, ids: string[]) => {
+        requestedIds = ids;
+        return cardReads;
+      }),
+      then: (
+        onFulfilled?: (value: unknown) => unknown,
+        onRejected?: (reason: unknown) => unknown,
+      ) =>
         Promise.resolve({
-          data: ids
+          data: requestedIds
             .filter((id) => !options.eligibleIds || options.eligibleIds.includes(id))
             .map((id) => ({ id })),
           error: null,
-        }),
-      ),
+        }).then(onFulfilled, onRejected),
     };
     cardReads.select.mockReturnValue(cardReads);
     cardReads.eq.mockReturnValue(cardReads);
@@ -1054,7 +1056,10 @@ describe('FlashcardPracticeService', () => {
     });
 
     it('maps the group filter to the group scope args and refuses an impossible filter', async () => {
-      await mockBuildQueryFilter({ _useRpc: true, organization_id: 'org-1' });
+      await mockAccessibleFilter({
+        organization_id: 'org-1',
+        or: 'created_by.eq.test-user-id,deck_id.in.(deck-1)',
+      });
       const setup = setupBatchFlow({ saveResult: { results: [] } });
       const orgCtx: RequestContext = { ...ctx, activeOrgId: 'org-1' };
 
@@ -1074,7 +1079,7 @@ describe('FlashcardPracticeService', () => {
         p_personal_only: false,
       });
 
-      await mockBuildQueryFilter({ _impossible: true });
+      await mockAccessibleFilter({ _impossible: true });
       vi.mocked(mock.rpc).mockClear();
       const impossible = await service.batch(
         {

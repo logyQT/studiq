@@ -493,7 +493,7 @@ export class FlashcardPracticeService {
     // no daily-budget burn" acceptance true by construction, not by filtering.
     if (data.mode === 'cram') return success({ success: true, results: [] });
 
-    const filter = buildQueryFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
+    const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
     if (isImpossibleFilter(filter)) return success({ success: true, results: [] });
     const scope = resolveScopeFilter(filter, ctx);
 
@@ -506,11 +506,9 @@ export class FlashcardPracticeService {
     // One bounded read for the readable item ids, so a dropped card's plan does
     // not move a later item's load-balanced date (the save RPC drops the same set).
     const uniqueIds = [...new Set(data.items.map((item) => item.flashcardId))];
-    const visibleFilter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
-    if (isImpossibleFilter(visibleFilter)) return success({ success: true, results: [] });
     const { data: cardRows, error: cardError } = await applyAccessFilter(
       supabase.from('flashcards').select('id').in('id', uniqueIds),
-      visibleFilter,
+      filter,
     );
     if (cardError) return toDbFailure(cardError);
     const eligibleIds = new Set(dbRows(cardRows).map((row) => row.id));
