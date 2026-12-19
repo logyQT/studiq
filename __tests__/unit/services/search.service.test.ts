@@ -12,8 +12,16 @@ function expectSuccess<T>(result: ServiceResult<T>): T {
 
 vi.mock('@studiq/server/lib/authz', () => ({
   accessibleFilter: vi.fn().mockResolvedValue({ or: 'created_by.eq.user-1' }),
-  Permission: { FLASHCARD_READ: 'flashcard.read' },
+  Permission: { FLASHCARD_READ: 'flashcard.read', TOPIC_READ: 'topic.read' },
 }));
+
+const readable = vi.hoisted(() => ({ ids: new Set<string>() }));
+vi.mock('@studiq/server/lib/topic-access', () => ({
+  readableTopicIds: vi.fn(() => Promise.resolve({ success: true, data: readable.ids })),
+}));
+
+/** A row of `search_topics`. */
+const topic = (id: string) => ({ id, name: `Bones ${id}`, card_count: 2, rank: 0.5 });
 
 type QueryResult = { data: unknown; error: unknown };
 type QueryChain = {
@@ -51,6 +59,7 @@ describe('SearchService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    readable.ids = new Set();
     mock = mockSupabaseClient();
     mock.rpc.mockImplementation(() => qb([]));
     service = new SearchService(() => Promise.resolve(mock));
@@ -161,7 +170,9 @@ describe('SearchService', () => {
       });
     });
 
-    it('puts decks before cards, each with its own limit', async () => {
+    it('puts decks, then topics, then cards, each with its own limit', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({ organization_id: 'org-1' });
       mock.rpc.mockReturnValueOnce(
         qb([
           { id: 'fc-1', front: 'Bone', back: 'Kość', rank: 0.9, deck_id: 'd-1', deck_name: 'A' },
@@ -170,15 +181,137 @@ describe('SearchService', () => {
       mock.rpc.mockReturnValueOnce(
         qb([{ id: 'd-2', name: 'Bones', shared: true, card_count: 4, rank: 0.1 }]),
       );
+      mock.rpc.mockReturnValueOnce(qb(['t-1', 't-2', 't-3', 't-4'].map(topic)));
+      readable.ids = new Set(['t-1', 't-2', 't-3', 't-4']);
 
       const result = await service.search('bone', { ...ctx, activeOrgId: 'org-1' }, 10);
 
-      expect(expectSuccess(result).map((row) => row.type)).toEqual(['deck', 'flashcard']);
+      expect(expectSuccess(result).map((row) => row.type)).toEqual([
+        'deck',
+        'topic',
+        'topic',
+        'topic',
+        'flashcard',
+      ]);
       expect(mock.rpc).toHaveBeenCalledWith('search_decks', {
         search_query: 'bone',
         result_limit: 3,
         p_user_id: 'user-1',
         p_organization_id: 'org-1',
+      });
+    });
+
+    it('lists only the topics that `topic.read` reaches, and links each to its cards', async () => {
+      mock.rpc.mockReturnValueOnce(qb(['hidden', 't-1'].map(topic)));
+      readable.ids = new Set(['t-1']);
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({ organization_id: 'org-1' });
+
+      const result = await service.search(
+        'bone',
+        { ...ctx, accountType: AccountType.EDUCATOR, activeOrgId: 'org-1' },
+        10,
+        ['topic'],
+      );
+
+      expect(expectSuccess(result)).toEqual([
+        {
+          type: 'topic',
+          id: 't-1',
+          title: 'Bones t-1',
+          cardCount: 2,
+          href: '/edu/topics?topic=t-1',
+          rank: 0.5,
+        },
+      ]);
+      expect(mock.rpc).toHaveBeenCalledExactlyOnceWith('search_topics', {
+        search_query: 'bone',
+        result_limit: 20,
+        p_organization_id: 'org-1',
+      });
+    });
+
+    it('keeps a smaller limit for the topics', async () => {
+      mock.rpc.mockReturnValueOnce(qb(['t-1', 't-2'].map(topic)));
+      readable.ids = new Set(['t-1', 't-2']);
+
+      const result = await service.search('bone', ctx, 1, ['topic']);
+
+      expect(expectSuccess(result)).toHaveLength(1);
+    });
+
+    it('returns the error of the topic search', async () => {
+      mock.rpc.mockReturnValueOnce(qb(null, { message: 'RPC error' }));
+
+      const result = await service.search('bone', ctx, 10, ['topic']);
+
+      expect(result.success).toBe(false);
+    });
+
+    it('lets topic.read without flashcard.read read topics', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({ organization_id: 'org-1' });
+      mock.rpc.mockReturnValueOnce(qb(['t-1'].map(topic)));
+      readable.ids = new Set(['t-1']);
+
+      const result = await service.search('bone', { ...ctx, activeOrgId: 'org-1' }, 10, ['topic']);
+
+      expect(expectSuccess(result).map((row) => row.id)).toEqual(['t-1']);
+      expect(accessibleFilter).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ activeOrgId: 'org-1' }),
+        'topic.read',
+        'topic',
+      );
+    });
+
+    it('does not call the topic RPC when topic.read is impossible', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({ _impossible: true });
+
+      const result = await service.search('bone', ctx, 10, ['topic']);
+
+      expect(result.success).toBe(true);
+      expect(expectSuccess(result)).toEqual([]);
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+
+    it('keeps topic results when the flashcard filter is impossible', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter)
+        .mockResolvedValueOnce({ _impossible: true })
+        .mockResolvedValueOnce({ organization_id: 'org-1' });
+      mock.rpc.mockReturnValueOnce(qb(['t-1'].map(topic)));
+      readable.ids = new Set(['t-1']);
+
+      const result = await service.search('bone', { ...ctx, activeOrgId: 'org-1' });
+
+      expect(expectSuccess(result).map((row) => row.id)).toEqual(['t-1']);
+      expect(mock.rpc).toHaveBeenCalledExactlyOnceWith('search_topics', {
+        search_query: 'bone',
+        result_limit: 20,
+        p_organization_id: 'org-1',
+      });
+    });
+
+    it('gives the topic RPC the topic.read scope, not the flashcard scope', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter)
+        .mockResolvedValueOnce({ organization_id: 'org-cards' })
+        .mockResolvedValueOnce({ created_by: 'user-1', organization_id_null: true });
+      mock.rpc.mockReturnValueOnce(qb([]));
+      mock.rpc.mockReturnValueOnce(qb(['t-1'].map(topic)));
+      readable.ids = new Set(['t-1']);
+
+      const result = await service.search('bone', { ...ctx, activeOrgId: 'org-1' }, 10, [
+        'flashcard',
+        'topic',
+      ]);
+
+      expect(expectSuccess(result).map((row) => row.id)).toEqual(['t-1']);
+      expect(mock.rpc).toHaveBeenCalledWith('search_topics', {
+        search_query: 'bone',
+        result_limit: 20,
+        p_organization_id: undefined,
       });
     });
 
