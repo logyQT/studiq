@@ -11,7 +11,7 @@ function isToasterTheme(value: unknown): value is ToasterTheme {
   return value === 'light' || value === 'dark' || value === 'system';
 }
 
-const Toaster = ({ ...props }: ToasterProps) => {
+const Toaster = ({ toastOptions, ...props }: ToasterProps) => {
   const { resolvedTheme } = useTheme();
   const t = useTranslations('Common');
 
@@ -20,6 +20,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       theme={isToasterTheme(resolvedTheme) ? resolvedTheme : 'system'}
       className="toaster group"
       containerAriaLabel={t('common_notifications')}
+      toastOptions={{ closeButtonAriaLabel: t('common_close'), ...toastOptions }}
       style={cssVars({
         '--normal-bg': 'var(--popover)',
         '--normal-text': 'var(--popover-foreground)',
