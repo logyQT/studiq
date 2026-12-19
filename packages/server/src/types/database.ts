@@ -3273,6 +3273,10 @@ export type Database = {
         Args: { p_actor: string; p_organization_id: string; p_permission: string };
         Returns: boolean;
       };
+      import_bank_questions: {
+        Args: { p_bank_id: string; p_questions: Json };
+        Returns: Json;
+      };
       import_flashcards: {
         Args: {
           p_cards: Json;

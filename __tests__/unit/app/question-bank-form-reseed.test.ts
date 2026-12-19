@@ -36,10 +36,13 @@ describe('question bank dialog seeds its fields once per open (#1560)', () => {
     expect(dialog).toContain('useState<string[]>(initial.groupIds ?? [])');
   });
 
-  it('mounts the form body inside the dialog content', () => {
+  it('mounts the form body inside the responsive content shell', () => {
+    const shell = dialog.indexOf('<ContentFormDialogShell');
     const body = dialog.indexOf('<FormBody');
-    expect(body).toBeGreaterThan(-1);
-    expect(body).toBeLessThan(dialog.indexOf('</DialogContent>'));
+    const shellClose = dialog.indexOf('</ContentFormDialogShell>');
+    expect(shell).toBeGreaterThan(-1);
+    expect(body).toBeGreaterThan(shell);
+    expect(body).toBeLessThan(shellClose);
   });
 
   it('gives every open its own body, so a second open seeds from its own row', () => {
