@@ -24,7 +24,7 @@ import { SessionSummaryDialog } from '@/components/flashcards/session-summary-di
 import { KeyboardShortcutsPanel } from '@/components/shared/keyboard-shortcuts-panel';
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
 import { withMissedCard } from '@/lib/missed-cards';
-import { serialRunner } from '@/lib/review-flush';
+import { chunkPracticeBatch, requeuePracticeBatch, serialRunner } from '@/lib/review-flush';
 import { clearRatingsUnsaved, warnRatingsUnsaved } from '@/lib/practice-save-warning';
 import { useApiQuery } from '@/hooks/use-api';
 import { canUndoRating, type PendingRating, splitPending, withoutRated } from '@/lib/review-undo';
@@ -121,6 +121,7 @@ interface UndoStep {
 const PRACTICE_BATCH_URL = '/api/v1/flashcards/batch/practice';
 
 const BATCH_SIZE = 20;
+const PRACTICE_BATCH_LIMIT = 100;
 const REFILL_THRESHOLD = 5;
 
 function generateUUID(): string {
@@ -422,29 +423,39 @@ export default function SessionClient(props: SessionClientProps) {
       );
       if (send.length === 0) return true;
       pendingUpdatesRef.current = held;
-      try {
-        const body = await apiPost<unknown>(PRACTICE_BATCH_URL, batchBody(send));
-        const results = practiceResults(body);
-        const transitions = findLeechTransitions(results, preReviewRef.current);
-        for (const r of results) preReviewRef.current.delete(r.flashcardId);
-        // Cram records no stage, so it can never report a transition.
-        if (transitions.length > 0) {
-          setLeechQueue((prev) => [...prev, ...transitions]);
+      const chunks = chunkPracticeBatch(send, PRACTICE_BATCH_LIMIT);
+      for (let index = 0; index < chunks.length; index++) {
+        const chunk = chunks[index] ?? [];
+        try {
+          const body = await apiPost<unknown>(PRACTICE_BATCH_URL, batchBody(chunk));
+          const results = practiceResults(body);
+          const transitions = findLeechTransitions(results, preReviewRef.current);
+          for (const r of results) preReviewRef.current.delete(r.flashcardId);
+          // Cram records no stage, so it can never report a transition.
+          if (transitions.length > 0) {
+            setLeechQueue((prev) => [...prev, ...transitions]);
+          }
+        } catch (err) {
+          // A non-2xx is the common failure here; log the status `fetch` used to expose.
+          console.error(
+            '[sendBatchUpdate] server returned',
+            err instanceof ApiError ? err.status : err,
+          );
+          // The failed chunk and every later chunk stay ahead of ratings added
+          // while this request was in flight, in their original order.
+          pendingUpdatesRef.current = requeuePracticeBatch(
+            pendingUpdatesRef.current,
+            chunks,
+            index,
+          );
+          // A failed flush leaves the rating only in memory: say so, or the
+          // student finishes a session that the server never stored.
+          warnRatingsUnsaved(t('missed_save_failed'));
+          return false;
         }
-        clearRatingsUnsaved();
-        return true;
-      } catch (err) {
-        // A non-2xx is the common failure here; log the status `fetch` used to expose.
-        console.error(
-          '[sendBatchUpdate] server returned',
-          err instanceof ApiError ? err.status : err,
-        );
-        pendingUpdatesRef.current.unshift(...send);
-        // A failed flush leaves the rating only in memory: say so, or the
-        // student finishes a session that the server never stored.
-        warnRatingsUnsaved(t('missed_save_failed'));
-        return false;
       }
+      clearRatingsUnsaved();
+      return true;
     },
     [batchBody, t],
   );
@@ -462,13 +473,21 @@ export default function SessionClient(props: SessionClientProps) {
       const batch = pendingUpdatesRef.current;
       if (batch.length === 0) return;
       pendingUpdatesRef.current = [];
-      void fetch(PRACTICE_BATCH_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(batchBody(batch)),
-        keepalive: true,
-      })
-        .then((response) => (response.ok ? clearRatingsUnsaved() : undefined))
+      const chunks = chunkPracticeBatch(batch, PRACTICE_BATCH_LIMIT);
+      void Promise.all(
+        chunks.map((chunk) =>
+          fetch(PRACTICE_BATCH_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(batchBody(chunk)),
+            keepalive: true,
+          }),
+        ),
+      )
+        .then((responses) => {
+          if (responses.every((response) => response.ok)) clearRatingsUnsaved();
+          return null;
+        })
         .catch(() => {});
     };
     window.addEventListener('pagehide', flushOnLeave);
