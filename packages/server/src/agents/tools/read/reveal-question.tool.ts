@@ -6,7 +6,7 @@ import { currentRequestContext, readError, thrownReadError, traceRead } from './
 
 export const revealQuestionTool = tool({
   description:
-    "Reveal one question's explanation, model answer and optionally the correct option IDs through the study-sheet reveal path. Use it only when the user asks to see an answer. A held or unreadable question answers NOT_FOUND, and the reveal is recorded in the exposure ledger.",
+    "Reveal one question's explanation, model answer, accepted spellings and optionally the correct option IDs through the study-sheet reveal path. Use it only when the user asks to see an answer. A held or unreadable question answers NOT_FOUND, and the reveal is recorded in the exposure ledger.",
   inputSchema: z.object({
     questionId: z.uuid().describe('The question ID to reveal'),
     includeCorrectOptions: z
@@ -36,9 +36,12 @@ export const revealQuestionTool = tool({
       const correctOptionIds = Array.isArray(data.correctOptionIds)
         ? data.correctOptionIds.filter((id): id is string => typeof id === 'string')
         : [];
+      const acceptedAnswers = Array.isArray(data.acceptedAnswers)
+        ? data.acceptedAnswers.filter((answer): answer is string => typeof answer === 'string')
+        : [];
       traceRead('reveal_question', 'tool_result', {
         questionId,
-        includedKey: correctOptionIds.length > 0,
+        includedKey: correctOptionIds.length > 0 || acceptedAnswers.length > 0,
       });
       return {
         type: 'question_answer' as const,
@@ -47,6 +50,7 @@ export const revealQuestionTool = tool({
         explanation: readString(data, 'explanation') ?? null,
         modelAnswer: readString(data, 'modelAnswer') ?? null,
         correctOptionIds,
+        acceptedAnswers,
       };
     } catch (error) {
       return thrownReadError(error);

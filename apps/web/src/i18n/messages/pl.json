@@ -2872,6 +2872,7 @@
     "questions_type_mcq": "Jednokrotnego wyboru",
     "questions_type_true_false": "Prawda / fałsz",
     "questions_type_open": "Otwarte",
+    "questions_type_spelling": "Pisownia",
     "questions_correct": "(poprawna)",
     "questions_explanation": "Wyjaśnienie",
     "questions_model_answer": "Odpowiedź wzorcowa",

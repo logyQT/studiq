@@ -1,6 +1,7 @@
 import { questionBankController } from '@studiq/server/controllers/question-bank.controller';
 import { questionController } from '@studiq/server/controllers/question.controller';
 import { z } from '@studiq/server/lib/zod';
+import { QuestionTypeEnum } from '@studiq/server/models/question.model';
 import { tool } from 'ai';
 import {
   boundPage,
@@ -29,7 +30,7 @@ export const listQuestionsTool = tool({
       .optional()
       .describe('Text to match in question content'),
     bankId: z.uuid().optional().describe('Only questions in this question bank'),
-    type: z.enum(['mcq', 'true_false', 'open']).optional().describe('Only questions of this type'),
+    type: QuestionTypeEnum.optional().describe('Only questions of this type'),
     page: z.number().int().min(1).optional().describe('Page number, starting at 1'),
   }),
   execute: async ({ query, bankId, type, page: requestedPage }) => {
