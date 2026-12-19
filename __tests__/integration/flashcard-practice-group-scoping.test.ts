@@ -579,7 +579,7 @@ describe(`Flashcard Practice Group Scoping`, () => {
   // and listed every card in the org (other groups' decks and other users'
   // private cards).
   it('cards-stats: student A sees only own + group-shared cards, never the outsider card', async () => {
-    mockUser(studentInGroupA);
+    await mockSignedInUser(studentInGroupA);
     const resA = await getCardsStats(
       createNextRequest(
         'http://localhost/api/v1/flashcards/practice/cards-stats?limit=100',
@@ -597,7 +597,7 @@ describe(`Flashcard Practice Group Scoping`, () => {
   });
 
   it('cards-stats: student B (other group, no own cards) sees nothing', async () => {
-    mockUser(studentInGroupB);
+    await mockSignedInUser(studentInGroupB);
     const resB = await getCardsStats(
       createNextRequest(
         'http://localhost/api/v1/flashcards/practice/cards-stats?limit=100',
@@ -611,7 +611,7 @@ describe(`Flashcard Practice Group Scoping`, () => {
   });
 
   it('states: the summary matches the cards-stats rows (own + shared)', async () => {
-    mockUser(studentInGroupA);
+    await mockSignedInUser(studentInGroupA);
     const statsRes = await getCardsStats(
       createNextRequest(
         'http://localhost/api/v1/flashcards/practice/cards-stats?limit=100',
