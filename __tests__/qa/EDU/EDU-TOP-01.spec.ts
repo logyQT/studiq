@@ -474,7 +474,12 @@ test.describe('@case:EDU-TOP-01 @area:EDU @prio:P2 educator topics CRUD and filt
     await expect(groupRow(group.name), 'Escape closes the flyout').toHaveCount(0);
     await groupsRow.hover();
     await expect(groupRow(group.name), 'the flyout still lists the groups').toBeVisible();
-    const flyoutBox = await page.locator('[data-slot="hover-card-content"]').boundingBox();
+    const flyout = page.locator('[data-slot="hover-card-content"]');
+    // The flyout slides in while opening; wait for its enter animation to settle before measuring.
+    await flyout.evaluate(async (element) => {
+      await Promise.allSettled(element.getAnimations().map((animation) => animation.finished));
+    });
+    const flyoutBox = await flyout.boundingBox();
     const rowBox = await groupsRow.boundingBox();
     expect(
       flyoutBox?.x ?? -1,

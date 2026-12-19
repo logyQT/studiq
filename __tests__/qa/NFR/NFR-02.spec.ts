@@ -340,7 +340,10 @@ async function expectDeckStats(page: Page, locale: Locale): Promise<void> {
       dialog.getByText(String(deck.count), { exact: true }),
       `${deck.name} count`,
     ).toBeVisible();
-    await dialog.getByRole('button', { name: copy.close, exact: true }).click();
+    await dialog
+      .locator('[data-slot="dialog-footer"]')
+      .getByRole('button', { name: copy.close, exact: true })
+      .click();
     await expect(dialog, `${deck.name} stats closes`).toHaveCount(0);
   }
 }

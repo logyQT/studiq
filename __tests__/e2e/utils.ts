@@ -25,6 +25,17 @@ export const t = (path: string) => {
 };
 
 /**
+ * The whole accessible name of a two-language template that takes `{name}`.
+ * The two-language source is one alternation, so the match is anchored: `^A|B$`
+ * would accept a longer name that only starts with this one.
+ */
+export function tWithName(path: string, name: string | RegExp): RegExp {
+  const replacement = typeof name === 'string' ? escapeRegExp(name) : `(?:${name.source})`;
+  const label = t(path).source.replaceAll('\\{name\\}', replacement);
+  return new RegExp(`^(?:${label})$`, 'i');
+}
+
+/**
  * A sidebar nav link by its DashboardLayout label.
  *
  * `getByRole('link', { name })` is ambiguous on dashboard pages: quick-action

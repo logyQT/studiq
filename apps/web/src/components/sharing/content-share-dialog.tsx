@@ -130,11 +130,8 @@ function ShareBody<T extends ShareableContent>({
   const offeredIds = new Set(groups.map((group) => group.id));
   const selectedOfferedCount = groupIds.filter((id) => offeredIds.has(id)).length;
   const savedVisibility = initialVisibility(item);
-  const savedGroupCount =
-    savedVisibility === 'group'
-      ? (item.groupIds ?? []).filter((id) => offeredIds.has(id)).length
-      : 0;
-  const groupsMissing = visibility === 'group' && selectedOfferedCount === 0;
+  const savedGroupCount = savedVisibility === 'group' ? (item.groupIds ?? []).length : 0;
+  const groupsMissing = visibility === 'group' && groupIds.length === 0;
   const subtitle =
     savedVisibility === 'group'
       ? t('current_groups', { count: savedGroupCount })

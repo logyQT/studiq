@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, signIn, test } from '#test/e2e/fixtures/tenant';
-import { mockAiChatEntitled, t } from '#test/e2e/utils';
+import { mockAiChatEntitled, t, tWithName } from '#test/e2e/utils';
 import { json } from '#test/helpers/json';
 
 /**
@@ -71,7 +71,9 @@ for (const locale of ['en', 'pl']) {
       page.getByRole('button', { name: t('AppFlashcardDecksPage.new_deck') }),
     ).toBeVisible();
     // Import moved from the mobile row menu to the page-title menu.
-    const titleMenu = page.getByRole('button', { name: /^Collection actions: / });
+    const titleMenu = page.getByRole('button', {
+      name: tWithName('A11y.collection_actions_for', t('AppFlashcardDecksPage.title')),
+    });
     await expect(titleMenu).toBeVisible();
     await titleMenu.click();
     await expect(page.getByRole('menuitem', { name: t('Common.common_import') })).toBeVisible();

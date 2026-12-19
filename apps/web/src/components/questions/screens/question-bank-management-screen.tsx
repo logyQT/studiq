@@ -27,12 +27,17 @@ import { saveFailureMessage } from '@/lib/error-messages';
 import { questionKeys } from '@/lib/query-keys';
 import { type ContentFormValues } from '@/lib/share-fields';
 
+/** Import stays reachable for callers with `question.create`, even with no editable bank loaded. */
+export function canImportQuestions(permission: PermissionChecker): boolean {
+  return permission('question.create');
+}
+
 /** Loaded banks this caller may import into: `question.create` plus update on the bank. */
 export function importableQuestionBanks(
   banks: readonly QuestionBank[],
   permission: PermissionChecker,
 ): Array<{ id: string; name: string }> {
-  if (!permission('question.create')) return [];
+  if (!canImportQuestions(permission)) return [];
   return banks
     .filter((bank) =>
       permission('question_bank.update', {
@@ -70,6 +75,7 @@ export function QuestionBankManagementScreen({ basePath, t }: QuestionBankManage
     groups: screen.shareGroups,
     groupDirectory: screen.groupOptions,
   });
+  const canImport = canImportQuestions(permission);
   const importableBanks = importableQuestionBanks(screen.items, permission);
 
   /** #360 — a bank that still holds questions cannot be deleted. */
@@ -113,7 +119,7 @@ export function QuestionBankManagementScreen({ basePath, t }: QuestionBankManage
         <CollectionTitleMenu
           title={t('question_banks')}
           t={t}
-          onImport={importableBanks.length > 0 ? () => setImportOpen(true) : undefined}
+          onImport={canImport ? () => setImportOpen(true) : undefined}
         />
       }
       actions={

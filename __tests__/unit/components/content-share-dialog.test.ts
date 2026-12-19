@@ -39,6 +39,12 @@ const groups = [
   { id: 'g2', name: 'Group Two' },
 ];
 
+function saveButtonDisabled(markup: string): boolean {
+  const button = markup.match(/<button([^>]*)>(?:(?!<\/button>)[\s\S])*Save sharing/);
+  expect(button, 'the Save sharing button is rendered').not.toBeNull();
+  return /\sdisabled(?:=|\s|$)/.test(button![1]!);
+}
+
 function renderMarkup(options: {
   visibility?: 'personal' | 'group';
   groupIds?: string[];
@@ -99,12 +105,32 @@ describe('ContentShareDialog', () => {
     expect(markup).not.toContain('Select at least one group');
   });
 
-  it('counts only offered resolved groups in the saved and selected counts', () => {
+  it('counts offered groups in the selection label and all shared groups in the summary', () => {
     const markup = renderMarkup({ visibility: 'group', groupIds: ['g1', 'hidden-group'] });
 
-    expect(markup).toContain('Shared with 1 group');
+    expect(markup).toContain('Shared with 2 groups');
     expect(markup).toContain('1 group selected');
-    expect(markup).not.toContain('Shared with 2 groups');
+    expect(markup).not.toContain('Shared with 1 group');
     expect(markup).not.toContain('2 groups selected');
+    expect(markup).not.toContain('Select at least one group');
+    expect(saveButtonDisabled(markup)).toBe(false);
+  });
+
+  it('keeps Save enabled for an item shared only to unavailable groups', () => {
+    const markup = renderMarkup({ visibility: 'group', groupIds: ['hidden-group'] });
+
+    expect(markup).toContain('Shared with 1 group');
+    expect(markup).toContain('0 groups selected');
+    expect(markup).not.toContain('Shared with 0 groups');
+    expect(markup).not.toContain('Select at least one group');
+    expect(saveButtonDisabled(markup)).toBe(false);
+  });
+
+  it('requires at least one group for Group access with no group selected', () => {
+    const markup = renderMarkup({ visibility: 'group', groupIds: [] });
+
+    expect(markup).toContain('Shared with 0 groups');
+    expect(markup).toContain('Select at least one group');
+    expect(saveButtonDisabled(markup)).toBe(true);
   });
 });

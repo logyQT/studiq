@@ -1,6 +1,9 @@
 import type { QuestionBank } from '@studiq/server/models/question-bank.model';
 import { describe, expect, it } from 'vitest';
-import { importableQuestionBanks } from '@/components/questions/screens/question-bank-management-screen';
+import {
+  canImportQuestions,
+  importableQuestionBanks,
+} from '@/components/questions/screens/question-bank-management-screen';
 import type { PermissionChecker, PermissionResource } from '@/hooks/use-permission';
 
 const banks: QuestionBank[] = [
@@ -41,8 +44,23 @@ function checker(policy: (permission: string, resource?: PermissionResource) => 
     policy(permission, resource)) as PermissionChecker;
 }
 
-describe('importableQuestionBanks', () => {
+describe('canImportQuestions', () => {
   it('hides Import from a caller without question.create', () => {
+    const permission = checker((key) => key === 'question_bank.update');
+
+    expect(canImportQuestions(permission)).toBe(false);
+  });
+
+  it('keeps Import reachable for a caller with question.create even with no targets', () => {
+    const permission = checker((key) => key === 'question.create');
+
+    expect(canImportQuestions(permission)).toBe(true);
+    expect(importableQuestionBanks([], permission)).toEqual([]);
+  });
+});
+
+describe('importableQuestionBanks', () => {
+  it('offers no targets to a caller without question.create', () => {
     const permission = checker((key) => key === 'question_bank.update');
 
     expect(importableQuestionBanks(banks, permission)).toEqual([]);
@@ -62,7 +80,7 @@ describe('importableQuestionBanks', () => {
     ]);
   });
 
-  it('hides Import when no loaded bank passes question_bank.update', () => {
+  it('offers no targets when no loaded bank passes question_bank.update', () => {
     const permission = checker((key) => key === 'question.create');
 
     expect(importableQuestionBanks(banks, permission)).toEqual([]);

@@ -10,7 +10,7 @@ function relativeLuminance(hex: string): number {
   const channels = [(value >> 16) & 255, (value >> 8) & 255, value & 255];
   const linear = channels.map((channel) => {
     const scaled = channel / 255;
-    return scaled <= 0.03928 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
+    return scaled < 0.04045 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
   });
   return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!;
 }

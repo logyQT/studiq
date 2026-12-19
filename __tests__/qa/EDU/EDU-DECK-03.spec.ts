@@ -540,7 +540,9 @@ test.describe('@case:EDU-DECK-03 @area:EDU @prio:P2 deck visibility', () => {
       // The student only knows the default group; the second avatar is not part of
       // its group map.
       await expect(sharedAvatar(restoredStudentCard, GROUP_NAME)).toBeVisible();
-      await expect(restoredStudentCard.getByRole('img')).toHaveCount(1);
+      await expect(
+        restoredStudentCard.locator('[data-slot="shared-group-stack"] [role="img"]'),
+      ).toHaveCount(1);
       await expect(
         studentPage.getByText(COPY.noDecks, { exact: true }),
         'the student list is no longer empty',
