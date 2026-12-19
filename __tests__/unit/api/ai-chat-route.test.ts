@@ -63,6 +63,8 @@ let capturedStreamConfig:
       timeout?: unknown;
       abortSignal?: unknown;
       providerOptions?: Record<string, unknown>;
+      tools?: Record<string, unknown>;
+      activeTools?: string[];
       experimental_download?: (request: {
         url: URL;
         abortSignal?: AbortSignal;
@@ -1670,5 +1672,50 @@ describe('POST /api/v1/ai/chat — staging BYOK', () => {
     expect(getUsageMock).toHaveBeenCalled();
     expect(capturedStoreAtCallTime).not.toHaveProperty('byok');
     expect(capturedStreamConfig?.model).toBe(chatModel);
+  });
+});
+
+describe('POST /api/v1/ai/chat — Agent Q read tools (#1998)', () => {
+  const READ_TOOLS = [
+    'list_decks',
+    'get_deck',
+    'list_flashcards',
+    'get_flashcard',
+    'list_question_banks',
+    'list_questions',
+    'get_question',
+    'reveal_question',
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capturedStreamConfig = undefined;
+    mockCtx = { userId: 'user-1', accountType: 'student', activeOrgId: null };
+    requireEntitlementMock.mockResolvedValue(undefined);
+    rateLimitCheckMock.mockReturnValue({ allowed: true });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
+  });
+
+  it('registers all eight read tools on the chat tool set', async () => {
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    const toolNames = Object.keys(capturedStreamConfig?.tools ?? {});
+    for (const name of READ_TOOLS) expect(toolNames).toContain(name);
+    expect(capturedStreamConfig?.activeTools).toBeUndefined();
+  });
+
+  it('excludes every read tool from a tutor session', async () => {
+    await POST(
+      jsonRequest({
+        messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: '/tutor osmosis' }] }],
+      }),
+    );
+
+    expect(capturedStreamConfig?.activeTools).toEqual(['ask_user', 'evaluate_quality']);
+    for (const name of READ_TOOLS) {
+      expect(capturedStreamConfig?.activeTools).not.toContain(name);
+    }
   });
 });
