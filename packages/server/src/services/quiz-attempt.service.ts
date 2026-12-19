@@ -608,10 +608,10 @@ export class QuizAttemptService {
     if (!isCompleted && !attempt.assignment_id && hasImmediateFeedback(attempt.config)) {
       const checked = await this.readCheckedAnswers(attempt.id);
       if (isFailure(checked)) return checked;
-      const checkedIds = [...checked.data.keys()].filter((questionId) =>
+      const checkedEntries = [...checked.data.entries()].filter(([questionId]) =>
         renderedIds.has(questionId),
       );
-      if (checkedIds.length > 0) {
+      if (checkedEntries.length > 0) {
         const answerable = new Map<string, AnswerableQuestion>(
           questionRows.map((question) => [
             question.id,
@@ -621,17 +621,17 @@ export class QuizAttemptService {
             },
           ]),
         );
-        const checkedKeys = await readQuestionKeys(checkedIds);
+        const checkedKeys = await readQuestionKeys(
+          checkedEntries.map(([questionId]) => questionId),
+        );
         checkedAnswers = {};
         const keyedIds: string[] = [];
-        for (const questionId of checkedIds) {
-          const stored = checked.data.get(questionId);
-          const question = answerable.get(questionId);
-          if (!stored || !question) continue;
+        for (const [questionId, stored] of checkedEntries) {
+          const question = answerable.get(questionId)!;
           const answer =
             stored.selected_option_id !== null
               ? { selectedAnswerId: stored.selected_option_id }
-              : { textAnswer: stored.text_answer ?? '' };
+              : { textAnswer: stored.text_answer === null ? '' : stored.text_answer };
           checkedAnswers[questionId] = evaluateAnswer(
             questionId,
             question,
@@ -744,14 +744,16 @@ export class QuizAttemptService {
     answer: QuizAnswerEntry,
   ): Promise<ServiceResult<true>> {
     const service = createServiceClient();
+    const selectedOptionId = answer.selectedAnswerId;
+    const textAnswer = answer.textAnswer?.trim();
     const { data, error } = await service
       .from('quiz_attempt_checked_answers')
       .upsert(
         {
           attempt_id: attemptId,
           question_id: answer.questionId,
-          selected_option_id: answer.selectedAnswerId ?? null,
-          text_answer: answer.textAnswer?.trim() || null,
+          selected_option_id: selectedOptionId === undefined ? null : selectedOptionId,
+          text_answer: textAnswer ? textAnswer : null,
         },
         { onConflict: 'attempt_id,question_id', ignoreDuplicates: true },
       )

@@ -2102,22 +2102,7 @@ export type Database = {
           selected_option_id?: string | null;
           text_answer?: string | null;
         };
-        Relationships: [
-          {
-            foreignKeyName: 'quiz_attempt_checked_answers_attempt_id_fkey';
-            columns: ['attempt_id'];
-            isOneToOne: false;
-            referencedRelation: 'quiz_attempts';
-            referencedColumns: ['id'];
-          },
-          {
-            foreignKeyName: 'quiz_attempt_checked_answers_question_id_fkey';
-            columns: ['question_id'];
-            isOneToOne: false;
-            referencedRelation: 'questions';
-            referencedColumns: ['id'];
-          },
-        ];
+        Relationships: [];
       };
       quiz_attempt_questions: {
         Row: {
