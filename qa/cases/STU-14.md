@@ -45,5 +45,4 @@ Zalogowany student1.
 
 - Widoczne talie: „O1G1T1” (grupowa, od T1) oraz „O1S1” (osobista).
 - Talia „O1G2T2” NIE jest widoczna (inna grupa).
-- „Moje” = tylko O1S1; zaznaczenie wiersza „Grupy” obejmuje wszystkie grupy studenta i zawęża listę do talii im udostępnionych, a pojedyncza grupa „O1G1” w panelu zawęża listę do talii udostępnionych tej grupie; brak opcji „Udostępnione”. Plakietka grupy „O1G1” widoczna na talii grupowej.
-- Licznik talii zgodny z odmianą („2 talie”).
+- „Moje” = tylko O1S1; zaznaczenie wiersza „Grupy” obejmuje wszystkie grupy studenta i zawęża listę do talii im udostępnionych, a pojedyncza grupa „O1G1” w panelu zawęża listę do talii udostępnionych tej grupie; brak opcji „Udostępnione”. Na talii grupowej widoczny statyczny awatar „Udostępniono grupie O1G1” (tylko do odczytu). Lista nie pokazuje licznika talii.

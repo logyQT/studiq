@@ -51,8 +51,9 @@ Zalogowany użytkownik.
   stronę.
 - Na telefonie panel wysuwany od dołu ma własne miejsce i nie zasłania nawigacji; pole
   wyszukiwania przyjmuje fokus i tekst.
-- Wersja angielska nie zawiera polskich fragmentów, a polska – angielskich; liczebniki
-  (fiszka/fiszki/fiszek) odmieniają się poprawnie.
+- Wersja angielska nie zawiera polskich fragmentów, a polska – angielskich; dialog
+  Statystyki na liście talii ma przetłumaczony tytuł i metrykę („Statystyki talii” /
+  „Fiszki” ⇄ „Deck stats” / „Flashcards”) i pokazuje liczbę fiszek z API.
 - Język jest zapamiętany po ponownym logowaniu i po odświeżeniu strony.
 
 ## QA tenant fixture (reconciled)
@@ -70,9 +71,9 @@ The suite version uses the case's own tenant and never the legacy accounts.
   the student panel is the smallest surface that shows the user menu, plural counters and the
   login form after a logout).
 - Content (created by the spec through the product API, idempotently): three personal decks
-  with exactly 1, 2 and 5 flashcards, owned by the student — the plural check
-  („fiszka/fiszki/fiszek”). Each run deletes and recreates only its own three decks, so a
-  reused tenant never accumulates cards and the student's Free limits stay untouched.
+  with exactly 1, 2 and 5 flashcards, owned by the student — the Stats-dialog count check.
+  Each run deletes and recreates only its own three decks, so a reused tenant never
+  accumulates cards and the student's Free limits stay untouched.
 - Public leg (step 2): the landing page footer toggle needs no session and no tenant rows; the
   spec visits it in a fresh browser context (no `NEXT_LOCALE` cookie), so the default `pl`
   render is deterministic.
@@ -103,8 +104,9 @@ The suite version uses the case's own tenant and never the legacy accounts.
   „Features / Pricing / Contact / Privacy Policy / Terms of Service”). This toggle uses
   `router.refresh()`, so the URL stays `/` and the document is not reloaded; the active
   language is marked in bold instead of ✓ (the ✓ is the user-menu indicator).
-- Plurals on `/app/flashcards`: 1 → „1 fiszka” / „1 flashcard”, 2 → „2 fiszki” /
-  „2 flashcards”, 5 → „5 fiszek” / „5 flashcards”. Correct in both directions.
+- Stats dialog on `/app/flashcards`: title and metric switch in place („Statystyki talii” /
+  „Fiszki” ⇄ „Deck stats” / „Flashcards”) and the count matches the deck's flashcards
+  (1, 2 and 5). Cards themselves show no counters.
 - Persistence: the cookie survives logout (`POST /api/v1/auth/logout` does not clear it), so
   `/login` renders in the chosen language and a fresh form sign-in lands on the dashboard in
   that same language; a reload keeps it.

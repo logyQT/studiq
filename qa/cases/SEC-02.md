@@ -75,7 +75,8 @@ przypadek bez zgadywania kształtu tenanta. Spec nie wywołuje `seedTenantGraph(
   bez danych organizacji. `/api/v1/organization/members` jako student → 403 (trasa jest
   zastrzeżona dla edukatora/managera), więc lista członków organizacji A nie wycieka.
 - Lista talii studenta B (`/app/flashcards` i `GET /api/v1/flashcards/decks`) zawiera tylko
-  talię jego organizacji (`O2G1T1`, badge grupy `O2G1`), bez talii organizacji A.
+  talię jego organizacji (`O2G1T1`, statyczny awatar grupy `O2G1` z etykietą „Udostępniono
+  grupie O2G1”, bez licznika talii), bez talii organizacji A.
 - Kontrole pozytywne: student A (ta sama organizacja, członek grupy O1G1) otwiera talię
   `O1G1T1` i widzi jej nazwę oraz fiszkę (200 z API); student B otwiera własną talię
   `O2G1T1`; nauczyciel B czyta własną organizację (200) i własną talię (200), a

@@ -24,18 +24,18 @@ _Warunek wstępny: T1, aktywna organizacja WSB Merito._
 
 Expected:
 
-- Toast „Talia utworzona”; talia z plakietką grupy „O1G1”.
+- Toast „Talia utworzona”; talia z awatarem grupy „O1G1” (statyczna etykieta „Udostępniono grupie O1G1” dla studenta).
 - student1 widzi nową talię z etykietą „Podgląd” (bez możliwości edycji).
 - student2 (inna organizacja) i student3 (bez organizacji) NIE widzą tej talii.
 
 ## Steps
 
-1. Edytuj talię i zmień widoczność na „Tylko ja”.
+1. Otwórz menu karty talii → „Udostępnij” → „Wybierz grupy…” i zmień dostęp na „Tylko ja”, potem „Zapisz udostępnianie”.
 2. Sprawdź widok studenta1.
-3. Przywróć „Grupy”, dodaj drugą grupę (jeśli dostępna) i zapisz.
+3. Otwórz udostępnianie ponownie, wybierz „Grupy”, dodaj obie grupy (jeśli dostępne) i zapisz.
 
 ## Expected result
 
-- Po zmianie na „Tylko ja” student traci dostęp (talia znika z listy).
-- Po przywróceniu talia ponownie widoczna.
+- Po zmianie na „Tylko ja” student traci dostęp (talia znika z listy), a karta nie ma awatara grupy.
+- Po przywróceniu talia ponownie widoczna z awatarami udostępnionych grup. Dialog „Edytuj talię” z listy nie zawiera już pól udostępniania.
 - Lista grup do wyboru zawiera wyłącznie grupy z aktywnej organizacji.

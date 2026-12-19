@@ -21,6 +21,8 @@ interface ContentShareSectionProps {
   copy: SharingFieldsCopy;
   /** The refusal line of the last save, shown under the picker. */
   error?: string;
+  /** False in list edits, where sharing belongs to the Share flow. */
+  showShareFields?: boolean;
 }
 
 /** The share fields and the save refusal, in the one order every content form shows them. */
@@ -30,7 +32,9 @@ export function ContentShareSection({
   groups,
   copy,
   error,
+  showShareFields = true,
 }: ContentShareSectionProps) {
+  if (!showShareFields) return <ContentFormError message={error} />;
   return (
     <>
       {groups && (

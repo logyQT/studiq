@@ -32,7 +32,7 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  * - The student's bank list offers „Nowy bank” (toolbar and empty state). The form is
  *   „Nowy bank” with `Nazwa` / `Opis`; a student gets no visibility selector (their
  *   banks are personal). „Utwórz” answers the toast „Bank pytań utworzony” and the
- *   card shows „Mój bank”, „0 pytań” and „Zarządzaj”.
+ *   card shows „Mój bank” and „Zarządzaj”.
  * - „Zarządzaj” opens `/app/questions/<bankId>`; the bank detail offers „Utwórz
  *   pytanie” and the table headers Pytanie / Typ / Tematy / Odpowiedzi / Akcje.
  * - The create dialog offers „Wielokrotny wybór”, „Prawda / Fałsz”, „Otwarta
@@ -264,7 +264,6 @@ test.describe('@case:STU-32 @area:STU @prio:P2 own question bank and questions',
 
     const createdCard = bankCard(page, BANK_NAME);
     await expect(createdCard, 'the new bank card is in the grid').toBeVisible();
-    await expect(createdCard).toContainText('0 pytań');
     await expect(createdCard.getByRole('button', { name: COPY.manage })).toBeVisible();
 
     const banks = await listBanks(page);
@@ -386,11 +385,14 @@ test.describe('@case:STU-32 @area:STU @prio:P2 own question bank and questions',
     );
     expect(open?.question_answers ?? [], 'an open question stores no answers').toHaveLength(0);
 
-    // The bank list reflects the three questions after a reload.
+    // The bank list reflects the three questions in the API after a reload.
     await page.goto('/app/questions');
     const finalCard = bankCard(page, BANK_NAME);
     await expect(finalCard).toBeVisible();
-    await expect(finalCard).toContainText('3 pytania');
+    expect(
+      (await listBanks(page)).find((row) => row.id === bank.id)?.question_count,
+      'the bank API counts the three questions',
+    ).toBe(3);
 
     expect(pageErrors, 'the question-bank walk raises no uncaught errors').toEqual([]);
   });

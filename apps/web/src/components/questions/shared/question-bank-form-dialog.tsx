@@ -43,6 +43,7 @@ function FormBody({
   cancelLabel,
   submitLabel,
   groups,
+  showShareFields = true,
   shareCopy,
   error,
   onCancel,
@@ -111,6 +112,7 @@ function FormBody({
           value={share}
           groups={groups}
           copy={shareCopy}
+          showShareFields={showShareFields}
           error={error}
         />
       </ContentFormBody>

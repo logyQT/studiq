@@ -47,8 +47,7 @@ bun scripts/qa-tenant.ts SEC-03 --fresh
 
 ## Observed during the suite walk (shared app 3010 / DB 54421, pl)
 
-- `student3` bez organizacji: `/app/flashcards` pokazuje „1 talia” i wyłącznie kartę
-  „S3”; `/app/questions` pokazuje pusty stan „Nic tu jeszcze nie ma, utwórz swój pierwszy
+- `student3` bez organizacji: `/app/flashcards` pokazuje wyłącznie kartę „S3” (bez licznika); `/app/questions` pokazuje pusty stan „Nic tu jeszcze nie ma, utwórz swój pierwszy
   bank pytań!”. Treści `O1` nie są renderowane.
 - `GET /api/v1/flashcards/decks` zwraca tylko talię „S3” (organization_id = null).
 - `GET /api/v1/flashcards/decks/<O1G1T1>`, `GET /api/v1/flashcards/<fiszka>` i

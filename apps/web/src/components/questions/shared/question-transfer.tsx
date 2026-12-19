@@ -17,6 +17,12 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuSeparator,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Table,
   TableBody,
   TableCell,
@@ -150,10 +156,13 @@ async function readFile(
   return { questions, problems };
 }
 
-interface ImportDialogProps {
-  bankId: string;
+interface QuestionImportDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** When set, the dialog imports into this bank and hides the target picker. */
+  bankId?: string;
+  /** Banks offered as import targets when `bankId` is absent. */
+  banks?: Array<{ id: string; name: string }>;
 }
 
 /**
@@ -161,16 +170,28 @@ interface ImportDialogProps {
  * clean: a partial import would leave the user guessing which rows made it. The dialog stays
  * open on failure so the same file can be fixed and loaded again.
  */
-function ImportDialog({ bankId, open, onOpenChange }: ImportDialogProps) {
+export function QuestionImportDialog({
+  bankId,
+  banks = [],
+  open,
+  onOpenChange,
+}: QuestionImportDialogProps) {
   const t = useTranslations('QuestionTransfer');
   const fileInput = useRef<HTMLInputElement>(null);
+  const [selectedBankId, setSelectedBankId] = useState('');
   const [fileName, setFileName] = useState<string | null>(null);
   const [questions, setQuestions] = useState<TransferQuestion[]>([]);
   const [problems, setProblems] = useState<Problem[]>([]);
+  const targetBankId = bankId ?? selectedBankId;
+  const chooseBank = bankId === undefined;
+  const noBanks = chooseBank && banks.length === 0;
 
-  const importMutation = useApiMutation<{ imported: number }, { questions: TransferQuestion[] }>({
-    mutationFn: ({ questions: rows }) =>
-      apiPost<{ imported: number }>(`/api/v1/questions/banks/${bankId}/import`, {
+  const importMutation = useApiMutation<
+    { imported: number },
+    { bankId: string; questions: TransferQuestion[] }
+  >({
+    mutationFn: ({ bankId: targetId, questions: rows }) =>
+      apiPost<{ imported: number }>(`/api/v1/questions/banks/${targetId}/import`, {
         questions: rows,
       }),
     invalidateKeys: [questionKeys.all],
@@ -186,11 +207,16 @@ function ImportDialog({ bankId, open, onOpenChange }: ImportDialogProps) {
   });
   const sending = importMutation.isPending;
 
-  function reset() {
+  function resetFile() {
     setFileName(null);
     setQuestions([]);
     setProblems([]);
     if (fileInput.current) fileInput.current.value = '';
+  }
+
+  function reset() {
+    setSelectedBankId('');
+    resetFile();
   }
 
   function close(next: boolean) {
@@ -200,7 +226,7 @@ function ImportDialog({ bankId, open, onOpenChange }: ImportDialogProps) {
   }
 
   async function handleFile(file: File) {
-    reset();
+    resetFile();
     if (file.size > MAX_FILE_BYTES) {
       toast.error(t('file_too_large'));
       return;
@@ -224,8 +250,12 @@ function ImportDialog({ bankId, open, onOpenChange }: ImportDialogProps) {
   }
 
   async function handleImport() {
+    if (!targetBankId) return;
     try {
-      const result = await importMutation.mutateAsync({ questions });
+      const result = await importMutation.mutateAsync({
+        bankId: targetBankId,
+        questions,
+      });
       toast.success(t('imported', { count: result.imported }));
       reset();
       onOpenChange(false);
@@ -235,7 +265,7 @@ function ImportDialog({ bankId, open, onOpenChange }: ImportDialogProps) {
   }
 
   const hasProblems = problems.length > 0;
-  const ready = fileName !== null && !hasProblems && questions.length > 0;
+  const ready = targetBankId !== '' && fileName !== null && !hasProblems && questions.length > 0;
   const typeLabel: Record<TransferQuestion['type'], string> = {
     mcq: t('type_mcq'),
     true_false: t('type_true_false'),
@@ -248,10 +278,34 @@ function ImportDialog({ bankId, open, onOpenChange }: ImportDialogProps) {
       <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col">
         <DialogHeader>
           <DialogTitle>{t('import_title')}</DialogTitle>
-          <DialogDescription>{t('import_desc')}</DialogDescription>
+          <DialogDescription>
+            {t(chooseBank ? 'import_desc_choose' : 'import_desc')}
+          </DialogDescription>
         </DialogHeader>
 
         <div className="flex-1 min-h-0 space-y-4 overflow-y-auto">
+          {chooseBank && (
+            <div className="space-y-2">
+              <Label htmlFor="question-import-bank">{t('target_bank_label')}</Label>
+              <Select
+                value={selectedBankId}
+                onValueChange={setSelectedBankId}
+                disabled={sending || noBanks}
+              >
+                <SelectTrigger id="question-import-bank" aria-label={t('target_bank_label')}>
+                  <SelectValue placeholder={t('target_bank_placeholder')} />
+                </SelectTrigger>
+                <SelectContent>
+                  {banks.map((bank) => (
+                    <SelectItem key={bank.id} value={bank.id}>
+                      {bank.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {noBanks && <p className="text-xs text-muted-foreground">{t('no_banks_import')}</p>}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <input
               ref={fileInput}
@@ -425,7 +479,9 @@ export function QuestionBankTransfer({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      {canImport && <ImportDialog bankId={bankId} open={importOpen} onOpenChange={setImportOpen} />}
+      {canImport && (
+        <QuestionImportDialog bankId={bankId} open={importOpen} onOpenChange={setImportOpen} />
+      )}
     </>
   );
 }
