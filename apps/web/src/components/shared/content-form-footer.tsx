@@ -20,7 +20,7 @@ export function ContentFormFooter({
   submitDisabled,
 }: ContentFormFooterProps) {
   return (
-    <DialogFooter>
+    <DialogFooter className="shrink-0">
       <Button variant="outline" onClick={onCancel}>
         {cancelLabel}
       </Button>
