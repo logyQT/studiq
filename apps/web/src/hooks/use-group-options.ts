@@ -64,10 +64,15 @@ export function useGroupOptions(enabled = true) {
   }, [myGroupsInOrg]);
 
   const myGroupIds = useMemo(() => myGroupsInOrg.map((g) => g.id), [myGroupsInOrg]);
+  const groupNameMap = useMemo(
+    () => new Map(options.map((g) => [g.id, g.name] as const)),
+    [options],
+  );
   // An org-scoped group list only loads with an org; without one the selection is empty anyway.
   const ready =
     !enabled ||
     (myGroupsQuery.isFetched && (!managesGroups || !activeOrg?.id || groupsQuery.isFetched));
+  const isError = myGroupsQuery.isError;
 
-  return { groupsData, options, shareableOptions, myGroupIds, ready };
+  return { groupsData, options, shareableOptions, myGroupIds, groupNameMap, ready, isError };
 }

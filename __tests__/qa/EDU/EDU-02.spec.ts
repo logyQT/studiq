@@ -101,7 +101,7 @@ const SIDEBAR_GROUPS_MEMBER = SIDEBAR_GROUPS.map((group) => ({
 }));
 
 const NAV_ITEMS: NavEntry[] = [
-  { label: 'Przegląd', href: '/edu', header: 'Panel Nauczyciela', marker: 'Pierwsze kroki' },
+  { label: 'Przegląd', href: '/edu', header: 'Panel Nauczyciela', marker: 'Następne kroki' },
   { label: 'Asystent Q', href: '/edu/ai', header: 'Asystent Q', marker: 'Asystent Q' },
   { label: 'Talie', href: '/edu/flashcards', header: 'Talie fiszek', marker: 'Talie fiszek' },
   { label: 'Tematy', href: '/edu/topics', header: 'Tematy', marker: 'Tematy' },

@@ -26,6 +26,16 @@ const open = {
   content: 'Describe what the Calvin cycle produces.',
   modelAnswer: 'It fixes carbon dioxide into a three-carbon sugar that becomes glucose.',
 };
+const spelling = {
+  type: 'spelling' as const,
+  content: 'Write the English word for "dom".',
+  answers: [
+    { content: 'house', isCorrect: true },
+    { content: 'home', isCorrect: true },
+  ],
+  explanation: 'Both words name a home; the spelling must keep the silent letters.',
+  topics: ['English'],
+};
 
 describe('questionsFromToolOutput', () => {
   it('reads the questions of a successful call, with defaults for what is absent', () => {
@@ -44,6 +54,20 @@ describe('questionsFromToolOutput', () => {
         },
       ],
       dropped: 1,
+    });
+  });
+
+  it('reads a spelling question with every accepted spelling', () => {
+    expect(
+      questionsFromToolOutput({ type: 'questions', questions: [spelling], dropped: 0 }),
+    ).toEqual({
+      questions: [
+        {
+          ...spelling,
+          modelAnswer: '',
+        },
+      ],
+      dropped: 0,
     });
   });
 
@@ -93,6 +117,23 @@ describe('the chain from the tool to the import endpoint', () => {
     const read = questionsFromToolOutput(output);
     expect(read?.questions).toHaveLength(2);
     expect(ImportQuestionsSchema.safeParse(toImportBody(read?.questions ?? [])).success).toBe(true);
+  });
+
+  it('keeps a spelling question from the tool through the import body', async () => {
+    const output: unknown = await generateQuestionsTool.execute(
+      { task: 'Polish vocabulary', questions: [spelling] },
+      { toolCallId: 'call', messages: [], context: {} },
+    );
+
+    const read = questionsFromToolOutput(output);
+    expect(read?.questions[0]?.type).toBe('spelling');
+    expect(read?.questions[0]?.answers).toEqual(spelling.answers);
+    const body = toImportBody(read?.questions ?? []);
+    expect(body.questions[0]).toMatchObject({
+      type: 'spelling',
+      answers: spelling.answers,
+    });
+    expect(ImportQuestionsSchema.safeParse(body).success).toBe(true);
   });
 });
 
@@ -168,6 +209,61 @@ describe('gradePractice', () => {
     const skipped = gradePractice(questions, answering({}), 'now');
     expect(skipped.attempt.score).toBe(0);
     expect(skipped.given['q-0']?.selected_answer_id).toBeNull();
+  });
+
+  it('grades a spelling answer against its accepted spellings, ignoring case and outer spaces', () => {
+    const spellQuestions = toQuizQuestions(
+      questionsFromToolOutput({ type: 'questions', questions: [spelling] })?.questions ?? [],
+    );
+    expect(spellQuestions[0]?.question_answers).toEqual([
+      { id: 'a-0-0', content: 'house', is_correct: true },
+      { id: 'a-0-1', content: 'home', is_correct: true },
+    ]);
+
+    const right = gradePractice(
+      spellQuestions,
+      answering({ 'q-0': { text: '  HOUSE  ' } }),
+      '2026-12-01T10:00:00.000Z',
+    );
+    expect(right.attempt).toMatchObject({
+      score: 1,
+      totalQuestions: 1,
+      questions: [{ type: 'spelling' }],
+    });
+    expect(right.given['q-0']).toEqual({
+      selected_answer_id: null,
+      text_answer: '  HOUSE  ',
+      is_correct: true,
+    });
+
+    expect(
+      gradePractice(spellQuestions, answering({ 'q-0': { text: 'home' } }), 'now').given['q-0']
+        ?.is_correct,
+    ).toBe(true);
+    expect(
+      gradePractice(spellQuestions, answering({ 'q-0': { text: 'hous' } }), 'now').given['q-0'],
+    ).toEqual({
+      selected_answer_id: null,
+      text_answer: 'hous',
+      is_correct: false,
+    });
+    expect(gradePractice(spellQuestions, answering({}), 'now').attempt.score).toBe(0);
+  });
+
+  it('ignores a rejected spelling variant when grading', () => {
+    const spellQuestion = toQuizQuestions(
+      questionsFromToolOutput({ type: 'questions', questions: [spelling] })?.questions ?? [],
+    ).map((question) => ({
+      ...question,
+      question_answers: [
+        { id: 'a-0-0', content: 'house', is_correct: true },
+        { id: 'a-0-1', content: 'hous', is_correct: false },
+      ],
+    }));
+
+    const graded = gradePractice(spellQuestion, answering({ 'q-0': { text: 'hous' } }), 'now');
+    expect(graded.given['q-0']?.is_correct).toBe(false);
+    expect(graded.attempt.score).toBe(0);
   });
 });
 

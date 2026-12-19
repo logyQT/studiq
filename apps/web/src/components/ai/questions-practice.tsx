@@ -14,6 +14,7 @@ import {
   type PracticeResult,
   toQuizQuestions,
 } from '@/lib/ai-questions';
+import { questionTypeLabelKey } from '@/lib/question-type-labels';
 
 interface QuestionsPracticeProps {
   questions: readonly GeneratedQuestion[];
@@ -40,12 +41,8 @@ export function QuestionsPractice({ questions, onBackToReview }: QuestionsPracti
   if (!current) return null;
 
   const { optionId, text } = player.answerOf(current.id);
-  const typeLabel =
-    current.type === 'true_false'
-      ? tTaking('type_true_false')
-      : current.type === 'open'
-        ? tTaking('type_open')
-        : tTaking('type_mcq');
+  const typeKey = questionTypeLabelKey(current.type);
+  const typeLabel = typeKey ? tTaking(typeKey) : current.type;
 
   return (
     // The card takes the height this frame reserves, so the footer does not move on every Next.
@@ -55,7 +52,7 @@ export function QuestionsPractice({ questions, onBackToReview }: QuestionsPracti
         question={{
           stem: current.content,
           options:
-            current.type === 'open'
+            current.type === 'open' || current.type === 'spelling'
               ? []
               : current.question_answers.map((answer) => ({
                   id: answer.id,

@@ -1,5 +1,6 @@
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import type { ZodIssue } from 'zod';
+import { questionTypeContract } from './question-types';
 
 /**
  * The authoring rules for the post-close teaching artefact (R16/R17).
@@ -26,11 +27,8 @@ export const MODEL_ANSWER_MAX_LENGTH = 2040;
  */
 export const VERBATIM_OPTION_MIN_LENGTH = 12;
 
-/** The types that carry an answer key, and therefore require an explanation. */
-const CHOICE_TYPES = new Set(['mcq', 'true_false']);
-
 export function isChoiceType(type: string): boolean {
-  return CHOICE_TYPES.has(type);
+  return questionTypeContract(type)?.answers.kind === 'choice';
 }
 
 /** What the rules need to judge one item: its type, its two artefacts and its option texts. */
@@ -45,6 +43,10 @@ function issue(path: string, message: string): ZodIssue {
   return { code: 'custom', path: [path], message };
 }
 
+function invalidAnswers(): ZodIssue[] {
+  return [issue('answers', ValidationErrorCode.INVALID_INPUT)];
+}
+
 /**
  * Every authoring problem of one item, as per-field issues (`explanation`, `modelAnswer`) so the
  * controller answers a 422 the form can render under the right field. An empty list means the
@@ -53,10 +55,10 @@ function issue(path: string, message: string): ZodIssue {
  * Length caps are also enforced by the field schemas; they are not repeated here.
  */
 export function questionTextIssues(input: QuestionTextInput): ZodIssue[] {
-  // A spelling item is graded from its accepted spellings; an explanation is optional feedback.
-  if (input.type === 'spelling') return [];
-  if (!isChoiceType(input.type)) {
-    if (!input.modelAnswer?.trim()) {
+  const contract = questionTypeContract(input.type);
+  if (!contract) return [];
+  if (contract.explanation !== 'required') {
+    if (contract.modelAnswer === 'required' && !input.modelAnswer?.trim()) {
       return [issue('modelAnswer', ValidationErrorCode.MODEL_ANSWER_REQUIRED)];
     }
     return [];
@@ -86,14 +88,41 @@ export function questionAnswerIssues(
   type: string,
   answers: readonly { isCorrect: boolean }[],
 ): ZodIssue[] {
+  const rule = questionTypeContract(type)?.answers;
+  if (!rule) return [];
   const issues: ZodIssue[] = [];
-  if (type !== 'open' && answers.length === 0) {
+  if (rule.kind !== 'none' && answers.length === 0) {
     issues.push(issue('answers', ValidationErrorCode.INVALID_INPUT));
   }
-  if (type === 'spelling' && answers.some((answer) => !answer.isCorrect)) {
+  if (rule.kind === 'accepted-spellings' && answers.some((answer) => !answer.isCorrect)) {
     issues.push(issue('answers', ValidationErrorCode.INVALID_INPUT));
   }
   return issues;
+}
+
+/**
+ * The transfer/import answer shape of one item, driven by the shared type contract. Unlike the
+ * lenient authoring check above, an imported question must carry the full answer set, so mcq and
+ * true_false enforce their exact counts here.
+ */
+export function questionTransferAnswerIssues(
+  type: string,
+  answers: readonly { isCorrect: boolean }[],
+): ZodIssue[] {
+  const rule = questionTypeContract(type)?.answers;
+  if (!rule) return [];
+  if (rule.kind === 'none') return answers.length === 0 ? [] : invalidAnswers();
+  if (rule.kind === 'accepted-spellings') {
+    if (answers.length < rule.min) return invalidAnswers();
+    if (answers.some((answer) => !answer.isCorrect)) return invalidAnswers();
+    return [];
+  }
+  const correct = answers.filter((answer) => answer.isCorrect).length;
+  if (answers.length < rule.min) return invalidAnswers();
+  if (rule.max !== undefined && answers.length > rule.max) return invalidAnswers();
+  if (correct < rule.minCorrect) return invalidAnswers();
+  if (rule.maxCorrect !== undefined && correct > rule.maxCorrect) return invalidAnswers();
+  return [];
 }
 
 // A word that turns the next token into a reference to an option, in both product locales.

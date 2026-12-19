@@ -540,6 +540,31 @@ describe('list_questions', () => {
     ]);
   });
 
+  it('forwards the spelling type filter to the question controller', async () => {
+    mocks.questionList.mockResolvedValue(
+      ok({
+        items: [{ ...learnerQuestionRow, type: 'spelling', question_answers: [] }],
+        total: 1,
+        page: 1,
+        limit: 20,
+      }),
+    );
+
+    const result = await withContext(contextA, () =>
+      listQuestionsTool.execute({ type: 'spelling' }, options),
+    );
+
+    expect(mocks.questionList).toHaveBeenCalledWith(contextA, {
+      type: 'spelling',
+      page: 1,
+      limit: 20,
+    });
+    expect(result).toMatchObject({
+      type: 'question_list',
+      questions: [{ id: 'q-1', type: 'spelling' }],
+    });
+  });
+
   it('bounds the page to 20 questions and reports hasMore from the total', async () => {
     const items = Array.from({ length: 20 }, (_, index) => ({
       ...learnerQuestionRow,
@@ -655,7 +680,41 @@ describe('reveal_question', () => {
       explanation: 'Mitochondria produce ATP through respiration.',
       modelAnswer: null,
       correctOptionIds: ['opt-1'],
+      acceptedAnswers: [],
     });
+  });
+
+  it('forwards accepted spellings from a spelling reveal and traces the key', async () => {
+    mocks.studyReveal.mockResolvedValue(
+      ok({
+        type: 'spelling',
+        explanation: 'Remember the silent letter.',
+        modelAnswer: null,
+        correctOptionIds: [],
+        acceptedAnswers: ['house', 'home'],
+      }),
+    );
+
+    const result = await withContext(contextA, () =>
+      revealQuestionTool.execute({ questionId: 'q-spell', includeCorrectOptions: true }, options),
+    );
+
+    expect(result).toEqual({
+      type: 'question_answer',
+      questionId: 'q-spell',
+      questionType: 'spelling',
+      explanation: 'Remember the silent letter.',
+      modelAnswer: null,
+      correctOptionIds: [],
+      acceptedAnswers: ['house', 'home'],
+    });
+    expect(mocks.enqueueTrace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'tool_result',
+        label: 'reveal_question end',
+        data: { questionId: 'q-spell', includedKey: true },
+      }),
+    );
   });
 
   it('omits includeKey when the user did not ask for correct options', async () => {
@@ -773,5 +832,6 @@ describe('read tool data access', () => {
     expect(systemPrompt).toContain("Every read runs with the user's own account");
     expect(systemPrompt).toContain('at most 20 items and hasMore');
     expect(systemPrompt).toContain('reveal_question');
+    expect(systemPrompt).toContain('accepted spellings');
   });
 });

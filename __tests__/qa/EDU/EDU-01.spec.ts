@@ -41,9 +41,9 @@ import { expect, loadTenant, loginAs, tenantUser, test } from '#test/qa/fixtures
  *    aktywność” shows „Nic się jeszcze nie wydarzyło.”; „Pytania do przeglądu”
  *    shows „Żadne pytanie nie wymaga teraz uwagi.” (the three questions the
  *    spec creates have no answers, below the three-answer floor).
- * 4. „Pierwsze kroki” becomes „Gotowe!” once the tenant has content, a group
- *    and a second member — all three true here, because the spec creates the
- *    content before it reads the card.
+ * 4. „Następne kroki” becomes „Wszystko gotowe” once the tenant has content, a
+ *    class and a student member — all three true here, because the spec creates
+ *    the content before it reads the card.
  * 5. The quick actions point at `/edu/questions` and `/edu/flashcards`; each
  *    target lists the bank/deck the spec created through the API.
  *
@@ -70,7 +70,7 @@ const CARD_COUNT = 2;
 const BANK_NAME = 'EDU-01 bank';
 const DECK_NAME = 'EDU-01 talia';
 
-/** Polish copy from `EduOverviewPage` / `OnboardingChecklist` (pl.json). */
+/** Polish copy from `EduOverviewPage` / `NextSteps` (pl.json). */
 const COPY = {
   breadcrumb: 'Panel Nauczyciela',
   totalQuestions: 'Łączna liczba pytań',
@@ -88,11 +88,12 @@ const COPY = {
   locked: 'Analizy i słabe punkty',
   createQuestion: 'Utwórz pytanie',
   createFlashcard: 'Utwórz fiszkę',
-  checklistContent: 'Utwórz swoją pierwszą talię fiszek',
-  checklistGroup: 'Utwórz swoją pierwszą grupę',
-  checklistInvite: 'Zaproś pierwszych studentów',
-  checklistDone: 'Gotowe!',
-  checklistDoneDesc: 'Wykonałeś wszystkie kroki. Możesz ukryć tę kartę.',
+  checklistTitle: 'Następne kroki',
+  checklistClass: 'Utwórz klasę',
+  checklistMaterial: 'Dodaj swój materiał',
+  checklistInvite: 'Zaproś studentów',
+  checklistDone: 'Wszystko gotowe',
+  checklistDoneDesc: 'Wszystkie kroki są wykonane. Możesz ukryć tę listę.',
   notFound: 'Nie znaleziono strony',
 } as const;
 
@@ -382,12 +383,12 @@ test.describe('@case:EDU-01 @area:EDU @prio:P2 teacher dashboard', () => {
     }
 
     // --- Step 3: the onboarding checklist reflects this tenant's progress ---
-    const checklist = page.locator('[data-slot="card"]').filter({ hasText: COPY.checklistContent });
+    const checklist = page.locator('[data-slot="card"]').filter({ hasText: COPY.checklistClass });
     await expect(checklist, 'the checklist is on the dashboard').toBeVisible();
-    for (const step of [COPY.checklistContent, COPY.checklistGroup, COPY.checklistInvite]) {
+    for (const step of [COPY.checklistClass, COPY.checklistMaterial, COPY.checklistInvite]) {
       await expect(checklist, `the checklist lists „${step}”`).toContainText(step);
     }
-    // Content, a group and more than one member are all present, so every step is done.
+    // The tenant has its class, the content created above and a student member: every step is done.
     await expect(checklist, 'all three steps are complete').toContainText(COPY.checklistDone);
     await expect(checklist).toContainText(COPY.checklistDoneDesc);
 
