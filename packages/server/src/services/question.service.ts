@@ -388,6 +388,7 @@ export class QuestionService {
       explanation: reveal.explanation,
       modelAnswer: reveal.modelAnswer,
       correctOptionIds: reveal.correctOptionIds,
+      acceptedAnswers: key ? key.acceptedAnswers : [],
     });
     if (rendersKey && !canReadQuestionKey(ctx, question)) {
       const exposure = await recordExposure({ studentId: ctx.userId, questionIds: [question.id] });

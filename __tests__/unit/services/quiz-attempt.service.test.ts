@@ -716,6 +716,53 @@ describe('QuizAttemptService', () => {
       expect(result).toEqual({ success: false, error: 'BAD_REQUEST' });
     });
 
+    it('accepts a correct spelling with different letter case', async () => {
+      questionAcceptedAnswers.set('q-spell', ['dom']);
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          assignment_id: null,
+          config: { feedbackMode: 'immediate' },
+          completed_at: null,
+        }),
+      );
+      mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-spell', type: 'spelling' }));
+
+      const result = await service.checkAnswer(
+        {
+          attemptId: 'a-1',
+          answer: { questionId: 'q-spell', textAnswer: 'DOM' },
+        },
+        ctx,
+      );
+
+      expect(expectSuccess(result).correct).toBe(true);
+    });
+
+    it('checks a choice answer against the correct option ids', async () => {
+      questionKeys.set('q-mcq', ['ans-1']);
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          assignment_id: null,
+          config: { feedbackMode: 'immediate' },
+          completed_at: null,
+        }),
+      );
+      mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-mcq', options: ['ans-1'] }));
+
+      const result = await service.checkAnswer(
+        {
+          attemptId: 'a-1',
+          answer: { questionId: 'q-mcq', selectedAnswerId: 'ans-1' },
+        },
+        ctx,
+      );
+
+      expect(expectSuccess(result).correct).toBe(true);
+      expect(expectSuccess(result).correctOptionIds).toEqual(['ans-1']);
+    });
+
     it('returns a self-check model answer for an open question', async () => {
       mock.from.mockReturnValueOnce(
         qb({

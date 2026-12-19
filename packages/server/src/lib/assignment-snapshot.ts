@@ -273,7 +273,7 @@ export async function writeAssignmentSnapshots(
           explanation: key?.explanation ?? null,
           modelAnswer: key?.modelAnswer ?? null,
           correctOptionIds: key?.correctOptionIds ?? [],
-          acceptedAnswers: key?.acceptedAnswers ?? [],
+          acceptedAnswers: key ? key.acceptedAnswers : [],
         },
         snapshot_version: question.version,
       })

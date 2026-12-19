@@ -1,6 +1,7 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
 import {
   canReadQuestionKey,
+  carriesAnswerKey,
   readQuestionKeys,
   withAnswerKey,
 } from '@studiq/server/lib/question-keys';
@@ -112,12 +113,41 @@ describe('readQuestionKeys', () => {
     const keys = await readQuestionKeys(['q-1', 'q-1']);
 
     expect([...keys]).toEqual([
-      ['q-1', { explanation: 'because', modelAnswer: 'a model answer', correctOptionIds: ['o-1'] }],
+      [
+        'q-1',
+        {
+          explanation: 'because',
+          modelAnswer: 'a model answer',
+          correctOptionIds: ['o-1'],
+          acceptedAnswers: [],
+        },
+      ],
     ]);
     // The same ids reach both tables, deduplicated, and nothing else is asked for.
     expect(idsSeen).toEqual([['q-1'], ['q-1']]);
     expect(client.from).toHaveBeenNthCalledWith(1, 'questions');
     expect(client.from).toHaveBeenNthCalledWith(2, 'question_options');
+  });
+
+  it('collects every accepted spelling from the correct options of a spelling item', async () => {
+    const idsSeen: string[][] = [];
+    client.from.mockReturnValueOnce(
+      table([{ id: 'q-spell', explanation: null, model_answer: null }], idsSeen),
+    );
+    client.from.mockReturnValueOnce(
+      table(
+        [
+          { id: 'o-1', content: 'dom', question_id: 'q-spell', is_correct: true },
+          { id: 'o-2', content: 'house', question_id: 'q-spell', is_correct: true },
+          { id: 'o-3', content: 'home', question_id: 'q-spell', is_correct: false },
+        ],
+        idsSeen,
+      ),
+    );
+
+    const keys = await readQuestionKeys(['q-spell']);
+
+    expect(keys.get('q-spell')?.acceptedAnswers).toEqual(['dom', 'house']);
   });
 
   it('asks for nothing when there are no ids', async () => {
@@ -138,6 +168,19 @@ describe('readQuestionKeys', () => {
   });
 });
 
+describe('carriesAnswerKey', () => {
+  const empty = { explanation: null, modelAnswer: null, correctOptionIds: [], acceptedAnswers: [] };
+
+  it('is true when any answer artefact exists', () => {
+    expect(carriesAnswerKey(undefined)).toBe(false);
+    expect(carriesAnswerKey(empty)).toBe(false);
+    expect(carriesAnswerKey({ ...empty, explanation: 'why' })).toBe(true);
+    expect(carriesAnswerKey({ ...empty, modelAnswer: 'model' })).toBe(true);
+    expect(carriesAnswerKey({ ...empty, correctOptionIds: ['o-1'] })).toBe(true);
+    expect(carriesAnswerKey({ ...empty, acceptedAnswers: ['dom'] })).toBe(true);
+  });
+});
+
 describe('withAnswerKey', () => {
   it('adds is_correct to every option and keeps the explanation and model answer', () => {
     const keyed = withAnswerKey(
@@ -148,7 +191,12 @@ describe('withAnswerKey', () => {
           { id: 'o-2', content: 'B' },
         ],
       },
-      { explanation: 'because', modelAnswer: 'a model answer', correctOptionIds: ['o-2'] },
+      {
+        explanation: 'because',
+        modelAnswer: 'a model answer',
+        correctOptionIds: ['o-2'],
+        acceptedAnswers: [],
+      },
     );
 
     expect(keyed).toEqual({

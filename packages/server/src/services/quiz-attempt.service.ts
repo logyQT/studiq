@@ -632,25 +632,26 @@ export class QuizAttemptService {
     if (!question) return failure('BAD_REQUEST');
 
     const key = (await readQuestionKeys([data.answer.questionId])).get(data.answer.questionId);
-    const acceptedAnswers = key?.acceptedAnswers ?? [];
+    const acceptedAnswers = key ? key.acceptedAnswers : [];
     const isChoice = question.type !== 'open' && question.type !== 'spelling';
 
     let correct: boolean | null = null;
     if (question.type === 'spelling') {
-      correct = isSpellingCorrect(data.answer.textAnswer ?? '', acceptedAnswers);
+      const typedAnswer = data.answer.textAnswer;
+      correct = isSpellingCorrect(typedAnswer ? typedAnswer : '', acceptedAnswers);
     } else if (isChoice) {
+      const selectedAnswerId = data.answer.selectedAnswerId;
       correct =
-        data.answer.selectedAnswerId !== undefined &&
-        (key?.correctOptionIds.includes(data.answer.selectedAnswerId) ?? false);
+        selectedAnswerId !== undefined && key?.correctOptionIds.includes(selectedAnswerId) === true;
     }
 
     return success({
       questionId: data.answer.questionId,
       correct,
-      correctOptionIds: isChoice ? (key?.correctOptionIds ?? []) : [],
+      correctOptionIds: isChoice ? (key ? key.correctOptionIds : []) : [],
       acceptedAnswers: question.type === 'spelling' ? acceptedAnswers : [],
-      explanation: key?.explanation ?? null,
-      modelAnswer: question.type === 'open' ? (key?.modelAnswer ?? null) : null,
+      explanation: key ? key.explanation : null,
+      modelAnswer: question.type === 'open' ? (key ? key.modelAnswer : null) : null,
     });
   }
 
@@ -727,17 +728,19 @@ export class QuizAttemptService {
       const isText = isOpen || isSpelling;
       const textAnswer = ans.textAnswer?.trim() || null;
 
+      const questionKey = keys.get(ans.questionId);
       let isCorrect = false;
       if (isSpelling) {
         isCorrect = isSpellingCorrect(
-          textAnswer ?? '',
-          keys.get(ans.questionId)?.acceptedAnswers ?? [],
+          textAnswer ? textAnswer : '',
+          questionKey ? questionKey.acceptedAnswers : [],
         );
       } else if (!isOpen && ans.selectedAnswerId) {
         // Scoped to this question's own key, so a scoring lookup can never read another
         // question's answer.
-        isCorrect =
-          keys.get(ans.questionId)?.correctOptionIds.includes(ans.selectedAnswerId) ?? false;
+        isCorrect = questionKey
+          ? questionKey.correctOptionIds.includes(ans.selectedAnswerId)
+          : false;
       }
       if (isCorrect && !awardedQuestions.has(ans.questionId)) {
         // One row per question is the write contract (#1065) and the schema
@@ -746,10 +749,11 @@ export class QuizAttemptService {
         awardedQuestions.add(ans.questionId);
         score += attempt.assignment_id ? (assignmentPoints.get(ans.questionId) ?? 0) : 1;
       }
+      const selectedOptionId = ans.selectedAnswerId === undefined ? null : ans.selectedAnswerId;
       answerRecords.push({
         question_id: ans.questionId,
         question_type: questionType,
-        selected_option_id: isText ? null : (ans.selectedAnswerId ?? null),
+        selected_option_id: isText ? null : selectedOptionId,
         text_answer: isText ? textAnswer : null,
         is_correct: isCorrect,
       });

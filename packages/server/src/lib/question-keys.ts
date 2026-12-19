@@ -12,7 +12,7 @@ export interface QuestionKey {
   explanation: string | null;
   modelAnswer: string | null;
   correctOptionIds: string[];
-  acceptedAnswers?: string[];
+  acceptedAnswers: string[];
 }
 
 /** The fields the staff decision needs; a question row or the bank that holds it. */
@@ -74,6 +74,7 @@ export async function readQuestionKeys(ids: readonly string[]): Promise<Map<stri
         explanation: question.explanation,
         modelAnswer: question.model_answer,
         correctOptionIds: [],
+        acceptedAnswers: [],
       });
     }
     for (const option of dbRows(options.data)) {
@@ -82,7 +83,7 @@ export async function readQuestionKeys(ids: readonly string[]): Promise<Map<stri
       if (!key) continue;
       key.correctOptionIds.push(option.id);
       if (typeof option.content === 'string' && option.content) {
-        (key.acceptedAnswers ??= []).push(option.content);
+        key.acceptedAnswers.push(option.content);
       }
     }
   }
@@ -95,12 +96,12 @@ export async function readQuestionKeys(ids: readonly string[]): Promise<Map<stri
  * or a correct option. An item with none of them renders no key, so reading it burns nothing (R8).
  */
 export function carriesAnswerKey(key: QuestionKey | undefined): boolean {
-  return Boolean(
-    key &&
-    (key.explanation ||
-      key.modelAnswer ||
-      key.correctOptionIds.length > 0 ||
-      (key.acceptedAnswers?.length ?? 0) > 0),
+  if (!key) return false;
+  return (
+    Boolean(key.explanation) ||
+    Boolean(key.modelAnswer) ||
+    key.correctOptionIds.length > 0 ||
+    key.acceptedAnswers.length > 0
   );
 }
 
