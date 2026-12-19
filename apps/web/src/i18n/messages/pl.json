@@ -78,7 +78,7 @@
     "remove_member": "Usuń członka {name}",
     "stop_generating": "Zatrzymaj generowanie",
     "send_message": "Wyślij wiadomość",
-    "dismiss_checklist": "Ukryj listę pierwszych kroków",
+    "dismiss_checklist": "Ukryj listę następnych kroków",
     "start_cram": "Rozpocznij wkuwanie: {name}",
     "more_actions_for": "Więcej akcji: {name}",
     "more_actions_flashcard": "Więcej akcji fiszki",
@@ -654,15 +654,26 @@
     "load_error_desc": "Nie udało się odczytać listy organizacji lub przełączyć do pierwszej przestrzeni. Ta strona nie może się jeszcze wczytać.",
     "retry": "Spróbuj ponownie"
   },
-  "OnboardingChecklist": {
-    "title": "Pierwsze kroki",
-    "description": "Wykonaj te kroki, aby skonfigurować swoją klasę",
-    "all_done_title": "Gotowe!",
-    "all_done_desc": "Wykonałeś wszystkie kroki. Możesz ukryć tę kartę.",
-    "create_classroom": "Utwórz swoją pierwszą klasę",
-    "invite_students": "Zaproś pierwszych studentów",
-    "create_content": "Utwórz swoją pierwszą talię fiszek",
-    "create_group": "Utwórz swoją pierwszą grupę"
+  "NextSteps": {
+    "title": "Następne kroki",
+    "description": "Wykonaj te kroki, aby zacząć pracować z materiałem",
+    "all_done_title": "Wszystko gotowe",
+    "all_done_desc": "Wszystkie kroki są wykonane. Możesz ukryć tę listę.",
+    "optional": "Opcjonalne",
+    "steps": {
+      "invite_teachers": "Zaproś wykładowców",
+      "create_group": "Utwórz grupę",
+      "brand": "Dodaj logo lub kolor organizacji",
+      "create_class": "Utwórz klasę",
+      "bring_material": "Dodaj swój materiał",
+      "invite_students": "Zaproś studentów",
+      "create_deck": "Utwórz swoją pierwszą talię",
+      "take_quiz": "Rozwiąż swój pierwszy quiz",
+      "join_class": "Dołącz do klasy",
+      "open_class_deck": "Otwórz talię swojej klasy",
+      "first_review": "Zrób pierwszą powtórkę",
+      "check_assignments": "Sprawdź swoje zadania"
+    }
   },
   "TeacherStatsOverview": {
     "title": "Przegląd statystyk",
@@ -1709,31 +1720,6 @@
     "done": "Postęp zresetowany",
     "nothing": "Nie było postępu do zresetowania",
     "failed": "Nie udało się zresetować postępu"
-  },
-  "ManageOnboarding": {
-    "title": "Skonfiguruj swoją organizację",
-    "description": "Wykonaj te kroki, aby uruchomić organizację",
-    "all_done_title": "Wszystko gotowe!",
-    "all_done_desc": "Wszystkie kroki są wykonane. Możesz zamknąć tę kartę.",
-    "invite_teachers": "Zaproś wykładowców",
-    "create_group": "Utwórz grupę",
-    "assign_seats": "Przypisz miejsce",
-    "brand": "Dodaj logo lub kolor organizacji",
-    "invite_students": "Zaproś studentów"
-  },
-  "AppOnboarding": {
-    "open_class_deck": "Otwórz talię swojej klasy",
-    "first_review": "Zrób pierwszą powtórkę",
-    "check_assignments": "Sprawdź swoje zadania",
-    "optional": "Opcjonalne",
-    "title": "Pierwsze kroki",
-    "description": "Wykonaj te kroki, aby rozpocząć naukę",
-    "all_done_title": "Gotowe!",
-    "all_done_desc": "Wykonałeś wszystkie kroki. Możesz ukryć tę kartę.",
-    "create_deck": "Utwórz swoją pierwszą talię",
-    "add_flashcards": "Dodaj fiszki do talii",
-    "take_quiz": "Rozwiąż swój pierwszy quiz",
-    "review_cards": "Powtórz zaległe fiszki"
   },
   "AppDashboard": {
     "load_error": "Nie udało się wczytać danych.",
