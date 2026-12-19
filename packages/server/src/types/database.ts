@@ -652,6 +652,31 @@ export type Database = {
           },
         ];
       };
+      flashcard_batch_keys: {
+        Row: {
+          card_ids: string[];
+          created_at: string;
+          key: string;
+          request_hash: string;
+          user_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          card_ids?: string[];
+          created_at?: string;
+          key: string;
+          request_hash: string;
+          user_id: string;
+        };
+        Update: {
+          card_ids?: string[];
+          created_at?: string;
+          key?: string;
+          request_hash?: string;
+          user_id?: string;
+        };
+        Relationships: [];
+      };
       flashcard_decks: {
         Row: {
           created_at: string | null;
@@ -3019,6 +3044,17 @@ export type Database = {
           isSetofReturn: true;
         };
       };
+      bulk_create_flashcards_once: {
+        Args: {
+          p_cards: Json;
+          p_deck_ids?: string[];
+          p_idempotency_key: string;
+          p_organization_id?: string;
+          p_topic_ids?: string[];
+          p_visibility?: string;
+        };
+        Returns: Json;
+      };
       can_assign_org_role: { Args: { p_actor: string; p_role_id: string }; Returns: boolean };
       change_org_plan: { Args: { p_org_id: string; p_plan: string }; Returns: undefined };
       count_new_cards: {
@@ -3435,14 +3471,7 @@ export type Database = {
       assignment_status: 'draft' | 'published' | 'cancelled';
       question_status: 'open' | 'retired' | 'deleted';
       question_type:
-        | 'mcq'
-        | 'true_false'
-        | 'open'
-        | 'multi_select'
-        | 'matching'
-        | 'ordering'
-        | 'fill_in_blank'
-        | 'spelling';
+        'mcq' | 'true_false' | 'open' | 'multi_select' | 'matching' | 'ordering' | 'fill_in_blank';
       report_status: 'open' | 'resolved';
       visibility_type: 'personal' | 'group';
     };
@@ -3567,7 +3596,6 @@ export const Constants = {
         'matching',
         'ordering',
         'fill_in_blank',
-        'spelling',
       ],
       report_status: ['open', 'resolved'],
       visibility_type: ['personal', 'group'],

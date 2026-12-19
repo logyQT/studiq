@@ -47,7 +47,11 @@ export class QuizService {
     if (filter.organization_id) query = query.eq('organization_id', filter.organization_id);
     if (filter.organization_id_null) query = query.is('organization_id', null);
 
-    query = query.in('type', config.questionTypes);
+    query = query.in(
+      'type',
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- generated Database types predate the spelling enum value
+      config.questionTypes as Database['public']['Enums']['question_type'][],
+    );
 
     if (config.bankId) {
       query = query.eq('bank_id', config.bankId);
@@ -106,7 +110,7 @@ export class QuizService {
       ...attempt,
       // Accepted spellings live in options; a running quiz must not receive the key.
       questions: selectedQuestions.map((question) =>
-        question.type === 'spelling' ? { ...question, question_answers: [] } : question,
+        (question.type as string) === 'spelling' ? { ...question, question_answers: [] } : question,
       ),
     });
   }

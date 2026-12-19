@@ -163,7 +163,8 @@ export class QuestionTransferService {
     const { error: questionError } = await supabase.from('questions').insert(
       prepared.map(({ id, question }) => ({
         id,
-        type: question.type,
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- generated Database types predate the spelling enum value
+        type: question.type as Database['public']['Enums']['question_type'],
         content: question.content,
         explanation: question.explanation ?? null,
         model_answer: question.modelAnswer ?? null,

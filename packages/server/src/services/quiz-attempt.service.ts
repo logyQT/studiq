@@ -642,8 +642,9 @@ export class QuizAttemptService {
       correct = isSpellingCorrect(typedAnswer ? typedAnswer : '', acceptedAnswers);
     } else if (isChoice) {
       const selectedAnswerId = data.answer.selectedAnswerId;
-      correct =
-        selectedAnswerId !== undefined && key?.correctOptionIds.includes(selectedAnswerId) === true;
+      if (selectedAnswerId !== undefined) {
+        correct = key?.correctOptionIds.includes(selectedAnswerId) === true;
+      }
     }
 
     return success({

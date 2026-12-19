@@ -159,7 +159,8 @@ export class QuestionService {
     const { data: question, error: qError } = await supabase
       .from('questions')
       .insert({
-        type: data.type,
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- generated Database types predate the spelling enum value
+        type: data.type as Database['public']['Enums']['question_type'],
         content: data.content,
         explanation: data.explanation ?? null,
         model_answer: data.modelAnswer ?? null,
@@ -557,7 +558,8 @@ export class QuestionService {
     if (refused) return refused;
 
     const updateFields: Database['public']['Tables']['questions']['Update'] = {};
-    if (data.type) updateFields.type = data.type;
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- generated Database types predate the spelling enum value
+    if (data.type) updateFields.type = data.type as Database['public']['Enums']['question_type'];
     if (data.content) updateFields.content = data.content;
     if (data.explanation !== undefined) updateFields.explanation = data.explanation;
     if (data.modelAnswer !== undefined) updateFields.model_answer = data.modelAnswer;
