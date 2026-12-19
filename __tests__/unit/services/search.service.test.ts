@@ -264,6 +264,17 @@ describe('SearchService', () => {
       );
     });
 
+    it('does not call the topic RPC when topic.read is impossible', async () => {
+      const { accessibleFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(accessibleFilter).mockResolvedValueOnce({ _impossible: true });
+
+      const result = await service.search('bone', ctx, 10, ['topic']);
+
+      expect(result.success).toBe(true);
+      expect(expectSuccess(result)).toEqual([]);
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+
     it('keeps topic results when the flashcard filter is impossible', async () => {
       const { accessibleFilter } = await import('@studiq/server/lib/authz');
       vi.mocked(accessibleFilter)
