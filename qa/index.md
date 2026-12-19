@@ -100,6 +100,7 @@ Full steps live in `cases/<ID>.md` (Polish, verbatim). Read the case **and** eve
 | STU-55      | P2 ważny       | Statystyki – część diagnostyczna z planem osobistym pro              | —           | STU – Panel studenta (/app)                       |
 | STU-56      | P2 ważny       | Licznik „do powtórki dziś” równa się kolejce powtórek                | —           | STU – Panel studenta (/app)                       |
 | STU-57      | P2 ważny       | Czat AI – zatwierdzanie zmian w taliach i fiszkach                   | —           | STU – Panel studenta (/app)                       |
+| STU-58      | P2 ważny       | Czat AI – zatwierdzanie zmian w bankach pytań                        | —           | STU – Panel studenta (/app)                       |
 | EDU-01      | P2 ważny       | Pulpit nauczyciela (/edu)                                            | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-02      | P2 ważny       | Menu boczne nauczyciela                                              | —           | EDU – Panel nauczyciela (/edu)                    |
 | EDU-DECK-01 | P2 ważny       | Hub fiszek (/edu/flashcards)                                         | —           | EDU – Panel nauczyciela (/edu)                    |

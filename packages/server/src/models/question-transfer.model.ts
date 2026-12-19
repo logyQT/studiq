@@ -115,3 +115,19 @@ export type RawTransferQuestion = Omit<TransferQuestion, 'type'> & { type: strin
 export interface ImportQuestionsResult {
   imported: number;
 }
+
+const { topics: _topics, ...transferQuestionWriteShape } = TransferQuestionSchema.shape;
+
+/**
+ * One question an agent write tool adds to a bank: the import shape without topics,
+ * judged by the same schema and superRefine as an import.
+ */
+export const TransferQuestionWriteSchema = z
+  .object(transferQuestionWriteShape)
+  .superRefine((question, ctx) => {
+    const parsed = TransferQuestionSchema.safeParse({ ...question, topics: [] });
+    if (parsed.success) return;
+    for (const issue of parsed.error.issues) {
+      ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path });
+    }
+  });

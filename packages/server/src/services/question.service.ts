@@ -577,26 +577,31 @@ export class QuestionService {
     if (data.explanation !== undefined) updateFields.explanation = data.explanation;
     if (data.modelAnswer !== undefined) updateFields.model_answer = data.modelAnswer;
 
-    let updateQuery = supabase
-      .from('questions')
-      .update(updateFields)
-      .eq('id', id)
-      .eq('created_by', ctx.userId)
-      .neq('status', 'deleted');
+    // `loadTextState` already proved the caller authors this row in the active scope. A move or
+    // a topic-only edit has no scalar column to update: an empty PATCH returns no row from
+    // PostgREST, so skip it instead of reading that as a missing row.
+    if (Object.keys(updateFields).length > 0) {
+      let updateQuery = supabase
+        .from('questions')
+        .update(updateFields)
+        .eq('id', id)
+        .eq('created_by', ctx.userId)
+        .neq('status', 'deleted');
 
-    // questions.organization_id is nullable (personal questions). Mirror `accessibleFilter`'s
-    // `own` scope: apply the tenant filter only while an org is active, otherwise stay in the
-    // caller's NULL-org rows. A bare .eq('organization_id', null) serialises to `eq.null` →
-    // 22P02 → 500 (#148).
-    if (ctx.activeOrgId) updateQuery = updateQuery.eq('organization_id', ctx.activeOrgId);
-    else updateQuery = updateQuery.is('organization_id', null);
+      // questions.organization_id is nullable (personal questions). Mirror `accessibleFilter`'s
+      // `own` scope: apply the tenant filter only while an org is active, otherwise stay in the
+      // caller's NULL-org rows. A bare .eq('organization_id', null) serialises to `eq.null` →
+      // 22P02 → 500 (#148).
+      if (ctx.activeOrgId) updateQuery = updateQuery.eq('organization_id', ctx.activeOrgId);
+      else updateQuery = updateQuery.is('organization_id', null);
 
-    // `select('id')` for the same reason as `create`: a bare `select()` is `*` (#1173).
-    const { data: question, error: qError } = await updateQuery.select('id').single();
+      // `select('id')` for the same reason as `create`: a bare `select()` is `*` (#1173).
+      const { data: question, error: qError } = await updateQuery.select('id').single();
 
-    if (qError && qError.code !== 'PGRST116') return toDbFailure(qError);
-    if (!question || (Array.isArray(question) && question.length === 0))
-      return failure('FORBIDDEN');
+      if (qError && qError.code !== 'PGRST116') return toDbFailure(qError);
+      if (!question || (Array.isArray(question) && question.length === 0))
+        return failure('FORBIDDEN');
+    }
     if (data.answers) {
       // One function, one transaction: a failed write keeps the old options (#1647).
       const { error: optionsError } = await supabase.rpc('replace_question_options', {
