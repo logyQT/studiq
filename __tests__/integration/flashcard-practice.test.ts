@@ -691,7 +691,7 @@ describe(`Flashcard Practice Integration`, () => {
     });
 
     async function postBatch(body: unknown) {
-      mockUser(cram.user);
+      await mockSignedInUser(cram.user);
       const { request, params } = createNextRequestWithParams(
         'http://localhost/api/v1/flashcards/batch/practice',
         { action: 'practice' },
