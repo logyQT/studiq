@@ -1,0 +1,22 @@
+{
+  "key": "STU-57:approve-create",
+  "case": "STU-57",
+  "match": { "lastUserContains": "STU-57 zatwierdź talię", "hasTools": true },
+  "turns": [
+    {
+      "toolCalls": [
+        {
+          "id": "call_create_approved",
+          "name": "create_deck",
+          "arguments": { "name": "STU-57 Zatwierdzona Talia" }
+        }
+      ],
+      "usage": { "input": 220, "output": 40 }
+    },
+    {
+      "match": { "hasToolResult": true },
+      "content": "Talia została utworzona.",
+      "usage": { "input": 420, "output": 20 }
+    }
+  ]
+}
