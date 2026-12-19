@@ -219,3 +219,46 @@ export interface CardStatsResponse {
   nextCursor: string | null;
   hasMore: boolean;
 }
+
+/** One card of `get_practice_cards_page` (also a `json` column). */
+export const PracticeCardSchema = registry.register(
+  'PracticeCard',
+  z.object({
+    id: z.string(),
+    front: z.string(),
+    back: z.string(),
+    createdAt: z.string().nullish().default(null),
+    deckName: z.string().nullish().default(null),
+    topicNames: z.array(z.string()).default([]),
+    reviewState: z.record(z.string(), z.unknown()).nullish().default(null),
+  }),
+);
+
+export type PracticeCard = z.infer<typeof PracticeCardSchema>;
+
+/** One keyset page of `get_practice_cards_page`. */
+export const PracticeCardsPageSchema = z.object({
+  items: z.array(PracticeCardSchema).default([]),
+  nextCursor: z.string().nullish().default(null),
+  hasMore: z.boolean().default(false),
+});
+
+export type PracticeCardsPage = z.infer<typeof PracticeCardsPageSchema>;
+
+export const PracticePrepareQuerySchema = registry.register(
+  'PracticePrepareQuery',
+  z.object({
+    deckIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
+    topicIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
+    cursor: z.uuid({ error: ValidationErrorCode.UUID_INVALID }).optional(),
+    limit: z.coerce
+      .number({ error: ValidationErrorCode.NUMBER })
+      .int({ error: ValidationErrorCode.INTEGER })
+      .min(1, { error: ValidationErrorCode.TOO_SMALL })
+      .max(200, { error: ValidationErrorCode.TOO_BIG })
+      .optional()
+      .default(100),
+  }),
+);
+
+export type PracticePrepareQuery = z.infer<typeof PracticePrepareQuerySchema>;

@@ -195,19 +195,6 @@ function cardPage(result: ServiceResult<unknown>): CardPage {
   return data;
 }
 
-function isCardId(value: unknown): value is { id: string } {
-  return isRecord(value) && 'id' in value && typeof value.id === 'string';
-}
-
-function cardIdList(result: ServiceResult<unknown>): string[] {
-  const data = expectSuccess(result);
-  if (!Array.isArray(data)) throw new Error('expected a card list payload');
-  return data.map((card: unknown) => {
-    if (!isCardId(card)) throw new Error('expected a card with an id');
-    return card.id;
-  });
-}
-
 async function mockAccessibleFilter(filter: Record<string, unknown>) {
   const { accessibleFilter } = await import('@studiq/server/lib/authz');
   vi.mocked(accessibleFilter).mockResolvedValueOnce(filter);
@@ -1383,19 +1370,26 @@ describe('FlashcardPracticeService', () => {
         organization_id_null: true,
       });
       await mockAccessibleFilter({ created_by: ctx.userId, organization_id_null: true });
+      mock.rpc.mockResolvedValueOnce({ data: ['fc-personal'], error: null });
 
       const suspendedDecks = chain({ data: [], error: null });
-      const cardQuery = chain({ data: [{ id: 'fc-personal' }], error: null });
       const practice = chain({ count: 1, error: null });
       const states = chain({ data: [], error: null });
       mock.from
         .mockReturnValueOnce(suspendedDecks)
-        .mockReturnValueOnce(cardQuery)
         .mockReturnValueOnce(practice)
         .mockReturnValueOnce(states);
 
       const result = await service.getStatsAll(ctx);
 
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_practice_matching_flashcard_ids',
+        expect.objectContaining({
+          p_filter_type: 'own',
+          p_organization_id: undefined,
+          p_personal_only: true,
+        }),
+      );
       expect(practice.in).toHaveBeenCalledWith('flashcard_id', ['fc-personal']);
       expect(states.in).toHaveBeenCalledWith('flashcard_id', ['fc-personal']);
       expect(result.success).toBe(true);
@@ -1418,6 +1412,7 @@ describe('FlashcardPracticeService', () => {
 
       const result = await service.getStatsAll({ ...ctx, activeOrgId: 'org-1' });
 
+      expect(mock.rpc).not.toHaveBeenCalled();
       expect(practice.in).not.toHaveBeenCalled();
       expect(states.in).not.toHaveBeenCalled();
       expect(result.success).toBe(true);
@@ -1430,25 +1425,16 @@ describe('FlashcardPracticeService', () => {
         organization_id_null: true,
       });
       await mockAccessibleFilter({ created_by: ctx.userId, organization_id_null: true });
+      mock.rpc.mockResolvedValueOnce({ data: [], error: null });
 
       const suspendedDecks = chain({ data: [], error: null });
-      const noCards = chain({ data: [], error: null });
-      const practice = chain({ count: 3, error: null });
-      const states = chain({ data: [], error: null });
-      mock.from
-        .mockReturnValueOnce(suspendedDecks)
-        .mockReturnValueOnce(noCards)
-        .mockReturnValueOnce(practice)
-        .mockReturnValueOnce(states);
+      mock.from.mockReturnValueOnce(suspendedDecks);
 
       const result = await service.getStatsAll(ctx);
 
-      // Two reads only: the suspended decks and the scoped card set. An empty
-      // card set must never reach `.in('flashcard_id', [])`, which PostgREST
-      // answers with a 400.
-      expect(mock.from).toHaveBeenCalledTimes(2);
-      expect(practice.in).not.toHaveBeenCalled();
-      expect(states.in).not.toHaveBeenCalled();
+      // Only the suspended-deck probe runs: an empty card set must never reach
+      // `.in('flashcard_id', [])`, which PostgREST answers with a 400.
+      expect(mock.from).toHaveBeenCalledTimes(1);
       expect(result.success && result.data).toEqual({
         totalPracticed: 0,
         totalDue: 0,
@@ -1457,7 +1443,7 @@ describe('FlashcardPracticeService', () => {
       });
     });
 
-    it('pages the personal card ids and chunks both reads above the PostgREST cap (#1785)', async () => {
+    it('pages the personal card ids with keyset cursors and chunks both reads', async () => {
       const { buildQueryFilter } = await import('@studiq/server/lib/authz');
       vi.mocked(buildQueryFilter).mockReturnValueOnce({
         created_by: ctx.userId,
@@ -1466,19 +1452,13 @@ describe('FlashcardPracticeService', () => {
       await mockAccessibleFilter({ created_by: ctx.userId, organization_id_null: true });
 
       const personalIds = Array.from({ length: 1001 }, (_, index) => `fc-${index}`);
-      const idPage = (ids: string[]) => chain({ data: ids.map((id) => ({ id })), error: null });
-      const firstPage = idPage(personalIds.slice(0, 1000));
-      const secondPage = idPage(personalIds.slice(1000));
+      mock.rpc
+        .mockResolvedValueOnce({ data: personalIds.slice(0, 1000), error: null })
+        .mockResolvedValueOnce({ data: personalIds.slice(1000), error: null });
+
       const practiceChunks = Array.from({ length: 11 }, () => chain({ count: 1, error: null }));
       const stateChunks = Array.from({ length: 11 }, () => chain({ data: [], error: null }));
-
-      const pending = [
-        chain({ data: [], error: null }),
-        firstPage,
-        secondPage,
-        ...practiceChunks,
-        ...stateChunks,
-      ];
+      const pending = [chain({ data: [], error: null }), ...practiceChunks, ...stateChunks];
       mock.from.mockImplementation(() => {
         const next = pending.shift();
         if (!next) throw new Error('getStatsAll issued an unexpected query');
@@ -1487,9 +1467,11 @@ describe('FlashcardPracticeService', () => {
 
       const result = await service.getStatsAll(ctx);
 
-      // A single read would stop at `max_rows = 1000` and lose the 1,001st card.
-      expect(firstPage.range).toHaveBeenCalledWith(0, 999);
-      expect(secondPage.range).toHaveBeenCalledWith(1000, 1999);
+      const calls = mock.rpc.mock.calls;
+      expect(calls).toHaveLength(2);
+      expect(calls[0]?.[1]).toMatchObject({ p_limit: 1000, p_after_id: undefined });
+      expect(calls[1]?.[1]).toMatchObject({ p_limit: 1000, p_after_id: 'fc-999' });
+      expect(mock.from).not.toHaveBeenCalledWith('flashcards');
 
       const chunkSizes = practiceChunks.map((chunk) => {
         const [, ids] = firstCall(chunk.in);
@@ -1791,85 +1773,174 @@ describe('FlashcardPracticeService', () => {
     });
   });
 
-  describe('getCardsForPractice (#343)', () => {
-    it('only returns cards from the resolved accessible set', async () => {
-      const { accessibleFilter } = await import('@studiq/server/lib/authz');
-      vi.mocked(accessibleFilter).mockResolvedValueOnce({
-        organization_id: 'org-1',
-        or: 'created_by.eq.test-user-id,id.in.(fc-1)',
-      });
+  describe('getCardsForPractice (#343, #1865)', () => {
+    it('sends the resolved group scope and paging arguments to the RPC', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({ _useRpc: true, organization_id: 'org-1' });
+      const page = {
+        items: [
+          {
+            id: 'fc-1',
+            front: 'F',
+            back: 'B',
+            createdAt: '2026-01-01T00:00:00Z',
+            deckName: null,
+            topicNames: ['T'],
+            reviewState: { easinessFactor: 2.5 },
+          },
+        ],
+        nextCursor: 'fc-1',
+        hasMore: true,
+      };
+      mock.rpc.mockResolvedValueOnce({ data: page, error: null });
 
-      const matching = chain({ data: [{ id: 'fc-1' }], error: null });
-      const reviewStates = chain({ data: [], error: null });
-      const fullCards = chain({
-        data: [{ id: 'fc-1', front: 'F', back: 'B', created_at: '2026-01-01T00:00:00Z' }],
-        error: null,
-      });
-      mock.from
-        .mockReturnValueOnce(matching)
-        .mockReturnValueOnce(reviewStates)
-        .mockReturnValueOnce(fullCards);
-
-      const result = await service.getCardsForPractice(ctx, { deckIds: ['deck-1'] });
-
-      expect(result.success).toBe(true);
-      expect(matching.or).toHaveBeenCalledWith('created_by.eq.test-user-id,id.in.(fc-1)');
-      expect(matching.in).toHaveBeenCalledWith('deck_id', ['deck-1']);
-      const ids = cardIdList(result);
-      expect(ids).toEqual(['fc-1']);
-      expect(ids).not.toContain('fc-2');
-    });
-
-    it('adds the NULL-org conjunct when matching cards in the personal scope (#1710)', async () => {
-      const { accessibleFilter } = await import('@studiq/server/lib/authz');
-      vi.mocked(accessibleFilter).mockResolvedValueOnce({
-        created_by: 'test-user-id',
-        organization_id_null: true,
-      });
-
-      const matching = chain({ data: [], error: null });
-      mock.from.mockReturnValueOnce(matching);
-
-      const result = await service.getCardsForPractice(ctx, { deckIds: ['deck-1'] });
-
-      expect(result.success).toBe(true);
-      expect(matching.eq).toHaveBeenCalledWith('created_by', 'test-user-id');
-      expect(matching.is).toHaveBeenCalledWith('organization_id', null);
-    });
-
-    it('reads the cards and their states in id chunks above the URL bound (#1780)', async () => {
-      const { accessibleFilter } = await import('@studiq/server/lib/authz');
-      vi.mocked(accessibleFilter).mockResolvedValueOnce({
-        created_by: 'test-user-id',
-        organization_id_null: true,
-      });
-
-      const personalIds = Array.from({ length: 101 }, (_, index) => `fc-${index}`);
-      const matching = chain({ data: personalIds.map((id) => ({ id })), error: null });
-      const stateChunks = Array.from({ length: 2 }, () => chain({ data: [], error: null }));
-      const cardChunks = [0, 1].map((page) =>
-        chain({
-          data: personalIds.slice(page * 100, page * 100 + 100).map((id) => ({ id })),
-          error: null,
-        }),
+      const result = await service.getCardsForPractice(
+        { ...ctx, activeOrgId: 'org-1' },
+        { deckIds: ['deck-1'], topicIds: ['topic-1'] },
+        { cursor: 'fc-0', limit: 50 },
       );
 
-      const pending = [matching, ...stateChunks, ...cardChunks];
-      mock.from.mockImplementation(() => {
-        const next = pending.shift();
-        if (!next) throw new Error('getCardsForPractice issued an unexpected query');
-        return next;
+      expect(result.success).toBe(true);
+      expect(mock.rpc).toHaveBeenCalledWith('get_practice_cards_page', {
+        p_filter_type: 'group',
+        p_organization_id: 'org-1',
+        p_personal_only: false,
+        p_deck_ids: ['deck-1'],
+        p_topic_ids: ['topic-1'],
+        p_after_id: 'fc-0',
+        p_limit: 50,
       });
+      expect(mock.from).not.toHaveBeenCalled();
+      expect(result.success && result.data).toEqual(page);
+    });
+
+    it('maps the personal scope to own + personal and defaults the limit to 100', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: 'test-user-id',
+        organization_id_null: true,
+      });
+      mock.rpc.mockResolvedValueOnce({
+        data: { items: [], nextCursor: null, hasMore: false },
+        error: null,
+      });
+
+      const result = await service.getCardsForPractice(ctx, { deckIds: [], topicIds: [] });
+
+      expect(result.success).toBe(true);
+      expect(mock.rpc).toHaveBeenCalledWith('get_practice_cards_page', {
+        p_filter_type: 'own',
+        p_organization_id: undefined,
+        p_personal_only: true,
+        p_deck_ids: undefined,
+        p_topic_ids: undefined,
+        p_after_id: undefined,
+        p_limit: 100,
+      });
+    });
+
+    it('returns an empty page without calling the RPC when the filter is impossible', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({ _impossible: true });
 
       const result = await service.getCardsForPractice(ctx, {});
 
-      const cardChunkSizes = cardChunks.map((chunk) => {
-        const [, ids] = firstCall(chunk.in);
-        if (!Array.isArray(ids)) throw new Error('expected the card read to filter by id');
-        return ids.length;
+      expect(result.success).toBe(true);
+      expect(result.success && result.data).toEqual({
+        items: [],
+        nextCursor: null,
+        hasMore: false,
       });
-      expect(cardChunkSizes).toEqual([100, 1]);
-      expect(cardIdList(result)).toHaveLength(101);
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+
+    it('maps an organization scope to the organization branch', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({ organization_id: 'org-1' });
+      mock.rpc.mockResolvedValueOnce({
+        data: { items: [], nextCursor: null, hasMore: false },
+        error: null,
+      });
+
+      await service.getCardsForPractice({ ...ctx, activeOrgId: 'org-1' }, {});
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_practice_cards_page',
+        expect.objectContaining({
+          p_filter_type: 'organization',
+          p_organization_id: 'org-1',
+          p_personal_only: false,
+        }),
+      );
+    });
+
+    it('maps an own org scope to own with the filter organization id', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({
+        created_by: 'test-user-id',
+        organization_id: 'org-1',
+      });
+      mock.rpc.mockResolvedValueOnce({
+        data: { items: [], nextCursor: null, hasMore: false },
+        error: null,
+      });
+
+      await service.getCardsForPractice({ ...ctx, activeOrgId: 'org-1' }, {});
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_practice_cards_page',
+        expect.objectContaining({
+          p_filter_type: 'own',
+          p_organization_id: 'org-1',
+          p_personal_only: false,
+        }),
+      );
+    });
+
+    it('maps an empty legacy filter to any', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({});
+      mock.rpc.mockResolvedValueOnce({
+        data: { items: [], nextCursor: null, hasMore: false },
+        error: null,
+      });
+
+      await service.getCardsForPractice(ctx, {});
+
+      expect(mock.rpc).toHaveBeenCalledWith(
+        'get_practice_cards_page',
+        expect.objectContaining({
+          p_filter_type: 'any',
+          p_organization_id: undefined,
+          p_personal_only: false,
+        }),
+      );
+    });
+
+    it('returns a database failure when the RPC fails', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({ created_by: 'test-user-id' });
+      mock.rpc.mockResolvedValueOnce({ data: null, error: { code: 'XX000', message: 'boom' } });
+
+      const result = await service.getCardsForPractice(ctx, {});
+
+      expect(result.success).toBe(false);
+      expect(result.success ? undefined : result.error).toBe('INTERNAL_SERVER');
+    });
+
+    it('falls back to an empty page when the RPC payload does not parse', async () => {
+      const { buildQueryFilter } = await import('@studiq/server/lib/authz');
+      vi.mocked(buildQueryFilter).mockReturnValueOnce({ created_by: 'test-user-id' });
+      mock.rpc.mockResolvedValueOnce({ data: null, error: null });
+
+      const result = await service.getCardsForPractice(ctx, {});
+
+      expect(result.success).toBe(true);
+      expect(result.success && result.data).toEqual({
+        items: [],
+        nextCursor: null,
+        hasMore: false,
+      });
     });
   });
 
@@ -1900,23 +1971,40 @@ describe('FlashcardPracticeService', () => {
 });
 
 describe('FlashcardPracticeService.resetProgress (#1345)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   it('removes the caller schedule and leech suspensions, never the answer log', async () => {
+    const { accessibleFilter } = await import('@studiq/server/lib/authz');
+    vi.mocked(accessibleFilter).mockResolvedValueOnce({
+      created_by: ctx.userId,
+      organization_id_null: true,
+    });
     const mock = mockSupabaseClient();
     const schedule = chain({ count: 1, error: null });
     const suspensions = chain({ count: 1, error: null });
     const tables: Record<string, ReturnType<typeof chain>> = {
-      flashcards: chain({ data: [{ id: 'c1' }], error: null }),
       flashcard_review_state: schedule,
       suspended_cards: suspensions,
     };
+    mock.rpc.mockResolvedValueOnce({ data: ['c1'], error: null });
     mock.from.mockImplementation((table: string) => tables[table]);
     const service = new FlashcardPracticeService(() => Promise.resolve(mock));
 
     const result = await service.resetProgress('deck-1', ctx);
 
     expect(result).toEqual({ success: true, data: { reset: 1, resumed: 1 } });
+    expect(mock.rpc).toHaveBeenCalledWith(
+      'get_practice_matching_flashcard_ids',
+      expect.objectContaining({
+        p_filter_type: 'own',
+        p_personal_only: true,
+        p_deck_ids: ['deck-1'],
+        p_limit: 1000,
+      }),
+    );
     expect(mock.from.mock.calls.map(([table]) => String(table))).toEqual([
-      'flashcards',
       'flashcard_review_state',
       'suspended_cards',
     ]);
@@ -1926,5 +2014,57 @@ describe('FlashcardPracticeService.resetProgress (#1345)', () => {
       ['reason', 'leech'],
     ]);
     expect(suspensions.in).toHaveBeenCalledWith('flashcard_id', ['c1']);
+  });
+
+  it('walks keyset pages above 1,000 rows and chunks every delete at 100 ids', async () => {
+    const { accessibleFilter } = await import('@studiq/server/lib/authz');
+    vi.mocked(accessibleFilter).mockResolvedValueOnce({
+      created_by: ctx.userId,
+      organization_id_null: true,
+    });
+    const mock = mockSupabaseClient();
+    const schedule = chain({ count: 1, error: null });
+    const suspensions = chain({ count: 1, error: null });
+    const tables: Record<string, ReturnType<typeof chain>> = {
+      flashcard_review_state: schedule,
+      suspended_cards: suspensions,
+    };
+    const firstPage = Array.from({ length: 1000 }, (_, index) => `fc-${index}`);
+    mock.rpc
+      .mockResolvedValueOnce({ data: firstPage, error: null })
+      .mockResolvedValueOnce({ data: ['fc-1000'], error: null });
+    mock.from.mockImplementation((table: string) => tables[table]);
+    const service = new FlashcardPracticeService(() => Promise.resolve(mock));
+
+    const result = await service.resetProgress('deck-1', ctx);
+
+    const calls = mock.rpc.mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.[1]).toMatchObject({ p_after_id: undefined, p_limit: 1000 });
+    expect(calls[1]?.[1]).toMatchObject({ p_after_id: 'fc-999', p_limit: 1000 });
+    expect(schedule.in).toHaveBeenCalledTimes(11);
+    expect(suspensions.in).toHaveBeenCalledTimes(11);
+    const chunkSizes = schedule.in.mock.calls.map(([, ids]) =>
+      Array.isArray(ids) ? ids.length : 0,
+    );
+    expect(Math.max(...chunkSizes)).toBe(100);
+    expect(chunkSizes.reduce((sum, size) => sum + size, 0)).toBe(1001);
+    expect(result).toEqual({ success: true, data: { reset: 11, resumed: 11 } });
+  });
+
+  it('returns an empty id set when the matching RPC fails', async () => {
+    const { accessibleFilter } = await import('@studiq/server/lib/authz');
+    vi.mocked(accessibleFilter).mockResolvedValueOnce({
+      created_by: ctx.userId,
+      organization_id_null: true,
+    });
+    const mock = mockSupabaseClient();
+    mock.rpc.mockResolvedValueOnce({ data: null, error: { code: 'XX000', message: 'boom' } });
+    const service = new FlashcardPracticeService(() => Promise.resolve(mock));
+
+    const result = await service.resetProgress('deck-1', ctx);
+
+    expect(result).toEqual({ success: true, data: { reset: 0, resumed: 0 } });
+    expect(mock.from).not.toHaveBeenCalled();
   });
 });
