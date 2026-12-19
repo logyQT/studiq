@@ -12,21 +12,35 @@
 
 "Agent Q" is a runtime AI chat session built with Vercel AI SDK's `streamText()`. It is **not** a persistent database entity — there is no `agents` table, no agent CRUD, no lifecycle management. The agent exists only within a single HTTP request to `POST /api/v1/ai/chat`.
 
-### What the agent can do (9 tools)
+### What the agent can do (17 tools)
 
-| Tool                  | Side Effects                                               | DB Access |
-| --------------------- | ---------------------------------------------------------- | --------- |
-| `ask_user`            | Logs to trace DB, triggers SSE stop                        | None      |
-| `fetch_material`      | Nested LLM call (`generateText`)                           | None      |
-| `webfetch`            | External HTTP `fetch()` to arbitrary URLs                  | None      |
-| `extract_concepts`    | Logs to trace DB                                           | None      |
-| `evaluate_quality`    | Grades an answer (nested LLM call, tokens metered)         | None      |
-| `generate_flashcards` | Validates/parses flashcard data                            | None      |
-| `generate_notes`      | Validates/parses study notes (no storage)                  | None      |
-| `generate_questions`  | Validates questions against the import schema (no storage) | None      |
-| `finish`              | Logs to trace DB                                           | None      |
+| Tool                  | Side Effects                                               | Data Access                                                                |
+| --------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `ask_user`            | Logs to trace DB, triggers SSE stop                        | None                                                                       |
+| `fetch_material`      | Nested LLM call (`generateText`)                           | None                                                                       |
+| `webfetch`            | External HTTP `fetch()` to arbitrary URLs (guarded)        | None                                                                       |
+| `extract_concepts`    | Logs to trace DB                                           | None                                                                       |
+| `evaluate_quality`    | Grades an answer (nested LLM call, tokens metered)         | None                                                                       |
+| `generate_flashcards` | Validates/parses flashcard data                            | None                                                                       |
+| `generate_notes`      | Validates/parses study notes (no storage)                  | None                                                                       |
+| `generate_questions`  | Validates questions against the import schema (no storage) | None                                                                       |
+| `list_decks`          | Logs a tool trace                                          | Calls `flashcardDeckController.list` with the caller's `RequestContext`    |
+| `get_deck`            | Logs a tool trace                                          | Calls `flashcardDeckController.getById` with the caller's `RequestContext` |
+| `list_flashcards`     | Logs a tool trace                                          | Calls `flashcardController.list` with the caller's `RequestContext`        |
+| `get_flashcard`       | Logs a tool trace                                          | Calls `flashcardController.getById` with the caller's `RequestContext`     |
+| `list_question_banks` | Logs a tool trace                                          | Calls `questionBankController.list` with the caller's `RequestContext`     |
+| `list_questions`      | Logs a tool trace                                          | Calls `questionController.list` with the caller's `RequestContext`         |
+| `get_question`        | Logs a tool trace                                          | Calls `questionController.getById` with the caller's `RequestContext`      |
+| `reveal_question`     | Logs a tool trace; a key render records an exposure event  | Calls `questionController.studyReveal` with the caller's `RequestContext`  |
+| `finish`              | Logs to trace DB                                           | None                                                                       |
 
-**No tool accesses the database.** Flashcard saving happens client-side through normal authenticated API routes (`POST /api/v1/flashcards/decks`, `POST /api/v1/flashcards/batch/create`), which go through full RBAC.
+**No tool queries the database directly.** Generation tools remain stateless processors.
+Flashcard and question saving still happens client-side through normal authenticated API routes
+(`POST /api/v1/flashcards/decks`, `POST /api/v1/flashcards/batch/create`, the bank import route),
+which go through full RBAC. The eight read tools (#1998) read only through the existing controllers
+with the caller's `RequestContext` from `conversationStorage`, so RBAC scope, active organisation,
+group sharing, soft-delete and assessment-seal rules are the same as the HTTP API. No tool imports a
+Supabase client, queries a table or accepts a caller identity from tool input.
 
 ### Auth context
 
@@ -101,21 +115,30 @@ The agent runs with no `RequestContext` — no org context, no permission scopes
 
 The agent route has no rate limiting at the route level. The simpler `ChatController` path enforces token budgets via `planResolver.getUsage()`, but the agent route bypasses this entirely.
 
-### 🟡 F5: RLS disabled system-wide
+### 🟡 F5: RLS was disabled system-wide (now re-enabled)
 
 **Severity:** Medium (design decision, not a bug)
 **Impact:** No defense-in-depth
 
-RLS is intentionally disabled (documented in migration `20260703000008`). All authenticated roles have `GRANT ALL` on all tables. Security depends entirely on application-layer checks (`buildQueryFilter`, `check`, `accessibleFilter`).
-
-This is not a direct agent risk (agents don't access the DB), but it means any application-layer bug in agent-adjacent code could expose all data.
+RLS was intentionally disabled in migration `20260703000008`. It is re-enabled on every public
+table (`20261024124756_rls_all_public_tables.sql`, with the later initplan and service-role policy
+updates). Security still depends on application-layer checks (`buildQueryFilter`, `check`,
+`accessibleFilter`), which remain the primary gate; the read tools call existing controllers with
+`RequestContext` and never query a table directly, so both layers apply. The agent's read path is
+covered by an integration suite that proves the application-layer readable scope filter with a
+service-role client (`__tests__/integration/agent-read-tools.test.ts`); RLS is covered separately by
+the existing real-session suites.
 
 ### 🟢 F6: Agent tools are stateless
 
 **Severity:** Low (positive finding)
 **Impact:** Current tool set is safe
 
-All 9 tools are stateless processors. They receive input from the LLM, process it, and return results. No database reads or writes. This is the primary reason the agent system isn't currently exploitable for data access.
+**Status update (#1998):** the generation and utility tools stay stateless processors. The eight
+read tools were added later: they call existing controllers/services with the caller's `RequestContext`
+from `conversationStorage`, apply the normal RBAC/org/group/soft-delete/seal rules, and never import a
+Supabase client, query a table or take identity from tool input. The statement below is the original
+audit finding at the time it was written.
 
 ---
 
@@ -248,7 +271,7 @@ With `AgentScope` in place, you can prove the agent has narrow boundaries by:
 
 These rules should be enforced as project conventions:
 
-1. **Tools never touch the database.** All data access goes through client-side API calls with proper RBAC. If a tool needs user data, it returns structured data to the client, which saves via authenticated endpoints.
+1. **Tools never query the database directly.** Read tools call existing server controllers/services with the caller's `RequestContext` from `conversationStorage` (org, permission scope and group membership), so the normal RBAC and RLS-safe helpers apply. No tool imports a Supabase client or calls `.from()`/`.rpc()`, and no tool accepts a caller identity from tool input. Writes still go through client-side authenticated API calls with proper RBAC; if a tool needs another kind of user data, it reads through an existing authorised controller/service.
 
 2. **Agent sessions are stateless.** No persistent state beyond the conversation's `AsyncLocalStorage`. If cross-session memory is needed, it goes through authenticated API endpoints.
 

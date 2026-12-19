@@ -405,6 +405,49 @@ test.describe('@case:STU-48 @area:STU @prio:P2 AI chat flashcard generation', ()
     expect(requests.filter((entry) => entry.fixture === 'STU-48:step-cap-closing')).toHaveLength(1);
   });
 
+  test('reads a real seeded flashcard from the user deck into the chat (#1998)', async ({
+    page,
+  }) => {
+    await openChat(page);
+    const deckName = 'STU-48 QA Read Deck';
+    const createdDeck = await page.request.post('/api/v1/flashcards/decks', {
+      data: { name: deckName, visibility: 'personal' },
+    });
+    expect(
+      createdDeck.status(),
+      `POST /api/v1/flashcards/decks → ${await createdDeck.text()}`,
+    ).toBe(201);
+    const deckId = z.object({ data: z.object({ id: z.string() }) }).parse(await createdDeck.json())
+      .data.id;
+
+    const cardFront = 'STU-48 QA Read Front';
+    const cardBack = 'STU-48 QA Read Back';
+    const createdCard = await page.request.post('/api/v1/flashcards', {
+      data: { deckId, front: cardFront, back: cardBack },
+    });
+    expect(createdCard.status(), `POST /api/v1/flashcards → ${await createdCard.text()}`).toBe(201);
+    const cardId = z.object({ data: z.object({ id: z.string() }) }).parse(await createdCard.json())
+      .data.id;
+
+    await send(page, `Znajdź fiszkę: ${cardFront}`);
+    await expect(page.getByText('Znalazłem fiszkę w Twojej talii.')).toBeVisible();
+
+    const requests = await fakeLlm.requestsOf('STU-48:read-content');
+    expect(requests.map((entry) => entry.turn)).toEqual([0, 1]);
+    const second = requests[1];
+    expect(second && rolesOf(second).at(-1)).toBe('tool');
+    const messages = z
+      .object({ messages: z.array(z.object({ role: z.string(), content: z.unknown() })) })
+      .parse(second?.request).messages;
+    const toolContent = messages.filter((message) => message.role === 'tool').at(-1)?.content;
+    const toolResult = typeof toolContent === 'string' ? toolContent : JSON.stringify(toolContent);
+    expect(toolResult).toContain(cardId);
+    expect(toolResult).toContain(cardFront);
+    expect(toolResult).toContain(cardBack);
+    expect(toolResult).toContain(deckId);
+    expect(toolResult).toContain(deckName);
+  });
+
   const failures = [
     {
       name: 'a stream that breaks with a provider error',
