@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { QUESTION_PAYLOAD_SELECT } from '@studiq/server/lib/question-view';
 import type { QuestionKey } from '@studiq/server/lib/question-keys';
-import { readQuestionKeys } from '@studiq/server/lib/question-keys';
+import { acceptedAnswersOf, readQuestionKeys } from '@studiq/server/lib/question-keys';
 import { isRecord } from '@studiq/server/lib/record';
 import { type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
@@ -273,7 +273,7 @@ export async function writeAssignmentSnapshots(
           explanation: key?.explanation ?? null,
           modelAnswer: key?.modelAnswer ?? null,
           correctOptionIds: key?.correctOptionIds ?? [],
-          acceptedAnswers: key ? key.acceptedAnswers : [],
+          acceptedAnswers: acceptedAnswersOf(key),
         },
         snapshot_version: question.version,
       })

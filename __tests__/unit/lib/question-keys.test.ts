@@ -1,5 +1,6 @@
 import { AccountType, type RequestContext } from '@studiq/authz';
 import {
+  acceptedAnswersOf,
   canReadQuestionKey,
   carriesAnswerKey,
   readQuestionKeys,
@@ -168,16 +169,37 @@ describe('readQuestionKeys', () => {
   });
 });
 
+const emptyKey = {
+  explanation: null,
+  modelAnswer: null,
+  correctOptionIds: [],
+  acceptedAnswers: [],
+};
+
 describe('carriesAnswerKey', () => {
-  const empty = { explanation: null, modelAnswer: null, correctOptionIds: [], acceptedAnswers: [] };
+  const empty = emptyKey;
 
   it('is true when any answer artefact exists', () => {
     expect(carriesAnswerKey(undefined)).toBe(false);
     expect(carriesAnswerKey(empty)).toBe(false);
+    expect(carriesAnswerKey({ explanation: null, modelAnswer: null, correctOptionIds: [] })).toBe(
+      false,
+    );
     expect(carriesAnswerKey({ ...empty, explanation: 'why' })).toBe(true);
     expect(carriesAnswerKey({ ...empty, modelAnswer: 'model' })).toBe(true);
     expect(carriesAnswerKey({ ...empty, correctOptionIds: ['o-1'] })).toBe(true);
     expect(carriesAnswerKey({ ...empty, acceptedAnswers: ['dom'] })).toBe(true);
+  });
+});
+
+describe('acceptedAnswersOf', () => {
+  it('returns the accepted spellings or an empty list for a key without them', () => {
+    expect(acceptedAnswersOf(undefined)).toEqual([]);
+    expect(
+      acceptedAnswersOf({ explanation: null, modelAnswer: null, correctOptionIds: [] }),
+    ).toEqual([]);
+    expect(acceptedAnswersOf(emptyKey)).toEqual([]);
+    expect(acceptedAnswersOf({ ...emptyKey, acceptedAnswers: ['dom'] })).toEqual(['dom']);
   });
 });
 

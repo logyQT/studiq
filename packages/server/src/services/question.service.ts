@@ -9,6 +9,7 @@ import { sameOrgId } from '@studiq/server/lib/org-id';
 import { applyAccessFilter } from '@studiq/server/lib/query-list';
 import type { FilterableBuilderWithExtra } from '@studiq/server/lib/postgrest';
 import {
+  acceptedAnswersOf,
   canReadQuestionKey,
   carriesAnswerKey,
   readQuestionKeys,
@@ -388,7 +389,7 @@ export class QuestionService {
       explanation: reveal.explanation,
       modelAnswer: reveal.modelAnswer,
       correctOptionIds: reveal.correctOptionIds,
-      acceptedAnswers: key ? key.acceptedAnswers : [],
+      acceptedAnswers: acceptedAnswersOf(key),
     });
     if (rendersKey && !canReadQuestionKey(ctx, question)) {
       const exposure = await recordExposure({ studentId: ctx.userId, questionIds: [question.id] });

@@ -18,6 +18,7 @@ import { gradableQuestionCounts } from '@studiq/server/lib/gradable-questions';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isSpellingCorrect } from '@studiq/server/lib/spelling';
 import {
+  acceptedAnswersOf,
   carriesAnswerKey,
   readQuestionKeys,
   withAnswerKey,
@@ -632,7 +633,7 @@ export class QuizAttemptService {
     if (!question) return failure('BAD_REQUEST');
 
     const key = (await readQuestionKeys([data.answer.questionId])).get(data.answer.questionId);
-    const acceptedAnswers = key ? key.acceptedAnswers : [];
+    const acceptedAnswers = acceptedAnswersOf(key);
     const isChoice = question.type !== 'open' && question.type !== 'spelling';
 
     let correct: boolean | null = null;
@@ -731,10 +732,7 @@ export class QuizAttemptService {
       const questionKey = keys.get(ans.questionId);
       let isCorrect = false;
       if (isSpelling) {
-        isCorrect = isSpellingCorrect(
-          textAnswer ? textAnswer : '',
-          questionKey ? questionKey.acceptedAnswers : [],
-        );
+        isCorrect = isSpellingCorrect(textAnswer ? textAnswer : '', acceptedAnswersOf(questionKey));
       } else if (!isOpen && ans.selectedAnswerId) {
         // Scoped to this question's own key, so a scoring lookup can never read another
         // question's answer.

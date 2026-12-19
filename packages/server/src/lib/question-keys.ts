@@ -12,7 +12,14 @@ export interface QuestionKey {
   explanation: string | null;
   modelAnswer: string | null;
   correctOptionIds: string[];
-  acceptedAnswers: string[];
+  acceptedAnswers?: string[];
+}
+
+/** The accepted spellings of a key, with an empty list for a key that carries none. */
+export function acceptedAnswersOf(key: QuestionKey | undefined): string[] {
+  if (!key) return [];
+  if (!key.acceptedAnswers) return [];
+  return key.acceptedAnswers;
 }
 
 /** The fields the staff decision needs; a question row or the bank that holds it. */
@@ -82,9 +89,9 @@ export async function readQuestionKeys(ids: readonly string[]): Promise<Map<stri
       const key = keys.get(option.question_id);
       if (!key) continue;
       key.correctOptionIds.push(option.id);
-      if (typeof option.content === 'string' && option.content) {
-        key.acceptedAnswers.push(option.content);
-      }
+      if (typeof option.content !== 'string') continue;
+      if (option.content.length === 0) continue;
+      key.acceptedAnswers?.push(option.content);
     }
   }
 
@@ -97,12 +104,10 @@ export async function readQuestionKeys(ids: readonly string[]): Promise<Map<stri
  */
 export function carriesAnswerKey(key: QuestionKey | undefined): boolean {
   if (!key) return false;
-  return (
-    Boolean(key.explanation) ||
-    Boolean(key.modelAnswer) ||
-    key.correctOptionIds.length > 0 ||
-    key.acceptedAnswers.length > 0
-  );
+  if (key.explanation) return true;
+  if (key.modelAnswer) return true;
+  if (key.correctOptionIds.length > 0) return true;
+  return acceptedAnswersOf(key).length > 0;
 }
 
 /**
