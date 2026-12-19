@@ -1,6 +1,6 @@
 'use client';
 
-import { Button, Label, RadioGroup, RadioGroupItem, Textarea } from '@studiq/ui';
+import { Button, Input, Label, RadioGroup, RadioGroupItem, Textarea } from '@studiq/ui';
 import { Clock, ImagePlus, Upload } from 'lucide-react';
 import Image from 'next/image';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -265,6 +265,7 @@ export default function TakeAssignmentPage() {
 
   const isMcq = question.type === 'mcq' || question.type === 'true_false';
   const isOpen = question.type === 'open';
+  const isSpelling = question.type === 'spelling';
   const progress = `${currentIndex + 1} / ${attempt.questions.length}`;
   const submitLabel =
     currentIndex === attempt.questions.length - 1
@@ -335,6 +336,18 @@ export default function TakeAssignmentPage() {
               ))}
             </div>
           </RadioGroup>
+        )}
+
+        {isSpelling && (
+          <Input
+            value={answers[question.id] ?? ''}
+            onChange={(e) => setAnswers((prev) => ({ ...prev, [question.id]: e.target.value }))}
+            placeholder={t('answer_placeholder')}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+          />
         )}
 
         {isOpen && (

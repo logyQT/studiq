@@ -21,6 +21,7 @@ const QUESTION_TYPE_KEYS = {
   mcq: 'type_mcq',
   true_false: 'type_true_false',
   open: 'type_open',
+  spelling: 'type_spelling',
 } as const;
 
 type QuestionTypeKey = keyof typeof QUESTION_TYPE_KEYS;
@@ -57,5 +58,6 @@ export function questionReviewLabels(
     explanation: t('explanation'),
     modelAnswer: t('model_answer'),
     modelAnswerNotCaptured: t('model_answer_not_captured'),
+    correctSpelling: t('correct_spelling'),
   };
 }

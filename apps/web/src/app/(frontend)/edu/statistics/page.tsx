@@ -4,7 +4,7 @@ import type { ProblematicQuestionStats } from '@studiq/server/models/stats.model
 import { ProblemQuestionLink } from '@/components/edu/problem-question-link';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, StatCard } from '@studiq/ui';
 import { apiGet } from '@/lib/api';
-import { orderedQuestionTypeEntries } from '@/lib/stats';
+import { orderedQuestionTypeEntries, questionTypeMessageKey } from '@/lib/stats';
 import { FileText, Layers, TrendingDown } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
@@ -48,10 +48,7 @@ export default function EduStatsPage() {
   const typeEntries = orderedQuestionTypeEntries(stats?.subject?.byType ?? {});
   const problematicQuestions = stats?.subject?.problematicQuestions;
 
-  const typeLabel = (key: string) =>
-    key === 'mcq' || key === 'true_false' || key === 'open'
-      ? tc(`question_type_${key}`)
-      : key.replaceAll('_', ' ');
+  const typeLabel = (key: string) => tc(questionTypeMessageKey(key));
 
   return (
     <div className="space-y-8">

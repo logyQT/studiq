@@ -68,6 +68,23 @@ describe('validateQuestionForm (#155)', () => {
     ).toBeNull();
   });
 
+  it('accepts a spelling question with one accepted spelling and no explanation', () => {
+    expect(
+      validateQuestionForm({
+        type: 'spelling',
+        content: 'dom',
+        answers: mcq('house'),
+      }),
+    ).toBeNull();
+    expect(
+      validateQuestionForm({
+        type: 'spelling',
+        content: 'dom',
+        answers: mcq(),
+      }),
+    ).toEqual({ answers: 'spelling_answers_required' });
+  });
+
   it('requires both options for true_false', () => {
     expect(
       validateQuestionForm({

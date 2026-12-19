@@ -3,7 +3,11 @@ import { accessibleFilter, can, check, Permission } from '@studiq/server/lib/aut
 import { sameOrgId } from '@studiq/server/lib/org-id';
 import { applyAccessFilter, ownScopedQuery } from '@studiq/server/lib/query-list';
 import { copiedOptions } from '@studiq/server/lib/question-copy';
-import { canReadQuestionKey, readQuestionKeys } from '@studiq/server/lib/question-keys';
+import {
+  canReadQuestionKey,
+  readQuestionKeys,
+  withSpellingOptionContents,
+} from '@studiq/server/lib/question-keys';
 import { sealFor } from '@studiq/server/lib/question-seal';
 import { OPTION_READER_COLUMNS } from '@studiq/server/lib/question-view';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
@@ -221,21 +225,34 @@ export async function batchCopyQuestions(
   const visibility = bank.visibility === 'group' ? 'group' : 'personal';
   // The copies leave in the request order, so `created[i]` is already the copy of `done[i]`.
   const ordered = ids.flatMap((id) => copyable.filter((entry) => entry.source.id === id));
-  const items = ordered.map(({ source, key }) => ({
-    question: {
-      type: source.type,
-      content: source.content,
-      explanation: key.explanation,
-      model_answer: key.modelAnswer,
-      organization_id: bank.organization_id,
-      visibility,
-      bank_id: bank.id,
-    },
-    options: copiedOptions(dbRows(source.question_answers), key.correctOptionIds),
-    topic_ids: source.question_topic_assignments
-      .map((link) => link.topic_id)
-      .filter((topicId) => topics.data.has(topicId)),
-  }));
+  const items = ordered.map(({ source, key }) => {
+    const copyOptions = copiedOptions(
+      withSpellingOptionContents(source.type, dbRows(source.question_answers), key),
+      key.correctOptionIds,
+    );
+    return {
+      question: {
+        type: source.type,
+        content: source.content,
+        explanation: key.explanation,
+        model_answer: key.modelAnswer,
+        organization_id: bank.organization_id,
+        visibility,
+        bank_id: bank.id,
+      },
+      options:
+        source.type === 'spelling'
+          ? copyOptions.map((option) => ({
+              ...option,
+              content: '',
+              spelling_answer: option.content,
+            }))
+          : copyOptions,
+      topic_ids: source.question_topic_assignments
+        .map((link) => link.topic_id)
+        .filter((topicId) => topics.data.has(topicId)),
+    };
+  });
 
   const { data: created, error: copyError } = await supabase.rpc('create_questions_with_options', {
     p_items: items,

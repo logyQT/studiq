@@ -5,6 +5,7 @@ import { wrapService } from '@studiq/server/lib/observability';
 import { isRecord } from '@studiq/server/lib/record';
 import { isFailure } from '@studiq/server/lib/service-result';
 import {
+  CheckQuizAnswerSchema,
   SaveQuizAnswersSchema,
   SubmitQuizAttemptSchema,
 } from '@studiq/server/models/quiz-attempt.model';
@@ -53,6 +54,32 @@ export class QuizAttemptController {
     }
 
     const result = await this.service.submit(parsed.data, ctx);
+
+    if (isFailure(result)) return controllerResponse.error(result.error, result.details);
+
+    return controllerResponse.success(result.data);
+  }
+
+  async checkAnswer(
+    body: unknown,
+    attemptId: string,
+    ctx: RequestContext,
+  ): Promise<ControllerResponse> {
+    const parsed = CheckQuizAnswerSchema.safeParse({
+      ...bodyOrEmptyObject(body),
+      attemptId,
+    });
+
+    if (!parsed.success) {
+      return {
+        success: false,
+        statusCode: 422,
+        error: 'UNPROCESSABLE_ENTITY',
+        details: parsed.error.issues,
+      };
+    }
+
+    const result = await this.service.checkAnswer(parsed.data, ctx);
 
     if (isFailure(result)) return controllerResponse.error(result.error, result.details);
 

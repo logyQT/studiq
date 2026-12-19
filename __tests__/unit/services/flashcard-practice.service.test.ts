@@ -264,7 +264,14 @@ describe('FlashcardPracticeService', () => {
     const maybeSingleMock = vi.fn().mockResolvedValue({ data: existingState, error: null });
     const getStateEq2Mock = vi.fn().mockReturnValue({ maybeSingle: maybeSingleMock });
     const getStateEq1Mock = vi.fn().mockReturnValue({ eq: getStateEq2Mock });
-    const getStateSelectMock = vi.fn().mockReturnValue({ eq: getStateEq1Mock });
+    const loadBalanceChain: LookupChain = {
+      eq: vi.fn(() => loadBalanceChain),
+      gte: vi.fn(() => loadBalanceChain),
+      lt: vi.fn().mockResolvedValue({ data: [], error: null }),
+    };
+    const getStateSelectMock = vi.fn((columns: string) =>
+      columns === 'next_review_at' ? loadBalanceChain : { eq: getStateEq1Mock },
+    );
 
     const upsertSingleMock = vi.fn().mockResolvedValue(upsertResult);
     const upsertSelectMock = vi.fn().mockReturnValue({ single: upsertSingleMock });
@@ -446,12 +453,13 @@ describe('FlashcardPracticeService', () => {
         easiness_factor: 2.5,
         interval_days: 6,
         repetitions: 1,
+        learning_state: 'review',
         next_review_at: new Date().toISOString(),
       };
       const updatedState = {
         ...existingState,
-        easiness_factor: 2.5,
-        interval_days: 15,
+        easiness_factor: 2.6,
+        interval_days: 20,
         repetitions: 2,
       };
 
@@ -465,7 +473,7 @@ describe('FlashcardPracticeService', () => {
       expect(result.success).toBe(true);
       expect(logPayload(result).practice).toEqual(mockPractice);
       expect(logPayload(result).reviewState?.repetitions).toBe(2);
-      expect(logPayload(result).reviewState?.interval_days).toBeGreaterThan(6);
+      expect(logPayload(result).reviewState?.interval_days).toBe(20);
     });
 
     it('maps confidenceLevel 3 (Good) on a new card to step 1, 10 min and EF 2.36', async () => {
@@ -586,7 +594,7 @@ describe('FlashcardPracticeService', () => {
       const payload = firstCall(upsertMock)[0];
       expect(payload.learning_state).toBe('review');
       expect(payload.interval_unit).toBe('days');
-      expect(payload.interval_days).toBeGreaterThanOrEqual(6);
+      expect(payload.interval_days).toBe(20);
     });
 
     it('refuses a card outside the active scope without writing (#1785)', async () => {

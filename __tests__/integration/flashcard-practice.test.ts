@@ -195,6 +195,84 @@ describe(`Flashcard Practice Integration`, () => {
       expect(body.data.reviewState.easiness_factor).toBe(1.7);
     });
 
+    it('grades a new card Easy (confidenceLevel 4) to review in 4 days', async () => {
+      mockUser(student.user);
+
+      const { request, params } = createNextRequestWithParams(
+        `http://localhost/api/v1/flashcards/${studentFlashcardId}/practice`,
+        { id: studentFlashcardId },
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ wasCorrect: true, confidenceLevel: 4 }),
+        },
+      );
+
+      const response = await logPractice(request, { params });
+      const body = await json<PracticeBody>(response);
+
+      expect(response.status).toBe(201);
+      expect(body.data.reviewState.learning_state).toBe('review');
+      expect(body.data.reviewState.learning_step).toBe(0);
+      expect(body.data.reviewState.interval_days).toBe(4);
+      expect(body.data.reviewState.interval_unit).toBe('days');
+      expect(body.data.reviewState.easiness_factor).toBe(2.6);
+    });
+
+    it('gives a 13-day EF 2.28 review card distinct Hard, Good and Easy intervals', async () => {
+      const db = createSeedDb();
+      const expected: Array<{ confidenceLevel: number; interval: number; ef: number }> = [
+        { confidenceLevel: 2, interval: 16, ef: 1.96 },
+        { confidenceLevel: 3, interval: 30, ef: 2.14 },
+        { confidenceLevel: 4, interval: 39, ef: 2.38 },
+      ];
+
+      for (const { confidenceLevel, interval, ef } of expected) {
+        const { error: seedError } = await db.from('flashcard_review_state').upsert(
+          {
+            user_id: student.user.id,
+            flashcard_id: studentFlashcardId,
+            easiness_factor: 2.28,
+            interval_days: 13,
+            interval_unit: 'days',
+            repetitions: 4,
+            next_review_at: new Date(Date.now() - 60_000).toISOString(),
+            learning_state: 'review',
+            learning_step: 0,
+            sm2_lapse_count: 0,
+            is_leech: false,
+          },
+          { onConflict: 'user_id, flashcard_id' },
+        );
+        expect(seedError).toBeNull();
+
+        mockUser(student.user);
+        const { request, params } = createNextRequestWithParams(
+          `http://localhost/api/v1/flashcards/${studentFlashcardId}/practice`,
+          { id: studentFlashcardId },
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              wasCorrect: confidenceLevel >= 3,
+              confidenceLevel,
+            }),
+          },
+        );
+
+        const response = await logPractice(request, { params });
+        const body = await json<PracticeBody>(response);
+
+        expect(response.status).toBe(201);
+        expect(body.data.reviewState).toMatchObject({
+          learning_state: 'review',
+          interval_days: interval,
+          interval_unit: 'days',
+          easiness_factor: ef,
+        });
+      }
+    });
+
     it('logs practice with optional fields and returns 201', async () => {
       mockUser(student.user);
 
@@ -495,15 +573,15 @@ describe(`Flashcard Practice Integration`, () => {
       return body.data.reviewState;
     }
 
-    it('persists the unit alongside the magnitude so 1 min and 1 day stay distinct', async () => {
+    it('persists the unit alongside the magnitude so 4 days and 1 min stay distinct', async () => {
       const cardA = requiredAt(units.created.flashcards, 0, 'seeded flashcard');
       const cardB = requiredAt(units.created.flashcards, 1, 'seeded flashcard');
 
-      // A: „Łatwe” -> review card, one day.
+      // A: „Łatwe” -> review card, four days.
       const stateA = await practice(cardA, 4);
       expect(stateA).toMatchObject({
         learning_state: 'review',
-        interval_days: 1,
+        interval_days: 4,
         interval_unit: 'days',
       });
 
@@ -528,7 +606,7 @@ describe(`Flashcard Practice Integration`, () => {
 
       expect(itemA).toMatchObject({
         state: 'review',
-        intervalValue: 1,
+        intervalValue: 4,
         intervalUnit: 'days',
       });
       expect(itemB).toMatchObject({
