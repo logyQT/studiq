@@ -181,5 +181,7 @@ describe('PracticeCardsPageSchema (#1865)', () => {
       topicNames: [],
       reviewState: null,
     });
+    expect(result.data?.hasMore).toBe(false);
+    expect(result.data?.nextCursor).toBeNull();
   });
 });
