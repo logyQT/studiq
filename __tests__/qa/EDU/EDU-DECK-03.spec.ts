@@ -279,7 +279,7 @@ async function ensureGroupTeacher(page: Page, groupId: string, userId: string): 
 
 /**
  * Make the educator a member of the second organization through the product's own
- * invitation flow (the same requests `/manage/invites` and `/app/join` make), so
+ * invitation flow (the same requests `/manage/invites` and `/setup` make), so
  * the active-org picker has a real cross-organization membership to hide. A retry
  * finds the membership already accepted and skips the invitation. Idempotent.
  */

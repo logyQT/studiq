@@ -13,15 +13,15 @@ Kod/token zaproszenia z MGR-INV (rola „teacher”); konto nauczyciela bez orga
 
 ## Steps
 
-1. Na /setup wybierz „Dołącz do istniejącej organizacji”.
-2. Wklej kod zaproszenia w polu „Kod zaproszenia”.
-3. Sprawdź podgląd „Zostałeś zaproszony do …” i kliknij „Dołącz do organizacji”.
+1. Na `/setup` wybierz „Dołącz”.
+2. Wklej kod zaproszenia w polu „Kod lub link zaproszenia”.
+3. Sprawdź podgląd „Zaproszenie jest ważne.” i kliknij „Dołącz”.
 4. Powtórz z nieprawidłowym kodem „abc”.
 
 ## Expected result
 
-- Poprawny kod → podgląd nazwy organizacji, przycisk „Dołącz do organizacji”, po akceptacji przejście do panelu /edu z organizacją w przełączniku.
-- Zły kod → „Ten kod zaproszenia jest nieprawidłowy lub wygasł.”
+- Poprawny kod → podgląd nazwy organizacji i roli, po akceptacji ekran potwierdzenia i przejście do panelu `/edu` z organizacją w przełączniku.
+- Zły kod → „Ten kod jest nieprawidłowy albo wygasł. Sprawdź kod i spróbuj ponownie.”
 
 ## Prerequisite context (tenant model)
 
@@ -44,20 +44,19 @@ seeded tenant instead:
   (`__tests__/helpers/tenant-seed.ts`) because a valid invite is single-use: an
   out-of-band `qa/.tenants/ONB-03.json` could not be reused across runs.
 
-## Walk observations (shared app, pl)
+## Walk observations (slice 8, pl)
 
-- Login as the org-less educator lands on `/setup` ("Witaj w StudiQ"): `/login`
-  sends the session to the neutral `/dashboard`, whose landing sees the settled
-  empty org list and the declared EDUCATOR exception; both options are
-  present: „Dołącz do istniejącej organizacji” and „Utwórz własną klasę”.
-- The join screen is `/setup/join`: heading „Dołącz do organizacji”, field label „Kod
-  zaproszenia” (`#invite-code`), hint „Wklej kod lub link, który otrzymałeś od swojej
-  organizacji.”
-- Valid code → preview card: label „Zostałeś zaproszony do” (rendered uppercase by CSS,
-  text unchanged), organization name, role badge `teacher` and the „Dołącz do
-  organizacji” button. The preview alone does not join or consume the token.
-- Accepting pushes `/edu`; the sidebar switcher shows the organization and `Teacher`, and
-  `/setup` afterwards redirects to `/edu`.
-- Invalid code `abc` → „Ten kod zaproszenia jest nieprawidłowy lub wygasł.” plus the
-  secondary line „Nie udało się zweryfikować kodu. Spróbuj ponownie.” The membership list
-  stays empty.
+- Login as the org-less educator lands on `/setup` („Przygotuj swoją przestrzeń.”):
+  `/login` sends the session to the neutral `/dashboard`, whose landing sees the
+  settled empty org list and replaces the URL with `/setup`.
+- The join step is the `/setup` form: `Masz zaproszenie?` with field „Kod lub link
+  zaproszenia” (`#setup-invite-code`) and the „Dołącz” submit. The default group `G1`
+  comes with the org, so a live code previews a real organization.
+- Valid code → preview card showing the organization name, role `teacher` and the
+  „Dołącz” button; accepting sends one `POST /api/v1/setup/finalize` and renders
+  „Gotowe. Miłej pracy.”.
+- „Przejdź do prowadzenia” pushes `/edu`; the sidebar switcher shows the organization
+  and `Teacher`, and `/setup` afterwards renders the confirmation.
+- Invalid code `abc` → the preview refuses and the inline alert says „Ten kod jest
+  nieprawidłowy albo wygasł. Sprawdź kod i spróbuj ponownie.”; the field keeps its
+  value and the membership list stays empty.

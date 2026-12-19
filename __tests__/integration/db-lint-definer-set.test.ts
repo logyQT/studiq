@@ -15,6 +15,7 @@ const PINNED = [
   'public.get_teacher_activity_feed(p_user_id uuid, p_organization_id uuid, p_limit integer)',
   'public.get_teacher_group_performance(p_user_id uuid, p_organization_id uuid, p_days integer)',
   'public.get_teacher_problematic_questions(p_user_id uuid, p_organization_id uuid, p_bank_id uuid, p_personal_only boolean)',
+  'public.get_teacher_quiz_stats(p_organization_id uuid)',
   'public.get_teacher_stats(p_flashcard_ids uuid[], p_user_id uuid, p_deck_id uuid, p_organization_id uuid)',
   'public.org_report_recipient(p_organization_id uuid)',
   'public.rls_caller_answered_question(p_question_id uuid)',

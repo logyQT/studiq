@@ -628,6 +628,11 @@ describe('GroupService', () => {
   });
 
   describe('setGroupMembers', () => {
+    // The caller has no roster row unless a test gives them one.
+    beforeEach(() => {
+      mock.from.mockReturnValue(qb(null));
+    });
+
     it('returns FORBIDDEN when no activeOrgId', async () => {
       const result = await service.setGroupMembers({ ...ctx, activeOrgId: null }, 'g-1', {
         members: [],
@@ -659,6 +664,48 @@ describe('GroupService', () => {
         p_group_id: 'g-1',
         p_members: [{ user_id: 'u-1', role: 'teacher' }],
       });
+    });
+
+    it.each([
+      ['demotes the caller', [{ userId: 'test-user-id', role: 'member' as const }]],
+      ['leaves the caller out', [{ userId: 'u-1', role: 'member' as const }]],
+      [
+        'names the caller twice with two roles',
+        [
+          { userId: 'test-user-id', role: 'teacher' as const },
+          { userId: 'test-user-id', role: 'member' as const },
+        ],
+      ],
+    ])('refuses a save that %s, before any write (#1773)', async (_case, members) => {
+      mock.from.mockReturnValueOnce(qb(groupRow())).mockReturnValueOnce(qb({ role: 'teacher' }));
+
+      const result = await service.setGroupMembers(ctx, 'g-1', { members });
+
+      expect(result.success).toBe(false);
+      expect(result.error).toBe('FORBIDDEN');
+      expect(mock.rpc).not.toHaveBeenCalled();
+    });
+
+    it('saves a roster that keeps the row of the caller, in any hex case (#1773)', async () => {
+      mock.from.mockReturnValueOnce(qb(groupRow())).mockReturnValueOnce(qb({ role: 'teacher' }));
+      mock.rpc.mockResolvedValue({ error: null });
+
+      const result = await service.setGroupMembers(ctx, 'g-1', {
+        members: [{ userId: 'TEST-USER-ID', role: 'teacher' }],
+      });
+
+      expect(result.success).toBe(true);
+    });
+
+    it('reads the row of the caller in this group only (#1773)', async () => {
+      const own = qb(null);
+      mock.from.mockReturnValueOnce(qb(groupRow())).mockReturnValueOnce(own);
+      mock.rpc.mockResolvedValue({ error: null });
+
+      await service.setGroupMembers(ctx, 'g-1', { members: [] });
+
+      expect(own.eq).toHaveBeenCalledWith('group_id', 'g-1');
+      expect(own.eq).toHaveBeenCalledWith('user_id', 'test-user-id');
     });
 
     it('lets the creator rewrite a roster that no longer names them', async () => {

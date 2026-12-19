@@ -13,11 +13,9 @@ import { loadTenant, loginAs, tenantUser } from '#test/qa/fixtures/tenant';
  * role). The org-scoped "no access in this org / switch org" card is the second
  * half of the phase and is pinned by its own case.
  *
- * `/setup` is auth-only since slice 4 (an untyped account must reach it), so a
- * student gets the page. The declared persona exceptions that remain are
- * `/setup/org` (MANAGER) and the two legacy subroutes `/setup/join` and
- * `/setup/classroom` (EDUCATOR). Their denial target is the neutral
- * `/dashboard` landing, which then resolves `/app` for this student.
+ * `/setup` is auth-only (an untyped account must reach it), so a student gets
+ * the page. The removed onboarding subroutes are deleted: a signed-in caller now
+ * gets Next's `404`, never a persona redirect to `/dashboard`.
  *
  * The case was written against the legacy manual seed (`student1@dev.local`), but
  * it only needs *a* student session: the account comes from the case's own tenant
@@ -36,8 +34,9 @@ const STUDENT_HOME = '/app';
 /** Step 1's area routes: the page loads, the data does not. */
 const AREA_ROUTES = ['/edu', '/edu/assignments', '/manage', '/manage/members'] as const;
 
-/** Step 1's onboarding routes: `/setup` is open; the legacy subroutes still gate. */
-const GATED_ONBOARDING_ROUTES = ['/setup/org', '/setup/join', '/setup/classroom'] as const;
+/** The deleted `/setup` subroutes answer a real 404; `/app/join` hits the app panel's 404 catch-all. */
+const REMOVED_SETUP_ROUTES = ['/setup/org', '/setup/join', '/setup/classroom'] as const;
+const REMOVED_APP_ROUTE = '/app/join';
 
 /** The `Location` a redirect answered with, as the request that follows it. */
 function redirectLocation(response: APIResponse): string {
@@ -172,7 +171,7 @@ test('a student keeps the URL on every area route and only its own data is serve
   expect(membersRaw, 'the roster deny leaks the student').not.toContain(student.email);
 });
 
-test('a student gets /setup while the legacy onboarding subroutes still redirect', async ({
+test('a student gets /setup while the removed routes no longer render their pages', async ({
   page,
 }) => {
   test.setTimeout(90_000);
@@ -188,18 +187,30 @@ test('a student gets /setup while the legacy onboarding subroutes still redirect
   expect(new URL(page.url()).pathname).toBe('/setup');
   await expect(page.getByRole('heading', { level: 1, name: 'Gotowe. Miłej pracy.' })).toBeVisible();
 
-  for (const route of GATED_ONBOARDING_ROUTES) {
-    // The legacy subroutes keep their persona gate until slice 8. The proxy
-    // answers the neutral landing, which resolves this student's area.
+  for (const route of REMOVED_SETUP_ROUTES) {
+    // The deleted subroutes keep no page: the signed-in caller gets a real 404,
+    // and the proxy no longer redirects them through a persona exception.
     const gate = await page.request.get(route, { maxRedirects: 0 });
-    expect(gate.status(), `${route} must answer with a redirect`).toBe(307);
-    expect(redirectTarget(gate), `${route} redirect target`).toBe('/dashboard');
+    expect(gate.status(), `${route} must answer 404`).toBe(404);
 
-    await page.goto(route);
-    await expect(page, `${route} must land on /app`).toHaveURL(new RegExp(`${STUDENT_HOME}$`), {
-      timeout: 15_000,
-    });
+    const document = await page.goto(route);
+    expect(document?.status(), `${route} document status`).toBe(404);
   }
+
+  // `/app/join` keeps no join page: the `/app` catch-all owns the path and
+  // renders the panel's own 404 view inside the student shell with HTTP 200
+  // (PUB-08).
+  const appRemoved = await page.request.get(REMOVED_APP_ROUTE, { maxRedirects: 0 });
+  expect(appRemoved.status(), `${REMOVED_APP_ROUTE} renders the panel 404 view with HTTP 200`).toBe(
+    200,
+  );
+  const appDocument = await page.goto(REMOVED_APP_ROUTE);
+  expect(appDocument?.status(), `${REMOVED_APP_ROUTE} document status`).toBe(200);
+  await expect(page).toHaveURL(new RegExp(`${REMOVED_APP_ROUTE}$`));
+  await expect(page.locator('main h1')).toHaveText('404');
+  await expect(page.locator('main h2')).toHaveText('No to niezłe combo...');
+  await expect(page.locator('#token')).toHaveCount(0);
+  await expect(page.locator('#setup-invite-code')).toHaveCount(0);
 });
 
 test('the auth-only rule still serves a teacher the teacher routes', async ({ page }) => {

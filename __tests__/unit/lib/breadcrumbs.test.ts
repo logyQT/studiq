@@ -157,10 +157,6 @@ describe('buildBreadcrumbs', () => {
     ).toEqual(['Setup']);
   });
 
-  it('drops the old join page from the map', () => {
-    expect(PATH_LABELS).not.toHaveProperty('/app/join');
-  });
-
   it('resolves every route-map key in both locales', () => {
     for (const [locale, messages] of Object.entries({ pl, en })) {
       const localeT = translate(messages);
@@ -208,13 +204,6 @@ describe('route coverage', () => {
 
   const registered = new Set(Object.keys(PATH_LABELS));
   const omitted = new Set<string>(OMITTED_PREFIXES);
-  /**
-   * Pages that outlive their breadcrumb entry: the old join page stays until
-   * slice 8 deletes it, but navigation no longer points at it (ADR-0016 §4.9).
-   * The allowance is pinned to a live page below, so deleting the page removes
-   * the exception instead of leaving dead policy behind.
-   */
-  const unlabelledLegacy = new Set(['/app/join']);
   const dashboardRoutes = ['edu', 'app', 'manage'].flatMap(pageRoutes);
   // The setup shell lives in its own route group outside `AppShell`, but its
   // routes are in the same filesystem tree and the map owns `/setup`'s label.
@@ -264,16 +253,12 @@ describe('route coverage', () => {
       for (const route of pageRoutes(area)) {
         for (const prefix of staticPrefixes(route)) {
           expect(
-            registered.has(prefix) || omitted.has(prefix) || unlabelledLegacy.has(prefix),
+            registered.has(prefix) || omitted.has(prefix),
             `${prefix} (from ${route}) is missing from PATH_LABELS`,
           ).toBe(true);
         }
       }
     }
-  });
-
-  it('keeps every unlabelled legacy route tied to a live page', () => {
-    for (const route of unlabelledLegacy) expect(dashboardRoutes).toContain(route);
   });
 
   it('marks entries without a page of their own as non-links', () => {

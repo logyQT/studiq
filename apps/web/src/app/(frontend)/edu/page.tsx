@@ -172,9 +172,9 @@ export default function EduOverviewPage() {
           </CardHeader>
           <CardContent className="space-y-2 pb-6">
             <Link href="/edu/questions" className="group block">
-              <div className="flex items-center gap-4 p-4 rounded-xl bg-blue-500/5 hover:bg-blue-500/10 border border-blue-500/10 hover:border-blue-500/25 transition-colors cursor-pointer">
-                <div className="rounded-xl bg-blue-500/15 p-3 shrink-0">
-                  <FileText className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+              <div className="flex items-center gap-4 p-4 rounded-xl bg-primary/5 hover:bg-primary/10 border border-primary/10 hover:border-primary/25 transition-colors cursor-pointer">
+                <div className="rounded-xl bg-primary/15 p-3 shrink-0">
+                  <FileText className="h-5 w-5 text-primary" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-sm text-foreground">{t('create_question')}</p>
@@ -182,14 +182,14 @@ export default function EduOverviewPage() {
                     {t('create_question_desc')}
                   </p>
                 </div>
-                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-blue-500 transition-colors shrink-0" />
+                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors shrink-0" />
               </div>
             </Link>
 
             <Link href="/edu/flashcards" className="group block">
-              <div className="flex items-center gap-4 p-4 rounded-xl bg-violet-500/5 hover:bg-violet-500/10 border border-violet-500/10 hover:border-violet-500/25 transition-colors cursor-pointer">
-                <div className="rounded-xl bg-violet-500/15 p-3 shrink-0">
-                  <Plus className="h-5 w-5 text-violet-600 dark:text-violet-400" />
+              <div className="flex items-center gap-4 p-4 rounded-xl bg-chart-4/5 hover:bg-chart-4/10 border border-chart-4/10 hover:border-chart-4/25 transition-colors cursor-pointer">
+                <div className="rounded-xl bg-chart-4/15 p-3 shrink-0">
+                  <Plus className="h-5 w-5 text-chart-4" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-sm text-foreground">{t('create_flashcard')}</p>
@@ -197,7 +197,7 @@ export default function EduOverviewPage() {
                     {t('create_flashcard_desc')}
                   </p>
                 </div>
-                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-violet-500 transition-colors shrink-0" />
+                <ArrowRight className="h-4 w-4 text-muted-foreground group-hover:text-chart-4 transition-colors shrink-0" />
               </div>
             </Link>
           </CardContent>

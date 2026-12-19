@@ -41,6 +41,8 @@ interface GroupMembersSectionProps {
   hasPeople: boolean;
   addable: AddableOrgMember[];
   canWrite: boolean;
+  /** The caller. Their saved row is read-only: the server refuses to change it (#1773). */
+  selfId: string | undefined;
   loading: boolean;
   error: boolean;
   addableLoading: boolean;
@@ -59,6 +61,7 @@ function RosterRow({
   role,
   removed,
   canWrite,
+  locked,
   onRoleChange,
   onRemove,
   onUndo,
@@ -69,27 +72,32 @@ function RosterRow({
   role: GroupMemberRole;
   removed: boolean;
   canWrite: boolean;
+  /** The caller's own saved row. */
+  locked: boolean;
   onRoleChange: (role: GroupMemberRole) => void;
   onRemove: () => void;
   onUndo: () => void;
   t: Translator;
 }) {
   const label = personLabel(person, fallback);
+  const editable = canWrite && !locked;
   return (
     <li className="flex min-w-0 flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 space-y-1">
         <p className="wrap-anywhere text-sm font-medium" title={label}>
           {person?.name ?? person?.email ?? fallback}
+          {locked && <span className="font-normal text-muted-foreground"> {t('self_label')}</span>}
         </p>
         {person?.name && (
           <p className="wrap-anywhere text-xs text-muted-foreground" title={person.email}>
             {person.email}
           </p>
         )}
+        {canWrite && locked && <p className="text-xs text-muted-foreground">{t('self_locked')}</p>}
         {removed && <Badge variant="outline">{t('marked_for_removal')}</Badge>}
       </div>
       <div className="flex w-full items-center gap-2 sm:w-auto sm:shrink-0">
-        {removed ? null : canWrite ? (
+        {removed ? null : editable ? (
           <Select
             value={role}
             onValueChange={(value) => {
@@ -112,7 +120,7 @@ function RosterRow({
             {role === 'teacher' ? t('role_teacher') : t('role_member')}
           </span>
         )}
-        {canWrite &&
+        {editable &&
           (removed ? (
             <Button type="button" variant="ghost" size="sm" onClick={onUndo}>
               <Undo2 className="mr-1 h-4 w-4" aria-hidden="true" />
@@ -135,6 +143,7 @@ export function GroupMembersSection({
   hasPeople,
   addable,
   canWrite,
+  selfId,
   loading,
   error,
   addableLoading,
@@ -262,6 +271,7 @@ export function GroupMembersSection({
                 role={row.role}
                 removed={row.removed}
                 canWrite={canWrite}
+                locked={row.userId === selfId && !row.added}
                 onRoleChange={(role) => setRole(row.userId, role)}
                 onRemove={() => remove(row.userId, row.added)}
                 onUndo={() => undo(row.userId)}

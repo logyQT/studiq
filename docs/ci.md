@@ -341,7 +341,7 @@ freshly migrated database they describe the machine, not the migration. The
 fifth, `authenticated_security_definer_function_executable`, reports the
 deliberate policy helpers and app RPCs that must bypass RLS and be callable by
 `authenticated`; `__tests__/integration/db-lint-definer-set.test.ts` pins the
-exact 19 signatures, so a new one still fails. Each exclusion and its reason is
+exact 20 signatures, so a new one still fails. Each exclusion and its reason is
 in `EXCLUDED_RULES` in `scripts/db-lint.ts`.
 
 ```bash
