@@ -53,6 +53,8 @@ function issue(path: string, message: string): ZodIssue {
  * Length caps are also enforced by the field schemas; they are not repeated here.
  */
 export function questionTextIssues(input: QuestionTextInput): ZodIssue[] {
+  // A spelling item is graded from its accepted spellings; an explanation is optional feedback.
+  if (input.type === 'spelling') return [];
   if (!isChoiceType(input.type)) {
     if (!input.modelAnswer?.trim()) {
       return [issue('modelAnswer', ValidationErrorCode.MODEL_ANSWER_REQUIRED)];
@@ -74,6 +76,24 @@ export function questionTextIssues(input: QuestionTextInput): ZodIssue[] {
     return [issue('explanation', ValidationErrorCode.EXPLANATION_QUOTES_OPTION)];
   }
   return [];
+}
+
+/**
+ * The answer-shape rules of one item: a non-open item needs at least one option, and every
+ * accepted spelling of a spelling item is correct. Shared by create, update and import paths.
+ */
+export function questionAnswerIssues(
+  type: string,
+  answers: readonly { isCorrect: boolean }[],
+): ZodIssue[] {
+  const issues: ZodIssue[] = [];
+  if (type !== 'open' && answers.length === 0) {
+    issues.push(issue('answers', ValidationErrorCode.INVALID_INPUT));
+  }
+  if (type === 'spelling' && answers.some((answer) => !answer.isCorrect)) {
+    issues.push(issue('answers', ValidationErrorCode.INVALID_INPUT));
+  }
+  return issues;
 }
 
 // A word that turns the next token into a reference to an option, in both product locales.

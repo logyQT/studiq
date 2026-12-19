@@ -5,6 +5,7 @@ import {
   hasTeacherActivity,
   orderedQuestionTypeEntries,
   parseTeacherStatsResponse,
+  questionTypeMessageKey,
   summarizeWeeklyActivity,
   todayReviewCount,
   weeklyWindowStart,
@@ -249,6 +250,13 @@ describe('hasTeacherActivity (#209)', () => {
     const data = empty();
     mutate(data);
     expect(hasTeacherActivity(data)).toBe(true);
+  });
+});
+
+describe('questionTypeMessageKey', () => {
+  it('maps spelling to its catalogue key and keeps the raw fallback for unknown types', () => {
+    expect(questionTypeMessageKey('spelling')).toBe('question_type_spelling');
+    expect(questionTypeMessageKey('multi_select')).toBe('multi select');
   });
 });
 

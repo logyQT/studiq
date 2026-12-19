@@ -32,7 +32,8 @@ vi.mock('@studiq/server/lib/query-list', async (importOriginal) => ({
 }));
 
 const keys = vi.hoisted(() => ({ readable: new Set<string>(), missing: new Set<string>() }));
-vi.mock('@studiq/server/lib/question-keys', () => ({
+vi.mock('@studiq/server/lib/question-keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@studiq/server/lib/question-keys')>()),
   canReadQuestionKey: (_ctx: unknown, question: { id: string }) => keys.readable.has(question.id),
   readQuestionKeys: vi.fn((ids: readonly string[]) =>
     Promise.resolve(

@@ -103,7 +103,7 @@ export const RandomizeSchema = registry.register(
       .min(1, { error: ValidationErrorCode.TOO_SMALL })
       .max(50, { error: ValidationErrorCode.TOO_BIG }),
     types: z
-      .array(z.enum(['mcq', 'true_false', 'open']))
+      .array(z.enum(['mcq', 'true_false', 'open', 'spelling']))
       .min(1)
       .optional(),
   }),
