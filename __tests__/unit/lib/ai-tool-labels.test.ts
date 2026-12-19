@@ -140,6 +140,13 @@ describe('AI chat tool labels', () => {
         enTranslator,
       ),
     ).toBe('Update flashcard card-1');
+    const values: Array<Record<string, string | number> | undefined> = [];
+    const recordingTranslator: ToolMessageTranslator = (_key, input) => {
+      values.push(input);
+      return '';
+    };
+    toolApprovalSummary('create_deck', { name: 42 }, recordingTranslator);
+    expect(values).toEqual([{ name: '' }]);
   });
 
   it('uses the named update_deck result label and the move target deck', () => {
