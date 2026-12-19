@@ -4,15 +4,20 @@ import type { QuestionBank } from '@studiq/server/models/question-bank.model';
 import { Button } from '@studiq/ui';
 import { CheckSquare, Database, Plus } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import { QuestionBankCard } from '@/components/questions/cards/question-bank-card';
 import { QuestionBankFormDialog } from '@/components/questions/shared/question-bank-form-dialog';
+import { QuestionImportDialog } from '@/components/questions/shared/question-transfer';
+import { CollectionDialogs } from '@/components/sharing/collection-dialogs';
+import { useCollectionDialogs } from '@/hooks/use-collection-dialogs';
 import {
   CollectionScreen,
-  contentFormDialogLabels,
+  contentFormDialogChrome,
   contentFormDialogProps,
   useCollectionScreen,
 } from '@/components/shared/collection-screen';
+import { CollectionTitleMenu } from '@/components/shared/collection-title-menu';
 import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { CollectionCardSkeleton } from '@/components/shared/page-grid';
 import { useContentFormError } from '@/hooks/use-content-form-error';
@@ -30,6 +35,7 @@ interface QuestionBankManagementScreenProps {
 export function QuestionBankManagementScreen({ basePath, t }: QuestionBankManagementScreenProps) {
   const permission = usePermission();
   const tErr = useTranslations('Errors');
+  const [importOpen, setImportOpen] = useState(false);
 
   const screen = useCollectionScreen<QuestionBank>({
     url: '/api/v1/questions/banks',
@@ -41,6 +47,13 @@ export function QuestionBankManagementScreen({ basePath, t }: QuestionBankManage
   });
   const { create, update, selection } = screen;
   const [formError, setFormError] = useContentFormError(screen.dialogOpen);
+  const { sharing, stats } = useCollectionDialogs<QuestionBank>({
+    url: '/api/v1/questions/banks',
+    invalidateKeys: [questionKeys.banks.all],
+    items: screen.items,
+    groups: screen.shareGroups,
+    groupDirectory: screen.groupOptions,
+  });
 
   /** #360 — a bank that still holds questions cannot be deleted. */
   const deleteFailureMessage = (error: unknown) =>
@@ -78,12 +91,19 @@ export function QuestionBankManagementScreen({ basePath, t }: QuestionBankManage
     <CollectionScreen<QuestionBank>
       t={t}
       screen={screen}
+      title={t('question_banks')}
+      titleAction={
+        <CollectionTitleMenu
+          title={t('question_banks')}
+          t={t}
+          onImport={() => setImportOpen(true)}
+        />
+      }
       actions={
         <Button className="justify-start" onClick={screen.openCreate}>
           <Plus className="h-4 w-4" /> {t('new_bank')}
         </Button>
       }
-      countLabel={(total) => t('banks_count', { count: total })}
       hint={<FirstVisitHint id="question_banks" />}
       skeleton={<CollectionCardSkeleton />}
       skeletonCount={12}
@@ -123,11 +143,10 @@ export function QuestionBankManagementScreen({ basePath, t }: QuestionBankManage
             orgId: bank.organization_id ?? undefined,
           })}
           onEdit={() => screen.openEdit(bank)}
+          share={sharing.cardControls(bank)}
+          onStats={() => stats.openDialog(bank)}
           onDelete={() => screen.setDeleteId(bank.id)}
           onSelect={() => selection.setIsSelecting(true)}
-          groupNames={bank.groupIds
-            ?.map((id) => screen.groupNameMap.get(id))
-            .filter((name): name is string => Boolean(name))}
         />
       )}
     >
@@ -140,9 +159,23 @@ export function QuestionBankManagementScreen({ basePath, t }: QuestionBankManage
         title={screen.editing ? t('edit_bank') : t('new_bank')}
         description={screen.editing ? t('common_edit') : t('common_create')}
         submitLabel={screen.editing ? t('common_update') : t('common_create')}
-        groups={screen.groupsData}
-        error={formError ?? undefined}
-        {...contentFormDialogLabels(t)}
+        {...contentFormDialogChrome(screen, formError, t)}
+      />
+
+      <CollectionDialogs
+        kind="bank"
+        sharing={sharing}
+        stats={stats}
+        groups={screen.groupOptions}
+        countOf={(bank) => bank.question_count}
+        countLabel={(bank) => t('n_questions', { count: bank.question_count })}
+        updatedAtOf={(bank) => bank.updated_at}
+      />
+
+      <QuestionImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        banks={screen.items.map((bank) => ({ id: bank.id, name: bank.name }))}
       />
     </CollectionScreen>
   );

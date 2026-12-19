@@ -36,7 +36,7 @@ import { loadTenant, loginAs, tenantUser, type QaTenant } from '#test/qa/fixture
  * depending on an earlier run's leftovers.
  *
  * Acceptance points confirmed on the shared app during the walk (2026-10-29):
- * 1. `/edu/topics` is „Tematy fiszek” in the breadcrumb, with the „Nowy temat”
+ * 1. `/edu/topics` is „Tematy” in the breadcrumb, with the „Nowy temat”
  *    button, the search field, the scope select, the group multi-select and the
  *    „Moje grupy” quick action.
  * 2. „Nowy temat” opens „Utwórz temat” / „Dodaj nowy temat fiszek” with an empty
@@ -65,7 +65,7 @@ const CASE = 'EDU-TOP-01';
 /** Polish copy from `EduFlashcardTopicsPage` / `ScopeGroupFilter` (pl.json). */
 const COPY = {
   navTopics: 'Tematy',
-  title: 'Tematy fiszek',
+  title: 'Tematy',
   newTopic: 'Nowy temat',
   createTitle: 'Utwórz temat',
   createDesc: 'Dodaj nowy temat fiszek',

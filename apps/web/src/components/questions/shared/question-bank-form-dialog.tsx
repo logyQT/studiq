@@ -7,6 +7,7 @@ import {
   sharingFieldsCopy,
 } from '@/components/flashcards/shared/sharing-fields';
 import { ContentFormDialogShell } from '@/components/shared/content-form-dialog-shell';
+import { ContentFormError } from '@/components/shared/content-form-error';
 import { ContentShareSection } from '@/components/shared/content-share-section';
 import type { ContentFormDialogProps } from '@/components/shared/content-form-dialog-props';
 import { ContentFormFooter } from '@/components/shared/content-form-footer';
@@ -40,6 +41,7 @@ function FormBody({
   cancelLabel,
   submitLabel,
   groups,
+  showShareFields = true,
   shareCopy,
   error,
   onCancel,
@@ -103,13 +105,17 @@ function FormBody({
             rows={3}
           />
         </div>
-        <ContentShareSection
-          idPrefix="qb-visibility"
-          value={share}
-          groups={groups}
-          copy={shareCopy}
-          error={error}
-        />
+        {showShareFields ? (
+          <ContentShareSection
+            idPrefix="qb-visibility"
+            value={share}
+            groups={groups}
+            copy={shareCopy}
+            error={error}
+          />
+        ) : (
+          <ContentFormError message={error} />
+        )}
       </div>
       <ContentFormFooter
         cancelLabel={cancelLabel}

@@ -12,8 +12,11 @@ import { TopicCard } from '@/components/flashcards/cards/topic-card';
 import { TopicFormDialog } from '@/components/flashcards/shared/topic-form-dialog';
 import { TopicViewDialog } from '@/components/flashcards/shared/topic-view-dialog';
 import { CollectionScreen, useCollectionScreen } from '@/components/shared/collection-screen';
+import { CollectionTitleMenu } from '@/components/shared/collection-title-menu';
 import { FirstVisitHint } from '@/components/shared/first-visit-hint';
 import { CollectionCardSkeleton } from '@/components/shared/page-grid';
+import { CollectionDialogs } from '@/components/sharing/collection-dialogs';
+import { useCollectionDialogs } from '@/hooks/use-collection-dialogs';
 import { useContentFormError } from '@/hooks/use-content-form-error';
 import { usePermission } from '@/hooks/use-permission';
 import { apiGet } from '@/lib/api';
@@ -47,6 +50,13 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
   });
   const { create, update, selection, items } = screen;
   const [formError, setFormError] = useContentFormError(screen.dialogOpen);
+  const { sharing, stats } = useCollectionDialogs<Topic>({
+    url: '/api/v1/topics',
+    invalidateKeys: [topicKeys.all],
+    items: screen.items,
+    groups: screen.shareGroups,
+    groupDirectory: screen.groupOptions,
+  });
 
   const { data: topicFlashcardsData } = useInfiniteQuery({
     queryKey: [
@@ -105,13 +115,14 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
     <CollectionScreen<Topic>
       t={t}
       screen={screen}
+      title={t('title')}
+      titleAction={<CollectionTitleMenu title={t('title')} t={t} />}
       actions={
         <Button className="justify-start" onClick={screen.openCreate}>
           <Plus className="h-4 w-4" /> {t('new_topic')}
         </Button>
       }
       searchPlaceholder={t('search_topics')}
-      countLabel={(total) => t('topics_count', { count: total })}
       hint={<FirstVisitHint id="topics" />}
       skeleton={<CollectionCardSkeleton />}
       skeletonCount={12}
@@ -142,6 +153,8 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
           onSelect={() => selection.setIsSelecting(true)}
           onView={() => setViewTopicId(topic.id)}
           onEdit={() => openEdit(topic)}
+          share={sharing.cardControls(topic)}
+          onStats={() => stats.openDialog(topic)}
           onDelete={() => screen.setDeleteId(topic.id)}
           canUpdate={permission('topic.update', {
             createdBy: topic.created_by,
@@ -169,7 +182,18 @@ export function TopicManagementScreen({ t }: TopicManagementScreenProps) {
         t={t}
         groups={screen.groupsData}
         groupsRequiredText={t('groups_required')}
+        showShareFields={!screen.editing}
         error={formError ?? undefined}
+      />
+
+      <CollectionDialogs
+        kind="topic"
+        sharing={sharing}
+        stats={stats}
+        groups={screen.groupOptions}
+        countOf={(topic) => topic.flashcard_count}
+        countLabel={(topic) => t('flashcards_count', { count: topic.flashcard_count })}
+        updatedAtOf={(topic) => topic.updated_at ?? topic.created_at}
       />
 
       <TopicViewDialog

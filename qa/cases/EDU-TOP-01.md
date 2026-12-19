@@ -27,7 +27,7 @@ Zalogowany teacher1.
 
 ## Observed on the shared app (walk, qa-env-8)
 
-- `/edu/topics` renders the breadcrumb „Panel Nauczyciela › Tematy fiszek”, the search
+- `/edu/topics` renders the breadcrumb „Panel Nauczyciela › Tematy”, the search
   field („Szukaj tematów…”), one filter button „Filtry” (its rows are the dimensions
   „Moje” and „Grupy”; the groups themselves open in a panel beside the list), the sort
   select („Od najnowszych”) and the „Nowy temat” button. The sidebar entry is „Tematy”.

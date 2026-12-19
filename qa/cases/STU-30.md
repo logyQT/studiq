@@ -57,7 +57,7 @@ bunx playwright test -c __tests__/qa/playwright.qa.config.ts \
 
 ## Observed on the shared app (walk, qa-env-5)
 
-- `/app/topics` renders the „Moja Nauka › Menedżer Tematów” breadcrumb, the „Nowy Temat”
+- `/app/topics` renders the „Moja Nauka › Tematy” breadcrumb, the „Nowy Temat”
   toolbar button, the search field („Szukaj tematów...”), the scope select („Wszystkie”),
   the group multi-select („Dowolna grupa”), the sort select („Od najnowszych”) and, on an
   empty tenant, the empty state „Nic tutaj jeszcze nie ma, stwórz swój pierwszy temat!”

@@ -31,7 +31,7 @@ import { loadTenant, loginAs, tenantUser, type QaTenant } from '#test/qa/fixture
  * the same empty list instead of depending on an earlier run.
  *
  * Acceptance points walked on the shared app (:3010, QA worker qa-env-5, 2026-10-29):
- * - `/app/topics` shows the „Moja Nauka › Menedżer Tematów” breadcrumb, the „Nowy Temat”
+ * - `/app/topics` shows the „Moja Nauka › Tematy” breadcrumb, the „Nowy Temat”
  *   toolbar button and, while empty, „Nic tutaj jeszcze nie ma, stwórz swój pierwszy
  *   temat!” plus a second „Nowy Temat” action.
  * - „Nowy Temat” opens „Utwórz Temat” / „Dodaj nowy temat fiszek” with an empty name
@@ -53,7 +53,7 @@ const CASE = 'STU-30';
 
 /** Polish copy from `AppFlashcardTopicsPage` / `Common` / `A11y` (pl.json). */
 const COPY = {
-  title: 'Menedżer Tematów',
+  title: 'Tematy',
   newTopic: 'Nowy Temat',
   createTitle: 'Utwórz Temat',
   createDesc: 'Dodaj nowy temat fiszek',

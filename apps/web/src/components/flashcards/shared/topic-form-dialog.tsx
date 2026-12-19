@@ -13,6 +13,7 @@ import {
 import type { useTranslations } from 'next-intl';
 import { useId } from 'react';
 import { sharingFieldsCopy } from '@/components/flashcards/shared/sharing-fields';
+import { ContentFormError } from '@/components/shared/content-form-error';
 import { ContentShareSection } from '@/components/shared/content-share-section';
 import { ContentFormFooter } from '@/components/shared/content-form-footer';
 import { DIALOG_GRADIENT_HEX } from '@/lib/color-utils';
@@ -37,6 +38,8 @@ interface TopicFormDialogProps {
   t: ReturnType<typeof useTranslations>;
   groups?: GroupOption[];
   groupsRequiredText?: string;
+  /** Whether the form edits sharing; list edits leave sharing to the Share flow. */
+  showShareFields?: boolean;
   /** Why the last save was refused; the dialog stays open with the fields intact. */
   error?: string;
 }
@@ -52,6 +55,7 @@ export function TopicFormDialog({
   t,
   groups,
   groupsRequiredText,
+  showShareFields = true,
   error,
 }: TopicFormDialogProps) {
   const gradient = DIALOG_GRADIENT_HEX;
@@ -103,25 +107,29 @@ export function TopicFormDialog({
               </div>
             </div>
           </Card>
-          <ContentShareSection
-            idPrefix="topic-visibility"
-            value={{
-              visibility: formData.visibility ?? 'personal',
-              onVisibilityChange: (visibility) => onFormDataChange({ ...formData, visibility }),
-              groupIds: formData.groupIds ?? [],
-              onGroupIdsChange: (groupIds) => onFormDataChange({ ...formData, groupIds }),
-            }}
-            groups={groups}
-            copy={sharingFieldsCopy({
-              visibilityLabel: t('visibility_label'),
-              visibilityPersonalLabel: t('visibility_personal'),
-              visibilityGroupLabel: t('visibility_group'),
-              groupsPlaceholder: t('groups_placeholder'),
-              groupsEmptyText: t('groups_empty'),
-              groupsRequiredText,
-            })}
-            error={error}
-          />
+          {showShareFields ? (
+            <ContentShareSection
+              idPrefix="topic-visibility"
+              value={{
+                visibility: formData.visibility ?? 'personal',
+                onVisibilityChange: (visibility) => onFormDataChange({ ...formData, visibility }),
+                groupIds: formData.groupIds ?? [],
+                onGroupIdsChange: (groupIds) => onFormDataChange({ ...formData, groupIds }),
+              }}
+              groups={groups}
+              copy={sharingFieldsCopy({
+                visibilityLabel: t('visibility_label'),
+                visibilityPersonalLabel: t('visibility_personal'),
+                visibilityGroupLabel: t('visibility_group'),
+                groupsPlaceholder: t('groups_placeholder'),
+                groupsEmptyText: t('groups_empty'),
+                groupsRequiredText,
+              })}
+              error={error}
+            />
+          ) : (
+            <ContentFormError message={error} />
+          )}
         </div>
         <ContentFormFooter
           cancelLabel={t('common_cancel')}

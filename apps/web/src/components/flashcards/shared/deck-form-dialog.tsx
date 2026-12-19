@@ -4,6 +4,7 @@ import { Card, Input, Textarea } from '@studiq/ui';
 import { useId, useState } from 'react';
 import { sharingFieldsCopy } from '@/components/flashcards/shared/sharing-fields';
 import { ContentFormDialogShell } from '@/components/shared/content-form-dialog-shell';
+import { ContentFormError } from '@/components/shared/content-form-error';
 import { ContentShareSection } from '@/components/shared/content-share-section';
 import type { ContentFormDialogProps } from '@/components/shared/content-form-dialog-props';
 import { ContentFormFooter } from '@/components/shared/content-form-footer';
@@ -38,6 +39,7 @@ function FormBody({
   groupsPlaceholder,
   groupsEmptyText,
   groupsRequiredText,
+  showShareFields = true,
   error,
 }: FormBodyProps) {
   const [formData, setFormData] = useState(
@@ -108,20 +110,23 @@ function FormBody({
             </div>
           </div>
         </Card>
-        <ContentShareSection
-          idPrefix="visibility"
-          value={share}
-          groups={groups}
-          copy={sharingFieldsCopy({
-            visibilityLabel,
-            visibilityPersonalLabel,
-            visibilityGroupLabel,
-            groupsPlaceholder,
-            groupsEmptyText,
-            groupsRequiredText,
-          })}
-          error={error}
-        />
+        {showShareFields && (
+          <ContentShareSection
+            idPrefix="visibility"
+            value={share}
+            groups={groups}
+            copy={sharingFieldsCopy({
+              visibilityLabel,
+              visibilityPersonalLabel,
+              visibilityGroupLabel,
+              groupsPlaceholder,
+              groupsEmptyText,
+              groupsRequiredText,
+            })}
+            error={error}
+          />
+        )}
+        {!showShareFields && <ContentFormError message={error} />}
       </div>
       <ContentFormFooter
         cancelLabel={cancelLabel}
@@ -156,6 +161,7 @@ export function DeckFormDialog({
   groupsPlaceholder,
   groupsEmptyText,
   groupsRequiredText,
+  showShareFields,
   error,
   bodyKey,
 }: DeckFormDialogProps) {
@@ -187,6 +193,7 @@ export function DeckFormDialog({
         groupsPlaceholder={groupsPlaceholder}
         groupsEmptyText={groupsEmptyText}
         groupsRequiredText={groupsRequiredText}
+        showShareFields={showShareFields}
         error={error}
       />
     </ContentFormDialogShell>
