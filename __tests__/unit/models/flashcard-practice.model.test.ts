@@ -2,6 +2,8 @@ import {
   BatchPracticeSchema,
   CompleteSessionSchema,
   LogPracticeSchema,
+  PracticeCardsPageSchema,
+  PracticePrepareQuerySchema,
 } from '@studiq/server/models/flashcard-practice.model';
 import { describe, expect, it } from 'vitest';
 
@@ -119,5 +121,64 @@ describe('CompleteSessionSchema durationMs', () => {
     expect(CompleteSessionSchema.safeParse({ ...base, durationMs: 28_800_000 }).success).toBe(
       false,
     );
+  });
+});
+
+describe('PracticePrepareQuerySchema (#1865)', () => {
+  const cursor = '550e8400-e29b-41d4-a716-446655440000';
+
+  it('defaults the limit to 100 and accepts a uuid cursor', () => {
+    const result = PracticePrepareQuerySchema.safeParse({ cursor });
+
+    expect(result.success).toBe(true);
+    expect(result.data?.limit).toBe(100);
+    expect(result.data?.cursor).toBe(cursor);
+  });
+
+  it('refuses a limit below 1 or above 200', () => {
+    expect(PracticePrepareQuerySchema.safeParse({ limit: 0 }).success).toBe(false);
+    expect(PracticePrepareQuerySchema.safeParse({ limit: 201 }).success).toBe(false);
+    expect(PracticePrepareQuerySchema.safeParse({ limit: 200 }).success).toBe(true);
+  });
+
+  it('refuses a cursor that is not a uuid', () => {
+    expect(PracticePrepareQuerySchema.safeParse({ cursor: 'not-a-uuid' }).success).toBe(false);
+  });
+});
+
+describe('PracticeCardsPageSchema (#1865)', () => {
+  it('accepts a page item with the prepare card shape', () => {
+    const result = PracticeCardsPageSchema.safeParse({
+      items: [
+        {
+          id: 'fc-1',
+          front: 'F',
+          back: 'B',
+          createdAt: '2026-01-01T00:00:00Z',
+          deckName: null,
+          topicNames: ['T'],
+          reviewState: { easinessFactor: 2.5 },
+        },
+      ],
+      nextCursor: 'fc-1',
+      hasMore: true,
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.data?.items).toHaveLength(1);
+  });
+
+  it('defaults missing optional fields', () => {
+    const result = PracticeCardsPageSchema.safeParse({
+      items: [{ id: 'fc-1', front: 'F', back: 'B' }],
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.data?.items[0]).toMatchObject({
+      createdAt: null,
+      deckName: null,
+      topicNames: [],
+      reviewState: null,
+    });
   });
 });

@@ -3205,6 +3205,30 @@ export type Database = {
         };
         Returns: Json;
       };
+      get_practice_cards_page: {
+        Args: {
+          p_after_id?: string;
+          p_deck_ids?: string[];
+          p_filter_type?: string;
+          p_limit?: number;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_topic_ids?: string[];
+        };
+        Returns: Json;
+      };
+      get_practice_matching_flashcard_ids: {
+        Args: {
+          p_after_id?: string;
+          p_deck_ids?: string[];
+          p_filter_type?: string;
+          p_limit?: number;
+          p_organization_id?: string;
+          p_personal_only?: boolean;
+          p_topic_ids?: string[];
+        };
+        Returns: string[];
+      };
       get_practice_state_breakdown: {
         Args: {
           p_created_by?: string;
