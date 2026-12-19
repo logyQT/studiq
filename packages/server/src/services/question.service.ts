@@ -838,7 +838,7 @@ export class QuestionService {
     if (!data) return failure('FORBIDDEN');
 
     const key = (await readQuestionKeys([id])).get(id);
-    const correct = new Set(key?.correctOptionIds ?? []);
+    const correct = new Set(key ? key.correctOptionIds : []);
     const storedOptions = dbRows(data.question_answers).map((option, index) => ({
       ...option,
       content: option.content,
