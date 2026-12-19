@@ -5,9 +5,11 @@ import {
   cleanupQuizAttempts,
   createServiceClient,
   mockUser,
+  signInClient,
   useRealSupabase,
 } from '#test/integration/helpers';
 import { createNextRequest, createNextRequestWithParams } from '#test/integration/test-utils';
+import { readQuestionKeys } from '@studiq/server/lib/question-keys';
 import { POST as checkPost } from '@/app/(backend)/api/v1/quiz/[attemptId]/check/route';
 import {
   GET as attemptGet,
@@ -129,6 +131,17 @@ describe('Spelling question and instant feedback quiz', () => {
     expect(checkBody.data.correct).toBe(false);
     expect(checkBody.data.acceptedAnswers).toEqual(['house', 'home']);
 
+    const { data: exposureRow } = await createServiceClient()
+      .from('exposure_events')
+      .select('student_id, question_id')
+      .eq('student_id', student.user.id)
+      .eq('question_id', questionId)
+      .maybeSingle();
+    expect(exposureRow).toMatchObject({
+      student_id: student.user.id,
+      question_id: questionId,
+    });
+
     const submit = createNextRequestWithParams(
       `http://localhost/api/v1/quiz/${attemptId}`,
       { attemptId },
@@ -152,5 +165,53 @@ describe('Spelling question and instant feedback quiz', () => {
     expect(reviewedBody.data.questions[0]?.question_answers).toHaveLength(2);
     expect(reviewedBody.data.answers[questionId]?.text_answer).toBe('HOUSE');
     expect(reviewedBody.data.answers[questionId]?.is_correct).toBe(true);
+  });
+
+  it('does not expose accepted spellings through question_options for a student', async () => {
+    const session = await signInClient(student.user);
+    const { data, error } = await session
+      .from('question_options')
+      .select('content')
+      .eq('question_id', questionId);
+    expect(error).toBeNull();
+    expect(data?.map((row) => row.content)).toEqual(['', '']);
+
+    const hidden = await session
+      .from('question_options')
+      .select('spelling_answer')
+      .eq('question_id', questionId);
+    expect(hidden.error?.code).toBe('42501');
+
+    const keys = await readQuestionKeys([questionId]);
+    expect(keys.get(questionId)?.acceptedAnswers).toEqual(['house', 'home']);
+  });
+
+  it('refuses to promote a standard practice attempt to immediate feedback', async () => {
+    const quizRes = await quizPost(
+      createNextRequest('http://localhost/api/v1/quiz/new', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          questionTypes: ['spelling'],
+          questionCount: 1,
+        }),
+      }),
+    );
+    expect(quizRes.status).toBe(201);
+    const standardAttempt = await json<IdEnvelope>(quizRes);
+
+    const session = await signInClient(student.user);
+    const { error } = await session
+      .from('quiz_attempts')
+      .update({ config: { feedbackMode: 'immediate' } })
+      .eq('id', standardAttempt.data.id);
+    expect(error?.code).toBe('42501');
+
+    const { data: stored } = await createServiceClient()
+      .from('quiz_attempts')
+      .select('config')
+      .eq('id', standardAttempt.data.id)
+      .single();
+    expect(stored?.config).toEqual({ questionTypes: ['spelling'], questionCount: 1 });
   });
 });

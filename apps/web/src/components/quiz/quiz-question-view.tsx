@@ -126,7 +126,7 @@ export function QuizQuestionView({
 }: QuizQuestionViewProps) {
   const progress = question.total > 0 ? (question.position / question.total) * 100 : 0;
   const isLastQuestion = question.position === question.total;
-  const checkAction = onCheck !== undefined && !checked;
+  const checkAction = onCheck !== undefined && !checked && !(isLastQuestion && checkDisabled);
   const submitLabel = checkAction
     ? checking
       ? (labels.checking ?? labels.submitting)

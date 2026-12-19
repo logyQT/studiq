@@ -28,6 +28,18 @@ export interface QuestionKeyResource {
   organization_id: string | null;
 }
 
+/** Options in display order; a fixture without `order_index` keeps its array position. */
+function optionsInOrder<T extends { order_index?: number }>(options: readonly T[]): T[] {
+  return options
+    .map((option, index) => ({ option, index }))
+    .toSorted((a, b) => {
+      const left = typeof a.option.order_index === 'number' ? a.option.order_index : a.index;
+      const right = typeof b.option.order_index === 'number' ? b.option.order_index : b.index;
+      return left - right;
+    })
+    .map(({ option }) => option);
+}
+
 /** How many question ids one key read asks for: keeps every request URL far below limits. */
 const KEY_BATCH_SIZE = 200;
 
@@ -69,7 +81,7 @@ export async function readQuestionKeys(ids: readonly string[]): Promise<Map<stri
       supabase.from('questions').select('id, explanation, model_answer').in('id', batch),
       supabase
         .from('question_options')
-        .select('id, content, question_id, is_correct')
+        .select('id, content, spelling_answer, question_id, is_correct, order_index')
         .in('question_id', batch),
     ]);
 
@@ -84,18 +96,38 @@ export async function readQuestionKeys(ids: readonly string[]): Promise<Map<stri
         acceptedAnswers: [],
       });
     }
-    for (const option of dbRows(options.data)) {
+    const orderedOptions = optionsInOrder(dbRows(options.data));
+    for (const option of orderedOptions) {
       if (!option.is_correct || !option.question_id) continue;
       const key = keys.get(option.question_id);
       if (!key) continue;
       key.correctOptionIds.push(option.id);
-      if (typeof option.content !== 'string') continue;
-      if (option.content.length === 0) continue;
-      key.acceptedAnswers?.push(option.content);
+      const content =
+        typeof option.spelling_answer === 'string' && option.spelling_answer.length > 0
+          ? option.spelling_answer
+          : option.content;
+      if (typeof content !== 'string') continue;
+      if (content.length === 0) continue;
+      key.acceptedAnswers?.push(content);
     }
   }
 
   return keys;
+}
+
+/** The option content of a spelling copy comes from the key, not the redacted reader column. */
+export function withSpellingOptionContents<T extends { content: string; order_index: number }>(
+  type: string | null | undefined,
+  options: readonly T[],
+  key: QuestionKey | undefined,
+): T[] {
+  if (type !== 'spelling') return [...options];
+  const accepted = acceptedAnswersOf(key);
+  if (accepted.length === 0) return [...options];
+  return optionsInOrder(options).map((option, index) => ({
+    ...option,
+    content: accepted[index] ?? option.content,
+  }));
 }
 
 /**
@@ -116,24 +148,37 @@ export function carriesAnswerKey(key: QuestionKey | undefined): boolean {
  * keeps none of the three fields (absent, not null).
  */
 export function withAnswerKey<
-  O extends { id: string },
-  T extends { id: string; question_answers?: readonly O[] },
+  O extends { id: string; content?: string; order_index?: number },
+  T extends { id: string; type?: string | null },
 >(
-  question: T,
+  question: T & { question_answers?: readonly O[] },
   key: QuestionKey | undefined,
-): T & {
+): Omit<T, 'question_answers'> & {
   explanation: string | null;
   model_answer: string | null;
   question_answers: Array<O & { is_correct: boolean }>;
 } {
   const correct = new Set(key?.correctOptionIds ?? []);
+  const options = question.question_answers ?? [];
+  const accepted = question.type === 'spelling' ? acceptedAnswersOf(key) : [];
+  const acceptedContentById = new Map<string, string>();
+  if (accepted.length > 0) {
+    optionsInOrder(options).forEach((option, index) => {
+      const content = accepted[index];
+      if (content !== undefined) acceptedContentById.set(option.id, content);
+    });
+  }
   return {
     ...question,
     explanation: key?.explanation ?? null,
     model_answer: key?.modelAnswer ?? null,
-    question_answers: (question.question_answers ?? []).map((option) => ({
-      ...option,
-      is_correct: correct.has(option.id),
-    })),
+    question_answers: options.map((option) => {
+      const content = acceptedContentById.get(option.id);
+      return {
+        ...option,
+        ...(content !== undefined ? { content } : {}),
+        is_correct: correct.has(option.id),
+      };
+    }),
   };
 }

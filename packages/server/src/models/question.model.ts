@@ -1,6 +1,7 @@
 import {
   EXPLANATION_MAX_LENGTH,
   MODEL_ANSWER_MAX_LENGTH,
+  questionAnswerIssues,
   questionTextIssues,
 } from '@studiq/server/lib/question-explanation';
 import { groupsParamSchema } from '@studiq/server/lib/query-list';
@@ -87,19 +88,8 @@ export const CreateQuestionSchema = registry.register(
       })) {
         ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path });
       }
-      if (data.type !== 'open' && data.answers.length === 0) {
-        ctx.addIssue({
-          code: 'custom',
-          message: ValidationErrorCode.INVALID_INPUT,
-          path: ['answers'],
-        });
-      }
-      if (data.type === 'spelling' && data.answers.some((answer) => !answer.isCorrect)) {
-        ctx.addIssue({
-          code: 'custom',
-          message: ValidationErrorCode.INVALID_INPUT,
-          path: ['answers'],
-        });
+      for (const issue of questionAnswerIssues(data.type, data.answers)) {
+        ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path });
       }
     }),
 );
@@ -211,6 +201,7 @@ export interface StudyReveal {
   explanation: string | null;
   modelAnswer: string | null;
   correctOptionIds: string[];
+  acceptedAnswers: string[];
 }
 
 /** Answer of `GET /api/v1/questions` when `page` is given. */

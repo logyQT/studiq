@@ -151,6 +151,40 @@ describe('readQuestionKeys', () => {
     expect(keys.get('q-spell')?.acceptedAnswers).toEqual(['dom', 'house']);
   });
 
+  it('reads the protected spelling_answer column and ignores the empty content', async () => {
+    const idsSeen: string[][] = [];
+    client.from.mockReturnValueOnce(
+      table([{ id: 'q-spell', explanation: null, model_answer: null }], idsSeen),
+    );
+    client.from.mockReturnValueOnce(
+      table(
+        [
+          {
+            id: 'o-2',
+            content: '',
+            spelling_answer: 'home',
+            question_id: 'q-spell',
+            is_correct: true,
+            order_index: 1,
+          },
+          {
+            id: 'o-1',
+            content: '',
+            spelling_answer: 'house',
+            question_id: 'q-spell',
+            is_correct: true,
+            order_index: 0,
+          },
+        ],
+        idsSeen,
+      ),
+    );
+
+    const keys = await readQuestionKeys(['q-spell']);
+
+    expect(keys.get('q-spell')?.acceptedAnswers).toEqual(['house', 'home']);
+  });
+
   it('asks for nothing when there are no ids', async () => {
     const keys = await readQuestionKeys([]);
 
@@ -230,5 +264,29 @@ describe('withAnswerKey', () => {
         { id: 'o-2', content: 'B', is_correct: true },
       ],
     });
+  });
+
+  it('restores accepted spellings into the option content of a spelling question', () => {
+    const keyed = withAnswerKey(
+      {
+        id: 'q-spell',
+        type: 'spelling',
+        question_answers: [
+          { id: 'o-2', content: '', order_index: 1 },
+          { id: 'o-1', content: '', order_index: 0 },
+        ],
+      },
+      {
+        explanation: null,
+        modelAnswer: null,
+        correctOptionIds: ['o-1', 'o-2'],
+        acceptedAnswers: ['house', 'home'],
+      },
+    );
+
+    expect(keyed.question_answers).toEqual([
+      { id: 'o-2', content: 'home', order_index: 1, is_correct: true },
+      { id: 'o-1', content: 'house', order_index: 0, is_correct: true },
+    ]);
   });
 });

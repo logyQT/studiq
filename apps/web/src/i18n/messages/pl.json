@@ -3120,6 +3120,7 @@
     "model_answer": "Przykładowa odpowiedź",
     "no_explanation": "To pytanie nie ma jeszcze wyjaśnienia.",
     "correct_answer": "Poprawna odpowiedź",
+    "accepted_spellings": "Akceptowane pisownie",
     "reveal_failed": "Nie udało się wczytać odpowiedzi. Spróbuj ponownie.",
     "reveal_unavailable": "To pytanie nie jest dostępne do nauki."
   },
@@ -3191,6 +3192,7 @@
     "spelling_explanation_hint": "Opcjonalna informacja zwrotna wyświetlana po sprawdzeniu odpowiedzi.",
     "explanation": "Wyjaśnienie",
     "explanation_placeholder": "Wyjaśnij tok rozumowania: dlaczego ta odpowiedź jest poprawna i jaki dystraktor studenci mylą najczęściej...",
+    "spelling_explanation_placeholder": "Opcjonalna informacja zwrotna wyświetlana po sprawdzeniu odpowiedzi, np. co warto zapamiętać o tej pisowni...",
     "explanation_hint": "Wyjaśnienie zobaczą studenci po zamknięciu kartkówki. Opisz rozumowanie własnymi słowami — nie wskazuj odpowiedzi literą, numerem ani cytatem.",
     "char_count": "{count} / {max} znaków (minimum {min})",
     "model_answer": "Odpowiedź wzorcowa",

@@ -1243,8 +1243,7 @@ export class TeacherAssignmentService {
     }
 
     if (data.types && data.types.length > 0) {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- generated Database types predate the spelling enum value
-      query = query.in('type', data.types as Database['public']['Enums']['question_type'][]);
+      query = query.in('type', data.types);
     }
 
     // Randomize is composition: only open items can be newly bound (#1171).

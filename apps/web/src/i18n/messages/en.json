@@ -3120,6 +3120,7 @@
     "model_answer": "Model answer",
     "no_explanation": "This question has no explanation yet.",
     "correct_answer": "Correct answer",
+    "accepted_spellings": "Accepted spellings",
     "reveal_failed": "Could not load the answer. Try again.",
     "reveal_unavailable": "This question is not available to study."
   },
@@ -3191,6 +3192,7 @@
     "spelling_explanation_hint": "Optional feedback shown after the answer is checked.",
     "explanation": "Explanation",
     "explanation_placeholder": "Explain the reasoning: why this answer is right, and which distractor students confuse it with...",
+    "spelling_explanation_placeholder": "Optional feedback shown after the answer is checked, for example what to remember about this spelling...",
     "explanation_hint": "Students read this after the assessment closes. Explain the reasoning in your own words — do not point at an answer by letter, number or quote.",
     "char_count": "{count} / {max} characters (minimum {min})",
     "model_answer": "Model answer",

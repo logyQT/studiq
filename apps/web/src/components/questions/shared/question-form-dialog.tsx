@@ -161,8 +161,9 @@ export function QuestionFormDialog({
       setAnswers(normalizeTrueFalseAnswers(tfDraftRef.current ?? [], tfLabelsRef.current));
     }
     if (nextType === 'spelling' && type !== 'spelling') {
-      // Every spelling row is an accepted answer; there is no single "correct" option.
-      setAnswers((prev) => prev.map((answer) => ({ ...answer, isCorrect: true })));
+      // Every spelling row is an accepted answer; there is no single "correct" option and the
+      // previous type's option wording is not a spelling.
+      setAnswers([{ content: '', isCorrect: true }]);
     }
     if (nextType === 'mcq' && type === 'spelling') {
       setAnswers((prev) => prev.map((answer, index) => ({ ...answer, isCorrect: index === 0 })));
@@ -326,7 +327,11 @@ export function QuestionFormDialog({
               <Textarea
                 value={explanation}
                 onChange={(e) => setExplanation(e.target.value)}
-                placeholder={t('explanation_placeholder')}
+                placeholder={
+                  type === 'spelling'
+                    ? t('spelling_explanation_placeholder')
+                    : t('explanation_placeholder')
+                }
                 rows={3}
                 aria-invalid={!!errors.explanation}
               />

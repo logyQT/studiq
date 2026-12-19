@@ -163,8 +163,7 @@ export class QuestionTransferService {
     const { error: questionError } = await supabase.from('questions').insert(
       prepared.map(({ id, question }) => ({
         id,
-        // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion -- generated Database types predate the spelling enum value
-        type: question.type as Database['public']['Enums']['question_type'],
+        type: question.type,
         content: question.content,
         explanation: question.explanation ?? null,
         model_answer: question.modelAnswer ?? null,
@@ -179,9 +178,10 @@ export class QuestionTransferService {
     const options = prepared.flatMap(({ id, question }) =>
       question.answers.map((a, order) => ({
         question_id: id,
-        content: a.content,
-        is_correct: a.isCorrect,
+        content: question.type === 'spelling' ? '' : a.content,
+        is_correct: question.type === 'spelling' ? true : a.isCorrect,
         order_index: order,
+        ...(question.type === 'spelling' ? { spelling_answer: a.content } : {}),
       })),
     );
     const links = prepared.flatMap(({ id, question }) =>

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { mockSupabaseClient } from '#test/helpers/supabase-mock';
 import { firstCall } from '#test/mocks/recorded';
 import { readQuestionKeys } from '@studiq/server/lib/question-keys';
+import { recordExposure } from '@studiq/server/lib/exposure-ledger';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@studiq/server/types/database';
 import type { QuestionSnapshot } from '@studiq/server/lib/assignment-snapshot';
@@ -688,6 +689,7 @@ describe('QuizAttemptService', () => {
         qb({
           id: 'a-1',
           assignment_id: 'assignment-1',
+          is_assignment_attempt: true,
           config: { feedbackMode: 'immediate' },
           completed_at: null,
         }),
@@ -714,6 +716,96 @@ describe('QuizAttemptService', () => {
       );
 
       expect(result).toEqual({ success: false, error: 'BAD_REQUEST' });
+    });
+
+    it('never releases a key for an orphaned assignment attempt (marker without assignment_id)', async () => {
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          assignment_id: null,
+          is_assignment_attempt: true,
+          config: { feedbackMode: 'immediate' },
+          completed_at: null,
+        }),
+      );
+      mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-spell', type: 'spelling' }));
+
+      const result = await service.checkAnswer(
+        {
+          attemptId: 'a-1',
+          answer: { questionId: 'q-spell', textAnswer: 'dom' },
+        },
+        ctx,
+      );
+
+      expect(result).toEqual({ success: false, error: 'BAD_REQUEST' });
+      expect(vi.mocked(readQuestionKeys)).not.toHaveBeenCalled();
+    });
+
+    it('records an exposure for a key-carrying check with the student and checked question', async () => {
+      questionAcceptedAnswers.set('q-spell', ['dom']);
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          assignment_id: null,
+          is_assignment_attempt: false,
+          config: { feedbackMode: 'immediate' },
+          completed_at: null,
+        }),
+      );
+      mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-spell', type: 'spelling' }));
+
+      const result = await service.checkAnswer(
+        {
+          attemptId: 'a-1',
+          answer: { questionId: 'q-spell', textAnswer: 'dom' },
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(recordExposure).toHaveBeenCalledTimes(1);
+      expect(recordExposure).toHaveBeenCalledWith({
+        studentId: ctx.userId,
+        questionIds: ['q-spell'],
+      });
+    });
+
+    it('records no exposure when the key carries no artefact', async () => {
+      mock.from.mockReturnValueOnce(
+        qb({
+          id: 'a-1',
+          assignment_id: null,
+          is_assignment_attempt: false,
+          config: { feedbackMode: 'immediate' },
+          completed_at: null,
+        }),
+      );
+      mock.from.mockReturnValueOnce(attemptQuestionsQb({ id: 'q-mcq', options: ['ans-1'] }));
+      vi.mocked(readQuestionKeys).mockResolvedValueOnce(
+        new Map([
+          [
+            'q-mcq',
+            {
+              explanation: null,
+              modelAnswer: null,
+              correctOptionIds: [],
+              acceptedAnswers: [],
+            },
+          ],
+        ]),
+      );
+
+      const result = await service.checkAnswer(
+        {
+          attemptId: 'a-1',
+          answer: { questionId: 'q-mcq', selectedAnswerId: 'ans-1' },
+        },
+        ctx,
+      );
+
+      expect(result.success).toBe(true);
+      expect(recordExposure).not.toHaveBeenCalled();
     });
 
     it('accepts a correct spelling with different letter case', async () => {

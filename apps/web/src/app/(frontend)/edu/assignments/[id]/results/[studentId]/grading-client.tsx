@@ -21,6 +21,7 @@ import {
   parseGradePoints,
   resolveGradeDraft,
 } from '@/lib/grading';
+import { questionTypeMessageKey } from '@/lib/stats';
 import { assignmentKeys } from '@/lib/query-keys';
 
 interface StudentAnswers {
@@ -78,6 +79,7 @@ function GradingSheet() {
   // The folder segment is `[studentId]`; the value it carries is the attempt id (#1062).
   const { id, studentId } = useParams<{ id: string; studentId: string }>();
   const t = useTranslations('EduGradingPage');
+  const tc = useTranslations('Common');
   const [grades, setGrades] = useState<Record<string, Partial<GradeDraft>>>({});
 
   const { data: attempt, isLoading } = useApiQuery<StudentAnswers>({
@@ -197,7 +199,7 @@ function GradingSheet() {
                     <p className="font-medium">{aq.question.content}</p>
                     <div className="flex items-center gap-2">
                       <span className="text-xs bg-muted px-1.5 py-0.5 rounded">
-                        {aq.question.type}
+                        {tc(questionTypeMessageKey(aq.question.type))}
                       </span>
                       {isAutoGraded && (
                         <span

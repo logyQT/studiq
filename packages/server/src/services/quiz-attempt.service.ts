@@ -164,13 +164,14 @@ export class QuizAttemptService {
     ServiceResult<{
       id: string;
       assignment_id: string | null;
+      is_assignment_attempt: boolean;
       config: unknown;
       questions: Map<string, AnswerableQuestion>;
     }>
   > {
     const { data: attempt, error } = await supabase
       .from('quiz_attempts')
-      .select('id, assignment_id, config, completed_at, expired_at')
+      .select('id, assignment_id, is_assignment_attempt, config, completed_at, expired_at')
       .eq('id', attemptId)
       .eq('user_id', userId)
       .maybeSingle();
@@ -304,6 +305,7 @@ export class QuizAttemptService {
     return success({
       id: attempt.id,
       assignment_id: attempt.assignment_id,
+      is_assignment_attempt: attempt.is_assignment_attempt,
       config: attempt.config,
       questions,
     });
@@ -624,8 +626,9 @@ export class QuizAttemptService {
     const attempt = loaded.data;
 
     // The key is released one answer at a time only in a practice quiz that opted into immediate
-    // feedback. Assignment attempts never reveal a key while the run is open.
-    if (attempt.assignment_id || !hasImmediateFeedback(attempt.config)) {
+    // feedback. Assignment attempts never reveal a key while the run is open, even when the
+    // assignment row is gone and only the durable `is_assignment_attempt` marker remains.
+    if (attempt.is_assignment_attempt || !hasImmediateFeedback(attempt.config)) {
       return failure('BAD_REQUEST');
     }
 

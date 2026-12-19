@@ -73,6 +73,7 @@ export function QuestionStudySheet({ question, onClose }: QuestionStudySheetProp
 
   const options = question ? orderedOptions(question) : [];
   const correct = new Set(reveal?.correctOptionIds ?? []);
+  const acceptedAnswers = reveal?.acceptedAnswers ?? [];
   const artefact = reveal ? primaryRevealArtefact(reveal) : null;
   // Only a choice item has a key to check; an open item's answer is its model answer.
   const canCheckKey = !!reveal && reveal.type !== 'open';
@@ -128,7 +129,13 @@ export function QuestionStudySheet({ question, onClose }: QuestionStudySheetProp
                     <p className="whitespace-pre-wrap text-sm">{artefact.text}</p>
                   </section>
                 )}
-                {!artefact && correct.size === 0 && (
+                {acceptedAnswers.length > 0 && (
+                  <section className="space-y-1">
+                    <h3 className="text-sm font-semibold">{t('accepted_spellings')}</h3>
+                    <p className="whitespace-pre-wrap text-sm">{acceptedAnswers.join(', ')}</p>
+                  </section>
+                )}
+                {!artefact && correct.size === 0 && acceptedAnswers.length === 0 && (
                   <p className="text-sm text-muted-foreground">{t('no_explanation')}</p>
                 )}
                 {canCheckKey && !keyShown && (

@@ -58,14 +58,21 @@ const loadedAttempt = {
 };
 
 /** State order: attempt, loading, currentQ, answers, submitting, checking, feedback, leftBehind. */
-function renderPage(feedback: Record<string, unknown> = {}): string {
+function renderPage(
+  feedback: Record<string, unknown> = {},
+  overrides: {
+    attempt?: Record<string, unknown>;
+    answers?: Record<string, string>;
+    currentQ?: number;
+  } = {},
+): string {
   mount.cursor = 0;
   mount.effects.length = 0;
   mount.states = [
-    loadedAttempt,
+    overrides.attempt ?? loadedAttempt,
     false,
-    0,
-    { 'q-spell': 'hous' },
+    overrides.currentQ ?? 0,
+    overrides.answers ?? { 'q-spell': 'hous' },
     false,
     false,
     feedback,
@@ -108,5 +115,41 @@ describe('quiz take page with instant feedback', () => {
     expect(markup).toContain('disabled=""');
     expect(markup).toContain('AppQuizTakingPage.submit');
     expect(markup).not.toContain('AppQuizTakingPage.check');
+  });
+
+  it('offers submit instead of a disabled check for a blank last question', () => {
+    const markup = renderPage({}, { answers: {} });
+
+    expect(markup).toContain('AppQuizTakingPage.submit');
+    expect(markup).not.toContain('AppQuizTakingPage.check');
+    expect(markup).not.toMatch(/<button[^>]*disabled=""[^>]*>AppQuizTakingPage\.submit/);
+  });
+
+  it('offers next after feedback on a non-last question', () => {
+    const twoQuestionAttempt = {
+      ...loadedAttempt,
+      total_questions: 2,
+      questions: [
+        { id: 'q-1', content: 'Q1', type: 'mcq', question_answers: [{ id: 'o-1', content: 'A' }] },
+        { id: 'q-spell', content: 'dom', type: 'spelling', question_answers: [] },
+      ],
+    };
+    const markup = renderPage(
+      {
+        'q-1': {
+          questionId: 'q-1',
+          correct: true,
+          correctOptionIds: ['o-1'],
+          acceptedAnswers: [],
+          explanation: 'because',
+          modelAnswer: null,
+        },
+      },
+      { attempt: twoQuestionAttempt, currentQ: 0, answers: { 'q-1': 'o-1' } },
+    );
+
+    expect(markup).toContain('Common.common_next');
+    expect(markup).not.toContain('AppQuizTakingPage.check');
+    expect(markup).toContain('AppQuizTakingPage.feedback_correct');
   });
 });

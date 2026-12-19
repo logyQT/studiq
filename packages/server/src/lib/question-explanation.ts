@@ -78,6 +78,24 @@ export function questionTextIssues(input: QuestionTextInput): ZodIssue[] {
   return [];
 }
 
+/**
+ * The answer-shape rules of one item: a non-open item needs at least one option, and every
+ * accepted spelling of a spelling item is correct. Shared by create, update and import paths.
+ */
+export function questionAnswerIssues(
+  type: string,
+  answers: readonly { isCorrect: boolean }[],
+): ZodIssue[] {
+  const issues: ZodIssue[] = [];
+  if (type !== 'open' && answers.length === 0) {
+    issues.push(issue('answers', ValidationErrorCode.INVALID_INPUT));
+  }
+  if (type === 'spelling' && answers.some((answer) => !answer.isCorrect)) {
+    issues.push(issue('answers', ValidationErrorCode.INVALID_INPUT));
+  }
+  return issues;
+}
+
 // A word that turns the next token into a reference to an option, in both product locales.
 const OPTION_NOUN =
   'opcj\\p{L}*|odpowied\\p{L}*|wariant\\p{L}*|liter\\p{L}*|option\\p{L}*|answer\\p{L}*|choice\\p{L}*|letter\\p{L}*';
