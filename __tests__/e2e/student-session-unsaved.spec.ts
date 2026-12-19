@@ -89,5 +89,7 @@ test('undoing the newest rating keeps the warning while an older failed rating i
   await page.keyboard.press('z');
 
   await expect(page.getByText(second, { exact: true })).toBeVisible();
+  // Sonner removes a dismissed toast asynchronously.
+  await page.waitForTimeout(1000);
   await expect(warning).toBeVisible();
 });
