@@ -33,6 +33,26 @@ export function isChoiceType(type: string): boolean {
   return CHOICE_TYPES.has(type);
 }
 
+function invalidOptionIssue(): ZodIssue {
+  return { code: 'custom', path: ['answers'], message: ValidationErrorCode.INVALID_INPUT };
+}
+
+/**
+ * The option-count rules every question write shares: a choice question has options with a right
+ * one, true / false has exactly the two options with exactly one right, open has no options.
+ */
+export function questionOptionIssues(
+  type: string,
+  answers: readonly { isCorrect: boolean }[],
+): ZodIssue[] {
+  const correct = answers.filter((answer) => answer.isCorrect).length;
+  if (type === 'mcq' && (answers.length < 2 || correct < 1)) return [invalidOptionIssue()];
+  if (type === 'true_false' && (answers.length !== 2 || correct !== 1))
+    return [invalidOptionIssue()];
+  if (type === 'open' && answers.length > 0) return [invalidOptionIssue()];
+  return [];
+}
+
 /** What the rules need to judge one item: its type, its two artefacts and its option texts. */
 export interface QuestionTextInput {
   type: string;
