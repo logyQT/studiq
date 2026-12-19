@@ -1,4 +1,4 @@
-import { expect, test, type APIResponse, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
 import { loadTenant, loginAs, type QaRole } from '#test/qa/fixtures/tenant';
 
@@ -8,11 +8,9 @@ import { loadTenant, loginAs, type QaRole } from '#test/qa/fixtures/tenant';
  * Contract (ADR-0015 §7.1 + §14.1): the area URLs are auth-only. A signed-in
  * teacher opening `/app`, `/app/flashcards`, `/manage` or `/manage/roles` gets
  * that page — no redirect, no 404 — and the caller's own reads decide what is
- * shown. `/setup/org` is the exception the case also asks about: it is
- * manager-only, so an educator is denied there and lands on the neutral
- * `/dashboard`, which resolves `/edu` from the active org's permissions. `/setup`
- * itself is the educator's route and only leaves it because the teacher is
- * already onboarded.
+ * shown. `/setup` is the one first-run route: the already-onboarded teacher gets
+ * its confirmation, and the deleted onboarding subroutes answer `404` instead of
+ * a persona redirect.
  *
  * The legacy account (`teacher1@dev.local`, password `pass`) is replaced by the
  * case's own `content` tenant, seeded with a fresh run suffix before every
@@ -38,7 +36,6 @@ import { loadTenant, loginAs, type QaRole } from '#test/qa/fixtures/tenant';
  */
 
 const CASE = 'AUT-17';
-const APP_URL = process.env.QA_APP_URL ?? 'http://localhost:3010';
 
 /** The dashboard each account type owns, with the breadcrumb marker it renders. */
 const DASHBOARDS: Record<'teacher' | 'manager', { path: string; marker: string }> = {
@@ -49,8 +46,8 @@ const DASHBOARDS: Record<'teacher' | 'manager', { path: string; marker: string }
 /** The area routes of step 1: they load, they do not redirect. */
 const AREA_ROUTES = ['/app', '/app/flashcards', '/manage', '/manage/roles'] as const;
 
-/** The manager-only route of step 1: still a persona exception, still redirected. */
-const MANAGER_ROUTE = '/setup/org';
+/** The deleted manager onboarding route; it must return 404, not a persona redirect. */
+const REMOVED_MANAGER_ROUTE = '/setup/org';
 
 /** Sidebar entries that would prove another role's panel is on screen. */
 const FOREIGN_NAV = {
@@ -105,13 +102,6 @@ async function expectTenantSession(page: Page, role: QaRole): Promise<void> {
   );
 }
 
-/** Path a redirect points at, resolved against the app origin. */
-function redirectPath(response: APIResponse): string {
-  const location = response.headers().location;
-  if (!location) throw new Error(`${CASE} redirect carries no Location header`);
-  return new URL(location, APP_URL).pathname;
-}
-
 /** An area route serves its page to this caller and keeps the URL. */
 async function expectAreaLoads(page: Page, path: string): Promise<void> {
   const response = await page.request.get(path, { maxRedirects: 0 });
@@ -123,27 +113,24 @@ async function expectAreaLoads(page: Page, path: string): Promise<void> {
 }
 
 /**
- * Assert the proxy denies `/setup/org` to the teacher and the neutral landing
- * then resolves `/edu`; nothing of another role's panel may leak into it.
+ * Assert the removed manager onboarding route is gone for the teacher while the
+ * teacher's own dashboard stays clean of another role's panel.
  */
-async function expectLandingResolves(page: Page, role: keyof typeof DASHBOARDS): Promise<void> {
-  const destination = DASHBOARDS[role];
+async function expectRemovedRouteGone(page: Page, role: keyof typeof DASHBOARDS): Promise<void> {
+  const response = await page.request.get(REMOVED_MANAGER_ROUTE, { maxRedirects: 0 });
+  expect(response.status(), `GET ${REMOVED_MANAGER_ROUTE} must answer 404`).toBe(404);
 
-  const response = await page.request.get(MANAGER_ROUTE, { maxRedirects: 0 });
-  expect(response.status(), `GET ${MANAGER_ROUTE} must redirect, not render`).toBe(307);
-  expect(redirectPath(response), `Location of GET ${MANAGER_ROUTE}`).toBe('/dashboard');
+  const document = await page.goto(REMOVED_MANAGER_ROUTE);
+  expect(document?.status(), `${REMOVED_MANAGER_ROUTE} document status`).toBe(404);
 
-  await page.goto(MANAGER_ROUTE);
-  await expect(page, `GET ${MANAGER_ROUTE} lands on ${destination.path}`).toHaveURL(
-    new RegExp(`${destination.path}$`),
-    { timeout: 20_000 },
-  );
+  await page.goto(DASHBOARDS[role].path);
+  await expect(page).toHaveURL(new RegExp(`${DASHBOARDS[role].path}$`));
   await expect(
-    page.locator('[data-slot="breadcrumb-page"]', { hasText: destination.marker }),
-    `the ${role} dashboard is the one displayed after ${MANAGER_ROUTE}`,
+    page.locator('[data-slot="breadcrumb-page"]', { hasText: DASHBOARDS[role].marker }),
+    `the ${role} dashboard is still displayed`,
   ).toBeVisible();
 
-  // No other role's navigation may leak into the panel the teacher landed on.
+  // No other role's navigation may leak into the panel.
   for (const href of FOREIGN_NAV[role]) {
     await expect(page.locator(`a[href="${href}"]`), `a ${role} must not see ${href}`).toHaveCount(
       0,
@@ -153,7 +140,7 @@ async function expectLandingResolves(page: Page, role: keyof typeof DASHBOARDS):
 }
 
 test.describe('AUT-17 — a teacher on the routes of other roles', () => {
-  test('every area route loads for the teacher and /setup/org sends them to /edu', async ({
+  test('every area route loads for the teacher and the removed setup subroute answers 404', async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -173,9 +160,9 @@ test.describe('AUT-17 — a teacher on the routes of other roles', () => {
       await expectAreaLoads(page, path);
     }
 
-    // The manager-only onboarding route is the persona exception, and a denial
-    // lands on the neutral dashboard, which resolves the teacher's own area.
-    await expectLandingResolves(page, 'teacher');
+    // The deleted subroute is gone; the teacher's own area still resolves from
+    // the active org's permissions.
+    await expectRemovedRouteGone(page, 'teacher');
 
     // ...and the teacher can still open its own dashboard afterwards.
     await page.goto('/edu');
@@ -195,8 +182,7 @@ test.describe('AUT-17 — a teacher on the routes of other roles', () => {
     await signIn(page, 'teacher');
     await expectTenantSession(page, 'teacher');
 
-    // `/setup/org` is manager-only (asserted above), but `/setup` itself is
-    // auth-only since slice 4, so the proxy answers 200 instead of a redirect.
+    // `/setup` is auth-only, so the proxy answers 200 instead of a redirect.
     const setup = await page.request.get('/setup', { maxRedirects: 0 });
     expect(setup.status(), 'GET /setup is allowed for an educator').toBe(200);
 
@@ -235,7 +221,7 @@ test.describe('AUT-17 — adjacent regression paths', () => {
   test('an anonymous visitor is sent to /login, not to a dashboard', async ({ page }) => {
     test.setTimeout(120_000);
 
-    for (const path of [...AREA_ROUTES, MANAGER_ROUTE] as const) {
+    for (const path of [...AREA_ROUTES, '/setup'] as const) {
       const response = await page.request.get(path, { maxRedirects: 0 });
       expect(response.status(), `GET ${path} without a session`).toBe(307);
       expect(response.headers().location, `Location of anonymous GET ${path}`).toBe(

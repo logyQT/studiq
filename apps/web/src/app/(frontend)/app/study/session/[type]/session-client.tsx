@@ -25,6 +25,7 @@ import { KeyboardShortcutsPanel } from '@/components/shared/keyboard-shortcuts-p
 import { MarkdownRenderer } from '@/components/shared/markdown-renderer';
 import { withMissedCard } from '@/lib/missed-cards';
 import { serialRunner } from '@/lib/review-flush';
+import { clearRatingsUnsaved, warnRatingsUnsaved } from '@/lib/practice-save-warning';
 import { useApiQuery } from '@/hooks/use-api';
 import { canUndoRating, type PendingRating, splitPending, withoutRated } from '@/lib/review-undo';
 import { exitOutcome, finaliseSession } from '@/lib/session-finalise';
@@ -260,8 +261,6 @@ export default function SessionClient(props: SessionClientProps) {
   const pendingUpdatesRef = useRef<PendingRating[]>([]);
   const lastSeqRef = useRef(0);
   const highestSentRef = useRef(0);
-  /** One toast per failure streak: the flush retries every 30 s and on each answer. */
-  const saveFailedRef = useRef(false);
   const [undoStep, setUndoStep] = useState<UndoStep | null>(null);
   const hasFinalisedRef = useRef(false);
   /**
@@ -407,7 +406,11 @@ export default function SessionClient(props: SessionClientProps) {
   /** Sends all but the newest `keep` ratings; `false` when they are still unsent. */
   const sendPending = useCallback(
     async (keep: number) => {
-      const { send, held } = splitPending(pendingUpdatesRef.current, keep);
+      // A finished session offers no undo, so a retry holds no rating back.
+      const { send, held } = splitPending(
+        pendingUpdatesRef.current,
+        hasFinalisedRef.current ? 0 : keep,
+      );
       if (send.length === 0) return true;
       pendingUpdatesRef.current = held;
       try {
@@ -419,7 +422,7 @@ export default function SessionClient(props: SessionClientProps) {
         if (transitions.length > 0) {
           setLeechQueue((prev) => [...prev, ...transitions]);
         }
-        saveFailedRef.current = false;
+        clearRatingsUnsaved();
         return true;
       } catch (err) {
         // A non-2xx is the common failure here; log the status `fetch` used to expose.
@@ -428,13 +431,9 @@ export default function SessionClient(props: SessionClientProps) {
           err instanceof ApiError ? err.status : err,
         );
         pendingUpdatesRef.current.unshift(...send);
-        // A failed flush leaves the rating only in memory: say so once, or the
+        // A failed flush leaves the rating only in memory: say so, or the
         // student finishes a session that the server never stored.
-        if (!saveFailedRef.current) {
-          saveFailedRef.current = true;
-          // The cram hand-off reports the same failure; one id keeps one toast.
-          toast.error(t('missed_save_failed'), { id: 'practice-save-failed' });
-        }
+        warnRatingsUnsaved(t('missed_save_failed'));
         return false;
       }
     },
@@ -459,7 +458,9 @@ export default function SessionClient(props: SessionClientProps) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(batchBody(batch)),
         keepalive: true,
-      }).catch(() => {});
+      })
+        .then((response) => (response.ok ? clearRatingsUnsaved() : undefined))
+        .catch(() => {});
     };
     window.addEventListener('pagehide', flushOnLeave);
     return () => {
@@ -537,10 +538,7 @@ export default function SessionClient(props: SessionClientProps) {
             void queryClient.invalidateQueries({ queryKey });
           }
         },
-        // Same toast id as the flush's own report: one failure, one message.
-        notifySaveFailed: () => {
-          toast.error(t('missed_save_failed'), { id: 'practice-save-failed' });
-        },
+        notifySaveFailed: () => warnRatingsUnsaved(t('missed_save_failed')),
       },
       {
         sessionId: sessionIdRef.current,
@@ -667,6 +665,9 @@ export default function SessionClient(props: SessionClientProps) {
       dropUndo();
       if (!canUndoRating(pendingUpdatesRef.current, seq, highestSentRef.current)) return false;
       pendingUpdatesRef.current.pop();
+      // A failed rating stays in the buffer because it can no longer be undone; an empty buffer
+      // therefore means no rating is waiting for a save.
+      if (pendingUpdatesRef.current.length === 0) clearRatingsUnsaved();
       preReviewRef.current.delete(card.id);
       setMissedCards(undoStep.missedCards);
       setCurrentIndex(visibleCards.findIndex((c) => c.id === card.id));
@@ -809,7 +810,7 @@ export default function SessionClient(props: SessionClientProps) {
   const handleCramMissed = useCallback(async () => {
     // Ratings still unsent belong to the review. A cram request would write none of them.
     if (!(await sendBatchUpdate())) {
-      toast.error(t('missed_save_failed'), { id: 'practice-save-failed' });
+      warnRatingsUnsaved(t('missed_save_failed'));
       return;
     }
     setCards(missedToCram);

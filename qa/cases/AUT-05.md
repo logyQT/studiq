@@ -44,9 +44,9 @@ exactly what a case tenant provides, so it uses the default `content` profile:
 
 ## Observed during the suite walk (qa-env-5, shared app 3010 / DB 54421)
 
-- `/register` is public; the form has „Imię i Nazwisko”, „Adres e-mail”, the
-  required „Jestem” combobox („Uczniem” / „Nauczycielem” / „Menedżerem”) and
-  „Hasło”. Without an account type the form does not submit.
+- `/register` is public; the form has „Imię i Nazwisko”, „Adres e-mail” and
+  „Hasło” only. Sign-up asks for no persona (ADR-0016 §4.5), so there is no
+  account-type control.
 - Submitting the existing tenant student's address (with a different password)
   returns HTTP **202** and `{"success":true,"data":{"message":"SUCCESS_ACTIVATION_LINK_SENT"}}`.
   The card flips to „Konto zostało utworzone” / „Prawie gotowe! Brakuje jeszcze

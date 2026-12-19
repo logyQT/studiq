@@ -12,8 +12,8 @@ import { loadTenant, loginAs, tenantUser, test, type QaTenant } from '#test/qa/f
  * (`bun scripts/qa-tenant.ts ONB-10 --profile org-limit --fresh`): a Launch org
  * with four members — admin, two teachers and one member — plus two invitee
  * accounts that are **not** org members. The manager sends both invitations in
- * `/manage/invites`; each invitee accepts the code through `/app/join`, the
- * signed-in "join" surface the org switcher offers.
+ * `/manage/invites`; each invitee accepts the code through the `/setup` join
+ * step (`/setup?intent=join&token=…`, the same shell the switcher opens).
  *
  * Expected (case text): the first acceptance fills the last free seat (5 of 5),
  * the second one is refused with `USAGE_LIMIT_EXCEEDED` (HTTP 429) and a
@@ -61,16 +61,15 @@ function inviteCodeFor(rows: string[], email: string): string {
   return code;
 }
 
-/** Accept an invitation through `/app/join` and return the accept response. */
+/** Accept an invitation through the `/setup` join step and return the finalize response. */
 async function acceptInvite(page: Page, token: string) {
-  await page.goto('/app/join');
-  await page.locator('#token').fill(token);
+  await page.goto(`/setup?intent=join&token=${encodeURIComponent(token)}`);
+  await expect(page.locator('#setup-invite-code')).toHaveValue(token);
   const response = page.waitForResponse(
     (res) =>
-      res.url().includes('/api/v1/organization/invites/accept') &&
-      res.request().method() === 'POST',
+      new URL(res.url()).pathname === '/api/v1/setup/finalize' && res.request().method() === 'POST',
   );
-  await page.getByRole('button', { name: 'Join' }).click();
+  await page.getByRole('button', { name: 'Join', exact: true }).click();
   return response;
 }
 
@@ -165,12 +164,15 @@ test.describe('ONB-10 — organization member limit at invitation acceptance', (
 
     const accept1 = await acceptInvite(page, token1);
     expect(accept1.status(), 'the first acceptance must succeed').toBe(200);
-    const accept1Body = await json<ApiEnvelope<{ id: string }>>(accept1);
+    const accept1Body =
+      await json<ApiEnvelope<{ organizationId: string | null; destination: string }>>(accept1);
     expect(accept1Body.success, JSON.stringify(accept1Body)).toBe(true);
-    expect(accept1Body.data.id).toBe(org.id);
+    expect(accept1Body.data.organizationId).toBe(org.id);
+    expect(accept1Body.data.destination).toBe('/app');
 
-    // The UI consumed the code and the invitee now belongs to the org.
-    await expect(page.locator('#token')).toHaveValue('');
+    // The handoff is cleared and the invitee now belongs to the org.
+    await expect(page).toHaveURL(/\/setup$/);
+    await expect(page.getByRole('heading', { level: 1 })).toContainText("Done. You're set.");
     const orgs1 = await getJson<{ orgs: Array<{ id: string; orgRoleName: string }> }>(
       page,
       '/api/v1/me/orgs',
@@ -193,12 +195,11 @@ test.describe('ONB-10 — organization member limit at invitation acceptance', (
     expect(accept2Body.success).toBe(false);
     expect(accept2Body.error).toBe('USAGE_LIMIT_EXCEEDED');
 
-    // The refusal is explained next to the field and the code is not consumed.
-    const limitMessage = page.locator('#token-error');
+    // The refusal is explained in the form's alert and the code is not consumed.
+    const limitMessage = page.getByRole('alert').filter({ hasText: /member limit/i });
     await expect(limitMessage).toBeVisible();
-    await expect(limitMessage).toHaveText(/member limit/i);
-    await expect(page.locator('#token')).toHaveValue(token2);
-    await expect(page.locator('#token')).toHaveAttribute('aria-invalid', 'true');
+    await expect(limitMessage).toContainText(/member limit/i);
+    await expect(page.locator('#setup-invite-code')).toHaveValue(token2);
 
     const orgs2After = await getJson<{ orgs: Array<unknown> }>(page, '/api/v1/me/orgs');
     expect(

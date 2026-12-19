@@ -8,8 +8,6 @@ import { warn } from '@studiq/server/lib/log';
 import { ownScopedQuery } from '@studiq/server/lib/query-list';
 import { hiddenResultAssignmentIds } from '@studiq/server/lib/assignment-visibility';
 import { gradableQuestionCounts } from '@studiq/server/lib/gradable-questions';
-import { idChunks } from '@studiq/server/lib/id-chunks';
-import { learnerIds } from '@studiq/server/lib/learner-roster';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
@@ -24,6 +22,7 @@ import {
   type TeacherGroupPerformance,
   TeacherGroupPerformanceSchema,
   type TeacherQuizStatsItem,
+  TeacherQuizStatsSchema,
   type TeacherStatsQuery,
   type TeacherStatsResponse,
 } from '@studiq/server/models/stats.model';
@@ -50,42 +49,15 @@ function attemptTotal(a: { total_questions: number; total_points?: number | null
   return Math.max(a.total_points ?? a.total_questions, 1);
 }
 
-/**
- * Attempt score as a percentage of its own scale, clamped to 0–100.
- *
- * Teacher aggregates mix assignment attempts (`score` = awarded points, max =
- * `total_points`) with practice attempts (`score` = correct answers, max =
- * `total_questions`), so raw scores are not comparable — each attempt has to be
- * normalised before averaging. The clamp guards the case where `score` exceeds
- * the `total_points` snapshot taken when the attempt started.
- */
-function attemptScorePercent(a: {
-  score: number | null;
-  total_questions: number;
-  total_points?: number | null;
-}): number {
-  const pct = ((a.score ?? 0) / attemptTotal(a)) * 100;
-  return Math.min(100, Math.max(0, pct));
-}
-
 const EMPTY_GROUP_PERFORMANCE: TeacherGroupPerformance = {
   groups: [],
   totals: { students: 0, completedAttempts: 0, awaitingGrade: 0 },
 };
 
-/** PostgREST answers at most `api.max_rows` (1000) rows, so the read is paged. */
-const ATTEMPT_PAGE = 1000;
-
 /** Reads a to-one embed (a to-many shape is tolerated) as an untyped record. */
 function toOne(value: unknown): Record<string, unknown> | null {
   const first: unknown = Array.isArray(value) ? value[0] : value;
   return isRecord(first) ? first : null;
-}
-
-/** `config` is a `json` column: the stored quiz title, when it has one. */
-function configTitle(config: unknown): string | null {
-  if (!isRecord(config)) return null;
-  return typeof config.title === 'string' && config.title !== '' ? config.title : null;
 }
 
 /**
@@ -409,171 +381,31 @@ export class StatsService {
   /**
    * Aggregated quiz performance for the caller's active organization.
    *
-   * The attempt rows are tenant-stamped (`quiz_attempts.organization_id`, set by the trigger
-   * from the assignment since 20261028100000), and the SELECT policy "Own or staff quiz
-   * attempts" enforces the floor: the caller's own rows, or same-org rows when the caller
-   * covers `stats.read`/`assignment.read`/`assignment.update` at group-or-wider scope or
-   * authored the run (D-5e3). The org's student members (`member` role) are resolved here so
-   * the aggregate is the class population; a caller whose own-scope `stats.read` does not
-   * cover `group` (the system Member) reads no other learner's attempt and gets an empty
-   * list rather than every attempt in the deployment.
+   * The aggregate is computed in SQL by `get_teacher_quiz_stats` (#1787): the
+   * RPC takes only the organization id and derives the actor from `auth.uid()`.
+   * Its own guards return `[]` for a foreign organization or an own-scope
+   * `stats.read` member, so a missing active organization, unverified membership
+   * or rejected payload is an empty list.
    *
-   * All attempts are aggregated, not just completed ones — `quiz_attempts` rows
-   * are created when a quiz is started (`completed_at` stays null until submit),
-   * so the row set is the "started" population and the completed/incomplete
-   * split is what makes the completion rate meaningful:
-   *
-   * - `totalAttempts` — attempts started (quizzes the students opened)
-   * - `avgScore` — mean of the per-attempt scores normalised to their own max
-   *   (`total_points` for assignment attempts, `total_questions` for practice),
-   *   over completed attempts only, so an abandoned attempt cannot drag it down
-   * - `avgCompletionRate` — `round(completed / started * 100)`, integer 0–100
+   * Contract of the returned items (see the migration):
+   * - `totalAttempts` counts every started attempt of the organization's `member`
+   *   learners, including attempts left with a NULL organization stamp;
+   * - `avgScore` is the unrounded mean of per-attempt percentages over completed
+   *   attempts only, normalised to `total_points` or `total_questions`, 0 with none;
+   * - `avgCompletionRate` is `round(completed / started * 100)`, integer 0–100.
    */
   async getTeacherQuizStats(ctx: RequestContext): Promise<ServiceResult<TeacherQuizStatsItem[]>> {
-    const supabase = await this.clientFactory();
-
     if (!ctx.activeOrgId || !ctx.orgRoleId) return success([]);
 
-    const members = await learnerIds(supabase, ctx.activeOrgId);
-    if (isFailure(members)) return members;
+    const supabase = await this.clientFactory();
+    const { data, error } = await supabase.rpc('get_teacher_quiz_stats', {
+      p_organization_id: ctx.activeOrgId,
+    });
 
-    const studentIds = members.data;
-    if (studentIds.length === 0) return success([]);
-
-    // Every learner of a large organization does not fit in one request URL
-    // (#1780), so the ids are read in bounded chunks. One chunk can still hold
-    // more attempts than PostgREST answers at once, so each chunk is paged; the
-    // order over the primary key keeps the pages stable.
-    const attempts: Array<{
-      id: string;
-      score: number;
-      total_questions: number;
-      total_points: number | null;
-      started_at: string | null;
-      completed_at: string | null;
-      config: unknown;
-      assignment_id: string | null;
-    }> = [];
-
-    for (const chunk of idChunks(studentIds)) {
-      for (let from = 0; ; from += ATTEMPT_PAGE) {
-        const { data, error } = await supabase
-          .from('quiz_attempts')
-          .select(
-            'id, score, total_questions, total_points, started_at, completed_at, config, assignment_id',
-          )
-          .in('user_id', chunk)
-          .order('id', { ascending: true })
-          .range(from, from + ATTEMPT_PAGE - 1);
-
-        if (error) return toDbFailure(error);
-
-        const page = dbRows(data);
-        attempts.push(...page);
-        if (page.length < ATTEMPT_PAGE) break;
-      }
-    }
-
-    // Assignment attempts never store `config.title` (`startAttempt` writes
-    // only user/assignment/score columns), so a config-less row with an
-    // `assignment_id` would otherwise render as „Quiz bez tytułu”. Their display
-    // name comes from the assignment and, when it was built from a saved quiz,
-    // from the quiz itself. Both lookups are scoped to the active org: a student
-    // can belong to several orgs, and an attempt on another org's assignment must
-    // not surface that org's names here (#207).
-    const assignmentNames = new Map<string, string>();
-    const assignmentIds = [
-      ...new Set(
-        attempts
-          .map((row) => row.assignment_id)
-          .filter((id): id is string => typeof id === 'string'),
-      ),
-    ];
-
-    if (assignmentIds.length > 0) {
-      const assignments: Array<{ id: string; title: string; quiz_id: string | null }> = [];
-      for (const chunk of idChunks(assignmentIds)) {
-        const { data, error: assignmentsError } = await supabase
-          .from('teacher_assignments')
-          .select('id, title, quiz_id')
-          .in('id', chunk)
-          .eq('organization_id', ctx.activeOrgId);
-
-        if (assignmentsError) return toDbFailure(assignmentsError);
-        assignments.push(...dbRows(data));
-      }
-
-      const quizIds = [
-        ...new Set(
-          assignments
-            .map((assignment) => assignment.quiz_id)
-            .filter((id): id is string => typeof id === 'string'),
-        ),
-      ];
-
-      const quizNames = new Map<string, string>();
-      for (const chunk of idChunks(quizIds)) {
-        const { data: quizzes, error: quizzesError } = await supabase
-          .from('quizzes')
-          .select('id, name')
-          .in('id', chunk)
-          // Defence in depth: the ids already come from active-org assignments,
-          // but the FK does not enforce same-org linkage.
-          .eq('organization_id', ctx.activeOrgId);
-
-        if (quizzesError) return toDbFailure(quizzesError);
-        for (const quiz of dbRows(quizzes)) quizNames.set(quiz.id, quiz.name);
-      }
-
-      for (const assignment of assignments) {
-        const name =
-          (assignment.quiz_id ? quizNames.get(assignment.quiz_id) : undefined) ?? assignment.title;
-        if (name) assignmentNames.set(assignment.id, name);
-      }
-    }
-
-    const quizMap = new Map<
-      string,
-      { startedAttempts: number; completedAttempts: number; totalPercent: number }
-    >();
-
-    for (const row of attempts) {
-      const config: unknown = row.config;
-      // Precedence: an explicit stored title, then the quiz behind the
-      // assignment, then the assignment title. Untitled rows stay null and the
-      // UI supplies the localized label.
-      const title =
-        configTitle(config) ??
-        (row.assignment_id ? assignmentNames.get(row.assignment_id) : undefined) ??
-        null;
-      const key = title ?? '';
-
-      if (!quizMap.has(key)) {
-        quizMap.set(key, { startedAttempts: 0, completedAttempts: 0, totalPercent: 0 });
-      }
-
-      const stats = quizMap.get(key)!;
-      stats.startedAttempts += 1;
-      // Started-but-unfinished attempts count in the denominator only.
-      if (row.completed_at !== null) {
-        stats.completedAttempts += 1;
-        stats.totalPercent += attemptScorePercent(row);
-      }
-    }
-
-    return success(
-      Array.from(quizMap.entries()).map(([key, stats]) => ({
-        id: key,
-        title: key === '' ? null : key,
-        totalAttempts: stats.startedAttempts,
-        // Unrounded on purpose: both clients call Math.round, so keeping the
-        // exact mean avoids double-rounding.
-        avgScore: stats.completedAttempts > 0 ? stats.totalPercent / stats.completedAttempts : 0,
-        // Rounded in the service: every entry has startedAttempts >= 1, so this
-        // is a clean 0–100 integer and the clients' Math.round is a no-op.
-        avgCompletionRate: Math.round((stats.completedAttempts / stats.startedAttempts) * 100),
-      })),
-    );
+    if (error) return toDbFailure(error);
+    const parsed = TeacherQuizStatsSchema.safeParse(data);
+    if (!parsed.success) warn('teacher quiz-stats RPC payload failed validation');
+    return success(parsed.success ? parsed.data : []);
   }
 
   async getReviewForecast(

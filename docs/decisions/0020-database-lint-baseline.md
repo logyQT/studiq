@@ -49,7 +49,7 @@ service-only tables and the public logo bucket. The baseline is gone.
    Revoking `EXECUTE` breaks every policy that calls a helper, and moving 600+
    references to a private schema is a larger change than the gate. The rule is
    excluded, and `__tests__/integration/db-lint-definer-set.test.ts` pins the
-   exact 19 signatures against `pg_proc`, so a new definer function still fails.
+   exact 20 signatures against `pg_proc`, so a new definer function still fails.
 5. **Prove the target is the migrated schema.** A database without
    `public.profiles`, or with no applied migration, is refused (exit 2). A
    schema-less target would return no findings and pass.

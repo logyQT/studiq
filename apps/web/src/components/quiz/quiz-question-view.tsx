@@ -64,6 +64,17 @@ export interface QuizQuestionViewProps {
   onNext?: () => void;
   onSubmit?: () => void;
   /**
+   * Replaces the progress bar above the card. The taking page passes its
+   * question map here; the hero demo and the practice player omit it and keep
+   * the plain bar.
+   */
+  map?: ReactNode;
+  /**
+   * Right side of the counter line while answering. Rendered only when the map
+   * is present, so the other callers keep their line unchanged.
+   */
+  tally?: string;
+  /**
    * A finished attempt. When set it replaces the card's whole body — header,
    * answers and footer — while the line above the bar and the progress stay, so
    * swapping to the result cannot move the card or anything around it.
@@ -93,12 +104,15 @@ export function QuizQuestionView({
   onPrevious,
   onNext,
   onSubmit,
+  map,
+  tally,
   result,
   headingRef,
 }: QuizQuestionViewProps) {
   const progress = question.total > 0 ? (question.position / question.total) * 100 : 0;
   const isLastQuestion = question.position === question.total;
   const submitLabel = isLastQuestion ? (submitting ? labels.submitting : labels.submit) : undefined;
+  const hasMap = map !== undefined && map !== null;
 
   return (
     /*
@@ -124,13 +138,30 @@ export function QuizQuestionView({
         </p>
       )}
 
-      <div className="flex justify-end">
-        <span className="text-sm text-muted-foreground">{labels.questionOf}</span>
-      </div>
+      {hasMap ? (
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <span className="text-sm whitespace-nowrap text-muted-foreground">
+            {labels.questionOf}
+          </span>
+          {tally && (
+            <span className="text-sm whitespace-nowrap text-muted-foreground tabular-nums">
+              {tally}
+            </span>
+          )}
+        </div>
+      ) : (
+        <div className="flex justify-end">
+          <span className="text-sm text-muted-foreground">{labels.questionOf}</span>
+        </div>
+      )}
 
-      <div className="flex flex-col gap-2">
-        <Progress value={progress} />
-      </div>
+      {hasMap ? (
+        map
+      ) : (
+        <div className="flex flex-col gap-2">
+          <Progress value={progress} />
+        </div>
+      )}
 
       <Card className="flex-1">
         {result ? (

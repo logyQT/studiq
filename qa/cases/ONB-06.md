@@ -1,4 +1,4 @@
-# ONB-06 — Student – dołączenie do klasy kodem (/app/join)
+# ONB-06 — Student – dołączenie do klasy kodem (/setup)
 
 - id: ONB-06
 - priority: P2 ważny
@@ -30,14 +30,15 @@ Expected:
 
 ## Steps
 
-1. Wybierz „Dołącz do klasy” (lub otwórz /app/join).
+1. Wybierz „Dołącz do klasy” (lub otwórz `/setup?intent=join`).
 2. Wklej kod zaproszenia i kliknij „Dołącz”.
 3. Powtórz z niepoprawnym kodem.
 
 ## Expected result
 
-- Poprawny kod → toast „Dołączyłeś do klasy!” i odświeżenie; przełącznik pokazuje nową organizację.
-- Zły/wygasły kod → toast „Nieprawidłowy lub wygasły kod zaproszenia”.
+- Poprawny kod → `POST /api/v1/setup/finalize` przyjmuje zaproszenie, ekran potwierdzenia prowadzi do `/app`, a przełącznik pokazuje nową organizację.
+- Zły kod → „Ten kod jest nieprawidłowy albo wygasł. Sprawdź kod i spróbuj ponownie.”
+- Wygasły kod → „To zaproszenie zostało już użyte albo wygasło. Poproś o nowy link.”
 - Puste pole – przycisk nie wysyła żądania.
 
 ## Prerequisite context (tenant model)
@@ -62,23 +63,23 @@ MGR-INV-01 manual flow. The automated case owns a seeded tenant instead:
   (`__tests__/helpers/tenant-seed.ts`) because a valid invite is single-use: an
   out-of-band `qa/.tenants/ONB-06.json` could not be reused across runs.
 
-## Walk observations (shared app, pl)
+## Walk observations (slice 8, pl)
 
 - An org-less student stays on `/app`; the standalone switcher shows „StudiQ /
   Osobiste”, and its menu holds the „Przestrzenie” header, the „StudiQ /
   Osobiste” row first, then one divider and „Dołącz do klasy”. The latter opens
-  `/app/join`.
-- `/app/join` is a single card: title „Dołącz do klasy”, description „Wpisz kod
-  zaproszenia lub wklej link zaproszenia, aby dołączyć do klasy”, field „Kod
-  zaproszenia” (`#token`) and the „Dołącz” submit button, which stays disabled
-  while the field is empty (Enter in the empty field sends no request).
-- Valid code → toast „Dołączyłeś do klasy!”, the field is cleared and the
-  switcher switches in place to the organization name (role shown as „Member”).
-  There is no hard page reload; after a manual refresh the organization is still
-  the active one. `GET /api/v1/me/orgs` returns exactly that org, role `member`,
-  `isActive: true`.
-- Unknown code `abc` → toast „Nieprawidłowy lub wygasły kod zaproszenia” and the
-  same text in the inline alert under the field; the API answers `404 NOT_FOUND`.
-  An expired code produces the same UI with `410 GONE`. Neither adds a
-  membership.
-- The page accepts a bare code or a pasted `/join?token=…` link.
+  `/setup?intent=join`; the action step offers „Dołącz” and „Dalej”, and „Dalej”
+  opens the join form „Masz zaproszenie?”.
+- The join form has one field „Kod lub link zaproszenia” (`#setup-invite-code`)
+  and the „Dołącz” submit button. Submitting an empty field stays local and sends
+  no `/api/v1/setup/finalize` packet.
+- Valid code → preview shows „Zaproszenie jest ważne.”, the organization, role
+  and invited address; „Dołącz” sends one `/api/v1/setup/finalize` **200** packet,
+  clears the handoff URL to `/setup`, renders „Gotowe. Miłej pracy.” and
+  „Przejdź do nauki” opens `/app`. The switcher immediately shows the joined
+  organization with role `member`.
+- Unknown code `abc` → the preview `GET /api/v1/organization/invites?token=abc`
+  answers `404`; the form shows the inline „Ten kod jest nieprawidłowy albo
+  wygasł. Sprawdź kod i spróbuj ponownie.” with `aria-invalid="true"` and the
+  entered value. An expired code previews as `410 GONE` and shows „To zaproszenie
+  zostało już użyte albo wygasło. Poproś o nowy link.”; neither adds a membership.

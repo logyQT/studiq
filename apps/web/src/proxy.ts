@@ -24,8 +24,7 @@ function preserveCookies(originalResponse: NextResponse, newResponse: NextRespon
  *
  * This is **not** an authorization input: the area routes are auth-only, so the
  * proxy never asks what a caller's persona is. The value only decides the
- * onboarding exceptions (`/setup/org` names MANAGER, `/setup/join` and
- * `/setup/classroom` name EDUCATOR) and the untyped gate.
+ * untyped gate and a signed-in visitor's `/login` or `/register` redirect.
  */
 function resolveAccountType(jwtAccountType: unknown): AccountType | null {
   return isAccountType(jwtAccountType) ? jwtAccountType : null;
@@ -94,7 +93,9 @@ export async function proxy(request: NextRequest) {
     );
   }
 
-  // 5. Handle Account Type Access Control — onboarding exceptions only.
+  // 5. Handle an account-type rule. No current UI rule declares one (the
+  // onboarding persona exceptions left with their routes); the branch stays
+  // inert unless a rule opts in.
   if (matchedRule.allowedAccountTypes && matchedRule.allowedAccountTypes.length > 0) {
     if (!roleGuard(accountType, matchedRule.allowedAccountTypes)) {
       // The neutral landing resolves the area from the active org's permissions;

@@ -18,13 +18,13 @@ ONB-01.
 _Warunek wstępny: Zalogowany test.teacher01@example.com (bez organizacji)._
 
 1. Po zalogowaniu obserwuj adres.
-2. Sprawdź ekran „Witaj w StudiQ”.
+2. Sprawdź ekran „Przygotuj swoją przestrzeń.”.
 
 Expected:
 
-- Automatyczne przekierowanie na /setup.
-- Widoczne dwie opcje: „Dołącz do istniejącej organizacji” i „Utwórz własną klasę”.
-- Próba wejścia na /edu przekierowuje z powrotem na /setup.
+- Automatyczne przekierowanie na `/setup`.
+- Widoczne akcje „Utwórz swoją przestrzeń” i „Dołącz”.
+- Próba wejścia na `/edu` przekierowuje z powrotem na `/setup`.
 
 ## Seed (QA-suite tenant)
 
@@ -50,31 +50,30 @@ bun scripts/qa-tenant.ts ONB-02 --profile bare --fresh
 - Izolacja: po utworzeniu klasy nauczyciel należy tylko do swojej nowej organizacji; test nie
   czyta ani nie zmienia innego tenanta, flag funkcji, planów ani wierszy singletonowych.
 
-## Steps
+## Steps (reconciled with the `/setup` shell)
 
-1. Kliknij „Utwórz własną klasę”.
-2. Wpisz nazwę „Moja Klasa” i kliknij „Utwórz klasę”.
-3. Kliknij „Przejdź do panelu”.
+1. Na ekranie akcji `/setup` kliknij „Dalej” (akcja „Utwórz swoją przestrzeń”).
+2. Wpisz nazwę „Moja Klasa” i kliknij „Utwórz i wejdź”.
+3. Na ekranie potwierdzenia kliknij „Przejdź do prowadzenia”.
 
 ## Expected result
 
-- Podgląd po prawej pokazuje nazwę oraz „1 członków” z wpisem „Ty (Admin)”.
-- Po utworzeniu ekran „Gotowe! Twoja klasa została utworzona.”
-- Przejście do /edu; w pasku bocznym przełącznik organizacji pokazuje „Moja Klasa”.
+- Formularz „Nazwij swoją pierwszą klasę.” ma pole „Nazwa klasy”; nie zawiera wierszy zaproszeń.
+- „Utwórz i wejdź” wysyła `POST /api/v1/setup/finalize` i pokazuje ekran „Gotowe. Miłej pracy.”.
+- „Przejdź do prowadzenia” otwiera `/edu`; w pasku bocznym przełącznik organizacji pokazuje
+  „Moja Klasa” z rolą „Admin”.
 
-## Observed during the suite walk (qa-env-2, shared app 3010 / DB 54421)
+## Observed during the suite walk (slice 8, pl)
 
 - Logowanie konta bez organizacji: `/login` odsyła zalogowanego użytkownika
   (307) na neutralny `/dashboard`; landing czeka, aż `/me/orgs` zwróci pustą listę,
-  i przekierowuje na `/setup`; adres końcowy to `/setup`. Wejście na `/edu` z tej
-  samej sesji wraca na `/setup`. `<html lang="pl">`.
-- `/setup`: nagłówek „Witaj w StudiQ”, opis „Skonfiguruj swoją klasę, aby rozpocząć.”,
-  dwa przyciski: „Dołącz do istniejącej organizacji” i „Utwórz własną klasę”.
-- `/setup/classroom`: h1 „Skonfiguruj swoją klasę”, pole „Nazwa klasy” (placeholder
-  „Moja Klasa”), opcjonalna sekcja „Zaproś członków”, przycisk „Utwórz klasę”. Podgląd po
-  prawej: „Podgląd klasy”, nazwa, „1 członków”, „Ty” i „(Admin)”.
-- „Utwórz klasę” → `POST /api/v1/organization` **201**; ekran „Gotowe!” / „Twoja klasa
-  została utworzona.” z przyciskiem „Przejdź do panelu”.
-- „Przejdź do panelu” → **`/edu`** (brak powrotu na `/setup`; regresja #305 jest zamknięta).
-  Pasek boczny pokazuje nazwę klasy i rolę „Admin”; `GET /api/v1/me/orgs` zwraca dokładnie
-  jedną organizację z `orgRoleName: "admin"` i `isActive: true`.
+  i przekierowuje na `/setup`. Wejście na `/edu` wraca na `/setup` po stronie klienta.
+- `/setup`: nagłówek „Przygotuj swoją przestrzeń.”, karta „Utwórz swoją przestrzeń”
+  i przyciski „Dalej” / „Dołącz”. „Dalej” otwiera formularz „Nazwij swoją pierwszą klasę.”
+  z polem „Nazwa klasy” (placeholder „np. Matematyka 2B”); brak pól zaproszeń.
+- „Utwórz i wejdź” → `POST /api/v1/setup/finalize` **200** z `destination: "/edu"`;
+  ekran „Gotowe. Miłej pracy.” z opisem „Twoja przestrzeń z klasą jest gotowa.” i przyciskiem
+  „Przejdź do prowadzenia”.
+- „Przejdź do prowadzenia” → **`/edu`** (brak powrotu na `/setup`). Pasek boczny pokazuje
+  nazwę klasy i rolę „Admin”; `GET /api/v1/me/orgs` zwraca dokładnie jedną organizację z
+  `orgRoleName: "admin"` i `isActive: true`.

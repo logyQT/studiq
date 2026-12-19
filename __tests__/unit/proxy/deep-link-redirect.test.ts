@@ -141,44 +141,33 @@ describe('proxy — ?next= deep link (#458)', () => {
   });
 });
 
-describe('proxy — the onboarding persona exceptions (ADR-0015 §7, §7.1)', () => {
-  // `/setup` is auth-only since slice 4: an untyped account must reach it, so
-  // it names no persona. The legacy subroutes keep their declared exceptions
-  // until slice 8, and a denial lands on `/dashboard`, never on an area.
-  it('lets a manager open /setup', async () => {
-    signedIn(AccountType.MANAGER);
-    const { status, location } = await call('/setup');
-    expect(status).toBe(200);
-    expect(location).toBeNull();
-  });
+describe('proxy — /setup has no persona exception (ADR-0015 §7.1, ADR-0016 §4.9)', () => {
+  // `/setup` is auth-only: an untyped account must reach it, so it names no
+  // persona. The removed subroutes match the same rule and are left to Next's
+  // 404; nobody is persona-bounced to `/dashboard` any more.
+  it.each([AccountType.STUDENT, AccountType.EDUCATOR, AccountType.MANAGER])(
+    'lets a %s session reach /setup',
+    async (accountType) => {
+      signedIn(accountType);
+      const { status, location } = await call('/setup');
+      expect(status).toBe(200);
+      expect(location).toBeNull();
+    },
+  );
 
-  it('still restricts /setup/join to an educator', async () => {
-    signedIn(AccountType.STUDENT);
-    const { status, location } = await call('/setup/join');
-    expect(status).toBe(307);
-    expect(location).toBe('http://localhost/dashboard');
-  });
-
-  it('bounces an educator from /setup/org to the landing page, not to /edu', async () => {
-    signedIn(AccountType.EDUCATOR);
-    const { status, location } = await call('/setup/org');
-    expect(status).toBe(307);
-    expect(location).toBe('http://localhost/dashboard');
-  });
-
-  it('lets an educator open /setup', async () => {
-    signedIn(AccountType.EDUCATOR);
-    const { status, location } = await call('/setup');
-    expect(status).toBe(200);
-    expect(location).toBeNull();
-  });
-
-  it('lets a manager open /setup/org', async () => {
-    signedIn(AccountType.MANAGER);
-    const { status, location } = await call('/setup/org');
-    expect(status).toBe(200);
-    expect(location).toBeNull();
-  });
+  it.each([
+    ['/setup/org', AccountType.EDUCATOR],
+    ['/setup/join', AccountType.STUDENT],
+    ['/setup/classroom', AccountType.MANAGER],
+  ])(
+    'leaves removed %s to the app for a typed session, not a persona redirect',
+    async (path, accountType) => {
+      signedIn(accountType);
+      const { status, location } = await call(path);
+      expect(status).toBe(200);
+      expect(location).toBeNull();
+    },
+  );
 
   it('keeps /dashboard behind auth with the landing as the ?next= target', async () => {
     signedOut();
