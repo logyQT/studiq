@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { json } from '#test/helpers/json';
+import { clearRoster } from '#test/qa/fixtures/clear-roster';
 import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
 import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
 
@@ -114,6 +115,7 @@ async function ensureForeignGroup(page: Page, teacherId: string, name: string): 
     id = (await json<ApiEnvelope<GroupRow>>(created)).data.id;
   }
 
+  await clearRoster(id);
   const members = await page.request.put(`/api/v1/organization/groups/${id}/members`, {
     data: { members: [{ userId: teacherId, role: 'teacher' }] },
   });

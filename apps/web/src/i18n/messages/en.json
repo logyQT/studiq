@@ -1577,6 +1577,8 @@
     "add_members_search": "Search by name or email",
     "add_selected": "{count, plural, one {Add # person} other {Add # people}}",
     "add_members_none": "Everyone in your organisation is already in this group.",
+    "self_label": "(you)",
+    "self_locked": "You cannot change your own role or remove yourself.",
     "marked_for_removal": "Will be removed",
     "undo": "Undo",
     "members_empty_title": "No members yet",
