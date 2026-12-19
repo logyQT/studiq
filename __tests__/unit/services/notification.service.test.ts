@@ -470,7 +470,7 @@ describe('NotificationService: producers', () => {
                 created_by: 'owner',
                 bank_id: 'bank-1',
                 organization_id: 'org-1',
-                question_banks: { name: 'Fizyka' },
+                question_banks: { name: 'Fizyka', organization_id: 'org-1' },
               },
             },
           ],
@@ -518,7 +518,7 @@ describe('NotificationService: producers', () => {
                 created_by: 'teacher',
                 bank_id: 'bank-1',
                 organization_id: 'org-1',
-                question_banks: { name: 'Fizyka' },
+                question_banks: { name: 'Fizyka', organization_id: 'org-1' },
               },
             },
           ],
@@ -633,6 +633,7 @@ describe('noopNotifier', () => {
     await expect(
       Promise.all([
         noopNotifier.assignmentPublished({ assignmentId: 'a', teacherId: 't' }),
+        noopNotifier.bankItemsReserved({ assignmentId: 'a', publisherId: 't' }),
         noopNotifier.assignmentGraded({ assignmentId: 'a', studentId: 's' }),
         noopNotifier.reportMessage({
           reportId: 'r',
@@ -642,7 +643,7 @@ describe('noopNotifier', () => {
         }),
         noopNotifier.invitationAccepted({ inviterId: 'i', memberId: 'm', organizationId: 'o' }),
       ]),
-    ).resolves.toEqual([undefined, undefined, undefined, undefined]);
+    ).resolves.toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 });
 

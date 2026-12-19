@@ -1,4 +1,5 @@
-import { dbRows } from '@studiq/server/lib/supabase/rows';
+import { readAllPages } from '@studiq/server/lib/read-all-pages';
+import { isFailure } from '@studiq/server/lib/service-result';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
 
@@ -19,31 +20,42 @@ export async function reservationNotices(
   admin: SupabaseClient<Database>,
   input: { assignmentId: string; publisherId: string },
 ) {
-  const [run, items, targets] = await Promise.all([
+  const [run, itemsResult, targetsResult] = await Promise.all([
     admin
       .from('teacher_assignments')
       .select('title, organization_id, start_time, deadline, seal_org_wide')
       .eq('id', input.assignmentId)
       .maybeSingle(),
-    admin
-      .from('assignment_questions')
-      .select('questions!inner(created_by, bank_id, organization_id, question_banks(name))')
-      .eq('assignment_id', input.assignmentId),
-    admin
-      .from('assignment_targets')
-      .select('groups(name, organization_id)')
-      .eq('assignment_id', input.assignmentId),
+    readAllPages((from, to) =>
+      admin
+        .from('assignment_questions')
+        .select(
+          'questions!inner(created_by, bank_id, organization_id, question_banks(name, organization_id))',
+        )
+        .eq('assignment_id', input.assignmentId)
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
+    readAllPages((from, to) =>
+      admin
+        .from('assignment_targets')
+        .select('groups(name, organization_id)')
+        .eq('assignment_id', input.assignmentId)
+        .order('id', { ascending: true })
+        .range(from, to),
+    ),
   ]);
   if (run.error) throw run.error;
-  if (items.error) throw items.error;
-  if (targets.error) throw targets.error;
+  if (isFailure(itemsResult)) throw new Error(itemsResult.error);
+  if (isFailure(targetsResult)) throw new Error(targetsResult.error);
   const assignment = run.data;
-  if (!assignment?.organization_id) {
+  const organizationId = assignment?.organization_id;
+  if (!assignment || !organizationId) {
     return [];
   }
 
   const owned = new Map<string, OwnedItems>();
-  for (const { questions: question } of dbRows(items.data)) {
+  for (const { questions: question } of itemsResult.data) {
     // The `questions` policy admits every organisation of the caller: an item of another
     // organisation never makes a notice here.
     if (question.organization_id !== assignment.organization_id) continue;
@@ -55,7 +67,10 @@ export async function reservationNotices(
       owned.set(owner, entry);
     }
     entry.count += 1;
-    if (question.bank_id) {
+    if (
+      question.bank_id &&
+      question.question_banks.organization_id === assignment.organization_id
+    ) {
       if (entry.bankId === null) entry.bankId = question.bank_id;
       if (!entry.bankNames.includes(question.question_banks.name)) {
         entry.bankNames.push(question.question_banks.name);
@@ -64,14 +79,18 @@ export async function reservationNotices(
   }
   if (owned.size === 0) return [];
 
-  const members = await admin
-    .from('org_members')
-    .select('user_id')
-    .eq('organization_id', assignment.organization_id);
-  if (members.error) throw members.error;
+  const membersResult = await readAllPages((from, to) =>
+    admin
+      .from('org_members')
+      .select('user_id')
+      .eq('organization_id', organizationId)
+      .order('id', { ascending: true })
+      .range(from, to),
+  );
+  if (isFailure(membersResult)) throw new Error(membersResult.error);
 
-  const memberIds = new Set(dbRows(members.data).map(({ user_id }) => user_id));
-  const groupNames = dbRows(targets.data).flatMap((target) =>
+  const memberIds = new Set(membersResult.data.map(({ user_id }) => user_id));
+  const groupNames = targetsResult.data.flatMap((target) =>
     target.groups?.organization_id === assignment.organization_id ? target.groups.name : [],
   );
   return [...owned].flatMap(([userId, entry]) =>

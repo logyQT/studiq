@@ -5,13 +5,22 @@ import { asSupabaseClient } from '#test/helpers/supabase-double';
 
 type Row = Record<string, unknown>;
 
+/** PostgREST `max_rows`: one answer holds no more rows than this. */
+const MAX_ROWS = 1000;
+
 /**
- * A table double that applies the `eq`/`in` filters the producer asks for, so a query that
- * loses its organisation scope returns the rows a real database would return.
+ * A table double that applies the `eq`/`in` filters and the `range` window the producer
+ * asks for, so a query that loses its organisation scope or its paging returns the rows a
+ * real database would return.
  */
 function table(rows: Row[], error: unknown = null) {
   const filters: Array<(row: Row) => boolean> = [];
+  let range: [number, number] = [0, MAX_ROWS - 1];
   const matched = () => rows.filter((row) => filters.every((keep) => keep(row)));
+  const windowed = () => {
+    const [from, to] = range;
+    return matched().slice(from, Math.min(to + 1, from + MAX_ROWS));
+  };
   const query = {
     select: vi.fn(() => query),
     eq: vi.fn((column: string, value: unknown) => {
@@ -22,8 +31,13 @@ function table(rows: Row[], error: unknown = null) {
       filters.push((row) => values.includes(row[column]));
       return query;
     }),
-    maybeSingle: vi.fn(() => Promise.resolve({ data: matched()[0] ?? null, error })),
-    then: (resolve: (value: unknown) => unknown) => resolve({ data: matched(), error }),
+    order: vi.fn(() => query),
+    range: vi.fn((from: number, to: number) => {
+      range = [from, to];
+      return query;
+    }),
+    maybeSingle: vi.fn(() => Promise.resolve({ data: windowed()[0] ?? null, error })),
+    then: (resolve: (value: unknown) => unknown) => resolve({ data: windowed(), error }),
   };
   return query;
 }
@@ -50,7 +64,7 @@ function item(owner: string | null, over: Row = {}) {
       created_by: owner,
       bank_id: `bank-${owner ?? 'none'}`,
       organization_id: ORG,
-      question_banks: { name: owner ?? 'none' },
+      question_banks: { name: owner ?? 'none', organization_id: ORG },
       ...over,
     },
   };
@@ -122,9 +136,18 @@ describe('reservation notices (#1329)', () => {
     const notices = await reservationNotices(
       client(
         tables([
-          item('anna', { bank_id: 'bank-a', question_banks: { name: 'Fizyka' } }),
-          item('anna', { bank_id: 'bank-b', question_banks: { name: 'Chemia' } }),
-          item('anna', { bank_id: 'bank-a', question_banks: { name: 'Fizyka' } }),
+          item('anna', {
+            bank_id: 'bank-a',
+            question_banks: { name: 'Fizyka', organization_id: ORG },
+          }),
+          item('anna', {
+            bank_id: 'bank-b',
+            question_banks: { name: 'Chemia', organization_id: ORG },
+          }),
+          item('anna', {
+            bank_id: 'bank-a',
+            question_banks: { name: 'Fizyka', organization_id: ORG },
+          }),
         ]),
       ),
       input,
@@ -157,6 +180,55 @@ describe('reservation notices (#1329)', () => {
 
     expect(notices.map((n) => n.userId)).toEqual(['anna']);
     expect(notices[0]?.payload.groupNames).toEqual(['8B']);
+  });
+
+  it('ignores the name and link of another organisation bank', async () => {
+    const notices = await reservationNotices(
+      client(
+        tables([
+          item('anna', {
+            bank_id: 'bank-a',
+            question_banks: { name: 'Fizyka', organization_id: ORG },
+          }),
+          item('anna', {
+            bank_id: 'bank-foreign',
+            question_banks: { name: 'Foreign', organization_id: OTHER_ORG },
+          }),
+        ]),
+      ),
+      input,
+    );
+
+    expect(notices.map((n) => n.payload)).toEqual([
+      expect.objectContaining({ count: 2, bankId: 'bank-a', bankNames: ['Fizyka'] }),
+    ]);
+  });
+
+  it('pages every read past the row cap', async () => {
+    const notices = await reservationNotices(
+      client({
+        ...tables(Array.from({ length: 1001 }, () => item('anna'))),
+        assignment_targets: [
+          ...Array.from({ length: 1000 }, (_, index) => ({
+            assignment_id: 'a',
+            groups: { name: `foreign-${index}`, organization_id: OTHER_ORG },
+          })),
+          { assignment_id: 'a', groups: { name: '8B', organization_id: ORG } },
+        ],
+        org_members: [
+          ...Array.from({ length: 1000 }, (_, index) => ({
+            user_id: `other-${index}`,
+            organization_id: ORG,
+          })),
+          { user_id: 'anna', organization_id: ORG },
+        ],
+      }),
+      input,
+    );
+
+    expect(notices.map((n) => [n.userId, n.payload.count, n.payload.groupNames])).toEqual([
+      ['anna', 1001, ['8B']],
+    ]);
   });
 
   it('gives none when the publisher owns every item', async () => {

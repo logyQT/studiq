@@ -13,11 +13,13 @@ describe('bank_items_reserved notification', () => {
   );
   let owner!: BeforeResult;
   let colleague!: BeforeResult;
+  let foreign!: BeforeResult;
   let assignmentId!: string;
 
   beforeAll(async () => {
     owner = await before({ role: 'educator', org: true, questions: 2 });
     colleague = await before({ role: 'educator' });
+    foreign = await before({ role: 'educator', org: true, questions: 1 });
     const run = await db
       .from('teacher_assignments')
       .insert({
@@ -31,18 +33,29 @@ describe('bank_items_reserved notification', () => {
       .single();
     expect(run.error).toBeNull();
     assignmentId = run.data?.id ?? '';
-    const bound = await db.from('assignment_questions').insert(
-      owner.created.questions.map((questionId, index) => ({
+    const bound = await db.from('assignment_questions').insert([
+      ...owner.created.questions.map((questionId, index) => ({
         assignment_id: assignmentId,
         question_id: questionId,
         order_index: index,
       })),
-    );
+      {
+        assignment_id: assignmentId,
+        question_id: foreign.created.questions[0] ?? '',
+        order_index: owner.created.questions.length,
+      },
+    ]);
     expect(bound.error).toBeNull();
+    const foreignTarget = await db.from('assignment_targets').insert({
+      assignment_id: assignmentId,
+      group_id: foreign.defaultGroupId,
+    });
+    expect(foreignTarget.error).toBeNull();
   });
 
   afterAll(async () => {
     await cleanupOrganizationDeep(owner.orgId ?? '');
+    if (foreign.orgId) await cleanupOrganizationDeep(foreign.orgId);
   });
 
   async function rows() {
@@ -61,7 +74,13 @@ describe('bank_items_reserved notification', () => {
     await service.bankItemsReserved({ assignmentId, publisherId: colleague.user.id });
 
     expect(await rows()).toMatchObject([
-      { read_at: null, payload: { title: 'Sprawdzian', count: 2 } },
+      { read_at: null, payload: { title: 'Sprawdzian', count: 2, groupNames: [] } },
     ]);
+    const foreignRows = await db
+      .from('notifications')
+      .select('id')
+      .eq('user_id', foreign.user.id)
+      .eq('type', 'bank_items_reserved');
+    expect(foreignRows.data ?? []).toEqual([]);
   });
 });
