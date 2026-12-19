@@ -2830,7 +2830,7 @@
     "flashcard_deck_created": "Talia utworzona z {count} fiszkami",
     "flashcard_save_failed": "Nie udało się zapisać fiszek",
     "flashcard_saved_partially": "Zapisano {count, plural, one {# fiszkę} few {# fiszki} many {# fiszek} other {# fiszki}}. Pozostałych nie udało się zapisać.",
-    "flashcard_save_uncertain": "Zapis przerwany. Potwierdzono {count, plural, one {# fiszkę} few {# fiszki} many {# fiszek} other {# fiszki}}. Przed ponownym zapisem sprawdź talię, bo może zawierać więcej fiszek.",
+    "flashcard_save_uncertain": "Zapis przerwany. Potwierdzono {count, plural, one {# fiszkę} few {# fiszki} many {# fiszek} other {# fiszki}}. Możesz zapisać ponownie, te same fiszki nie dodadzą się dwa razy. Do tego czasu nie zmieniaj wyboru i nie zamykaj strony.",
     "flashcard_keep_topics": "Zachowaj tematy ({count})",
     "flashcard_saved_with_topics": "Zapisano {count, plural, one {# fiszkę} few {# fiszki} many {# fiszek} other {# fiszki}} w {topics, plural, one {# temacie} other {# tematach}}",
     "flashcard_topics_failed": "Fiszki zapisane, nie udało się przypisać tematów",

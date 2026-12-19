@@ -28,7 +28,7 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *
  * Acceptance points asserted here:
  * 1. selection mode from the card menu, per-card selection, „Zaznacz Wszystkie” /
- *    „Odznacz Wszystkie” and the „Wybrano N” counter;
+ *    „Odznacz Wszystkie” and the „Wybrano N” counter in the bottom bar;
  * 2. „Tematy” (Ustaw) applies the topic to the selected flashcards („Zaktualizowano
  *    tematy dla 3 fiszek”) and the others stay untouched;
  * 3. „Kopiuj” copies to deck B („Skopiowano 3 fiszki”), source unchanged;
@@ -59,8 +59,6 @@ const COPY = {
   selectAll: 'Zaznacz Wszystkie',
   deselectAll: 'Odznacz Wszystkie',
   selected: (count: number) => `Wybrano ${count}`,
-  barSelected: (count: number) => (count === 1 ? '1 wybrany' : `${count} wybrane`),
-  barSelectedMany: (count: number) => `${count} wybranych`,
   clearSelection: 'Wyczyść zaznaczenie',
   copy: 'Kopiuj',
   move: 'Przenieś',
@@ -146,7 +144,15 @@ function card(page: Page, cardId: string): Locator {
 }
 
 /**
- * The bulk-action bar (only rendered while something is selected). Anchored on
+ * The bottom stack. The select-all button and the „Wybrano N” counter live here,
+ * next to the bulk actions that only show while a selection exists.
+ */
+function bottomBar(page: Page): Locator {
+  return page.locator('[data-scrollport-bottom-bar]');
+}
+
+/**
+ * The bulk-action buttons (only rendered while something is selected). Anchored on
  * the bar's own „Wyczyść zaznaczenie” control instead of its Tailwind classes, so
  * a restyle cannot silently turn every bar assertion into "0 matches".
  */
@@ -276,8 +282,12 @@ test.describe('@case:STU-28 @area:STU @prio:P2 flashcard bulk operations', () =>
     ).toBeChecked();
     await expect(page.getByText(COPY.selected(1), { exact: true })).toBeVisible();
     await expect(
-      page.getByText(COPY.barSelected(1), { exact: true }),
-      'the bar counts the single picked card',
+      bottomBar(page).getByText(COPY.selected(1), { exact: true }),
+      'the bottom bar carries the „Wybrano N” counter',
+    ).toBeVisible();
+    await expect(
+      bottomBar(page).getByRole('button', { name: COPY.selectAll, exact: true }),
+      'the bottom bar carries „Zaznacz Wszystkie”',
     ).toBeVisible();
 
     await pickCards(page, picked.slice(1));
@@ -296,8 +306,8 @@ test.describe('@case:STU-28 @area:STU @prio:P2 flashcard bulk operations', () =>
       '„Zaznacz Wszystkie” turns into „Odznacz Wszystkie”',
     ).toBeVisible();
     await expect(
-      page.getByText(COPY.barSelectedMany(CARD_COUNT), { exact: true }),
-      'the bar counts all five cards',
+      bottomBar(page).getByText(COPY.selected(CARD_COUNT), { exact: true }),
+      'the bottom bar counts all five cards',
     ).toBeVisible();
     for (const cardId of cards) {
       await expect(card(page, cardId).getByRole('checkbox')).toBeChecked();
@@ -305,11 +315,14 @@ test.describe('@case:STU-28 @area:STU @prio:P2 flashcard bulk operations', () =>
 
     await page.getByRole('button', { name: COPY.deselectAll, exact: true }).click();
     await expect(page.getByText(COPY.selected(0), { exact: true })).toBeVisible();
-    await expect(bulkBar(page), 'no bulk bar without a selection').toHaveCount(0);
     await expect(
       page.getByRole('button', { name: COPY.selectAll, exact: true }),
       'the toggle is back to „Zaznacz Wszystkie”',
     ).toBeVisible();
+    await expect(
+      bulkBar(page).getByRole('button', { name: COPY.copy, exact: true }),
+      'the bulk actions hide while nothing is selected',
+    ).toHaveCount(0);
 
     await pickCards(page, picked);
     await expect(page.getByText(COPY.selected(3), { exact: true })).toBeVisible();

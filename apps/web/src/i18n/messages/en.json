@@ -2830,7 +2830,7 @@
     "flashcard_deck_created": "Deck created with {count} flashcards",
     "flashcard_save_failed": "Failed to save flashcards",
     "flashcard_saved_partially": "{count, plural, one {The app saved # card.} other {The app saved # cards.}} The app did not save the other cards.",
-    "flashcard_save_uncertain": "The save stopped. {count, plural, one {The app confirmed # card.} other {The app confirmed # cards.}} Check the deck before you save again. The deck can contain more cards.",
+    "flashcard_save_uncertain": "The save stopped. {count, plural, one {The app confirmed # card.} other {The app confirmed # cards.}} You can save again. The app does not add the same cards two times. Do not change the selection or close this page before you do.",
     "flashcard_keep_topics": "Keep topics ({count})",
     "flashcard_saved_with_topics": "Saved {count, plural, one {# card} other {# cards}} in {topics, plural, one {# topic} other {# topics}}",
     "flashcard_topics_failed": "Cards saved, topics could not be assigned",
