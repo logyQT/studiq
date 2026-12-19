@@ -26,8 +26,8 @@ Talia z ≥ 5 fiszkami; druga talia B.
 - UI note (walk on the shared app, 2026-10-29): zaznaczanie startuje z menu karty
   fiszki („…” → „Wybierz Fiszki”) — nie ma osobnego przycisku w pasku narzędzi.
   Akcje zbiorcze w dolnym pasku to „Kopiuj”, „Eksportuj”, „Tematy”, „Przenieś”,
-  „Usuń”; po zaznaczeniu widać „Zaznacz Wszystkie”/„Odznacz Wszystkie” i licznik
-  „Wybrano N”.
+  „Usuń”; w dolnym pasku po zaznaczeniu widać „Zaznacz Wszystkie”/„Odznacz
+  Wszystkie” i licznik „Wybrano N”.
 
 ## Steps
 
