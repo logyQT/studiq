@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import type { ReactNode } from 'react';
 import { BottomDrawer } from '@/components/shared/bottom-drawer';
 import { useMediaQuery } from '@/hooks/use-media-query';
+import { cn } from '@/lib/utils';
 
 const DESKTOP_QUERY = '(min-width: 1024px)';
 
@@ -47,5 +48,27 @@ export function ContentFormDialogShell({
     <BottomDrawer open={open} onOpenChange={onOpenChange} title={title} description={description}>
       <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">{children}</div>
     </BottomDrawer>
+  );
+}
+
+interface ContentFormBodyProps {
+  className?: string;
+  children: ReactNode;
+}
+
+/**
+ * The scrolling field area between the header and the pinned footer. In the drawer it fills the
+ * space above the footer; in the desktop dialog it keeps its natural height.
+ */
+export function ContentFormBody({ className, children }: ContentFormBodyProps) {
+  return (
+    <div
+      className={cn(
+        'group-data-[vaul-drawer-direction=bottom]/drawer-content:-mx-1 group-data-[vaul-drawer-direction=bottom]/drawer-content:min-h-0 group-data-[vaul-drawer-direction=bottom]/drawer-content:flex-1 group-data-[vaul-drawer-direction=bottom]/drawer-content:overflow-y-auto group-data-[vaul-drawer-direction=bottom]/drawer-content:px-1',
+        className,
+      )}
+    >
+      {children}
+    </div>
   );
 }

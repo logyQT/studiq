@@ -169,6 +169,14 @@ function toolLabel(toolName: string): string {
     generate_flashcards: '📇 Generating flashcards...',
     generate_notes: '📝 Writing notes...',
     generate_questions: '❓ Writing questions...',
+    list_decks: '📚 Looking up decks...',
+    get_deck: '📚 Reading the deck...',
+    list_flashcards: '🃏 Looking up flashcards...',
+    get_flashcard: '🃏 Reading the flashcard...',
+    list_question_banks: '📚 Looking up question banks...',
+    list_questions: '❓ Looking up questions...',
+    get_question: '❓ Reading the question...',
+    reveal_question: '🔑 Revealing the answer...',
     finish: '🏁 Finishing up...',
   };
   return labels[toolName] || `🛠️ Using ${toolName}...`;
@@ -177,6 +185,14 @@ function toolLabel(toolName: string): string {
 const TOOL_ERROR_LABELS: Record<string, string> = {
   generate_notes: '❌ The notes could not be written',
   generate_questions: '❌ The questions could not be written',
+  list_decks: '❌ The decks could not be read',
+  get_deck: '❌ The deck could not be read',
+  list_flashcards: '❌ The flashcards could not be read',
+  get_flashcard: '❌ The flashcard could not be read',
+  list_question_banks: '❌ The question banks could not be read',
+  list_questions: '❌ The questions could not be read',
+  get_question: '❌ The question could not be read',
+  reveal_question: '❌ The answer could not be revealed',
 };
 
 function toolErrorLabel(toolName: string): string {
@@ -202,6 +218,24 @@ function toolResultLabel(toolName: string, output: unknown): string {
       return `📝 Wrote notes with ${countOf(o?.sections)} sections`;
     case 'generate_questions':
       return `❓ Wrote ${countOf(o?.questions)} questions`;
+    case 'list_decks':
+      return `📚 Found ${countOf(o?.decks)}${o?.hasMore === true ? '+' : ''} decks`;
+    case 'get_deck': {
+      const deck = isRecord(o?.deck) ? o.deck : undefined;
+      return typeof deck?.name === 'string' ? `📚 Read deck: ${deck.name}` : '📚 Read one deck';
+    }
+    case 'list_flashcards':
+      return `🃏 Found ${countOf(o?.flashcards)}${o?.hasMore === true ? '+' : ''} flashcards`;
+    case 'get_flashcard':
+      return '🃏 Read one flashcard';
+    case 'list_question_banks':
+      return `📚 Found ${countOf(o?.questionBanks)}${o?.hasMore === true ? '+' : ''} question banks`;
+    case 'list_questions':
+      return `❓ Found ${countOf(o?.questions)}${o?.hasMore === true ? '+' : ''} questions`;
+    case 'get_question':
+      return '❓ Read one question';
+    case 'reveal_question':
+      return '🔑 Revealed the answer';
     default:
       return `🏁 ${toolName} completed`;
   }

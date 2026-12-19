@@ -2,7 +2,7 @@
 
 > Target: Nov/Dec 2026 | Pre-market startup — no backward compat layers
 >
-> Last verified against `main`: 2026-10-27. Rows then marked 🏗️ or 📋 were re-checked against issues and code on 2026-11-25 (`73bd26de`). Phase 4 was re-checked against the shipped surface on 2026-12-10 and is closed.
+> Last verified against `main`: 2026-12-19 (`3ed29987`). All phases are closed; items outside the scope are listed under "Deferred / not in scope".
 
 ## Scope
 
@@ -24,12 +24,12 @@ StudiQ is delivered as a course project. **The scope is this roadmap and nothing
 | 0     | Foundation                    | ✅                                                                                              |
 | 1     | Org hierarchy — groups        | ✅                                                                                              |
 | 2     | Resource sharing & visibility | ✅                                                                                              |
-| 3     | Teacher tools                 | 🏗️ quiz builder + assignments done; question-bank import and teacher dashboard partly done      |
+| 3     | Teacher tools                 | ✅ quiz builder, assignments, question-bank import and teacher dashboard done                   |
 | 4     | AI integration                | ✅ chat, generation from text, tutor mode and commands done; no further AI work in scope        |
-| 5     | Student experience            | 🏗️ stats, SRS basics and dashboard done; daily goal and extra stats partly done                 |
+| 5     | Student experience            | ✅ stats, SRS basics, dashboard, daily goal and extra stats done                                |
 | 6     | Subscription gating           | ✅ gating + seats + Stripe driver done; live activation is post-project (no company, no budget) |
 | 7     | Admin dashboard & analytics   | ✅                                                                                              |
-| 8     | Polish & launch               | 🏗️ branding, SEO, notifications, empty states, shortcuts done; manager checklist partly open    |
+| 8     | Polish & launch               | ✅ branding, SEO, notifications, empty states, shortcuts and the manager checklist done         |
 
 Terminology: the roadmap was written when organizations were called universities. The code now uses **organizations** (`organizations`, `org_members`, `org_roles`), **groups** and **plans / features / limits**; the old `university_*` names no longer exist.
 
@@ -76,7 +76,7 @@ Implemented with a `visibility` column (`personal | group`) plus junction tables
 
 ---
 
-## Phase 3: Teacher Tools 🏗️
+## Phase 3: Teacher Tools ✅
 
 ### Subphase 3A: Quiz Builder & Assignments ✅
 
@@ -86,21 +86,21 @@ Implemented with a `visibility` column (`personal | group`) plus junction tables
 | Assignments (kartkówka / sprawdzian) | ✅     | Publish to groups, time limit, student take page, manual grading, results per student and per question, print view, answer export |
 | Quiz route restructure               | ✅     | Superseded: sessions live under `/app/study/session/quiz/[attemptId]`                                                             |
 
-### Subphase 3B: Question Bank Polish 🏗️
+### Subphase 3B: Question Bank Polish ✅
 
-| Item                            | Status | Notes                                                                                                                                                                                       |
-| ------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bulk actions                    | ✅     | `/api/v1/questions/banks/batch/[action]`                                                                                                                                                    |
-| Tags                            | ✅     | Topics play this role (`question_topic_assignments`); no separate tag table by decision                                                                                                     |
-| Server-side pagination + search | ✅     | [#651](https://github.com/logyQT/studiq/issues/651)                                                                                                                                         |
-| CSV / JSON import and export    | 🏗️     | [#652](https://github.com/logyQT/studiq/issues/652): export and import ship on the bank screen; the import lands in one transaction ([#1836](https://github.com/logyQT/studiq/issues/1836)) |
+| Item                            | Status | Notes                                                                                                                                                                                                                                       |
+| ------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bulk actions                    | ✅     | `/api/v1/questions/banks/batch/[action]`                                                                                                                                                                                                    |
+| Tags                            | ✅     | Topics play this role (`question_topic_assignments`); no separate tag table by decision                                                                                                                                                     |
+| Server-side pagination + search | ✅     | [#651](https://github.com/logyQT/studiq/issues/651)                                                                                                                                                                                         |
+| CSV / JSON import and export    | ✅     | [#652](https://github.com/logyQT/studiq/issues/652): export and import on the bank screen; the import lands in one transaction ([#1836](https://github.com/logyQT/studiq/issues/1836), [#1985](https://github.com/logyQT/studiq/pull/1985)) |
 
-### Subphase 3C: Teacher Dashboard 🏗️
+### Subphase 3C: Teacher Dashboard ✅
 
-| Item                                                        | Status | Notes                                                                                                                                                        |
-| ----------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Activity feed, student performance, problem-question alerts | 🏗️     | [#654](https://github.com/logyQT/studiq/issues/654): all three are on `/edu`. Missing: alerts do not link to the question, on `/edu` or `/edu/stats/results` |
-| Teacher statistics pages                                    | ✅     | `/edu/statistics`, `/edu/stats/*`, `/edu/flashcards/stats`                                                                                                   |
+| Item                                                        | Status | Notes                                                                                                                                                                                                |
+| ----------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Activity feed, student performance, problem-question alerts | ✅     | [#654](https://github.com/logyQT/studiq/issues/654): all three are on `/edu` and `/edu/stats/results`; alerts link to the question in its bank ([#1455](https://github.com/logyQT/studiq/pull/1455)) |
+| Teacher statistics pages                                    | ✅     | `/edu/statistics`, `/edu/stats/*`, `/edu/flashcards/stats`                                                                                                                                           |
 
 ---
 
@@ -136,7 +136,7 @@ One streaming chat assistant over text material. It generates flashcards, notes 
 
 ---
 
-## Phase 5: Student Experience 🏗️
+## Phase 5: Student Experience ✅
 
 ### Subphase 5A: Dashboard ✅
 
@@ -145,21 +145,21 @@ One streaming chat assistant over text material. It generates flashcards, notes 
 | Stat cards and quick actions on `/app`                                                | ✅     |                                                     |
 | Continue where you left off, due-cards summary, upcoming assignments, recent activity | ✅     | [#655](https://github.com/logyQT/studiq/issues/655) |
 
-### Subphase 5B: SRS Enhancements 🏗️
+### Subphase 5B: SRS Enhancements ✅
 
-| Item             | Status | Notes                                                                                                                                                                                                                                    |
-| ---------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Leech detection  | ✅     |                                                                                                                                                                                                                                          |
-| Fuzz factor      | ✅     |                                                                                                                                                                                                                                          |
-| Load balancing   | ✅     | Reviews are moved to the least-loaded day (`pickLoadBalancedDate`, `flashcard-practice.service.ts`)                                                                                                                                      |
-| Daily study goal | 🏗️     | [#656](https://github.com/logyQT/studiq/issues/656): setting the goal and its progress shipped in [#672](https://github.com/logyQT/studiq/pull/672). Missing: the chart’s goal line disappears when the goal is above the Y-axis maximum |
+| Item             | Status | Notes                                                                                                                                                                                                                                                                         |
+| ---------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Leech detection  | ✅     |                                                                                                                                                                                                                                                                               |
+| Fuzz factor      | ✅     |                                                                                                                                                                                                                                                                               |
+| Load balancing   | ✅     | Reviews are moved to the least-loaded day (`pickLoadBalancedDate`, `flashcard-practice.service.ts`)                                                                                                                                                                           |
+| Daily study goal | ✅     | [#656](https://github.com/logyQT/studiq/issues/656): setting the goal and its progress shipped in [#672](https://github.com/logyQT/studiq/pull/672); the goal line stays visible on the daily chart even above the axis ([#1582](https://github.com/logyQT/studiq/pull/1582)) |
 
-### Subphase 5C: Stats 🏗️
+### Subphase 5C: Stats ✅
 
-| Item                                                                     | Status | Notes                                                                                                                                                           |
-| ------------------------------------------------------------------------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Overview, daily activity chart, state breakdown, weak points, quiz stats | ✅     | `/app/stats/*`                                                                                                                                                  |
-| Study time, subject mastery, retention curve                             | 🏗️     | [#657](https://github.com/logyQT/studiq/issues/657): all three shipped. Missing: a period selector for the retention curve and topic mastery (fixed at 30 days) |
+| Item                                                                     | Status | Notes                                                                                                                                                                                         |
+| ------------------------------------------------------------------------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview, daily activity chart, state breakdown, weak points, quiz stats | ✅     | `/app/stats/*`                                                                                                                                                                                |
+| Study time, subject mastery, retention curve                             | ✅     | [#657](https://github.com/logyQT/studiq/issues/657): all three shipped; the retention curve and topic mastery take a 7/30/90-day period ([#1624](https://github.com/logyQT/studiq/pull/1624)) |
 
 ---
 
@@ -186,14 +186,14 @@ One streaming chat assistant over text material. It generates flashcards, notes 
 
 ---
 
-## Phase 8: Polish & Launch 🏗️
+## Phase 8: Polish & Launch ✅
 
-| Item            | Status | Notes                                                                                                                                                                                                                             |
-| --------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 8A Org branding | ✅     | Logo upload, brand colour, gated by the `branding` feature                                                                                                                                                                        |
-| 8B Onboarding   | 🏗️     | Setup wizard, student and teacher checklists, empty states + first-visit hints ([#666](https://github.com/logyQT/studiq/issues/666)) done. Missing: the manager checklist ([#1328](https://github.com/logyQT/studiq/issues/1328)) |
-| 8C SEO & meta   | ✅     | Root metadata, Open Graph image, manifest, sitemap, robots, per-page titles                                                                                                                                                       |
-| 8D UX polish    | ✅     | Loading skeletons, invitation preview + role confirmation, notification center ([#664](https://github.com/logyQT/studiq/issues/664)) and keyboard shortcuts ([#665](https://github.com/logyQT/studiq/issues/665)) done            |
+| Item            | Status | Notes                                                                                                                                                                                                                       |
+| --------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 8A Org branding | ✅     | Logo upload, brand colour, gated by the `branding` feature                                                                                                                                                                  |
+| 8B Onboarding   | ✅     | Setup wizard, student, teacher and manager checklists, empty states + first-visit hints ([#666](https://github.com/logyQT/studiq/issues/666), manager checklist [#1328](https://github.com/logyQT/studiq/issues/1328)) done |
+| 8C SEO & meta   | ✅     | Root metadata, Open Graph image, manifest, sitemap, robots, per-page titles                                                                                                                                                 |
+| 8D UX polish    | ✅     | Loading skeletons, invitation preview + role confirmation, notification center ([#664](https://github.com/logyQT/studiq/issues/664)) and keyboard shortcuts ([#665](https://github.com/logyQT/studiq/issues/665)) done      |
 
 ---
 
@@ -211,7 +211,7 @@ One streaming chat assistant over text material. It generates flashcards, notes 
 
 - **No backward compat layers** — pre-market, schema changes are made in place.
 - **Groups share by junction table** — a resource can be visible to several groups; `resource_permissions` was dropped in phase 0b of the role-authority programme (ADR-0015).
-- **SM-2 is done** — only the 5B enhancements remain.
+- **SM-2 and the 5B enhancements are done.**
 - **One OpenAI-compatible chat model** — `LLM_BASE_URL`, `LLM_MODEL_NAME` and `LLM_API_KEY` select it; there are no per-agent model overrides.
 - **Feature flags, plans and limits are DB-backed** — plan changes need no deploy.
 - **External providers sit behind interfaces chosen by config** — production payments always use Stripe (`APP_ENV=production`), while dev/test/QA default to the mock contract double (Stripe is selectable) in [#662](https://github.com/logyQT/studiq/issues/662); mail follows the same pattern in [#604](https://github.com/logyQT/studiq/issues/604).
