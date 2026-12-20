@@ -231,6 +231,7 @@ describe('Assignment snapshot key boundary (#1171)', () => {
       // The open item's artefact is part of the published key (#1173); a choice item has none.
       modelAnswer: null,
       correctOptionIds: [correctOptionId],
+      acceptedAnswers: [],
     });
   });
 

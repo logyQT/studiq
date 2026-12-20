@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { AccountType, type RequestContext } from '@studiq/authz';
 import { AppError } from '@studiq/server/lib/errors';
+import { WRITE_TOOL_NAMES } from '@studiq/server/agents/tools/write/names';
 import { handleApiError } from '@studiq/server/lib/http-utils';
 import { isRecord } from '@/lib/unknown-value';
 import { json } from '#test/helpers/json';
@@ -63,6 +64,8 @@ let capturedStreamConfig:
       timeout?: unknown;
       abortSignal?: unknown;
       providerOptions?: Record<string, unknown>;
+      tools?: Record<string, unknown>;
+      activeTools?: string[];
       experimental_download?: (request: {
         url: URL;
         abortSignal?: AbortSignal;
@@ -1670,5 +1673,126 @@ describe('POST /api/v1/ai/chat — staging BYOK', () => {
     expect(getUsageMock).toHaveBeenCalled();
     expect(capturedStoreAtCallTime).not.toHaveProperty('byok');
     expect(capturedStreamConfig?.model).toBe(chatModel);
+  });
+});
+
+describe('POST /api/v1/ai/chat — Agent Q read tools (#1998)', () => {
+  const READ_TOOLS = [
+    'list_decks',
+    'get_deck',
+    'list_flashcards',
+    'get_flashcard',
+    'list_question_banks',
+    'list_questions',
+    'get_question',
+    'reveal_question',
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capturedStreamConfig = undefined;
+    mockCtx = { userId: 'user-1', accountType: 'student', activeOrgId: null };
+    requireEntitlementMock.mockResolvedValue(undefined);
+    rateLimitCheckMock.mockReturnValue({ allowed: true });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
+  });
+
+  it('registers all eight read tools on the chat tool set', async () => {
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    const toolNames = Object.keys(capturedStreamConfig?.tools ?? {});
+    for (const name of READ_TOOLS) expect(toolNames).toContain(name);
+    expect(capturedStreamConfig?.activeTools).toBeUndefined();
+  });
+
+  it('excludes every read tool from a tutor session', async () => {
+    await POST(
+      jsonRequest({
+        messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: '/tutor osmosis' }] }],
+      }),
+    );
+
+    expect(capturedStreamConfig?.activeTools).toEqual(['ask_user', 'evaluate_quality']);
+    for (const name of READ_TOOLS) {
+      expect(capturedStreamConfig?.activeTools).not.toContain(name);
+    }
+  });
+});
+
+describe('POST /api/v1/ai/chat — Agent Q write tools (#1999)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capturedStreamConfig = undefined;
+    mockCtx = { userId: 'user-1', accountType: 'student', activeOrgId: null };
+    requireEntitlementMock.mockResolvedValue(undefined);
+    rateLimitCheckMock.mockReturnValue({ allowed: true });
+    getUsageMock.mockResolvedValue(usageInfo({ plan: 'pro', month: 200000, used: 0 }));
+  });
+
+  it('registers all seven write tools with needsApproval true', async () => {
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+
+    expect(WRITE_TOOL_NAMES).toHaveLength(7);
+    for (const name of WRITE_TOOL_NAMES) {
+      const tool = capturedStreamConfig?.tools?.[name];
+      expect(isRecord(tool) && tool.needsApproval === true, name).toBe(true);
+    }
+  });
+
+  it('excludes every write tool from a tutor session', async () => {
+    await POST(
+      jsonRequest({
+        messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: '/tutor osmosis' }] }],
+      }),
+    );
+
+    expect(capturedStreamConfig?.activeTools).toEqual(['ask_user', 'evaluate_quality']);
+    for (const name of WRITE_TOOL_NAMES) {
+      expect(capturedStreamConfig?.activeTools).not.toContain(name);
+    }
+  });
+
+  it('redacts card text, deck names and deck descriptions from the step trace tool input', async () => {
+    await POST(
+      jsonRequest({ messages: [{ id: '1', role: 'user', parts: [{ type: 'text', text: 'hi' }] }] }),
+    );
+    if (!capturedOnStepFinish) throw new Error('the route passed no onStepFinish');
+    vi.mocked(enqueueTrace).mockClear();
+
+    const front = 'SECRET FRONT CONTENT';
+    const back = 'SECRET BACK CONTENT';
+    const description = 'SECRET DECK DESCRIPTION';
+    const name = 'SECRET DECK NAME';
+    capturedOnStepFinish({
+      stepNumber: 1,
+      finishReason: 'tool-calls',
+      usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      toolCalls: [
+        { toolName: 'add_flashcards', input: { deckId: 'deck-1', cards: [{ front, back }] } },
+        { toolName: 'update_flashcard', input: { flashcardId: 'card-1', front, back } },
+        { toolName: 'update_deck', input: { deckId: 'deck-1', name, description } },
+        { toolName: 'create_deck', input: { name, description } },
+      ],
+    });
+
+    const traced = JSON.stringify(vi.mocked(enqueueTrace).mock.calls);
+    expect(traced).not.toContain(front);
+    expect(traced).not.toContain(back);
+    expect(traced).not.toContain(description);
+    expect(traced).not.toContain(name);
+    const inputs = vi
+      .mocked(enqueueTrace)
+      .mock.calls.filter(([event]) => event.eventType === 'tool_call')
+      .map(([event]) => JSON.parse(String(event.data.toolInput)) as unknown);
+    expect(inputs).toEqual([
+      { deckId: 'deck-1', count: 1 },
+      { flashcardId: 'card-1', hasFront: true, hasBack: true },
+      { deckId: 'deck-1', hasName: true, hasDescription: true },
+      { hasName: true, hasDescription: true },
+    ]);
   });
 });

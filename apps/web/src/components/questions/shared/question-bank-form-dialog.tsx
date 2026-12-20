@@ -1,20 +1,15 @@
 'use client';
 
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  Input,
-  Label,
-  Textarea,
-} from '@studiq/ui';
+import { Input, Label, Textarea } from '@studiq/ui';
 import { useState } from 'react';
 import {
   type SharingFieldsCopy,
   sharingFieldsCopy,
 } from '@/components/flashcards/shared/sharing-fields';
+import {
+  ContentFormBody,
+  ContentFormDialogShell,
+} from '@/components/shared/content-form-dialog-shell';
 import { ContentShareSection } from '@/components/shared/content-share-section';
 import type { ContentFormDialogProps } from '@/components/shared/content-form-dialog-props';
 import { ContentFormFooter } from '@/components/shared/content-form-footer';
@@ -48,6 +43,7 @@ function FormBody({
   cancelLabel,
   submitLabel,
   groups,
+  showShareFields = true,
   shareCopy,
   error,
   onCancel,
@@ -91,7 +87,7 @@ function FormBody({
 
   return (
     <>
-      <div className="space-y-4 py-4">
+      <ContentFormBody className="space-y-4 py-4">
         <div className="space-y-2">
           <Label htmlFor="bank-name">{nameLabel}</Label>
           <Input
@@ -116,9 +112,10 @@ function FormBody({
           value={share}
           groups={groups}
           copy={shareCopy}
+          showShareFields={showShareFields}
           error={error}
         />
-      </div>
+      </ContentFormBody>
       <ContentFormFooter
         cancelLabel={cancelLabel}
         submitLabel={submitLabel}
@@ -137,19 +134,18 @@ export function QuestionBankFormDialog({
   ...props
 }: ContentFormDialogProps) {
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{props.title}</DialogTitle>
-          <DialogDescription>{props.description}</DialogDescription>
-        </DialogHeader>
-        <FormBody
-          key={bodyKey}
-          {...props}
-          shareCopy={sharingFieldsCopy(props)}
-          onCancel={() => onOpenChange(false)}
-        />
-      </DialogContent>
-    </Dialog>
+    <ContentFormDialogShell
+      open={open}
+      onOpenChange={onOpenChange}
+      title={props.title}
+      description={props.description}
+    >
+      <FormBody
+        key={bodyKey}
+        {...props}
+        shareCopy={sharingFieldsCopy(props)}
+        onCancel={() => onOpenChange(false)}
+      />
+    </ContentFormDialogShell>
   );
 }

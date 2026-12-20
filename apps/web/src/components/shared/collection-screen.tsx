@@ -11,11 +11,12 @@ import {
   type MobileAction,
 } from '@/components/shared/action-menu/mobile-action-menu';
 import { BulkActionBar } from '@/components/shared/bulk-action-bar';
+import { CollectionPageHeader } from '@/components/shared/collection-page-header';
 import { ContentListToolbar } from '@/components/shared/content-list-toolbar';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
 import { MobileCreateFab } from '@/components/shared/mobile-create-fab';
 import { PageGrid } from '@/components/shared/page-grid';
-import { SelectAllRow } from '@/components/shared/select-all-row';
+import { ScrollportBottomBar } from '@/components/shared/scrollport-bottom-bar';
 import { isRecord, readString } from '@studiq/server/lib/record';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { useApiMutation, useApiQuery } from '@/hooks/use-api';
@@ -111,9 +112,10 @@ export interface CollectionScreenState<T extends { id: string }> {
   clearFilters: () => void;
   groupOptions: GroupOption[];
   myGroupIds: string[];
-  groupNameMap: Map<string, string>;
   /** Raw group list for the create/edit dialogs. */
   groupsData: GroupOption[] | undefined;
+  /** Groups the caller teaches, for the dedicated Share flow. */
+  shareGroups: GroupOption[];
   items: T[];
   total: number | undefined;
   isLoading: boolean;
@@ -166,8 +168,8 @@ export function useCollectionScreen<T extends { id: string }>({
   const {
     groupsData,
     options: groupOptions,
+    shareableOptions,
     myGroupIds,
-    groupNameMap,
     ready: groupsReady,
   } = useGroupOptions(groupFilter);
 
@@ -399,8 +401,8 @@ export function useCollectionScreen<T extends { id: string }>({
     clearFilters,
     groupOptions: groupFilter ? groupOptions : [],
     myGroupIds: groupFilter ? myGroupIds : [],
-    groupNameMap,
     groupsData,
+    shareGroups: groupFilter ? shareableOptions : [],
     items,
     total: clientRows
       ? clientQuery.data === undefined
@@ -470,11 +472,25 @@ export function contentFormDialogProps<
   };
 }
 
+/** Shared form-dialog props: groups, edit-only share hiding, error and labels. */
+export function contentFormDialogChrome<T extends { id: string }>(
+  screen: CollectionScreenState<T>,
+  formError: string | null,
+  t: ReturnType<typeof useTranslations>,
+) {
+  return {
+    groups: screen.groupsData,
+    showShareFields: !screen.editing,
+    error: formError ?? undefined,
+    ...contentFormDialogLabels(t),
+  };
+}
+
 /**
  * The copy every content form dialog shares: name, description, visibility and
  * the group picker. A dialog that adds a field spreads this and passes the rest.
  */
-export function contentFormDialogLabels(t: ReturnType<typeof useTranslations>) {
+function contentFormDialogLabels(t: ReturnType<typeof useTranslations>) {
   return {
     nameLabel: t('name_label'),
     namePlaceholder: t('name_placeholder'),
@@ -493,6 +509,10 @@ export function contentFormDialogLabels(t: ReturnType<typeof useTranslations>) {
 interface CollectionScreenProps<T extends { id: string }> {
   t: ReturnType<typeof useTranslations>;
   screen: CollectionScreenState<T>;
+  /** Page title shown above the toolbar. */
+  title?: string;
+  /** Action menu rendered inline with the page title. */
+  titleAction?: ReactNode;
   /** Toolbar buttons, e.g. create and import. */
   actions?: ReactNode;
   /** List-specific row inside the filter list, e.g. the deck "show suspended" toggle. */
@@ -535,6 +555,8 @@ interface CollectionScreenProps<T extends { id: string }> {
 export function CollectionScreen<T extends { id: string }>({
   t,
   screen,
+  title,
+  titleAction,
   actions,
   filterExtra,
   searchPlaceholder,
@@ -583,15 +605,7 @@ export function CollectionScreen<T extends { id: string }>({
 
   return (
     <div className="space-y-6">
-      {selection.isSelecting && screen.items.length > 0 && (
-        <SelectAllRow
-          t={t}
-          selectedCount={selection.selectedIds.size}
-          total={screen.items.length}
-          onSelectAll={() => selection.handleSelectAll(screen.items.map((item) => item.id))}
-          onDeselectAll={selection.handleDeselectAll}
-        />
-      )}
+      {title && <CollectionPageHeader title={title} action={titleAction} />}
 
       <ContentListToolbar
         searchInput={screen.searchInput}
@@ -613,7 +627,7 @@ export function CollectionScreen<T extends { id: string }>({
       />
 
       {(countLabel || mobileActions) && (
-        <div className="flex items-center gap-3">
+        <div className={`flex items-center gap-3 ${countLabel ? '' : 'sm:hidden'}`}>
           {countLabel && !screen.isLoading && !screen.orgsPending && screen.total !== undefined && (
             <p className="text-sm text-muted-foreground">{countLabel(screen.total)}</p>
           )}
@@ -673,16 +687,23 @@ export function CollectionScreen<T extends { id: string }>({
         <MobileCreateFab label={createAction.label} onCreate={createAction.onClick} />
       )}
 
-      <BulkActionBar
-        selectedCount={selection.selectedIds.size}
-        onClearSelection={selection.handleClearSelection}
-      >
-        {bulkActions ?? (
-          <Button variant="destructive" size="sm" onClick={deleteSelected}>
-            <Trash2 className="mr-1.5 h-4 w-4" /> {t('common_delete')}
-          </Button>
-        )}
-      </BulkActionBar>
+      <ScrollportBottomBar>
+        <BulkActionBar
+          t={t}
+          active={selection.isSelecting && screen.items.length > 0}
+          selectedCount={selection.selectedIds.size}
+          total={screen.items.length}
+          onSelectAll={() => selection.handleSelectAll(screen.items.map((item) => item.id))}
+          onDeselectAll={selection.handleDeselectAll}
+          onClearSelection={selection.handleClearSelection}
+        >
+          {bulkActions ?? (
+            <Button variant="destructive" size="sm" onClick={deleteSelected}>
+              <Trash2 className="mr-1.5 h-4 w-4" /> {t('common_delete')}
+            </Button>
+          )}
+        </BulkActionBar>
+      </ScrollportBottomBar>
     </div>
   );
 }

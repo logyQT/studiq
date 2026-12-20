@@ -33,7 +33,7 @@ export function seedQuizAnswers(
     if (!saved) continue;
 
     const value =
-      question.type === 'open'
+      question.type === 'open' || question.type === 'spelling'
         ? (saved.text_answer?.trim() ?? '')
         : (saved.selected_answer_id ?? '');
 
@@ -77,7 +77,7 @@ export function toSaveAnswersPayload(
   return questions.map((question): SavedAnswer => {
     const value = answers[question.id]?.trim();
     if (!value) return { questionId: question.id, skipped: true };
-    return question.type === 'open'
+    return question.type === 'open' || question.type === 'spelling'
       ? { questionId: question.id, textAnswer: value }
       : { questionId: question.id, selectedAnswerId: value };
   });

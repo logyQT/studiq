@@ -26,6 +26,10 @@ The root layout (`apps/web/src/app/layout.tsx`) renders `<SpeedInsights />` from
 
 The code ships the component. Data collection starts after you enable **Speed Insights** for the project in the Vercel dashboard. Core Web Vitals then appear per route after visitors load the site.
 
+Speed Insights is enabled on both Vercel projects: production and `studiq-staging` (#1954).
+
+`PagePerformance` removes the query string and the fragment from the page address before it is sent, because an address can carry an invitation token. The privacy page (`PrivacyPage.performance_text`) describes the data flow. Change that text when the data flow changes.
+
 ## Environment Variables
 
 The following variables must be configured in production:

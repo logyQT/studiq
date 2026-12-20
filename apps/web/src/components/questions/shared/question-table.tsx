@@ -287,6 +287,7 @@ export function QuestionTable({
             <SelectItem value="mcq">{t('mcq')}</SelectItem>
             <SelectItem value="true_false">{t('true_false_label')}</SelectItem>
             <SelectItem value="open">{t('open_label')}</SelectItem>
+            <SelectItem value="spelling">{t('spelling_label')}</SelectItem>
           </SelectContent>
         </Select>
       </div>
@@ -343,7 +344,9 @@ export function QuestionTable({
                       ? t('mcq')
                       : q.type === 'true_false'
                         ? t('true_false_label')
-                        : t('open_label')}
+                        : q.type === 'spelling'
+                          ? t('spelling_label')
+                          : t('open_label')}
                   </Badge>
                 </TableCell>
                 <TableCell>

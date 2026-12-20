@@ -16,10 +16,12 @@ import {
 } from '@studiq/ui';
 import {
   ArrowRight,
+  ChartColumn,
   CheckSquare,
   Eye,
   MoreVertical,
   Pencil,
+  Share2,
   Trash2,
   type LucideIcon,
 } from 'lucide-react';
@@ -229,6 +231,12 @@ export interface ActionMenuProps {
   select?: ActionMenuAction;
   /** Edit: `Pencil`, after select. */
   edit?: ActionMenuAction;
+  /** Dedicated Share flow: `Share2`, after edit. */
+  share?: ActionMenuAction;
+  /** Nested Share submenu; replaces the direct Share item when present. */
+  shareSubmenu?: ReactNode;
+  /** Collection stats: `ChartColumn`, after share. */
+  stats?: ActionMenuAction;
   /** The row's own page; the mode picks both the arrow and the word. */
   open?: ActionMenuOpen;
   /** Further edit and read actions, submenus included. */
@@ -309,6 +317,9 @@ export function ActionMenu({
   align = 'end',
   select,
   edit,
+  share,
+  shareSubmenu,
+  stats,
   open,
   actions,
   secondary,
@@ -336,6 +347,18 @@ export function ActionMenu({
         edit ? (
           <ActionMenuItem key="edit" icon={Pencil} touch={touch} onSelect={edit.onSelect}>
             {edit.label}
+          </ActionMenuItem>
+        ) : null,
+        shareSubmenu ? (
+          <Fragment key="share-submenu">{shareSubmenu}</Fragment>
+        ) : share ? (
+          <ActionMenuItem key="share" icon={Share2} touch={touch} onSelect={share.onSelect}>
+            {share.label}
+          </ActionMenuItem>
+        ) : null,
+        stats ? (
+          <ActionMenuItem key="stats" icon={ChartColumn} touch={touch} onSelect={stats.onSelect}>
+            {stats.label}
           </ActionMenuItem>
         ) : null,
         open ? (
@@ -394,10 +417,14 @@ export interface CardActionMenuProps {
   /** Enter selection mode; the kit also selects this row. */
   onSelect: () => void;
   onToggleSelect: () => void;
-  /** The surface's noun for selection: `select_cards` unless a bank is the row. */
-  selectKey?: 'select_cards' | 'select_banks';
+  /** The surface's noun for selection: `select_cards` unless a topic or bank is the row. */
+  selectKey?: 'select_cards' | 'select_topics' | 'select_banks';
   /** Present when the caller may edit, which names the item `common_edit`. */
   edit?: () => void;
+  /** Nested Share submenu; replaces a direct Share item. */
+  shareSubmenu?: ReactNode;
+  /** Open the collection stats surface, which names the item `common_stats`. */
+  stats?: () => void;
   /** The row's own page. */
   open?: ActionMenuOpen;
   actions?: ReactNode;
@@ -422,6 +449,8 @@ export function CardActionMenu({
   onToggleSelect,
   selectKey = 'select_cards',
   edit,
+  shareSubmenu,
+  stats,
   open,
   actions,
   secondary,
@@ -444,6 +473,8 @@ export function CardActionMenu({
         },
       }}
       edit={edit ? { label: t('common_edit'), onSelect: edit } : undefined}
+      shareSubmenu={shareSubmenu}
+      stats={stats ? { label: t('common_stats'), onSelect: stats } : undefined}
       open={open}
       actions={actions}
       secondary={secondary}
@@ -454,7 +485,7 @@ export function CardActionMenu({
   if (placement === 'row') return menu;
 
   return (
-    <div className="hover-capable:opacity-0 group-hover:opacity-100 transition-opacity shrink-0 -mr-2">
+    <div className="hover-capable:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0 -mr-2">
       {menu}
     </div>
   );

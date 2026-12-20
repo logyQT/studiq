@@ -2,6 +2,7 @@ import { AccountType, type RequestContext } from '@studiq/authz';
 import { accessibleFilter, Permission } from '@studiq/server/lib/authz';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isImpossibleFilter } from '@studiq/server/lib/rbac-filter';
+import { readableTopicIds } from '@studiq/server/lib/topic-access';
 import { isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
@@ -11,6 +12,7 @@ import type {
   FlashcardSearchResult,
   SearchResult,
   SearchType,
+  TopicSearchResult,
 } from '@studiq/server/models/search.model';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
@@ -19,29 +21,48 @@ function basePathOf(ctx: RequestContext): '/edu' | '/app' {
   return ctx.accountType === AccountType.EDUCATOR ? '/edu' : '/app';
 }
 
+/** The topic RPC ranks before the `topic.read` scope applies, so it returns spare rows. */
+const TOPIC_CANDIDATES = 20;
+
 export class SearchService {
   constructor(private clientFactory: () => Promise<SupabaseClient<Database>>) {}
 
-  /** Decks come first. Each type has its own limit. */
+  /** Decks come first, then topics, then cards. Each type has its own limit. */
   async search(
     q: string,
     ctx: RequestContext,
     limit = 10,
-    types: SearchType[] = ['deck', 'flashcard'],
+    types: SearchType[] = ['deck', 'topic', 'flashcard'],
   ): Promise<ServiceResult<SearchResult[]>> {
     const supabase = await this.clientFactory();
 
-    const filter = await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard');
-    if (isImpossibleFilter(filter)) return success([]);
+    const flashcardFilter =
+      types.includes('flashcard') || types.includes('deck')
+        ? await accessibleFilter(ctx, Permission.FLASHCARD_READ, 'flashcard')
+        : null;
+    const topicFilter = types.includes('topic')
+      ? await accessibleFilter(ctx, Permission.TOPIC_READ, 'topic')
+      : null;
 
-    const [cards, decks] = await Promise.all([
-      types.includes('flashcard') ? this.searchFlashcards(supabase, q, ctx, filter, limit) : null,
-      types.includes('deck') ? this.searchDecks(supabase, q, ctx, filter, limit) : null,
+    const [cards, decks, topics] = await Promise.all([
+      types.includes('flashcard') && flashcardFilter && !isImpossibleFilter(flashcardFilter)
+        ? this.searchFlashcards(supabase, q, ctx, flashcardFilter, limit)
+        : null,
+      types.includes('deck') && flashcardFilter && !isImpossibleFilter(flashcardFilter)
+        ? this.searchDecks(supabase, q, ctx, flashcardFilter, limit)
+        : null,
+      types.includes('topic') && topicFilter && !isImpossibleFilter(topicFilter)
+        ? this.searchTopics(supabase, q, ctx, topicFilter, limit)
+        : null,
     ]);
-    if (cards && isFailure(cards)) return cards;
-    if (decks && isFailure(decks)) return decks;
-
-    return success([...(decks?.data ?? []), ...(cards?.data ?? [])]);
+    const rows: SearchResult[] = [];
+    const answers: (ServiceResult<SearchResult[]> | null)[] = [decks, topics, cards];
+    for (const answer of answers) {
+      if (!answer) continue;
+      if (isFailure(answer)) return answer;
+      rows.push(...answer.data);
+    }
+    return success(rows);
   }
 
   private async searchDecks(
@@ -69,6 +90,43 @@ export class SearchService {
         href: `${basePathOf(ctx)}/flashcards/${row.id}`,
         rank: row.rank,
       })),
+    );
+  }
+
+  private async searchTopics(
+    supabase: SupabaseClient<Database>,
+    q: string,
+    ctx: RequestContext,
+    filter: Awaited<ReturnType<typeof accessibleFilter>>,
+    limit: number,
+  ): Promise<ServiceResult<TopicSearchResult[]>> {
+    const { data, error } = await supabase.rpc('search_topics', {
+      search_query: q,
+      result_limit: TOPIC_CANDIDATES,
+      p_organization_id: filter.organization_id,
+    });
+    if (error) return toDbFailure(error);
+
+    const rows = dbRows(data);
+    const readable = await readableTopicIds(
+      supabase,
+      rows.map((row) => row.id),
+      ctx,
+    );
+    if (isFailure(readable)) return readable;
+
+    return success(
+      rows
+        .filter((row) => readable.data.has(row.id))
+        .slice(0, Math.min(limit, 3))
+        .map((row) => ({
+          type: 'topic',
+          id: row.id,
+          title: row.name,
+          cardCount: row.card_count,
+          href: `${basePathOf(ctx)}/topics?topic=${row.id}`,
+          rank: row.rank,
+        })),
     );
   }
 

@@ -1,7 +1,6 @@
 import type { RequestContext } from '@studiq/authz';
 import { can, check, Permission } from '@studiq/server/lib/authz';
 import { AppError } from '@studiq/server/lib/errors';
-import { error as logError } from '@studiq/server/lib/log';
 import { wrapService } from '@studiq/server/lib/observability';
 import { isRecord } from '@studiq/server/lib/record';
 import { failure, type ServiceResult, success } from '@studiq/server/lib/service-result';
@@ -18,15 +17,8 @@ import {
 import { limitsResolver } from '@studiq/server/services/limits';
 import { questionService } from '@studiq/server/services/question.service';
 import { questionBankService } from '@studiq/server/services/question-bank.service';
-import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '../types/database';
-
-/**
- * Questions are removed 100 ids per request: one `in (…)` with the whole import (500 UUIDs)
- * is ~18 KB of query string and can be refused by a gateway, which would silently skip the
- * rollback and leave half-written questions behind.
- */
-const ROLLBACK_BATCH_SIZE = 100;
 
 /**
  * Question-bank import/export (#652). Export follows read and never truncates, import follows
@@ -106,8 +98,8 @@ export class QuestionTransferService {
   /**
    * Creates every question in one go. The rows were validated by the caller's schema; here
    * only what depends on the database is checked (the bank, the permission, the plan
-   * limit). The writes are separate requests, so a failure after the questions exist removes
-   * them again: an import either lands completely or not at all.
+   * limit). One database function writes questions, options, links and topics (#1836): an
+   * import either lands completely or not at all.
    */
   async importQuestions(
     ctx: RequestContext,
@@ -120,7 +112,7 @@ export class QuestionTransferService {
 
     const { data: bank } = await supabase
       .from('question_banks')
-      .select('id, created_by, organization_id, visibility')
+      .select('id, created_by, organization_id')
       .eq('id', bankId)
       .single();
     if (!bank) return failure('NOT_FOUND');
@@ -153,135 +145,14 @@ export class QuestionTransferService {
       questions.length,
     );
 
-    const topicIds = await this.resolveTopics(supabase, ctx, questions, organizationId);
-    if (!topicIds.success) return failure(topicIds.error);
-
-    // Ids are chosen here, so options and topic links never depend on the order a
-    // multi-row INSERT returns its rows in.
-    const prepared = questions.map((question) => ({ id: crypto.randomUUID(), question }));
-
-    const { error: questionError } = await supabase.from('questions').insert(
-      prepared.map(({ id, question }) => ({
-        id,
-        type: question.type,
-        content: question.content,
-        explanation: question.explanation ?? null,
-        model_answer: question.modelAnswer ?? null,
-        created_by: ctx.userId,
-        organization_id: organizationId,
-        visibility: bank.visibility,
-        bank_id: bankId,
-      })),
-    );
-    if (questionError) return toDbFailure(questionError);
-
-    const options = prepared.flatMap(({ id, question }) =>
-      question.answers.map((a, order) => ({
-        question_id: id,
-        content: a.content,
-        is_correct: a.isCorrect,
-        order_index: order,
-      })),
-    );
-    const links = prepared.flatMap(({ id, question }) =>
-      [...new Set(question.topics.map((name) => topicIds.data.get(name.toLowerCase())))]
-        .filter((topicId): topicId is string => !!topicId)
-        .map((topic_id) => ({ question_id: id, topic_id })),
-    );
-
-    const writes = [
-      options.length > 0 ? supabase.from('question_options').insert(options) : null,
-      links.length > 0 ? supabase.from('question_topic_assignments').insert(links) : null,
-    ];
-    for (const write of writes) {
-      const failed = write ? (await write).error : null;
-      if (failed) {
-        // Cascades remove the options and topic links of the questions created above.
-        const cleanup = await this.removeCreated(
-          supabase,
-          prepared.map((entry) => entry.id),
-        );
-        if (cleanup.error) {
-          // The leftovers are recorded here, but the response still describes the failure the
-          // caller hit: a cleanup error is not an authorization verdict (`42501` would turn a
-          // half-written import into "you may not add questions"), and the span should carry the
-          // cause, not the rollback.
-          logError('question-transfer.rollback_failed', {
-            bankId,
-            total: prepared.length,
-            remaining: cleanup.remaining,
-            originalError: `${failed.code}: ${failed.message}`,
-            cleanupError: `${cleanup.error.code}: ${cleanup.error.message}`,
-          });
-        }
-        return toDbFailure(failed);
-      }
-    }
+    const { error } = await supabase.rpc('import_bank_questions', {
+      p_bank_id: bankId,
+      p_questions: questions,
+    });
+    // The function raises `P0002` when the bank disappeared after the read above.
+    if (error) return error.code === 'P0002' ? failure('NOT_FOUND') : toDbFailure(error);
 
     return success({ imported: questions.length });
-  }
-
-  /**
-   * Deletes the questions of a failed import in batches. `remaining` counts the ids still in the
-   * database when batching stopped, the failed batch included, so the log does not overstate what
-   * the rollback left behind.
-   */
-  private async removeCreated(
-    supabase: SupabaseClient<Database>,
-    ids: string[],
-  ): Promise<{ error: PostgrestError | null; remaining: number }> {
-    for (let i = 0; i < ids.length; i += ROLLBACK_BATCH_SIZE) {
-      const { error } = await supabase
-        .from('questions')
-        .delete()
-        .in('id', ids.slice(i, i + ROLLBACK_BATCH_SIZE));
-      if (error) return { error, remaining: ids.length - i };
-    }
-    return { error: null, remaining: 0 };
-  }
-
-  /** Name (lower case) -> topic id for every topic the file mentions; missing ones are created. */
-  private async resolveTopics(
-    supabase: SupabaseClient<Database>,
-    ctx: RequestContext,
-    questions: TransferQuestion[],
-    organizationId: string | null,
-  ): Promise<ServiceResult<Map<string, string>>> {
-    const wanted = new Map<string, string>();
-    for (const q of questions) {
-      for (const name of q.topics) {
-        if (!wanted.has(name.toLowerCase())) wanted.set(name.toLowerCase(), name);
-      }
-    }
-    const byName = new Map<string, string>();
-    if (wanted.size === 0) return success(byName);
-
-    let existing = supabase.from('topics').select('id, name').eq('created_by', ctx.userId);
-    existing = organizationId
-      ? existing.eq('organization_id', organizationId)
-      : existing.is('organization_id', null);
-    const { data: own, error } = await existing;
-    if (error) return toDbFailure(error);
-    for (const topic of dbRows(own)) byName.set(topic.name.toLowerCase(), topic.id);
-
-    const missing = [...wanted].filter(([key]) => !byName.has(key)).map(([, name]) => name);
-    if (missing.length > 0) {
-      const { data: created, error: createError } = await supabase
-        .from('topics')
-        .insert(
-          missing.map((name) => ({
-            name,
-            created_by: ctx.userId,
-            organization_id: organizationId,
-            visibility: 'personal',
-          })),
-        )
-        .select('id, name');
-      if (createError) return toDbFailure(createError);
-      for (const topic of dbRows(created)) byName.set(topic.name.toLowerCase(), topic.id);
-    }
-
-    return success(byName);
   }
 }
 

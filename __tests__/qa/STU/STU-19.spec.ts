@@ -25,8 +25,8 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  * written, and no other tenant is touched.
  *
  * Reconciliation notes (walk on the shared app, 2026-10-29, Polish UI):
- * 1. The toolbar action is labelled „Importuj” (not „Importuj CSV”); the dialog
- *    it opens is titled „Importuj CSV”. The spec clicks the shipped label.
+ * 1. The page title menu („Akcje kolekcji: Fiszki”) offers „Importuj”; the dialog
+ *    it opens is titled „Importuj CSV”.
  * 2. The dropzone copy is „Upuść plik CSV tutaj lub kliknij, aby przeglądać”
  *    and the hint lists the accepted headers (`front, back, topic, deck`).
  * 3. Step 4 says „Wpisz nazwę talii (domyślnie «Zaimportowane Fiszki»)”, but the
@@ -43,8 +43,9 @@ import { loadTenant, loginAs } from '#test/qa/fixtures/tenant';
  *    (`front`, `back`, `topic`), a 10-row preview out of 12 with the
  *    „Wyświetlanie 10 z 12 wierszy” counter and the „Importuj 12 fiszek” action.
  * 2. Result: „Import zakończony” / „Zaimportowano 12 z 12 fiszek”, no error table.
- * 3. The deck list then shows exactly one deck, „Zaimportowane Fiszki · 12 fiszek”.
- * 4. Opening it lists all 12 cards with the CSV's front, back and topic.
+ * 3. The deck list then shows exactly one deck, „Zaimportowane Fiszki” (no counter).
+ * 4. Opening it shows the deck's 12-fiszki count and lists all 12 cards with the CSV's
+ *    front, back and topic.
  */
 
 const CASE = 'STU-19';
@@ -65,8 +66,9 @@ const COPY = {
   manage: 'Zarządzaj',
   defaultDeck: 'Zaimportowane Fiszki',
   cardCount: '12 fiszek',
-  emptyDeckCount: '0 talii',
-  deckCount: '1 talia',
+  noDecks: 'Nic tutaj jeszcze nie ma, stwórz swoją pierwszą talię!',
+  collectionActions: 'Akcje kolekcji: Fiszki',
+  importItem: 'Importuj',
   headers: ['#', 'Przód (Pytanie)', 'Tył (Odpowiedź)', 'Tematy (Opcjonalnie)'],
 } as const;
 
@@ -114,10 +116,11 @@ test.describe('@case:STU-19 @area:STU @prio:P1 student CSV import', () => {
 
     // --- Prerequisite: a fresh student with an empty deck list --------------
     await page.goto('/app/flashcards');
-    await expect(page.getByText(COPY.emptyDeckCount, { exact: true })).toBeVisible();
+    await expect(page.getByText(COPY.noDecks, { exact: true })).toBeVisible();
 
-    // --- Step 1: „Importuj” on the deck list -------------------------------
-    await page.getByRole('button', { name: COPY.importAction, exact: true }).click();
+    // --- Step 1: „Importuj” in the deck-list title menu --------------------
+    await page.getByRole('button', { name: COPY.collectionActions, exact: true }).click();
+    await page.getByRole('menuitem', { name: COPY.importItem, exact: true }).click();
     const dialog = importDialog(page);
     await expect(
       dialog.getByRole('heading', { name: COPY.dialogTitle, exact: true }),
@@ -179,15 +182,10 @@ test.describe('@case:STU-19 @area:STU @prio:P1 student CSV import', () => {
     await expect(importDialog(page)).toHaveCount(0);
 
     // --- Expected result: one deck with all cards -------------------------
-    await expect(page.getByText(COPY.deckCount, { exact: true })).toBeVisible();
-
     const deckCard = page
       .locator('[data-slot="card"]')
       .filter({ has: page.getByText(COPY.defaultDeck, { exact: true }) });
     await expect(deckCard, 'the import created exactly one deck').toHaveCount(1);
-    // The deck card renders its mobile and desktop body in the same DOM node, so
-    // the counter is asserted on the card text rather than on one badge.
-    await expect(deckCard, 'the deck holds every imported card').toContainText(COPY.cardCount);
 
     await deckCard.getByRole('button', { name: COPY.manage, exact: true }).click();
 

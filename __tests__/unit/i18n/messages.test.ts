@@ -114,10 +114,11 @@ const DECK_GROUP_REQUIRED_NAMESPACES = [
 const QUESTION_BANK_EMPTY_STATE_KEYS = ['no_banks'] as const;
 
 /**
- * The five collection screens render the shared frame, and the frame looks its copy
- * up in the screen's own namespace: `SelectAllRow` needs the select-all triple and
- * the no-results view needs the collection's noun. #1243 shipped
- * `EduFlashcardDecksPage.deselect_all` because nothing asserted this per namespace.
+ * The five collection screens render the shared frame, and the frame's
+ * `BulkActionBar` looks its copy up in the screen's own namespace: the select-all
+ * controls need the select-all triple and the no-results view needs the collection's
+ * noun. #1243 shipped `EduFlashcardDecksPage.deselect_all` because nothing asserted
+ * this per namespace.
  */
 const COLLECTION_SCREEN_NAMESPACES = [
   ['EduFlashcardDecksPage', 'decks_count'],
@@ -127,7 +128,7 @@ const COLLECTION_SCREEN_NAMESPACES = [
   ['QuestionBankManagement', 'banks_count'],
 ] as const;
 
-/** The two deck *view* namespaces render `SelectAllRow` on their flashcard grid. */
+/** The two deck *view* namespaces render the bulk action bar's select-all controls. */
 const SELECT_ALL_KEYS = ['select_all', 'deselect_all', 'n_selected'] as const;
 
 /**
@@ -171,6 +172,8 @@ const APP_QUIZ_REVIEW_KEYS = [
   'type_mcq',
   'type_true_false',
   'type_open',
+  'type_spelling',
+  'correct_spelling',
   'your_answer',
   'no_answer',
   'explanation',
@@ -353,7 +356,7 @@ describe.each(Object.entries(locales))('i18n messages (%s)', (_locale, messages)
     );
   });
 
-  it('translates the select-all row in every deck view namespace', () => {
+  it('translates the select-all controls in every deck view namespace', () => {
     for (const namespace of DECK_VIEW_NAMESPACES) {
       const copy = messages[namespace] as Record<string, string>;
 

@@ -1,6 +1,7 @@
 import type { Browser, Page } from '@playwright/test';
 import { asJson, json } from '#test/helpers/json';
 import { createQaSupabase } from '#test/helpers/db-admin';
+import { clearRoster } from '#test/qa/fixtures/clear-roster';
 import {
   expect,
   loadTenant,
@@ -146,6 +147,7 @@ async function setGroupMembers(
   groupId: string,
   members: Array<{ userId: string; role: 'teacher' | 'member' }>,
 ): Promise<void> {
+  await clearRoster(groupId);
   const response = await page.request.put(`/api/v1/organization/groups/${groupId}/members`, {
     data: { members },
   });

@@ -61,6 +61,9 @@ export const topicKeys = {
   // Topic pickers (`?limit=200`) — org-scoped, and nested under `topicKeys.all`
   // so topic CRUD invalidations refresh them.
   options: (orgId?: string | null) => ['topics', 'options', orgId ?? null] as const,
+  // One topic resolves under the active org, so the entry carries it (#1327).
+  detail: (id: string | null, orgId: string | null | undefined) =>
+    ['topics', 'detail', orgId ?? 'personal', id] as const,
 };
 
 export const questionKeys = {
@@ -180,6 +183,12 @@ export const teacherStatsKeys = {
 export const searchKeys = {
   all: ['search'] as const,
   query: (q: string) => ['search', q] as const,
+};
+
+/** Plan usage counts follow the active org's limits, so the org is a key segment. */
+export const usageKeys = {
+  all: ['me', 'usage'] as const,
+  org: (orgId: string | null | undefined) => ['me', 'usage', orgId ?? 'personal'] as const,
 };
 
 export const paymentKeys = {

@@ -19,7 +19,7 @@ Zalogowany teacher1@dev.local.
 ## Expected result
 
 - Tytuł „Talie fiszek” i jeden przycisk „Filtry”, którego wierszami są wymiary: „Moje” (własność) i „Grupy” (przypisanie do grup). Grupy otwierają się w panelu obok listy. Brak selecta zakresu i brak opcji „Udostępnione”.
-- T1 widzi własne talie (O1G1T1, O2G1T1 zależnie od aktywnej organizacji) z plakietkami grup.
+- T1 widzi własne talie (O1G1T1, O2G1T1 zależnie od aktywnej organizacji) z awatarami udostępnionych grup: edytowalna talia ma przycisk „Usuń udostępnianie: … — grupa …”, a talia tylko do podglądu statyczną etykietę „Udostępniono grupie …”. Karty i lista nie pokazują licznika talii.
 - Talie T2 (O1G2T2) widoczne zgodnie z regułami uprawnień (zanotuj – oczekiwane: tylko jeśli T1 ma dostęp organizacyjny).
 
 ## QA tenant fixture (reconciled)
@@ -36,9 +36,9 @@ case's own tenant and never the legacy accounts.
   `tenantKey('qa/cases/EDU-DECK-01.md', 'EDU-DECK-01#<suffix>', 'qa-shared')` +
   `tenantId(key, entity)`. The spec reads the ids through `loadTenant('EDU-DECK-01')`.
 - Content (created by the spec through the product API, idempotently):
-  - one personal deck owned by the teacher — the `O1G1T1` analogue without a group badge;
+  - one personal deck owned by the teacher — the `O1G1T1` analogue without a shared-group avatar;
   - one group deck owned by the teacher and shared to `G1` — the `O1G1T1` analogue with a
-    group badge;
+    shared-group avatar;
   - one group deck owned by the manager and shared to `G1` — the "content shared by another
     org member" analogue (`O1G2T2`), visible to the teacher only through the group read rule.
 - The tenant seeder enrolls group members as group `member`; only a group `teacher` may share

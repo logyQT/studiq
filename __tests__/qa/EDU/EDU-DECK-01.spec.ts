@@ -33,8 +33,8 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *    „Udostępnione” option.
  * 3. The group filter is a single multi-select with the „Dowolna grupa” placeholder
  *    and the „Moje grupy” quick action (the educator belongs to `G1`).
- * 4. The educator's own decks are listed with their group badges: the group deck
- *    carries `G1`, the personal deck carries none.
+ * 4. The educator's own decks are listed with their shared-group avatars: the group
+ *    deck carries `G1`, the personal deck carries none.
  * 5. „Moje” narrows the list to the educator's own decks; „Wszystkie” brings the
  *    group-shared deck back.
  * 6. „Moje grupy” selects the educator's groups, leaves only the `G1` decks, marks
@@ -101,18 +101,6 @@ async function listDecks(page: Page): Promise<DeckListResult> {
   return getData<DeckListResult>(page, `${DECKS_URL}?sortBy=created_at&sortOrder=desc&limit=100`);
 }
 
-/** Polish plural for the deck counter line (`decks_count`). */
-function decksCountLabel(count: number): string {
-  if (count === 1) return '1 talia';
-  if (count >= 2 && count <= 4) return `${count} talie`;
-  return `${count} talii`;
-}
-
-/** The deck-list counter (`<p>{n} talii</p>`) must show the given total. */
-async function expectDecksCount(page: Page, count: number): Promise<void> {
-  await expect(page.getByText(decksCountLabel(count), { exact: true })).toBeVisible();
-}
-
 /** The card of the deck with this name (the title is the card's `h3`). */
 function deckCard(page: Page, name: string): Locator {
   return page.locator('[data-slot="card"]').filter({
@@ -120,9 +108,11 @@ function deckCard(page: Page, name: string): Locator {
   });
 }
 
-/** Visible group badges on a card (the flashcard counter is a badge too). */
-function visibleGroupBadges(card: Locator, groupName: string): Locator {
-  return card.locator('[data-slot="badge"]:visible').filter({ hasText: groupName });
+/** The shared-group avatar on a card: unshare trigger when editable, static label otherwise. */
+function sharedGroupAvatar(card: Locator, itemName: string, groupName: string): Locator {
+  return card
+    .getByRole('button', { name: `Usuń udostępnianie: ${itemName} — grupa ${groupName}` })
+    .or(card.getByRole('img', { name: `Udostępniono grupie ${groupName}` }));
 }
 
 /**
@@ -255,23 +245,22 @@ test.describe('@case:EDU-DECK-01 @area:EDU @prio:P2 educator flashcard deck hub'
       'the manager deck is shared to the tenant group',
     ).toEqual([group.id]);
 
-    await expectDecksCount(page, 3);
     for (const name of Object.values(DECKS)) {
       await expect(deckCard(page, name), `card "${name}"`).toBeVisible();
     }
 
-    // Group badges: both group decks carry G1, the personal deck carries none.
+    // Shared-group avatars: both group decks carry G1, the personal deck carries none.
     await expect(
-      visibleGroupBadges(deckCard(page, DECKS.ownGroup), group.name),
-      'own group deck badge',
+      sharedGroupAvatar(deckCard(page, DECKS.ownGroup), DECKS.ownGroup, group.name),
+      'own group deck shared-group avatar',
     ).toHaveCount(1);
     await expect(
-      visibleGroupBadges(deckCard(page, DECKS.shared), group.name),
-      'shared group deck badge',
+      sharedGroupAvatar(deckCard(page, DECKS.shared), DECKS.shared, group.name),
+      'shared group deck shared-group avatar',
     ).toHaveCount(1);
     await expect(
-      visibleGroupBadges(deckCard(page, DECKS.ownPersonal), group.name),
-      'personal deck has no group badge',
+      sharedGroupAvatar(deckCard(page, DECKS.ownPersonal), DECKS.ownPersonal, group.name),
+      'personal deck has no shared-group avatar',
     ).toHaveCount(0);
 
     // --- Step 2a: the scope filter -----------------------------------------
@@ -299,7 +288,6 @@ test.describe('@case:EDU-DECK-01 @area:EDU @prio:P2 educator flashcard deck hub'
     await mineRequest;
     await closeFilterPopover(page);
 
-    await expectDecksCount(page, 2);
     await expect(deckCard(page, DECKS.ownGroup)).toBeVisible();
     await expect(deckCard(page, DECKS.ownPersonal)).toBeVisible();
     await expect(deckCard(page, DECKS.shared), 'not the educator’s deck').toHaveCount(0);
@@ -310,7 +298,6 @@ test.describe('@case:EDU-DECK-01 @area:EDU @prio:P2 educator flashcard deck hub'
     await expect(filterRow(COPY.ownerMine)).toHaveAttribute('aria-checked', 'true');
     await filterRow(COPY.ownerMine).click();
     await closeFilterPopover(page);
-    await expectDecksCount(page, 3);
     await expect(deckCard(page, DECKS.shared)).toBeVisible();
     await expect(filters).toContainText(COPY.filters);
 
@@ -332,7 +319,6 @@ test.describe('@case:EDU-DECK-01 @area:EDU @prio:P2 educator flashcard deck hub'
     await groupRequest;
     await closeFilterPopover(page);
 
-    await expectDecksCount(page, 2);
     // With every own group selected the chip is „Grupy”, not the group's name.
     await expect(filters).toContainText(COPY.groups);
     await expect(deckCard(page, DECKS.ownGroup)).toBeVisible();
@@ -346,7 +332,6 @@ test.describe('@case:EDU-DECK-01 @area:EDU @prio:P2 educator flashcard deck hub'
     await closeFilterPopover(page);
 
     await expect(filters).toContainText(COPY.filters);
-    await expectDecksCount(page, 3);
     await expect(deckCard(page, DECKS.ownPersonal)).toBeVisible();
 
     // --- Step 3: the suspend filter is a row, not a toolbar button --------

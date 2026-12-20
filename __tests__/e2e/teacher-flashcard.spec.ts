@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { t } from '#test/e2e/utils';
+import { t, tWithName } from '#test/e2e/utils';
 import { expect, signIn, test } from '#test/e2e/fixtures/tenant';
 
 const deckUrl = /\/edu\/flashcards\/[0-9a-f-]{36}$/;
@@ -174,9 +174,16 @@ test.describe('Teacher Flashcards', () => {
     await page.getByRole('button', { name: t('A11y.mobile_actions') }).click();
 
     const items = page.getByRole('menuitem');
-    await expect(items).toHaveCount(2);
+    await expect(items).toHaveCount(1);
+    await expect(items.first()).toHaveText(t('EduFlashcardDecksPage.select_cards'));
+    await page.keyboard.press('Escape');
 
-    const labels = [t('Common.common_import'), t('EduFlashcardDecksPage.select_cards')];
-    for (const [i, label] of labels.entries()) await expect(items.nth(i)).toHaveText(label);
+    // Import is in the page-title menu, not the mobile row menu.
+    await page
+      .getByRole('button', {
+        name: tWithName('A11y.collection_actions_for', t('EduFlashcardDecksPage.title')),
+      })
+      .click();
+    await expect(page.getByRole('menuitem', { name: t('Common.common_import') })).toBeVisible();
   });
 });

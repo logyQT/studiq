@@ -21,7 +21,7 @@ export interface ChecklistRow {
   onClick?: () => void;
 }
 
-/** A getting-started card: a title, a dismiss button and one link per step. */
+/** The Next steps card: a title, a dismiss button and one link per step. */
 export function ChecklistCard({
   t,
   allDone,
@@ -70,12 +70,10 @@ function ChecklistItems({ items }: { items: ChecklistRow[] }) {
           >
             <div
               className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${
-                item.done
-                  ? 'border-green-500 bg-green-50 dark:bg-green-950'
-                  : 'border-muted-foreground/30'
+                item.done ? 'border-success/50 bg-success/10' : 'border-muted-foreground/30'
               }`}
             >
-              {item.done && <Check className="size-3 text-green-600" />}
+              {item.done && <Check className="size-3 text-success" />}
             </div>
             <span className={item.done ? 'line-through' : ''}>{item.label}</span>
             {item.badge && <Badge variant="secondary">{item.badge}</Badge>}

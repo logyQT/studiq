@@ -116,7 +116,7 @@ export default function PrintAssignmentClient() {
         const q = aq.question;
         const isMcq = q.type === 'mcq';
         const isTf = q.type === 'true_false';
-        const isOpen = q.type === 'open';
+        const isOpen = q.type === 'open' || q.type === 'spelling';
 
         return (
           <div key={aq.id} className="question-block">

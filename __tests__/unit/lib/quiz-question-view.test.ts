@@ -25,7 +25,11 @@ function typeLabelFor(type: string) {
   return t('type_mcq');
 }
 
-function renderFixture(subject: QuizSubject, result?: ReactNode) {
+function renderFixture(
+  subject: QuizSubject,
+  result?: ReactNode,
+  extra: { map?: ReactNode; tally?: string } = {},
+) {
   const question = QUIZ_QUESTION_FIXTURES.pl[subject];
 
   return renderToStaticMarkup(
@@ -42,6 +46,7 @@ function renderFixture(subject: QuizSubject, result?: ReactNode) {
           answerPlaceholder: t('answer_placeholder'),
         },
         result,
+        ...extra,
       }),
     ),
   );
@@ -105,6 +110,70 @@ describe('QuizQuestionView', () => {
     expect(html).toMatch(/class="[^"]*grid grid-cols-2[^"]*"/);
   });
 
+  it('renders a spelling question as a text input with autocorrect disabled', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        NextIntlClientProvider,
+        { locale: 'pl', messages: pl },
+        createElement(QuizQuestionView, {
+          question: {
+            stem: 'dom',
+            options: [],
+            selectedOptionId: null,
+            textAnswer: '',
+            position: 1,
+            total: 1,
+            type: 'spelling',
+          },
+          labels: {
+            questionOf: t('question_of', { current: 1, total: 1 }),
+            typeLabel: t('type_spelling'),
+            submit: t('submit'),
+            submitting: t('submitting'),
+            answerPlaceholder: t('answer_placeholder'),
+          },
+        }),
+      ),
+    );
+
+    expect(html).toContain('<input');
+    expect(html).toMatch(/spell[Cc]heck="false"/);
+    expect(html).toMatch(/auto[Cc]orrect="off"/);
+    expect(html).not.toContain('<textarea');
+  });
+
+  it('renders a check action until the answer was checked', () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        NextIntlClientProvider,
+        { locale: 'pl', messages: pl },
+        createElement(QuizQuestionView, {
+          question: {
+            stem: 'dom',
+            options: [],
+            selectedOptionId: null,
+            textAnswer: 'house',
+            position: 1,
+            total: 2,
+            type: 'spelling',
+          },
+          labels: {
+            questionOf: t('question_of', { current: 1, total: 2 }),
+            typeLabel: t('type_spelling'),
+            submit: t('submit'),
+            submitting: t('submitting'),
+            answerPlaceholder: t('answer_placeholder'),
+            check: t('check'),
+            checking: t('checking'),
+          },
+          onCheck: () => undefined,
+        }),
+      ),
+    );
+
+    expect(html).toContain(t('check'));
+  });
+
   it('renders an open question as a textarea and never as options', () => {
     const html = renderFixture('language');
 
@@ -119,6 +188,17 @@ describe('QuizQuestionView', () => {
     expect(html).toContain('role="progressbar"');
     expect(html).toContain('aria-valuenow="20"');
     expect(html).toContain('aria-valuemax="100"');
+  });
+
+  it('replaces the progressbar with the map slot and its tally when a map is passed', () => {
+    const html = renderFixture('biology', undefined, {
+      map: createElement('div', { 'data-testid': 'question-map' }, 'Mapa'),
+      tally: t('map_unanswered', { count: 2 }),
+    });
+
+    expect(html).not.toContain('role="progressbar"');
+    expect(html).toContain('data-testid="question-map"');
+    expect(html).toContain(t('map_unanswered', { count: 2 }));
   });
 
   it('replaces the whole card body with the result and keeps the frame around it', () => {

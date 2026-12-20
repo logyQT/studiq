@@ -275,10 +275,10 @@ test.describe('@case:EDU-Q-02 @area:EDU @prio:P1 multiple-choice question', () =
     ).toBeVisible();
     await expect(form.getByText(COPY.dialogDescription, { exact: true })).toBeVisible();
 
-    // The type select offers exactly the three question types and defaults to MCQ;
+    // The type select offers the four question types and defaults to MCQ;
     // the case's step picks „Wielokrotny wybór” explicitly.
     await form.locator('[data-slot="select-trigger"]').click();
-    await expect(page.getByRole('option')).toHaveCount(3);
+    await expect(page.getByRole('option')).toHaveCount(4);
     await page.getByRole('option', { name: COPY.typeMcq, exact: true }).click();
     await expect(form.locator('[data-slot="select-trigger"]')).toContainText(COPY.typeMcq);
 

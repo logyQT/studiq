@@ -57,7 +57,7 @@ bunx playwright test -c __tests__/qa/playwright.qa.config.ts \
 
 ## Observed on the shared app (walk, qa-env-5)
 
-- `/app/topics` renders the „Moja Nauka › Menedżer Tematów” breadcrumb, the „Nowy Temat”
+- `/app/topics` renders the „Moja Nauka › Tematy” breadcrumb, the „Nowy Temat”
   toolbar button, the search field („Szukaj tematów...”), the scope select („Wszystkie”),
   the group multi-select („Dowolna grupa”), the sort select („Od najnowszych”) and, on an
   empty tenant, the empty state „Nic tutaj jeszcze nie ma, stwórz swój pierwszy temat!”
@@ -66,8 +66,8 @@ bunx playwright test -c __tests__/qa/playwright.qa.config.ts \
   and the buttons „Anuluj” / „Utwórz”. A student's dialog has no visibility radio — the
   group picker only renders when the API returns manageable groups (managers), which the
   case does not require.
-- Saving „Matematyka” shows „Temat utworzony”, closes the dialog and adds a card with the
-  „0 fiszek” badge, owned by the signed-in student.
+- Saving „Matematyka” shows „Temat utworzony”, closes the dialog and adds a card owned by
+  the signed-in student; the card shows no flashcard counter.
 - The card menu is „Więcej akcji: <nazwa>” with „Wybierz” / „Edytuj” / „Usuń”. „Edytuj”
   opens „Edytuj Temat” / „Zaktualizuj nazwę tematu” prefilled with the current name;
   saving shows „Temat zaktualizowany”, closes the dialog and the card takes the new name

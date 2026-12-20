@@ -2,19 +2,25 @@ import { createListQuerySchema, groupsParamSchema } from '@studiq/server/lib/que
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
 
+export const DECK_NAME_MAX_LENGTH = 128;
+export const DECK_DESCRIPTION_MAX_LENGTH = 255;
+
 const DeckNameSchema = z
   .string({ error: ValidationErrorCode.REQUIRED })
   .trim()
   .nonempty({ error: ValidationErrorCode.REQUIRED })
   .min(1, { error: ValidationErrorCode.TOO_SHORT })
-  .max(128, { error: ValidationErrorCode.TOO_LONG });
+  .max(DECK_NAME_MAX_LENGTH, { error: ValidationErrorCode.TOO_LONG });
 
 export const CreateDeckSchema = registry.register(
   'CreateFlashcardDeckRequest',
   z
     .object({
       name: DeckNameSchema,
-      description: z.string().max(255, { error: ValidationErrorCode.TOO_LONG }).optional(),
+      description: z
+        .string()
+        .max(DECK_DESCRIPTION_MAX_LENGTH, { error: ValidationErrorCode.TOO_LONG })
+        .optional(),
       flashcardIds: z.array(z.uuid()).optional(),
       groupIds: z.array(z.string().uuid()).optional(),
       visibility: z.enum(['personal', 'group']).optional(),
@@ -31,7 +37,10 @@ export const UpdateDeckSchema = registry.register(
   z
     .object({
       name: DeckNameSchema.optional(),
-      description: z.string().max(255, { error: ValidationErrorCode.TOO_LONG }).optional(),
+      description: z
+        .string()
+        .max(DECK_DESCRIPTION_MAX_LENGTH, { error: ValidationErrorCode.TOO_LONG })
+        .optional(),
       flashcardIds: z.array(z.uuid({ error: ValidationErrorCode.UUID_INVALID })).optional(),
       groupIds: z.array(z.string().uuid()).optional(),
       suspended: z.boolean().optional(),
@@ -74,7 +83,10 @@ export const BulkCreateDeckSchema = registry.register(
       .array(
         z.object({
           name: DeckNameSchema,
-          description: z.string().max(255, { error: ValidationErrorCode.TOO_LONG }).optional(),
+          description: z
+            .string()
+            .max(DECK_DESCRIPTION_MAX_LENGTH, { error: ValidationErrorCode.TOO_LONG })
+            .optional(),
         }),
       )
       .min(1, { error: ValidationErrorCode.TOO_FEW }),

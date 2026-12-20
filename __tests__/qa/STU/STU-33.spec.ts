@@ -290,7 +290,6 @@ test.describe('@case:STU-33 @area:STU @prio:P2 edit and delete a question and it
     await expect(page).toHaveURL(/\/app\/questions$/);
     const card = bankCard(page, BANK_NAME);
     await expect(card, 'the seeded bank is in the student list').toBeVisible();
-    await expect(card).toContainText('2 pytania');
     await card.getByRole('button', { name: COPY.manage, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/app/questions/${bank.id}$`));
     await expect(page.getByRole('heading', { name: BANK_NAME, exact: true })).toBeVisible();

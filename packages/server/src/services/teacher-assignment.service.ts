@@ -10,6 +10,7 @@ import {
   readAttemptQuestions,
   readServedQuestionIds,
   snapshotFromJson,
+  withoutSpellingAnswers,
   writeAssignmentSnapshots,
 } from '@studiq/server/lib/assignment-snapshot';
 import { loadTargetedAssignment } from '@studiq/server/lib/assignment-access';
@@ -1125,6 +1126,7 @@ export class TeacherAssignmentService {
     if (error) return toDbFailure(error);
 
     await this.notifier.assignmentPublished({ assignmentId: id, teacherId: ctx.userId });
+    await this.notifier.bankItemsReserved({ assignmentId: id, publisherId: ctx.userId });
     return success(updated);
   }
 
@@ -1945,7 +1947,7 @@ export class TeacherAssignmentService {
 
     return success({
       ...toAttemptPayload(attempt),
-      questions: payloads,
+      questions: payloads.map(withoutSpellingAnswers),
     });
   }
 
@@ -2034,7 +2036,10 @@ export class TeacherAssignmentService {
     const questions = await readAttemptQuestions(supabase, attempt);
     if (isFailure(questions)) return questions;
 
-    return success({ ...toAttemptPayload(attempt), questions: questions.data });
+    return success({
+      ...toAttemptPayload(attempt),
+      questions: questions.data.map(withoutSpellingAnswers),
+    });
   }
 
   /**

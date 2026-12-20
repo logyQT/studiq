@@ -434,9 +434,9 @@ export function QuestionBankDetailScreen({
 
       <QuestionBulk
         bankId={bankId}
-        selected={questions.filter((q) => selection.selectedIds.has(q.id))}
+        questions={questions}
+        selection={selection}
         bank={bank}
-        onClearSelection={selection.handleClearSelection}
         topics={topics}
         usage={usage}
         t={t}

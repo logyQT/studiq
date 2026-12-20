@@ -1,11 +1,11 @@
 'use client';
 
-import { Button, Label, RadioGroup, RadioGroupItem, Textarea } from '@studiq/ui';
+import { Button, Input, Label, RadioGroup, RadioGroupItem, Textarea } from '@studiq/ui';
 import { Clock, ImagePlus, Upload } from 'lucide-react';
 import Image from 'next/image';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { SubmitConfirmDialog } from '@/components/assignments/submit-confirm-dialog';
 import { BackLink } from '@/components/shared/back-link';
@@ -14,6 +14,7 @@ import { useApiMutation, useApiQuery } from '@/hooks/use-api';
 import { useBreadcrumbLabel } from '@/hooks/use-breadcrumbs';
 import { useQuizDraftAutosave } from '@/hooks/use-quiz-draft-autosave';
 import { ApiError, apiPost } from '@/lib/api';
+import { isSpellingEnter, spellingEnterAction } from '@/lib/quiz-keyboard';
 import {
   seedQuizAnswers,
   seedQuizPhotos,
@@ -265,17 +266,30 @@ export default function TakeAssignmentPage() {
 
   const isMcq = question.type === 'mcq' || question.type === 'true_false';
   const isOpen = question.type === 'open';
+  const isSpelling = question.type === 'spelling';
   const progress = `${currentIndex + 1} / ${attempt.questions.length}`;
-  const submitLabel =
-    currentIndex === attempt.questions.length - 1
-      ? submitting
-        ? t('submitting')
-        : t('submit')
-      : undefined;
+  const isLastQuestion = currentIndex === attempt.questions.length - 1;
+  const submitLabel = isLastQuestion ? (submitting ? t('submitting') : t('submit')) : undefined;
 
   const remainingSeconds = remainingMs !== null ? Math.floor(remainingMs / 1000) : null;
   const minutesLeft = remainingSeconds !== null ? Math.floor(remainingSeconds / 60) : null;
   const secondsLeft = remainingSeconds !== null ? remainingSeconds % 60 : null;
+  const spellingAnswer = answers[question.id] ?? '';
+
+  function handleSpellingKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (!isSpellingEnter(event)) return;
+    const action = spellingEnterAction({
+      answer: spellingAnswer,
+      checkAction: false,
+      isLastQuestion,
+      actionDisabled: submitting,
+      onNext: () => setCurrentIndex((index) => index + 1),
+      onSubmit: () => setConfirmOpen(true),
+    });
+    if (!action) return;
+    event.preventDefault();
+    action();
+  }
 
   return (
     <div className="p-6 max-w-2xl mx-auto space-y-6">
@@ -335,6 +349,19 @@ export default function TakeAssignmentPage() {
               ))}
             </div>
           </RadioGroup>
+        )}
+
+        {isSpelling && (
+          <Input
+            value={answers[question.id] ?? ''}
+            onChange={(e) => setAnswers((prev) => ({ ...prev, [question.id]: e.target.value }))}
+            onKeyDown={handleSpellingKeyDown}
+            placeholder={t('answer_placeholder')}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+          />
         )}
 
         {isOpen && (

@@ -9,7 +9,7 @@ import { reviewState } from '@studiq/server/lib/assignment-visibility';
 import { recordReviewExposure } from '@studiq/server/lib/exposure-ledger';
 import { wrapService } from '@studiq/server/lib/observability';
 import { callerIsLearnerOnAssignment } from '@studiq/server/lib/question-seal';
-import { carriesAnswerKey } from '@studiq/server/lib/question-keys';
+import { carriesAnswerKey, withAnswerKey } from '@studiq/server/lib/question-keys';
 import { failure, isFailure, type ServiceResult, success } from '@studiq/server/lib/service-result';
 import { createClient } from '@studiq/server/lib/supabase/server';
 import { dbRows } from '@studiq/server/lib/supabase/rows';
@@ -166,15 +166,15 @@ export class AssessmentReviewService {
     const items = reviewItems.data.map((item) => {
       const answer = answers.get(item.questionId);
       const graded = item.snapshot.type !== 'open';
-      const correctOptionIds = new Set(item.key.correctOptionIds);
+      const keyed = withAnswerKey(item.snapshot, item.key);
       return {
         itemId: item.questionId,
         type: item.snapshot.type,
         content: item.snapshot.content,
-        options: item.snapshot.question_answers.map((option) => ({
+        options: keyed.question_answers.map((option) => ({
           id: option.id,
           content: option.content,
-          isCorrect: correctOptionIds.has(option.id),
+          isCorrect: option.is_correct,
         })),
         explanation: item.key.explanation,
         modelAnswer: item.key.modelAnswer,

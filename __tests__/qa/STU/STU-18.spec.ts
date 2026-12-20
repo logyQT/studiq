@@ -24,10 +24,9 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
  *    „Usunąć talię?” with the description „To trwale usunie talię. Tej akcji nie
  *    można cofnąć.” and the buttons „Anuluj” / „Usuń”.
  * 2. „Anuluj” closes the dialog, shows no toast and deletes nothing: the deck is
- *    still listed („1 talia”) and `GET /api/v1/flashcards/decks/:id` still
- *    returns it.
+ *    still listed and `GET /api/v1/flashcards/decks/:id` still returns it.
  * 3. Confirming with „Usuń” shows the toast „Talia usunięta”, drops the deck from
- *    the list („0 talii”, empty state) and the deck API answers 404 afterwards.
+ *    the list (empty state) and the deck API answers 404 afterwards.
  */
 
 const CASE = 'STU-18';
@@ -41,8 +40,6 @@ const COPY = {
   cancel: 'Anuluj',
   confirm: 'Usuń',
   deletedToast: 'Talia usunięta',
-  oneDeck: '1 talia',
-  noDecks: '0 talii',
   emptyState: 'Nic tutaj jeszcze nie ma, stwórz swoją pierwszą talię!',
 } as const;
 
@@ -63,11 +60,6 @@ function deckCard(page: Page, name: string) {
   return page
     .locator('main .group:visible')
     .filter({ has: page.getByRole('heading', { name, exact: true }) });
-}
-
-/** The deck counter above the grid („N talii”). */
-function deckCount(page: Page, text: string) {
-  return page.locator('main p').filter({ hasText: new RegExp(`^${text}$`) });
 }
 
 /**
@@ -113,7 +105,6 @@ test.describe('STU-18 @area:STU @prio:P2 delete deck', () => {
     const response = await page.goto('/app/flashcards');
     expect(response?.status(), 'GET /app/flashcards').toBe(200);
     await expect(page).toHaveURL(/\/app\/flashcards$/);
-    await expect(deckCount(page, COPY.oneDeck)).toBeVisible();
     await expect(deckCard(page, deckName)).toHaveCount(1);
 
     // ── Step 1: „Usuń” opens the confirmation dialog with the stated copy ────
@@ -130,7 +121,6 @@ test.describe('STU-18 @area:STU @prio:P2 delete deck', () => {
     await expect(dialog).toBeHidden();
     await expect(page.locator('[data-sonner-toast]'), 'no toast on cancel').toHaveCount(0);
 
-    await expect(deckCount(page, COPY.oneDeck)).toBeVisible();
     await expect(deckCard(page, deckName), 'the deck survives „Anuluj”').toHaveCount(1);
 
     const stillThere = await page.request.get(`/api/v1/flashcards/decks/${deck.id}`);
@@ -147,7 +137,6 @@ test.describe('STU-18 @area:STU @prio:P2 delete deck', () => {
     await expect(page.getByRole('dialog')).toBeHidden();
 
     await expect(deckCard(page, deckName), 'the deleted deck is gone from the grid').toHaveCount(0);
-    await expect(deckCount(page, COPY.noDecks)).toBeVisible();
     await expect(page.getByText(COPY.emptyState, { exact: true })).toBeVisible();
 
     const gone = await page.request.get(`/api/v1/flashcards/decks/${deck.id}`);

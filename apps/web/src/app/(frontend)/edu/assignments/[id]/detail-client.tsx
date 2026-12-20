@@ -1059,6 +1059,7 @@ export default function AssignmentDetailClient() {
                             <option value="mcq">{t('type_mcq')}</option>
                             <option value="true_false">{t('type_true_false')}</option>
                             <option value="open">{t('type_open')}</option>
+                            <option value="spelling">{t('type_spelling')}</option>
                           </select>
                         </div>
                       </div>
@@ -1165,7 +1166,7 @@ export default function AssignmentDetailClient() {
                       <div className="space-y-2">
                         <Label>{t('question_types')}</Label>
                         <div className="flex gap-4">
-                          {(['mcq', 'true_false', 'open'] as const).map((type) => (
+                          {(['mcq', 'true_false', 'open', 'spelling'] as const).map((type) => (
                             <label key={type} className="flex items-center gap-2 text-sm">
                               <input
                                 type="checkbox"

@@ -16,7 +16,7 @@ import { qaAppUrl } from '#test/helpers/qa-pointer';
  *
  * An `org-limit` tenant sits one seat below its plan capacity (`ONB-10`): an org
  * with an admin, two teachers and one member, plus two invitee accounts that are
- * **not** org members, so they can accept an invitation through `/app/join`.
+ * **not** org members, so they can accept an invitation through `/setup?intent=join`.
  *
  * A `two-org` tenant (`MGR-03`, `SEC-02`) is one manager who administers two
  * organizations; `org` mirrors the first one and `orgA` / `orgB` carry each

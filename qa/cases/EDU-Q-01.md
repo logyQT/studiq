@@ -42,11 +42,11 @@ version uses the case's own tenant and never the legacy accounts.
   „Widoczność” („Tylko ja” / „Grupy”); choosing „Grupy” reveals the group
   multi-select „Wybierz grupy...”, which lists the active organization's groups only
   (`G1`, `G2`). „Utwórz” answers the toast „Bank pytań utworzony”.
-- The created card shows the description, the `G1` badge, „0 pytań” and „Zarządzaj”
-  for its author; the API stores `visibility: 'group'` with `groupIds: [G1]` and the
-  tenant `organization_id`.
-- The `G1` student's `/app/questions` lists the same card with the `G1` badge and
-  „Podgląd banku” (no „Zarządzaj”). The detail shows the notice „Podgląd banku.
+- The created card shows the description, the `G1` shared-group avatar and „Zarządzaj”
+  for its author; cards show no question counter. The API stores `visibility: 'group'` with
+  `groupIds: [G1]`, the tenant `organization_id`, and `question_count: 0`.
+- The `G1` student's `/app/questions` lists the same card with the static `G1` avatar
+  („Udostępniono grupie G1”) and „Podgląd banku” (no „Zarządzaj”). The detail shows the notice „Podgląd banku.
   Pytania może dodawać i zmieniać tylko jego autor lub nauczyciel.”, no „Utwórz
   pytanie”, and the empty row „Brak pytań w tym banku.”.
 - The `G2` student's `/app/questions` does not render the bank and
@@ -69,6 +69,6 @@ version uses the case's own tenant and never the legacy accounts.
 
 ## Expected result
 
-- Toast „Bank pytań utworzony”; student1 widzi bank z etykietą „Podgląd banku”.
+- Toast „Bank pytań utworzony”; student1 widzi bank z etykietą „Podgląd banku” i awatarem grupy `G1`.
 - Student spoza grupy nie widzi banku.
 - Filtry banków: jeden przycisk „Filtry” z wierszami „Moje” i „Grupy”; pojedyncza grupa wybrana w panelu zawęża listę; brak osobnego selecta zakresu.

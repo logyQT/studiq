@@ -56,11 +56,8 @@ const COPY = {
   revoke: 'Anuluj',
   showAccepted: 'Pokaż zaakceptowane',
   noInvitations: 'Brak wysłanych zaproszeń',
-  joinTitle: 'Dołącz do klasy',
-  joinDescription: 'Wpisz kod zaproszenia lub wklej link zaproszenia, aby dołączyć do klasy',
   joinSubmit: 'Dołącz',
-  joinedToast: 'Dołączyłeś do klasy!',
-  invalidToken: 'Nieprawidłowy lub wygasły kod zaproszenia',
+  doneTitle: 'Gotowe. Miłej pracy.',
 } as const;
 
 interface OrgMembership {
@@ -208,19 +205,12 @@ function isInvitesRequest(response: Response, accepted: boolean): boolean {
   );
 }
 
-function isAcceptRequest(response: Response): boolean {
-  return (
-    new URL(response.url()).pathname === '/api/v1/organization/invites/accept' &&
-    response.request().method() === 'POST'
-  );
-}
-
 function rowFor(page: Page, email: string) {
   return page.locator('table tbody tr').filter({ hasText: email });
 }
 
 test.describe('MGR-INV-04 — accepting an invite as an existing user', () => {
-  test('the invitee joins /app/join with the invited role, and the token is single-use', async ({
+  test('the invitee joins through /setup with the invited role, and the token is single-use', async ({
     page,
   }) => {
     test.setTimeout(180_000);
@@ -298,7 +288,7 @@ test.describe('MGR-INV-04 — accepting an invite as an existing user', () => {
     await expect(pendingRow).toContainText(INVITE_ROLE_LABEL);
     await expect(pendingRow).toContainText(COPY.pending);
 
-    // --- Step 1b: the existing user accepts from /app/join -------------------
+    // --- Step 1b: the existing user accepts through the /join handoff --------
     await logout(page);
     await loginAs(page, tenant, 'invitee1', {
       locale: 'pl',
@@ -310,26 +300,30 @@ test.describe('MGR-INV-04 — accepting an invite as an existing user', () => {
     // yet — exactly the legacy `student3` (B2C) situation the case describes.
     expect(await memberships(page), 'the invitee starts outside every organization').toEqual([]);
 
-    await page.goto('/app/join');
-    await expect(page.locator('[data-slot="card-title"]', { hasText: COPY.joinTitle })).toHaveCount(
-      1,
+    // The public invitation link hands a signed-in user to the setup join step
+    // with the token intact (ADR-0016 §4.5).
+    await page.goto(`/join?token=${encodeURIComponent(created.data.inviteCode)}`);
+    await expect(page).toHaveURL(
+      new RegExp(`/setup\\?intent=join&token=${created.data.inviteCode}$`),
+      { timeout: 15_000 },
     );
-    await expect(page.getByText(COPY.joinDescription, { exact: true })).toBeVisible();
+    const tokenInput = page.locator('#setup-invite-code');
+    await expect(tokenInput).toHaveValue(created.data.inviteCode);
 
-    const tokenInput = page.locator('#token');
-    const submit = page.locator('form button[type="submit"]');
-
-    await tokenInput.fill(created.data.inviteLink);
-    await watchToasts(page);
-    const acceptResponse = page.waitForResponse(isAcceptRequest);
-    await submit.click();
+    const acceptResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === '/api/v1/setup/finalize' &&
+        response.request().method() === 'POST',
+    );
+    await page.getByRole('button', { name: COPY.joinSubmit, exact: true }).click();
 
     const accepted = await acceptResponse;
-    expect(accepted.status(), 'POST /api/v1/organization/invites/accept').toBe(200);
+    expect(accepted.status(), 'POST /api/v1/setup/finalize').toBe(200);
     expect((await json<{ success: boolean }>(accepted)).success).toBe(true);
 
-    await expectToast(page, COPY.joinedToast);
-    await expect(tokenInput).toHaveValue('');
+    await expect(page).toHaveURL(/\/setup$/);
+    await expect(page.getByRole('heading', { level: 1, name: COPY.doneTitle })).toBeVisible();
+    await expect(page.locator('#setup-invite-code')).toHaveCount(0);
 
     // Server state: the organization is now active for the invitee, with the
     // role **from the invitation** (not the default `member`).
@@ -343,20 +337,18 @@ test.describe('MGR-INV-04 — accepting an invite as an existing user', () => {
     });
 
     // --- Step 1c: the same token is single-use ------------------------------
-    await tokenInput.fill(created.data.inviteLink);
-    await watchToasts(page);
-    const reuseResponse = page.waitForResponse(isAcceptRequest);
-    await submit.click();
-
-    const reused = await reuseResponse;
+    const reused = await page.request.post('/api/v1/organization/invites/accept', {
+      data: { token: created.data.inviteCode },
+    });
     expect(reused.status(), 'the used token must be rejected').toBe(410);
     expect(await reused.json()).toMatchObject({ success: false, error: 'GONE' });
 
-    await expectToast(page, COPY.invalidToken);
-    // The failure stays visible next to the field, not only in the transient toast.
-    await expect(page.locator('#token-error')).toHaveText(COPY.invalidToken);
-    await expect(tokenInput).toHaveAttribute('aria-invalid', 'true');
-    await expect(tokenInput).toHaveValue(created.data.inviteLink);
+    // Reopening the link as the completed account lands on Done, never the join
+    // step with a spent code.
+    await page.goto(`/join?token=${encodeURIComponent(created.data.inviteCode)}`);
+    await expect(page).toHaveURL(/\/setup$/, { timeout: 15_000 });
+    await expect(page.getByRole('heading', { level: 1, name: COPY.doneTitle })).toBeVisible();
+    await expect(page.locator('#setup-invite-code')).toHaveCount(0);
 
     // The rejected replay changes nothing: still one organization, same role.
     const afterReplay = await memberships(page);

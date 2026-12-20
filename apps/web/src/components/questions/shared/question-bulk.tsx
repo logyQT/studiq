@@ -23,9 +23,11 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { useBulkDeleteImpact } from '@/components/questions/shared/question-usage';
 import { BulkActionBar } from '@/components/shared/bulk-action-bar';
 import { DeleteConfirmDialog } from '@/components/shared/delete-confirm-dialog';
+import { ScrollportBottomBar } from '@/components/shared/scrollport-bottom-bar';
 import { useApiQuery } from '@/hooks/use-api';
 import { useOrgs } from '@/hooks/use-orgs';
 import { usePermission } from '@/hooks/use-permission';
+import type { useSelection } from '@/hooks/use-selection';
 import { apiPost } from '@/lib/api';
 import { questionKeys } from '@/lib/query-keys';
 import { type BulkBank, questionBulkAccess } from '@/lib/question-bulk-access';
@@ -36,10 +38,10 @@ type TopicOperation = 'add' | 'remove';
 
 interface QuestionBulkProps {
   bankId: string;
-  /** The selected questions of the current page. */
-  selected: Array<{ id: string; created_by: string }>;
+  /** The questions of the current page; "select all" covers these. */
+  questions: Array<{ id: string; created_by: string }>;
+  selection: ReturnType<typeof useSelection<string>>;
   bank: BulkBank | undefined;
-  onClearSelection: () => void;
   topics: Topic[];
   /** Where each listed item is used; staff only. */
   usage: Record<string, QuestionUsage>;
@@ -52,15 +54,16 @@ interface QuestionBulkProps {
  */
 export function QuestionBulk({
   bankId,
-  selected,
+  questions,
+  selection,
   bank: currentBank,
-  onClearSelection,
   topics,
   usage,
   t,
 }: QuestionBulkProps) {
   const permission = usePermission();
   const { user } = useAuth();
+  const selected = questions.filter((question) => selection.selectedIds.has(question.id));
   const selectedIds = selected.map((question) => question.id);
   const can = questionBulkAccess(selected, currentBank, permission, user?.id);
   const deleteDescription = useBulkDeleteImpact(
@@ -112,7 +115,7 @@ export function QuestionBulk({
         toast.warning(t('bulk_skipped', { count: result.skipped.length }));
       }
       void queryClient.invalidateQueries({ queryKey: questionKeys.all });
-      onClearSelection();
+      selection.handleClearSelection();
       close();
     } catch {
       toast.error(t('bulk_failed'));
@@ -129,23 +132,33 @@ export function QuestionBulk({
 
   return (
     <>
-      <BulkActionBar selectedCount={selectedIds.length} onClearSelection={onClearSelection}>
-        {can.copy && (
-          <Button variant="outline" size="sm" onClick={() => setDialog('copy')}>
-            <Copy className="mr-1.5 h-4 w-4" /> {t('bulk_copy')}
-          </Button>
-        )}
-        {can.topics && (
-          <Button variant="outline" size="sm" onClick={() => setDialog('topics')}>
-            <Tag className="mr-1.5 h-4 w-4" /> {t('bulk_topics')}
-          </Button>
-        )}
-        {can.delete && (
-          <Button variant="destructive" size="sm" onClick={() => setDialog('delete')}>
-            <Trash2 className="mr-1.5 h-4 w-4" /> {t('common_delete')}
-          </Button>
-        )}
-      </BulkActionBar>
+      <ScrollportBottomBar>
+        <BulkActionBar
+          t={t}
+          active={selectedIds.length > 0}
+          selectedCount={selectedIds.length}
+          total={questions.length}
+          onSelectAll={() => selection.handleSelectAll(questions.map((question) => question.id))}
+          onDeselectAll={selection.handleDeselectAll}
+          onClearSelection={selection.handleClearSelection}
+        >
+          {can.copy && (
+            <Button variant="outline" size="sm" onClick={() => setDialog('copy')}>
+              <Copy className="mr-1.5 h-4 w-4" /> {t('bulk_copy')}
+            </Button>
+          )}
+          {can.topics && (
+            <Button variant="outline" size="sm" onClick={() => setDialog('topics')}>
+              <Tag className="mr-1.5 h-4 w-4" /> {t('bulk_topics')}
+            </Button>
+          )}
+          {can.delete && (
+            <Button variant="destructive" size="sm" onClick={() => setDialog('delete')}>
+              <Trash2 className="mr-1.5 h-4 w-4" /> {t('common_delete')}
+            </Button>
+          )}
+        </BulkActionBar>
+      </ScrollportBottomBar>
 
       <DeleteConfirmDialog
         open={dialog === 'delete'}

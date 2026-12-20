@@ -1,17 +1,13 @@
 'use client';
 
-import {
-  Card,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  Input,
-  Textarea,
-} from '@studiq/ui';
+import { Input, Textarea } from '@studiq/ui';
 import { useId, useState } from 'react';
 import { sharingFieldsCopy } from '@/components/flashcards/shared/sharing-fields';
+import { ContentFormCard, ContentFormGradientIcon } from '@/components/shared/content-form-card';
+import {
+  ContentFormBody,
+  ContentFormDialogShell,
+} from '@/components/shared/content-form-dialog-shell';
 import { ContentShareSection } from '@/components/shared/content-share-section';
 import type { ContentFormDialogProps } from '@/components/shared/content-form-dialog-props';
 import { ContentFormFooter } from '@/components/shared/content-form-footer';
@@ -46,6 +42,7 @@ function FormBody({
   groupsPlaceholder,
   groupsEmptyText,
   groupsRequiredText,
+  showShareFields = true,
   error,
 }: FormBodyProps) {
   const [formData, setFormData] = useState(
@@ -66,56 +63,50 @@ function FormBody({
 
   return (
     <>
-      <div className="py-4">
-        <Card className="p-5 pb-3">
-          <div className="flex items-start gap-3">
-            <div className="h-10 w-10 rounded-xl bg-muted/40 border border-border/50 shadow-sm flex items-center justify-center shrink-0">
-              <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none">
-                <defs>
-                  <linearGradient id="dialog-grad" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stopColor={gradient.from} />
-                    <stop offset="100%" stopColor={gradient.to} />
-                  </linearGradient>
-                </defs>
+      <ContentFormBody className="py-4">
+        <ContentFormCard
+          contentClassName="space-y-3"
+          icon={
+            <ContentFormGradientIcon gradient={gradient}>
+              {(paint) => (
                 <path
                   d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"
-                  stroke="url(#dialog-grad)"
+                  stroke={paint}
                   strokeWidth="2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
-              </svg>
-            </div>
-            <div className="flex-1 space-y-3">
-              <label htmlFor={`${id}-name`} className="sr-only">
-                {nameLabel}
-              </label>
-              <Input
-                id={`${id}-name`}
-                value={formData.name}
-                onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
-                placeholder={namePlaceholder}
-                className="text-lg font-bold tracking-tight h-auto py-0 px-0 border-0 border-b rounded-none focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-primary"
-              />
-              <label htmlFor={`${id}-description`} className="sr-only">
-                {descriptionLabel}
-              </label>
-              <Textarea
-                id={`${id}-description`}
-                value={formData.description}
-                onChange={(e) =>
-                  setFormData((prev) => ({
-                    ...prev,
-                    description: e.target.value,
-                  }))
-                }
-                placeholder={descriptionPlaceholder}
-                rows={2}
-                className="text-sm text-muted-foreground resize-none px-0 border-0 border-b rounded-none focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-primary"
-              />
-            </div>
-          </div>
-        </Card>
+              )}
+            </ContentFormGradientIcon>
+          }
+        >
+          <label htmlFor={`${id}-name`} className="sr-only">
+            {nameLabel}
+          </label>
+          <Input
+            id={`${id}-name`}
+            value={formData.name}
+            onChange={(e) => setFormData((prev) => ({ ...prev, name: e.target.value }))}
+            placeholder={namePlaceholder}
+            className="text-lg font-bold tracking-tight h-auto py-0 px-0 border-0 border-b rounded-none focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-primary"
+          />
+          <label htmlFor={`${id}-description`} className="sr-only">
+            {descriptionLabel}
+          </label>
+          <Textarea
+            id={`${id}-description`}
+            value={formData.description}
+            onChange={(e) =>
+              setFormData((prev) => ({
+                ...prev,
+                description: e.target.value,
+              }))
+            }
+            placeholder={descriptionPlaceholder}
+            rows={2}
+            className="text-sm text-muted-foreground resize-none px-0 border-0 border-b rounded-none focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-primary"
+          />
+        </ContentFormCard>
         <ContentShareSection
           idPrefix="visibility"
           value={share}
@@ -128,9 +119,10 @@ function FormBody({
             groupsEmptyText,
             groupsRequiredText,
           })}
+          showShareFields={showShareFields}
           error={error}
         />
-      </div>
+      </ContentFormBody>
       <ContentFormFooter
         cancelLabel={cancelLabel}
         submitLabel={submitLabel}
@@ -164,40 +156,41 @@ export function DeckFormDialog({
   groupsPlaceholder,
   groupsEmptyText,
   groupsRequiredText,
+  showShareFields,
   error,
   bodyKey,
 }: DeckFormDialogProps) {
   const gradient = DIALOG_GRADIENT_HEX;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        <FormBody
-          key={bodyKey}
-          gradient={gradient}
-          initialValues={initialValues}
-          nameLabel={nameLabel}
-          namePlaceholder={namePlaceholder}
-          descriptionLabel={descriptionLabel}
-          descriptionPlaceholder={descriptionPlaceholder}
-          cancelLabel={cancelLabel}
-          submitLabel={submitLabel}
-          onSubmit={onSubmit}
-          onCancel={() => onOpenChange(false)}
-          groups={groups}
-          visibilityLabel={visibilityLabel}
-          visibilityPersonalLabel={visibilityPersonalLabel}
-          visibilityGroupLabel={visibilityGroupLabel}
-          groupsPlaceholder={groupsPlaceholder}
-          groupsEmptyText={groupsEmptyText}
-          groupsRequiredText={groupsRequiredText}
-          error={error}
-        />
-      </DialogContent>
-    </Dialog>
+    <ContentFormDialogShell
+      open={open}
+      onOpenChange={onOpenChange}
+      title={title}
+      description={description}
+    >
+      <FormBody
+        key={bodyKey}
+        gradient={gradient}
+        initialValues={initialValues}
+        nameLabel={nameLabel}
+        namePlaceholder={namePlaceholder}
+        descriptionLabel={descriptionLabel}
+        descriptionPlaceholder={descriptionPlaceholder}
+        cancelLabel={cancelLabel}
+        submitLabel={submitLabel}
+        onSubmit={onSubmit}
+        onCancel={() => onOpenChange(false)}
+        groups={groups}
+        visibilityLabel={visibilityLabel}
+        visibilityPersonalLabel={visibilityPersonalLabel}
+        visibilityGroupLabel={visibilityGroupLabel}
+        groupsPlaceholder={groupsPlaceholder}
+        groupsEmptyText={groupsEmptyText}
+        groupsRequiredText={groupsRequiredText}
+        showShareFields={showShareFields}
+        error={error}
+      />
+    </ContentFormDialogShell>
   );
 }
