@@ -13,6 +13,7 @@ import { EntityNotFound } from '@/components/shared/entity-not-found';
 import { HeldNotice } from '@/components/shared/held-notice';
 import { useQuizDraftAutosave } from '@/hooks/use-quiz-draft-autosave';
 import { apiGet, apiPost } from '@/lib/api';
+import { questionTypeLabelKey } from '@/lib/question-type-labels';
 import { quizAttemptKeys } from '@/lib/query-keys';
 import {
   type DraftQuestion,
@@ -31,28 +32,31 @@ interface AttemptDetails {
   score: number;
   total_questions: number;
   completed_at: string | null;
+  config: { feedbackMode?: 'standard' | 'immediate' } | null;
   questions: Question[];
   answers: Record<string, QuizDraftAnswer>;
+  /** Verdicts of already checked answers, restored after a reload of immediate feedback. */
+  checkedAnswers?: Record<string, CheckFeedback>;
   /** Items a published assessment holds right now; absent when none is held. */
   heldCount?: number;
   heldUntil?: string | null;
 }
 
-/** Question types the generator produces; anything else falls back to its raw value. */
-const QUESTION_TYPE_KEYS = {
-  mcq: 'type_mcq',
-  true_false: 'type_true_false',
-  open: 'type_open',
-} as const;
-
-type QuestionTypeKey = keyof typeof QUESTION_TYPE_KEYS;
-
-function isQuestionTypeKey(value: string): value is QuestionTypeKey {
-  return Object.hasOwn(QUESTION_TYPE_KEYS, value);
+interface CheckFeedback {
+  questionId: string;
+  correct: boolean | null;
+  correctOptionIds: string[];
+  acceptedAnswers: string[];
+  explanation: string | null;
+  modelAnswer: string | null;
 }
 
 export default function QuizTakingPage() {
   const t = useTranslations('AppQuizTakingPage');
+  const typeLabelOf = (type: string) => {
+    const key = questionTypeLabelKey(type);
+    return key ? t(key) : type.replace('_', ' ');
+  };
   const params = useParams<{ attemptId: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -63,6 +67,8 @@ export default function QuizTakingPage() {
   const [currentQ, setCurrentQ] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string | undefined>>({});
   const [submitting, setSubmitting] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [feedback, setFeedback] = useState<Record<string, CheckFeedback>>({});
   const [leftBehind, setLeftBehind] = useState<ReadonlySet<number>>(new Set());
   const headingRef = useRef<HTMLDivElement>(null);
 
@@ -82,6 +88,7 @@ export default function QuizTakingPage() {
         }
         const seeded = seedQuizAnswers(data.questions, data.answers);
         setAnswers(seeded);
+        setFeedback(data.checkedAnswers ?? {});
         // The server has this state already: only a change from it is saved.
         draft.markSaved(data.questions, seeded);
         setAttempt(data);
@@ -93,6 +100,23 @@ export default function QuizTakingPage() {
         setLoading(false);
       });
   }, [attemptId, router, t, draft]);
+
+  async function checkCurrentAnswer() {
+    if (!attempt || !currentQuestion || checking) return;
+    const [entry] = toSaveAnswersPayload([currentQuestion], answers);
+    if (!entry || entry.skipped) return;
+    setChecking(true);
+    try {
+      const result = await apiPost<CheckFeedback>(`/api/v1/quiz/${attemptId}/check`, {
+        answer: entry,
+      });
+      setFeedback((previous) => ({ ...previous, [currentQuestion.id]: result }));
+    } catch {
+      toast.error(t('check_failed'));
+    } finally {
+      setChecking(false);
+    }
+  }
 
   async function submitQuiz() {
     if (!attempt || submitting) return;
@@ -130,6 +154,27 @@ export default function QuizTakingPage() {
   }
 
   const blankCount = questions.filter((question) => !answers[question.id]?.trim()).length;
+  const isImmediate = attempt.config?.feedbackMode === 'immediate';
+  const currentFeedback = currentQuestion ? feedback[currentQuestion.id] : undefined;
+  const correctLabels = currentQuestion
+    ? currentQuestion.question_answers
+        .filter((option) => currentFeedback?.correctOptionIds.includes(option.id))
+        .map((option) => option.content)
+    : [];
+  const feedbackAnswerLine =
+    currentQuestion && currentFeedback
+      ? currentQuestion.type === 'spelling'
+        ? currentFeedback.acceptedAnswers.length > 0
+          ? t('correct_spelling', { answer: currentFeedback.acceptedAnswers.join(' / ') })
+          : null
+        : currentQuestion.type === 'open'
+          ? currentFeedback.modelAnswer
+            ? t('model_answer_is', { answer: currentFeedback.modelAnswer })
+            : null
+          : !currentFeedback.correct && correctLabels.length > 0
+            ? t('correct_answer_is', { answer: correctLabels.join(', ') })
+            : null
+      : null;
 
   function isAnswered(index: number): boolean {
     const question = questions[index];
@@ -177,20 +222,25 @@ export default function QuizTakingPage() {
               label: answer.content,
             })),
             selectedOptionId:
-              currentQuestion.type === 'open' ? null : (answers[currentQuestion.id] ?? null),
-            textAnswer: currentQuestion.type === 'open' ? (answers[currentQuestion.id] ?? '') : '',
+              currentQuestion.type === 'open' || currentQuestion.type === 'spelling'
+                ? null
+                : (answers[currentQuestion.id] ?? null),
+            textAnswer:
+              currentQuestion.type === 'open' || currentQuestion.type === 'spelling'
+                ? (answers[currentQuestion.id] ?? '')
+                : '',
             position: currentQ + 1,
             total: questions.length,
             type: currentQuestion.type,
           }}
           labels={{
             questionOf: t('question_of', { current: currentQ + 1, total: questions.length }),
-            typeLabel: isQuestionTypeKey(currentQuestion.type)
-              ? t(QUESTION_TYPE_KEYS[currentQuestion.type])
-              : currentQuestion.type.replace('_', ' '),
+            typeLabel: typeLabelOf(currentQuestion.type),
             submit: t('submit'),
             submitting: t('submitting'),
             answerPlaceholder: t('answer_placeholder'),
+            check: t('check'),
+            checking: t('checking'),
           }}
           headingRef={headingRef}
           tally={t('map_unanswered', { count: blankCount })}
@@ -216,6 +266,35 @@ export default function QuizTakingPage() {
             />
           }
           submitting={submitting}
+          checking={checking}
+          checked={currentFeedback !== undefined}
+          checkDisabled={!answers[currentQuestion.id]?.trim()}
+          feedback={
+            currentFeedback && (
+              <output
+                className={`block rounded-lg border p-3 text-sm ${
+                  currentFeedback.correct === true
+                    ? 'border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/40'
+                    : currentFeedback.correct === false
+                      ? 'border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40'
+                      : 'bg-muted'
+                }`}
+              >
+                <p className="font-medium">
+                  {currentFeedback.correct === true
+                    ? t('feedback_correct')
+                    : currentFeedback.correct === false
+                      ? t('feedback_incorrect')
+                      : t('feedback_self_check')}
+                </p>
+                {feedbackAnswerLine && <p className="mt-1">{feedbackAnswerLine}</p>}
+                {currentFeedback.explanation && (
+                  <p className="mt-2 text-muted-foreground">{currentFeedback.explanation}</p>
+                )}
+              </output>
+            )
+          }
+          onCheck={isImmediate ? () => void checkCurrentAnswer() : undefined}
           onSelectOption={(optionId) => selectAnswer(currentQuestion.id, optionId)}
           onTextChange={(text) => selectAnswer(currentQuestion.id, text)}
           onPrevious={() => goTo(currentQ - 1)}

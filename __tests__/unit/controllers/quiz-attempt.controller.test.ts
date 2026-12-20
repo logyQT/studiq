@@ -11,6 +11,7 @@ function createMockQuizAttemptService() {
     getById: vi.fn(),
     submit: vi.fn(),
     saveDraft: vi.fn(),
+    checkAnswer: vi.fn(),
   };
 }
 
@@ -121,6 +122,56 @@ describe('QuizAttemptController', () => {
       );
 
       expect(response).toEqual({ success: false, statusCode: 404, error: 'NOT_FOUND' });
+    });
+  });
+
+  describe('checkAnswer', () => {
+    const attemptId = '550e8400-e29b-41d4-a716-446655440000';
+    const answer = {
+      questionId: '550e8400-e29b-41d4-a716-446655440001',
+      textAnswer: 'house',
+    };
+
+    it('returns the answer feedback when the check succeeds', async () => {
+      const result = {
+        questionId: answer.questionId,
+        correct: true,
+        correctOptionIds: [],
+        acceptedAnswers: ['house'],
+        explanation: null,
+        modelAnswer: null,
+      };
+      mockService.checkAnswer.mockResolvedValueOnce(success(result));
+
+      const response = await controller.checkAnswer({ answer }, attemptId, mockCtx);
+
+      expect(response).toEqual({ success: true, statusCode: 200, data: result });
+      expect(mockService.checkAnswer).toHaveBeenCalledWith({ attemptId, answer }, mockCtx);
+    });
+
+    it('returns UNPROCESSABLE_ENTITY when the answer fails validation', async () => {
+      const response = await controller.checkAnswer(
+        { answer: { questionId: 'not-a-uuid', textAnswer: 'house' } },
+        attemptId,
+        mockCtx,
+      );
+
+      expect(response).toEqual(
+        expect.objectContaining({
+          success: false,
+          statusCode: 422,
+          error: 'UNPROCESSABLE_ENTITY',
+        }),
+      );
+      expect(mockService.checkAnswer).not.toHaveBeenCalled();
+    });
+
+    it('maps a service failure to its status code', async () => {
+      mockService.checkAnswer.mockResolvedValueOnce(failure('BAD_REQUEST'));
+
+      const response = await controller.checkAnswer({ answer }, attemptId, mockCtx);
+
+      expect(response).toEqual({ success: false, statusCode: 400, error: 'BAD_REQUEST' });
     });
   });
 

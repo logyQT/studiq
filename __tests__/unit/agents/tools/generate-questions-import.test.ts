@@ -33,6 +33,15 @@ describe('generateQuestionsTool and the import endpoint', () => {
             content: 'Describe what the Calvin cycle produces.',
             modelAnswer: 'It fixes carbon dioxide into a three-carbon sugar that becomes glucose.',
           },
+          {
+            type: 'spelling',
+            content: 'Write the Polish word for "house".',
+            answers: [
+              { content: 'dom', isCorrect: true },
+              { content: 'domu', isCorrect: true },
+            ],
+            topics: ['Polish'],
+          },
         ],
       },
       context,
@@ -42,7 +51,14 @@ describe('generateQuestionsTool and the import endpoint', () => {
       typeof result === 'object' && result !== null && 'questions' in result
         ? result.questions
         : null;
-    expect(questions).toHaveLength(2);
+    expect(questions).toHaveLength(3);
+    expect(questions?.[2]).toMatchObject({
+      type: 'spelling',
+      answers: [
+        { content: 'dom', isCorrect: true },
+        { content: 'domu', isCorrect: true },
+      ],
+    });
     expect(ImportQuestionsSchema.safeParse({ questions }).success).toBe(true);
   });
 });

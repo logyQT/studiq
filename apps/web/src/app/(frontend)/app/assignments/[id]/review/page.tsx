@@ -165,6 +165,7 @@ export default function ReviewAssignmentPage() {
       <div className="space-y-4">
         {review.items.map((item) => {
           const isOpen = item.type === 'open';
+          const showsText = isOpen || item.type === 'spelling';
 
           return (
             <div key={item.itemId} className="rounded-lg border p-4 space-y-3">
@@ -184,7 +185,7 @@ export default function ReviewAssignmentPage() {
                   ))}
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">{item.content}</p>
-                  {isOpen && review.attemptId && (
+                  {showsText && review.attemptId && (
                     <p className="text-sm text-muted-foreground mt-1">
                       {t('your_answer')}:{' '}
                       <span className="whitespace-pre-wrap font-medium text-foreground">

@@ -193,9 +193,25 @@ describe('RandomizeSchema', () => {
     const result = RandomizeSchema.safeParse({
       source: 'all',
       count: 5,
-      types: ['mcq', 'open'],
+      types: ['mcq', 'true_false', 'open', 'spelling'],
     });
     expect(result.success).toBe(true);
+  });
+
+  it('accepts a single type and rejects an empty types filter', () => {
+    expect(
+      RandomizeSchema.safeParse({ source: 'all', count: 5, types: ['spelling'] }).success,
+    ).toBe(true);
+    expect(RandomizeSchema.safeParse({ source: 'all', count: 5, types: [] }).success).toBe(false);
+  });
+
+  it('rejects a type outside the known four', () => {
+    const result = RandomizeSchema.safeParse({
+      source: 'all',
+      count: 5,
+      types: ['false_false'],
+    });
+    expect(result.success).toBe(false);
   });
 
   it('fails with invalid source', () => {

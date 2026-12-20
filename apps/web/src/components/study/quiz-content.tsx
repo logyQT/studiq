@@ -28,10 +28,12 @@ import { useRouter } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { QUESTION_TYPES } from '@studiq/server/lib/question-types';
 import { useApiQuery } from '@/hooks/use-api';
 import { useEntitlement } from '@/hooks/use-entitlement';
 import { useOrgs } from '@/hooks/use-orgs';
 import { apiPost } from '@/lib/api';
+import { QUESTION_TYPE_LABEL_KEYS } from '@/lib/question-type-labels';
 import { quizAttemptKeys, topicKeys } from '@/lib/query-keys';
 
 interface QuizAttempt {
@@ -49,6 +51,7 @@ interface QuizAttempt {
     questionTypes?: string[];
     questionCount?: number;
     topicIds?: string[];
+    feedbackMode?: 'standard' | 'immediate';
   } | null;
   started_at: string;
   completed_at: string | null;
@@ -56,11 +59,10 @@ interface QuizAttempt {
 
 type CompletedQuizAttempt = QuizAttempt & { completed_at: string };
 
-const QUESTION_TYPE_OPTIONS = [
-  { value: 'mcq', labelKey: 'type_mcq' },
-  { value: 'true_false', labelKey: 'type_true_false' },
-  { value: 'open', labelKey: 'type_open' },
-] as const;
+const QUESTION_TYPE_OPTIONS = QUESTION_TYPES.map((value) => ({
+  value,
+  labelKey: QUESTION_TYPE_LABEL_KEYS[value],
+}));
 
 /** Radix `Select` cannot use an empty string, so „Wszystkie przedmioty” needs a sentinel. */
 const ALL_TOPICS = '__all__';
@@ -92,6 +94,7 @@ export function QuizContent() {
   const [quizTypes, setQuizTypes] = useState<string[]>([]);
   const [quizCount, setQuizCount] = useState(10);
   const [quizTopicId, setQuizTopicId] = useState<string>(ALL_TOPICS);
+  const [instantFeedback, setInstantFeedback] = useState(false);
   const [quizSubmitting, setQuizSubmitting] = useState(false);
 
   const inProgressAttempt = attempts?.find((a) => !a.completed_at) ?? null;
@@ -118,6 +121,7 @@ export function QuizContent() {
         ...(quizTypes.length > 0 ? { questionTypes: quizTypes } : {}),
         questionCount: quizCount,
         ...(quizTopicId !== ALL_TOPICS ? { topicIds: [quizTopicId] } : {}),
+        ...(instantFeedback ? { feedbackMode: 'immediate' } : {}),
       });
       await queryClient.invalidateQueries({ queryKey: quizAttemptKeys.all });
       router.push(`/app/study/session/quiz/${data.id}`);
@@ -272,6 +276,18 @@ export function QuizContent() {
                 </div>
               </FieldContent>
             </Field>
+
+            <div className="flex items-start gap-3">
+              <Checkbox
+                id="quiz-instant-feedback"
+                checked={instantFeedback}
+                onCheckedChange={(checked) => setInstantFeedback(checked === true)}
+              />
+              <div className="space-y-1">
+                <Label htmlFor="quiz-instant-feedback">{t('instant_feedback')}</Label>
+                <p className="text-xs text-muted-foreground">{t('instant_feedback_desc')}</p>
+              </div>
+            </div>
 
             <Field orientation="vertical">
               <FieldLabel>{t('quiz_count')}</FieldLabel>

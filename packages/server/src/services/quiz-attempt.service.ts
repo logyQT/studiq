@@ -16,10 +16,13 @@ import {
 import { recordExposure, recordReviewExposure } from '@studiq/server/lib/exposure-ledger';
 import { gradableQuestionCounts } from '@studiq/server/lib/gradable-questions';
 import { wrapService } from '@studiq/server/lib/observability';
+import { isSpellingCorrect } from '@studiq/server/lib/spelling';
 import {
+  acceptedAnswersOf,
   carriesAnswerKey,
   readQuestionKeys,
   withAnswerKey,
+  type QuestionKey,
 } from '@studiq/server/lib/question-keys';
 import { heldNoticeForIds, sealFor } from '@studiq/server/lib/question-seal';
 import { isRecord } from '@studiq/server/lib/record';
@@ -30,6 +33,7 @@ import { dbNested, dbRows } from '@studiq/server/lib/supabase/rows';
 import { toDbFailure } from '@studiq/server/lib/supabase-errors';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import type {
+  CheckQuizAnswerInput,
   QuizAnswerEntry,
   SaveQuizAnswersInput,
   SubmitQuizAttemptInput,
@@ -51,6 +55,73 @@ type AnswerableQuestion = {
   type: string;
   optionIds: Set<string>;
 };
+
+/** Immediate feedback is a practice-quiz setting stored in the attempt config. */
+function hasImmediateFeedback(config: unknown): boolean {
+  return isRecord(config) && config.feedbackMode === 'immediate';
+}
+
+type CheckedAnswerRow = {
+  selected_option_id: string | null;
+  text_answer: string | null;
+};
+
+type CheckedAnswerMap = Map<string, CheckedAnswerRow>;
+
+/** Whether a submitted answer is the exact value the student checked earlier. */
+function sameCheckedAnswer(
+  stored: CheckedAnswerRow,
+  answer: { selectedAnswerId?: string; textAnswer?: string },
+): boolean {
+  if (stored.selected_option_id !== null) {
+    return answer.selectedAnswerId === stored.selected_option_id && answer.textAnswer === undefined;
+  }
+  return (
+    stored.text_answer !== null &&
+    answer.selectedAnswerId === undefined &&
+    answer.textAnswer?.trim() === stored.text_answer
+  );
+}
+
+function evaluateAnswer(
+  questionId: string,
+  question: AnswerableQuestion,
+  answer: { selectedAnswerId?: string; textAnswer?: string },
+  key: QuestionKey | undefined,
+): QuizAnswerCheck {
+  const acceptedAnswers = acceptedAnswersOf(key);
+  const isChoice = question.type !== 'open' && question.type !== 'spelling';
+
+  let correct: boolean | null = null;
+  if (question.type === 'spelling') {
+    const typedAnswer = answer.textAnswer;
+    correct = isSpellingCorrect(typedAnswer ? typedAnswer : '', acceptedAnswers);
+  } else if (isChoice) {
+    const selectedAnswerId = answer.selectedAnswerId;
+    if (selectedAnswerId !== undefined) {
+      correct = key?.correctOptionIds.includes(selectedAnswerId) === true;
+    }
+  }
+
+  return {
+    questionId,
+    correct,
+    correctOptionIds: isChoice ? (key ? key.correctOptionIds : []) : [],
+    acceptedAnswers: question.type === 'spelling' ? acceptedAnswers : [],
+    explanation: key ? key.explanation : null,
+    modelAnswer: question.type === 'open' ? (key ? key.modelAnswer : null) : null,
+  };
+}
+
+export interface QuizAnswerCheck {
+  questionId: string;
+  /** `null` for an open answer: it has no automatic key. */
+  correct: boolean | null;
+  correctOptionIds: string[];
+  acceptedAnswers: string[];
+  explanation: string | null;
+  modelAnswer: string | null;
+}
 
 /**
  * Normalise the `draft_answers` jsonb column into the answer map served to the
@@ -146,12 +217,14 @@ export class QuizAttemptService {
     ServiceResult<{
       id: string;
       assignment_id: string | null;
+      is_assignment_attempt: boolean;
+      config: unknown;
       questions: Map<string, AnswerableQuestion>;
     }>
   > {
     const { data: attempt, error } = await supabase
       .from('quiz_attempts')
-      .select('id, assignment_id, completed_at, expired_at')
+      .select('id, assignment_id, is_assignment_attempt, config, completed_at, expired_at')
       .eq('id', attemptId)
       .eq('user_id', userId)
       .maybeSingle();
@@ -243,7 +316,11 @@ export class QuizAttemptService {
       if (answer.skipped) continue;
 
       if (answer.selectedAnswerId !== undefined) {
-        if (question.type === 'open' || !question.optionIds.has(answer.selectedAnswerId)) {
+        if (
+          question.type === 'open' ||
+          question.type === 'spelling' ||
+          !question.optionIds.has(answer.selectedAnswerId)
+        ) {
           return failure('UNPROCESSABLE_ENTITY', [
             {
               code: 'custom',
@@ -267,7 +344,7 @@ export class QuizAttemptService {
         ]);
       }
 
-      if (question.type !== 'open') {
+      if (question.type !== 'open' && question.type !== 'spelling') {
         return failure('UNPROCESSABLE_ENTITY', [
           {
             code: 'custom',
@@ -278,7 +355,13 @@ export class QuizAttemptService {
       }
     }
 
-    return success({ id: attempt.id, assignment_id: attempt.assignment_id, questions });
+    return success({
+      id: attempt.id,
+      assignment_id: attempt.assignment_id,
+      is_assignment_attempt: attempt.is_assignment_attempt,
+      config: attempt.config,
+      questions,
+    });
   }
 
   async list(ctx: RequestContext): Promise<ServiceResult<QuizAttemptListItem[]>> {
@@ -404,7 +487,12 @@ export class QuizAttemptService {
     // may show — a held-back item is absent here too (R10) — for an assignment, the live item for
     // practice. A running attempt never gets it (#331). Every render writes the exposure event
     // (R8), and an item whose review carries no key artefact burns nothing.
-    let questions = questionRows;
+    // A running spelling item sends no options: their content is the accepted answer.
+    let questions = isCompleted
+      ? questionRows
+      : questionRows.map((question) =>
+          question.type === 'spelling' ? { ...question, question_answers: [] } : question,
+        );
     let heldFields: {
       heldCount: number;
       heldUntil: string | null;
@@ -512,6 +600,57 @@ export class QuizAttemptService {
       if (!renderedIds.has(questionId)) delete answerObj[questionId];
     }
 
+    // A checked answer in an immediate-feedback practice attempt stays locked after a reload:
+    // restore it into the draft view and return the verdict the check produced. The answer key is
+    // read only for the checked ids this read renders, and the exposure ledger records a render
+    // if the earlier check failed before its record.
+    let checkedAnswers: Record<string, QuizAnswerCheck> | undefined;
+    if (!isCompleted && !attempt.assignment_id && hasImmediateFeedback(attempt.config)) {
+      const checked = await this.readCheckedAnswers(attempt.id);
+      if (isFailure(checked)) return checked;
+      const checkedEntries = [...checked.data.entries()].filter(([questionId]) =>
+        renderedIds.has(questionId),
+      );
+      if (checkedEntries.length > 0) {
+        const answerable = new Map<string, AnswerableQuestion>(
+          questionRows.map((question) => [
+            question.id,
+            {
+              type: question.type,
+              optionIds: new Set(question.question_answers.map((option) => option.id)),
+            },
+          ]),
+        );
+        const checkedKeys = await readQuestionKeys(
+          checkedEntries.map(([questionId]) => questionId),
+        );
+        checkedAnswers = {};
+        const keyedIds: string[] = [];
+        for (const [questionId, stored] of checkedEntries) {
+          const question = answerable.get(questionId)!;
+          const answer =
+            stored.selected_option_id !== null
+              ? { selectedAnswerId: stored.selected_option_id }
+              : { textAnswer: stored.text_answer === null ? '' : stored.text_answer };
+          checkedAnswers[questionId] = evaluateAnswer(
+            questionId,
+            question,
+            answer,
+            checkedKeys.get(questionId),
+          );
+          answerObj[questionId] = {
+            selected_answer_id: stored.selected_option_id,
+            text_answer: stored.text_answer,
+          };
+          if (carriesAnswerKey(checkedKeys.get(questionId))) keyedIds.push(questionId);
+        }
+        if (keyedIds.length > 0) {
+          const exposed = await recordExposure({ studentId: ctx.userId, questionIds: keyedIds });
+          if (isFailure(exposed)) return exposed;
+        }
+      }
+    }
+
     // A resumed attempt shows the photos it already has (#1544): a photo is saved by its own
     // upload, so neither the draft nor the answer rows name it. A review does not use them.
     let images: Record<string, string[]> = {};
@@ -527,6 +666,7 @@ export class QuizAttemptService {
       answers: answerObj,
       images,
       ...(heldFields ?? {}),
+      ...(checkedAnswers ? { checkedAnswers } : {}),
     });
   }
 
@@ -576,6 +716,100 @@ export class QuizAttemptService {
     return success({ saved: Object.keys(draft).length });
   }
 
+  /** The checked answers of one immediate-feedback attempt, read with the service role. */
+  private async readCheckedAnswers(attemptId: string): Promise<ServiceResult<CheckedAnswerMap>> {
+    const service = createServiceClient();
+    const { data, error } = await service
+      .from('quiz_attempt_checked_answers')
+      .select('question_id, selected_option_id, text_answer')
+      .eq('attempt_id', attemptId);
+    if (error) return toDbFailure(error);
+
+    const checked: CheckedAnswerMap = new Map();
+    for (const row of dbRows(data)) {
+      checked.set(row.question_id, {
+        selected_option_id: row.selected_option_id,
+        text_answer: row.text_answer,
+      });
+    }
+    return success(checked);
+  }
+
+  /**
+   * Stores the answer before its key is released, once per question. A repeated check
+   * accepts the same value; a different value is refused because the checked answer is locked.
+   */
+  private async recordCheckedAnswer(
+    attemptId: string,
+    answer: QuizAnswerEntry,
+  ): Promise<ServiceResult<string>> {
+    const service = createServiceClient();
+    const selectedOptionId = answer.selectedAnswerId;
+    const textAnswer = answer.textAnswer?.trim();
+    const { data, error } = await service
+      .from('quiz_attempt_checked_answers')
+      .upsert(
+        {
+          attempt_id: attemptId,
+          question_id: answer.questionId,
+          selected_option_id: selectedOptionId === undefined ? null : selectedOptionId,
+          text_answer: textAnswer ? textAnswer : null,
+        },
+        { onConflict: 'attempt_id,question_id', ignoreDuplicates: true },
+      )
+      .select('question_id');
+    if (error) return toDbFailure(error);
+    if (dbRows(data).length > 0) return success(answer.questionId);
+
+    const { data: existing, error: readError } = await service
+      .from('quiz_attempt_checked_answers')
+      .select('selected_option_id, text_answer')
+      .eq('attempt_id', attemptId)
+      .eq('question_id', answer.questionId)
+      .maybeSingle();
+    if (readError) return toDbFailure(readError);
+    if (!existing) return failure('INTERNAL_SERVER');
+    return sameCheckedAnswer(existing, answer) ? success(answer.questionId) : failure('CONFLICT');
+  }
+
+  async checkAnswer(
+    data: CheckQuizAnswerInput,
+    ctx: RequestContext,
+  ): Promise<ServiceResult<QuizAnswerCheck>> {
+    if (data.answer.skipped) return failure('BAD_REQUEST');
+
+    const supabase = await this.clientFactory();
+
+    const loaded = await this.loadAnswerableAttempt(supabase, data.attemptId, ctx.userId, [
+      data.answer,
+    ]);
+    if (isFailure(loaded)) return loaded;
+    const attempt = loaded.data;
+
+    // The key is released one answer at a time only in a practice quiz that opted into immediate
+    // feedback. Assignment attempts never reveal a key while the run is open, even when the
+    // assignment row is gone and only the durable `is_assignment_attempt` marker remains.
+    if (attempt.is_assignment_attempt || !hasImmediateFeedback(attempt.config)) {
+      return failure('BAD_REQUEST');
+    }
+
+    const stored = await this.recordCheckedAnswer(data.attemptId, data.answer);
+    if (isFailure(stored)) return stored;
+
+    const question = attempt.questions.get(data.answer.questionId)!;
+
+    const key = (await readQuestionKeys([data.answer.questionId])).get(data.answer.questionId);
+    if (carriesAnswerKey(key)) {
+      const exposed = await recordExposure({
+        studentId: ctx.userId,
+        questionIds: [data.answer.questionId],
+      });
+      if (isFailure(exposed)) return exposed;
+    }
+
+    return success(evaluateAnswer(data.answer.questionId, question, data.answer, key));
+  }
+
   async submit(
     data: SubmitQuizAttemptInput,
     ctx: RequestContext,
@@ -614,6 +848,35 @@ export class QuizAttemptService {
       }
     }
 
+    // An immediate-feedback practice attempt locks each checked answer: a submit may not change
+    // or omit a question the student already checked.
+    if (hasImmediateFeedback(attempt.config)) {
+      const checked = await this.readCheckedAnswers(data.attemptId);
+      if (isFailure(checked)) return checked;
+      if (checked.data.size > 0) {
+        const submitted = new Map(data.answers.map((answer) => [answer.questionId, answer]));
+        for (const [index, answer] of data.answers.entries()) {
+          const stored = checked.data.get(answer.questionId);
+          if (stored && !sameCheckedAnswer(stored, answer)) {
+            return failure('UNPROCESSABLE_ENTITY', [
+              {
+                code: 'custom',
+                path: ['answers', index],
+                message: ValidationErrorCode.INVALID_INPUT,
+              },
+            ]);
+          }
+        }
+        for (const questionId of checked.data.keys()) {
+          if (!submitted.has(questionId)) {
+            return failure('UNPROCESSABLE_ENTITY', [
+              { code: 'custom', path: ['answers'], message: ValidationErrorCode.INVALID_INPUT },
+            ]);
+          }
+        }
+      }
+    }
+
     // Assignment attempts are scored in points, practice quizzes in correct
     // answers. The link rows are staff-only at the RLS boundary, so the attempt's own assignment
     // is read with the service role (the attempt above proved it is the caller's).
@@ -645,14 +908,20 @@ export class QuizAttemptService {
       // what `Map.get` returns for a missing key.
       const questionType = attempt.questions.get(ans.questionId)?.type ?? null;
       const isOpen = questionType === 'open';
+      const isSpelling = questionType === 'spelling';
+      const isText = isOpen || isSpelling;
       const textAnswer = ans.textAnswer?.trim() || null;
 
+      const questionKey = keys.get(ans.questionId);
       let isCorrect = false;
-      if (!isOpen && ans.selectedAnswerId) {
+      if (isSpelling) {
+        isCorrect = isSpellingCorrect(textAnswer ? textAnswer : '', acceptedAnswersOf(questionKey));
+      } else if (!isOpen && ans.selectedAnswerId) {
         // Scoped to this question's own key, so a scoring lookup can never read another
         // question's answer.
-        isCorrect =
-          keys.get(ans.questionId)?.correctOptionIds.includes(ans.selectedAnswerId) ?? false;
+        isCorrect = questionKey
+          ? questionKey.correctOptionIds.includes(ans.selectedAnswerId)
+          : false;
       }
       if (isCorrect && !awardedQuestions.has(ans.questionId)) {
         // One row per question is the write contract (#1065) and the schema
@@ -661,11 +930,12 @@ export class QuizAttemptService {
         awardedQuestions.add(ans.questionId);
         score += attempt.assignment_id ? (assignmentPoints.get(ans.questionId) ?? 0) : 1;
       }
+      const selectedOptionId = ans.selectedAnswerId === undefined ? null : ans.selectedAnswerId;
       answerRecords.push({
         question_id: ans.questionId,
         question_type: questionType,
-        selected_option_id: isOpen ? null : (ans.selectedAnswerId ?? null),
-        text_answer: isOpen ? textAnswer : null,
+        selected_option_id: isText ? null : selectedOptionId,
+        text_answer: isText ? textAnswer : null,
         is_correct: isCorrect,
       });
     }

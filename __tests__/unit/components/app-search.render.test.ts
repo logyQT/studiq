@@ -211,6 +211,35 @@ describe('app search palette', () => {
     expect(markup).toContain('Botanika');
   });
 
+  it('lists decks, then topics, above the cards, and opens a topic on select', () => {
+    query.data = [
+      ...results,
+      { type: 'topic', id: 't-1', title: 'Krebs cycle', cardCount: 3, href: '/t', rank: 1 },
+      {
+        type: 'deck',
+        id: 'd-1',
+        title: 'Anatomy',
+        cardCount: 1,
+        shared: true,
+        href: '/d',
+        rank: 1,
+      },
+    ];
+
+    const markup = render('en');
+
+    expect(captured.groups.map((group) => group.heading)).toEqual([
+      en.Search.decks,
+      en.Search.topics,
+      'Pareto principle',
+      'Photosynthesis',
+    ]);
+    expect(markup).toContain('1 card · shared with groups');
+    expect(markup).toContain('3 cards');
+    captured.items.find((item) => item.value === 'topic:t-1')?.onSelect?.();
+    expect(push).toHaveBeenCalledWith('/t');
+  });
+
   it('gives every item a unique value and opens its deck on select', () => {
     render('en');
 

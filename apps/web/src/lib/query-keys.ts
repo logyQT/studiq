@@ -61,6 +61,9 @@ export const topicKeys = {
   // Topic pickers (`?limit=200`) — org-scoped, and nested under `topicKeys.all`
   // so topic CRUD invalidations refresh them.
   options: (orgId?: string | null) => ['topics', 'options', orgId ?? null] as const,
+  // One topic resolves under the active org, so the entry carries it (#1327).
+  detail: (id: string | null, orgId: string | null | undefined) =>
+    ['topics', 'detail', orgId ?? 'personal', id] as const,
 };
 
 export const questionKeys = {

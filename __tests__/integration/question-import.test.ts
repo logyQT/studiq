@@ -1,12 +1,15 @@
 import type { Json } from '@studiq/server/types/database';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { asJson } from '#test/helpers/json';
+import { asJson, json } from '#test/helpers/json';
 import { type BeforeResult, before, type TestUserFixture } from '#test/helpers/test-user';
 import {
   cleanupOrganizationDeep,
   createServiceClient,
+  mockUser,
   signInClient,
 } from '#test/integration/helpers';
+import { createNextRequestWithParams } from '#test/integration/test-utils';
+import { POST as checkPost } from '@/app/(backend)/api/v1/quiz/[attemptId]/check/route';
 
 // #1836: the import is one database function, so a failure leaves nothing behind.
 
@@ -136,6 +139,101 @@ describe('import_bank_questions (#1836)', () => {
     for (const row of written.data ?? []) {
       expect(row.question_options).toHaveLength(2);
       expect(row.question_topic_assignments).toHaveLength(1);
+    }
+  });
+
+  it('imports a spelling question behind the protected boundary and checks it in a practice quiz', async () => {
+    const spellingContent = `import-${tag}-spelling`;
+    const { data, error } = await importAs(teacher.user, [
+      {
+        type: 'spelling',
+        content: spellingContent,
+        explanation: 'Fixture explanation that is long enough to teach something.',
+        topics: [`Import-${tag}`],
+        answers: [
+          { content: 'dom', isCorrect: true },
+          { content: 'domowy', isCorrect: true },
+        ],
+      },
+    ]);
+
+    expect(error).toBeNull();
+    expect(data).toEqual({ imported: 1 });
+
+    const { data: question, error: questionError } = await service
+      .from('questions')
+      .select('id')
+      .eq('bank_id', bankId)
+      .eq('content', spellingContent)
+      .single();
+    expect(questionError).toBeNull();
+    const questionId = asJson<{ id: string }>(question).id;
+
+    const { data: options, error: optionsError } = await service
+      .from('question_options')
+      .select('content, is_correct, spelling_answer, order_index')
+      .eq('question_id', questionId)
+      .order('order_index');
+    expect(optionsError).toBeNull();
+    expect(options).toEqual([
+      { content: '', is_correct: true, spelling_answer: 'dom', order_index: 0 },
+      { content: '', is_correct: true, spelling_answer: 'domowy', order_index: 1 },
+    ]);
+
+    const studentSession = await signInClient(student);
+    const { data: visible, error: visibleError } = await studentSession
+      .from('question_options')
+      .select('content')
+      .eq('question_id', questionId);
+    expect(visibleError).toBeNull();
+    expect(visible?.map((row) => row.content)).toEqual(['', '']);
+
+    const { data: attempt, error: attemptError } = await service
+      .from('quiz_attempts')
+      .insert({
+        user_id: student.id,
+        score: 0,
+        total_questions: 1,
+        config: { feedbackMode: 'immediate' },
+        completed_at: null,
+      })
+      .select('id')
+      .single();
+    expect(attemptError).toBeNull();
+    const attemptId = asJson<{ id: string }>(attempt).id;
+
+    const { error: linkError } = await service.from('quiz_attempt_questions').insert({
+      attempt_id: attemptId,
+      question_id: questionId,
+      order_index: 0,
+    });
+    expect(linkError).toBeNull();
+
+    try {
+      mockUser(student);
+      const check = createNextRequestWithParams(
+        `http://localhost/api/v1/quiz/${attemptId}/check`,
+        { attemptId },
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            answer: { questionId, textAnswer: 'Domowy' },
+          }),
+        },
+      );
+      const checkRes = await checkPost(check.request, { params: check.params });
+      const checkBody = await json<{
+        success: boolean;
+        data: { correct: boolean; acceptedAnswers: string[] };
+      }>(checkRes);
+
+      expect(checkRes.status).toBe(200);
+      expect(checkBody.data.correct).toBe(true);
+      expect(checkBody.data.acceptedAnswers).toEqual(['dom', 'domowy']);
+    } finally {
+      mockUser(teacher.user);
+      await service.from('quiz_attempts').delete().eq('id', attemptId);
     }
   });
 });

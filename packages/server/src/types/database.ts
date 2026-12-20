@@ -1809,6 +1809,7 @@ export type Database = {
           match_side: string | null;
           order_index: number;
           question_id: string | null;
+          spelling_answer: string | null;
         };
         ComputedFields: never;
         Insert: {
@@ -1819,6 +1820,7 @@ export type Database = {
           match_side?: string | null;
           order_index?: number;
           question_id?: string | null;
+          spelling_answer?: string | null;
         };
         Update: {
           content?: string;
@@ -1828,6 +1830,7 @@ export type Database = {
           match_side?: string | null;
           order_index?: number;
           question_id?: string | null;
+          spelling_answer?: string | null;
         };
         Relationships: [
           {
@@ -2075,6 +2078,31 @@ export type Database = {
             referencedColumns: ['id'];
           },
         ];
+      };
+      quiz_attempt_checked_answers: {
+        Row: {
+          attempt_id: string;
+          checked_at: string;
+          question_id: string;
+          selected_option_id: string | null;
+          text_answer: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          attempt_id: string;
+          checked_at?: string;
+          question_id: string;
+          selected_option_id?: string | null;
+          text_answer?: string | null;
+        };
+        Update: {
+          attempt_id?: string;
+          checked_at?: string;
+          question_id?: string;
+          selected_option_id?: string | null;
+          text_answer?: string | null;
+        };
+        Relationships: [];
       };
       quiz_attempt_questions: {
         Row: {
@@ -3442,6 +3470,19 @@ export type Database = {
           rank: number;
         }[];
       };
+      search_topics: {
+        Args: {
+          p_organization_id?: string;
+          result_limit?: number;
+          search_query: string;
+        };
+        Returns: {
+          card_count: number;
+          id: string;
+          name: string;
+          rank: number;
+        }[];
+      };
       seed_system_role_permissions: { Args: { p_org_id: string }; Returns: undefined };
       set_account_type_for_user: { Args: { p_type: string; p_user_id: string }; Returns: string };
       set_account_type_self: { Args: { p_mode: string; p_type: string }; Returns: string };
@@ -3474,7 +3515,8 @@ export type Database = {
       account_type: 'student' | 'educator' | 'manager';
       assignment_status: 'draft' | 'published' | 'cancelled';
       question_status: 'open' | 'retired' | 'deleted';
-      question_type:
+      // prettier-ignore
+      question_type: 'spelling' |
         'mcq' | 'true_false' | 'open' | 'multi_select' | 'matching' | 'ordering' | 'fill_in_blank';
       report_status: 'open' | 'resolved';
       visibility_type: 'personal' | 'group';
@@ -3600,6 +3642,7 @@ export const Constants = {
         'matching',
         'ordering',
         'fill_in_blank',
+        'spelling',
       ],
       report_status: ['open', 'resolved'],
       visibility_type: ['personal', 'group'],

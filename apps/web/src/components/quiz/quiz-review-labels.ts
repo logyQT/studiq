@@ -4,6 +4,7 @@ import type {
   QuizReviewQuestion,
 } from '@/components/quiz/quiz-question-review';
 import type { QuizScoreSummaryLabels } from '@/components/quiz/quiz-score-summary';
+import { questionTypeLabelKey } from '@/lib/question-type-labels';
 
 /**
  * The review screen's copy, wired to a translator exactly once.
@@ -15,19 +16,6 @@ import type { QuizScoreSummaryLabels } from '@/components/quiz/quiz-score-summar
  * mistyped key is a compile error in one place instead of a stale string in two.
  */
 type ReviewTranslator = ReturnType<typeof useTranslations<'AppQuizReviewPage'>>;
-
-/** Question types the generator produces; anything else falls back to its raw value. */
-const QUESTION_TYPE_KEYS = {
-  mcq: 'type_mcq',
-  true_false: 'type_true_false',
-  open: 'type_open',
-} as const;
-
-type QuestionTypeKey = keyof typeof QUESTION_TYPE_KEYS;
-
-function isQuestionTypeKey(value: string): value is QuestionTypeKey {
-  return Object.hasOwn(QUESTION_TYPE_KEYS, value);
-}
 
 export function scoreSummaryLabels(t: ReviewTranslator): QuizScoreSummaryLabels {
   return {
@@ -45,9 +33,10 @@ export function questionReviewLabels(
   t: ReviewTranslator,
   { number, type }: { number: number; type: QuizReviewQuestion['type'] },
 ): QuizQuestionReviewLabels {
+  const typeKey = questionTypeLabelKey(type);
   return {
     questionShort: t('question_short', { number }),
-    typeLabel: isQuestionTypeKey(type) ? t(QUESTION_TYPE_KEYS[type]) : type.replace('_', ' '),
+    typeLabel: typeKey ? t(typeKey) : type.replace('_', ' '),
     badgeCorrect: t('badge_correct'),
     badgeIncorrect: t('badge_incorrect'),
     badgePendingReview: t('badge_pending_review'),
@@ -57,5 +46,6 @@ export function questionReviewLabels(
     explanation: t('explanation'),
     modelAnswer: t('model_answer'),
     modelAnswerNotCaptured: t('model_answer_not_captured'),
+    correctSpelling: t('correct_spelling'),
   };
 }

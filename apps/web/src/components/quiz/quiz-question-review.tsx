@@ -39,6 +39,7 @@ export interface QuizQuestionReviewLabels {
   explanation: string;
   modelAnswer: string;
   modelAnswerNotCaptured: string;
+  correctSpelling: string;
 }
 
 export interface QuizQuestionReviewProps {
@@ -63,6 +64,12 @@ export function QuizQuestionReview({
 }: QuizQuestionReviewProps) {
   const isCorrect = answer?.is_correct ?? false;
   const isOpenQuestion = question.type === 'open';
+  const isSpelling = question.type === 'spelling';
+  const acceptedSpellings = isSpelling
+    ? question.question_answers
+        .filter((option) => option.is_correct)
+        .map((option) => option.content)
+    : [];
 
   return (
     <Card>
@@ -148,12 +155,18 @@ export function QuizQuestionReview({
             })}
           </div>
         )}
-        {question.type === 'open' && (
+        {(question.type === 'open' || isSpelling) && (
           <div className="rounded-lg border bg-muted p-3">
             <span className="text-sm text-muted-foreground">{labels.yourAnswer}: </span>
             <span className="font-medium whitespace-pre-wrap">
               {answer?.text_answer || labels.noAnswer}
             </span>
+          </div>
+        )}
+        {isSpelling && (
+          <div className="rounded-lg border bg-primary/5 p-3 text-sm">
+            <span className="font-medium">{labels.correctSpelling}: </span>
+            {acceptedSpellings.length > 0 ? acceptedSpellings.join(' / ') : labels.noAnswer}
           </div>
         )}
         {question.type === 'open' ? (

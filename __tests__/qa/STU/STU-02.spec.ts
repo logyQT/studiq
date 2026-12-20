@@ -5,11 +5,12 @@ import { loadTenant, loginAs, type QaTenant } from '#test/qa/fixtures/tenant';
 import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
 
 /**
- * STU-02 — Checklista „Pierwsze kroki” (student, `/app`).
+ * STU-02 — Lista „Następne kroki” (student, `/app`).
  *
- * Case steps: read the „Pierwsze kroki” card, then complete the four steps one by
- * one — create a deck, add a flashcard, take a quiz, review due cards — and come
- * back to `/app` after each of them.
+ * Case steps: read the „Następne kroki” card, then complete the steps one by
+ * one — create a deck, add a flashcard (bring your material), take a quiz, and
+ * check the optional join-a-class step — coming back to `/app` after each of
+ * them.
  *
  * Tenant (deterministic `content` profile, a fresh run suffix for every
  * independent run):
@@ -30,19 +31,20 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
  * from the student's stats, and a retry must never start from the all-done card
  * the previous attempt left behind.
  *
- * Acceptance points (walked on the shared app :3010 before writing the spec):
- * 1. The card opens with „Pierwsze kroki” + „Wykonaj te kroki, aby rozpocząć
- *    naukę” and the four items, in the case's order, none of them done:
- *    „Utwórz swoją pierwszą talię”, „Dodaj fiszki do talii”, „Rozwiąż swój
- *    pierwszy quiz”, „Powtórz zaległe fiszki”.
- * 2. A completed step is marked in the card (green check bubble + struck-through
+ * Acceptance points:
+ * 1. The card opens with „Następne kroki” + „Wykonaj te kroki, aby zacząć
+ *    pracować z materiałem” and the four items, in the order, none of them done:
+ *    „Utwórz swoją pierwszą talię”, „Dodaj swój materiał”, „Rozwiąż swój
+ *    pierwszy quiz”, „Dołącz do klasy” (the last one optional).
+ * 2. A completed step is marked in the card (success check bubble + struck-through
  *    label) and only that step — the card reflects the real stats payload, which
  *    the spec also reads from `/api/v1/stats/student` after every step.
  * 3. Creating a deck marks step 1; adding a flashcard marks step 2; submitting a
- *    practice quiz marks step 3; rating a card in a learn session marks step 4.
- * 4. Once all four are done the card switches to „Gotowe!” + „Wykonałeś
- *    wszystkie kroki. Możesz ukryć tę kartę.”, and the X hides it for good
- *    (`localStorage` + a reload).
+ *    practice quiz marks step 3; the optional join-a-class step never blocks
+ *    completion and links to `/setup?intent=join`.
+ * 4. Once the three required steps are done the card switches to „Wszystko
+ *    gotowe” + „Wszystkie kroki są wykonane. Możesz ukryć tę listę.”, and the X
+ *    hides it for good (`localStorage` + a reload).
  *
  * The test asserts the intended behavior only; there is no expected-failure
  * branch.
@@ -51,18 +53,18 @@ import { FIXTURE_EXPLANATION } from '#test/helpers/question-text';
 const CASE = 'STU-02';
 
 const CHECKLIST_COPY = {
-  title: 'Pierwsze kroki',
-  description: 'Wykonaj te kroki, aby rozpocząć naukę',
-  allDoneTitle: 'Gotowe!',
-  allDoneDescription: 'Wykonałeś wszystkie kroki. Możesz ukryć tę kartę.',
-  dismissLabel: 'Ukryj listę pierwszych kroków',
+  title: 'Następne kroki',
+  description: 'Wykonaj te kroki, aby zacząć pracować z materiałem',
+  allDoneTitle: 'Wszystko gotowe',
+  allDoneDescription: 'Wszystkie kroki są wykonane. Możesz ukryć tę listę.',
+  dismissLabel: 'Ukryj listę następnych kroków',
 } as const;
 
 const STEPS = [
   'Utwórz swoją pierwszą talię',
-  'Dodaj fiszki do talii',
+  'Dodaj swój materiał',
   'Rozwiąż swój pierwszy quiz',
-  'Powtórz zaległe fiszki',
+  'Dołącz do klasy',
 ] as const;
 
 const DECK_DESCRIPTION = 'Talia założona przez STU-02';
@@ -100,9 +102,9 @@ function checklistStep(page: Page, label: string): Locator {
   return checklist(page).locator('li').filter({ hasText: label });
 }
 
-/** The label span of a row (the bubble and the chevron are the other children). */
+/** The label span of a row (the bubble, optional badge and chevron are the other children). */
 function stepLabel(page: Page, label: string): Locator {
-  return checklistStep(page, label).locator('a span');
+  return checklistStep(page, label).locator('a > span:first-of-type');
 }
 
 async function expectStepDone(page: Page, label: string, done: boolean): Promise<void> {
@@ -277,7 +279,7 @@ test.describe('@case:STU-02 @area:STU @prio:P2 student first-steps checklist', (
       CHECKLIST_COPY.description,
     );
     await expect
-      .poll(() => checklist(page).locator('li a span').allTextContents(), {
+      .poll(() => checklist(page).locator('li a > span:first-of-type').allTextContents(), {
         message: 'checklist labels in the case order',
       })
       .toEqual([...STEPS]);
@@ -322,10 +324,8 @@ test.describe('@case:STU-02 @area:STU @prio:P2 student first-steps checklist', (
       flashcardsPracticed: 0,
     });
 
-    // --- Step 3: add a flashcard, back to /app ---------------------------
-    await checklistStep(page, STEPS[1]).locator('a').click();
-    await page.waitForURL((url) => url.pathname === '/app/flashcards', { timeout: 15_000 });
-
+    // --- Step 3: bring a flashcard, back to /app -------------------------
+    await expect(checklistStep(page, STEPS[1]).locator('a')).toHaveAttribute('href', '/app/ai');
     await page.goto(`/app/flashcards/${deck.id}`);
     await expect(page).toHaveURL(new RegExp(`/app/flashcards/${deck.id}$`));
     await visible(page.getByRole('button', { name: 'Nowa Fiszka' })).click();
@@ -375,7 +375,7 @@ test.describe('@case:STU-02 @area:STU @prio:P2 student first-steps checklist', (
     });
 
     await checklistStep(page, STEPS[2]).locator('a').click();
-    await expect(page).toHaveURL(/\/app\/study(\/|$)/, { timeout: 15_000 });
+    await expect(page).toHaveURL(/\/app\/study\/quiz$/, { timeout: 15_000 });
 
     await page.goto('/app/study/quiz');
     await expect(page).toHaveURL(/\/app\/study\/quiz$/);
@@ -420,36 +420,23 @@ test.describe('@case:STU-02 @area:STU @prio:P2 student first-steps checklist', (
       flashcardsPracticed: 0,
     });
 
-    // --- Step 5: review the card, back to /app ---------------------------
-    await checklistStep(page, STEPS[3]).locator('a').click();
-    await expect(page).toHaveURL(/\/app\/study(\/|$)/, { timeout: 15_000 });
-
-    await page.goto('/app/study/learn');
-    await expect(page).toHaveURL(/\/app\/study\/learn$/);
-    await page.getByRole('button', { name: 'Rozpocznij naukę' }).click();
-    await page.waitForURL(/\/app\/study\/session\/[a-z]+/);
-
-    const sessionFront = page.getByText(CARD_FRONT, { exact: true }).filter({ visible: true });
-    await expect(sessionFront, 'the session shows this run’s card').toHaveCount(1);
-    await sessionFront.click();
-    const revealHint = page.getByText('Kliknij, aby odkryć odpowiedź');
-    await expect(revealHint, 'the card is revealed after the click').toBeHidden();
-    await expect(revealHint, 'the hidden hint keeps its line box').toHaveCount(1);
+    // --- Step 5: the optional join-a-class step stays open, not blocking  --
     await expect(
-      page.getByText(CARD_BACK, { exact: true }).filter({ visible: true }),
-      'the revealed card shows its answer',
-    ).toHaveCount(1);
-    await page.getByRole('button', { name: 'Dobrze' }).click();
-    await expect(page.getByText('Sesja zakończona!')).toBeVisible();
+      checklistStep(page, STEPS[3]).locator('a'),
+      'the optional join step links to the setup join action',
+    ).toHaveAttribute('href', '/setup?intent=join');
+    await expect(checklistStep(page, STEPS[3])).toContainText('Opcjonalne');
+    await expectStepDone(page, STEPS[3], false);
 
     await page.goto('/app');
     await expect(page).toHaveURL(/\/app$/);
-    for (const step of STEPS) await expectStepDone(page, step, true);
-    expect(await studentStats(page), 'the review closed the last gap').toMatchObject({
+    for (const step of STEPS.slice(0, 3)) await expectStepDone(page, step, true);
+    await expectStepDone(page, STEPS[3], false);
+    expect(await studentStats(page), 'the quiz finished the required steps').toMatchObject({
       totalDecks: 1,
       totalFlashcards: 1,
       totalQuizzes: 1,
-      flashcardsPracticed: 1,
+      flashcardsPracticed: 0,
     });
 
     // --- All done: the card says so and can be hidden for good -----------
@@ -466,7 +453,7 @@ test.describe('@case:STU-02 @area:STU @prio:P2 student first-steps checklist', (
     await expect(checklist(page)).toHaveCount(0);
     expect(
       await page.evaluate(() => localStorage.getItem('app_onboarding_dismissed')),
-      'dismissal is remembered',
+      'dismissal is remembered on the student personal key',
     ).toBe('true');
 
     await page.reload();
@@ -476,7 +463,7 @@ test.describe('@case:STU-02 @area:STU @prio:P2 student first-steps checklist', (
       totalDecks: 1,
       totalFlashcards: 1,
       totalQuizzes: 1,
-      flashcardsPracticed: 1,
+      flashcardsPracticed: 0,
     });
 
     expect(failedStats, 'the checklist data source never failed').toEqual([]);

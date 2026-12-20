@@ -1,16 +1,18 @@
 import {
   EXPLANATION_MAX_LENGTH,
   MODEL_ANSWER_MAX_LENGTH,
+  questionAnswerIssues,
   questionTextIssues,
 } from '@studiq/server/lib/question-explanation';
 import { groupsParamSchema } from '@studiq/server/lib/query-list';
 import { COPY_LABEL_MAX_LENGTH } from '@studiq/server/lib/question-copy';
 import { QUESTION_SEARCH_MAX_LENGTH } from '@studiq/server/lib/question-search';
+import { QUESTION_TYPES, type QuestionType } from '@studiq/server/lib/question-types';
 import { ValidationErrorCode } from '@studiq/server/lib/validation-errors';
 import { registry, z } from '@studiq/server/lib/zod';
 import type { Database } from '@studiq/server/types/database';
 
-export const QuestionTypeEnum = z.enum(['mcq', 'true_false', 'open']);
+export const QuestionTypeEnum = z.enum(QUESTION_TYPES);
 
 /** The authoring artefact of a choice item: required, bounded, and checked by R17. */
 const ExplanationField = z.string().max(EXPLANATION_MAX_LENGTH, {
@@ -87,12 +89,8 @@ export const CreateQuestionSchema = registry.register(
       })) {
         ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path });
       }
-      if (data.type !== 'open' && data.answers.length === 0) {
-        ctx.addIssue({
-          code: 'custom',
-          message: ValidationErrorCode.INVALID_INPUT,
-          path: ['answers'],
-        });
+      for (const issue of questionAnswerIssues(data.type, data.answers)) {
+        ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path });
       }
     }),
 );
@@ -127,13 +125,12 @@ export const UpdateQuestionSchema = registry.register(
         .optional(),
       visibility: z.enum(['personal', 'group']).optional(),
     })
-    .refine(
-      (data) => !(data.type !== undefined && data.type !== 'open' && data.answers?.length === 0),
-      {
-        error: ValidationErrorCode.INVALID_INPUT,
-        path: ['answers'],
-      },
-    ),
+    .superRefine((data, ctx) => {
+      if (data.type === undefined || data.answers === undefined) return;
+      for (const issue of questionAnswerIssues(data.type, data.answers)) {
+        ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path });
+      }
+    }),
 );
 
 /**
@@ -179,7 +176,7 @@ export interface Question {
   id: string;
   organization_id: string | null;
   created_by: string;
-  type: 'mcq' | 'true_false' | 'open';
+  type: QuestionType;
   content: string;
   explanation: string | null;
   /** The open item's model answer; only a caller who may read the key receives it. */
@@ -197,6 +194,7 @@ export interface StudyReveal {
   explanation: string | null;
   modelAnswer: string | null;
   correctOptionIds: string[];
+  acceptedAnswers: string[];
 }
 
 /** Answer of `GET /api/v1/questions` when `page` is given. */
