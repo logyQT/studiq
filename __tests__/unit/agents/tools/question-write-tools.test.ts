@@ -1047,8 +1047,13 @@ describe('question write tool traces and prompt', () => {
     expect(updateQuestionTool.description).toContain(EXPLANATION_FIELD_DESCRIPTION);
     expect(updateQuestionTool.description).toContain(MODEL_ANSWER_FIELD_DESCRIPTION);
     expect(updateQuestionTool.description).toContain('spelling');
-    expect(systemPrompt).toContain(QUESTION_WRITE_AUTHORING_RULES);
-    expect(systemPrompt).toContain('spelling (one or more accepted spellings');
-    expect(systemPrompt).toContain('For spelling, an explanation is optional feedback.');
+    const questionWriteSection = systemPrompt.slice(
+      systemPrompt.indexOf('To change existing question banks or questions:'),
+    );
+    expect(questionWriteSection).toContain(
+      `The question authoring rules apply to every write: ${QUESTION_WRITE_AUTHORING_RULES}`,
+    );
+    expect(questionWriteSection).toContain('spelling (one or more accepted spellings');
+    expect(questionWriteSection).toContain('For spelling, an explanation is optional feedback.');
   });
 });
