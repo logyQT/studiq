@@ -143,6 +143,11 @@ test.describe('bulk actions on questions', () => {
 
     await boxes.first().check();
     await expect(bulkBar).toBeVisible();
+    await page.getByRole('button', { name: t('QuestionBankDetail.select_all') }).click();
+    await expect(
+      page.locator('tbody').getByRole('checkbox', { checked: true }),
+      '"select all" covers the rows of this page',
+    ).toHaveCount(25);
 
     await page.getByRole('button', { name: t('QuestionBankDetail.next_page') }).click();
     await expect(page.locator('tbody tr')).toHaveCount(1);
